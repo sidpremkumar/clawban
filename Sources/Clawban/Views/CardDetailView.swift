@@ -36,10 +36,7 @@ struct CardDetailView: View {
                 }
 
                 Section("Notes") {
-                    TextEditor(text: binding(card, \.notes))
-                        .font(.body)
-                        .frame(minHeight: 140)
-                        .scrollContentBackground(.hidden)
+                    GrowingTextEditor(text: binding(card, \.notes), minHeight: 140)
                 }
 
                 if board.isLinear { linearSection(card) }
@@ -52,6 +49,8 @@ struct CardDetailView: View {
                 }
             }
             .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
+            .background(Theme.sidebar)
             .toolbar {
                 ToolbarItem {
                     Button { store.selectedCardID = nil } label: { Label("Close", systemImage: "sidebar.trailing") }
@@ -192,5 +191,29 @@ struct CardDetailView: View {
             followUp = ""
             sending = false
         }
+    }
+}
+
+/// A TextEditor that grows with its text instead of scrolling inside the inspector, so the
+/// inspector has a single scroll bar. A hidden Text with the same font sets the height.
+struct GrowingTextEditor: View {
+    @Binding var text: String
+    var minHeight: CGFloat = 80
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Text(text.isEmpty ? " " : text + "\n")
+                .font(.body)
+                .padding(.horizontal, 5)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .hidden()
+            TextEditor(text: $text)
+                .font(.body)
+                .scrollContentBackground(.hidden)
+                .scrollDisabled(true)
+                .scrollIndicators(.never)
+        }
+        .frame(minHeight: minHeight, alignment: .topLeading)
     }
 }

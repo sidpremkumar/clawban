@@ -1,12 +1,13 @@
 import SwiftUI
 
-/// Dark, dense look modeled on Yardmaster: near-black canvas, slightly lifted columns,
+/// Dark, dense look modeled on Yardmaster: black canvas, slightly lifted columns,
 /// cards with hairline borders, colored accents for state.
 enum Theme {
-    static let canvas = Color(red: 0.055, green: 0.059, blue: 0.071)        // #0E0F12
-    static let column = Color(red: 0.082, green: 0.086, blue: 0.102)        // #15161A
-    static let card = Color(red: 0.112, green: 0.118, blue: 0.137)          // #1D1E23
-    static let cardHover = Color(red: 0.135, green: 0.141, blue: 0.163)
+    static let canvas = Color(red: 0.031, green: 0.031, blue: 0.039)       // #08080A
+    static let sidebar = Color(red: 0.043, green: 0.043, blue: 0.051)      // #0B0B0D
+    static let column = Color(red: 0.059, green: 0.059, blue: 0.071)       // #0F0F12
+    static let card = Color(red: 0.090, green: 0.090, blue: 0.106)         // #17171B
+    static let cardHover = Color(red: 0.114, green: 0.114, blue: 0.133)    // #1D1D22
     static let hairline = Color.white.opacity(0.07)
     static let hairlineStrong = Color.white.opacity(0.14)
     static let text = Color.white.opacity(0.92)

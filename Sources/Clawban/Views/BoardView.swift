@@ -168,6 +168,7 @@ struct BoardStatsBar: View {
         let doneIDs = Set(board.columns.filter { $0.role == .done || $0.role == .canceled }.map(\.id))
         let open = cards.filter { !doneIDs.contains($0.columnID) }.count
 
+        ScrollView(.horizontal) {
         HStack(spacing: 16) {
             HStack(spacing: 6) {
                 if running > 0 { PulseDot(color: Theme.blue, size: 6) } else { Circle().fill(Theme.textFaint).frame(width: 6, height: 6) }
@@ -200,6 +201,7 @@ struct BoardStatsBar: View {
                     } else if l.lastSyncError != nil {
                         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber)
                         Text("Sync failed").foregroundStyle(Theme.amber)
+                            .help(l.lastSyncError ?? "")
                     } else {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green.opacity(0.8))
                         if let at = l.lastSyncedAt {
@@ -231,11 +233,17 @@ struct BoardStatsBar: View {
                 .buttonStyle(.plain)
                 .help("Open the master chat")
             }
-            Spacer()
         }
+        // Every item keeps its natural width on one line; when the window is too narrow the
+        // bar scrolls sideways instead of wrapping or truncating.
+        .lineLimit(1)
+        .fixedSize()
         .font(.system(size: 12))
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        }
+        .scrollIndicators(.never)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .background(Theme.canvas)
         .overlay(alignment: .bottom) {
             ZStack {

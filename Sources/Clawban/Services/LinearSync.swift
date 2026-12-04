@@ -52,7 +52,9 @@ final class LinearSync {
         debounce = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1.5))
             guard !Task.isCancelled else { return }
-            await self?.syncAll()
+            // Run the pass in its own task: cancelling the debounce for a newer edit must not
+            // cancel a pass already talking to Linear (that surfaced as a "cancelled" sync error).
+            Task { [weak self] in await self?.syncAll() }
         }
     }
 
@@ -70,6 +72,7 @@ final class LinearSync {
                     setBoardSync(board.id, error: nil)
                 } catch {
                     errors.append("\(board.name): \(error.localizedDescription)")
+                    Self.log("\(board.name): \(error.localizedDescription)")
                     setBoardSync(board.id, error: error.localizedDescription)
                 }
             }
@@ -80,11 +83,32 @@ final class LinearSync {
 
     func sync(boardID: UUID) async {
         guard let client else { return }
+        // One pass at a time: two overlapping pushes could create the same issue twice.
+        if isSyncing { rerunRequested = true; return }
+        isSyncing = true
+        defer { isSyncing = false }
         do {
             try await sync(boardID: boardID, client: client)
             setBoardSync(boardID, error: nil)
         } catch {
             setBoardSync(boardID, error: error.localizedDescription)
+            Self.log("\(store.board(boardID)?.name ?? "board"): \(error.localizedDescription)")
+        }
+        if rerunRequested { isSyncing = false; await syncAll() }
+    }
+
+    /// Sync errors go to ~/Library/Logs/Clawban/sync.log as well, so a passing failure can be read later.
+    static func log(_ line: String) {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Clawban")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appending(path: "sync.log")
+        let entry = Data("\(Date.now.formatted(.iso8601)) \(line)\n".utf8)
+        if let h = try? FileHandle(forWritingTo: url) {
+            defer { try? h.close() }
+            _ = try? h.seekToEnd()
+            try? h.write(contentsOf: entry)
+        } else {
+            try? entry.write(to: url)
         }
     }
 
