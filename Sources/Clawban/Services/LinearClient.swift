@@ -1,0 +1,251 @@
+import Foundation
+
+struct LinearError: LocalizedError {
+    var message: String
+    var errorDescription: String? { message }
+}
+
+struct GraphQLEnvelope<T: Decodable>: Decodable {
+    struct GQLError: Decodable { var message: String }
+    var data: T?
+    var errors: [GQLError]?
+}
+
+struct LinearTeam: Decodable, Identifiable, Hashable {
+    var id: String
+    var key: String
+    var name: String
+}
+
+struct LinearProject: Decodable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var state: String?
+}
+
+struct LinearState: Decodable, Identifiable, Hashable {
+    var id: String
+    var name: String
+    var type: String
+    var position: Double
+    var color: String?
+}
+
+struct LinearIssue: Decodable, Identifiable {
+    struct Ref: Decodable { var id: String }
+    struct Labels: Decodable {
+        struct L: Decodable { var name: String }
+        var nodes: [L]
+    }
+    var id: String
+    var identifier: String
+    var title: String
+    var description: String?
+    var priority: Int
+    var url: String
+    var updatedAt: String
+    var dueDate: String?
+    var sortOrder: Double?
+    var archivedAt: String?
+    var state: Ref
+    var project: Ref?
+    var labels: Labels?
+}
+
+/// Minimal GraphQL client for Linear's public API, authenticated with a personal API key.
+struct LinearClient {
+    var apiKey: String
+    var session: URLSession = .shared
+    static let endpoint = URL(string: "https://api.linear.app/graphql")!
+
+    func query<T: Decodable>(_ query: String, variables: [String: Any] = [:], as: T.Type) async throws -> T {
+        var request = URLRequest(url: Self.endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(apiKey, forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["query": query, "variables": variables])
+        request.timeoutInterval = 30
+
+        let (body, response) = try await session.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+
+        let envelope: GraphQLEnvelope<T>
+        do {
+            envelope = try JSONDecoder().decode(GraphQLEnvelope<T>.self, from: body)
+        } catch {
+            if status == 401 || status == 400 && String(decoding: body, as: UTF8.self).contains("authentication") {
+                throw LinearError(message: "Linear rejected the API key.")
+            }
+            throw LinearError(message: "Linear returned HTTP \(status): \(String(decoding: body.prefix(300), as: UTF8.self))")
+        }
+        if let errors = envelope.errors, !errors.isEmpty {
+            throw LinearError(message: errors.map(\.message).joined(separator: "; "))
+        }
+        guard let data = envelope.data else { throw LinearError(message: "Linear returned no data (HTTP \(status)).") }
+        return data
+    }
+
+    // MARK: Reads
+
+    func viewerName() async throws -> String {
+        struct R: Decodable { struct V: Decodable { var name: String; var email: String? }; var viewer: V }
+        return try await query("query { viewer { name email } }", as: R.self).viewer.name
+    }
+
+    func teams() async throws -> [LinearTeam] {
+        struct R: Decodable { struct C: Decodable { var nodes: [LinearTeam] }; var teams: C }
+        return try await query("query { teams(first: 100) { nodes { id key name } } }", as: R.self)
+            .teams.nodes.sorted { $0.name < $1.name }
+    }
+
+    func projects(teamID: String) async throws -> [LinearProject] {
+        struct R: Decodable {
+            struct T: Decodable { struct C: Decodable { var nodes: [LinearProject] }; var projects: C }
+            var team: T
+        }
+        let q = """
+        query($id: String!) { team(id: $id) { projects(first: 100, orderBy: updatedAt) { nodes { id name state } } } }
+        """
+        return try await query(q, variables: ["id": teamID], as: R.self).team.projects.nodes
+    }
+
+    func states(teamID: String) async throws -> [LinearState] {
+        struct R: Decodable {
+            struct T: Decodable { struct C: Decodable { var nodes: [LinearState] }; var states: C }
+            var team: T
+        }
+        let q = """
+        query($id: String!) { team(id: $id) { states(first: 100) { nodes { id name type position color } } } }
+        """
+        return try await query(q, variables: ["id": teamID], as: R.self).team.states.nodes
+            .sorted { $0.position < $1.position }
+    }
+
+    /// All non-archived issues of a team, optionally limited to one project.
+    func issues(teamID: String, projectID: String?) async throws -> [LinearIssue] {
+        struct R: Decodable {
+            struct C: Decodable {
+                struct P: Decodable { var hasNextPage: Bool; var endCursor: String? }
+                var nodes: [LinearIssue]
+                var pageInfo: P
+            }
+            var issues: C
+        }
+        let q = """
+        query($filter: IssueFilter, $after: String) {
+          issues(first: 100, after: $after, filter: $filter) {
+            nodes {
+              id identifier title description priority url updatedAt dueDate sortOrder archivedAt
+              state { id } project { id } labels { nodes { name } }
+            }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+        """
+        var filter: [String: Any] = ["team": ["id": ["eq": teamID]]]
+        if let projectID { filter["project"] = ["id": ["eq": projectID]] }
+
+        var all: [LinearIssue] = []
+        var after: String?
+        for _ in 0..<20 { // cap at 2,000 issues
+            var vars: [String: Any] = ["filter": filter]
+            if let after { vars["after"] = after }
+            let page = try await query(q, variables: vars, as: R.self).issues
+            all += page.nodes
+            guard page.pageInfo.hasNextPage, let cursor = page.pageInfo.endCursor else { break }
+            after = cursor
+        }
+        return all
+    }
+
+    // MARK: Writes
+
+    struct IssueResult: Decodable {
+        var id: String
+        var identifier: String
+        var url: String
+        var updatedAt: String
+    }
+
+    func createIssue(teamID: String, projectID: String?, stateID: String?, title: String,
+                     description: String, priority: Int, dueDate: String?) async throws -> IssueResult {
+        struct R: Decodable { struct P: Decodable { var success: Bool; var issue: IssueResult? }; var issueCreate: P }
+        var input: [String: Any] = ["teamId": teamID, "title": title, "priority": priority]
+        if !description.isEmpty { input["description"] = description }
+        if let projectID { input["projectId"] = projectID }
+        if let stateID { input["stateId"] = stateID }
+        if let dueDate { input["dueDate"] = dueDate }
+        let q = """
+        mutation($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier url updatedAt } } }
+        """
+        let r = try await query(q, variables: ["input": input], as: R.self).issueCreate
+        guard r.success, let issue = r.issue else { throw LinearError(message: "Linear did not create the issue.") }
+        return issue
+    }
+
+    func updateIssue(id: String, stateID: String?, title: String, description: String,
+                     priority: Int, dueDate: String?) async throws -> IssueResult {
+        struct R: Decodable { struct P: Decodable { var success: Bool; var issue: IssueResult? }; var issueUpdate: P }
+        var input: [String: Any] = ["title": title, "description": description, "priority": priority,
+                                    "dueDate": dueDate ?? NSNull()]
+        if let stateID { input["stateId"] = stateID }
+        let q = """
+        mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id identifier url updatedAt } } }
+        """
+        let r = try await query(q, variables: ["id": id, "input": input], as: R.self).issueUpdate
+        guard r.success, let issue = r.issue else { throw LinearError(message: "Linear did not update the issue.") }
+        return issue
+    }
+
+    struct ProjectResult: Decodable {
+        var id: String
+        var name: String
+        var url: String?
+    }
+
+    func createProject(name: String, description: String?, teamIDs: [String]) async throws -> ProjectResult {
+        struct R: Decodable { struct P: Decodable { var success: Bool; var project: ProjectResult? }; var projectCreate: P }
+        var input: [String: Any] = ["name": name, "teamIds": teamIDs]
+        if let description, !description.isEmpty { input["description"] = description }
+        let q = """
+        mutation($input: ProjectCreateInput!) { projectCreate(input: $input) { success project { id name url } } }
+        """
+        let r = try await query(q, variables: ["input": input], as: R.self).projectCreate
+        guard r.success, let project = r.project else { throw LinearError(message: "Linear did not create the project.") }
+        return project
+    }
+
+    func archiveIssue(id: String) async throws {
+        struct R: Decodable { struct P: Decodable { var success: Bool }; var issueArchive: P }
+        let q = "mutation($id: String!) { issueArchive(id: $id) { success } }"
+        _ = try await query(q, variables: ["id": id], as: R.self)
+    }
+}
+
+enum LinearDates {
+    nonisolated(unsafe) private static let fractional: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f
+    }()
+    nonisolated(unsafe) private static let plain = ISO8601DateFormatter()
+
+    static func parse(_ s: String?) -> Date? {
+        guard let s else { return nil }
+        return fractional.date(from: s) ?? plain.date(from: s)
+    }
+
+    /// Linear's TimelessDate: yyyy-MM-dd in the user's calendar.
+    static func day(_ date: Date?) -> String? {
+        guard let date else { return nil }
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    static func fromDay(_ s: String?) -> Date? {
+        guard let s else { return nil }
+        let parts = s.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2], hour: 12))
+    }
+}

@@ -1,0 +1,123 @@
+import SwiftUI
+
+@main
+struct ClawbanApp: App {
+    @State private var store: AppStore
+    @State private var linear: LinearSync
+    @State private var agents: AgentMonitor
+    @State private var api: LocalAPIServer
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @Environment(\.openWindow) private var openWindow
+
+    static let isDemo = ProcessInfo.processInfo.arguments.contains("-demo")
+    /// Unit tests run inside the app (TEST_HOST); don't start the network server or sync there.
+    static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
+    init() {
+        let store: AppStore
+        if Self.isDemo {
+            // UI work without touching real data, Linear or T3: `open Clawban.app --args -demo`.
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("clawban-demo.json")
+            try? FileManager.default.removeItem(at: url)
+            store = AppStore(fileURL: url)
+            DemoData.load(into: store)
+        } else {
+            store = AppStore()
+        }
+        _store = State(initialValue: store)
+        let linear = LinearSync(store: store)
+        let agents = AgentMonitor(store: store)
+        _linear = State(initialValue: linear)
+        _agents = State(initialValue: agents)
+        let api = LocalAPIServer(router: ToolRouter(store: store, linear: linear, agents: agents))
+        _api = State(initialValue: api)
+        Navigator.store = store
+        // Start at launch even if the main window isn't shown (e.g. launched in the background by the MCP bridge).
+        AppDelegate.onLaunch = { Self.startServices(linear: linear, agents: agents, api: api) }
+    }
+
+    private static var servicesStarted = false
+
+    /// Sync, agent polling and the local MCP API. Safe to call more than once.
+    static func startServices(linear: LinearSync, agents: AgentMonitor, api: LocalAPIServer) {
+        guard !isDemo, !isTesting, !servicesStarted else { return }
+        servicesStarted = true
+        linear.start()
+        agents.start()
+        api.start()
+    }
+
+    var body: some Scene {
+        Window("Clawban", id: "main") {
+            ContentView()
+                .environment(store)
+                .environment(linear)
+                .environment(agents)
+                .environment(api)
+                .frame(minWidth: 900, minHeight: 560)
+                .preferredColorScheme(.dark)
+                .task { Self.startServices(linear: linear, agents: agents, api: api) }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
+                    store.saveNow()
+                    api.stop()
+                }
+        }
+        .handlesExternalEvents(matching: [DeepLink.scheme])
+        .defaultSize(width: 1280, height: 800)
+        .commands {
+            CommandGroup(after: .newItem) {
+                Button("New Board…") { NotificationCenter.default.post(name: .newBoard, object: nil) }
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("New Card") { NotificationCenter.default.post(name: .newCard, object: nil) }
+                    .keyboardShortcut("n", modifiers: [.command])
+            }
+            CommandMenu("Board") {
+                Button("Sync with Linear") { Task { await linear.syncAll() } }
+                    .keyboardShortcut("r", modifiers: [.command])
+                    .disabled(!linear.isConfigured)
+                Button("Board Settings…") { NotificationCenter.default.post(name: .editBoard, object: nil) }
+                    .keyboardShortcut(",", modifiers: [.command, .shift])
+            }
+        }
+
+        Settings {
+            SettingsView()
+                .environment(store)
+                .environment(linear)
+                .environment(agents)
+                .environment(api)
+        }
+
+        MenuBarExtra {
+            MenuBarView()
+                .environment(store)
+                .environment(agents)
+        } label: {
+            let waiting = store.cardsNeedingInput.count
+            Image(systemName: waiting > 0 ? "rectangle.3.group.bubble.fill" : "rectangle.3.group")
+            if waiting > 0 { Text("\(waiting)") }
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+/// Handles clawban:// URLs at the app level, so a link works when the main window is closed or the app
+/// isn't running yet (SwiftUI's onOpenURL needs a window to deliver to).
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    static var onLaunch: (() -> Void)?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.onLaunch?()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        for url in urls { Navigator.handle(url) }
+    }
+}
+
+extension Notification.Name {
+    static let newBoard = Notification.Name("clawban.newBoard")
+    static let newCard = Notification.Name("clawban.newCard")
+    static let editBoard = Notification.Name("clawban.editBoard")
+}

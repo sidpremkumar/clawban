@@ -1,0 +1,309 @@
+import SwiftUI
+
+struct BoardSettingsSheet: View {
+    @Environment(AppStore.self) private var store
+    @Environment(LinearSync.self) private var linear
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openSettings) private var openSettings
+
+    var existing: Board?
+
+    enum Kind: String, CaseIterable, Identifiable {
+        case personal = "Personal", linear = "Linear"
+        var id: String { rawValue }
+    }
+
+    @State private var name = ""
+    @State private var symbol = "checklist"
+    @State private var kind: Kind = .personal
+    @State private var columns: [BoardColumn] = Board.personalColumns()
+
+    @State private var teams: [LinearTeam] = []
+    @State private var projects: [LinearProject] = []
+    @State private var teamID: String?
+    @State private var projectID: String?
+    @State private var loadingLinear = false
+    @State private var linearError: String?
+
+    @State private var useT3 = false
+    @State private var t3Projects: [T3Project] = []
+    @State private var t3ProjectID: String?
+    @State private var baseBranch = "main"
+    @State private var autoMove = true
+
+    @State private var saving = false
+
+    private var isNew: Bool { existing == nil }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Form {
+                Section {
+                    TextField("Name", text: $name, prompt: Text(kind == .personal ? "Chores" : "Project name"))
+                    symbolPicker
+                    if isNew {
+                        Picker("Type", selection: $kind) {
+                            ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        Text(kind == .personal
+                             ? "Lives only on this Mac. Good for chores and odds and ends."
+                             : "Mirrors a Linear team (optionally one project). Columns are the team's workflow states; edits sync both ways.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
+                if kind == .linear { linearSection }
+                t3Section
+                columnsSection
+            }
+            .formStyle(.grouped)
+
+            Divider()
+            HStack {
+                if saving { ProgressView().controlSize(.small) }
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(isNew ? "Create Board" : "Save") { Task { await save() } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canSave || saving)
+            }
+            .padding(12)
+        }
+        .frame(width: 520, height: 640)
+        .task { await load() }
+    }
+
+    // MARK: Sections
+
+    private var symbolPicker: some View {
+        LabeledContent("Icon") {
+            ScrollView(.horizontal) {
+                HStack(spacing: 4) {
+                    ForEach(boardSymbols, id: \.self) { s in
+                        Button { symbol = s } label: {
+                            Image(systemName: s)
+                                .frame(width: 26, height: 26)
+                                .background(symbol == s ? Color.accentColor.opacity(0.25) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 6))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .scrollIndicators(.never)
+            .frame(maxWidth: 330)
+        }
+    }
+
+    @ViewBuilder
+    private var linearSection: some View {
+        Section("Linear") {
+            if !linear.isConfigured {
+                HStack {
+                    Text("Add a Linear API key first.")
+                    Spacer()
+                    Button("Open Settings…") { openSettings() }
+                }
+            } else if let existing, let l = existing.linear {
+                LabeledContent("Team", value: l.teamName)
+                LabeledContent("Project", value: l.projectName ?? "All issues in the team")
+            } else {
+                Picker("Team", selection: $teamID) {
+                    Text("Choose…").tag(String?.none)
+                    ForEach(teams) { Text("\($0.name) (\($0.key))").tag(Optional($0.id)) }
+                }
+                .onChange(of: teamID) { _, new in Task { await loadProjects(new) } }
+                Picker("Project", selection: $projectID) {
+                    Text("All issues in the team").tag(String?.none)
+                    ForEach(projects) { Text($0.name).tag(Optional($0.id)) }
+                }
+                .disabled(teamID == nil)
+                if loadingLinear { ProgressView().controlSize(.small) }
+                if let linearError { Text(linearError).foregroundStyle(.red).font(.caption) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var t3Section: some View {
+        Section("Agents (T3 Code)") {
+            Toggle("Hand cards to T3 Code agents", isOn: $useT3)
+            if useT3 {
+                if t3Projects.isEmpty {
+                    Text(T3Client.isInstalled
+                         ? "No T3 Code projects found. Add the repo in T3 Code first."
+                         : "T3 Code's CLI isn't installed (~/.t3/bin/t3).")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Picker("Repo", selection: $t3ProjectID) {
+                        Text("Choose…").tag(String?.none)
+                        ForEach(t3Projects) { p in
+                            Text("\(p.title) — \(abbreviate(p.workspaceRoot))").tag(Optional(p.id))
+                        }
+                    }
+                    .onChange(of: t3ProjectID) { _, new in
+                        if let root = t3Projects.first(where: { $0.id == new })?.workspaceRoot,
+                           let detected = Git.defaultBranch(root) { baseBranch = detected }
+                    }
+                    TextField("Base branch", text: $baseBranch)
+                    Toggle("Move cards as agents progress", isOn: $autoMove)
+                    Text("Running → In Progress, PR opened → In Review, PR merged → Done. Cards only move forward.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var columnsSection: some View {
+        if kind == .personal {
+            Section {
+                ForEach($columns) { $col in
+                    HStack {
+                        TextField("Name", text: $col.name).labelsHidden()
+                        Picker("Role", selection: $col.role) {
+                            ForEach(ColumnRole.allCases) { Text($0.label).tag($0) }
+                        }
+                        .labelsHidden()
+                        .frame(width: 120)
+                        Button { columns.removeAll { $0.id == col.id } } label: { Image(systemName: "minus.circle") }
+                            .buttonStyle(.borderless)
+                            .disabled(columns.count <= 1)
+                    }
+                }
+                .onMove { columns.move(fromOffsets: $0, toOffset: $1) }
+                Button { columns.append(BoardColumn(name: "New column", role: .todo, colorHex: "#8E8E93")) } label: {
+                    Label("Add Column", systemImage: "plus")
+                }
+            } header: {
+                Text("Columns")
+            } footer: {
+                Text("The role tells agents which column means In Progress, In Review and Done.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } else if !columns.isEmpty {
+            Section("Columns (from Linear)") {
+                ForEach($columns) { $col in
+                    Toggle(isOn: Binding(get: { !col.hidden }, set: { col.hidden = !$0 })) {
+                        HStack {
+                            Circle().fill(Color(hex: col.colorHex) ?? .gray).frame(width: 8, height: 8)
+                            Text(col.name)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: Logic
+
+    private var canSave: Bool {
+        guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        if kind == .linear && isNew && (teamID == nil || !linear.isConfigured) { return false }
+        if useT3 && t3ProjectID == nil { return false }
+        return true
+    }
+
+    private func load() async {
+        t3Projects = T3Client.projects()
+        if let b = existing {
+            name = b.name
+            symbol = b.symbol
+            kind = b.isLinear ? .linear : .personal
+            columns = b.columns
+            if let t = b.t3 {
+                useT3 = true
+                t3ProjectID = t.projectID
+                baseBranch = t.baseBranch
+                autoMove = t.autoMoveCards
+            }
+        }
+        if isNew, let client = linear.client {
+            loadingLinear = true
+            defer { loadingLinear = false }
+            do { teams = try await client.teams() } catch { linearError = error.localizedDescription }
+        }
+    }
+
+    private func loadProjects(_ teamID: String?) async {
+        projectID = nil
+        projects = []
+        guard let teamID, let client = linear.client else { return }
+        loadingLinear = true
+        defer { loadingLinear = false }
+        do {
+            projects = try await client.projects(teamID: teamID)
+                .filter { !["completed", "canceled"].contains($0.state ?? "") }
+            if name.isEmpty, let t = teams.first(where: { $0.id == teamID }) { name = t.name }
+        } catch { linearError = error.localizedDescription }
+    }
+
+    private func save() async {
+        saving = true
+        defer { saving = false }
+        let t3: T3Link? = useT3
+            ? t3Projects.first { $0.id == t3ProjectID }.map {
+                T3Link(projectID: $0.id, projectTitle: $0.title, workspaceRoot: $0.workspaceRoot,
+                       baseBranch: baseBranch.trimmingCharacters(in: .whitespaces), autoMoveCards: autoMove)
+            }
+            : nil
+
+        if var b = existing {
+            b.name = name.trimmingCharacters(in: .whitespaces)
+            b.symbol = symbol
+            b.t3 = t3
+            // Cards in removed columns go to the first remaining one.
+            let keep = Set(columns.map(\.id))
+            if let first = columns.first?.id {
+                for c in store.cards(in: b.id) where !keep.contains(c.columnID) {
+                    store.moveCard(c.id, toColumn: first)
+                }
+            }
+            b.columns = columns
+            store.updateBoard(b)
+            dismiss()
+            return
+        }
+
+        var board = Board(name: name.trimmingCharacters(in: .whitespaces), symbol: symbol,
+                          columns: kind == .personal ? columns : [], t3: t3)
+        if kind == .linear, let team = teams.first(where: { $0.id == teamID }) {
+            let project = projects.first { $0.id == projectID }
+            board.linear = LinearLink(teamID: team.id, teamKey: team.key, teamName: team.name,
+                                      projectID: project?.id, projectName: project?.name)
+        }
+        let created = store.addBoard(board)
+        if created.isLinear { await linear.sync(boardID: created.id) }
+        dismiss()
+    }
+
+    private func abbreviate(_ path: String) -> String {
+        path.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~")
+    }
+}
+
+enum Git {
+    /// The remote's default branch (origin/HEAD), else the checked-out branch.
+    static func defaultBranch(_ repo: String) -> String? {
+        if let ref = run(["-C", repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD"]) {
+            return ref.hasPrefix("origin/") ? String(ref.dropFirst(7)) : ref
+        }
+        return run(["-C", repo, "rev-parse", "--abbrev-ref", "HEAD"])
+    }
+
+    private static func run(_ args: [String]) -> String? {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        p.arguments = args
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = Pipe()
+        guard (try? p.run()) != nil else { return nil }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0 else { return nil }
+        let s = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return s.isEmpty ? nil : s
+    }
+}

@@ -1,0 +1,764 @@
+import SwiftUI
+
+struct BoardView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(LinearSync.self) private var linear
+    @Environment(AgentMonitor.self) private var agents
+    var board: Board
+    @Binding var editingBoard: Board?
+    @State private var search = ""
+    @State private var showDone = true
+    @State private var drag = BoardDragController()
+    @State private var addRequest: UUID?
+
+    private var visibleColumns: [BoardColumn] {
+        board.columns.filter { !$0.hidden && (showDone || ($0.role != .done && $0.role != .canceled)) }
+    }
+
+    private func matches(_ card: Card) -> Bool {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return true }
+        return card.title.localizedCaseInsensitiveContains(q) || card.notes.localizedCaseInsensitiveContains(q)
+            || (card.linear?.identifier.localizedCaseInsensitiveContains(q) ?? false)
+            || card.labels.contains { $0.localizedCaseInsensitiveContains(q) }
+    }
+
+    private func visibleCards(_ columnID: UUID) -> [Card] {
+        store.cards(in: board.id, column: columnID).filter(matches)
+    }
+
+    var body: some View {
+        @Bindable var store = store
+        HStack(spacing: 0) {
+            boardCanvas
+            if store.masterPanelOpen {
+                Rectangle().fill(Theme.hairlineStrong).frame(width: 1)
+                MasterPanel(board: board, editingBoard: $editingBoard)
+                    .frame(width: 380)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+            }
+        }
+        .animation(Theme.springy, value: store.masterPanelOpen)
+        .background(Theme.canvas)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                BoardStatsBar(board: board)
+                banners
+            }
+        }
+        .navigationTitle(board.name)
+        .searchable(text: $search, placement: .toolbar, prompt: "Filter")
+        .toolbar {
+            ToolbarItemGroup {
+                Toggle(isOn: $showDone.animation(Theme.springy)) { Label("Show Done", systemImage: "checkmark.circle") }
+                    .help("Show Done columns")
+                if let url = linearURL {
+                    Link(destination: url) { Label("Open in Linear", systemImage: "arrow.up.right.square") }
+                        .help("Open in Linear")
+                }
+                if board.isLinear {
+                    Button { Task { await linear.sync(boardID: board.id) } } label: {
+                        Label("Sync", systemImage: "arrow.triangle.2.circlepath")
+                            .symbolEffect(.rotate, isActive: linear.isSyncing)
+                    }
+                    .disabled(!linear.isConfigured || linear.isSyncing)
+                    .help("Sync with Linear (⌘R)")
+                }
+                Toggle(isOn: $store.masterPanelOpen) {
+                    Label("Master", systemImage: board.master == nil ? "crown" : "crown.fill")
+                }
+                .help("Talk to this board's master T3 thread (⌥⌘M)")
+                .keyboardShortcut("m", modifiers: [.command, .option])
+                Button { editingBoard = board } label: { Label("Board Settings", systemImage: "slider.horizontal.3") }
+                    .help("Board settings (⇧⌘,)")
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .newCard)) { _ in
+            addRequest = visibleColumns.first(where: { $0.role == .todo })?.id ?? visibleColumns.first?.id
+        }
+    }
+
+    private var boardCanvas: some View {
+        ZStack(alignment: .topLeading) {
+            ScrollView(.horizontal) {
+                HStack(alignment: .top, spacing: 10) {
+                    if board.columns.isEmpty {
+                        SkeletonColumns()
+                    } else {
+                        ForEach(visibleColumns) { column in
+                            ColumnView(board: board, column: column, cards: visibleCards(column.id), drag: drag,
+                                       visibleCards: visibleCards, addRequest: $addRequest)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .frame(maxHeight: .infinity, alignment: .top)
+            }
+            .scrollIndicators(.automatic)
+
+            if let id = drag.cardID, let card = store.card(id) {
+                CardView(card: card, board: board, floating: true)
+                    .frame(width: drag.cardSize.width)
+                    .scaleEffect(drag.settling ? 1 : 1.045)
+                    .rotationEffect(.degrees(drag.settling ? 0 : 2.4))
+                    .shadow(color: .black.opacity(drag.settling ? 0.25 : 0.6),
+                            radius: drag.settling ? 3 : 24, y: drag.settling ? 1 : 16)
+                    .offset(x: drag.origin.x, y: drag.origin.y)
+                    .allowsHitTesting(false)
+                    .zIndex(10)
+            }
+        }
+        .coordinateSpace(name: BoardDragController.space)
+        .onPreferenceChange(CardFramesKey.self) { drag.cardFrames = $0 }
+        .onPreferenceChange(ColumnFramesKey.self) { drag.columnFrames = $0 }
+        .onPreferenceChange(PlaceholderFrameKey.self) { drag.placeholderFrame = $0 }
+    }
+
+    private var linearURL: URL? {
+        // Issue URLs look like https://linear.app/<workspace>/issue/KEY-1/…; reuse the workspace.
+        guard let l = board.linear,
+              let issueURL = store.cards(in: board.id).compactMap(\.linear).first.flatMap({ URL(string: $0.url) }),
+              let ws = issueURL.pathComponents.dropFirst().first else { return nil }
+        return URL(string: "https://linear.app/\(ws)/team/\(l.teamKey)/all")
+    }
+
+    @ViewBuilder
+    private var banners: some View {
+        if board.isLinear && !linear.isConfigured {
+            Banner(text: "Add your Linear API key in Settings (⌘,) to sync this board.", symbol: "key.fill", tint: Theme.amber)
+        } else if let err = board.linear?.lastSyncError {
+            Banner(text: "Linear sync failed: \(err)", symbol: "exclamationmark.triangle.fill", tint: Theme.amber)
+        }
+        if let err = agents.lastError {
+            Banner(text: "T3 Code: \(err)", symbol: "exclamationmark.octagon.fill", tint: Theme.red)
+        }
+    }
+}
+
+struct Banner: View {
+    var text: String
+    var symbol: String
+    var tint: Color
+    var body: some View {
+        Label(text, systemImage: symbol)
+            .font(.callout)
+            .foregroundStyle(tint)
+            .lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 7)
+            .background(tint.opacity(0.1))
+            .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+
+// MARK: Stats bar
+
+struct BoardStatsBar: View {
+    @Environment(AppStore.self) private var store
+    @Environment(LinearSync.self) private var linear
+    @Environment(AgentMonitor.self) private var agents
+    var board: Board
+
+    var body: some View {
+        let cards = store.cards(in: board.id)
+        let running = cards.filter { $0.agent?.status.isActive == true || agents.startingCardIDs.contains($0.id) }.count
+        let waiting = cards.filter { $0.agent?.needsInput == true }
+        let doneIDs = Set(board.columns.filter { $0.role == .done || $0.role == .canceled }.map(\.id))
+        let open = cards.filter { !doneIDs.contains($0.columnID) }.count
+
+        HStack(spacing: 16) {
+            HStack(spacing: 6) {
+                if running > 0 { PulseDot(color: Theme.blue, size: 6) } else { Circle().fill(Theme.textFaint).frame(width: 6, height: 6) }
+                Text("Running").foregroundStyle(Theme.textDim)
+                Text("\(running)").fontWeight(.semibold).foregroundStyle(running > 0 ? Theme.blue : Theme.textDim)
+                    .contentTransition(.numericText())
+            }
+            if !waiting.isEmpty {
+                Button {
+                    store.selectedCardID = waiting.first?.id
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "questionmark.bubble.fill")
+                        Text("Needs you: \(waiting.count)").fontWeight(.semibold)
+                    }
+                    .foregroundStyle(Theme.amber)
+                }
+                .buttonStyle(.plain)
+                .transition(.scale.combined(with: .opacity))
+            }
+            Text("\(open) open").foregroundStyle(Theme.textDim)
+                .contentTransition(.numericText())
+
+            if let l = board.linear {
+                Divider().frame(height: 14)
+                HStack(spacing: 6) {
+                    if linear.isSyncing {
+                        Spinner(color: Theme.indigo, size: 10)
+                        Text("Syncing…").foregroundStyle(Theme.textDim)
+                    } else if l.lastSyncError != nil {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber)
+                        Text("Sync failed").foregroundStyle(Theme.amber)
+                    } else {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green.opacity(0.8))
+                        if let at = l.lastSyncedAt {
+                            TimelineView(.periodic(from: .now, by: 15)) { _ in
+                                Text("Linear synced \(at.formatted(.relative(presentation: .named)))")
+                            }
+                            .foregroundStyle(Theme.textDim)
+                        } else {
+                            Text("Linear").foregroundStyle(Theme.textDim)
+                        }
+                    }
+                    Chip(text: l.projectName ?? l.teamName)
+                }
+            }
+            if let t = board.t3 {
+                Divider().frame(height: 14)
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.left.forwardslash.chevron.right").foregroundStyle(Theme.textDim)
+                    Text(t.projectTitle).foregroundStyle(Theme.text)
+                    Chip(text: t.baseBranch, mono: true, symbol: "arrow.triangle.branch")
+                    if t.autoMoveCards { Chip(text: "auto-move", tint: Theme.green) }
+                }
+            }
+            if board.master != nil {
+                Divider().frame(height: 14)
+                Button { store.masterPanelOpen.toggle() } label: {
+                    MasterStatusLabel(board: board)
+                }
+                .buttonStyle(.plain)
+                .help("Open the master chat")
+            }
+            Spacer()
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Theme.canvas)
+        .overlay(alignment: .bottom) {
+            ZStack {
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+                if linear.isSyncing && board.isLinear { LoadingBar(color: Theme.indigo) }
+            }
+        }
+        .animation(Theme.springy, value: running)
+        .animation(Theme.springy, value: waiting.count)
+    }
+}
+
+// MARK: Column
+
+struct ColumnView: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var column: BoardColumn
+    var cards: [Card]
+    var drag: BoardDragController
+    var visibleCards: (UUID) -> [Card]
+    @Binding var addRequest: UUID?
+
+    @State private var adding = false
+    @State private var newTitle = ""
+    @FocusState private var fieldFocused: Bool
+
+    private var accent: Color { Theme.accent(for: column) }
+    private var isTarget: Bool { drag.isDragging && drag.targetColumn == column.id }
+    private var others: [Card] { cards.filter { $0.id != drag.cardID } }
+
+    var body: some View {
+        Group {
+            if column.collapsed == true { collapsed } else { expanded }
+        }
+        .reportFrame(ColumnFramesKey.self) { [column.id: $0] }
+        .onChange(of: addRequest) { _, req in
+            if req == column.id { adding = true; addRequest = nil }
+        }
+    }
+
+    private var expanded: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header
+            ScrollView(.vertical) {
+                VStack(spacing: 0) {
+                    let gapIndex = isTarget ? drag.targetIndex : -1
+                    let othersIndex = Dictionary(uniqueKeysWithValues: others.enumerated().map { ($1.id, $0) })
+                    ForEach(cards) { card in
+                        if othersIndex[card.id] == gapIndex {
+                            DropGap(height: drag.cardSize.height, color: accent).padding(.bottom, BoardDragController.spacing)
+                        }
+                        cardRow(card, sourceIndex: othersIndex[card.id] ?? cards.firstIndex(of: card) ?? 0)
+                    }
+                    if isTarget && gapIndex >= others.count {
+                        DropGap(height: drag.cardSize.height, color: accent).padding(.bottom, BoardDragController.spacing)
+                    }
+                    if cards.isEmpty && !isTarget {
+                        emptyHint
+                    }
+                    addCard
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 10)
+                .animation(Theme.springy, value: cards.map(\.id))
+            }
+            .scrollIndicators(.never)
+        }
+        .frame(width: 292)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Theme.column)
+        .overlay(alignment: .top) { accent.frame(height: 2) }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10)
+            .strokeBorder(isTarget ? accent.opacity(0.55) : Theme.hairline, lineWidth: isTarget ? 1.2 : 1))
+        .animation(Theme.snappy, value: isTarget)
+    }
+
+    private var header: some View {
+        HStack(spacing: 7) {
+            Circle().fill(accent).frame(width: 7, height: 7)
+            Text(column.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            Text("\(cards.count)").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textFaint)
+                .contentTransition(.numericText())
+                .animation(Theme.snappy, value: cards.count)
+            Spacer()
+            HeaderIconButton(symbol: "plus", help: "Add a card") { adding = true }
+            HeaderIconButton(symbol: "arrow.right.and.line.vertical.and.arrow.left", help: "Collapse column") { setCollapsed(true) }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 13)
+        .padding(.bottom, 10)
+    }
+
+    private var collapsed: some View {
+        VStack(spacing: 10) {
+            HeaderIconButton(symbol: "arrow.left.and.line.vertical.and.arrow.right", help: "Expand column") { setCollapsed(false) }
+            Circle().fill(accent).frame(width: 7, height: 7)
+            Text("\(cards.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
+            Text(column.name)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Theme.text)
+                .fixedSize()
+                .frame(width: 18, height: 140, alignment: .center)
+                .rotationEffect(.degrees(90))
+            Spacer()
+        }
+        .padding(.top, 12)
+        .frame(width: 42)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Theme.column)
+        .overlay(alignment: .top) { accent.frame(height: 2) }
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10)
+            .strokeBorder(isTarget ? accent.opacity(0.7) : Theme.hairline, lineWidth: isTarget ? 1.4 : 1))
+        .contentShape(Rectangle())
+        .onTapGesture { setCollapsed(false) }
+    }
+
+    private func setCollapsed(_ value: Bool) {
+        guard var b = store.board(board.id), let i = b.columns.firstIndex(where: { $0.id == column.id }) else { return }
+        b.columns[i].collapsed = value ? true : nil
+        withAnimation(Theme.springy) { store.updateBoard(b) }
+    }
+
+    @ViewBuilder
+    private func cardRow(_ card: Card, sourceIndex: Int) -> some View {
+        let isDragged = drag.cardID == card.id
+        CardView(card: card, board: board)
+            .reportFrame(CardFramesKey.self) { [card.id: $0] }
+            .opacity(isDragged ? 0 : 1)
+            .frame(height: isDragged ? 0 : nil, alignment: .top)
+            .padding(.bottom, isDragged ? 0 : BoardDragController.spacing)
+            .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity),
+                                    removal: .scale(scale: 0.94).combined(with: .opacity)))
+            .onTapGesture { store.selectedCardID = card.id }
+            .gesture(
+                DragGesture(minimumDistance: 4, coordinateSpace: .named(BoardDragController.space))
+                    .onChanged { value in
+                        if !drag.isDragging {
+                            drag.begin(card: card, sourceIndex: sourceIndex, location: value.startLocation)
+                        }
+                        drag.move(to: value.location, visibleCards: visibleCards)
+                    }
+                    .onEnded { _ in
+                        drag.end { id, columnID, index in
+                            let list = visibleCards(columnID).filter { $0.id != id }
+                            store.moveCard(id, toColumn: columnID, before: index < list.count ? list[index].id : nil)
+                        }
+                    })
+    }
+
+    private var emptyHint: some View {
+        Text("No cards")
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.textFaint)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 18)
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+            .padding(.bottom, BoardDragController.spacing)
+    }
+
+    @ViewBuilder
+    private var addCard: some View {
+        if adding {
+            TextField("Card title", text: $newTitle, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .lineLimit(1...4)
+                .padding(10)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(accent.opacity(0.6), lineWidth: 1))
+                .focused($fieldFocused)
+                .onAppear { fieldFocused = true }
+                .onSubmit {
+                    withAnimation(Theme.springy) {
+                        if store.addCard(title: newTitle, boardID: board.id, columnID: column.id) != nil { newTitle = "" }
+                    }
+                    fieldFocused = true
+                }
+                .onExitCommand { newTitle = ""; adding = false }
+                .onChange(of: fieldFocused) { _, focused in
+                    if !focused && newTitle.trimmingCharacters(in: .whitespaces).isEmpty { adding = false }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+        } else {
+            AddCardButton { adding = true }
+        }
+    }
+}
+
+struct HeaderIconButton: View {
+    var symbol: String
+    var help: String
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(hovering ? Theme.text : Theme.textFaint)
+                .frame(width: 22, height: 22)
+                .background(Color.white.opacity(hovering ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 5))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(Theme.snappy, value: hovering)
+        .help(help)
+    }
+}
+
+struct AddCardButton: View {
+    var action: () -> Void
+    @State private var hovering = false
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                Text("Add card").font(.system(size: 12.5))
+                Spacer()
+            }
+            .foregroundStyle(hovering ? Theme.text : Theme.textFaint)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(hovering ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .animation(Theme.snappy, value: hovering)
+    }
+}
+
+// MARK: Card
+
+struct CardView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
+    var card: Card
+    var board: Board
+    var floating = false
+    @State private var hovering = false
+
+    private var isSelected: Bool { !floating && store.selectedCardID == card.id }
+    private var starting: Bool { agents.startingCardIDs.contains(card.id) }
+    private var role: ColumnRole? { board.columns.first { $0.id == card.columnID }?.role }
+    private var isDone: Bool { role == .done || role == .canceled }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            titleRow
+            chips
+            if board.t3 != nil || card.agent != nil { StagePipeline(card: card, role: role, starting: starting) }
+            statusLine
+            actions
+        }
+        .padding(11)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(hovering && !floating ? Theme.cardHover : Theme.card, in: RoundedRectangle(cornerRadius: 9))
+        .overlay { border }
+        .shimmer(starting)
+        .contentShape(RoundedRectangle(cornerRadius: 9))
+        .shadow(color: .black.opacity(hovering ? 0.35 : 0.18), radius: hovering ? 8 : 2, y: hovering ? 4 : 1)
+        .offset(y: hovering && !floating ? -1 : 0)
+        .onHover { hovering = $0 }
+        .animation(Theme.snappy, value: hovering)
+        .animation(.smooth(duration: 0.35), value: card.agent)
+        .animation(.smooth(duration: 0.35), value: starting)
+        .contextMenu { CardMenu(card: card, board: board) }
+    }
+
+    @ViewBuilder
+    private var border: some View {
+        if card.agent?.needsInput == true {
+            BreathingGlow(color: Theme.amber)
+        } else if starting {
+            RunningBorder(color: Theme.indigo)
+        } else if card.agent?.status.isActive == true {
+            RunningBorder(color: Theme.blue)
+        } else {
+            RoundedRectangle(cornerRadius: 9)
+                .strokeBorder(isSelected ? Theme.blue : (hovering ? Theme.hairlineStrong : Theme.hairline),
+                              lineWidth: isSelected ? 1.5 : 1)
+        }
+    }
+
+    private var titleRow: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Group {
+                if let l = card.linear {
+                    Text("\(Text(l.identifier).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.textFaint))  \(Text(card.title))")
+                } else {
+                    Text(card.title)
+                }
+            }
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(isDone ? Theme.textDim : Theme.text)
+            .lineLimit(3)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            if let l = card.linear, let url = URL(string: l.url) {
+                Button { NSWorkspace.shared.open(url) } label: {
+                    Image(systemName: "arrow.up.right.square").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                }
+                .buttonStyle(.plain)
+                .opacity(hovering ? 1 : 0.5)
+                .help("Open \(l.identifier) in Linear")
+            } else if card.dirty && board.isLinear {
+                Image(systemName: "icloud.and.arrow.up").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                    .help("Not yet in Linear")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var chips: some View {
+        let hasChips = card.priority != .none || card.dueDate != nil || !card.labels.isEmpty || !card.notes.isEmpty
+        if hasChips {
+            HStack(spacing: 5) {
+                if card.priority != .none {
+                    Chip(text: card.priority.label.lowercased(),
+                         tint: card.priority == .urgent || card.priority == .high ? card.priority.tint : nil,
+                         symbol: card.priority.symbol)
+                }
+                ForEach(card.labels.prefix(3), id: \.self) { Chip(text: $0) }
+                if let due = card.dueDate {
+                    Chip(text: DueFormat.text(due), tint: DueFormat.isOverdue(due) && !isDone ? Theme.red : nil, symbol: "calendar")
+                }
+                if !card.notes.isEmpty {
+                    Image(systemName: "text.alignleft").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statusLine: some View {
+        if starting {
+            HStack(spacing: 6) {
+                Spinner(color: Theme.indigo, size: 10)
+                Text("Starting agent in T3…")
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Theme.indigo)
+        } else if let a = card.agent {
+            Group {
+                if a.needsInput {
+                    Text("Waiting for you").fontWeight(.semibold).foregroundStyle(Theme.amber)
+                } else if a.status.isActive {
+                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                        Text("Agent working · \(Elapsed.short(ctx.date.timeIntervalSince(a.startedAt)))")
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(Theme.blue)
+                } else if a.status.isFinishedBadly {
+                    Text(a.status == .missing ? "Thread missing in T3" : "Agent stopped · \(a.status.rawValue)")
+                        .foregroundStyle(Theme.red)
+                } else if let pr = a.pullRequests.first(where: { $0.state == "merged" }) {
+                    Text("Merged · PR #\(pr.number)").foregroundStyle(Theme.purple)
+                } else if let pr = a.pullRequests.first(where: { $0.state == "open" }) {
+                    Text("PR #\(pr.number) open").foregroundStyle(Theme.green)
+                } else {
+                    Text("Agent finished\(a.updatedAt.map { " · " + $0.formatted(.relative(presentation: .named)) } ?? "")")
+                        .foregroundStyle(Theme.textDim)
+                }
+            }
+            .font(.system(size: 12))
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if let a = card.agent {
+            HStack(spacing: 6) {
+                if let pr = a.pullRequests.first(where: { $0.state == "open" }), let url = URL(string: pr.url) {
+                    Button("Review") { NSWorkspace.shared.open(url) }
+                        .buttonStyle(CardButtonStyle(tint: Theme.blue, prominent: true))
+                }
+                Button { T3Client.open(link: a.link) } label: {
+                    Label("Open in T3", systemImage: "arrow.up.forward.app")
+                }
+                .buttonStyle(CardButtonStyle(tint: a.needsInput ? Theme.amber : nil))
+            }
+        } else if board.t3 != nil && !isDone && !starting {
+            Button { Task { await agents.startAgent(cardID: card.id) } } label: {
+                Label("Start", systemImage: "play.fill")
+            }
+            .buttonStyle(CardButtonStyle())
+            .opacity(hovering || floating ? 1 : 0.75)
+        }
+    }
+}
+
+/// Todo · Agent · PR · Merged, like Yardmaster's Plan · Build · AI review · Human · Done.
+struct StagePipeline: View {
+    var card: Card
+    var role: ColumnRole?
+    var starting: Bool
+
+    enum S { case pending, active, done, attention, failed, open }
+
+    private var stages: [(String, S)] {
+        let done = role == .done
+        guard let a = card.agent else {
+            if starting { return [("Todo", .done), ("Agent", .active), ("PR", .pending), ("Merged", .pending)] }
+            return [("Todo", done ? .done : .open), ("Agent", .pending), ("PR", .pending), ("Merged", done ? .done : .pending)]
+        }
+        let agent: S = a.needsInput ? .attention : a.status.isActive ? .active : a.status.isFinishedBadly ? .failed : .done
+        let pr: S = a.hasMergedPR ? .done : a.hasOpenPR ? .open : .pending
+        let merged: S = a.hasMergedPR || done ? .done : .pending
+        return [("Todo", .done), ("Agent", agent), ("PR", pr), ("Merged", merged)]
+    }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(Array(stages.enumerated()), id: \.offset) { i, stage in
+                if i > 0 { Text("·").foregroundStyle(Theme.textFaint) }
+                HStack(spacing: 4) {
+                    indicator(stage.1)
+                    Text(stage.0).foregroundStyle(color(stage.1))
+                        .fontWeight(stage.1 == .active || stage.1 == .attention ? .semibold : .regular)
+                }
+            }
+        }
+        .font(.system(size: 11))
+    }
+
+    @ViewBuilder
+    private func indicator(_ s: S) -> some View {
+        switch s {
+        case .pending: Circle().strokeBorder(Theme.textFaint, lineWidth: 1).frame(width: 7, height: 7)
+        case .done: Circle().fill(Theme.green.opacity(0.85)).frame(width: 7, height: 7)
+        case .open: Circle().strokeBorder(Theme.green, lineWidth: 1.5).frame(width: 7, height: 7)
+        case .active: Spinner(color: Theme.blue, size: 8, lineWidth: 1.5)
+        case .attention: PulseDot(color: Theme.amber, size: 6)
+        case .failed: Image(systemName: "xmark").font(.system(size: 7, weight: .black)).foregroundStyle(Theme.red)
+        }
+    }
+
+    private func color(_ s: S) -> Color {
+        switch s {
+        case .pending: Theme.textFaint
+        case .done: Theme.textDim
+        case .open: Theme.green
+        case .active: Theme.blue
+        case .attention: Theme.amber
+        case .failed: Theme.red
+        }
+    }
+}
+
+// MARK: Skeleton
+
+struct SkeletonColumns: View {
+    var body: some View {
+        ForEach(0..<4, id: \.self) { col in
+            VStack(alignment: .leading, spacing: 8) {
+                RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.07)).frame(width: 90, height: 12)
+                    .padding(.horizontal, 4).padding(.vertical, 6)
+                ForEach(0..<(3 - col % 2), id: \.self) { row in
+                    VStack(alignment: .leading, spacing: 8) {
+                        RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.08)).frame(height: 11)
+                        RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.06)).frame(width: 140 - CGFloat(row * 20), height: 11)
+                        HStack(spacing: 5) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.05)).frame(width: 42, height: 14)
+                            }
+                        }
+                    }
+                    .padding(11)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.hairline))
+                }
+            }
+            .padding(8)
+            .frame(width: 292)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background(Theme.column, in: RoundedRectangle(cornerRadius: 10))
+            .shimmer()
+        }
+    }
+}
+
+// MARK: Context menu
+
+struct CardMenu: View {
+    @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
+    var card: Card
+    var board: Board
+
+    var body: some View {
+        Menu("Move to") {
+            ForEach(board.columns.filter { $0.id != card.columnID }) { col in
+                Button(col.name) { withAnimation(Theme.springy) { store.moveCard(card.id, toColumn: col.id) } }
+            }
+        }
+        Menu("Priority") {
+            ForEach(Priority.allCases) { p in
+                Button { var c = card; c.priority = p; store.updateCard(c) } label: {
+                    Label(p.label, systemImage: p.symbol)
+                }
+            }
+        }
+        Divider()
+        if board.t3 != nil {
+            if let a = card.agent {
+                Button("Open Thread in T3 Code") { T3Client.open(link: a.link) }
+            } else {
+                Button("Start Agent in T3 Code") { Task { await agents.startAgent(cardID: card.id) } }
+            }
+        }
+        if let l = card.linear, let url = URL(string: l.url) {
+            Button("Open \(l.identifier) in Linear") { NSWorkspace.shared.open(url) }
+            Button("Copy \(l.identifier)") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(l.identifier, forType: .string)
+            }
+        }
+        Divider()
+        Button(card.linear != nil ? "Delete (archives in Linear)" : "Delete", role: .destructive) {
+            withAnimation(Theme.springy) { store.deleteCard(card.id) }
+        }
+    }
+}

@@ -1,0 +1,239 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(LinearSync.self) private var linear
+    @Environment(AgentMonitor.self) private var agents
+    @Environment(LocalAPIServer.self) private var api
+    @State private var keyDraft = ""
+    @State private var checking = false
+    @State private var checkResult: String?
+    @State private var checkOK = false
+    @State private var t3ProjectCount = 0
+    @AppStorage("t3Provider") private var t3Provider = ""
+    @AppStorage("t3Model") private var t3Model = ""
+    @State private var registering = false
+    @State private var registerSteps: [MCPSetup.Step] = []
+
+    var body: some View {
+        Form {
+            Section {
+                SecureField("Personal API key", text: $keyDraft, prompt: Text("lin_api_…"))
+                HStack {
+                    Button("Save & Test") { Task { await saveAndTest() } }
+                        .disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty || checking)
+                    if linear.isConfigured {
+                        Button("Remove Key", role: .destructive) {
+                            linear.apiKey = nil
+                            keyDraft = ""
+                            checkResult = nil
+                        }
+                    }
+                    Spacer()
+                    if checking { ProgressView().controlSize(.small) }
+                }
+                if let checkResult {
+                    Label(checkResult, systemImage: checkOK ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                        .foregroundStyle(checkOK ? .green : .red)
+                }
+            } header: {
+                Text("Linear")
+            } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Create a personal API key in Linear → Settings → Security & access. It is stored in your Keychain.")
+                    Link("Open Linear API settings", destination: URL(string: "https://linear.app/settings/account/security")!)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+
+            Section("T3 Code") {
+                LabeledContent("CLI") {
+                    Text(T3Client.isInstalled ? "~/.t3/bin/t3" : "Not found").foregroundStyle(.secondary)
+                }
+                LabeledContent("Projects") { Text("\(t3ProjectCount)").foregroundStyle(.secondary) }
+                LabeledContent("Status") {
+                    Text(agents.t3Reachable == false ? "Not reachable — is T3 Code running?" : "OK")
+                        .foregroundStyle(.secondary)
+                }
+                TextField("Agent provider", text: $t3Provider, prompt: Text("Automatic (e.g. claudeAgent)"))
+                TextField("Agent model", text: $t3Model, prompt: Text("Automatic (e.g. claude-opus-5-5)"))
+                Text("Agent model: leave both empty for automatic, which uses the project's default model, then the "
+                     + "model last used in that project. Set both to always start agents with that provider and model.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            mcpSection
+        }
+        .formStyle(.grouped)
+        .frame(width: 520, height: 600)
+        .onAppear {
+            keyDraft = linear.apiKey ?? ""
+            t3ProjectCount = T3Client.projects().count
+        }
+    }
+
+    private var bridge: String { LocalAPIServer.bridgePath }
+
+    @ViewBuilder
+    private var mcpSection: some View {
+        Section {
+            LabeledContent("Bridge") {
+                Text(bridge).font(.caption.monospaced()).foregroundStyle(.secondary)
+                    .textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+            }
+            LabeledContent("Local server") {
+                if api.isRunning, let port = api.port {
+                    Label("Running on 127.0.0.1:\(String(port)) · \(api.callCount) call(s)", systemImage: "circle.fill")
+                        .foregroundStyle(.green)
+                } else {
+                    Label(api.lastError ?? "Not running", systemImage: "circle").foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Button("Add to T3 Code / Claude Code") { register() }
+                    .disabled(registering || MCPSetup.claudePath() == nil)
+                Spacer()
+                if registering { ProgressView().controlSize(.small) }
+            }
+            ForEach(Array(registerSteps.enumerated()), id: \.offset) { _, step in
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(step.label, systemImage: step.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                        .foregroundStyle(step.ok ? .green : .red)
+                    if !step.output.isEmpty {
+                        Text(step.output).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
+            }
+            snippet("Codex (~/.codex/config.toml)", MCPSetup.codexSnippet(bridge: bridge))
+            snippet("Other MCP clients (JSON)", MCPSetup.jsonSnippet(bridge: bridge))
+        } header: {
+            Text("MCP")
+        } footer: {
+            Text("Lets agents in T3 Code, Claude Code or Codex create boards, add cards, start agents and report "
+                 + "progress. The button registers the bridge with Claude Code for T3 Code's Claude config"
+                 + (MCPSetup.t3ClaudeConfigDir().map { " (\($0.replacingOccurrences(of: MCPSetup.home, with: "~")))" } ?? "")
+                 + " and for your default Claude config"
+                 + (MCPSetup.claudePath() == nil ? ". Claude Code's CLI wasn't found." : "."))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func snippet(_ title: String, _ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(text, forType: .string)
+                }
+                .controlSize(.small)
+            }
+            Text(text).font(.caption.monospaced()).textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(6)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 5))
+        }
+    }
+
+    private func register() {
+        registering = true
+        registerSteps = []
+        let bridge = bridge
+        Task {
+            let steps = await Task.detached { MCPSetup.register(bridge: bridge) }.value
+            registerSteps = steps
+            registering = false
+        }
+    }
+
+    private func saveAndTest() async {
+        checking = true
+        defer { checking = false }
+        let key = keyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            let name = try await LinearClient(apiKey: key).viewerName()
+            linear.apiKey = key
+            checkOK = true
+            checkResult = "Connected as \(name)"
+            await linear.syncAll()
+        } catch {
+            checkOK = false
+            checkResult = error.localizedDescription
+        }
+    }
+}
+
+struct MenuBarView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
+    @Environment(\.openWindow) private var openWindow
+    @AppStorage("quickAddBoard") private var quickAddBoard: String = ""
+    @State private var title = ""
+    @State private var added: String?
+
+    private var targetBoard: Board? {
+        store.board(UUID(uuidString: quickAddBoard)) ?? store.boards.first { !$0.isLinear } ?? store.boards.first
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Quick add").font(.headline)
+            HStack {
+                TextField("New card…", text: $title)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(add)
+                Picker("", selection: Binding(get: { targetBoard?.id.uuidString ?? "" }, set: { quickAddBoard = $0 })) {
+                    ForEach(store.boards) { b in Label(b.name, systemImage: b.symbol).tag(b.id.uuidString) }
+                }
+                .labelsHidden()
+                .frame(width: 120)
+            }
+            if let added { Text(added).font(.caption).foregroundStyle(.secondary) }
+
+            let agentCards = store.cardsWithAgents
+                .filter { $0.agent?.status.isActive == true || $0.agent?.needsInput == true }
+                .sorted { ($0.agent?.needsInput == true ? 0 : 1) < ($1.agent?.needsInput == true ? 0 : 1) }
+            if !agentCards.isEmpty {
+                Divider()
+                Text("Agents").font(.headline)
+                ForEach(agentCards) { card in
+                    Button {
+                        T3Client.open(link: card.agent?.link)
+                    } label: {
+                        HStack {
+                            Image(systemName: card.agent?.symbol ?? "gearshape").foregroundStyle(card.agent?.tint ?? .secondary)
+                            Text(card.title).lineLimit(1)
+                            Spacer()
+                            Text(card.agent?.displayState ?? "").font(.caption).foregroundStyle(.secondary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            Divider()
+            HStack {
+                Button("Open Clawban") {
+                    openWindow(id: "main")
+                    NSApp.activate()
+                }
+                Spacer()
+                Button("Quit") { NSApp.terminate(nil) }
+            }
+        }
+        .padding(14)
+        .frame(width: 340)
+    }
+
+    private func add() {
+        guard let board = targetBoard,
+              let column = board.column(for: .todo) ?? board.column(for: .backlog) ?? board.columns.first(where: { !$0.hidden }),
+              store.addCard(title: title, boardID: board.id, columnID: column.id) != nil else { return }
+        added = "Added to \(board.name) → \(column.name)"
+        title = ""
+    }
+}

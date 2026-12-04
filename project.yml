@@ -1,0 +1,77 @@
+name: Clawban
+options:
+  bundleIdPrefix: com.sidpremkumar
+  deploymentTarget:
+    macOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MACOSX_DEPLOYMENT_TARGET: "15.0"
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    DEVELOPMENT_TEAM: ""
+    ENABLE_HARDENED_RUNTIME: NO
+targets:
+  Clawban:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/Clawban
+    dependencies:
+      # The stdio MCP bridge ships inside the app: Clawban.app/Contents/MacOS/clawban-mcp
+      - target: clawban-mcp
+        embed: true
+        copy:
+          destination: executables
+    info:
+      path: Sources/Clawban/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleURLName: com.sidpremkumar.clawban
+            CFBundleURLSchemes: [clawban]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban
+        PRODUCT_NAME: Clawban
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Clawban
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        INFOPLIST_KEY_NSHumanReadableCopyright: ""
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ENABLE_APP_SANDBOX: NO
+        OTHER_LDFLAGS: "-lsqlite3"
+  clawban-mcp:
+    type: tool
+    platform: macOS
+    sources:
+      - path: Sources/ClawbanMCP
+    settings:
+      base:
+        PRODUCT_NAME: clawban-mcp
+        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.mcp
+  ClawbanTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: Tests/ClawbanTests
+    dependencies:
+      - target: Clawban
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Clawban.app/Contents/MacOS/Clawban"
+schemes:
+  Clawban:
+    build:
+      targets:
+        Clawban: all
+        ClawbanTests: [test]
+    test:
+      targets:
+        - ClawbanTests

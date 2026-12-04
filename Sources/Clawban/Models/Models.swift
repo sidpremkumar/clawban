@@ -1,0 +1,219 @@
+import Foundation
+
+/// What a column means, independent of its name. Linear workflow state types map onto these,
+/// and the agent monitor uses them to move cards (agent started → In Progress, PR merged → Done).
+enum ColumnRole: String, Codable, CaseIterable, Identifiable {
+    case triage, backlog, todo, inProgress, review, done, canceled
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .triage: "Triage"
+        case .backlog: "Backlog"
+        case .todo: "To Do"
+        case .inProgress: "In Progress"
+        case .review: "In Review"
+        case .done: "Done"
+        case .canceled: "Canceled"
+        }
+    }
+
+    /// Linear `WorkflowState.type`: triage, backlog, unstarted, started, completed, canceled.
+    init(linearType: String, name: String) {
+        switch linearType {
+        case "triage": self = .triage
+        case "backlog": self = .backlog
+        case "unstarted": self = .todo
+        case "started": self = name.localizedCaseInsensitiveContains("review") ? .review : .inProgress
+        case "completed": self = .done
+        case "canceled": self = .canceled
+        default: self = .todo
+        }
+    }
+}
+
+struct BoardColumn: Codable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var name: String
+    var role: ColumnRole
+    /// Set on Linear boards: the workflow state this column mirrors.
+    var linearStateID: String?
+    var colorHex: String?
+    var hidden: Bool = false
+    /// Shown as a narrow strip. Optional so older store files still decode.
+    var collapsed: Bool?
+}
+
+struct LinearLink: Codable, Hashable {
+    var teamID: String
+    var teamKey: String
+    var teamName: String
+    /// Optional: limit the board to one Linear project. New cards are created in it.
+    var projectID: String?
+    var projectName: String?
+    var lastSyncedAt: Date?
+    var lastSyncError: String?
+}
+
+struct T3Link: Codable, Hashable {
+    var projectID: String
+    var projectTitle: String
+    var workspaceRoot: String
+    /// Branch new agent worktrees are cut from.
+    var baseBranch: String = "main"
+    /// Move cards between columns as their agent thread progresses.
+    var autoMoveCards: Bool = true
+}
+
+/// The one T3 thread that coordinates a board ("master"). Optional on Board so older store files decode.
+struct MasterLink: Codable, Hashable {
+    var threadID: String
+    var link: String?
+    var startedAt: Date = .now
+}
+
+struct Board: Codable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var name: String
+    var symbol: String = "square.grid.3x1.below.line.grid.1x2"
+    var columns: [BoardColumn]
+    var linear: LinearLink?
+    var t3: T3Link?
+    /// Optional: older store files have no `master` key.
+    var master: MasterLink?
+    var createdAt: Date = .now
+    var sortOrder: Double = 0
+
+    var isLinear: Bool { linear != nil }
+
+    func column(for role: ColumnRole) -> BoardColumn? {
+        columns.first { $0.role == role && !$0.hidden } ?? columns.first { $0.role == role }
+    }
+
+    static func personalColumns() -> [BoardColumn] {
+        [
+            BoardColumn(name: "To Do", role: .todo, colorHex: "#8E8E93"),
+            BoardColumn(name: "Doing", role: .inProgress, colorHex: "#F2C94C"),
+            BoardColumn(name: "Done", role: .done, colorHex: "#5E6AD2"),
+        ]
+    }
+
+    static func projectColumns() -> [BoardColumn] {
+        [
+            BoardColumn(name: "Backlog", role: .backlog, colorHex: "#BEC2C8"),
+            BoardColumn(name: "To Do", role: .todo, colorHex: "#8E8E93"),
+            BoardColumn(name: "In Progress", role: .inProgress, colorHex: "#F2C94C"),
+            BoardColumn(name: "In Review", role: .review, colorHex: "#26B5CE"),
+            BoardColumn(name: "Done", role: .done, colorHex: "#5E6AD2"),
+        ]
+    }
+}
+
+/// Linear's priority scale: 0 none, 1 urgent, 2 high, 3 medium, 4 low.
+enum Priority: Int, Codable, CaseIterable, Identifiable {
+    case none = 0, urgent = 1, high = 2, medium = 3, low = 4
+    var id: Int { rawValue }
+    var label: String {
+        switch self {
+        case .none: "No priority"
+        case .urgent: "Urgent"
+        case .high: "High"
+        case .medium: "Medium"
+        case .low: "Low"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .none: "minus"
+        case .urgent: "exclamationmark.square.fill"
+        case .high: "chart.bar.fill"
+        case .medium: "chart.bar"
+        case .low: "chart.bar.xaxis"
+        }
+    }
+    /// Sort key: urgent first, none last.
+    var rank: Int { self == .none ? 5 : rawValue }
+}
+
+struct CardLinear: Codable, Hashable {
+    var issueID: String
+    var identifier: String
+    var url: String
+    /// Linear's `updatedAt` the last time we saw or wrote the issue.
+    var remoteUpdatedAt: Date?
+}
+
+/// Thread status values from T3 Code.
+enum AgentStatus: String, Codable {
+    case idle, preparing, queued, starting, running, waiting, completed
+    case interrupted, failed, cancelled, rolledBack = "rolled_back"
+    case unknown, missing
+
+    var isActive: Bool { [.preparing, .queued, .starting, .running].contains(self) }
+    var isFinishedBadly: Bool { [.failed, .interrupted, .cancelled, .rolledBack, .missing].contains(self) }
+}
+
+struct PullRequestRef: Codable, Hashable {
+    var number: Int
+    var url: String
+    var state: String?
+    var repository: String?
+}
+
+struct CardAgent: Codable, Hashable {
+    var threadID: String
+    var link: String?
+    var status: AgentStatus = .starting
+    var pendingRequestCount: Int = 0
+    var branch: String?
+    var worktreePath: String?
+    var pullRequests: [PullRequestRef] = []
+    var lastMessage: String?
+    var startedAt: Date = .now
+    var updatedAt: Date?
+
+    var needsInput: Bool { status == .waiting || pendingRequestCount > 0 }
+    var hasMergedPR: Bool { pullRequests.contains { $0.state == "merged" } }
+    var hasOpenPR: Bool { pullRequests.contains { $0.state == "open" } }
+
+    var displayState: String {
+        if needsInput { return "Needs input" }
+        if status.isActive { return "Running" }
+        if hasMergedPR { return "PR merged" }
+        if hasOpenPR { return "PR open" }
+        switch status {
+        case .completed, .idle: return "Finished"
+        case .failed: return "Failed"
+        case .interrupted, .cancelled, .rolledBack: return "Stopped"
+        case .missing: return "Thread missing"
+        default: return status.rawValue.capitalized
+        }
+    }
+}
+
+struct Card: Codable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var boardID: UUID
+    var columnID: UUID
+    var title: String
+    var notes: String = ""
+    var priority: Priority = .none
+    var dueDate: Date?
+    var labels: [String] = []
+    var sortOrder: Double = 0
+    var createdAt: Date = .now
+    var updatedAt: Date = .now
+    var linear: CardLinear?
+    var agent: CardAgent?
+    /// Local edits not yet pushed to Linear.
+    var dirty: Bool = false
+    /// Deleted locally; the Linear issue still has to be archived.
+    var pendingArchive: Bool = false
+}
+
+struct AppData: Codable {
+    var boards: [Board] = []
+    var cards: [Card] = []
+    var version: Int = 1
+}

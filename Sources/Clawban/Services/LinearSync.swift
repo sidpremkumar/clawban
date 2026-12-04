@@ -1,0 +1,223 @@
+import Foundation
+import Observation
+
+/// Two-way sync between Linear-backed boards and Linear.
+///
+/// Each pass, per board: mirror the team's workflow states as columns, push local changes
+/// (creates, edits, moves, deletes → archive), then pull issues. A card with unpushed edits
+/// is never overwritten by a pull; otherwise the newer Linear `updatedAt` wins.
+@MainActor
+@Observable
+final class LinearSync {
+    private(set) var isSyncing = false
+    private(set) var lastError: String?
+    private(set) var lastSyncedAt: Date?
+    var apiKey: String? {
+        didSet { Keychain.set(apiKey, for: "linear-api-key") }
+    }
+
+    @ObservationIgnored private let store: AppStore
+    @ObservationIgnored private var timer: Task<Void, Never>?
+    @ObservationIgnored private var debounce: Task<Void, Never>?
+    @ObservationIgnored private var rerunRequested = false
+
+    static let interval: Duration = .seconds(60)
+
+    init(store: AppStore) {
+        self.store = store
+        self.apiKey = Keychain.get("linear-api-key")
+        store.onLocalLinearChange = { [weak self] in self?.scheduleSoon() }
+    }
+
+    var isConfigured: Bool { !(apiKey ?? "").isEmpty }
+
+    var client: LinearClient? {
+        guard let apiKey, !apiKey.isEmpty else { return nil }
+        return LinearClient(apiKey: apiKey)
+    }
+
+    func start() {
+        timer?.cancel()
+        timer = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.syncAll()
+                try? await Task.sleep(for: LinearSync.interval)
+            }
+        }
+    }
+
+    /// Push local edits shortly after they happen, batching rapid edits.
+    func scheduleSoon() {
+        debounce?.cancel()
+        debounce = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            await self?.syncAll()
+        }
+    }
+
+    func syncAll() async {
+        guard let client else { return }
+        if isSyncing { rerunRequested = true; return }
+        isSyncing = true
+        defer { isSyncing = false }
+        repeat {
+            rerunRequested = false
+            var errors: [String] = []
+            for board in store.boards where board.isLinear {
+                do {
+                    try await sync(boardID: board.id, client: client)
+                    setBoardSync(board.id, error: nil)
+                } catch {
+                    errors.append("\(board.name): \(error.localizedDescription)")
+                    setBoardSync(board.id, error: error.localizedDescription)
+                }
+            }
+            lastError = errors.isEmpty ? nil : errors.joined(separator: "\n")
+            lastSyncedAt = .now
+        } while rerunRequested
+    }
+
+    func sync(boardID: UUID) async {
+        guard let client else { return }
+        do {
+            try await sync(boardID: boardID, client: client)
+            setBoardSync(boardID, error: nil)
+        } catch {
+            setBoardSync(boardID, error: error.localizedDescription)
+        }
+    }
+
+    private func setBoardSync(_ boardID: UUID, error: String?) {
+        store.syncMutate { data in
+            guard let i = data.boards.firstIndex(where: { $0.id == boardID }) else { return }
+            data.boards[i].linear?.lastSyncError = error
+            if error == nil { data.boards[i].linear?.lastSyncedAt = .now }
+        }
+    }
+
+    // MARK: One board
+
+    private func sync(boardID: UUID, client: LinearClient) async throws {
+        guard let link = store.board(boardID)?.linear else { return }
+        let states = try await client.states(teamID: link.teamID)
+        reconcileColumns(boardID: boardID, states: states)
+        try await push(boardID: boardID, link: link, client: client)
+        let issues = try await client.issues(teamID: link.teamID, projectID: link.projectID)
+        pull(boardID: boardID, issues: issues)
+    }
+
+    /// Columns mirror workflow states in Linear's order. Hidden flags survive; cards in a
+    /// column whose state disappeared move to the first column.
+    func reconcileColumns(boardID: UUID, states: [LinearState]) {
+        store.syncMutate { data in
+            guard let bi = data.boards.firstIndex(where: { $0.id == boardID }) else { return }
+            let old = data.boards[bi].columns
+            var columns: [BoardColumn] = []
+            for s in states {
+                if var c = old.first(where: { $0.linearStateID == s.id }) {
+                    c.name = s.name
+                    c.role = ColumnRole(linearType: s.type, name: s.name)
+                    c.colorHex = s.color
+                    columns.append(c)
+                } else {
+                    let role = ColumnRole(linearType: s.type, name: s.name)
+                    columns.append(BoardColumn(name: s.name, role: role, linearStateID: s.id,
+                                               colorHex: s.color, hidden: role == .canceled))
+                }
+            }
+            guard !columns.isEmpty else { return }
+            let keep = Set(columns.map(\.id))
+            let fallback = columns.first(where: { !$0.hidden })?.id ?? columns[0].id
+            for ci in data.cards.indices where data.cards[ci].boardID == boardID && !keep.contains(data.cards[ci].columnID) {
+                data.cards[ci].columnID = fallback
+            }
+            if data.boards[bi].columns != columns { data.boards[bi].columns = columns }
+        }
+    }
+
+    private func push(boardID: UUID, link: LinearLink, client: LinearClient) async throws {
+        // Deletes → archive in Linear (reversible there).
+        for card in store.data.cards where card.boardID == boardID && card.pendingArchive {
+            if let issueID = card.linear?.issueID {
+                try await client.archiveIssue(id: issueID)
+            }
+            store.syncMutate { $0.cards.removeAll { $0.id == card.id } }
+        }
+
+        for card in store.data.cards where card.boardID == boardID && card.dirty && !card.pendingArchive {
+            guard let board = store.board(boardID) else { return }
+            let stateID = board.columns.first { $0.id == card.columnID }?.linearStateID
+            let editedAt = card.updatedAt
+            let result: LinearClient.IssueResult
+            if let issueID = card.linear?.issueID {
+                result = try await client.updateIssue(
+                    id: issueID, stateID: stateID, title: card.title, description: card.notes,
+                    priority: card.priority.rawValue, dueDate: LinearDates.day(card.dueDate))
+            } else {
+                result = try await client.createIssue(
+                    teamID: link.teamID, projectID: link.projectID, stateID: stateID, title: card.title,
+                    description: card.notes, priority: card.priority.rawValue, dueDate: LinearDates.day(card.dueDate))
+            }
+            store.syncMutate { data in
+                guard let i = data.cards.firstIndex(where: { $0.id == card.id }) else { return }
+                data.cards[i].linear = CardLinear(issueID: result.id, identifier: result.identifier,
+                                                  url: result.url, remoteUpdatedAt: LinearDates.parse(result.updatedAt))
+                // An edit made while the request was in flight stays dirty for the next pass.
+                if data.cards[i].updatedAt == editedAt { data.cards[i].dirty = false }
+            }
+        }
+    }
+
+    func pull(boardID: UUID, issues: [LinearIssue]) {
+        store.syncMutate { data in
+            guard let board = data.boards.first(where: { $0.id == boardID }) else { return }
+            let columnForState = Dictionary(board.columns.compactMap { c in c.linearStateID.map { ($0, c.id) } },
+                                            uniquingKeysWith: { a, _ in a })
+            let fallback = board.columns.first(where: { !$0.hidden })?.id ?? board.columns.first?.id
+            var seen = Set<String>()
+
+            for issue in issues where issue.archivedAt == nil {
+                seen.insert(issue.id)
+                guard let columnID = columnForState[issue.state.id] ?? fallback else { continue }
+                let remoteDate = LinearDates.parse(issue.updatedAt)
+                let labels = issue.labels?.nodes.map(\.name) ?? []
+
+                if let i = data.cards.firstIndex(where: { $0.linear?.issueID == issue.id }) {
+                    var c = data.cards[i]
+                    if c.dirty || c.pendingArchive { continue }
+                    if let known = c.linear?.remoteUpdatedAt, let remoteDate, remoteDate <= known { continue }
+                    c.title = issue.title
+                    c.notes = issue.description ?? ""
+                    c.priority = Priority(rawValue: issue.priority) ?? .none
+                    c.dueDate = LinearDates.fromDay(issue.dueDate)
+                    c.labels = labels
+                    if c.columnID != columnID {
+                        c.columnID = columnID
+                        c.sortOrder = issue.sortOrder ?? c.sortOrder
+                    }
+                    c.linear?.remoteUpdatedAt = remoteDate
+                    c.linear?.identifier = issue.identifier
+                    c.linear?.url = issue.url
+                    c.updatedAt = remoteDate ?? .now
+                    data.cards[i] = c
+                } else {
+                    data.cards.append(Card(
+                        boardID: boardID, columnID: columnID, title: issue.title, notes: issue.description ?? "",
+                        priority: Priority(rawValue: issue.priority) ?? .none,
+                        dueDate: LinearDates.fromDay(issue.dueDate), labels: labels,
+                        sortOrder: issue.sortOrder ?? 0, updatedAt: remoteDate ?? .now,
+                        linear: CardLinear(issueID: issue.id, identifier: issue.identifier, url: issue.url,
+                                           remoteUpdatedAt: remoteDate)))
+                }
+            }
+
+            // Issues that left the board's scope in Linear (archived, deleted, moved to another
+            // project or team). Keep cards with an agent still working so their thread isn't lost.
+            data.cards.removeAll { c in
+                guard c.boardID == boardID, let id = c.linear?.issueID else { return false }
+                return !seen.contains(id) && !c.dirty && !c.pendingArchive && c.agent?.status.isActive != true
+            }
+        }
+    }
+}
