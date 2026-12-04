@@ -253,7 +253,17 @@ struct T3Client {
     /// Opens the thread in the T3 Code desktop app (falls back to the web link).
     static func open(link: String?) {
         guard let link, let url = URL(string: link) else { return }
-        NSWorkspaceOpener.open(url)
+        // T3's links are https://app.t3.codes/… URLs. The T3 Code app registers itself for them, so hand the
+        // link straight to the app instead of the default browser (which would bounce through a web page).
+        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.t3tools.t3code") {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.open([url], withApplicationAt: app, configuration: config) { _, error in
+                if error != nil { Task { @MainActor in NSWorkspaceOpener.open(url) } }
+            }
+        } else {
+            NSWorkspaceOpener.open(url)
+        }
     }
 
     // MARK: Process

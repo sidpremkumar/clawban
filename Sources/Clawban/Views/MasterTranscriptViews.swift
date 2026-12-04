@@ -1,0 +1,287 @@
+import AppKit
+import SwiftUI
+
+/// One transcript item. Equatable so SwiftUI skips rows whose item didn't change between polls.
+struct TranscriptRow: View, Equatable {
+    var item: TranscriptItem
+    var onOpenImage: (TranscriptImage) -> Void
+
+    static func == (a: TranscriptRow, b: TranscriptRow) -> Bool { a.item == b.item }
+
+    var body: some View {
+        switch item.kind {
+        case .message(let isUser, let text, let images, let fromAgent):
+            MessageBubble(text: text, isUser: isUser, images: images, fromClawban: fromAgent,
+                          streaming: item.streaming || item.status == .running, onOpenImage: onOpenImage)
+        case .reasoning(let text):
+            ReasoningRow(text: text, live: item.streaming || item.status.isLive)
+        case .tool(let tool):
+            ToolRow(tool: tool, status: item.status)
+        case .request(let text):
+            RequestRow(text: text, waiting: item.status == .waiting)
+        case .notice(let text, let isError):
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle")
+                    .foregroundStyle(isError ? Theme.red : Theme.textFaint)
+                Text(text).foregroundStyle(isError ? Theme.red.opacity(0.9) : Theme.textDim).textSelection(.enabled)
+            }
+            .font(.system(size: 11))
+            .padding(.leading, 4)
+        }
+    }
+}
+
+struct MessageBubble: View {
+    var text: String
+    var isUser: Bool
+    var images: [TranscriptImage] = []
+    var fromClawban = false
+    var streaming = false
+    var onOpenImage: (TranscriptImage) -> Void = { _ in }
+
+    private var rendered: AttributedString {
+        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(text)
+    }
+
+    var body: some View {
+        HStack {
+            if isUser { Spacer(minLength: 40) }
+            VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
+                if fromClawban {
+                    Label("Clawban", systemImage: "bolt.horizontal.circle")
+                        .font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.textFaint)
+                }
+                if !images.isEmpty {
+                    ImageStrip(images: images, alignTrailing: isUser, onOpen: onOpenImage)
+                }
+                if !text.isEmpty || streaming {
+                    HStack(alignment: .lastTextBaseline, spacing: 4) {
+                        Text(rendered)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(Theme.text)
+                            .textSelection(.enabled)
+                            .tint(Theme.cyan)
+                        if streaming { PulseDot(color: Theme.blue, size: 5) }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(isUser ? Theme.blue.opacity(fromClawban ? 0.1 : 0.22) : Theme.card,
+                                in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(isUser ? Theme.blue.opacity(0.35) : Theme.hairline, lineWidth: 0.75))
+                }
+            }
+            if !isUser { Spacer(minLength: 40) }
+        }
+        .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+    }
+}
+
+struct ImageStrip: View {
+    var images: [TranscriptImage]
+    var alignTrailing: Bool
+    var onOpen: (TranscriptImage) -> Void
+
+    var body: some View {
+        VStack(alignment: alignTrailing ? .trailing : .leading, spacing: 3) {
+            HStack(spacing: 6) {
+                ForEach(images) { img in
+                    Button { onOpen(img) } label: {
+                        Group {
+                            if let ns = Thumbnails.image(for: img.url) {
+                                Image(nsImage: ns).resizable().scaledToFit()
+                            } else {
+                                VStack(spacing: 3) {
+                                    Image(systemName: "photo")
+                                    Text(img.name).lineLimit(1).font(.system(size: 9))
+                                }
+                                .foregroundStyle(Theme.textFaint)
+                                .frame(width: 90, height: 70)
+                            }
+                        }
+                        .frame(maxWidth: 160, maxHeight: 120)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .help(img.name)
+                }
+            }
+            if images.contains(where: \.sentAsPath) {
+                Text("sent as file path").font(.system(size: 9.5)).foregroundStyle(Theme.textFaint)
+                    .help("T3's CLI can't attach images, so Clawban saved the image and put its path in the message for the agent to open.")
+            }
+        }
+    }
+}
+
+struct ReasoningRow: View {
+    var text: String
+    var live: Bool
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { withAnimation(Theme.snappy) { expanded.toggle() } } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                    Image(systemName: "brain").font(.system(size: 10))
+                    Text(live ? "Thinking…" : "Thought").font(.system(size: 11, weight: .medium))
+                    if live { Spinner(color: Theme.purple, size: 8) }
+                }
+                .foregroundStyle(Theme.purple.opacity(0.85))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .shimmer(live && !expanded, cornerRadius: 4)
+            if expanded && !text.isEmpty {
+                Text(text)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Theme.textDim)
+                    .textSelection(.enabled)
+                    .padding(.leading, 14)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(Theme.purple.opacity(0.3)).frame(width: 1.5).padding(.leading, 4)
+                    }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct ToolRow: View {
+    var tool: TranscriptTool
+    var status: TranscriptItemStatus
+    @State private var expanded = false
+
+    private var icon: String {
+        switch tool.kind {
+        case .command: "terminal"
+        case .edit: "pencil.line"
+        case .mcp: "wrench.and.screwdriver"
+        case .search: "magnifyingglass"
+        case .web: "globe"
+        case .subagent: "person.2"
+        case .other: "gearshape"
+        }
+    }
+
+    private var summary: AttributedString {
+        (try? AttributedString(markdown: tool.summary)) ?? AttributedString(tool.summary)
+    }
+
+    private var hasDetail: Bool { tool.output != nil || (tool.input.map { $0 != tool.summary } ?? false) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Button { if hasDetail { withAnimation(Theme.snappy) { expanded.toggle() } } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .opacity(hasDetail ? 1 : 0)
+                    Image(systemName: icon).font(.system(size: 10)).frame(width: 12)
+                    Text(summary).font(.system(size: 11.5)).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    statusMark
+                }
+                .foregroundStyle(status.isBad ? Theme.red.opacity(0.9) : Theme.textDim)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(Theme.card.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if expanded {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let input = tool.input, !input.isEmpty, tool.kind != .edit || tool.output == nil {
+                        detail(input, dim: false)
+                    }
+                    if let output = tool.output { detail(output, dim: true) }
+                }
+                .padding(.leading, 18)
+            }
+        }
+    }
+
+    @ViewBuilder private var statusMark: some View {
+        switch status {
+        case .running, .pending: Spinner(color: Theme.blue, size: 9)
+        case .waiting: PulseDot(color: Theme.amber, size: 6)
+        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.red).font(.system(size: 10))
+        case .interrupted, .cancelled: Image(systemName: "stop.circle").foregroundStyle(Theme.textFaint).font(.system(size: 10))
+        default: Image(systemName: "checkmark").foregroundStyle(Theme.green.opacity(0.7)).font(.system(size: 9, weight: .bold))
+        }
+    }
+
+    private func detail(_ s: String, dim: Bool) -> some View {
+        ScrollView([.vertical, .horizontal]) {
+            Text(s)
+                .font(.system(size: 10.5, design: .monospaced))
+                .foregroundStyle(dim ? Theme.textDim : Theme.text)
+                .textSelection(.enabled)
+                .fixedSize()
+                .padding(7)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxHeight: 220)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Color.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+struct RequestRow: View {
+    var text: String
+    var waiting: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(waiting ? "Waiting for your answer" : "Asked", systemImage: "questionmark.bubble.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(waiting ? Theme.amber : Theme.textDim)
+            Text(text).font(.system(size: 12)).foregroundStyle(Theme.text).textSelection(.enabled)
+            if waiting {
+                Text("Answer it in T3 (Open in T3 above), or reply here.").font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
+            }
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.amber.opacity(waiting ? 0.1 : 0.04), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.amber.opacity(waiting ? 0.4 : 0.15), lineWidth: 0.75))
+    }
+}
+
+/// A larger view of an image, opened by clicking a thumbnail.
+struct ImagePreviewSheet: View {
+    var url: URL
+    var name: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text(name).font(.headline).lineLimit(1)
+                Spacer()
+                Button("Open in Preview") { NSWorkspace.shared.open(url) }
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+            if let img = NSImage(contentsOf: url) {
+                Image(nsImage: img).resizable().scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Text("The image file is missing:\n\(url.path)").foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding(14)
+        .frame(minWidth: 520, idealWidth: 820, minHeight: 380, idealHeight: 620)
+    }
+}
+
+struct PreviewTarget: Identifiable {
+    var url: URL
+    var name: String
+    var id: String { url.path }
+}

@@ -209,7 +209,10 @@ func handle(_ msg: [String: Any]) {
             "serverInfo": ["name": "clawban", "version": serverVersion],
             "instructions": "Clawban is the user's kanban app. Use these tools to plan work as boards and cards, "
                 + "link Linear projects, start T3 Code agents on cards, and report progress. Include the "
-                + "clawban:// links from tool results in replies so the user can open the board.",
+                + "clawban:// links from tool results in replies so the user can open the board. "
+                + "Cards are handed to agents that see only the card, so write every card's notes as a complete, "
+                + "explicit brief: Goal, Context, numbered Steps with exact files and commands, Done when "
+                + "(checklist), Verify, Out of scope.",
         ])
     case "ping":
         reply(id, result: [String: Any]())

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import Clawban
 
@@ -178,5 +179,202 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertNil(DeepLink(url: URL(string: "https://board/\(id.uuidString)")!))
         XCTAssertNil(DeepLink(url: URL(string: "clawban://elsewhere/\(id.uuidString)")!))
         XCTAssertTrue(DeepLink.card(id).markdown.contains("(clawban://card/"))
+    }
+
+    // MARK: Board icons
+
+    private func makeBoard(_ store: AppStore, _ name: String = "Icons") -> Board {
+        store.addBoard(Board(name: name, columns: Board.personalColumns()))
+    }
+
+    private func tempFile(_ ext: String, _ data: Data) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("claw-icon-\(UUID()).\(ext)")
+        try data.write(to: url)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    private func pngData() throws -> Data {
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8,
+                                                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+    }
+
+    func testSetBoardIconEmojiThenClear() async throws {
+        let (r, store) = router()
+        let b = makeBoard(store)
+        let set = await call(r, "clawban_set_board_icon", ["board": "icons", "emoji": "🚀 rocket"])
+        XCTAssertFalse(set.isError, set.text)
+        XCTAssertEqual(store.board(b.id)?.icon, .emoji("🚀"))
+        XCTAssertTrue(set.text.contains("clawban://board/\(b.id.uuidString)"))
+        XCTAssertEqual(((set.data as? [String: Any])?["icon"] as? [String: String])?["emoji"], "🚀")
+
+        let notEmoji = await call(r, "clawban_set_board_icon", ["board_id": b.id.uuidString, "emoji": ":tada:"])
+        XCTAssertTrue(notEmoji.isError)
+        let two = await call(r, "clawban_set_board_icon", ["board": "icons", "emoji": "🚀", "clear": true])
+        XCTAssertTrue(two.isError, "Exactly one source")
+        let none = await call(r, "clawban_set_board_icon", ["board": "icons"])
+        XCTAssertTrue(none.isError)
+
+        let cleared = await call(r, "clawban_set_board_icon", ["board_id": b.id.uuidString, "clear": true])
+        XCTAssertFalse(cleared.isError, cleared.text)
+        XCTAssertNil(store.board(b.id)?.icon)
+    }
+
+    func testSetBoardIconRejectsNonHTTPSURL() async {
+        let (r, store) = router()
+        let b = makeBoard(store)
+        for url in ["http://slackmojis.com/emojis/1.gif", "file:///etc/passwd", "not a url"] {
+            let res = await call(r, "clawban_set_board_icon", ["board": b.id.uuidString, "image_url": url])
+            XCTAssertTrue(res.isError, url)
+            XCTAssertTrue(res.text.contains("https"), res.text)
+        }
+        XCTAssertNil(store.board(b.id)?.icon)
+        let created = await call(r, "clawban_create_board", ["name": "Nope", "kind": "personal", "icon_image_url": "http://x.com/a.png"])
+        XCTAssertTrue(created.isError)
+        XCTAssertFalse(store.boards.contains { $0.name == "Nope" }, "A bad icon doesn't leave a board behind")
+    }
+
+    func testSetBoardIconRejectsNonImageFile() async throws {
+        let (r, store) = router()
+        let b = makeBoard(store)
+        let fake = try tempFile("png", Data("definitely not a png".utf8))
+        let res = await call(r, "clawban_set_board_icon", ["board": b.id.uuidString, "image_path": fake.path])
+        XCTAssertTrue(res.isError)
+        XCTAssertNil(store.board(b.id)?.icon)
+        let relative = await call(r, "clawban_set_board_icon", ["board": b.id.uuidString, "image_path": "icon.png"])
+        XCTAssertTrue(relative.isError)
+    }
+
+    func testSetBoardIconImageFileIsStoredAndReplaced() async throws {
+        let (r, store) = router()
+        let b = makeBoard(store)
+        let png = try tempFile("img", try pngData())
+        let res = await call(r, "clawban_set_board_icon", ["board": b.id.uuidString, "image_path": png.path])
+        XCTAssertFalse(res.isError, res.text)
+        let name = try XCTUnwrap(store.board(b.id)?.icon?.imageFileName)
+        XCTAssertTrue(name.hasPrefix(b.id.uuidString + "-") && name.hasSuffix(".png"), name)
+        let file = store.iconsDirectory.appendingPathComponent(name)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+
+        _ = await call(r, "clawban_set_board_icon", ["board": b.id.uuidString, "emoji": "🧹"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "The replaced image is deleted")
+
+        _ = await call(r, "clawban_set_board_icon", ["board": b.id.uuidString, "image_path": png.path])
+        let second = store.iconsDirectory.appendingPathComponent(try XCTUnwrap(store.board(b.id)?.icon?.imageFileName))
+        store.deleteBoard(b.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: second.path), "Deleting the board deletes its image")
+    }
+
+    // MARK: Agent tools
+
+    func testAgentToolsErrorWithoutAgent() async {
+        let (r, store) = router()
+        let b = makeBoard(store, "Agents")
+        _ = store.addCard(title: "No agent here", boardID: b.id, columnID: b.columns[0].id)
+        for (tool, extra) in [("clawban_send_to_agent", ["message": "hi"]), ("clawban_read_agent", [:]), ("clawban_detach_agent", [:])] {
+            var args: [String: Any] = ["card": "No agent here"]
+            args.merge(extra) { a, _ in a }
+            let res = await call(r, tool, args)
+            XCTAssertTrue(res.isError, tool)
+            XCTAssertTrue(res.text.contains("has no agent"), "\(tool): \(res.text)")
+        }
+    }
+
+    func testReadSendAndDetachAgent() async throws {
+        let (r, store) = router()
+        let b = makeBoard(store, "Agents")
+        let card = try XCTUnwrap(store.addCard(title: "Build it", boardID: b.id, columnID: b.columns[0].id))
+        store.setAgent(CardAgent(threadID: "t-1", status: .waiting, branch: "clawban/build"), for: card.id)
+        var sent: [(String, String)] = []
+        r.t3Send = { sent.append(($0, $1)) }
+        r.t3Conversation = { id, n in
+            let msgs = (0..<60).map { T3Message(role: $0 % 2 == 0 ? "user" : "assistant", text: String(repeating: "x", count: 3000)) }
+            return (T3ThreadSnapshot(threadID: id, status: .waiting, pendingRequestCount: 1, branch: "clawban/build",
+                                     pullRequests: [PullRequestRef(number: 7, url: "https://github.com/o/r/pull/7", state: "open")]),
+                    Array(msgs.suffix(n)))
+        }
+        let read = await call(r, "clawban_read_agent", ["card": "build it", "messages": 99])
+        XCTAssertFalse(read.isError, read.text)
+        let d = try XCTUnwrap(read.data as? [String: Any])
+        let messages = try XCTUnwrap(d["messages"] as? [[String: String]])
+        XCTAssertEqual(messages.count, 50, "Capped at 50")
+        XCTAssertLessThanOrEqual(messages[0]["text"]?.count ?? 0, 2001)
+        XCTAssertEqual(d["needs_input"] as? Bool, true)
+        XCTAssertEqual(d["branch"] as? String, "clawban/build")
+        XCTAssertTrue(read.text.contains("clawban://card/\(card.id.uuidString)"))
+
+        let send = await call(r, "clawban_send_to_agent", ["card": card.id.uuidString, "message": "Use option B"])
+        XCTAssertFalse(send.isError, send.text)
+        XCTAssertEqual(sent.first?.0, "t-1")
+        XCTAssertEqual(sent.first?.1, "Use option B")
+
+        let detach = await call(r, "clawban_detach_agent", ["card": card.id.uuidString])
+        XCTAssertFalse(detach.isError, detach.text)
+        XCTAssertNil(store.card(card.id)?.agent)
+    }
+
+    // MARK: Master notifications
+
+    func testMasterNotificationsBaselineAndDedupe() {
+        var n = MasterNotifications()
+        let card = UUID()
+        var a = CardAgent(threadID: "t", status: .waiting, lastMessage: "Which DB?")
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [], "State at launch is only the baseline")
+        a.status = .running
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [])
+
+        a.status = .waiting
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [.needsInput(lastMessage: "Which DB?")])
+        a.status = .running
+        _ = n.observe(cardID: card, agent: a)
+        a.status = .waiting
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [], "The same question isn't sent twice")
+        a.status = .running
+        _ = n.observe(cardID: card, agent: a)
+        a.status = .waiting
+        a.lastMessage = "And which cache?"
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [.needsInput(lastMessage: "And which cache?")], "A new question is")
+
+        a.status = .running
+        _ = n.observe(cardID: card, agent: a)
+        let pr = PullRequestRef(number: 3, url: "https://github.com/o/r/pull/3", state: "open")
+        a.status = .completed
+        a.lastMessage = "Done, PR open."
+        a.pullRequests = [pr]
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [.prOpened(pr), .completed(lastMessage: "Done, PR open.")])
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [], "No change, nothing new")
+
+        var merged = pr
+        merged.state = "merged"
+        a.pullRequests = [merged]
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [.prMerged(merged)])
+        a.pullRequests = [pr]
+        _ = n.observe(cardID: card, agent: a)
+        a.pullRequests = [merged]
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [], "A merge is reported once")
+
+        a.status = .running
+        _ = n.observe(cardID: card, agent: a)
+        a.status = .failed
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [.stopped(.failed)])
+
+        // A new thread on the card starts a new baseline.
+        let fresh = CardAgent(threadID: "t2", status: .waiting)
+        XCTAssertEqual(n.observe(cardID: card, agent: fresh), [])
+    }
+
+    func testMasterNotificationMessageFormat() {
+        let id = UUID()
+        let card = Card(id: id, boardID: UUID(), columnID: UUID(), title: "Explore incorporating Mythos into the planner pipeline today",
+                        linear: CardLinear(issueID: "i", identifier: "PLA-1548", url: "https://linear.app/x"))
+        let line = MasterNotifications.line(for: card, .needsInput(lastMessage: String(repeating: "q", count: 400)))
+        XCTAssertTrue(line.hasPrefix("[Clawban] PLA-1548 \"Explore incorporating Mythos"), line)
+        XCTAssertTrue(line.contains("agent needs your input — \"" + String(repeating: "q", count: 300) + "…\""), line)
+        XCTAssertTrue(line.hasSuffix("Card: clawban://card/\(id.uuidString)."), line)
+        let one = MasterNotifications.message(lines: [line])
+        XCTAssertTrue(one.hasSuffix("Reply with clawban_send_to_agent, read more with clawban_read_agent."))
+        XCTAssertEqual(MasterNotifications.message(lines: [line, line]).split(separator: "\n").count, 3)
     }
 }

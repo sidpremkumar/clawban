@@ -30,6 +30,19 @@ With it, an agent can list boards, create a personal or Linear board (linking an
 creating one), add planned cards, edit and move cards, start T3 agents on cards, report board status, set the
 board's master thread, open the app on a board or card, and delete a personal board (it must repeat the name).
 
+It can also manage the agents working on cards: `clawban_read_agent` returns an agent's status, branch, PRs and
+last messages (default 10, at most 50, each cut to about 2,000 characters), `clawban_send_to_agent` sends it a
+message, and `clawban_detach_agent` stops tracking it (the T3 CLI can't stop or interrupt a thread, so there is
+no stop tool).
+
+Board icons: `clawban_set_board_icon` takes a board (`board` or `board_id`) and exactly one of `emoji`,
+`image_url` (https), `image_path` (absolute local path) or `clear: true`. `clawban_create_board` also accepts
+`icon_emoji` or `icon_image_url`. Images can be PNG, JPEG, GIF (animated in the sidebar) or WebP, up to 5 MB;
+Slack emoji sites such as slackmojis.com give direct image URLs. Images are saved in an `icons` folder next to
+`store.json` as `<board-id>-<random>.<ext>`, and the old file is deleted when the icon changes or the board is
+deleted. In the app, Board Settings has the same choice: an SF Symbol, an emoji, or an image (a file or an
+https URL), with a live preview.
+
 Setup, either way:
 
 - `./scripts/install.sh` registers the installed bridge with Claude Code, both for T3 Code's Claude config
@@ -47,16 +60,41 @@ Tool results include links that open the app:
 **Master session.** Each board can have one master T3 thread that coordinates it. When an agent creates a
 board from a T3 thread, that thread becomes the master by default (the bridge passes `T3CODE_THREAD_ID`).
 Open the master panel on a board to chat with that thread inside Clawban; it can call
-`clawban_board_status` to report on cards, agents and PRs.
+`clawban_board_status` to report on cards, agents and PRs, and `clawban_read_agent`,
+`clawban_send_to_agent` and `clawban_detach_agent` to manage the agents on its cards.
+
+The master panel shows the thread live: assistant text, collapsed "Thinking…" sections, and a compact row for each
+command, file edit and tool call that expands to show its output, plus the run state (working, waiting for your
+input, failed). T3's CLI returns only message text and has no watch mode, so Clawban reads T3's turn items from
+`~/.t3/userdata/statev2.sqlite` read-only: about every 0.4 s while a run is active and every 3 s when idle. If
+that table can't be read, the panel falls back to `t3 thread show`.
+
+Return sends, Shift+Return adds a line. Paste (⌘V), drag in or attach images: T3's CLI can't send images, so
+Clawban saves them to `~/Library/Application Support/Clawban/attachments/` and puts their paths in the message
+for the agent to open (marked "sent as file path"). T3 has no CLI command to stop a run, so there's no Stop button.
+
+Clawban also tells the master when a card's agent needs input, opens a PR, has a PR merged, finishes, or
+fails or is interrupted, by sending a short message to the master thread, for example:
+
+```
+[Clawban] PLA-1548 "Explore incorporating Mythos…": agent needs your input — "<start of its last message>". Card: clawban://card/<id>. Reply with clawban_send_to_agent, read more with clawban_read_agent.
+```
+
+Changes within about 5 seconds are batched into one message, and each change is sent once. The first poll
+after launch only records where agents are, so nothing that happened while Clawban was closed is reported.
+Agents whose thread is the master itself are skipped. Turn it off per board in Board Settings → Master thread.
 
 ## How sync works
 
 - A full pass runs every 60 s, and 1.5 s after any local edit to a Linear card.
-- Each pass mirrors the workflow states as columns, then pushes local changes, then pulls issues.
+- Each pass mirrors the workflow states as columns (names, colors, roles), then pushes local changes, then pulls issues.
 - A card with unpushed edits is never overwritten by a pull. Otherwise the newer Linear `updatedAt` wins.
 - An issue that leaves the board's scope in Linear (archived, deleted, or moved to another project) is
   removed from the board, unless an agent is still running on it.
 - Card order within a column is local. Linear's own ordering is used only when a card first arrives.
+- Column order is local too: reorder columns from a column header's context menu (Move Left / Move Right) or
+  by dragging them in Board Settings. Sync keeps your order and never pushes it to Linear. A workflow state
+  that is new to the board goes right after the column of the state before it in Linear's order.
 
 Data is stored in `~/Library/Application Support/Clawban/store.json` (copied from the old `Clawverview` folder on first launch, if there is one).
 
@@ -82,5 +120,10 @@ open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo
   calls. `DeepLinks.swift`: `clawban://` links. `MCPSetup.swift`: registers the bridge with Claude Code.
 - `Sources/ClawbanMCP/main.swift`: the `clawban-mcp` stdio bridge.
 - `Services/T3Client.swift`: the `t3` CLI wrapper. `AgentMonitor.swift`: starts threads, polls their
-  status, sends notifications, and moves cards.
+  status, sends notifications (to macOS and to the board's master thread), and moves cards.
+  `MasterNotifications.swift`: decides which agent changes the master hears about.
+- `Services/MasterTranscript.swift`: parses T3 turn items into the master chat transcript and reads them
+  incrementally. `MasterAttachments.swift`: composer images. `Views/MasterPanel.swift`, `MasterComposer.swift`,
+  `MasterTranscriptViews.swift`: the master chat.
+- `Services/BoardIcons.swift`: board icon images (validation, https downloads, files in `icons/`).
 - `Views/`: the SwiftUI views.

@@ -1,4 +1,6 @@
+import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct BoardSettingsSheet: View {
     @Environment(AppStore.self) private var store
@@ -15,6 +17,23 @@ struct BoardSettingsSheet: View {
 
     @State private var name = ""
     @State private var symbol = "checklist"
+
+    enum IconMode: String, CaseIterable, Identifiable {
+        case symbol = "Symbol", emoji = "Emoji", image = "Image"
+        var id: String { rawValue }
+    }
+    @State private var iconMode: IconMode = .symbol
+    @State private var emoji = ""
+    @FocusState private var emojiFocused: Bool
+    /// The board's saved image, if it has one.
+    @State private var imageFileName: String?
+    /// A picked or downloaded image, written to disk only on Save.
+    @State private var pendingImage: IconImage?
+    @State private var pendingPreview: NSImage?
+    @State private var imageURL = ""
+    @State private var imageError: String?
+    @State private var loadingImage = false
+    @State private var notifyMaster = true
     @State private var kind: Kind = .personal
     @State private var columns: [BoardColumn] = Board.personalColumns()
 
@@ -40,7 +59,7 @@ struct BoardSettingsSheet: View {
             Form {
                 Section {
                     TextField("Name", text: $name, prompt: Text(kind == .personal ? "Chores" : "Project name"))
-                    symbolPicker
+                    iconPicker
                     if isNew {
                         Picker("Type", selection: $kind) {
                             ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
@@ -55,6 +74,7 @@ struct BoardSettingsSheet: View {
 
                 if kind == .linear { linearSection }
                 t3Section
+                if !isNew { masterSection }
                 columnsSection
             }
             .formStyle(.grouped)
@@ -76,24 +96,130 @@ struct BoardSettingsSheet: View {
 
     // MARK: Sections
 
-    private var symbolPicker: some View {
+    private var chosenIcon: BoardIcon? {
+        switch iconMode {
+        case .symbol: nil
+        case .emoji: BoardIcons.emoji(from: emoji).map { .emoji($0) }
+        case .image: imageFileName.map { .image(fileName: $0) }
+        }
+    }
+
+    private var iconPicker: some View {
         LabeledContent("Icon") {
-            ScrollView(.horizontal) {
-                HStack(spacing: 4) {
-                    ForEach(boardSymbols, id: \.self) { s in
-                        Button { symbol = s } label: {
-                            Image(systemName: s)
-                                .frame(width: 26, height: 26)
-                                .background(symbol == s ? Color.accentColor.opacity(0.25) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 6))
-                        }
-                        .buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    BoardIconPreview(icon: chosenIcon, symbol: symbol, size: 28, directory: store.iconsDirectory,
+                                     pendingImage: iconMode == .image ? pendingPreview : nil)
+                        .frame(width: 36, height: 36)
+                        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                    Picker("Icon type", selection: $iconMode) {
+                        ForEach(IconMode.allCases) { Text($0.rawValue).tag($0) }
                     }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 220)
+                }
+                switch iconMode {
+                case .symbol: symbolPicker
+                case .emoji: emojiPicker
+                case .image: imagePicker
                 }
             }
-            .scrollIndicators(.never)
-            .frame(maxWidth: 330)
         }
+    }
+
+    private var emojiPicker: some View {
+        HStack {
+            TextField("Emoji", text: $emoji, prompt: Text("🚀"))
+                .focused($emojiFocused)
+                .frame(width: 60)
+                .onChange(of: emoji) { _, new in
+                    if new.count > 1 { emoji = String(new.suffix(1)) }  // keep the newest, so typing replaces
+                }
+            Button("Emoji & Symbols…") {
+                emojiFocused = true
+                NSApp.orderFrontCharacterPalette(nil)
+            }
+            if !emoji.isEmpty && BoardIcons.emoji(from: emoji) == nil {
+                Text("Not an emoji").font(.caption).foregroundStyle(.red)
+            }
+        }
+    }
+
+    private var imagePicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Button("Choose Image…", action: chooseImage)
+                if loadingImage { ProgressView().controlSize(.small) }
+            }
+            HStack {
+                TextField("Image URL", text: $imageURL, prompt: Text("https://…"))
+                    .onSubmit { Task { await fetchImage() } }
+                Button("Fetch") { Task { await fetchImage() } }
+                    .disabled(imageURL.trimmingCharacters(in: .whitespaces).isEmpty || loadingImage)
+            }
+            .frame(maxWidth: 330)
+            Text(imageError ?? "PNG, JPEG, GIF or WebP up to 5 MB. GIFs animate.")
+                .font(.caption).foregroundStyle(imageError == nil ? Color.secondary : Color.red)
+        }
+    }
+
+    private func setPending(_ image: IconImage) {
+        pendingImage = image
+        pendingPreview = NSImage(data: image.data)
+        imageError = nil
+    }
+
+    private func chooseImage() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .gif, .webP]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { setPending(try BoardIcons.load(fileURL: url)) } catch { imageError = error.localizedDescription }
+    }
+
+    private func fetchImage() async {
+        loadingImage = true
+        defer { loadingImage = false }
+        do {
+            let url = try BoardIcons.httpsURL(imageURL)
+            setPending(try await BoardIcons.download(url))
+        } catch {
+            imageError = error.localizedDescription
+        }
+    }
+
+    @ViewBuilder
+    private var masterSection: some View {
+        let master = existing.flatMap { store.board($0.id)?.master }
+        Section("Master thread") {
+            LabeledContent("Thread", value: master?.threadID ?? "None")
+            Toggle("Send agent updates to the master", isOn: $notifyMaster)
+                .disabled(master == nil)
+            Text(master == nil
+                 ? "A T3 thread becomes the master when it creates the board or calls clawban_set_master."
+                 : "Tells the master when a card's agent needs input, opens or merges a PR, finishes, or fails.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var symbolPicker: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 4) {
+                ForEach(boardSymbols, id: \.self) { s in
+                    Button { symbol = s } label: {
+                        Image(systemName: s)
+                            .frame(width: 26, height: 26)
+                            .background(symbol == s ? Color.accentColor.opacity(0.25) : .clear,
+                                        in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .scrollIndicators(.never)
+        .frame(maxWidth: 330)
     }
 
     @ViewBuilder
@@ -183,7 +309,7 @@ struct BoardSettingsSheet: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         } else if !columns.isEmpty {
-            Section("Columns (from Linear)") {
+            Section {
                 ForEach($columns) { $col in
                     Toggle(isOn: Binding(get: { !col.hidden }, set: { col.hidden = !$0 })) {
                         HStack {
@@ -192,6 +318,12 @@ struct BoardSettingsSheet: View {
                         }
                     }
                 }
+                .onMove { src, dst in withAnimation(Theme.springy) { columns.move(fromOffsets: src, toOffset: dst) } }
+            } header: {
+                Text("Columns (from Linear)")
+            } footer: {
+                Text("Drag to reorder. The order is kept on this Mac only; Linear's workflow order doesn't change.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -210,6 +342,12 @@ struct BoardSettingsSheet: View {
         if let b = existing {
             name = b.name
             symbol = b.symbol
+            switch b.icon {
+            case .emoji(let e)?: iconMode = .emoji; emoji = e
+            case .image(let name)?: iconMode = .image; imageFileName = name
+            case nil: iconMode = .symbol
+            }
+            notifyMaster = b.notifiesMaster
             kind = b.isLinear ? .linear : .personal
             columns = b.columns
             if let t = b.t3 {
@@ -249,9 +387,12 @@ struct BoardSettingsSheet: View {
             }
             : nil
 
-        if var b = existing {
+        let image = iconMode == .image ? pendingImage : nil
+        if let old = existing, var b = store.board(old.id) ?? existing {
             b.name = name.trimmingCharacters(in: .whitespaces)
             b.symbol = symbol
+            b.icon = chosenIcon
+            b.notifyMaster = notifyMaster ? nil : false
             b.t3 = t3
             // Cards in removed columns go to the first remaining one.
             let keep = Set(columns.map(\.id))
@@ -262,20 +403,30 @@ struct BoardSettingsSheet: View {
             }
             b.columns = columns
             store.updateBoard(b)
+            saveImage(image, for: b.id)
             dismiss()
             return
         }
 
         var board = Board(name: name.trimmingCharacters(in: .whitespaces), symbol: symbol,
                           columns: kind == .personal ? columns : [], t3: t3)
+        board.icon = chosenIcon
         if kind == .linear, let team = teams.first(where: { $0.id == teamID }) {
             let project = projects.first { $0.id == projectID }
             board.linear = LinearLink(teamID: team.id, teamKey: team.key, teamName: team.name,
                                       projectID: project?.id, projectName: project?.name)
         }
         let created = store.addBoard(board)
+        saveImage(image, for: created.id)
         if created.isLinear { await linear.sync(boardID: created.id) }
         dismiss()
+    }
+
+    private func saveImage(_ image: IconImage?, for boardID: UUID) {
+        guard let image else { return }
+        do { try store.setIconImage(image, for: boardID) } catch {
+            NSLog("Clawban: couldn't save board icon: \(error.localizedDescription)")
+        }
     }
 
     private func abbreviate(_ path: String) -> String {

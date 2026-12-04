@@ -1,6 +1,10 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Live state of one master thread, shared by the chat panel and the status chip.
+///
+/// The transcript comes from T3's turn items (see `MasterTranscript`), read incrementally; the thread's link
+/// and PRs come from `t3 thread show`.
 @MainActor
 @Observable
 final class MasterChat {
@@ -13,53 +17,112 @@ final class MasterChat {
         return c
     }
 
+    struct PendingSend: Equatable {
+        var text: String
+        var images: [ComposerImage]
+        /// Highest ordinal before sending; the send is shown until a newer user message appears.
+        var afterOrdinal: Int
+    }
+
     let threadID: String
     private(set) var snapshot: T3ThreadSnapshot?
-    private(set) var messages: [T3Message] = []
+    private(set) var items: [TranscriptItem] = []
+    private(set) var runState: MasterRunState = .idle
     private(set) var error: String?
     private(set) var loaded = false
     /// Message being sent, shown as an optimistic bubble.
-    private(set) var pending: String?
+    private(set) var pending: PendingSend?
+    /// Set when T3's state database can't be read; the transcript then falls back to `t3 thread show` text.
+    private(set) var usingCLIFallback = false
     @ObservationIgnored private var refreshing = false
+    @ObservationIgnored private var polling = false
+    @ObservationIgnored private lazy var reader = T3TurnItemReader(threadID: threadID)
 
     init(threadID: String) { self.threadID = threadID }
 
     var status: AgentStatus? { snapshot?.status }
-    var isActive: Bool { snapshot?.status.isActive == true || pending != nil }
-    var needsInput: Bool { snapshot.map { $0.status == .waiting || $0.pendingRequestCount > 0 } ?? false }
+    var isActive: Bool { runState.isActive || snapshot?.status.isActive == true || pending != nil }
+    var needsInput: Bool {
+        runState == .waitingForInput || snapshot.map { $0.status == .waiting || $0.pendingRequestCount > 0 } ?? false
+    }
 
-    func refresh(messages count: Int = 30) async {
+    /// Refreshes the thread's state (status, link, PRs) through the CLI. Also loads the transcript the first time.
+    func refresh() async {
         guard !refreshing else { return }
         refreshing = true
         defer { refreshing = false }
         do {
-            let r = try await T3Client.conversation(threadID: threadID, messages: count)
+            let r = try await T3Client.conversation(threadID: threadID, messages: usingCLIFallback ? 30 : 0)
             snapshot = r.snapshot
-            if count > 0 { messages = r.messages }
-            error = nil
+            if usingCLIFallback { applyCLIMessages(r.messages) }
+            if error?.hasPrefix("T3:") == true || !usingCLIFallback { error = nil }
         } catch {
             self.error = error.localizedDescription
+        }
+        if !loaded { await pollTranscript() }
+    }
+
+    /// Reads turn items changed since the last poll and merges them in place.
+    func pollTranscript() async {
+        guard !polling, !usingCLIFallback else { return }
+        polling = true
+        defer { polling = false }
+        do {
+            let batch = try await reader.read()
+            var copy = items
+            if MasterTranscript.merge(batch.rows, into: &copy) { items = copy }
+            let state = MasterTranscript.runState(latestRunStatus: batch.latestRunStatus, items: items)
+            if state != runState { runState = state }
+            if let p = pending, items.contains(where: { $0.ordinal > p.afterOrdinal && $0.isUserMessage }) {
+                pending = nil
+            }
+        } catch {
+            usingCLIFallback = true
+            let r = try? await T3Client.conversation(threadID: threadID, messages: 30)
+            if let r { snapshot = r.snapshot; applyCLIMessages(r.messages) }
         }
         loaded = true
     }
 
-    func send(_ text: String) async {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, pending == nil else { return }
-        pending = trimmed
+    private func applyCLIMessages(_ messages: [T3Message]) {
+        let mapped = messages.enumerated().map { i, m in
+            let (text, images) = m.isUser ? MasterTranscript.extractPathImages(m.text) : (m.text, [])
+            return TranscriptItem(id: "cli:\(i)", ordinal: i, status: .completed, streaming: false, updatedAt: "",
+                                  kind: .message(isUser: m.isUser, text: text, images: images, fromAgent: false))
+        }
+        if mapped != items { items = mapped }
+        runState = snapshot.map { s in
+            s.status.isActive ? .running : s.status == .waiting ? .waitingForInput
+                : s.status == .failed ? .failed(nil) : s.status == .completed ? .done : .idle
+        } ?? .idle
+        loaded = true
+    }
+
+    func send(_ text: String, images: [ComposerImage]) async {
+        let message = MasterAttachments.messageText(text, images: images)
+        guard !message.isEmpty, pending == nil else { return }
+        pending = PendingSend(text: text.trimmingCharacters(in: .whitespacesAndNewlines), images: images,
+                              afterOrdinal: items.last?.ordinal ?? -1)
         do {
-            try await T3Client.send(threadID: threadID, message: trimmed)
+            try await T3Client.send(threadID: threadID, message: message)
             error = nil
-            // Give T3 a moment to record the message so the optimistic bubble hands over cleanly.
-            for _ in 0..<5 {
-                await refresh()
-                if messages.contains(where: { $0.isUser && $0.text.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed }) { break }
-                try? await Task.sleep(for: .milliseconds(600))
+            // Poll quickly until T3 records the message so the optimistic bubble hands over cleanly.
+            for _ in 0..<20 where pending != nil {
+                await pollTranscript()
+                if usingCLIFallback { await refresh(); break }
+                try? await Task.sleep(for: .milliseconds(250))
             }
         } catch {
             self.error = error.localizedDescription
         }
         pending = nil
+    }
+}
+
+extension TranscriptItem {
+    var isUserMessage: Bool {
+        if case .message(true, _, _, _) = kind { return true }
+        return false
     }
 }
 
@@ -87,7 +150,8 @@ struct MasterStatusLabel: View {
             .task(id: m.threadID) {
                 // Slow background check; the open panel polls faster.
                 while !Task.isCancelled {
-                    await chat.refresh(messages: chat.loaded ? 0 : 30)
+                    await chat.refresh()
+                    await chat.pollTranscript()
                     try? await Task.sleep(for: .seconds(15))
                 }
             }
@@ -154,7 +218,7 @@ struct MasterPanel: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
             }
-            Button { store.masterPanelOpen = false } label: {
+            Button { withAnimation(Theme.springy) { store.masterPanelOpen = false } } label: {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textDim)
             }
             .buttonStyle(.plain)
@@ -192,7 +256,7 @@ struct MasterPanel: View {
                 }
                 .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
                 .disabled(starting)
-                .shimmer(starting)
+                .shimmer(starting, cornerRadius: 6)
                 Button("Use existing thread…") { pickingThread = true }
                     .buttonStyle(CardButtonStyle())
             }
@@ -245,47 +309,17 @@ struct MasterConversation: View {
     var chat: MasterChat
     @Environment(AppStore.self) private var store
     @State private var draft = ""
-    @FocusState private var composerFocused: Bool
+    @State private var images: [ComposerImage] = []
+    @State private var composerHeight: CGFloat = ComposerTextView.minHeight
+    @State private var composerFocused = false
+    @State private var focusRequest = 0
+    @State private var pinnedToBottom = true
+    @State private var preview: PreviewTarget?
+    @State private var dropTargeted = false
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
-                        if !chat.loaded {
-                            ForEach(0..<3, id: \.self) { i in
-                                RoundedRectangle(cornerRadius: 10).fill(Theme.card)
-                                    .frame(width: [220, 280, 160][i], height: 44)
-                                    .frame(maxWidth: .infinity, alignment: i == 1 ? .trailing : .leading)
-                                    .shimmer()
-                            }
-                        } else if chat.messages.isEmpty && chat.pending == nil {
-                            Text(chat.snapshot?.status == .missing ? "T3 can't find this thread any more."
-                                 : "No messages yet.")
-                                .font(.callout).foregroundStyle(Theme.textDim)
-                                .frame(maxWidth: .infinity).padding(.top, 30)
-                        }
-                        ForEach(Array(chat.messages.enumerated()), id: \.offset) { _, m in
-                            MessageBubble(text: m.text, isUser: m.isUser)
-                        }
-                        if let p = chat.pending {
-                            MessageBubble(text: p, isUser: true).shimmer().opacity(0.8)
-                        }
-                        if chat.snapshot?.status.isActive == true && chat.pending == nil {
-                            HStack(spacing: 6) {
-                                Spinner(color: Theme.blue, size: 10)
-                                Text("Working…").font(.caption).foregroundStyle(Theme.textDim)
-                            }
-                            .padding(.leading, 4)
-                        }
-                        Color.clear.frame(height: 1).id("bottom")
-                    }
-                    .padding(12)
-                }
-                .onChange(of: chat.messages.count) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
-                .onChange(of: chat.pending) { _, _ in withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
-                .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
-            }
+            transcript
             if let e = chat.error {
                 Label(e, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(Theme.amber).lineLimit(3)
@@ -293,90 +327,251 @@ struct MasterConversation: View {
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(Theme.amber.opacity(0.08))
             }
+            RunStateBar(state: chat.runState, sending: chat.pending != nil)
             Rectangle().fill(Theme.hairline).frame(height: 1)
             composer
         }
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.blue, style: StrokeStyle(lineWidth: 2, dash: [6]))
+                    .background(Theme.blue.opacity(0.06))
+                    .overlay(Label("Drop images to attach", systemImage: "photo.on.rectangle").foregroundStyle(Theme.blue))
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [.image, .fileURL], isTargeted: $dropTargeted) { providers in
+            handleDrop(providers)
+        }
+        .sheet(item: $preview) { p in ImagePreviewSheet(url: p.url, name: p.name) }
+        // Transcript: fast while a run is active, slow when idle.
         .task(id: chat.threadID) {
+            while !Task.isCancelled {
+                await chat.pollTranscript()
+                let fast = chat.isActive || chat.needsInput
+                try? await Task.sleep(for: .milliseconds(fast ? 400 : 3000))
+            }
+        }
+        // Thread state (link, PRs, status) through the CLI, less often.
+        .task(id: "cli-" + chat.threadID) {
             while !Task.isCancelled {
                 await chat.refresh()
                 if let link = chat.snapshot?.link, let m = store.board(board.id)?.master,
                    m.threadID == chat.threadID, m.link != link {
                     store.setMaster(MasterLink(threadID: m.threadID, link: link, startedAt: m.startedAt), for: board.id)
                 }
-                let fast = chat.isActive || chat.needsInput
-                try? await Task.sleep(for: .seconds(fast ? 3 : 15))
+                try? await Task.sleep(for: .seconds(chat.isActive ? 5 : 15))
             }
         }
     }
 
-    private var composer: some View {
-        VStack(alignment: .trailing, spacing: 6) {
-            ZStack(alignment: .topLeading) {
-                if draft.isEmpty {
-                    Text("Message the master…").foregroundStyle(Theme.textFaint)
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .allowsHitTesting(false)
+    // MARK: Transcript
+
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    if !chat.loaded {
+                        ForEach(0..<3, id: \.self) { i in
+                            RoundedRectangle(cornerRadius: 10).fill(Theme.card)
+                                .frame(width: [220, 280, 160][i], height: 44)
+                                .frame(maxWidth: .infinity, alignment: i == 1 ? .trailing : .leading)
+                                .shimmer()
+                        }
+                    } else if chat.items.isEmpty && chat.pending == nil {
+                        Text(chat.snapshot?.status == .missing ? "T3 can't find this thread any more."
+                             : "No messages yet.")
+                            .font(.callout).foregroundStyle(Theme.textDim)
+                            .frame(maxWidth: .infinity).padding(.top, 30)
+                    }
+                    ForEach(chat.items) { item in
+                        TranscriptRow(item: item, onOpenImage: { img in preview = PreviewTarget(url: img.url, name: img.name) })
+                            .equatable()
+                    }
+                    if let p = chat.pending {
+                        MessageBubble(text: p.text, isUser: true,
+                                      images: p.images.map { TranscriptImage(id: $0.id.uuidString, name: $0.url.lastPathComponent,
+                                                                             url: $0.url, sentAsPath: true) })
+                            .shimmer().opacity(0.8)
+                    }
+                    Color.clear.frame(height: 1).id("bottom")
                 }
-                TextEditor(text: $draft)
-                    .scrollContentBackground(.hidden)
-                    .focused($composerFocused)
-                    .frame(minHeight: 38, maxHeight: 120)
-                    .fixedSize(horizontal: false, vertical: true)
+                .padding(12)
             }
-            .font(.system(size: 12.5))
-            .foregroundStyle(Theme.text)
+            .defaultScrollAnchor(.bottom)
+            .onScrollGeometryChange(for: Bool.self) { g in
+                g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 60
+            } action: { _, atBottom in
+                pinnedToBottom = atBottom
+            }
+            .onChange(of: chat.items.last) { _, _ in
+                if pinnedToBottom { proxy.scrollTo("bottom", anchor: .bottom) }
+            }
+            .onChange(of: chat.pending) { _, p in
+                if p != nil { pinnedToBottom = true; withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            }
+            .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+            .overlay(alignment: .bottomTrailing) {
+                if !pinnedToBottom && chat.loaded {
+                    Button {
+                        pinnedToBottom = true
+                        withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                    } label: {
+                        Image(systemName: "arrow.down").font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Theme.text)
+                            .frame(width: 26, height: 26)
+                            .background(Theme.cardHover, in: Circle())
+                            .overlay(Circle().strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Jump to latest")
+                    .padding(10)
+                }
+            }
+        }
+    }
+
+    // MARK: Composer
+
+    private var canSend: Bool {
+        chat.pending == nil && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty)
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
+                if !images.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(images) { img in
+                                ComposerThumbnail(image: img, onRemove: { remove(img) },
+                                                  onOpen: { preview = PreviewTarget(url: img.url, name: img.url.lastPathComponent) })
+                            }
+                        }
+                        .padding(.top, 5).padding(.trailing, 5)
+                    }
+                }
+                ZStack(alignment: .topLeading) {
+                    if draft.isEmpty {
+                        Text(images.isEmpty ? "Message the master…" : "Add a message, or just send the images")
+                            .font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
+                            .padding(.leading, 4).padding(.top, 1)
+                            .allowsHitTesting(false)
+                    }
+                    ComposerTextView(text: $draft, height: $composerHeight, focusRequest: focusRequest,
+                                     onSubmit: send,
+                                     onImages: { images.append(contentsOf: $0) },
+                                     onFocusChange: { composerFocused = $0 })
+                        .frame(height: composerHeight)
+                }
+            }
             .padding(8)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(composerFocused ? Theme.blue.opacity(0.5) : Theme.hairlineStrong, lineWidth: 0.75))
-            HStack {
-                Text("⌘↩ to send").font(.caption2).foregroundStyle(Theme.textFaint)
+            HStack(spacing: 8) {
+                Button(action: pickImages) {
+                    Image(systemName: "paperclip").foregroundStyle(Theme.textDim)
+                }
+                .buttonStyle(.plain)
+                .help("Attach images (or paste ⌘V / drag them in)")
+                Text("⏎ send · ⇧⏎ new line").font(.caption2).foregroundStyle(Theme.textFaint)
                 Spacer()
-                Button {
-                    send()
-                } label: {
+                Button(action: send) {
                     Label("Send", systemImage: "paperplane.fill")
                 }
                 .buttonStyle(CardButtonStyle(tint: Theme.blue, prominent: true))
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || chat.pending != nil)
+                .disabled(!canSend)
             }
         }
         .padding(10)
     }
 
     private func send() {
-        let text = draft
+        guard canSend else { return }
+        let text = draft, imgs = images
         draft = ""
-        Task { await chat.send(text) }
+        images = []
+        pinnedToBottom = true
+        Task { await chat.send(text, images: imgs) }
+    }
+
+    private func remove(_ img: ComposerImage) {
+        images.removeAll { $0.id == img.id }
+        MasterAttachments.discard(img)
+    }
+
+    private func pickImages() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "Attach"
+        guard panel.runModal() == .OK else { return }
+        images += panel.urls.compactMap(MasterAttachments.copy(file:))
+        focusRequest += 1
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        var handled = false
+        for p in providers {
+            if p.canLoadObject(ofClass: URL.self) {
+                handled = true
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, url.isFileURL, MasterAttachments.isImageFile(url) else { return }
+                    Task { @MainActor in
+                        if let img = MasterAttachments.copy(file: url) { images.append(img) }
+                    }
+                }
+            } else if p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                handled = true
+                p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                    guard let data, let ns = NSImage(data: data) else { return }
+                    Task { @MainActor in
+                        if let img = MasterAttachments.save(image: ns) { images.append(img) }
+                    }
+                }
+            }
+        }
+        return handled
     }
 }
 
-struct MessageBubble: View {
-    var text: String
-    var isUser: Bool
-
-    private var rendered: AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
-    }
+/// The overall state of the master's latest run, shown above the composer.
+struct RunStateBar: View {
+    var state: MasterRunState
+    var sending: Bool
 
     var body: some View {
-        HStack {
-            if isUser { Spacer(minLength: 40) }
-            Text(rendered)
-                .font(.system(size: 12.5))
-                .foregroundStyle(Theme.text)
-                .textSelection(.enabled)
-                .tint(Theme.cyan)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(isUser ? Theme.blue.opacity(0.22) : Theme.card, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(isUser ? Theme.blue.opacity(0.35) : Theme.hairline, lineWidth: 0.75))
-            if !isUser { Spacer(minLength: 40) }
+        Group {
+            if sending {
+                row(Spinner(color: Theme.blue, size: 9), "Sending…", Theme.blue)
+            } else {
+                switch state {
+                case .running: row(Spinner(color: Theme.blue, size: 9), "Working…", Theme.blue)
+                case .waitingForInput: row(PulseDot(color: Theme.amber, size: 6), "Waiting for your input", Theme.amber)
+                case .failed(let msg):
+                    row(Image(systemName: "xmark.octagon.fill").foregroundStyle(Theme.red), "Run failed" + (msg.map { ": " + $0 } ?? ""), Theme.red)
+                case .interrupted:
+                    row(Image(systemName: "stop.circle").foregroundStyle(Theme.textDim), "Interrupted", Theme.textDim)
+                case .done, .idle:
+                    EmptyView()
+                }
+            }
         }
-        .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+        .animation(Theme.snappy, value: state)
+    }
+
+    private func row(_ icon: some View, _ text: String, _ color: Color) -> some View {
+        HStack(spacing: 6) {
+            icon
+            Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(color).lineLimit(2)
+            Spacer()
+        }
+        .padding(.horizontal, 12).padding(.vertical, 5)
+        .background(color.opacity(0.06))
+        .shimmer(state == .running || sending, cornerRadius: 0)
     }
 }
 

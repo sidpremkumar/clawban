@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 import UserNotifications
 
 /// Starts T3 Code threads for cards and keeps their status current by polling `t3 thread show`.
@@ -13,8 +14,23 @@ final class AgentMonitor {
     @ObservationIgnored private let store: AppStore
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var lastSlowPoll: [UUID: Date] = [:]
+    @ObservationIgnored private var masterState = MasterNotifications()
+    /// Master messages waiting to be batched, per master thread id.
+    @ObservationIgnored private var masterOutbox: [String: [String]] = [:]
+    @ObservationIgnored private var masterFlush: Task<Void, Never>?
+    @ObservationIgnored var masterBatchDelay: Duration = .seconds(5)
+    /// Sends a message to a T3 thread; replaced in tests.
+    @ObservationIgnored var sendToThread: @Sendable (_ threadID: String, _ message: String) async throws -> Void = {
+        try await T3Client.send(threadID: $0, message: $1)
+    }
+    nonisolated private static let log = Logger(subsystem: "Clawban", category: "AgentMonitor")
+    /// gh details (title, checks, review) for every PR the board's agents opened.
+    let prs = PullRequestCache()
 
-    init(store: AppStore) { self.store = store }
+    init(store: AppStore) {
+        self.store = store
+        if ClawbanApp.isDemo { prs.seed(DemoData.pullRequestDetails) }
+    }
 
     func start() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
@@ -25,6 +41,7 @@ final class AgentMonitor {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
+        prs.start { [store] in store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] } }
     }
 
     // MARK: Starting work
@@ -65,7 +82,9 @@ final class AgentMonitor {
                 prompt: Self.prompt(for: card, board: board, extra: extraInstructions),
                 baseBranch: useWorktree ? t3.baseBranch : nil,
                 branch: useWorktree ? Self.branchName(for: card) : nil)
-            store.setAgent(CardAgent(threadID: result.id, link: result.link, status: .starting), for: cardID)
+            let agent = CardAgent(threadID: result.id, link: result.link, status: .starting)
+            store.setAgent(agent, for: cardID)
+            masterState.setBaseline(cardID: cardID, agent: agent)
             lastError = nil
             if t3.autoMoveCards { advance(cardID, to: .inProgress) }
             await refresh(cardID: cardID)
@@ -87,6 +106,7 @@ final class AgentMonitor {
 
     func detach(cardID: UUID) {
         store.setAgent(nil, for: cardID)
+        masterState.forget(cardID: cardID)
     }
 
     // MARK: Polling
@@ -123,6 +143,8 @@ final class AgentMonitor {
         guard var agent = store.card(cardID)?.agent, agent.threadID == old.threadID else { return }
         agent.status = snap.status
         agent.pendingRequestCount = snap.pendingRequestCount
+        let waiting = await Task.detached { T3WaitingRequests.waiting(threadID: old.threadID) }.value
+        agent.waitingRequest = (waiting?.count ?? 0) > 0 ? (waiting?.title ?? "Needs your input") : nil
         agent.link = snap.link ?? agent.link
         agent.branch = snap.branch ?? agent.branch
         agent.worktreePath = snap.worktreePath ?? agent.worktreePath
@@ -130,7 +152,45 @@ final class AgentMonitor {
         agent.lastMessage = snap.lastAssistantMessage ?? agent.lastMessage
         agent.updatedAt = snap.updatedAt
         if agent != old { store.setAgent(agent, for: cardID) }
+        let newPRs = agent.pullRequests.filter { !old.pullRequests.contains($0) }.map(\.url)
+        if !newPRs.isEmpty { let prs = prs; Task { await prs.refresh(newPRs, force: true) } }
         transitions(card: card, old: old, new: agent)
+        notifyMaster(card: store.card(cardID) ?? card, agent: agent)
+    }
+
+    // MARK: Master notifications
+
+    /// Queue master messages for this card's new transitions. Every refresh feeds the state (so the first
+    /// one after launch is the baseline), even when the board has no master or notifications are off.
+    private func notifyMaster(card: Card, agent: CardAgent) {
+        let events = masterState.observe(cardID: card.id, agent: agent)
+        guard !events.isEmpty, let board = store.board(card.boardID), board.notifiesMaster,
+              let master = board.master?.threadID, master != agent.threadID else { return }
+        masterOutbox[master, default: []] += events.map { MasterNotifications.line(for: card, $0) }
+        guard masterFlush == nil else { return }
+        let delay = masterBatchDelay
+        masterFlush = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            self?.flushMasterOutbox()
+        }
+    }
+
+    /// Send what's queued, one message per master thread. Sends run on their own so polling never waits on them.
+    func flushMasterOutbox() {
+        masterFlush = nil
+        let outbox = masterOutbox
+        masterOutbox = [:]
+        let send = sendToThread
+        for (thread, lines) in outbox where !lines.isEmpty {
+            let message = MasterNotifications.message(lines: lines)
+            Task.detached {
+                do {
+                    try await send(thread, message)
+                } catch {
+                    Self.log.error("Couldn't notify master thread \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                }
+            }
+        }
     }
 
     private func transitions(card: Card, old: CardAgent, new: CardAgent) {

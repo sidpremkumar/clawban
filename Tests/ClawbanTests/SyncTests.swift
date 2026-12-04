@@ -119,4 +119,152 @@ final class SyncTests: XCTestCase {
         card.linear = CardLinear(issueID: "x", identifier: "ENG-42", url: "")
         XCTAssertEqual(AgentMonitor.branchName(for: card), "clawban/eng-42-fix-the-login-page")
     }
+
+    // MARK: Column order
+
+    private func names(_ store: AppStore, _ id: UUID) -> [String] { store.board(id)!.columns.map(\.name) }
+
+    func testReorderedColumnsSurviveReconcile() {
+        let store = tempStore()
+        let sync = LinearSync(store: store)
+        let board = linearBoard(store, sync)
+        // Put In Review after Done.
+        store.moveColumns(boardID: board.id, from: [2], to: 4)
+        XCTAssertEqual(names(store, board.id), ["Todo", "In Progress", "Done", "In Review", "Canceled"])
+        let ids = store.board(board.id)!.columns.map(\.id)
+        var recolored = states
+        recolored[2].color = "#123456"
+        sync.reconcileColumns(boardID: board.id, states: recolored)
+        XCTAssertEqual(names(store, board.id), ["Todo", "In Progress", "Done", "In Review", "Canceled"])
+        XCTAssertEqual(store.board(board.id)!.columns.map(\.id), ids)
+        XCTAssertEqual(store.board(board.id)!.columns[3].colorHex, "#123456")
+    }
+
+    func testNewStateGoesAfterItsLinearPredecessor() {
+        let store = tempStore()
+        let sync = LinearSync(store: store)
+        let board = linearBoard(store, sync)
+        // User order: Todo, Done, In Progress, In Review, Canceled.
+        store.moveColumns(boardID: board.id, from: [3], to: 1)
+        XCTAssertEqual(names(store, board.id), ["Todo", "Done", "In Progress", "In Review", "Canceled"])
+        var more = states
+        more.insert(LinearState(id: "s-qa", name: "QA", type: "started", position: 3.5, color: "#00ff00"), at: 3)
+        more.insert(LinearState(id: "s-tri", name: "Triage", type: "triage", position: 0, color: "#ff0000"), at: 0)
+        more.insert(LinearState(id: "s-merge", name: "Merging", type: "started", position: 3.7, color: "#0000ff"), at: 5)
+        sync.reconcileColumns(boardID: board.id, states: more)
+        XCTAssertEqual(names(store, board.id),
+                       ["Triage", "Todo", "Done", "In Progress", "In Review", "QA", "Merging", "Canceled"])
+    }
+
+    func testRemovedStateIsDropped() {
+        let store = tempStore()
+        let sync = LinearSync(store: store)
+        let board = linearBoard(store, sync)
+        store.moveColumns(boardID: board.id, from: [2], to: 0)
+        let review = store.board(board.id)!.columns[0].id
+        let card = store.addCard(title: "R", boardID: board.id, columnID: review)!
+        sync.reconcileColumns(boardID: board.id, states: states.filter { $0.id != "s-rev" })
+        XCTAssertEqual(names(store, board.id), ["Todo", "In Progress", "Done", "Canceled"])
+        XCTAssertEqual(store.card(card.id)!.columnID, store.board(board.id)!.columns[0].id)
+    }
+
+    func testMoveColumnSkipsHiddenAndStopsAtEnds() {
+        let store = tempStore()
+        let sync = LinearSync(store: store)
+        let board = linearBoard(store, sync)
+        let cols = board.columns
+        let (todo, review, done, canceled) = (cols[0].id, cols[2].id, cols[3].id, cols[4].id)
+        // Canceled is hidden, so Done is the last shown column.
+        XCTAssertFalse(store.canMoveColumn(boardID: board.id, columnID: done, by: 1))
+        XCTAssertFalse(store.moveColumn(boardID: board.id, columnID: done, by: 1))
+        XCTAssertFalse(store.moveColumn(boardID: board.id, columnID: todo, by: -1))
+        XCTAssertFalse(store.moveColumn(boardID: board.id, columnID: canceled, by: -1))
+        XCTAssertEqual(names(store, board.id), ["Todo", "In Progress", "In Review", "Done", "Canceled"])
+
+        XCTAssertTrue(store.moveColumn(boardID: board.id, columnID: review, by: 1))
+        XCTAssertEqual(names(store, board.id), ["Todo", "In Progress", "Done", "In Review", "Canceled"])
+        XCTAssertTrue(store.moveColumn(boardID: board.id, columnID: todo, by: 1))
+        XCTAssertEqual(names(store, board.id), ["In Progress", "Todo", "Done", "In Review", "Canceled"])
+        XCTAssertTrue(store.moveColumn(boardID: board.id, columnID: review, by: -3))
+        XCTAssertEqual(names(store, board.id), ["In Review", "In Progress", "Todo", "Done", "Canceled"])
+
+        // With Done also off screen, moving Todo right steps past it to the end.
+        store.moveColumns(boardID: board.id, from: [0], to: 5)
+        XCTAssertEqual(names(store, board.id), ["In Progress", "Todo", "Done", "Canceled", "In Review"])
+        let shown = Set(store.board(board.id)!.columns.filter { $0.id != done && !$0.hidden }.map(\.id))
+        XCTAssertTrue(store.moveColumn(boardID: board.id, columnID: todo, by: 1, among: shown))
+        XCTAssertEqual(names(store, board.id), ["In Progress", "Done", "Canceled", "In Review", "Todo"])
+        XCTAssertFalse(store.canMoveColumn(boardID: board.id, columnID: todo, by: 1, among: shown))
+    }
+
+    func testColumnMovesDoNotDirtyCardsOrTriggerSync() {
+        let store = tempStore()
+        let sync = LinearSync(store: store)
+        let board = linearBoard(store, sync)
+        sync.pull(boardID: board.id, issues: [issue("1", title: "A", state: "s-todo", updated: "2026-12-01T10:00:00.000Z")])
+        var pinged = false
+        store.onLocalLinearChange = { pinged = true }
+        store.moveColumn(boardID: board.id, columnID: board.columns[0].id, by: 1)
+        store.moveColumns(boardID: board.id, from: [3], to: 0)
+        XCTAssertFalse(pinged)
+        XCTAssertTrue(store.cards(in: board.id).allSatisfy { !$0.dirty })
+    }
+
+    func testColumnOrderMapsShownIndexToFullList() {
+        let (a, b, h, c, d) = (UUID(), UUID(), UUID(), UUID(), UUID())
+        let all = [a, b, h, c, d]          // h is hidden
+        let shown = [a, b, c, d]
+        func apply(_ m: (from: Int, to: Int)?) -> [UUID] {
+            var x = all
+            if let m { x.move(fromOffsets: [m.from], toOffset: m.to) }
+            return x
+        }
+        // Right: lands just after the shown column it passes, before the hidden one.
+        XCTAssertEqual(apply(ColumnOrder.moveOffsets(all: all, shown: shown, moving: a, to: 1)), [b, a, h, c, d])
+        // Right past the hidden one's neighbour: hidden stays between b and c.
+        XCTAssertEqual(apply(ColumnOrder.moveOffsets(all: all, shown: shown, moving: a, to: 2)), [b, h, c, a, d])
+        XCTAssertEqual(apply(ColumnOrder.moveOffsets(all: all, shown: shown, moving: a, to: 3)), [b, h, c, d, a])
+        // Left: lands just before the shown column it passes.
+        XCTAssertEqual(apply(ColumnOrder.moveOffsets(all: all, shown: shown, moving: d, to: 2)), [a, b, h, d, c])
+        XCTAssertEqual(apply(ColumnOrder.moveOffsets(all: all, shown: shown, moving: c, to: 1)), [a, c, b, h, d])
+        XCTAssertEqual(apply(ColumnOrder.moveOffsets(all: all, shown: shown, moving: d, to: 0)), [d, a, b, h, c])
+        // Out of range clamps; no move and unshown columns give nil.
+        XCTAssertEqual(apply(ColumnOrder.moveOffsets(all: all, shown: shown, moving: b, to: 99)), [a, h, c, d, b])
+        XCTAssertNil(ColumnOrder.moveOffsets(all: all, shown: shown, moving: b, to: 1))
+        XCTAssertNil(ColumnOrder.moveOffsets(all: all, shown: shown, moving: a, to: -5))
+        XCTAssertNil(ColumnOrder.moveOffsets(all: all, shown: shown, moving: h, to: 0))
+        XCTAssertNil(ColumnOrder.moveOffsets(all: all, shown: [a], moving: a, to: 1))
+    }
+
+    func testMoveColumnToShownIndex() {
+        let store = tempStore()
+        let sync = LinearSync(store: store)
+        let board = linearBoard(store, sync)
+        let cols = board.columns
+        // "Show Done" off: Done and (hidden) Canceled are off screen.
+        let shown = Set(cols.filter { $0.role != .done && $0.role != .canceled }.map(\.id))
+        XCTAssertTrue(store.moveColumn(boardID: board.id, columnID: cols[0].id, toShownIndex: 2, among: shown))
+        XCTAssertEqual(names(store, board.id), ["In Progress", "In Review", "Todo", "Done", "Canceled"])
+        XCTAssertFalse(store.moveColumn(boardID: board.id, columnID: cols[0].id, toShownIndex: 2, among: shown))
+        XCTAssertTrue(store.moveColumn(boardID: board.id, columnID: cols[2].id, toShownIndex: 0, among: shown))
+        XCTAssertEqual(names(store, board.id), ["In Review", "In Progress", "Todo", "Done", "Canceled"])
+    }
+}
+
+final class T3WaitingRequestsTests: XCTestCase {
+    func testSecretRequestTitle() {
+        let row = #"{"type":"secret_request","status":"waiting","title":"Red Team login: open, approve, then type \"done\""}"#
+        let w = T3WaitingRequests.summarize([row])
+        XCTAssertEqual(w.count, 1)
+        XCTAssertEqual(w.title, "Red Team login: open, approve, then type \"done\"")
+    }
+
+    func testQuestionFallsBackToFirstQuestion() {
+        let row = #"{"type":"user_input_request","title":null,"questions":[{"question":"Which env?"}]}"#
+        XCTAssertEqual(T3WaitingRequests.summarize([row]).title, "Which env?")
+    }
+
+    func testNothingWaiting() {
+        XCTAssertEqual(T3WaitingRequests.summarize([]), T3WaitingRequests.Waiting(count: 0, title: nil))
+    }
 }

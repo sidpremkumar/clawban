@@ -126,29 +126,39 @@ final class LinearSync {
         guard let link = store.board(boardID)?.linear else { return }
         let states = try await client.states(teamID: link.teamID)
         reconcileColumns(boardID: boardID, states: states)
+        rejections = []
         try await push(boardID: boardID, link: link, client: client)
         let issues = try await client.issues(teamID: link.teamID, projectID: link.projectID)
         pull(boardID: boardID, issues: issues)
+        // The rest of the board synced; surface what Linear refused (shown until the next clean pass).
+        if !rejections.isEmpty { throw LinearError(message: rejections.joined(separator: " ")) }
     }
 
-    /// Columns mirror workflow states in Linear's order. Hidden flags survive; cards in a
-    /// column whose state disappeared move to the first column.
+    /// Columns mirror workflow states. Column order is local: existing columns keep the user's order, and a
+    /// state new to the board goes right after the nearest state before it in Linear's order (first if none).
+    /// Order is never pushed to Linear. Hidden flags survive; cards in a column whose state disappeared move
+    /// to the first column.
     func reconcileColumns(boardID: UUID, states: [LinearState]) {
         store.syncMutate { data in
             guard let bi = data.boards.firstIndex(where: { $0.id == boardID }) else { return }
-            let old = data.boards[bi].columns
-            var columns: [BoardColumn] = []
-            for s in states {
-                if var c = old.first(where: { $0.linearStateID == s.id }) {
-                    c.name = s.name
-                    c.role = ColumnRole(linearType: s.type, name: s.name)
-                    c.colorHex = s.color
-                    columns.append(c)
-                } else {
-                    let role = ColumnRole(linearType: s.type, name: s.name)
-                    columns.append(BoardColumn(name: s.name, role: role, linearStateID: s.id,
-                                               colorHex: s.color, hidden: role == .canceled))
-                }
+            let stateByID = Dictionary(states.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            var seen = Set<String>()
+            var columns: [BoardColumn] = data.boards[bi].columns.compactMap { col in
+                guard let sid = col.linearStateID, let s = stateByID[sid], seen.insert(sid).inserted else { return nil }
+                var c = col
+                c.name = s.name
+                c.role = ColumnRole(linearType: s.type, name: s.name)
+                c.colorHex = s.color
+                return c
+            }
+            for (k, s) in states.enumerated() where !columns.contains(where: { $0.linearStateID == s.id }) {
+                let role = ColumnRole(linearType: s.type, name: s.name)
+                let new = BoardColumn(name: s.name, role: role, linearStateID: s.id,
+                                      colorHex: s.color, hidden: role == .canceled)
+                // States are visited in Linear's order, so earlier new states are already placed.
+                let after = states[..<k].reversed().lazy
+                    .compactMap { p in columns.firstIndex { $0.linearStateID == p.id } }.first
+                columns.insert(new, at: after.map { $0 + 1 } ?? 0)
             }
             guard !columns.isEmpty else { return }
             let keep = Set(columns.map(\.id))
@@ -159,6 +169,9 @@ final class LinearSync {
             if data.boards[bi].columns != columns { data.boards[bi].columns = columns }
         }
     }
+
+    /// Changes Linear refused during the last push, as messages for the board's sync status.
+    @ObservationIgnored private var rejections: [String] = []
 
     private func push(boardID: UUID, link: LinearLink, client: LinearClient) async throws {
         // Deletes → archive in Linear (reversible there).
@@ -174,14 +187,29 @@ final class LinearSync {
             let stateID = board.columns.first { $0.id == card.columnID }?.linearStateID
             let editedAt = card.updatedAt
             let result: LinearClient.IssueResult
-            if let issueID = card.linear?.issueID {
-                result = try await client.updateIssue(
-                    id: issueID, stateID: stateID, title: card.title, description: card.notes,
-                    priority: card.priority.rawValue, dueDate: LinearDates.day(card.dueDate))
-            } else {
-                result = try await client.createIssue(
-                    teamID: link.teamID, projectID: link.projectID, stateID: stateID, title: card.title,
-                    description: card.notes, priority: card.priority.rawValue, dueDate: LinearDates.day(card.dueDate))
+            do {
+                if let issueID = card.linear?.issueID {
+                    result = try await client.updateIssue(
+                        id: issueID, stateID: stateID, title: card.title, description: card.notes,
+                        priority: card.priority.rawValue, dueDate: LinearDates.day(card.dueDate))
+                } else {
+                    result = try await client.createIssue(
+                        teamID: link.teamID, projectID: link.projectID, stateID: stateID, title: card.title,
+                        description: card.notes, priority: card.priority.rawValue, dueDate: LinearDates.day(card.dueDate))
+                }
+            } catch let error as LinearError {
+                // Linear refused this change (e.g. moving to "Duplicate" needs a duplicate relation).
+                // Undo it locally instead of failing every sync: the pull below restores Linear's
+                // version of an existing issue. Network errors still fail the pass and retry.
+                let name = card.linear?.identifier ?? "“\(card.title)”"
+                rejections.append("\(name): Linear refused the change (\(error.localizedDescription)), so it was undone.")
+                Self.log("\(name): rejected by Linear: \(error.localizedDescription)")
+                store.syncMutate { data in
+                    guard let i = data.cards.firstIndex(where: { $0.id == card.id }) else { return }
+                    data.cards[i].dirty = false
+                    data.cards[i].linear?.remoteUpdatedAt = nil
+                }
+                continue
             }
             store.syncMutate { data in
                 guard let i = data.cards.firstIndex(where: { $0.id == card.id }) else { return }

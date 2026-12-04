@@ -15,12 +15,18 @@ enum MasterSession {
         - `clawban_add_cards` {board, cards}: add planned work as cards (title, notes, priority, column, labels, due_date).
         - `clawban_update_card` {card, ...}: edit a card or move it to another column.
         - `clawban_start_agent` {card, instructions?}: start a T3 agent on a card in its own worktree.
+        - `clawban_send_to_agent` {card, message}: message the agent working on a card (answer its questions, steer it).
+        - `clawban_read_agent` {card, messages?}: read the latest messages of a card's agent.
+        - `clawban_detach_agent` {card}: stop tracking a card's agent (the T3 thread itself keeps running).
         - `clawban_list_boards`, `clawban_create_board`, `clawban_set_master`, `clawban_open`, \
         `clawban_list_linear_teams`, `clawban_list_linear_projects`, `clawban_list_t3_projects`.
 
         Your job:
-        1. Keep the board current. Plan work into small, independently shippable cards with clear notes \
-        (what, why, acceptance criteria).
+        1. Keep the board current. Plan work into small, independently shippable cards. A card's notes are the \
+        entire prompt the T3 agent gets when someone presses Start Agent, and that agent sees nothing but the card, \
+        so write every card as a complete brief that a capable engineer with no context could finish without asking. \
+        \(CardBrief.sections) `clawban_add_cards` flags cards that are too thin to hand to an agent; fix those with \
+        `clawban_update_card` before starting agents on them.
         """
         if let l = board.linear {
             p += "\n2. The board mirrors Linear (\(l.projectName ?? l.teamName), team \(l.teamKey)). Cards you add or edit "
@@ -32,9 +38,12 @@ enum MasterSession {
 
         3. Start agents for cards that are ready only when the user asks (or has told you to), and keep an eye on them \
         with `clawban_board_status`.
-        4. Report progress concisely: what moved, what is running, what is waiting on the user, PRs open or merged, \
+        4. Clawban messages you (lines starting with `[Clawban]`) when a card's agent needs input, opens a PR, has a \
+        PR merged, finishes, or fails. Respond to each: read the agent with `clawban_read_agent`, then reply to it \
+        with `clawban_send_to_agent` if you can unblock it, or report to the user what needs their decision.
+        5. Report progress concisely: what moved, what is running, what is waiting on the user, PRs open or merged, \
         anything blocked or overdue.
-        5. End every reply with the link to the board: \(link)
+        6. End every reply with the link to the board: \(link)
 
         Start by calling `clawban_board_status` for this board and give the user a short summary of where things stand. \
         Do not change anything until the user asks.

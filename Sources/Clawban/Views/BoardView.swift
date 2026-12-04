@@ -10,6 +10,8 @@ struct BoardView: View {
     @State private var showDone = true
     @State private var drag = BoardDragController()
     @State private var addRequest: UUID?
+    @State private var prPanelOpen = false
+    @State private var panelLayout = CardPanelLayout()
 
     private var visibleColumns: [BoardColumn] {
         board.columns.filter { !$0.hidden && (showDone || ($0.role != .done && $0.role != .canceled)) }
@@ -23,6 +25,14 @@ struct BoardView: View {
             || card.labels.contains { $0.localizedCaseInsensitiveContains(q) }
     }
 
+    /// Shown columns, with a dragged column moved to where it would land.
+    private var displayedColumns: [BoardColumn] {
+        guard let id = drag.columnID, let moving = visibleColumns.first(where: { $0.id == id }) else { return visibleColumns }
+        var list = visibleColumns.filter { $0.id != id }
+        list.insert(moving, at: min(max(drag.columnTarget, 0), list.count))
+        return list
+    }
+
     private func visibleCards(_ columnID: UUID) -> [Card] {
         store.cards(in: board.id, column: columnID).filter(matches)
     }
@@ -31,6 +41,10 @@ struct BoardView: View {
         @Bindable var store = store
         HStack(spacing: 0) {
             boardCanvas
+                // The canvas's ScrollView stretches under the stats bar (safe-area expansion), so its
+                // own frame is too big; the panel uses it clipped to the HStack's safe frame below.
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelLayout.canvas = $0 }
+                .transaction(value: store.masterPanelOpen) { $0.animation = nil }
             if store.masterPanelOpen {
                 Rectangle().fill(Theme.hairlineStrong).frame(width: 1)
                 MasterPanel(board: board, editingBoard: $editingBoard)
@@ -38,11 +52,17 @@ struct BoardView: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
-        .animation(Theme.springy, value: store.masterPanelOpen)
         .background(Theme.canvas)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelLayout.safe = $0 }
+        .overlay {
+            CardPanelHost(layout: panelLayout) { [drag, panelLayout] in
+                guard let sv = drag.scrollView, let doc = sv.documentView else { return true }
+                return sv.contentView.bounds.maxX <= doc.frame.width - panelLayout.inset + 1
+            }
+        }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                BoardStatsBar(board: board)
+                BoardStatsBar(board: board, openPRs: { prPanelOpen = true })
                 banners
             }
         }
@@ -64,7 +84,10 @@ struct BoardView: View {
                     .disabled(!linear.isConfigured || linear.isSyncing)
                     .help("Sync with Linear (⌘R)")
                 }
-                Toggle(isOn: $store.masterPanelOpen) {
+                if board.t3 != nil || !store.cardsWithAgents.filter({ $0.boardID == board.id }).isEmpty {
+                    BoardPRButton(board: board, isPresented: $prPanelOpen)
+                }
+                Toggle(isOn: Binding(get: { store.masterPanelOpen }, set: { v in withAnimation(Theme.springy) { store.masterPanelOpen = v } })) {
                     Label("Master", systemImage: board.master == nil ? "crown" : "crown.fill")
                 }
                 .help("Talk to this board's master T3 thread (⌥⌘M)")
@@ -81,21 +104,31 @@ struct BoardView: View {
     private var boardCanvas: some View {
         ZStack(alignment: .topLeading) {
             ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 10) {
-                    if board.columns.isEmpty {
-                        SkeletonColumns()
-                    } else {
-                        ForEach(visibleColumns) { column in
-                            ColumnView(board: board, column: column, cards: visibleCards(column.id), drag: drag,
-                                       visibleCards: visibleCards, addRequest: $addRequest)
+                HStack(spacing: 0) {
+                    HStack(alignment: .top, spacing: 10) {
+                        if board.columns.isEmpty {
+                            SkeletonColumns()
+                        } else {
+                            let shown = visibleColumns.map(\.id)
+                            ForEach(displayedColumns) { column in
+                                let isDragged = drag.columnID == column.id
+                                ColumnView(board: board, column: column, cards: visibleCards(column.id), drag: drag,
+                                           visibleCards: visibleCards, shownColumnIDs: shown, addRequest: $addRequest)
+                                    .opacity(isDragged ? 0 : 1)
+                                    .overlay { if isDragged { ColumnDropGap(color: Theme.accent(for: column)) } }
+                            }
                         }
                     }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .background(EnclosingScrollViewReader { drag.scrollView = $0 })
+                    .background { closeCardTarget }
+                    CardPanelInsetSpacer(layout: panelLayout)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 12)
-                .frame(maxHeight: .infinity, alignment: .top)
             }
             .scrollIndicators(.automatic)
+            .background { closeCardTarget }
 
             if let id = drag.cardID, let card = store.card(id) {
                 CardView(card: card, board: board, floating: true)
@@ -108,11 +141,23 @@ struct BoardView: View {
                     .allowsHitTesting(false)
                     .zIndex(10)
             }
+
+            if let id = drag.columnID, let column = board.columns.first(where: { $0.id == id }) {
+                FloatingColumn(board: board, column: column, cards: visibleCards(id), drag: drag, visibleCards: visibleCards)
+                    .zIndex(10)
+            }
         }
         .coordinateSpace(name: BoardDragController.space)
         .onPreferenceChange(CardFramesKey.self) { drag.cardFrames = $0 }
         .onPreferenceChange(ColumnFramesKey.self) { drag.columnFrames = $0 }
         .onPreferenceChange(PlaceholderFrameKey.self) { drag.placeholderFrame = $0 }
+    }
+
+    /// Clicking empty board space (behind the columns) closes the card panel.
+    private var closeCardTarget: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { if store.selectedCardID != nil { store.selectedCardID = nil } }
     }
 
     private var linearURL: URL? {
@@ -128,7 +173,7 @@ struct BoardView: View {
         if board.isLinear && !linear.isConfigured {
             Banner(text: "Add your Linear API key in Settings (⌘,) to sync this board.", symbol: "key.fill", tint: Theme.amber)
         } else if let err = board.linear?.lastSyncError {
-            Banner(text: "Linear sync failed: \(err)", symbol: "exclamationmark.triangle.fill", tint: Theme.amber)
+            Banner(text: err.contains("Linear refused") ? err : "Linear sync failed: \(err)", symbol: "exclamationmark.triangle.fill", tint: Theme.amber)
         }
         if let err = agents.lastError {
             Banner(text: "T3 Code: \(err)", symbol: "exclamationmark.octagon.fill", tint: Theme.red)
@@ -160,6 +205,8 @@ struct BoardStatsBar: View {
     @Environment(LinearSync.self) private var linear
     @Environment(AgentMonitor.self) private var agents
     var board: Board
+    /// Opens the board's PR panel.
+    var openPRs: () -> Void = {}
 
     var body: some View {
         let cards = store.cards(in: board.id)
@@ -191,6 +238,7 @@ struct BoardStatsBar: View {
             }
             Text("\(open) open").foregroundStyle(Theme.textDim)
                 .contentTransition(.numericText())
+            PRStatsItem(board: board, onOpen: openPRs)
 
             if let l = board.linear {
                 Divider().frame(height: 14)
@@ -227,7 +275,7 @@ struct BoardStatsBar: View {
             }
             if board.master != nil {
                 Divider().frame(height: 14)
-                Button { store.masterPanelOpen.toggle() } label: {
+                Button { withAnimation(Theme.springy) { store.masterPanelOpen.toggle() } } label: {
                     MasterStatusLabel(board: board)
                 }
                 .buttonStyle(.plain)
@@ -265,7 +313,11 @@ struct ColumnView: View {
     var cards: [Card]
     var drag: BoardDragController
     var visibleCards: (UUID) -> [Card]
+    /// The columns on screen in order, so moves step past exactly one visible neighbour.
+    var shownColumnIDs: [UUID]
     @Binding var addRequest: UUID?
+    /// The lifted copy shown while this column is dragged: reports no frames.
+    var floating = false
 
     @State private var adding = false
     @State private var newTitle = ""
@@ -279,7 +331,7 @@ struct ColumnView: View {
         Group {
             if column.collapsed == true { collapsed } else { expanded }
         }
-        .reportFrame(ColumnFramesKey.self) { [column.id: $0] }
+        .reportFrame(ColumnFramesKey.self) { floating ? [:] : [column.id: $0] }
         .onChange(of: addRequest) { _, req in
             if req == column.id { adding = true; addRequest = nil }
         }
@@ -336,6 +388,44 @@ struct ColumnView: View {
         .padding(.horizontal, 12)
         .padding(.top, 13)
         .padding(.bottom, 10)
+        .contentShape(Rectangle())
+        .pointerStyle(drag.isDraggingColumn ? .grabActive : .grabIdle)
+        .gesture(columnDrag)
+        .contextMenu { columnMenu }
+    }
+
+    /// Dragging the header (or the collapsed strip) reorders columns.
+    private var columnDrag: some Gesture {
+        DragGesture(minimumDistance: 4, coordinateSpace: .named(BoardDragController.space))
+            .onChanged { value in
+                drag.columnDragChanged(column.id, shown: shownColumnIDs, start: value.startLocation, location: value.location)
+            }
+            .onEnded { _ in
+                let shown = Set(shownColumnIDs)
+                drag.columnDragEnded { id, index in
+                    store.moveColumn(boardID: board.id, columnID: id, toShownIndex: index, among: shown)
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var columnMenu: some View {
+        Button("Move Left", systemImage: "arrow.left") { move(by: -1) }
+            .disabled(!store.canMoveColumn(boardID: board.id, columnID: column.id, by: -1, among: Set(shownColumnIDs)))
+        Button("Move Right", systemImage: "arrow.right") { move(by: 1) }
+            .disabled(!store.canMoveColumn(boardID: board.id, columnID: column.id, by: 1, among: Set(shownColumnIDs)))
+        Divider()
+        if column.collapsed == true {
+            Button("Expand Column", systemImage: "arrow.left.and.line.vertical.and.arrow.right") { setCollapsed(false) }
+        } else {
+            Button("Collapse Column", systemImage: "arrow.right.and.line.vertical.and.arrow.left") { setCollapsed(true) }
+        }
+    }
+
+    private func move(by offset: Int) {
+        withAnimation(Theme.springy) {
+            _ = store.moveColumn(boardID: board.id, columnID: column.id, by: offset, among: Set(shownColumnIDs))
+        }
     }
 
     private var collapsed: some View {
@@ -360,7 +450,10 @@ struct ColumnView: View {
         .overlay(RoundedRectangle(cornerRadius: 10)
             .strokeBorder(isTarget ? accent.opacity(0.7) : Theme.hairline, lineWidth: isTarget ? 1.4 : 1))
         .contentShape(Rectangle())
-        .onTapGesture { setCollapsed(false) }
+        .pointerStyle(drag.isDraggingColumn ? .grabActive : .grabIdle)
+        .onTapGesture { if !drag.isDraggingColumn { setCollapsed(false) } }
+        .gesture(columnDrag)
+        .contextMenu { columnMenu }
     }
 
     private func setCollapsed(_ value: Bool) {
@@ -372,8 +465,8 @@ struct ColumnView: View {
     @ViewBuilder
     private func cardRow(_ card: Card, sourceIndex: Int) -> some View {
         let isDragged = drag.cardID == card.id
-        CardView(card: card, board: board)
-            .reportFrame(CardFramesKey.self) { [card.id: $0] }
+        CardView(card: card, board: board, isSelected: store.selectedCardID == card.id)
+            .reportFrame(CardFramesKey.self) { floating ? [:] : [card.id: $0] }
             .opacity(isDragged ? 0 : 1)
             .frame(height: isDragged ? 0 : nil, alignment: .top)
             .padding(.bottom, isDragged ? 0 : BoardDragController.spacing)
@@ -435,6 +528,27 @@ struct ColumnView: View {
     }
 }
 
+/// The lifted column that follows the pointer during a column drag. Its own view, so pointer moves
+/// re-render only this and not the board.
+struct FloatingColumn: View {
+    var board: Board
+    var column: BoardColumn
+    var cards: [Card]
+    var drag: BoardDragController
+    var visibleCards: (UUID) -> [Card]
+
+    var body: some View {
+        ColumnView(board: board, column: column, cards: cards, drag: drag, visibleCards: visibleCards,
+                   shownColumnIDs: [], addRequest: .constant(nil), floating: true)
+            .frame(width: drag.columnStart.width, height: drag.columnStart.height)
+            .scaleEffect(drag.columnSettling ? 1 : 1.025)
+            .shadow(color: .black.opacity(drag.columnSettling ? 0.25 : 0.55),
+                    radius: drag.columnSettling ? 3 : 22, y: drag.columnSettling ? 1 : 14)
+            .offset(x: drag.columnX, y: drag.columnStart.minY)
+            .allowsHitTesting(false)
+    }
+}
+
 struct HeaderIconButton: View {
     var symbol: String
     var help: String
@@ -450,6 +564,7 @@ struct HeaderIconButton: View {
                 .background(Color.white.opacity(hovering ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain)
+        .pointerStyle(.default)  // Over a draggable header, buttons keep the arrow.
         .onHover { hovering = $0 }
         .animation(Theme.snappy, value: hovering)
         .help(help)
@@ -486,9 +601,9 @@ struct CardView: View {
     var card: Card
     var board: Board
     var floating = false
+    var isSelected = false
     @State private var hovering = false
 
-    private var isSelected: Bool { !floating && store.selectedCardID == card.id }
     private var starting: Bool { agents.startingCardIDs.contains(card.id) }
     private var role: ColumnRole? { board.columns.first { $0.id == card.columnID }?.role }
     private var isDone: Bool { role == .done || role == .canceled }
@@ -592,7 +707,13 @@ struct CardView: View {
         } else if let a = card.agent {
             Group {
                 if a.needsInput {
-                    Text("Waiting for you").fontWeight(.semibold).foregroundStyle(Theme.amber)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label("Waiting for you", systemImage: "hand.raised.fill").fontWeight(.semibold)
+                        if let what = a.waitingRequest {
+                            Text(what).lineLimit(2).foregroundStyle(Theme.amber.opacity(0.85))
+                        }
+                    }
+                    .foregroundStyle(Theme.amber)
                 } else if a.status.isActive {
                     TimelineView(.periodic(from: .now, by: 1)) { ctx in
                         Text("Agent working · \(Elapsed.short(ctx.date.timeIntervalSince(a.startedAt)))")
@@ -662,10 +783,14 @@ struct StagePipeline: View {
         HStack(spacing: 5) {
             ForEach(Array(stages.enumerated()), id: \.offset) { i, stage in
                 if i > 0 { Text("·").foregroundStyle(Theme.textFaint) }
-                HStack(spacing: 4) {
-                    indicator(stage.1)
-                    Text(stage.0).foregroundStyle(color(stage.1))
-                        .fontWeight(stage.1 == .active || stage.1 == .attention ? .semibold : .regular)
+                if stage.0 == "PR", let prs = card.agent?.pullRequests, !prs.isEmpty {
+                    PRStageButton(card: card)
+                } else {
+                    HStack(spacing: 4) {
+                        indicator(stage.1)
+                        Text(stage.0).foregroundStyle(color(stage.1))
+                            .fontWeight(stage.1 == .active || stage.1 == .attention ? .semibold : .regular)
+                    }
                 }
             }
         }
@@ -692,6 +817,42 @@ struct StagePipeline: View {
         case .active: Theme.blue
         case .attention: Theme.amber
         case .failed: Theme.red
+        }
+    }
+}
+
+/// The pipeline's PR stage once the agent has opened PRs: "PR" or "3 PRs", colored by all of them together
+/// (failing checks red, all merged purple, open green, drafts gray). Click for the list.
+struct PRStageButton: View {
+    @Environment(AgentMonitor.self) private var agents
+    var card: Card
+    @State private var showing = false
+
+    var body: some View {
+        let prs = card.agent?.pullRequests ?? []
+        let agg = PRLogic.aggregate(prs.map { ($0, agents.prs.box($0.url).details) })
+        let color = Theme.prColor(agg)
+        Button { showing.toggle() } label: {
+            HStack(spacing: 4) {
+                Group {
+                    switch agg {
+                    case .failing: Image(systemName: "xmark").font(.system(size: 7, weight: .black)).foregroundStyle(color)
+                    case .merged: Circle().fill(color).frame(width: 7, height: 7)
+                    case .draft: Circle().strokeBorder(color, style: StrokeStyle(lineWidth: 1.2, dash: [1.6, 1.4])).frame(width: 7, height: 7)
+                    default: Circle().strokeBorder(color, lineWidth: 1.5).frame(width: 7, height: 7)
+                    }
+                }
+                .frame(width: 8, height: 8)
+                Text(prs.count > 1 ? "\(prs.count) PRs" : "PR")
+                    .foregroundStyle(color)
+                    .fontWeight(agg == .failing || prs.count > 1 ? .semibold : .regular)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(prs.count > 1 ? "\(prs.count) pull requests" : "Pull request #\(prs.first?.number ?? 0)")
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            CardPRPopover(card: card).environment(agents)
         }
     }
 }
@@ -723,7 +884,7 @@ struct SkeletonColumns: View {
             .frame(width: 292)
             .frame(maxHeight: .infinity, alignment: .top)
             .background(Theme.column, in: RoundedRectangle(cornerRadius: 10))
-            .shimmer()
+            .shimmer(cornerRadius: 10)
         }
     }
 }

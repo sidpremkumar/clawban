@@ -1,0 +1,102 @@
+import Foundation
+
+/// A card agent change the board's master thread should hear about.
+enum MasterEvent: Hashable {
+    case needsInput(lastMessage: String?)
+    case prOpened(PullRequestRef)
+    case prMerged(PullRequestRef)
+    case completed(lastMessage: String?)
+    case stopped(AgentStatus)
+}
+
+/// Decides which agent changes notify the master. Pure state: no I/O, so it is unit-tested directly.
+///
+/// - The first time a card is seen (the first poll after launch, or a new thread on the card) only records
+///   a baseline, so state that already existed is never reported.
+/// - Each card + transition is reported once, keyed by the thread, the kind of change, and the PR number or
+///   the agent's last message (so a second question or a follow-up run is new, a repeat of the same one isn't).
+struct MasterNotifications {
+    private(set) var lastSeen: [UUID: CardAgent] = [:]
+    private(set) var sent: Set<String> = []
+
+    /// Record a starting point without reporting anything (e.g. an agent Clawban just started).
+    mutating func setBaseline(cardID: UUID, agent: CardAgent) {
+        lastSeen[cardID] = agent
+    }
+
+    mutating func forget(cardID: UUID) {
+        lastSeen[cardID] = nil
+    }
+
+    /// Feed the latest agent state for a card; returns the events to report (often none).
+    mutating func observe(cardID: UUID, agent new: CardAgent) -> [MasterEvent] {
+        defer { lastSeen[cardID] = new }
+        guard let old = lastSeen[cardID], old.threadID == new.threadID else { return [] }
+
+        var candidates: [(MasterEvent, String)] = []
+        let key = { (kind: String, detail: String) in "\(cardID)|\(new.threadID)|\(kind)|\(detail)" }
+        let msg = new.lastMessage ?? ""
+
+        if new.needsInput && !old.needsInput {
+            candidates.append((.needsInput(lastMessage: new.lastMessage), key("input", String(msg.hashValue))))
+        }
+        let oldPRs = Dictionary(old.pullRequests.map { ($0.number, $0) }, uniquingKeysWith: { a, _ in a })
+        for pr in new.pullRequests {
+            let before = oldPRs[pr.number]
+            if pr.state == "merged" && before?.state != "merged" {
+                candidates.append((.prMerged(pr), key("merged", String(pr.number))))
+            } else if pr.state == "open" && before == nil {
+                candidates.append((.prOpened(pr), key("opened", String(pr.number))))
+            }
+        }
+        if !new.status.isActive && old.status.isActive {
+            if new.status.isFinishedBadly {
+                candidates.append((.stopped(new.status), key("stopped-\(new.status.rawValue)", String(msg.hashValue))))
+            } else if !new.needsInput && (new.status == .completed || new.status == .idle) {
+                candidates.append((.completed(lastMessage: new.lastMessage), key("completed", String(msg.hashValue))))
+            }
+        } else if new.status.isFinishedBadly && !old.status.isFinishedBadly {
+            // e.g. running → missing between polls without passing through an inactive state we saw.
+            candidates.append((.stopped(new.status), key("stopped-\(new.status.rawValue)", String(msg.hashValue))))
+        }
+
+        var events: [MasterEvent] = []
+        for (event, k) in candidates where !sent.contains(k) {
+            sent.insert(k)
+            events.append(event)
+        }
+        return events
+    }
+
+    // MARK: Message text
+
+    static func oneLine(_ text: String, limit: Int) -> String {
+        let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespaces)
+        return flat.count > limit ? String(flat.prefix(limit)) + "…" : flat
+    }
+
+    static func describe(_ event: MasterEvent) -> String {
+        let quoted = { (m: String?) in m.map { " — \"\(oneLine($0, limit: 300))\"" } ?? "" }
+        switch event {
+        case .needsInput(let m): return "agent needs your input" + quoted(m)
+        case .prOpened(let pr): return "agent opened PR #\(pr.number) \(pr.url)"
+        case .prMerged(let pr): return "PR #\(pr.number) was merged"
+        case .completed(let m): return "agent finished" + quoted(m)
+        case .stopped(let s): return s == .missing ? "agent's thread is missing" : "agent stopped (\(s.rawValue))"
+        }
+    }
+
+    /// One line per card event, e.g. `[Clawban] PLA-1 "Title": agent needs your input — "…". Card: clawban://card/<id>.`
+    static func line(for card: Card, _ event: MasterEvent) -> String {
+        let id = card.linear.map { "\($0.identifier) " } ?? ""
+        return "[Clawban] \(id)\"\(oneLine(card.title, limit: 60))\": \(describe(event)). Card: \(DeepLink.card(card.id).string)."
+    }
+
+    static let replyHint = "Reply with clawban_send_to_agent, read more with clawban_read_agent."
+
+    static func message(lines: [String]) -> String {
+        lines.count == 1 ? lines[0] + " " + replyHint : (lines + [replyHint]).joined(separator: "\n")
+    }
+}

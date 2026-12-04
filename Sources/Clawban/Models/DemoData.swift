@@ -40,9 +40,11 @@ enum DemoData {
                 card("Weather forecast for the trip dates", .inProgress, id: 7, priority: .medium, labels: ["feature"],
                      agent: agent(.running, ago: 74)),
                 card("Ask before deleting a trip", .inProgress, id: 14, labels: ["feature", "small"],
-                     agent: agent(.waiting, ago: 300, pending: 1)),
+                     agent: agent(.waiting, ago: 300, pending: 1, prs: [pr(37, "open"), pr(38, "open")])),
                 card("Trail page with an elevation chart", .review, id: 4, priority: .medium, labels: ["feature"],
                      agent: agent(.completed, ago: 900, prs: [pr(31, "open")])),
+                card("Trail search with filters and saved queries", .review, id: 15, priority: .high, labels: ["feature", "large"],
+                     agent: agent(.completed, ago: 2400, prs: [pr(36, "open"), pr(35, "open"), pr(34, "open"), pr(32, "merged")])),
                 card("Save trails to a wishlist", .review, id: 8, labels: ["feature"], due: -1,
                      agent: agent(.failed, ago: 1200)),
                 card("Fix map tiles flickering on zoom", .done, id: 6, priority: .urgent, labels: ["bug"],
@@ -57,5 +59,26 @@ enum DemoData {
             ]
         }
         store.selectedBoardID = project.id
+    }
+
+    /// What `gh pr view` would say about the demo PRs, so `-demo` shows titles, checks and reviews.
+    static var pullRequestDetails: [PRDetails] {
+        func d(_ n: Int, _ title: String, state: String = "open", draft: Bool = false, review: PRReview = .reviewRequired,
+               checks: PRChecks = .passing, _ adds: Int, _ dels: Int) -> PRDetails {
+            PRDetails(url: "https://github.com/demo/trailhead/pull/\(n)", number: n, title: title, state: state, isDraft: draft,
+                      review: review, checks: checks, additions: adds, deletions: dels, headRefName: "clawban/trl-\(n)",
+                      mergedAt: state == "merged" ? .now.addingTimeInterval(-3600) : nil)
+        }
+        return [
+            d(25, "Sign in with email magic links", state: "merged", review: .approved, 412, 38),
+            d(27, "Stop map tiles flickering on zoom", state: "merged", review: .approved, 57, 21),
+            d(31, "Trail page: elevation chart", review: .approved, 288, 14),
+            d(32, "Search: index trails by name and region", state: "merged", review: .approved, 190, 12),
+            d(34, "Search: filter by distance and difficulty", checks: .failing, 342, 51),
+            d(35, "Search: save and rename queries", 156, 9),
+            d(36, "Search: empty and loading states", draft: true, review: .none, checks: .pending, 74, 3),
+            d(37, "Confirm before deleting a trip", review: .changesRequested, 96, 18),
+            d(38, "Undo toast after deleting a trip", draft: true, review: .none, checks: .none, 41, 2),
+        ]
     }
 }

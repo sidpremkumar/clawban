@@ -1,5 +1,7 @@
 import SwiftUI
 
+/// The card panel's content. Plain stacks of rounded sections instead of a grouped Form: a Form on
+/// macOS is table-backed and costs several frames to build, which is what made opening feel slow.
 struct CardDetailView: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
@@ -8,57 +10,42 @@ struct CardDetailView: View {
     @State private var useWorktree = true
     @State private var followUp = ""
     @State private var sending = false
+    @State private var replyExpanded = false
+    @State private var showingDuePicker = false
+    @FocusState private var followUpFocused: Bool
 
     var body: some View {
         if let card = store.card(cardID), let board = store.board(card.boardID) {
-            Form {
-                Section {
-                    TextField("", text: binding(card, \.title), prompt: Text("Title"), axis: .vertical)
-                        .labelsHidden()
-                        .font(.title3.weight(.semibold))
-                        .textFieldStyle(.plain)
-                        .multilineTextAlignment(.leading)
-                        .lineLimit(1...4)
-                    Picker("Status", selection: binding(card, \.columnID)) {
-                        ForEach(board.columns) { col in
-                            Label { Text(col.name) } icon: {
-                                Image(systemName: "circle.fill").foregroundStyle(Color(hex: col.colorHex) ?? .gray)
-                            }.tag(col.id)
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 14) {
+                    header(card)
+                    PanelSection {
+                        PanelRow(label: "Status") { statusPicker(card, board) }
+                        PanelRow(label: "Priority") { priorityPicker(card) }
+                        PanelRow(label: "Due") { dueControl(card) }
+                        if !card.labels.isEmpty {
+                            PanelRow(label: "Labels") {
+                                FlowLayout(spacing: 5) {
+                                    ForEach(card.labels, id: \.self) { Chip(text: $0) }
+                                }
+                            }
                         }
                     }
-                    Picker("Priority", selection: binding(card, \.priority)) {
-                        ForEach(Priority.allCases) { p in Label(p.label, systemImage: p.symbol).tag(p) }
+                    PanelSection(title: "Notes") {
+                        NotesField(text: binding(card, \.notes))
                     }
-                    dueRow(card)
-                    if !card.labels.isEmpty {
-                        LabeledContent("Labels") { Text(card.labels.joined(separator: ", ")) }
-                    }
+                    if board.isLinear { linearSection(card) }
+                    agentSection(card, board)
+                    deleteButton(card)
                 }
-
-                Section("Notes") {
-                    GrowingTextEditor(text: binding(card, \.notes), minHeight: 140)
-                }
-
-                if board.isLinear { linearSection(card) }
-                agentSection(card, board)
-
-                Section {
-                    Button(card.linear != nil ? "Delete Card (archives the Linear issue)" : "Delete Card", role: .destructive) {
-                        store.deleteCard(card.id)
-                    }
-                }
+                .padding(.horizontal, 14)
+                .padding(.top, 12)
+                .padding(.bottom, 18)
             }
-            .formStyle(.grouped)
-            .scrollContentBackground(.hidden)
-            .background(Theme.sidebar)
-            .toolbar {
-                ToolbarItem {
-                    Button { store.selectedCardID = nil } label: { Label("Close", systemImage: "sidebar.trailing") }
-                        .help("Close inspector")
-                }
-            }
+            .scrollIndicators(.automatic)
         } else {
-            ContentUnavailableView("No card selected", systemImage: "rectangle.on.rectangle")
+            // Shown for a frame or two when the card is deleted while the panel slides away.
+            Color.clear
         }
     }
 
@@ -72,114 +59,239 @@ struct CardDetailView: View {
             })
     }
 
-    @ViewBuilder
-    private func dueRow(_ card: Card) -> some View {
-        let hasDue = Binding(
-            get: { store.card(cardID)?.dueDate != nil },
-            set: { on in
-                guard var c = store.card(cardID) else { return }
-                c.dueDate = on ? Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: .now) : nil
-                store.updateCard(c)
-            })
-        Toggle("Due date", isOn: hasDue)
-        if card.dueDate != nil {
-            DatePicker("Due", selection: Binding(
-                get: { store.card(cardID)?.dueDate ?? .now },
-                set: { d in guard var c = store.card(cardID) else { return }; c.dueDate = d; store.updateCard(c) }),
-                displayedComponents: .date)
+    // MARK: Header
+
+    private func header(_ card: Card) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            TextField("", text: binding(card, \.title), prompt: Text("Title"), axis: .vertical)
+                .labelsHidden()
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.text)
+                .textFieldStyle(.plain)
+                .multilineTextAlignment(.leading)
+                .lineLimit(1...4)
+            Button { store.selectedCardID = nil } label: {
+                Image(systemName: "xmark").font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Theme.textDim)
+                    .frame(width: 22, height: 22)
+                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Close (Esc)")
         }
+        .padding(.horizontal, 2)
+    }
+
+    // MARK: Fields
+
+    // Status, priority and due are themed buttons, not Picker/DatePicker: each native control cost
+    // 4–7 ms to build, which alone blew the frame budget. Menus and the calendar are built on click.
+
+    private func statusPicker(_ card: Card, _ board: Board) -> some View {
+        let col = board.columns.first { $0.id == card.columnID }
+        return Button {
+            MenuChoice.popUp(board.columns.map { c in
+                MenuChoice(title: c.name, image: .tinted("circle.fill", Theme.accent(for: c), pointSize: 9),
+                           checked: c.id == card.columnID) { set(\.columnID, c.id) }
+            })
+        } label: {
+            HStack(spacing: 6) {
+                Circle().fill(col.map(Theme.accent(for:)) ?? Theme.textFaint).frame(width: 7, height: 7)
+                Text(col?.name ?? "None")
+                MenuChevron()
+            }
+        }
+        .buttonStyle(CardButtonStyle())
+    }
+
+    private func priorityPicker(_ card: Card) -> some View {
+        Button {
+            MenuChoice.popUp(Priority.allCases.map { p in
+                MenuChoice(title: p.label, image: .tinted(p.symbol, p.tint), checked: p == card.priority) { set(\.priority, p) }
+            })
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: card.priority.symbol).foregroundStyle(card.priority.tint)
+                Text(card.priority.label)
+                MenuChevron()
+            }
+        }
+        .buttonStyle(CardButtonStyle())
     }
 
     @ViewBuilder
+    private func dueControl(_ card: Card) -> some View {
+        if let due = card.dueDate {
+            HStack(spacing: 6) {
+                Button { showingDuePicker = true } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "calendar")
+                        Text(DueFormat.text(due))
+                    }
+                }
+                .buttonStyle(CardButtonStyle(tint: DueFormat.isOverdue(due) ? Theme.red : nil))
+                .popover(isPresented: $showingDuePicker, arrowEdge: .bottom) {
+                    DatePicker("Due", selection: Binding(
+                        get: { store.card(cardID)?.dueDate ?? .now },
+                        set: { set(\.dueDate, $0) }),
+                        displayedComponents: .date)
+                        .labelsHidden()
+                        .datePickerStyle(.graphical)
+                        .padding(10)
+                }
+                Button { setDue(nil) } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textFaint)
+                }
+                .buttonStyle(.plain)
+                .help("Remove due date")
+            }
+        } else {
+            Button("Add due date") {
+                setDue(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: .now))
+                showingDuePicker = true
+            }
+            .buttonStyle(CardButtonStyle())
+        }
+    }
+
+    private func set<T>(_ key: WritableKeyPath<Card, T>, _ value: T) {
+        guard var c = store.card(cardID) else { return }
+        c[keyPath: key] = value
+        store.updateCard(c)
+    }
+
+    private func setDue(_ date: Date?) {
+        guard var c = store.card(cardID) else { return }
+        c.dueDate = date
+        store.updateCard(c)
+    }
+
+    // MARK: Linear
+
     private func linearSection(_ card: Card) -> some View {
-        Section("Linear") {
+        PanelSection(title: "Linear") {
             if let l = card.linear {
-                LabeledContent("Issue") {
-                    if let url = URL(string: l.url) { Link(l.identifier, destination: url) } else { Text(l.identifier) }
+                PanelRow(label: "Issue") {
+                    if let url = URL(string: l.url) {
+                        Link(destination: url) { Chip(text: l.identifier, tint: Theme.indigo, mono: true, symbol: "arrow.up.right") }
+                            .buttonStyle(.plain)
+                    } else {
+                        Chip(text: l.identifier, mono: true)
+                    }
                 }
                 if card.dirty {
-                    Label("Local changes waiting to sync", systemImage: "icloud.and.arrow.up").foregroundStyle(.secondary)
+                    Label("Local changes waiting to sync", systemImage: "icloud.and.arrow.up")
+                        .font(.system(size: 12)).foregroundStyle(Theme.textDim)
                 }
             } else {
                 Label("Will be created in Linear on the next sync", systemImage: "icloud.and.arrow.up")
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12)).foregroundStyle(Theme.textDim)
+            }
+        }
+    }
+
+    // MARK: Agent
+
+    private func agentSection(_ card: Card, _ board: Board) -> some View {
+        PanelSection(title: "Agent · T3 Code") {
+            if board.t3 == nil {
+                Text("Link a T3 Code project in Board Settings to hand cards to an agent.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.textDim)
+            } else if let a = card.agent {
+                runningAgent(card, a)
+            } else {
+                startAgent(card, board)
             }
         }
     }
 
     @ViewBuilder
-    private func agentSection(_ card: Card, _ board: Board) -> some View {
-        Section("Agent (T3 Code)") {
-            if board.t3 == nil {
-                Text("Link a T3 Code project in Board Settings to hand cards to an agent.")
-                    .foregroundStyle(.secondary)
-            } else if let a = card.agent {
-                LabeledContent("Status") { AgentPill(agent: a) }
-                if let branch = a.branch {
-                    LabeledContent("Branch") { Text(branch).font(.caption.monospaced()).textSelection(.enabled) }
-                }
-                ForEach(a.pullRequests, id: \.url) { pr in
-                    LabeledContent("PR #\(pr.number)") {
-                        HStack {
-                            Text(pr.state ?? "").foregroundStyle(.secondary)
-                            if let url = URL(string: pr.url) { Link("Open", destination: url) }
-                        }
-                    }
-                }
-                if let msg = a.lastMessage, !msg.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Latest reply").font(.caption).foregroundStyle(.secondary)
-                        ScrollView {
-                            Text(msg).font(.callout).textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .frame(maxHeight: 180)
-                    }
-                }
-                HStack {
-                    Button("Open in T3 Code") { T3Client.open(link: a.link) }
-                        .buttonStyle(.borderedProminent)
-                    if let path = a.worktreePath {
-                        Button("Reveal Worktree") {
-                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-                        }
-                    }
-                    Spacer()
-                    Button { Task { await agents.refresh(cardID: card.id) } } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .help("Refresh status")
-                }
-                TextField("Send a follow-up to the agent…", text: $followUp, axis: .vertical)
-                    .lineLimit(1...5)
-                    .disabled(sending)
-                    .onSubmit(sendFollowUp)
-                HStack {
-                    Spacer()
-                    Button("Send", action: sendFollowUp)
-                        .disabled(followUp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
-                }
-                Button("Detach Thread", role: .destructive) { agents.detach(cardID: card.id) }
-                    .help("Forget this thread here. The thread stays in T3 Code.")
-            } else {
-                TextField("Extra instructions (optional)", text: $extraInstructions, axis: .vertical)
-                    .lineLimit(2...6)
-                Toggle("Work in a new worktree off \(board.t3?.baseBranch ?? "main")", isOn: $useWorktree)
-                if agents.startingCardIDs.contains(card.id) {
-                    HStack { ProgressView().controlSize(.small); Text("Starting thread…") }
-                } else {
-                    Button {
-                        let extra = extraInstructions
-                        Task { await agents.startAgent(cardID: card.id, extraInstructions: extra, useWorktree: useWorktree) }
-                    } label: {
-                        Label("Start Agent", systemImage: "play.fill")
-                    }
-                    .buttonStyle(.borderedProminent)
-                }
-                Text("Starts a T3 Code thread with the card's title and notes as the prompt. The card follows the thread: In Progress while it runs, In Review when a PR opens, Done when it merges.")
-                    .font(.caption).foregroundStyle(.secondary)
+    private func runningAgent(_ card: Card, _ a: CardAgent) -> some View {
+        PanelRow(label: "Status") { AgentPill(agent: a) }
+        if let branch = a.branch {
+            PanelRow(label: "Branch") {
+                Text(branch).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.text)
+                    .textSelection(.enabled).lineLimit(1).truncationMode(.middle)
             }
         }
+        if !a.pullRequests.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(a.pullRequests.count == 1 ? "Pull request" : "Pull requests (\(a.pullRequests.count))")
+                    .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textFaint)
+                PullRequestList(pullRequests: a.pullRequests)
+            }
+        }
+        if let msg = a.lastMessage, !msg.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Latest reply").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textFaint)
+                // Only the head of a long reply is typeset until expanded (8 lines never need more).
+                Text(replyExpanded ? msg : String(msg.prefix(800)))
+                    .font(.callout).foregroundStyle(Theme.text).textSelection(.enabled)
+                    .lineLimit(replyExpanded ? nil : 8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if msg.count > 400 || msg.filter({ $0 == "\n" }).count > 7 {
+                    Button(replyExpanded ? "Show less" : "Show more") { replyExpanded.toggle() }
+                        .buttonStyle(.plain).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.blue)
+                }
+            }
+            .padding(10)
+            .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 8))
+        }
+        HStack(spacing: 6) {
+            Button("Open in T3 Code") { T3Client.open(link: a.link) }
+                .buttonStyle(CardButtonStyle(prominent: true))
+            if let path = a.worktreePath {
+                Button("Reveal Worktree") {
+                    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                }
+                .buttonStyle(CardButtonStyle())
+            }
+            Spacer()
+            Button { Task { await agents.refresh(cardID: card.id) } } label: {
+                Image(systemName: "arrow.clockwise")
+            }
+            .buttonStyle(CardButtonStyle())
+            .help("Refresh status")
+        }
+        HStack(alignment: .bottom, spacing: 6) {
+            TextField("Send a follow-up to the agent…", text: $followUp, axis: .vertical)
+                .lineLimit(1...5)
+                .focused($followUpFocused)
+                .disabled(sending)
+                .onSubmit(sendFollowUp)
+                .panelField(focused: followUpFocused)
+            Button("Send", action: sendFollowUp)
+                .buttonStyle(CardButtonStyle(prominent: true))
+                .disabled(followUp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+        }
+        Button("Detach Thread") { agents.detach(cardID: card.id) }
+            .buttonStyle(CardButtonStyle(tint: Theme.red))
+            .help("Forget this thread here. The thread stays in T3 Code.")
+    }
+
+    @ViewBuilder
+    private func startAgent(_ card: Card, _ board: Board) -> some View {
+        TextField("Extra instructions (optional)", text: $extraInstructions, axis: .vertical)
+            .lineLimit(2...6)
+            .panelField()
+        Toggle("Work in a new worktree off \(board.t3?.baseBranch ?? "main")", isOn: $useWorktree)
+            .toggleStyle(.checkbox)
+            .font(.system(size: 12))
+        if agents.startingCardIDs.contains(card.id) {
+            HStack(spacing: 6) { Spinner(); Text("Starting thread…").font(.system(size: 12)).foregroundStyle(Theme.textDim) }
+        } else {
+            Button {
+                let extra = extraInstructions
+                Task { await agents.startAgent(cardID: card.id, extraInstructions: extra, useWorktree: useWorktree) }
+            } label: {
+                Label("Start Agent", systemImage: "play.fill")
+            }
+            .buttonStyle(CardButtonStyle(prominent: true))
+        }
+        Text("Starts a T3 Code thread with the card's title and notes as the prompt. The card follows the thread: In Progress while it runs, In Review when a PR opens, Done when it merges.")
+            .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func sendFollowUp() {
@@ -192,13 +304,71 @@ struct CardDetailView: View {
             sending = false
         }
     }
+
+    // MARK: Delete
+
+    private func deleteButton(_ card: Card) -> some View {
+        Button(role: .destructive) { store.deleteCard(card.id) } label: {
+            Label(card.linear != nil ? "Delete Card (archives the Linear issue)" : "Delete Card", systemImage: "trash")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(CardButtonStyle(tint: Theme.red))
+    }
 }
 
-/// A TextEditor that grows with its text instead of scrolling inside the inspector, so the
-/// inspector has a single scroll bar. A hidden Text with the same font sets the height.
+/// Notes show as plain Text until clicked, then swap to an editor. Building an NSTextView and
+/// measuring long notes was the priciest part of opening the panel; Text is nearly free, and long
+/// notes only typeset their head until "Show all".
+struct NotesField: View {
+    @Binding var text: String
+    @State private var editing = false
+    @State private var expanded = false
+    @FocusState private var focused: Bool
+
+    private static let previewChars = 1200
+    private static let previewLines = 14
+
+    private var isLong: Bool {
+        text.count > Self.previewChars || text.reduce(0) { $1 == "\n" ? $0 + 1 : $0 } >= Self.previewLines
+    }
+
+    var body: some View {
+        if editing {
+            GrowingTextEditor(text: $text, minHeight: 64, focused: $focused)
+                .onAppear { DispatchQueue.main.async { focused = true } }
+                .onChange(of: focused) { _, isFocused in if !isFocused { editing = false } }
+        } else {
+            let long = !expanded && isLong
+            VStack(alignment: .leading, spacing: 6) {
+                Text(text.isEmpty ? "Add notes…" : (long ? String(text.prefix(Self.previewChars)) : text))
+                    .font(.body)
+                    .foregroundStyle(text.isEmpty ? Theme.textFaint : Theme.text)
+                    .lineLimit(long ? Self.previewLines : nil)
+                    .padding(.horizontal, 5)
+                    .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { editing = true }
+                    .pointerStyle(.horizontalText)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint("Edit notes")
+                if long {
+                    Button("Show all") { expanded = true }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Theme.blue)
+                        .padding(.leading, 5)
+                }
+            }
+        }
+    }
+}
+
+/// A TextEditor that grows with its text instead of scrolling inside the panel, so the panel has
+/// a single scroll bar. A hidden Text with the same font sets the height.
 struct GrowingTextEditor: View {
     @Binding var text: String
     var minHeight: CGFloat = 80
+    var focused: FocusState<Bool>.Binding
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -210,10 +380,46 @@ struct GrowingTextEditor: View {
                 .hidden()
             TextEditor(text: $text)
                 .font(.body)
+                .focused(focused)
                 .scrollContentBackground(.hidden)
                 .scrollDisabled(true)
                 .scrollIndicators(.never)
         }
         .frame(minHeight: minHeight, alignment: .topLeading)
+    }
+}
+
+/// Lays chips out left to right, wrapping onto new lines.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 5
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+        return CGSize(width: rows.width, height: rows.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = arrange(subviews, width: bounds.width)
+        for (i, p) in rows.origins.enumerated() {
+            subviews[i].place(at: CGPoint(x: bounds.minX + p.x, y: bounds.minY + p.y), proposal: .unspecified)
+        }
+    }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> (origins: [CGPoint], width: CGFloat, height: CGFloat) {
+        var origins: [CGPoint] = []
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, maxX: CGFloat = 0
+        for s in subviews {
+            let size = s.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
+            }
+            origins.append(CGPoint(x: x, y: y))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            maxX = max(maxX, x - spacing)
+        }
+        return (origins, maxX, y + rowHeight)
     }
 }

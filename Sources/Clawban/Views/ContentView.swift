@@ -29,25 +29,8 @@ struct ContentView: View {
         }
         .containerBackground(Theme.canvas, for: .window)
         .toolbarBackground(Theme.canvas, for: .windowToolbar)
-        .inspector(isPresented: Binding(
-            get: { store.selectedCardID != nil && store.card(store.selectedCardID) != nil },
-            set: { if !$0 { store.selectedCardID = nil } })) {
-            if let id = store.selectedCardID {
-                CardDetailView(cardID: id)
-                    .inspectorColumnWidth(min: 320, ideal: 380, max: 520)
-            }
-        }
-        .background {
-            // Escape closes the card inspector. The button only exists while it is open, so Escape
-            // keeps its usual meaning everywhere else (cancelling a quick-add, closing sheets).
-            if store.selectedCardID != nil {
-                Button("Close Inspector") { withAnimation(Theme.snappy) { store.selectedCardID = nil } }
-                    .keyboardShortcut(.cancelAction)
-                    .opacity(0)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
-        }
+        // The card panel lives in BoardView, over the board's trailing edge.
+        .background { CloseCardPanelShortcut() }
         .sheet(isPresented: $showingNewBoard) {
             BoardSettingsSheet(existing: nil)
         }
@@ -164,7 +147,7 @@ struct SidebarView: View {
                 }
             }
         } icon: {
-            Image(systemName: board.symbol)
+            BoardIconView(board: board, size: 16)
         }
         .badge(count)
         .tag(board.id)

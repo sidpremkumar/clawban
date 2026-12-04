@@ -174,6 +174,23 @@ struct MenuBarView: View {
     @State private var title = ""
     @State private var added: String?
 
+    /// Menus can't host the animated icon view: emoji go in the title, images as a static thumbnail.
+    @ViewBuilder
+    private func quickAddLabel(_ b: Board) -> some View {
+        switch b.icon {
+        case .emoji(let e)?:
+            Text("\(e) \(b.name)")
+        case .image(let name)?:
+            if let thumb = BoardIconCache.shared.thumbnail(name, in: store.iconsDirectory, size: 16) {
+                Label { Text(b.name) } icon: { Image(nsImage: thumb) }
+            } else {
+                Label(b.name, systemImage: b.symbol)
+            }
+        case nil:
+            Label(b.name, systemImage: b.symbol)
+        }
+    }
+
     private var targetBoard: Board? {
         store.board(UUID(uuidString: quickAddBoard)) ?? store.boards.first { !$0.isLinear } ?? store.boards.first
     }
@@ -186,7 +203,7 @@ struct MenuBarView: View {
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(add)
                 Picker("", selection: Binding(get: { targetBoard?.id.uuidString ?? "" }, set: { quickAddBoard = $0 })) {
-                    ForEach(store.boards) { b in Label(b.name, systemImage: b.symbol).tag(b.id.uuidString) }
+                    ForEach(store.boards) { b in quickAddLabel(b).tag(b.id.uuidString) }
                 }
                 .labelsHidden()
                 .frame(width: 120)

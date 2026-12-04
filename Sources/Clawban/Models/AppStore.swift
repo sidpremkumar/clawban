@@ -13,6 +13,8 @@ final class AppStore {
     var masterPanelOpen = false
 
     @ObservationIgnored private let fileURL: URL
+    /// Board icon images live in an `icons` folder next to the store file.
+    @ObservationIgnored let iconsDirectory: URL
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// Called after a local edit to a Linear-backed card, so the sync engine can push soon.
     @ObservationIgnored var onLocalLinearChange: (() -> Void)?
@@ -20,6 +22,7 @@ final class AppStore {
     init(fileURL: URL? = nil) {
         let url = fileURL ?? AppStore.defaultFileURL()
         self.fileURL = url
+        self.iconsDirectory = url.deletingLastPathComponent().appendingPathComponent("icons", isDirectory: true)
         if let raw = try? Data(contentsOf: url) {
             if let decoded = try? AppStore.decoder.decode(AppData.self, from: raw) {
                 data = decoded
@@ -57,14 +60,14 @@ final class AppStore {
         try? fm.copyItem(at: legacy, to: url)
     }
 
-    static let encoder: JSONEncoder = {
+    nonisolated static let encoder: JSONEncoder = {
         let e = JSONEncoder()
         e.dateEncodingStrategy = .iso8601
         e.outputFormatting = [.prettyPrinted, .sortedKeys]
         return e
     }()
 
-    static let decoder: JSONDecoder = {
+    nonisolated static let decoder: JSONDecoder = {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .iso8601
         return d
@@ -150,8 +153,31 @@ final class AppStore {
 
     func updateBoard(_ board: Board) {
         guard let i = data.boards.firstIndex(where: { $0.id == board.id }) else { return }
+        let oldIcon = data.boards[i].icon
         data.boards[i] = board
+        removeIconFile(replaced: oldIcon, by: board.icon)
         save()
+    }
+
+    /// Set or clear a board's icon. A replaced image file is deleted.
+    func setIcon(_ icon: BoardIcon?, for boardID: UUID) {
+        guard let i = data.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        let oldIcon = data.boards[i].icon
+        data.boards[i].icon = icon
+        removeIconFile(replaced: oldIcon, by: icon)
+        save()
+    }
+
+    /// Write a validated image into the icons folder and make it the board's icon.
+    func setIconImage(_ image: IconImage, for boardID: UUID) throws {
+        guard board(boardID) != nil else { return }
+        let name = try BoardIcons.write(image, boardID: boardID, to: iconsDirectory)
+        setIcon(.image(fileName: name), for: boardID)
+    }
+
+    private func removeIconFile(replaced old: BoardIcon?, by new: BoardIcon?) {
+        guard let name = old?.imageFileName, name != new?.imageFileName else { return }
+        BoardIcons.remove(fileName: name, in: iconsDirectory)
     }
 
     func setMaster(_ master: MasterLink?, for boardID: UUID) {
@@ -161,6 +187,7 @@ final class AppStore {
     }
 
     func deleteBoard(_ id: UUID) {
+        if let name = board(id)?.icon?.imageFileName { BoardIcons.remove(fileName: name, in: iconsDirectory) }
         data.boards.removeAll { $0.id == id }
         data.cards.removeAll { $0.boardID == id }
         if selectedBoardID == id { selectedBoardID = boards.first?.id }
@@ -173,6 +200,50 @@ final class AppStore {
         for (i, b) in ordered.enumerated() {
             if let j = data.boards.firstIndex(where: { $0.id == b.id }) { data.boards[j].sortOrder = Double(i) }
         }
+        save()
+    }
+
+    // MARK: Columns (order is local; never marks cards dirty or pushes to Linear)
+
+    /// Move a column `offset` places among the shown columns: past `visible` ones if given, else past
+    /// columns that aren't hidden. Other columns keep their places. Returns false if it can't move.
+    @discardableResult
+    func moveColumn(boardID: UUID, columnID: UUID, by offset: Int, among visible: Set<UUID>? = nil) -> Bool {
+        guard canMoveColumn(boardID: boardID, columnID: columnID, by: offset, among: visible),
+              let columns = board(boardID)?.columns,
+              let from = Self.shownColumnIDs(columns, among: visible).firstIndex(of: columnID) else { return false }
+        return moveColumn(boardID: boardID, columnID: columnID, toShownIndex: from + offset, among: visible)
+    }
+
+    /// Put a column at `index` among the shown columns (see `ColumnOrder.moveOffsets`).
+    @discardableResult
+    func moveColumn(boardID: UUID, columnID: UUID, toShownIndex index: Int, among visible: Set<UUID>? = nil) -> Bool {
+        guard let columns = board(boardID)?.columns,
+              let move = ColumnOrder.moveOffsets(all: columns.map(\.id), shown: Self.shownColumnIDs(columns, among: visible),
+                                                 moving: columnID, to: index) else { return false }
+        moveColumns(boardID: boardID, from: [move.from], to: move.to)
+        return true
+    }
+
+    /// Whether `moveColumn` with this offset would move the column.
+    func canMoveColumn(boardID: UUID, columnID: UUID, by offset: Int, among visible: Set<UUID>? = nil) -> Bool {
+        guard let columns = board(boardID)?.columns else { return false }
+        let shown = Self.shownColumnIDs(columns, among: visible)
+        guard offset != 0, let from = shown.firstIndex(of: columnID) else { return false }
+        return shown.indices.contains(from + offset)
+    }
+
+    private static func shownColumnIDs(_ columns: [BoardColumn], among visible: Set<UUID>?) -> [UUID] {
+        columns.filter { visible?.contains($0.id) ?? !$0.hidden }.map(\.id)
+    }
+
+    /// Reorder a board's columns by index into `Board.columns` (hidden ones included).
+    func moveColumns(boardID: UUID, from source: IndexSet, to destination: Int) {
+        guard let bi = data.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        var columns = data.boards[bi].columns
+        columns.move(fromOffsets: source, toOffset: destination)
+        guard columns != data.boards[bi].columns else { return }
+        data.boards[bi].columns = columns
         save()
     }
 

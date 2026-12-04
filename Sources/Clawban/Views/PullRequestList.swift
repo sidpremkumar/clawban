@@ -1,0 +1,224 @@
+import AppKit
+import SwiftUI
+
+// MARK: Helpers
+
+enum PRActions {
+    static func open(_ url: String) {
+        if let u = URL(string: url) { NSWorkspace.shared.open(u) }
+    }
+
+    static func copy(_ url: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url, forType: .string)
+    }
+
+    /// "owner/repo" from a GitHub PR URL.
+    static func repo(_ ref: PullRequestRef) -> String {
+        if let r = ref.repository, !r.isEmpty { return r }
+        let parts = URL(string: ref.url)?.pathComponents.filter { $0 != "/" } ?? []
+        return parts.count >= 2 ? "\(parts[0])/\(parts[1])" : ref.url
+    }
+}
+
+extension Theme {
+    static func prColor(_ s: PRState) -> Color {
+        switch s {
+        case .open, .unknown: green
+        case .draft: textDim
+        case .merged: purple
+        case .closed: red.opacity(0.8)
+        }
+    }
+
+    static func prColor(_ a: PRAggregate) -> Color {
+        switch a {
+        case .failing: red
+        case .merged: purple
+        case .open: green
+        case .draft: textDim
+        case .closed, .none: textFaint
+        }
+    }
+}
+
+struct PRStateIcon: View {
+    var state: PRState
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(Theme.prColor(state))
+            .frame(width: 14)
+            .help(state.rawValue.capitalized)
+    }
+
+    private var symbol: String {
+        switch state {
+        case .open, .unknown: "arrow.triangle.pull"
+        case .draft: "circle.dashed"
+        case .merged: "arrow.triangle.merge"
+        case .closed: "xmark.circle"
+        }
+    }
+}
+
+struct ChecksDot: View {
+    var checks: PRChecks
+    var body: some View {
+        Group {
+            switch checks {
+            case .passing: Circle().fill(Theme.green)
+            case .failing: Circle().fill(Theme.red)
+            case .pending: Circle().fill(Theme.amber)
+            case .none: Circle().strokeBorder(Theme.textFaint, lineWidth: 1)
+            }
+        }
+        .frame(width: 7, height: 7)
+        .frame(width: 12, height: 12)
+        .contentShape(Rectangle())
+        .help(checks == .none ? "No checks" : "Checks \(checks.rawValue)")
+    }
+}
+
+struct ReviewChip: View {
+    var review: PRReview
+    var body: some View {
+        switch review {
+        case .approved: Chip(text: "Approved", tint: Theme.green, symbol: "checkmark")
+        case .changesRequested: Chip(text: "Changes", tint: Theme.red, symbol: "arrow.uturn.backward")
+        case .reviewRequired: Chip(text: "Review", tint: Theme.amber, symbol: "eye")
+        case .none: EmptyView()
+        }
+    }
+}
+
+// MARK: Row
+
+/// One PR on one line: state, number, title, review, checks, diff size, copy and open.
+struct PullRequestRow: View {
+    @Environment(AgentMonitor.self) private var agents
+    var ref: PullRequestRef
+    var selected = false
+    @State private var hovering = false
+    @State private var copied = false
+
+    var body: some View {
+        // Reading through the box means only this row redraws when this PR refreshes.
+        let d = agents.prs.box(ref.url).details
+        let state = PRLogic.state(ref, d)
+        let title = d.map { $0.title.isEmpty ? PRActions.repo(ref) : $0.title } ?? PRActions.repo(ref)
+        HStack(spacing: 7) {
+            PRStateIcon(state: state)
+            Text(verbatim: "#\(ref.number)")
+                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                .foregroundStyle(Theme.textDim)
+            Text(title)
+                .font(.system(size: 12))
+                .foregroundStyle(state.isLive ? Theme.text : Theme.textDim)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(d.map { "\($0.title)\n\($0.headRefName ?? "")" } ?? ref.url)
+            if let d {
+                if state == .open { ReviewChip(review: d.review) }
+                if state.isLive { ChecksDot(checks: d.checks) }
+                if let a = d.additions, let r = d.deletions {
+                    HStack(spacing: 3) {
+                        Text(verbatim: "+\(a)").foregroundStyle(Theme.green.opacity(0.9))
+                        Text(verbatim: "−\(r)").foregroundStyle(Theme.red.opacity(0.9))
+                    }
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .fixedSize()
+                }
+            }
+            Button {
+                PRActions.copy(ref.url)
+                copied = true
+                Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
+            } label: {
+                Image(systemName: copied ? "checkmark" : "link")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(copied ? Theme.green : Theme.textDim)
+                    .frame(width: 16, height: 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Copy link")
+            Button("Open") { PRActions.open(ref.url) }
+                .buttonStyle(CardButtonStyle(tint: selected ? Theme.blue : nil))
+                .help("Open in the browser")
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(selected ? Theme.blue.opacity(0.16) : (hovering ? Color.white.opacity(0.05) : .clear),
+                    in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Theme.blue.opacity(0.45) : .clear, lineWidth: 1))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Open in Browser") { PRActions.open(ref.url) }
+            Button("Copy Link") { PRActions.copy(ref.url) }
+        }
+    }
+}
+
+// MARK: List
+
+/// Every PR in `pullRequests` as compact rows, most urgent first. Reusable in the card detail panel.
+struct PullRequestList: View {
+    @Environment(AgentMonitor.self) private var agents
+    var pullRequests: [PullRequestRef]
+
+    var body: some View {
+        let card = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+        let sorted = PRLogic.sorted(pullRequests.map { PRItem(cardID: card, ref: $0, details: agents.prs.details($0.url)) })
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(sorted) { PullRequestRow(ref: $0.ref) }
+        }
+        .onAppear { Task { await agents.prs.refresh(pullRequests.map(\.url), force: true) } }
+    }
+}
+
+/// A note when gh can't add titles, checks and reviews.
+struct GHHint: View {
+    @Environment(AgentMonitor.self) private var agents
+    var body: some View {
+        switch agents.prs.gh {
+        case .missing:
+            Text("Install the GitHub CLI (gh) to see titles, checks and reviews.")
+                .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+        case .signedOut:
+            Text("Run `gh auth login` to see titles, checks and reviews.")
+                .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+        case .unknown, .ready:
+            EmptyView()
+        }
+    }
+}
+
+/// The popover behind a card's PR stage.
+struct CardPRPopover: View {
+    @Environment(AgentMonitor.self) private var agents
+    var card: Card
+
+    var body: some View {
+        let prs = card.agent?.pullRequests ?? []
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                if let l = card.linear {
+                    Text(l.identifier).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.textFaint)
+                }
+                Text(prs.count == 1 ? "1 pull request" : "\(prs.count) pull requests")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                if agents.prs.isRefreshing { Spinner(color: Theme.textDim, size: 10) }
+            }
+            PullRequestList(pullRequests: prs)
+            GHHint()
+        }
+        .padding(12)
+        .frame(width: 470)
+        .background(Theme.column)
+    }
+}

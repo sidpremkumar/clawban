@@ -98,10 +98,11 @@ struct CardButtonStyle: ButtonStyle {
 /// A light band sweeping across, for anything that is loading or starting.
 struct Shimmer: ViewModifier {
     var active = true
+    var cornerRadius: CGFloat = 9
     func body(content: Content) -> some View {
         content.overlay {
             if active {
-                TimelineView(.animation) { ctx in
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
                     let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
                     GeometryReader { g in
                         LinearGradient(colors: [.clear, .white.opacity(0.09), .clear], startPoint: .leading, endPoint: .trailing)
@@ -109,15 +110,15 @@ struct Shimmer: ViewModifier {
                             .offset(x: -g.size.width * 0.6 + (g.size.width * 1.6) * t)
                     }
                 }
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
                 .allowsHitTesting(false)
-                .mask(content)
             }
         }
     }
 }
 
 extension View {
-    func shimmer(_ active: Bool = true) -> some View { modifier(Shimmer(active: active)) }
+    func shimmer(_ active: Bool = true, cornerRadius: CGFloat = 9) -> some View { modifier(Shimmer(active: active, cornerRadius: cornerRadius)) }
 }
 
 /// A comet of light running around the card's border while an agent works on it.
@@ -126,7 +127,7 @@ struct RunningBorder: View {
     var cornerRadius: CGFloat = 9
 
     var body: some View {
-        TimelineView(.animation) { ctx in
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
             let deg = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 2.4) / 2.4 * 360
             ZStack {
                 RoundedRectangle(cornerRadius: cornerRadius)
@@ -171,7 +172,7 @@ struct Spinner: View {
     var lineWidth: CGFloat = 1.8
 
     var body: some View {
-        TimelineView(.animation) { ctx in
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
             let deg = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9 * 360
             Circle()
                 .trim(from: 0.12, to: 0.78)
@@ -202,7 +203,7 @@ struct PulseDot: View {
 struct LoadingBar: View {
     var color: Color = Theme.blue
     var body: some View {
-        TimelineView(.animation) { ctx in
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { ctx in
             let t = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) / 1.2
             GeometryReader { g in
                 Capsule()
@@ -226,4 +227,72 @@ enum Elapsed {
         if s < 3600 { return "\(s / 60)m \(s % 60)s" }
         return "\(s / 3600)h \(s % 3600 / 60)m"
     }
+}
+
+// MARK: Panels
+
+extension Theme {
+    /// The card panel's slide: quick, barely any overshoot.
+    static let panel = Animation.spring(response: 0.28, dampingFraction: 0.86)
+}
+
+/// A rounded group of rows, the panel's replacement for a grouped Form section.
+struct PanelSection<Content: View>: View {
+    var title: String? = nil
+    var symbol: String? = nil
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if let title {
+                HStack(spacing: 5) {
+                    if let symbol { Image(systemName: symbol) }
+                    Text(title.uppercased()).tracking(0.6)
+                }
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(Theme.textFaint)
+                .padding(.leading, 2)
+            }
+            VStack(alignment: .leading, spacing: 10) { content }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Theme.column, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 1))
+        }
+    }
+}
+
+/// A label on the left, a control on the right: one line of a PanelSection.
+struct PanelRow<Content: View>: View {
+    var label: String
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.textDim)
+                .frame(width: 64, alignment: .leading)
+            content
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+/// Plain text field drawn as a dark inset well, so it reads as editable inside a PanelSection.
+struct PanelFieldStyle: ViewModifier {
+    var focused = false
+    func body(content: Content) -> some View {
+        content
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6)
+                .strokeBorder(focused ? Theme.blue.opacity(0.6) : Theme.hairlineStrong, lineWidth: 1))
+    }
+}
+
+extension View {
+    func panelField(focused: Bool = false) -> some View { modifier(PanelFieldStyle(focused: focused)) }
 }

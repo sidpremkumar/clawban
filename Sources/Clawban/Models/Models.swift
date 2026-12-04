@@ -45,6 +45,26 @@ struct BoardColumn: Codable, Identifiable, Hashable {
     var collapsed: Bool?
 }
 
+/// Column reordering among the columns on screen. Columns off screen (hidden, or Done/Canceled with
+/// "Show Done" off) keep their places relative to the others.
+enum ColumnOrder {
+    /// Offsets for `Array.move(fromOffsets: [from], toOffset: to)` on `all` that put `moving` at position
+    /// `index` among `shown`. Moving right lands just after the shown column it passes; moving left lands
+    /// just before it. Nil if the column isn't shown or wouldn't move.
+    static func moveOffsets(all: [UUID], shown: [UUID], moving: UUID, to index: Int) -> (from: Int, to: Int)? {
+        guard let from = all.firstIndex(of: moving), let source = shown.firstIndex(of: moving) else { return nil }
+        let others = shown.filter { $0 != moving }
+        let index = min(max(index, 0), others.count)
+        guard index != source else { return nil }
+        if index > source {
+            guard let anchor = all.firstIndex(of: others[index - 1]) else { return nil }
+            return (from, anchor + 1)
+        }
+        guard let anchor = all.firstIndex(of: others[index]) else { return nil }
+        return (from, anchor)
+    }
+}
+
 struct LinearLink: Codable, Hashable {
     var teamID: String
     var teamKey: String
@@ -73,6 +93,18 @@ struct MasterLink: Codable, Hashable {
     var startedAt: Date = .now
 }
 
+/// A board's custom icon. Optional on Board so older store files decode; nil falls back to `symbol`.
+enum BoardIcon: Codable, Hashable {
+    case emoji(String)
+    /// A file in `AppStore.iconsDirectory` (png, jpg, gif or webp; GIFs animate).
+    case image(fileName: String)
+
+    var imageFileName: String? {
+        if case .image(let name) = self { return name }
+        return nil
+    }
+}
+
 struct Board: Codable, Identifiable, Hashable {
     var id: UUID = UUID()
     var name: String
@@ -82,10 +114,15 @@ struct Board: Codable, Identifiable, Hashable {
     var t3: T3Link?
     /// Optional: older store files have no `master` key.
     var master: MasterLink?
+    /// Optional: an emoji or image shown instead of `symbol`.
+    var icon: BoardIcon?
+    /// Send agent updates (needs input, PRs, finished, failed) to the master thread. nil means on.
+    var notifyMaster: Bool?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
     var isLinear: Bool { linear != nil }
+    var notifiesMaster: Bool { notifyMaster ?? true }
 
     func column(for role: ColumnRole) -> BoardColumn? {
         columns.first { $0.role == role && !$0.hidden } ?? columns.first { $0.role == role }
@@ -166,6 +203,8 @@ struct CardAgent: Codable, Hashable {
     var link: String?
     var status: AgentStatus = .starting
     var pendingRequestCount: Int = 0
+    /// Title of a request the thread is blocked on that T3's own count misses (e.g. a sign-in / secret request).
+    var waitingRequest: String?
     var branch: String?
     var worktreePath: String?
     var pullRequests: [PullRequestRef] = []
@@ -173,7 +212,7 @@ struct CardAgent: Codable, Hashable {
     var startedAt: Date = .now
     var updatedAt: Date?
 
-    var needsInput: Bool { status == .waiting || pendingRequestCount > 0 }
+    var needsInput: Bool { status == .waiting || pendingRequestCount > 0 || waitingRequest != nil }
     var hasMergedPR: Bool { pullRequests.contains { $0.state == "merged" } }
     var hasOpenPR: Bool { pullRequests.contains { $0.state == "open" } }
 
