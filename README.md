@@ -2,6 +2,8 @@
 
 A native macOS kanban app (SwiftUI). The name is a pun on claw + kanban. Inspired by [Yardmaster](https://github.com/ApostPap/yardmaster).
 
+![A Clawban board linked to Linear and T3 Code, with agents running, waiting for input and opening PRs](docs/screenshots/board.jpg)
+
 - **Personal boards** stay on this Mac. Use them for chores and odds and ends.
 - **Linear boards** mirror a Linear team, or one project in a team. The columns are the team's workflow
   states, and changes sync both ways: create, edit, move, and delete (delete archives the issue in Linear).
@@ -10,6 +12,18 @@ A native macOS kanban app (SwiftUI). The name is a pun on claw + kanban. Inspire
   and you get a notification when the agent needs input. If **Move cards as agents progress** is on, the card
   moves to In Progress while the agent runs, In Review when a PR opens, and Done when it merges.
 - **Menu bar**: quick-add a card to any board, and see which agents are running or waiting on you.
+
+## Screenshots
+
+**Card panel**: status, priority, master hands-off, notes, and the card's agent with all of its PRs.
+
+![The card panel open beside the board](docs/screenshots/card-panel.jpg)
+
+**Every PR on the board**, grouped by card, with review state, checks and line counts. Settle files a card's T3 thread away.
+
+<img src="docs/screenshots/pull-requests.jpg" width="523" alt="The board's pull request panel">
+
+The screenshots use the demo board (`open Clawban.app --args -demo`), which has sample data only.
 
 ## Setup
 
