@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 @main
 struct ClawbanApp: App {
@@ -104,11 +105,26 @@ struct ClawbanApp: App {
 /// Handles clawban:// URLs at the app level, so a link works when the main window is closed or the app
 /// isn't running yet (SwiftUI's onOpenURL needs a window to deliver to).
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     static var onLaunch: (() -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
         Self.onLaunch?()
+    }
+
+    /// Clicking a Clawban notification opens the card (or whatever `url` it carries).
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        let raw = response.notification.request.content.userInfo["url"] as? String
+        completionHandler()
+        guard let raw, let url = URL(string: raw) else { return }
+        Task { @MainActor in Navigator.handle(url) }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .sound])
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

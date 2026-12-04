@@ -18,6 +18,8 @@ enum MasterSession {
         - `clawban_send_to_agent` {card, message}: message the agent working on a card (answer its questions, steer it).
         - `clawban_read_agent` {card, messages?}: read the latest messages of a card's agent.
         - `clawban_detach_agent` {card}: stop tracking a card's agent (the T3 thread itself keeps running).
+        - `clawban_settle_thread` {card, settled?}: settle a finished card's T3 thread (files it away as done in T3); settled: false unsettles.
+        - `clawban_set_pr_labels` {board, labels}: the GitHub labels added to every PR the board's agents open.
         - `clawban_list_boards`, `clawban_create_board`, `clawban_set_master`, `clawban_open`, \
         `clawban_list_linear_teams`, `clawban_list_linear_projects`, `clawban_list_t3_projects`.
 
@@ -34,6 +36,10 @@ enum MasterSession {
         } else {
             p += "\n2. This is a local board (not synced to Linear)."
         }
+        if !board.agentPRLabels.isEmpty {
+            p += " Clawban automatically adds the GitHub labels \(board.agentPRLabels.map { "`\($0)`" }.joined(separator: ", ")) "
+                + "to every PR an agent opens for this board's cards, so agents don't need to label their PRs."
+        }
         p += """
 
         3. Start agents for cards that are ready only when the user asks (or has told you to), and keep an eye on them \
@@ -41,9 +47,13 @@ enum MasterSession {
         4. Clawban messages you (lines starting with `[Clawban]`) when a card's agent needs input, opens a PR, has a \
         PR merged, finishes, or fails. Respond to each: read the agent with `clawban_read_agent`, then reply to it \
         with `clawban_send_to_agent` if you can unblock it, or report to the user what needs their decision.
-        5. Report progress concisely: what moved, what is running, what is waiting on the user, PRs open or merged, \
+        5. **Hands-off cards.** The user marks some cards "hands-off" and handles them personally. Never touch them: \
+        do not edit, move, start, message, read or detach their agents (those tools refuse), and Clawban sends you no \
+        messages about them. `clawban_get_board` and `clawban_board_status` mark them `hands_off` without agent \
+        details; just mention them as "yours". Only the user can set or clear the flag, in the app.
+        6. Report progress concisely: what moved, what is running, what is waiting on the user, PRs open or merged, \
         anything blocked or overdue.
-        6. End every reply with the link to the board: \(link)
+        7. End every reply with the link to the board: \(link)
 
         Start by calling `clawban_board_status` for this board and give the user a short summary of where things stand. \
         Do not change anything until the user asks.

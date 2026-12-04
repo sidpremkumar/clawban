@@ -118,11 +118,16 @@ struct Board: Codable, Identifiable, Hashable {
     var icon: BoardIcon?
     /// Send agent updates (needs input, PRs, finished, failed) to the master thread. nil means on.
     var notifyMaster: Bool?
+    /// GitHub labels added to every PR the board's agents open. Optional so older store files decode.
+    var prLabels: [String]?
+    /// Why labelling last failed for good, e.g. a label the repo doesn't have. Cleared on success or a label change.
+    var prLabelError: String?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
     var isLinear: Bool { linear != nil }
     var notifiesMaster: Bool { notifyMaster ?? true }
+    var agentPRLabels: [String] { prLabels ?? [] }
 
     func column(for role: ColumnRole) -> BoardColumn? {
         columns.first { $0.role == role && !$0.hidden } ?? columns.first { $0.role == role }
@@ -211,7 +216,10 @@ struct CardAgent: Codable, Hashable {
     var lastMessage: String?
     var startedAt: Date = .now
     var updatedAt: Date?
+    /// Settled in T3 (filed away as done). Optional so older store files decode.
+    var settled: Bool?
 
+    var isSettled: Bool { settled == true }
     var needsInput: Bool { status == .waiting || pendingRequestCount > 0 || waitingRequest != nil }
     var hasMergedPR: Bool { pullRequests.contains { $0.state == "merged" } }
     var hasOpenPR: Bool { pullRequests.contains { $0.state == "open" } }
@@ -249,6 +257,19 @@ struct Card: Codable, Identifiable, Hashable {
     var dirty: Bool = false
     /// Deleted locally; the Linear issue still has to be archived.
     var pendingArchive: Bool = false
+    /// The user handles this card themselves: the board's master must not touch it. nil means false, so
+    /// older store.json files still decode. Only the user sets it, in the app.
+    var masterHandsOff: Bool?
+    /// URLs of this card's PRs that already got the board's PR labels, so each is labelled once (and a label
+    /// the user removes by hand stays removed). Optional so older store files decode.
+    var labelledPRs: [String]?
+
+    var isHandsOff: Bool { masterHandsOff == true }
+    /// For UI toggles: stores true or nil, never false.
+    var isHandsOffBinding: Bool {
+        get { isHandsOff }
+        set { masterHandsOff = newValue ? true : nil }
+    }
 }
 
 struct AppData: Codable {

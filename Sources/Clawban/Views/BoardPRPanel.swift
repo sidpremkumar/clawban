@@ -125,6 +125,25 @@ struct BoardPRPanel: View {
     }
 
     private func groupHeader(_ card: Card, first: Bool) -> some View {
+        HStack(spacing: 4) {
+            cardLink(card)
+            if let a = card.agent {
+                Button(a.isSettled ? "Unsettle" : "Settle") {
+                    Task { await agents.setSettled(!a.isSettled, cardID: card.id) }
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(a.isSettled ? Theme.textFaint : Theme.green)
+                .disabled(!a.isSettled && a.status.isActive)
+                .help(a.isSettled ? "Bring the T3 thread back into the active list" : "Mark the T3 thread done (settle it)")
+                .padding(.trailing, 8)
+            }
+        }
+        .padding(.top, first ? 2 : 10)
+        .padding(.bottom, 3)
+    }
+
+    private func cardLink(_ card: Card) -> some View {
         Button {
             store.selectedCardID = card.id
             isPresented = false
@@ -138,8 +157,6 @@ struct BoardPRPanel: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
-            .padding(.top, first ? 2 : 10)
-            .padding(.bottom, 3)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -191,21 +208,18 @@ struct BoardPRButton: View {
         let open = PRLogic.openCount(items)
         let failing = PRLogic.count(items, .failing)
         Button { isPresented.toggle() } label: {
-            Label("PRs", systemImage: "arrow.triangle.pull")
-        }
-        .overlay(alignment: .topTrailing) {
-            if open > 0 {
-                Text(verbatim: "\(open)")
-                    .font(.system(size: 9, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 3.5)
-                    .frame(minWidth: 14, minHeight: 14)
-                    .background(failing > 0 ? Theme.red : Theme.green.opacity(0.9), in: Capsule())
-                    .offset(x: 5, y: -4)
-                    .allowsHitTesting(false)
+            // Inline count inside the label: nothing is drawn outside the button's bounds.
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.triangle.pull")
+                if open > 0 {
+                    Text(verbatim: String(open))
+                        .font(.system(size: 11, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(failing > 0 ? Theme.red : Color.primary)
+                }
             }
         }
+        .accessibilityLabel("Pull requests")
         .help(open == 0 ? "Pull requests on this board" : "\(open) open pull request\(open == 1 ? "" : "s")")
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             BoardPRPanel(board: board, isPresented: $isPresented)

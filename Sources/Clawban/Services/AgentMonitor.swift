@@ -25,10 +25,15 @@ final class AgentMonitor {
     }
     nonisolated private static let log = Logger(subsystem: "Clawban", category: "AgentMonitor")
     /// gh details (title, checks, review) for every PR the board's agents opened.
-    let prs = PullRequestCache()
+    let prs: PullRequestCache
+    /// Adds the board's GitHub labels to new agent PRs.
+    let labeler: PRLabeler
 
     init(store: AppStore) {
         self.store = store
+        let prs = PullRequestCache()
+        self.prs = prs
+        labeler = PRLabeler(store: store, prs: prs)
         if ClawbanApp.isDemo { prs.seed(DemoData.pullRequestDetails) }
     }
 
@@ -104,6 +109,30 @@ final class AgentMonitor {
         }
     }
 
+    /// Settles or unsettles the card's T3 thread; replaced in tests.
+    @ObservationIgnored var settleThread: @Sendable (_ threadID: String, _ settled: Bool) async throws -> Void = {
+        try await T3Server.setSettled($1, threadID: $0)
+    }
+
+    /// Settle (file away as done) or unsettle the card's T3 thread. Returns an error message, or nil on success.
+    @discardableResult
+    func setSettled(_ settled: Bool, cardID: UUID) async -> String? {
+        guard let threadID = store.card(cardID)?.agent?.threadID else { return "This card has no agent thread." }
+        do {
+            try await settleThread(threadID, settled)
+            // Finished cards are polled rarely (merged-PR cards never), so record it here.
+            if var agent = store.card(cardID)?.agent, agent.threadID == threadID {
+                agent.settled = settled ? true : nil
+                store.setAgent(agent, for: cardID)
+            }
+            lastError = nil
+            return nil
+        } catch {
+            lastError = error.localizedDescription
+            return error.localizedDescription
+        }
+    }
+
     func detach(cardID: UUID) {
         store.setAgent(nil, for: cardID)
         masterState.forget(cardID: cardID)
@@ -124,6 +153,7 @@ final class AgentMonitor {
     func pollOnce() async {
         let targets = store.cardsWithAgents.filter { c in c.agent.map { shouldPoll($0, cardID: c.id) } ?? false }
         for card in targets { await refresh(cardID: card.id) }
+        labeler.retryDue()
         if targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {
             t3Reachable = FileManager.default.fileExists(atPath: T3Client.stateDBPath)
         }
@@ -151,9 +181,14 @@ final class AgentMonitor {
         agent.pullRequests = snap.pullRequests
         agent.lastMessage = snap.lastAssistantMessage ?? agent.lastMessage
         agent.updatedAt = snap.updatedAt
+        if let settled = snap.settled { agent.settled = settled ? true : nil }
         if agent != old { store.setAgent(agent, for: cardID) }
         let newPRs = agent.pullRequests.filter { !old.pullRequests.contains($0) }.map(\.url)
-        if !newPRs.isEmpty { let prs = prs; Task { await prs.refresh(newPRs, force: true) } }
+        if !newPRs.isEmpty {
+            let prs = prs
+            Task { await prs.refresh(newPRs, force: true) }
+            labeler.labelNew(cardID: cardID, urls: newPRs)
+        }
         transitions(card: card, old: old, new: agent)
         notifyMaster(card: store.card(cardID) ?? card, agent: agent)
     }
@@ -164,8 +199,13 @@ final class AgentMonitor {
     /// one after launch is the baseline), even when the board has no master or notifications are off.
     private func notifyMaster(card: Card, agent: CardAgent) {
         let events = masterState.observe(cardID: card.id, agent: agent)
-        guard !events.isEmpty, let board = store.board(card.boardID), board.notifiesMaster,
-              let master = board.master?.threadID, master != agent.threadID else { return }
+        // Hands-off cards: the master hears nothing; the user gets the macOS notification instead.
+        if card.isHandsOff {
+            for event in events { notifyUserHandsOff(card: card, event: event) }
+            return
+        }
+        guard !events.isEmpty,
+              let master = MasterNotifications.masterThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
         masterOutbox[master, default: []] += events.map { MasterNotifications.line(for: card, $0) }
         guard masterFlush == nil else { return }
         let delay = masterBatchDelay
@@ -193,25 +233,31 @@ final class AgentMonitor {
         }
     }
 
+    private func notifyUserHandsOff(card: Card, event: MasterEvent) {
+        let (title, id) = MasterNotifications.userNotification(for: event)
+        notify(title: title, body: MasterNotifications.cardLabel(card), id: "\(id)-\(card.id)", cardID: card.id)
+    }
+
     private func transitions(card: Card, old: CardAgent, new: CardAgent) {
+        let handsOff = card.isHandsOff
         let autoMove = store.board(card.boardID)?.t3?.autoMoveCards == true
         let name = card.linear.map { "\($0.identifier) \(card.title)" } ?? card.title
 
-        if new.needsInput && !old.needsInput {
-            notify(title: "Agent needs your input", body: name, id: "input-\(card.id)")
+        if new.needsInput && !old.needsInput && !handsOff {
+            notify(title: "Agent needs your input", body: name, id: "input-\(card.id)", cardID: card.id)
         }
         if new.status.isActive, !old.status.isActive, autoMove { advance(card.id, to: .inProgress) }
-        if !new.status.isActive && old.status.isActive {
+        if !new.status.isActive && old.status.isActive && !handsOff {
             if new.status.isFinishedBadly {
-                notify(title: "Agent stopped (\(new.status.rawValue))", body: name, id: "fail-\(card.id)")
+                notify(title: "Agent stopped (\(new.status.rawValue))", body: name, id: "fail-\(card.id)", cardID: card.id)
             } else if !new.needsInput {
-                notify(title: new.hasOpenPR ? "Agent opened a PR" : "Agent finished", body: name, id: "done-\(card.id)")
+                notify(title: new.hasOpenPR ? "Agent opened a PR" : "Agent finished", body: name, id: "done-\(card.id)", cardID: card.id)
             }
         }
         if autoMove {
             if new.hasMergedPR && !old.hasMergedPR {
                 advance(card.id, to: .done)
-                notify(title: "PR merged", body: name, id: "merged-\(card.id)")
+                if !handsOff { notify(title: "PR merged", body: name, id: "merged-\(card.id)", cardID: card.id) }
             } else if new.hasOpenPR && !old.hasOpenPR {
                 advance(card.id, to: .review)
             }
@@ -232,8 +278,9 @@ final class AgentMonitor {
         store.moveCard(cardID, toRole: role)
     }
 
-    private func notify(title: String, body: String, id: String) {
+    private func notify(title: String, body: String, id: String, cardID: UUID) {
         let content = UNMutableNotificationContent()
+        content.userInfo = ["url": DeepLink.card(cardID).string]
         content.title = title
         content.body = body
         content.sound = .default

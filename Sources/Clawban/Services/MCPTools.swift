@@ -74,9 +74,11 @@ final class ToolRouter {
             case "clawban_open": return try open(arguments)
             case "clawban_delete_board": return try deleteBoard(arguments)
             case "clawban_set_board_icon": return try await setBoardIcon(arguments)
+            case "clawban_set_pr_labels": return try setPRLabels(arguments)
             case "clawban_send_to_agent": return try await sendToAgent(arguments)
             case "clawban_read_agent": return try await readAgent(arguments)
             case "clawban_detach_agent": return try detachAgent(arguments)
+            case "clawban_settle_thread": return try await settleThread(arguments)
             default:
                 throw ToolError("Unknown tool \"\(name)\". Call tools/list to see the clawban_* tools.")
             }
@@ -93,6 +95,8 @@ final class ToolRouter {
         let priority = enumStr(["urgent", "high", "medium", "low", "none"], "Priority.")
         let column = str("Column name, or a role: backlog, todo, inProgress, review, done.")
         let due = str("Due date as yyyy-mm-dd. An empty string clears it.")
+        let labelsArg: [String: Any] = ["type": "array", "items": ["type": "string"],
+                                        "description": "GitHub labels added to every PR the board's agents open. They must exist in the repo."]
         return [
             tool("clawban_list_boards",
                  "List every Clawban board: id, name, kind (personal or linear), linked Linear team/project, linked T3 "
@@ -130,6 +134,7 @@ final class ToolRouter {
                     "master_thread_id": str("T3 thread id to use as master, if not the calling thread."),
                     "icon_emoji": str("Optional board icon: a single emoji character."),
                     "icon_image_url": str("Optional board icon: an https URL of a PNG, JPEG, GIF or WebP image (up to 5 MB)."),
+                    "pr_labels": labelsArg,
                  ], required: ["name", "kind"]),
             tool("clawban_add_cards",
                  "Add up to 50 cards to a board. On Linear boards each card becomes a Linear issue on the next sync "
@@ -149,7 +154,7 @@ final class ToolRouter {
                  ], required: ["board", "cards"]),
             tool("clawban_update_card",
                  "Edit a card: title, notes, priority, due date, labels, or move it to another column. Only the fields "
-                 + "given change.",
+                 + "given change. Refused on hands-off cards (the user handles those).",
                  [
                     "card": cardArg,
                     "board": str("Optional board (id or name) to narrow the card lookup."),
@@ -162,15 +167,15 @@ final class ToolRouter {
                  ], required: ["card"]),
             tool("clawban_start_agent",
                  "Start a T3 Code agent on a card: a new thread in its own git worktree, with the card's title and notes "
-                 + "as the prompt. The card then tracks the thread's status and PRs. The board must be linked to a T3 project.",
+                 + "as the prompt. The card then tracks the thread's status and PRs. The board must be linked to a T3 project. Refused on hands-off cards.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
                   "instructions": str("Extra instructions appended to the prompt.")],
                  required: ["card"]),
             tool("clawban_board_status",
                  "Compact progress report for a board: cards per column, running agents, agents waiting on the user, "
-                 + "open and merged PRs, failed agents, blocked and overdue cards. The master's main tool: follow up "
+                 + "open and merged PRs, failed agents, blocked and overdue cards. Hands-off cards (the user handles them) are listed separately without agent details. The master's main tool: follow up "
                  + "with clawban_read_agent (an agent's status, PRs and recent messages), clawban_send_to_agent (answer "
-                 + "or steer a card's agent) and clawban_detach_agent.",
+                 + "or steer a card's agent), clawban_settle_thread and clawban_detach_agent.",
                  ["board": boardArg], required: ["board"]),
             tool("clawban_set_master",
                  "Set (or clear) the T3 thread that coordinates a board. Without thread_id, the calling thread is used. "
@@ -202,23 +207,35 @@ final class ToolRouter {
                     "image_path": str("Absolute path of a local image file."),
                     "clear": ["type": "boolean", "description": "Remove the custom icon."],
                  ]),
+            tool("clawban_set_pr_labels",
+                 "Set the GitHub labels Clawban adds to every PR that agents open for the board's cards (e.g. "
+                 + "security-audit, ai-generated). Each PR is labelled once, when Clawban first sees it; the labels must "
+                 + "already exist in the repo (Clawban doesn't create them). An empty list turns labelling off.",
+                 ["board": boardArg, "labels": labelsArg], required: ["board", "labels"]),
             tool("clawban_send_to_agent",
                  "Send a message to the T3 agent working on a card: answer its question, give feedback, or ask for "
-                 + "changes. Errors if the card has no agent.",
+                 + "changes. Errors if the card has no agent. Refused on hands-off cards.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
                   "message": str("The message to send to the agent's thread.")],
                  required: ["card", "message"]),
             tool("clawban_read_agent",
                  "Read the T3 agent on a card: status, whether it needs input, branch, PRs, and its last messages "
-                 + "(role and text, each cut to about 2,000 characters).",
+                 + "(role and text, each cut to about 2,000 characters). Refused on hands-off cards.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
                   "messages": ["type": "integer", "minimum": 1, "maximum": 50,
                                "description": "How many recent messages to return. Default 10, at most 50."]],
                  required: ["card"]),
             tool("clawban_detach_agent",
                  "Stop tracking a card's T3 agent in Clawban. The thread itself keeps going in T3 Code (Clawban can't "
-                 + "stop threads); a new agent can then be started on the card.",
+                 + "stop threads); a new agent can then be started on the card. Refused on hands-off cards.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup.")],
+                 required: ["card"]),
+            tool("clawban_settle_thread",
+                 "Settle a card's T3 thread: mark it done in T3 Code so it leaves the active thread list (the same as "
+                 + "Settle in T3). Use it once the card's work is finished, e.g. its PRs merged. Pass settled: false to "
+                 + "unsettle. Refused while the agent is still running, and on hands-off cards.",
+                 ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
+                  "settled": ["type": "boolean", "description": "true (default) settles; false unsettles."]],
                  required: ["card"]),
         ]
     }
@@ -343,7 +360,10 @@ final class ToolRouter {
         if !c.labels.isEmpty { d["labels"] = c.labels }
         if let due = LinearDates.day(c.dueDate) { d["due_date"] = due }
         if includeNotes, !c.notes.isEmpty { d["notes"] = c.notes.count > 400 ? String(c.notes.prefix(400)) + "…" : c.notes }
-        if let a = c.agent {
+        if c.isHandsOff {
+            d["hands_off"] = true
+            d["hands_off_note"] = Self.handsOffNote + " No agent details are shown."
+        } else if let a = c.agent {
             var ad: [String: Any] = ["thread_id": a.threadID, "status": a.status.rawValue, "state": a.displayState,
                                      "needs_input": a.needsInput]
             if let link = a.link { ad["t3_link"] = link }
@@ -380,6 +400,8 @@ final class ToolRouter {
             if !b.notifiesMaster { md["notifications"] = false }
             d["master"] = md
         }
+        if !b.agentPRLabels.isEmpty { d["pr_labels"] = b.agentPRLabels }
+        if let e = b.prLabelError { d["pr_label_error"] = e }
         switch b.icon {
         case .emoji(let e)?: d["icon"] = ["emoji": e]
         case .image(let name)?: d["icon"] = ["image": name]
@@ -487,6 +509,7 @@ final class ToolRouter {
         let iconURL = Self.nonEmpty(args["icon_image_url"])
         if iconEmoji != nil && iconURL != nil { throw ToolError("Pass icon_emoji or icon_image_url, not both.") }
         let icon = try await iconChoice(emoji: iconEmoji, imageURL: iconURL, imagePath: nil)
+        let prLabels = try Self.labels(args["pr_labels"])
 
         var t3: T3Link?
         if let raw = args["t3_project"] as? String, !raw.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -528,6 +551,7 @@ final class ToolRouter {
             board.master = MasterLink(threadID: masterID, link: nil, startedAt: .now)
         }
         if case .emoji(let e)? = icon { board.icon = .emoji(e) }
+        board.prLabels = prLabels?.isEmpty == false ? prLabels : nil
         board = store.addBoard(board)
         if case .image(let image)? = icon {
             do { try store.setIconImage(image, for: board.id) } catch {
@@ -600,9 +624,19 @@ final class ToolRouter {
         return result(summary, ["board": board.name, "cards": added.map { cardInfo($0, board: board, includeNotes: false) }])
     }
 
+    static let handsOffNote = "The user handles this card themselves; the master must not act on it."
+
+    /// Refuses tools that would act on a card the user marked hands-off for the master.
+    private func refuseHandsOff(_ card: Card, tool: String) throws {
+        guard card.isHandsOff else { return }
+        throw ToolError("\"\(card.title)\" is marked hands-off: \(Self.handsOffNote) \(tool) is not allowed on it. "
+                        + "Leave it alone and tell the user if it needs attention. \(DeepLink.card(card.id).markdown)")
+    }
+
     private func updateCard(_ args: [String: Any]) throws -> ToolResult {
         let scope = try (args["board"] as? String).map { try resolveBoard($0) }
         var card = try resolveCard(args["card"], board: scope)
+        try refuseHandsOff(card, tool: "clawban_update_card")
         guard let board = store.board(card.boardID) else { throw ToolError("The card's board no longer exists.") }
         var changed: [String] = []
         if let t = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, t != card.title {
@@ -627,6 +661,7 @@ final class ToolRouter {
     private func startAgent(_ args: [String: Any]) async throws -> ToolResult {
         let scope = try (args["board"] as? String).map { try resolveBoard($0) }
         let card = try resolveCard(args["card"], board: scope)
+        try refuseHandsOff(card, tool: "clawban_start_agent")
         guard let board = store.board(card.boardID) else { throw ToolError("The card's board no longer exists.") }
         guard board.t3 != nil else {
             throw ToolError("Board \"\(board.name)\" isn't linked to a T3 Code project. Link one in Clawban's Board Settings "
@@ -648,12 +683,14 @@ final class ToolRouter {
 
     func boardStatus(_ args: [String: Any]) throws -> ToolResult {
         let b = try resolveBoard(args["board"])
-        let cards = store.cards(in: b.id)
+        let allCards = store.cards(in: b.id)
+        let handsOff = allCards.filter(\.isHandsOff)
+        let cards = allCards.filter { !$0.isHandsOff }
         let doneIDs = Set(b.columns.filter { $0.role == .done || $0.role == .canceled }.map(\.id))
         let today = Calendar.current.startOfDay(for: .now)
         let label = { (c: Card) in (c.linear.map { "\($0.identifier) " } ?? "") + c.title }
 
-        let counts = b.columns.filter { !$0.hidden }.map { col in (col.name, cards.filter { $0.columnID == col.id }.count) }
+        let counts = b.columns.filter { !$0.hidden }.map { col in (col.name, allCards.filter { $0.columnID == col.id }.count) }
         let running = cards.filter { $0.agent?.status.isActive == true && $0.agent?.needsInput != true }
         let waiting = cards.filter { $0.agent?.needsInput == true }
         let failed = cards.filter { $0.agent?.status.isFinishedBadly == true }
@@ -676,6 +713,7 @@ final class ToolRouter {
         section("Merged PRs", mergedPRs.map { "#\($0.1.number) (\(label($0.0)))" })
         section("Blocked", blocked.map(label))
         section("Overdue", overdue.map { "\(label($0)) (due \(LinearDates.day($0.dueDate) ?? ""))" })
+        section("Hands-off (the user handles these; do not act on them)", handsOff.map { "\(label($0)) [\(columnName($0, b))] \(DeepLink.card($0.id).string)" })
         if running.isEmpty && waiting.isEmpty && failed.isEmpty { lines.append("No agents running.") }
         if let e = b.linear?.lastSyncError { lines.append("Linear sync error: \(e)") }
         if let m = b.master { lines.append("Master thread: \(m.threadID)") }
@@ -687,6 +725,7 @@ final class ToolRouter {
             "running": running.map(\.id.uuidString), "waiting": waiting.map(\.id.uuidString),
             "failed": failed.map(\.id.uuidString), "open_prs": openPRs.count, "merged_prs": mergedPRs.count,
             "blocked": blocked.map(\.id.uuidString), "overdue": overdue.map(\.id.uuidString),
+            "hands_off": handsOff.map(\.id.uuidString), "hands_off_note": Self.handsOffNote,
         ]
         return ToolResult(text: lines.joined(separator: "\n"), data: data)
     }
@@ -792,12 +831,38 @@ final class ToolRouter {
         return result(summary + " \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
     }
 
+    // MARK: PR labels
+
+    /// A `labels` argument: an array of strings (a comma-separated string also works). nil when absent.
+    static func labels(_ value: Any?) throws -> [String]? {
+        switch value {
+        case nil, is NSNull: return nil
+        case let list as [String]: return PRLabelLogic.normalize(list)
+        case let text as String: return PRLabelLogic.parse(text)
+        default: throw ToolError("Labels must be an array of strings.")
+        }
+    }
+
+    private func setPRLabels(_ args: [String: Any]) throws -> ToolResult {
+        let b = try resolveBoard(args["board"])
+        guard let labels = try Self.labels(args["labels"]) else {
+            throw ToolError("Missing `labels`. Pass an array of label names, or [] to turn labelling off.")
+        }
+        store.setPRLabels(labels, for: b.id)
+        let summary = labels.isEmpty
+            ? "PRs on \"\(b.name)\" won't be labelled any more."
+            : "New agent PRs on \"\(b.name)\" will be labelled \(PRLabelLogic.format(labels)). PRs already open keep "
+                + "their labels; the user can label them with Label existing PRs in Board Settings."
+        return result(summary + " \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
+    }
+
     // MARK: Card agents
 
     /// The card named by `card` (optionally within `board`) and its agent, or an error if it has none.
-    private func agentCard(_ args: [String: Any]) throws -> (Card, CardAgent) {
+    private func agentCard(_ args: [String: Any], tool: String) throws -> (Card, CardAgent) {
         let scope = try (args["board"] as? String).map { try resolveBoard($0) }
         let card = try resolveCard(args["card"], board: scope)
+        try refuseHandsOff(card, tool: tool)
         guard let agent = card.agent else {
             throw ToolError("\"\(card.title)\" has no agent. Start one with clawban_start_agent. \(DeepLink.card(card.id).markdown)")
         }
@@ -807,7 +872,7 @@ final class ToolRouter {
     static let agentMessageLimit = 2000
 
     private func sendToAgent(_ args: [String: Any]) async throws -> ToolResult {
-        let (card, agent) = try agentCard(args)
+        let (card, agent) = try agentCard(args, tool: "clawban_send_to_agent")
         guard let message = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty else {
             throw ToolError("Missing `message`.")
         }
@@ -824,7 +889,7 @@ final class ToolRouter {
     }
 
     private func readAgent(_ args: [String: Any]) async throws -> ToolResult {
-        let (card, agent) = try agentCard(args)
+        let (card, agent) = try agentCard(args, tool: "clawban_read_agent")
         let count = min(max((args["messages"] as? NSNumber)?.intValue ?? 10, 1), 50)
         let convo: (snapshot: T3ThreadSnapshot, messages: [T3Message])
         do {
@@ -849,11 +914,25 @@ final class ToolRouter {
     }
 
     private func detachAgent(_ args: [String: Any]) throws -> ToolResult {
-        let (card, agent) = try agentCard(args)
+        let (card, agent) = try agentCard(args, tool: "clawban_detach_agent")
         store.setAgent(nil, for: card.id)
         return ToolResult(text: "Detached the agent (thread \(agent.threadID)) from \"\(card.title)\". The thread stays in T3 Code; "
                           + "Clawban no longer tracks it. \(DeepLink.card(card.id).markdown)",
                           data: ["card": card.id.uuidString, "detached_thread_id": agent.threadID])
+    }
+
+    private func settleThread(_ args: [String: Any]) async throws -> ToolResult {
+        let (card, agent) = try agentCard(args, tool: "clawban_settle_thread")
+        let settle = (args["settled"] as? Bool) ?? true
+        if settle, agent.status.isActive {
+            throw ToolError("The agent on \"\(card.title)\" is still running; settle it once it has finished. \(DeepLink.card(card.id).markdown)")
+        }
+        guard let agents else { throw ToolError("Agent control isn't available.") }
+        if let error = await agents.setSettled(settle, cardID: card.id) {
+            throw ToolError("Couldn't \(settle ? "settle" : "unsettle") thread \(agent.threadID): \(error)")
+        }
+        return ToolResult(text: "\(settle ? "Settled" : "Unsettled") the T3 thread for \"\(card.title)\". \(DeepLink.card(card.id).markdown)",
+                          data: ["card": card.id.uuidString, "thread_id": agent.threadID, "settled": settle])
     }
 
     private func open(_ args: [String: Any]) throws -> ToolResult {

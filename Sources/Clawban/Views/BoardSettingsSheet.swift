@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 struct BoardSettingsSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(LinearSync.self) private var linear
+    @Environment(AgentMonitor.self) private var agents
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openSettings) private var openSettings
 
@@ -49,6 +50,9 @@ struct BoardSettingsSheet: View {
     @State private var t3ProjectID: String?
     @State private var baseBranch = "main"
     @State private var autoMove = true
+    @State private var prLabelsText = ""
+    @State private var labellingExisting = false
+    @State private var labelReport: String?
 
     @State private var saving = false
 
@@ -74,6 +78,7 @@ struct BoardSettingsSheet: View {
 
                 if kind == .linear { linearSection }
                 t3Section
+                if useT3 { prLabelsSection }
                 if !isNew { masterSection }
                 columnsSection
             }
@@ -281,6 +286,58 @@ struct BoardSettingsSheet: View {
         }
     }
 
+    private var parsedPRLabels: [String] { PRLabelLogic.parse(prLabelsText) }
+
+    @ViewBuilder
+    private var prLabelsSection: some View {
+        let gh = agents.prs.gh
+        let error = existing.flatMap { store.board($0.id)?.prLabelError }
+        Section("Labels for agent PRs") {
+            TextField("Labels", text: $prLabelsText, prompt: Text("security-audit, ai-generated"))
+            Text("Comma-separated GitHub labels added once to each PR an agent opens for this board. They must already exist in the repo.")
+                .font(.caption).foregroundStyle(.secondary)
+            LabeledContent("GitHub CLI") {
+                switch gh {
+                case .ready: Label("Installed and signed in", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                case .signedOut: Label("Not signed in: run gh auth login", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                case .missing: Label("gh isn't installed", systemImage: "xmark.circle.fill").foregroundStyle(.red)
+                case .unknown: Text(agents.labeler.isAllowed ? "Checking…" : "Not checked (demo mode)").foregroundStyle(.secondary)
+                }
+            }
+            if gh == .missing || gh == .signedOut {
+                Text("PRs aren't labelled until gh is installed and signed in.").font(.caption).foregroundStyle(.secondary)
+            }
+            if let error { Text(error).font(.caption).foregroundStyle(.red) }
+            if !isNew {
+                HStack {
+                    Button("Label existing PRs") { Task { await labelExisting() } }
+                        .disabled(parsedPRLabels.isEmpty || labellingExisting || gh != .ready)
+                    if labellingExisting { ProgressView().controlSize(.small) }
+                    if let labelReport { Text(labelReport).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+        }
+        .task { _ = await agents.prs.usableGH() }
+    }
+
+    /// Saves the labels as typed, then applies them to every open PR on the board.
+    private func labelExisting() async {
+        guard let id = existing?.id else { return }
+        labellingExisting = true
+        labelReport = nil
+        defer { labellingExisting = false }
+        store.setPRLabels(parsedPRLabels, for: id)
+        let r = await agents.labeler.labelExisting(boardID: id)
+        if let reason = r.unavailable {
+            labelReport = reason
+        } else if r.labelled == 0 && r.failed == 0 {
+            labelReport = "No open PRs."
+        } else {
+            labelReport = "Labelled \(r.labelled) PR\(r.labelled == 1 ? "" : "s")"
+                + (r.failed > 0 ? ", \(r.failed) failed." : ".")
+        }
+    }
+
     @ViewBuilder
     private var columnsSection: some View {
         if kind == .personal {
@@ -356,6 +413,7 @@ struct BoardSettingsSheet: View {
                 baseBranch = t.baseBranch
                 autoMove = t.autoMoveCards
             }
+            prLabelsText = PRLabelLogic.format(b.agentPRLabels)
         }
         if isNew, let client = linear.client {
             loadingLinear = true
@@ -394,6 +452,11 @@ struct BoardSettingsSheet: View {
             b.icon = chosenIcon
             b.notifyMaster = notifyMaster ? nil : false
             b.t3 = t3
+            let labels = parsedPRLabels
+            if b.agentPRLabels != labels {
+                b.prLabels = labels.isEmpty ? nil : labels
+                b.prLabelError = nil
+            }
             // Cards in removed columns go to the first remaining one.
             let keep = Set(columns.map(\.id))
             if let first = columns.first?.id {
@@ -411,6 +474,7 @@ struct BoardSettingsSheet: View {
         var board = Board(name: name.trimmingCharacters(in: .whitespaces), symbol: symbol,
                           columns: kind == .personal ? columns : [], t3: t3)
         board.icon = chosenIcon
+        if useT3, !parsedPRLabels.isEmpty { board.prLabels = parsedPRLabels }
         if kind == .linear, let team = teams.first(where: { $0.id == teamID }) {
             let project = projects.first { $0.id == projectID }
             board.linear = LinearLink(teamID: team.id, teamKey: team.key, teamName: team.name,

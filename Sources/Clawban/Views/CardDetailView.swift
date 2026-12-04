@@ -11,6 +11,8 @@ struct CardDetailView: View {
     @State private var followUp = ""
     @State private var sending = false
     @State private var replyExpanded = false
+    @State private var settling = false
+    @State private var settleError: String?
     @State private var showingDuePicker = false
     @FocusState private var followUpFocused: Bool
 
@@ -30,6 +32,16 @@ struct CardDetailView: View {
                                 }
                             }
                         }
+                    }
+                    PanelSection {
+                        Toggle(isOn: binding(card, \.isHandsOffBinding)) {
+                            Label("Master hands-off — I'll handle this one", systemImage: "hand.raised.fill")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .toggleStyle(.switch)
+                        Text("The board's master won't edit, start, message or read this card's agent, and gets no updates about it. You get macOS notifications instead.")
+                            .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     PanelSection(title: "Notes") {
                         NotesField(text: binding(card, \.notes))
@@ -265,9 +277,30 @@ struct CardDetailView: View {
                 .buttonStyle(CardButtonStyle(prominent: true))
                 .disabled(followUp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
         }
-        Button("Detach Thread") { agents.detach(cardID: card.id) }
-            .buttonStyle(CardButtonStyle(tint: Theme.red))
-            .help("Forget this thread here. The thread stays in T3 Code.")
+        HStack(spacing: 6) {
+            Button(a.isSettled ? "Unsettle Thread" : "Settle Thread") { settle(card.id, !a.isSettled) }
+                .buttonStyle(CardButtonStyle(tint: a.isSettled ? nil : Theme.green))
+                .disabled(settling || (!a.isSettled && a.status.isActive))
+                .help(a.isSettled ? "Bring the thread back into T3's active list."
+                                  : "Mark the thread done in T3 Code (it moves out of the active list).")
+            if settling { Spinner(size: 10) }
+            Spacer()
+            Button("Detach Thread") { agents.detach(cardID: card.id) }
+                .buttonStyle(CardButtonStyle(tint: Theme.red))
+                .help("Forget this thread here. The thread stays in T3 Code.")
+        }
+        if let settleError {
+            Text(settleError).font(.system(size: 11.5)).foregroundStyle(Theme.red).textSelection(.enabled)
+        }
+    }
+
+    private func settle(_ cardID: UUID, _ on: Bool) {
+        settling = true
+        settleError = nil
+        Task {
+            settleError = await agents.setSettled(on, cardID: cardID)
+            settling = false
+        }
     }
 
     @ViewBuilder

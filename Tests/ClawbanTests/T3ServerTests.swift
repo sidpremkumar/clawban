@@ -1,0 +1,58 @@
+import XCTest
+@testable import Clawban
+
+final class T3ServerTests: XCTestCase {
+    func testSettleAndUnsettleCommands() {
+        let settle = T3Server.settleCommand(threadID: "th-1", settled: true, commandID: "c1")
+        XCTAssertEqual(settle["type"] as? String, "thread.settle")
+        XCTAssertEqual(settle["threadId"] as? String, "th-1")
+        XCTAssertEqual(settle["commandId"] as? String, "c1")
+        XCTAssertNil(settle["reason"])
+
+        let unsettle = T3Server.settleCommand(threadID: "th-1", settled: false, commandID: "c2")
+        XCTAssertEqual(unsettle["type"] as? String, "thread.unsettle")
+        XCTAssertEqual(unsettle["reason"] as? String, "user")
+    }
+
+    func testDispatchFrame() throws {
+        let frame = try T3Server.dispatchFrame(command: ["type": "thread.settle", "threadId": "a"], requestID: "1")
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any])
+        XCTAssertEqual(obj["_tag"] as? String, "Request")
+        XCTAssertEqual(obj["id"] as? String, "1")
+        XCTAssertEqual(obj["tag"] as? String, "orchestration.dispatchCommand")
+        XCTAssertEqual((obj["payload"] as? [String: Any])?["threadId"] as? String, "a")
+        XCTAssertEqual((obj["headers"] as? [Any])?.count, 0)
+    }
+
+    func testParseReply() {
+        XCTAssertEqual(T3Server.parseReply(#"{"_tag":"Exit","requestId":"1","exit":{"_tag":"Success","value":{"sequence":42}}}"#,
+                                           requestID: "1"), .success)
+        XCTAssertEqual(T3Server.parseReply(#"[{"_tag":"Chunk"},{"_tag":"Exit","requestId":"1","exit":{"_tag":"Success"}}]"#,
+                                           requestID: "1"), .success, "Batched frames")
+        let failure = #"{"_tag":"Exit","requestId":"1","exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":{"message":"No orchestration projection exists for thread x"}}]}}"#
+        XCTAssertEqual(T3Server.parseReply(failure, requestID: "1"), .failure("No orchestration projection exists for thread x"))
+        XCTAssertNil(T3Server.parseReply(#"{"_tag":"Exit","requestId":"2","exit":{"_tag":"Success"}}"#, requestID: "1"),
+                     "Another request's reply")
+        XCTAssertNil(T3Server.parseReply(#"{"_tag":"Pong"}"#, requestID: "1"))
+        XCTAssertNil(T3Server.parseReply("not json", requestID: "1"))
+        if case .failure = T3Server.parseReply(#"{"_tag":"Defect","defect":"boom"}"#, requestID: "1") {} else {
+            XCTFail("Defect is a failure")
+        }
+    }
+
+    func testOriginIsAlwaysLoopback() {
+        let json = Data(#"{"host":"0.0.0.0","port":3773,"origin":"http://192.168.1.5:3773"}"#.utf8)
+        XCTAssertEqual(T3Server.origin(runtimeJSON: json)?.absoluteString, "http://127.0.0.1:3773")
+        XCTAssertEqual(T3Server.origin(runtimeJSON: Data(#"{"origin":"http://127.0.0.1:4000"}"#.utf8))?.absoluteString,
+                       "http://127.0.0.1:4000")
+        XCTAssertNil(T3Server.origin(runtimeJSON: nil))
+        XCTAssertNil(T3Server.origin(runtimeJSON: Data("{}".utf8)))
+    }
+
+    func testConnectionFromSession() {
+        XCTAssertEqual(T3Server.connection(sessionJSON: Data(#"{"authenticated":true,"scopes":["orchestration:read","orchestration:operate"]}"#.utf8)),
+                       .connected)
+        if case .rejected = T3Server.connection(sessionJSON: Data(#"{"authenticated":false}"#.utf8)) {} else { XCTFail() }
+        if case .rejected = T3Server.connection(sessionJSON: Data(#"{"authenticated":true,"scopes":["orchestration:read"]}"#.utf8)) {} else { XCTFail() }
+    }
+}

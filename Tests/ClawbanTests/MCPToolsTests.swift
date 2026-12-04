@@ -315,6 +315,39 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertNil(store.card(card.id)?.agent)
     }
 
+    func testSettleThread() async throws {
+        let store = AppStore(fileURL: fileURL)
+        let monitor = AgentMonitor(store: store)
+        let log = SettleLog()
+        monitor.settleThread = { id, on in log.add(id, on) }
+        let r = ToolRouter(store: store, linear: nil, agents: monitor)
+        let b = makeBoard(store, "Agents")
+        let card = try XCTUnwrap(store.addCard(title: "Ship it", boardID: b.id, columnID: b.columns[0].id))
+
+        store.setAgent(CardAgent(threadID: "t-run", status: .running), for: card.id)
+        let running = await call(r, "clawban_settle_thread", ["card": "Ship it"])
+        XCTAssertTrue(running.isError)
+        XCTAssertTrue(running.text.contains("still running"), running.text)
+        XCTAssertTrue(log.calls.isEmpty)
+
+        store.setAgent(CardAgent(threadID: "t-done", status: .completed), for: card.id)
+        let settle = await call(r, "clawban_settle_thread", ["card": "Ship it"])
+        XCTAssertFalse(settle.isError, settle.text)
+        XCTAssertEqual(store.card(card.id)?.agent?.isSettled, true)
+
+        let unsettle = await call(r, "clawban_settle_thread", ["card": "Ship it", "settled": false])
+        XCTAssertFalse(unsettle.isError, unsettle.text)
+        XCTAssertEqual(store.card(card.id)?.agent?.settled, nil)
+        XCTAssertEqual(log.calls.map(\.0), ["t-done", "t-done"])
+        XCTAssertEqual(log.calls.map(\.1), [true, false])
+
+        monitor.settleThread = { _, _ in throw T3Error(message: "No orchestration projection exists") }
+        let failed = await call(r, "clawban_settle_thread", ["card": "Ship it"])
+        XCTAssertTrue(failed.isError)
+        XCTAssertTrue(failed.text.contains("No orchestration projection"), failed.text)
+        XCTAssertEqual(store.card(card.id)?.agent?.settled, nil, "Not marked settled when T3 refuses")
+    }
+
     // MARK: Master notifications
 
     func testMasterNotificationsBaselineAndDedupe() {
@@ -377,4 +410,105 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertTrue(one.hasSuffix("Reply with clawban_send_to_agent, read more with clawban_read_agent."))
         XCTAssertEqual(MasterNotifications.message(lines: [line, line]).split(separator: "\n").count, 3)
     }
+
+    // MARK: Hands-off cards
+
+    private func handsOffCard(_ store: AppStore, _ r: ToolRouter) throws -> (Board, Card) {
+        let b = makeBoard(store, "Hands")
+        var card = try XCTUnwrap(store.addCard(title: "Mine", boardID: b.id, columnID: b.columns[0].id))
+        store.setAgent(CardAgent(threadID: "t-h", status: .waiting, lastMessage: "secret msg"), for: card.id)
+        card = try XCTUnwrap(store.card(card.id))
+        card.masterHandsOff = true
+        store.updateCard(card)
+        return (b, try XCTUnwrap(store.card(card.id)))
+    }
+
+    func testHandsOffCardRefusesAgentAndEditTools() async throws {
+        let (r, store) = router()
+        let (_, card) = try handsOffCard(store, r)
+        var sent = 0
+        r.t3Send = { _, _ in sent += 1 }
+        r.t3Conversation = { _, _ in XCTFail("must not read the thread"); throw ToolError("no") }
+        let calls: [(String, [String: Any])] = [
+            ("clawban_update_card", ["card": "Mine", "title": "Changed"]),
+            ("clawban_start_agent", ["card": "Mine"]),
+            ("clawban_send_to_agent", ["card": "Mine", "message": "hi"]),
+            ("clawban_detach_agent", ["card": "Mine"]),
+            ("clawban_read_agent", ["card": "Mine"]),
+            ("clawban_settle_thread", ["card": "Mine"]),
+        ]
+        for (name, args) in calls {
+            let res = await call(r, name, args)
+            XCTAssertTrue(res.isError, name)
+            XCTAssertTrue(res.text.contains("hands-off") && res.text.contains("user handles this card themselves"), res.text)
+        }
+        XCTAssertEqual(sent, 0)
+        let now = try XCTUnwrap(store.card(card.id))
+        XCTAssertEqual(now.title, "Mine")
+        XCTAssertEqual(now.agent?.threadID, "t-h", "Not detached")
+        // Summary reads stay allowed, and the flag can't be set or cleared through update_card.
+        let got = await call(r, "clawban_get_board", ["board": "Hands"])
+        XCTAssertFalse(got.isError)
+        XCTAssertFalse(got.text.contains("secret msg"))
+        XCTAssertFalse(ToolRouter.tools.contains { ($0["inputSchema"] as? [String: Any])?["properties"].map { "\($0)".contains("hands") } ?? false })
+    }
+
+    func testHandsOffMarkedInBoardAndStatus() async throws {
+        let (r, store) = router()
+        let (b, card) = try handsOffCard(store, r)
+        let status = await call(r, "clawban_board_status", ["board": b.name])
+        let d = try XCTUnwrap(status.data as? [String: Any])
+        XCTAssertEqual(d["hands_off"] as? [String], [card.id.uuidString])
+        XCTAssertEqual(d["waiting"] as? [String], [], "A hands-off agent isn't reported as waiting")
+        XCTAssertTrue(status.text.contains("Hands-off"))
+
+        let info = r.cardInfo(card, board: b)
+        XCTAssertEqual(info["hands_off"] as? Bool, true)
+        XCTAssertNotNil(info["hands_off_note"])
+        XCTAssertNil(info["agent"])
+    }
+
+    func testMasterIsNotToldAboutHandsOffCards() throws {
+        var board = Board(name: "B", columns: Board.personalColumns())
+        board.master = MasterLink(threadID: "master-1")
+        let agent = CardAgent(threadID: "t-1", status: .running)
+        var card = Card(boardID: board.id, columnID: board.columns[0].id, title: "C")
+        XCTAssertEqual(MasterNotifications.masterThread(for: card, board: board, agent: agent), "master-1")
+        card.masterHandsOff = true
+        XCTAssertNil(MasterNotifications.masterThread(for: card, board: board, agent: agent))
+        let (title, _) = MasterNotifications.userNotification(for: .prMerged(PullRequestRef(number: 25120, url: "u")))
+        XCTAssertEqual(title, "PR #25120 merged")
+    }
+
+    func testOldCardJSONWithoutHandsOffDecodes() throws {
+        var card = Card(boardID: UUID(), columnID: UUID(), title: "Old")
+        card.masterHandsOff = true
+        var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: AppStore.encoder.encode(card)) as? [String: Any])
+        XCTAssertEqual(obj["masterHandsOff"] as? Bool, true)
+        obj.removeValue(forKey: "masterHandsOff")
+        let old = try AppStore.decoder.decode(Card.self, from: JSONSerialization.data(withJSONObject: obj))
+        XCTAssertNil(old.masterHandsOff)
+        XCTAssertFalse(old.isHandsOff)
+    }
+
+    // MARK: PR labels
+
+    func testPRNumberAndSummaryFormatting() {
+        XCTAssertEqual(PRLogic.numberLabel(25120), "#25120")
+        let o = { PullRequestRef(number: $0, url: "u\($0)", state: "open") }
+        let m = { PullRequestRef(number: $0, url: "u\($0)", state: "merged") }
+        XCTAssertEqual(PRLogic.statusSummary([o(25120)])?.text, "PR #25120 open")
+        XCTAssertEqual(PRLogic.statusSummary([m(25120)])?.text, "Merged · PR #25120")
+        XCTAssertEqual(PRLogic.statusSummary([o(1), o(2)])?.text, "2 PRs open")
+        XCTAssertEqual(PRLogic.statusSummary([o(1), m(2)])?.text, "1 open · 1 merged")
+        XCTAssertNil(PRLogic.statusSummary([]))
+        XCTAssertEqual(PRLogic.menuTitle(o(25120), title: "Fix"), "#25120 · Fix · open")
+    }
+}
+
+private final class SettleLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _calls: [(String, Bool)] = []
+    var calls: [(String, Bool)] { lock.withLock { _calls } }
+    func add(_ id: String, _ on: Bool) { lock.withLock { _calls.append((id, on)) } }
 }

@@ -13,6 +13,9 @@ struct SettingsView: View {
     @AppStorage("t3Model") private var t3Model = ""
     @State private var registering = false
     @State private var registerSteps: [MCPSetup.Step] = []
+    @State private var t3Connection: T3Server.Connection?
+    @State private var t3Connecting = false
+    @State private var t3ConnectError: String?
 
     var body: some View {
         Form {
@@ -55,6 +58,29 @@ struct SettingsView: View {
                     Text(agents.t3Reachable == false ? "Not reachable — is T3 Code running?" : "OK")
                         .foregroundStyle(.secondary)
                 }
+                LabeledContent("Thread control") {
+                    HStack(spacing: 8) {
+                        if t3Connecting { ProgressView().controlSize(.small) }
+                        Text(t3Connection?.label ?? "Checking…")
+                            .foregroundStyle(t3Connection == .connected ? .green : .secondary)
+                        if T3Server.hasToken {
+                            Button("Disconnect") {
+                                T3Server.disconnect()
+                                Task { await checkT3() }
+                            }
+                        } else {
+                            Button("Connect") { Task { await connectT3() } }
+                                .disabled(t3Connecting || !T3Client.isInstalled)
+                        }
+                    }
+                }
+                if let t3ConnectError {
+                    Text(t3ConnectError).font(.caption).foregroundStyle(.red)
+                }
+                Text("Thread control lets Clawban settle T3 threads. It uses a T3 session limited to reading and "
+                     + "operating threads. Disconnect forgets it here; revoke it in T3 or with `t3 auth session revoke`.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 TextField("Agent provider", text: $t3Provider, prompt: Text("Automatic (e.g. claudeAgent)"))
                 TextField("Agent model", text: $t3Model, prompt: Text("Automatic (e.g. claude-opus-5-5)"))
                 Text("Agent model: leave both empty for automatic, which uses the project's default model, then the "
@@ -71,6 +97,19 @@ struct SettingsView: View {
             keyDraft = linear.apiKey ?? ""
             t3ProjectCount = T3Client.projects().count
         }
+        .task { await checkT3() }
+    }
+
+    private func checkT3() async {
+        t3Connection = await T3Server.checkConnection()
+    }
+
+    private func connectT3() async {
+        t3Connecting = true
+        t3ConnectError = nil
+        do { try await T3Server.connect() } catch { t3ConnectError = error.localizedDescription }
+        await checkT3()
+        t3Connecting = false
     }
 
     private var bridge: String { LocalAPIServer.bridgePath }

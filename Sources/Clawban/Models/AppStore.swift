@@ -180,6 +180,32 @@ final class AppStore {
         BoardIcons.remove(fileName: name, in: iconsDirectory)
     }
 
+    /// Set the labels for agent PRs (empty clears them). A change clears the last labelling error.
+    func setPRLabels(_ labels: [String], for boardID: UUID) {
+        guard let i = data.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        let new = labels.isEmpty ? nil : labels
+        guard data.boards[i].prLabels != new else { return }
+        data.boards[i].prLabels = new
+        data.boards[i].prLabelError = nil
+        save()
+    }
+
+    func setPRLabelError(_ error: String?, for boardID: UUID) {
+        guard let i = data.boards.firstIndex(where: { $0.id == boardID }), data.boards[i].prLabelError != error else { return }
+        data.boards[i].prLabelError = error
+        save()
+    }
+
+    /// Remember that a card's PR got the board's labels.
+    func markPRLabelled(_ url: String, cardID: UUID) {
+        guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        var list = data.cards[i].labelledPRs ?? []
+        guard !list.contains(url) else { return }
+        list.append(url)
+        data.cards[i].labelledPRs = list
+        save()
+    }
+
     func setMaster(_ master: MasterLink?, for boardID: UUID) {
         guard let i = data.boards.firstIndex(where: { $0.id == boardID }) else { return }
         data.boards[i].master = master

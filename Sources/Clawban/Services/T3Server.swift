@@ -1,0 +1,198 @@
+import Foundation
+
+/// Talks to the running T3 Code server for what its CLI can't do (settling threads).
+///
+/// Auth is a scoped bearer token (orchestration read + operate) that `t3 auth session issue` wrote to
+/// `~/Library/Application Support/Clawban/t3-token`. The token is never logged or shown.
+enum T3Server {
+    static var tokenURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Clawban/t3-token")
+    }
+
+    static var runtimeURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".t3/userdata/server-runtime.json")
+    }
+
+    static var hasToken: Bool { token() != nil }
+
+    static func token() -> String? {
+        guard let raw = try? String(contentsOf: tokenURL, encoding: .utf8) else { return nil }
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
+
+    /// Issue a scoped session (read + operate threads only, one year) with the T3 CLI and keep its token in a
+    /// file only this user can read. The token goes straight from the CLI's output to the file.
+    static func connect() async throws {
+        let out = try await T3Client.run(["auth", "session", "issue", "--scope", "orchestration:read",
+                                          "--scope", "orchestration:operate", "--label", "Clawban", "--subject", "clawban",
+                                          "--ttl", "365d", "--token-only"])
+        let token = out.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty, !token.contains(" ") else { throw T3Error(message: "T3 didn't return a token.") }
+        let fm = FileManager.default
+        try fm.createDirectory(at: tokenURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let tmp = tokenURL.appendingPathExtension("tmp")
+        guard fm.createFile(atPath: tmp.path, contents: Data((token + "\n").utf8), attributes: [.posixPermissions: 0o600]) else {
+            throw T3Error(message: "Couldn't save the T3 token.")
+        }
+        _ = try? fm.removeItem(at: tokenURL)
+        try fm.moveItem(at: tmp, to: tokenURL)
+    }
+
+    /// Forget the token. The session itself stays valid until revoked in T3 (`t3 auth session revoke`).
+    static func disconnect() {
+        try? FileManager.default.removeItem(at: tokenURL)
+    }
+
+    /// The server's origin, always on loopback: T3 may listen on every interface, but Clawban only talks locally.
+    static func origin(runtimeJSON: Data?) -> URL? {
+        guard let data = runtimeJSON,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let port = (obj["port"] as? Int) ?? (obj["origin"] as? String).flatMap { URL(string: $0)?.port }
+        guard let port else { return nil }
+        return URL(string: "http://127.0.0.1:\(port)")
+    }
+
+    static func origin() -> URL? { origin(runtimeJSON: try? Data(contentsOf: runtimeURL)) }
+
+    // MARK: Requests (pure, tested)
+
+    static func settleCommand(threadID: String, settled: Bool, commandID: String = UUID().uuidString.lowercased()) -> [String: Any] {
+        settled
+            ? ["type": "thread.settle", "commandId": commandID, "threadId": threadID]
+            : ["type": "thread.unsettle", "commandId": commandID, "threadId": threadID, "reason": "user"]
+    }
+
+    static func dispatchFrame(command: [String: Any], requestID: String) throws -> String {
+        let frame: [String: Any] = ["_tag": "Request", "id": requestID, "tag": "orchestration.dispatchCommand",
+                                    "payload": command, "headers": [Any]()]
+        let data = try JSONSerialization.data(withJSONObject: frame, options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    enum Reply: Equatable {
+        case success
+        case failure(String)
+    }
+
+    /// The reply to `requestID` in one WebSocket frame (an object or an array of them), or nil if the frame isn't it.
+    static func parseReply(_ text: String, requestID: String) -> Reply? {
+        guard let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) else { return nil }
+        let items = (obj as? [[String: Any]]) ?? [(obj as? [String: Any])].compactMap { $0 }
+        for m in items {
+            switch m["_tag"] as? String {
+            case "Defect":
+                return .failure(describe(m["defect"]) ?? "T3 couldn't run the command.")
+            case "Exit" where (m["requestId"] as? String) == requestID:
+                let exit = m["exit"] as? [String: Any]
+                if exit?["_tag"] as? String == "Success" { return .success }
+                return .failure(failureMessage(exit) ?? "T3 refused the command.")
+            default:
+                continue
+            }
+        }
+        return nil
+    }
+
+    private static func failureMessage(_ exit: [String: Any]?) -> String? {
+        let causes = (exit?["cause"] as? [[String: Any]]) ?? [(exit?["cause"] as? [String: Any])].compactMap { $0 }
+        for c in causes {
+            if let e = c["error"] as? [String: Any], let msg = e["message"] as? String { return msg }
+            if let msg = describe(c["defect"]) { return msg }
+        }
+        return nil
+    }
+
+    private static func describe(_ any: Any?) -> String? {
+        if let s = any as? String { return s }
+        if let d = any as? [String: Any] { return d["message"] as? String }
+        return nil
+    }
+
+    // MARK: Network
+
+    static func setSettled(_ settled: Bool, threadID: String) async throws {
+        try await dispatch(settleCommand(threadID: threadID, settled: settled))
+    }
+
+    private static func dispatch(_ command: [String: Any]) async throws {
+        guard let token = token() else {
+            throw T3Error(message: "Clawban isn't connected to T3. Connect it in Settings → T3 Code.")
+        }
+        guard let origin = origin(),
+              var parts = URLComponents(url: origin.appendingPathComponent("ws"), resolvingAgainstBaseURL: false) else {
+            throw T3Error(message: "T3 Code isn't running.")
+        }
+        parts.scheme = "ws"
+        parts.queryItems = [URLQueryItem(name: "orchestrationProtocol", value: "2")]
+        var request = URLRequest(url: parts.url!, timeoutInterval: 15)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+
+        let session = URLSession(configuration: .ephemeral)
+        let socket = session.webSocketTask(with: request)
+        socket.resume()
+        defer {
+            socket.cancel(with: .normalClosure, reason: nil)
+            session.invalidateAndCancel()
+        }
+        let requestID = "1"
+        try await socket.send(.string(dispatchFrame(command: command, requestID: requestID)))
+
+        let reply = try await withThrowingTaskGroup(of: Reply.self) { group in
+            group.addTask {
+                while true {
+                    let text: String
+                    switch try await socket.receive() {
+                    case .string(let s): text = s
+                    case .data(let d): text = String(decoding: d, as: UTF8.self)
+                    @unknown default: continue
+                    }
+                    if let r = parseReply(text, requestID: requestID) { return r }
+                }
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(15))
+                throw T3Error(message: "T3 didn't answer in time.")
+            }
+            defer { group.cancelAll() }
+            return try await group.next()!
+        }
+        if case .failure(let message) = reply { throw T3Error(message: message) }
+    }
+
+    enum Connection: Equatable {
+        case notConnected
+        case serverDown
+        case connected
+        case rejected(String)
+
+        var label: String {
+            switch self {
+            case .notConnected: "Not connected"
+            case .serverDown: "T3 isn't running"
+            case .connected: "Connected"
+            case .rejected(let why): why
+            }
+        }
+    }
+
+    /// `GET /api/auth/session` answers 200 even without a token, so look at what it says.
+    static func checkConnection() async -> Connection {
+        guard let token = token() else { return .notConnected }
+        guard let origin = origin() else { return .serverDown }
+        var request = URLRequest(url: origin.appendingPathComponent("api/auth/session"), timeoutInterval: 5)
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        guard let (data, _) = try? await URLSession(configuration: .ephemeral).data(for: request) else { return .serverDown }
+        return connection(sessionJSON: data)
+    }
+
+    static func connection(sessionJSON data: Data) -> Connection {
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return .rejected("Unexpected answer from T3")
+        }
+        guard obj["authenticated"] as? Bool == true else { return .rejected("Token rejected (revoked or expired)") }
+        let scopes = obj["scopes"] as? [String] ?? []
+        return scopes.contains("orchestration:operate") ? .connected : .rejected("Token can't operate threads")
+    }
+}

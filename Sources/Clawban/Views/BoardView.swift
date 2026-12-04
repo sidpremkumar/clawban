@@ -660,6 +660,10 @@ struct CardView: View {
             .lineLimit(3)
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
+            if card.isHandsOff {
+                Chip(text: "You", tint: Theme.amber, symbol: "hand.raised.fill")
+                    .help("Hands-off: you handle this card; the master leaves it alone")
+            }
             if let l = card.linear, let url = URL(string: l.url) {
                 Button { NSWorkspace.shared.open(url) } label: {
                     Image(systemName: "arrow.up.right.square").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
@@ -676,9 +680,11 @@ struct CardView: View {
 
     @ViewBuilder
     private var chips: some View {
-        let hasChips = card.priority != .none || card.dueDate != nil || !card.labels.isEmpty || !card.notes.isEmpty
+        let settled = card.agent?.isSettled == true
+        let hasChips = card.priority != .none || card.dueDate != nil || !card.labels.isEmpty || !card.notes.isEmpty || settled
         if hasChips {
             HStack(spacing: 5) {
+                if settled { Chip(text: "settled", symbol: "checkmark.seal") }
                 if card.priority != .none {
                     Chip(text: card.priority.label.lowercased(),
                          tint: card.priority == .urgent || card.priority == .high ? card.priority.tint : nil,
@@ -723,10 +729,8 @@ struct CardView: View {
                 } else if a.status.isFinishedBadly {
                     Text(a.status == .missing ? "Thread missing in T3" : "Agent stopped · \(a.status.rawValue)")
                         .foregroundStyle(Theme.red)
-                } else if let pr = a.pullRequests.first(where: { $0.state == "merged" }) {
-                    Text("Merged · PR #\(pr.number)").foregroundStyle(Theme.purple)
-                } else if let pr = a.pullRequests.first(where: { $0.state == "open" }) {
-                    Text("PR #\(pr.number) open").foregroundStyle(Theme.green)
+                } else if let summary = PRLogic.statusSummary(a.pullRequests) {
+                    Text(verbatim: summary.text).foregroundStyle(summary.anyOpen ? Theme.green : Theme.purple)
                 } else {
                     Text("Agent finished\(a.updatedAt.map { " · " + $0.formatted(.relative(presentation: .named)) } ?? "")")
                         .foregroundStyle(Theme.textDim)
@@ -740,10 +744,7 @@ struct CardView: View {
     private var actions: some View {
         if let a = card.agent {
             HStack(spacing: 6) {
-                if let pr = a.pullRequests.first(where: { $0.state == "open" }), let url = URL(string: pr.url) {
-                    Button("Review") { NSWorkspace.shared.open(url) }
-                        .buttonStyle(CardButtonStyle(tint: Theme.blue, prominent: true))
-                }
+                ReviewButton(pullRequests: a.pullRequests)
                 Button { T3Client.open(link: a.link) } label: {
                     Label("Open in T3", systemImage: "arrow.up.forward.app")
                 }
@@ -850,7 +851,7 @@ struct PRStageButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(prs.count > 1 ? "\(prs.count) pull requests" : "Pull request #\(prs.first?.number ?? 0)")
+        .help(prs.count > 1 ? "\(prs.count) pull requests" : "Pull request " + PRLogic.numberLabel(prs.first?.number ?? 0))
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             CardPRPopover(card: card).environment(agents)
         }
@@ -911,9 +912,18 @@ struct CardMenu: View {
             }
         }
         Divider()
+        Toggle(isOn: Binding(get: { card.isHandsOff }, set: { on in
+            var c = card; c.masterHandsOff = on ? true : nil; store.updateCard(c)
+        })) { Label("Master hands-off (I handle this)", systemImage: "hand.raised") }
         if board.t3 != nil {
             if let a = card.agent {
                 Button("Open Thread in T3 Code") { T3Client.open(link: a.link) }
+                if a.isSettled {
+                    Button("Unsettle Thread") { Task { await agents.setSettled(false, cardID: card.id) } }
+                } else {
+                    Button("Settle Thread") { Task { await agents.setSettled(true, cardID: card.id) } }
+                        .disabled(a.status.isActive)
+                }
             } else {
                 Button("Start Agent in T3 Code") { Task { await agents.startAgent(cardID: card.id) } }
             }
@@ -928,6 +938,39 @@ struct CardMenu: View {
         Divider()
         Button(card.linear != nil ? "Delete (archives in Linear)" : "Delete", role: .destructive) {
             withAnimation(Theme.springy) { store.deleteCard(card.id) }
+        }
+    }
+}
+
+
+/// "Review" on a card. One open PR: one click opens it. Several: a menu listing each PR plus "Open all open PRs".
+struct ReviewButton: View {
+    @Environment(AgentMonitor.self) private var agents
+    var pullRequests: [PullRequestRef]
+
+    private var open: [PullRequestRef] { pullRequests.filter { $0.state == "open" } }
+
+    private func launch(_ prs: [PullRequestRef]) {
+        for pr in prs { if let url = URL(string: pr.url) { NSWorkspace.shared.open(url) } }
+    }
+
+    var body: some View {
+        if open.count == 1 {
+            Button("Review") { launch(open) }
+                .buttonStyle(CardButtonStyle(tint: Theme.blue, prominent: true))
+        } else if open.count > 1 {
+            Menu {
+                ForEach(pullRequests, id: \.url) { pr in
+                    Button(PRLogic.menuTitle(pr, title: agents.prs.box(pr.url).details?.title)) { launch([pr]) }
+                }
+                Divider()
+                Button("Open all open PRs (\(open.count))") { launch(open) }
+            } label: {
+                Text(verbatim: "Review " + String(open.count))
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(CardButtonStyle(tint: Theme.blue, prominent: true))
         }
     }
 }

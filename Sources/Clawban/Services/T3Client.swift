@@ -22,6 +22,8 @@ struct T3ThreadSnapshot {
     var pullRequests: [PullRequestRef]
     var lastAssistantMessage: String?
     var updatedAt: Date?
+    /// T3's "settled" flag: the user filed the thread away as done. Nil when T3 doesn't say.
+    var settled: Bool? = nil
 }
 
 struct T3Message: Hashable {
@@ -232,7 +234,8 @@ struct T3Client {
             worktreePath: t["worktreePath"] as? String,
             pullRequests: prs,
             lastAssistantMessage: lastAssistant,
-            updatedAt: LinearDates.parse(t["updatedAt"] as? String))
+            updatedAt: LinearDates.parse(t["updatedAt"] as? String),
+            settled: t["settled"] as? Bool)
         return (snap, messages)
     }
 

@@ -32,8 +32,15 @@ board's master thread, open the app on a board or card, and delete a personal bo
 
 It can also manage the agents working on cards: `clawban_read_agent` returns an agent's status, branch, PRs and
 last messages (default 10, at most 50, each cut to about 2,000 characters), `clawban_send_to_agent` sends it a
-message, and `clawban_detach_agent` stops tracking it (the T3 CLI can't stop or interrupt a thread, so there is
-no stop tool).
+message, `clawban_settle_thread` settles (or unsettles) its thread, and `clawban_detach_agent` stops tracking it
+(the T3 CLI can't stop or interrupt a thread, so there is no stop tool).
+
+Settling threads: a card's right-click menu, its panel and the PR panel have Settle / Unsettle, which marks the
+thread done in T3 Code the same way T3's own Settle does. The CLI can't do this, so Clawban talks to the T3 server
+on loopback over its WebSocket API, using a T3 session limited to reading and operating threads. Connect it in
+Settings → T3 Code (Clawban runs `t3 auth session issue` and keeps the token in
+`~/Library/Application Support/Clawban/t3-token`, mode 600). Disconnect forgets the token; revoke the session in
+T3 or with `t3 auth session revoke`. Settled cards show a "settled" chip.
 
 Board icons: `clawban_set_board_icon` takes a board (`board` or `board_id`) and exactly one of `emoji`,
 `image_url` (https), `image_path` (absolute local path) or `clear: true`. `clawban_create_board` also accepts
@@ -73,6 +80,13 @@ Return sends, Shift+Return adds a line. Paste (⌘V), drag in or attach images: 
 Clawban saves them to `~/Library/Application Support/Clawban/attachments/` and puts their paths in the message
 for the agent to open (marked "sent as file path"). T3 has no CLI command to stop a run, so there's no Stop button.
 
+**Hands-off cards.** Turn on "Master hands-off" in a card's panel or right-click menu (a "You" chip shows on the
+card) and the master stays out of it: `clawban_update_card`, `clawban_start_agent`, `clawban_send_to_agent`,
+`clawban_detach_agent` and `clawban_read_agent` refuse on that card, `clawban_get_board` / `clawban_board_status`
+mark it `hands_off` without agent details, and the master gets no `[Clawban]` messages about it. Instead you get a
+macOS notification (needs input, PR opened or merged, finished, failed); clicking it opens the card. Only the
+app can set or clear the flag, never MCP.
+
 Clawban also tells the master when a card's agent needs input, opens a PR, has a PR merged, finishes, or
 fails or is interrupted, by sending a short message to the master thread, for example:
 
@@ -83,6 +97,13 @@ fails or is interrupted, by sending a short message to the master thread, for ex
 Changes within about 5 seconds are batched into one message, and each change is sent once. The first poll
 after launch only records where agents are, so nothing that happened while Clawban was closed is reported.
 Agents whose thread is the master itself are skipped. Turn it off per board in Board Settings → Master thread.
+
+**PR labels.** Set "Labels for agent PRs" in Board Settings (or `clawban_set_pr_labels` / `pr_labels` on
+`clawban_create_board`) and Clawban adds those GitHub labels, e.g. `security-audit, ai-generated`, to each open or
+draft PR an agent opens for the board's cards, with `gh pr edit --add-label`. Each PR is labelled once (so a label
+you remove by hand stays removed). Labels must already exist in the repo: a missing one is shown in Board Settings
+and not retried, while other failures are retried every 10 minutes. Nothing happens without a signed-in `gh`, in
+demo mode or in tests. "Label existing PRs" labels every PR already open on the board.
 
 ## How sync works
 
@@ -125,5 +146,7 @@ open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo
 - `Services/MasterTranscript.swift`: parses T3 turn items into the master chat transcript and reads them
   incrementally. `MasterAttachments.swift`: composer images. `Views/MasterPanel.swift`, `MasterComposer.swift`,
   `MasterTranscriptViews.swift`: the master chat.
+- `Services/PullRequests.swift`: `gh pr view` details for agent PRs. `PRLabels.swift`: adds the board's GitHub
+  labels to new agent PRs.
 - `Services/BoardIcons.swift`: board icon images (validation, https downloads, files in `icons/`).
 - `Views/`: the SwiftUI views.

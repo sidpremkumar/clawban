@@ -65,6 +65,29 @@ struct PRGroup: Identifiable, Hashable, Sendable {
 // MARK: Pure logic
 
 enum PRLogic {
+    /// "#25120": built from a String so no locale grouping separator sneaks in ("#25,120").
+    static func numberLabel(_ number: Int) -> String { "#" + String(number) }
+
+    /// "#25120 · title · open" for a menu row.
+    static func menuTitle(_ pr: PullRequestRef, title: String?) -> String {
+        [numberLabel(pr.number), title.flatMap { $0.isEmpty ? nil : $0 }, pr.state ?? "open"].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// The card's one-line PR status from T3's PR states: "PR #1 open", "Merged · PR #1", "2 PRs open",
+    /// "1 open · 1 merged". nil when no PR is open or merged.
+    static func statusSummary(_ prs: [PullRequestRef]) -> (text: String, anyOpen: Bool)? {
+        let open = prs.filter { $0.state == "open" }
+        let merged = prs.filter { $0.state == "merged" }
+        switch (open.count, merged.count) {
+        case (0, 0): return nil
+        case (0, 1): return ("Merged · PR " + numberLabel(merged[0].number), false)
+        case (1, 0): return ("PR " + numberLabel(open[0].number) + " open", true)
+        case (let o, 0): return ("\(o) PRs open", true)
+        case (0, let m): return ("\(m) PRs merged", false)
+        case (let o, let m): return ("\(o) open · \(m) merged", true)
+        }
+    }
+
     static let ghFields = "number,title,state,isDraft,reviewDecision,statusCheckRollup,additions,deletions,headRefName,mergedAt,url"
 
     /// Parses `gh pr view --json <ghFields>` output.
@@ -315,10 +338,12 @@ final class PullRequestCache {
 
     // MARK: gh
 
-    /// The gh binary when it's installed and signed in. Rechecked every 10 minutes while it isn't.
-    private func usableGH() async -> String? {
+    /// The gh binary when it's installed and signed in. Rechecked every 10 minutes while it isn't, or at once
+    /// with `recheck`. Never runs gh before `start` (demo runs and tests).
+    func usableGH(recheck: Bool = false) async -> String? {
+        guard isLive else { return nil }
         if gh == .ready, let ghPath { return ghPath }
-        if let at = ghCheckedAt, Date.now.timeIntervalSince(at) < 600 { return nil }
+        if !recheck, let at = ghCheckedAt, Date.now.timeIntervalSince(at) < 600 { return nil }
         ghCheckedAt = .now
         guard let path = await Self.findGH() else { gh = .missing; return nil }
         let (status, _) = await Self.run(path, ["auth", "status"], timeout: 15)

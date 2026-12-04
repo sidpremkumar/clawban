@@ -94,6 +94,29 @@ struct MasterNotifications {
         return "[Clawban] \(id)\"\(oneLine(card.title, limit: 60))\": \(describe(event)). Card: \(DeepLink.card(card.id).string)."
     }
 
+    /// The master thread to message about this card's agent, or nil (no master, notifications off, the
+    /// agent is the master itself, or the card is hands-off).
+    static func masterThread(for card: Card, board: Board?, agent: CardAgent) -> String? {
+        guard !card.isHandsOff, let board, board.notifiesMaster,
+              let master = board.master?.threadID, master != agent.threadID else { return nil }
+        return master
+    }
+
+    static func cardLabel(_ card: Card) -> String {
+        card.linear.map { "\($0.identifier) \(card.title)" } ?? card.title
+    }
+
+    /// macOS notification title and id prefix for an event (used for hands-off cards).
+    static func userNotification(for event: MasterEvent) -> (title: String, id: String) {
+        switch event {
+        case .needsInput: ("Agent needs your input", "input")
+        case .prOpened(let pr): ("Agent opened PR #\(pr.number)", "opened")
+        case .prMerged(let pr): ("PR #\(pr.number) merged", "merged")
+        case .completed: ("Agent finished", "done")
+        case .stopped(let s): ("Agent stopped (\(s.rawValue))", "fail")
+        }
+    }
+
     static let replyHint = "Reply with clawban_send_to_agent, read more with clawban_read_agent."
 
     static func message(lines: [String]) -> String {
