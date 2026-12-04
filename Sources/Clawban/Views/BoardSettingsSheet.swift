@@ -136,6 +136,7 @@ struct BoardSettingsSheet: View {
     private var emojiPicker: some View {
         HStack {
             TextField("Emoji", text: $emoji, prompt: Text("🚀"))
+                .labelsHidden()
                 .focused($emojiFocused)
                 .frame(width: 60)
                 .onChange(of: emoji) { _, new in
@@ -159,6 +160,7 @@ struct BoardSettingsSheet: View {
             }
             HStack {
                 TextField("Image URL", text: $imageURL, prompt: Text("https://…"))
+                    .labelsHidden()
                     .onSubmit { Task { await fetchImage() } }
                 Button("Fetch") { Task { await fetchImage() } }
                     .disabled(imageURL.trimmingCharacters(in: .whitespaces).isEmpty || loadingImage)
