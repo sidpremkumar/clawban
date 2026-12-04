@@ -775,8 +775,8 @@ struct StagePipeline: View {
             return [("Todo", done ? .done : .open), ("Agent", .pending), ("PR", .pending), ("Merged", done ? .done : .pending)]
         }
         let agent: S = a.needsInput ? .attention : a.status.isActive ? .active : a.status.isFinishedBadly ? .failed : .done
-        let pr: S = a.hasMergedPR ? .done : a.hasOpenPR ? .open : .pending
-        let merged: S = a.hasMergedPR || done ? .done : .pending
+        let pr: S = a.allPRsDone ? .done : a.hasOpenPR ? .open : a.hasMergedPR ? .done : .pending
+        let merged: S = a.allPRsDone || done ? .done : .pending
         return [("Todo", .done), ("Agent", agent), ("PR", pr), ("Merged", merged)]
     }
 

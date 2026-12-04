@@ -25,7 +25,7 @@ extension CardAgent {
     var tint: Color {
         if needsInput { return .orange }
         if status.isActive { return .blue }
-        if hasMergedPR { return .purple }
+        if allPRsDone { return .purple }
         if hasOpenPR { return .green }
         if status.isFinishedBadly { return .red }
         return .secondary
@@ -34,7 +34,7 @@ extension CardAgent {
     var symbol: String {
         if needsInput { return "questionmark.bubble.fill" }
         if status.isActive { return "gearshape.2.fill" }
-        if hasMergedPR { return "arrow.triangle.merge" }
+        if allPRsDone { return "arrow.triangle.merge" }
         if hasOpenPR { return "arrow.triangle.pull" }
         if status.isFinishedBadly { return "xmark.octagon.fill" }
         return "checkmark.circle.fill"

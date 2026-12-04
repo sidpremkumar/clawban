@@ -142,7 +142,7 @@ final class AgentMonitor {
 
     private func shouldPoll(_ agent: CardAgent, cardID: UUID) -> Bool {
         if agent.status.isActive || agent.needsInput || agent.status == .unknown { return true }
-        if agent.hasMergedPR || agent.status == .missing { return false }
+        if agent.allPRsDone || agent.status == .missing { return false }
         // Finished threads: check now and then for a PR being opened or merged, or a follow-up run.
         let last = lastSlowPoll[cardID] ?? .distantPast
         guard Date.now.timeIntervalSince(last) > 60 else { return false }
@@ -255,7 +255,7 @@ final class AgentMonitor {
             }
         }
         if autoMove {
-            if new.hasMergedPR && !old.hasMergedPR {
+            if new.allPRsDone && !old.allPRsDone {
                 advance(card.id, to: .done)
                 if !handsOff { notify(title: "PR merged", body: name, id: "merged-\(card.id)", cardID: card.id) }
             } else if new.hasOpenPR && !old.hasOpenPR {

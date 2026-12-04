@@ -223,12 +223,18 @@ struct CardAgent: Codable, Hashable {
     var needsInput: Bool { status == .waiting || pendingRequestCount > 0 || waitingRequest != nil }
     var hasMergedPR: Bool { pullRequests.contains { $0.state == "merged" } }
     var hasOpenPR: Bool { pullRequests.contains { $0.state == "open" } }
+    var openPRCount: Int { pullRequests.filter { $0.state == "open" }.count }
+    /// The card's work is merged: at least one PR merged and every PR is settled (merged or closed).
+    /// A PR with an unknown (nil) state counts as not done, so we keep polling until it resolves.
+    var allPRsDone: Bool {
+        hasMergedPR && pullRequests.allSatisfy { $0.state == "merged" || $0.state == "closed" }
+    }
 
     var displayState: String {
         if needsInput { return "Needs input" }
         if status.isActive { return "Running" }
-        if hasMergedPR { return "PR merged" }
-        if hasOpenPR { return "PR open" }
+        if allPRsDone { return "PR merged" }
+        if hasOpenPR { return openPRCount > 1 ? "\(openPRCount) PRs open" : "PR open" }
         switch status {
         case .completed, .idle: return "Finished"
         case .failed: return "Failed"
