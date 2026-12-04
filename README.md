@@ -1,4 +1,8 @@
-# Clawban
+<p align="center">
+  <img src="Sources/Clawban/Assets.xcassets/AppIcon.appiconset/icon_256x256@2x.png" width="128" alt="Clawban app icon">
+</p>
+
+<h1 align="center">Clawban</h1>
 
 A native macOS kanban app (SwiftUI). The name is a pun on claw + kanban. Inspired by [Yardmaster](https://github.com/ApostPap/yardmaster).
 
