@@ -77,7 +77,8 @@ final class AgentMonitor {
     }
 
     func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool = true) async {
-        guard let card = store.card(cardID), let board = store.board(card.boardID), let t3 = board.t3 else { return }
+        guard let card = store.card(cardID), let board = store.board(card.boardID),
+              let t3 = AppStore.effectiveT3(card, board) else { return }
         startingCardIDs.insert(cardID)
         defer { startingCardIDs.remove(cardID) }
         let title = (card.linear.map { "\($0.identifier) " } ?? "") + card.title
@@ -240,7 +241,7 @@ final class AgentMonitor {
 
     private func transitions(card: Card, old: CardAgent, new: CardAgent) {
         let handsOff = card.isHandsOff
-        let autoMove = store.board(card.boardID)?.t3?.autoMoveCards == true
+        let autoMove = store.t3(for: card)?.autoMoveCards == true
         let name = card.linear.map { "\($0.identifier) \(card.title)" } ?? card.title
 
         if new.needsInput && !old.needsInput && !handsOff {

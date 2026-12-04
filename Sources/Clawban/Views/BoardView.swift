@@ -12,6 +12,7 @@ struct BoardView: View {
     @State private var addRequest: UUID?
     @State private var prPanelOpen = false
     @State private var panelLayout = CardPanelLayout()
+    @State private var quickTaskOpen = false
 
     private var visibleColumns: [BoardColumn] {
         board.columns.filter { !$0.hidden && (showDone || ($0.role != .done && $0.role != .canceled)) }
@@ -84,9 +85,11 @@ struct BoardView: View {
                     .disabled(!linear.isConfigured || linear.isSyncing)
                     .help("Sync with Linear (⌘R)")
                 }
-                if board.t3 != nil || !store.cardsWithAgents.filter({ $0.boardID == board.id }).isEmpty {
+                if board.t3 != nil || store.cards(in: board.id).contains(where: { $0.agent != nil || $0.t3 != nil }) {
                     BoardPRButton(board: board, isPresented: $prPanelOpen)
                 }
+                Button { quickTaskOpen = true } label: { Label("New Task", systemImage: "bolt.fill") }
+                    .help("Start a one-off T3 Code task on this board (⌥⌘N)")
                 Toggle(isOn: Binding(get: { store.masterPanelOpen }, set: { v in withAnimation(Theme.springy) { store.masterPanelOpen = v } })) {
                     Label("Master", systemImage: board.master == nil ? "crown" : "crown.fill")
                 }
@@ -99,6 +102,8 @@ struct BoardView: View {
         .onReceive(NotificationCenter.default.publisher(for: .newCard)) { _ in
             addRequest = visibleColumns.first(where: { $0.role == .todo })?.id ?? visibleColumns.first?.id
         }
+        .onReceive(NotificationCenter.default.publisher(for: .newTask)) { _ in quickTaskOpen = true }
+        .sheet(isPresented: $quickTaskOpen) { QuickTaskSheet(boardID: board.id) }
     }
 
     private var boardCanvas: some View {
@@ -607,12 +612,13 @@ struct CardView: View {
     private var starting: Bool { agents.startingCardIDs.contains(card.id) }
     private var role: ColumnRole? { board.columns.first { $0.id == card.columnID }?.role }
     private var isDone: Bool { role == .done || role == .canceled }
+    private var hasProject: Bool { AppStore.effectiveT3(card, board) != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             titleRow
             chips
-            if board.t3 != nil || card.agent != nil { StagePipeline(card: card, role: role, starting: starting) }
+            if hasProject || card.agent != nil { StagePipeline(card: card, role: role, starting: starting) }
             statusLine
             actions
         }
@@ -750,7 +756,7 @@ struct CardView: View {
                 }
                 .buttonStyle(CardButtonStyle(tint: a.needsInput ? Theme.amber : nil))
             }
-        } else if board.t3 != nil && !isDone && !starting {
+        } else if hasProject && !isDone && !starting {
             Button { Task { await agents.startAgent(cardID: card.id) } } label: {
                 Label("Start", systemImage: "play.fill")
             }
@@ -915,7 +921,7 @@ struct CardMenu: View {
         Toggle(isOn: Binding(get: { card.isHandsOff }, set: { on in
             var c = card; c.masterHandsOff = on ? true : nil; store.updateCard(c)
         })) { Label("Master hands-off (I handle this)", systemImage: "hand.raised") }
-        if board.t3 != nil {
+        if AppStore.effectiveT3(card, board) != nil || card.agent != nil {
             if let a = card.agent {
                 Button("Open Thread in T3 Code") { T3Client.open(link: a.link) }
                 if a.isSettled {

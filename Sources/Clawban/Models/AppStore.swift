@@ -342,6 +342,45 @@ final class AppStore {
         save()
     }
 
+    // MARK: Agent projects
+
+    /// The T3 project a card's agent runs in: the card's own, else the board's.
+    nonisolated static func effectiveT3(_ card: Card, _ board: Board?) -> T3Link? { card.t3 ?? board?.t3 }
+
+    func t3(for card: Card) -> T3Link? { Self.effectiveT3(card, board(card.boardID)) }
+
+    /// A quick task's card title: the prompt's first non-empty line, cut to `limit` characters.
+    nonisolated static func quickTaskTitle(_ prompt: String, limit: Int = 80) -> String {
+        let line = prompt.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty } ?? ""
+        guard line.count > limit else { return line }
+        return String(line.prefix(limit - 1)).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    /// The project a new quick task defaults to: the board's last one, else the board's, else the first.
+    nonisolated static func quickTaskProjectID(board: Board, projects: [T3Project]) -> String? {
+        let ids = Set(projects.map(\.id))
+        return [board.lastTaskProjectID, board.t3?.projectID].compactMap { $0 }.first(where: ids.contains)
+            ?? projects.first?.id
+    }
+
+    /// Add a one-off agent card for `prompt` to the board's In Progress column (else its first To Do column).
+    /// Doesn't start the agent. Remembers the project as the board's last quick-task project.
+    @discardableResult
+    func addQuickTask(prompt: String, boardID: UUID, t3: T3Link, handsOff: Bool) -> Card? {
+        guard let b = board(boardID),
+              let column = b.column(for: .inProgress) ?? b.column(for: .todo) ?? b.columns.first,
+              var card = addCard(title: Self.quickTaskTitle(prompt), boardID: boardID, columnID: column.id,
+                                 notes: prompt.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        card.t3 = t3
+        card.masterHandsOff = handsOff ? true : nil
+        updateCard(card)
+        if let i = data.boards.firstIndex(where: { $0.id == boardID }) { data.boards[i].lastTaskProjectID = t3.projectID }
+        save()
+        return card
+    }
+
     func setAgent(_ agent: CardAgent?, for cardID: UUID) {
         guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
         data.cards[i].agent = agent

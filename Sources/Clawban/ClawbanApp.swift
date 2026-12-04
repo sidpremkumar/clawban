@@ -71,6 +71,8 @@ struct ClawbanApp: App {
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("New Card") { NotificationCenter.default.post(name: .newCard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command])
+                Button("New Task…") { NotificationCenter.default.post(name: .newTask, object: nil) }
+                    .keyboardShortcut("n", modifiers: [.command, .option])
             }
             CommandMenu("Board") {
                 Button("Sync with Linear") { Task { await linear.syncAll() } }
@@ -135,5 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 extension Notification.Name {
     static let newBoard = Notification.Name("clawban.newBoard")
     static let newCard = Notification.Name("clawban.newCard")
+    /// Open the board's quick task composer.
+    static let newTask = Notification.Name("clawban.newTask")
     static let editBoard = Notification.Name("clawban.editBoard")
 }

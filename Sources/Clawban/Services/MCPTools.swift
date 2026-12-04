@@ -167,9 +167,12 @@ final class ToolRouter {
                  ], required: ["card"]),
             tool("clawban_start_agent",
                  "Start a T3 Code agent on a card: a new thread in its own git worktree, with the card's title and notes "
-                 + "as the prompt. The card then tracks the thread's status and PRs. The board must be linked to a T3 project. Refused on hands-off cards.",
+                 + "as the prompt. The card then tracks the thread's status and PRs. The agent runs in the card's own T3 project "
+                 + "(set with `project`), else the board's; one of them is required. Refused on hands-off cards.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
-                  "instructions": str("Extra instructions appended to the prompt.")],
+                  "instructions": str("Extra instructions appended to the prompt."),
+                  "project": str("Optional T3 project for this card (id or title, see clawban_list_t3_projects). "
+                                 + "Saved on the card; overrides the board's project.")],
                  required: ["card"]),
             tool("clawban_board_status",
                  "Compact progress report for a board: cards per column, running agents, agents waiting on the user, "
@@ -372,6 +375,7 @@ final class ToolRouter {
             }
             d["agent"] = ad
         }
+        if let t = c.t3 { d["t3_project"] = t.projectTitle }
         return d
     }
 
@@ -660,17 +664,21 @@ final class ToolRouter {
 
     private func startAgent(_ args: [String: Any]) async throws -> ToolResult {
         let scope = try (args["board"] as? String).map { try resolveBoard($0) }
-        let card = try resolveCard(args["card"], board: scope)
+        var card = try resolveCard(args["card"], board: scope)
         try refuseHandsOff(card, tool: "clawban_start_agent")
         guard let board = store.board(card.boardID) else { throw ToolError("The card's board no longer exists.") }
-        guard board.t3 != nil else {
-            throw ToolError("Board \"\(board.name)\" isn't linked to a T3 Code project. Link one in Clawban's Board Settings "
-                            + "(or create the board with t3_project).")
-        }
-        guard let agents else { throw ToolError("Agents aren't available in this Clawban session.") }
         if let a = card.agent, a.status.isActive || a.needsInput {
             throw ToolError("An agent is already working on \"\(card.title)\" (\(a.displayState), thread \(a.threadID)).")
         }
+        if let raw = Self.nonEmpty(args["project"]) {
+            card.t3 = T3Link.link(for: try resolveT3Project(raw), board: board.t3)
+            store.updateCard(card)
+        }
+        guard AppStore.effectiveT3(card, board) != nil else {
+            throw ToolError("\"\(card.title)\" has no T3 Code project and board \"\(board.name)\" isn't linked to one. Pass `project` "
+                            + "(see clawban_list_t3_projects), or link one in Clawban's Board Settings.")
+        }
+        guard let agents else { throw ToolError("Agents aren't available in this Clawban session.") }
         guard T3Client.isInstalled else { throw ToolError("T3 Code's CLI isn't installed (~/.t3/bin/t3).") }
         let before = card.agent?.threadID
         await agents.startAgent(cardID: card.id, extraInstructions: args["instructions"] as? String ?? "")

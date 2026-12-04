@@ -207,11 +207,11 @@ struct CardDetailView: View {
 
     private func agentSection(_ card: Card, _ board: Board) -> some View {
         PanelSection(title: "Agent · T3 Code") {
-            if board.t3 == nil {
-                Text("Link a T3 Code project in Board Settings to hand cards to an agent.")
-                    .font(.system(size: 12)).foregroundStyle(Theme.textDim)
-            } else if let a = card.agent {
+            if let a = card.agent {
                 runningAgent(card, a)
+            } else if AppStore.effectiveT3(card, board) == nil && !T3Client.isInstalled {
+                Text("T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.textDim)
             } else {
                 startAgent(card, board)
             }
@@ -305,10 +305,14 @@ struct CardDetailView: View {
 
     @ViewBuilder
     private func startAgent(_ card: Card, _ board: Board) -> some View {
+        let t3 = AppStore.effectiveT3(card, board)
+        PanelRow(label: "Project") {
+            T3ProjectPicker(selected: t3) { set(\.t3, T3Link.link(for: $0, board: board.t3)) }
+        }
         TextField("Extra instructions (optional)", text: $extraInstructions, axis: .vertical)
             .lineLimit(2...6)
             .panelField()
-        Toggle("Work in a new worktree off \(board.t3?.baseBranch ?? "main")", isOn: $useWorktree)
+        Toggle("Work in a new worktree off \(t3?.baseBranch ?? "main")", isOn: $useWorktree)
             .toggleStyle(.checkbox)
             .font(.system(size: 12))
         if agents.startingCardIDs.contains(card.id) {
@@ -321,6 +325,8 @@ struct CardDetailView: View {
                 Label("Start Agent", systemImage: "play.fill")
             }
             .buttonStyle(CardButtonStyle(prominent: true))
+            .disabled(t3 == nil)
+            .help(t3 == nil ? "Pick a T3 Code project first." : "")
         }
         Text("Starts a T3 Code thread with the card's title and notes as the prompt. The card follows the thread: In Progress while it runs, In Review when a PR opens, Done when it merges.")
             .font(.system(size: 11)).foregroundStyle(Theme.textFaint)

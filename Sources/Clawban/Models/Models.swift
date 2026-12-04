@@ -84,6 +84,19 @@ struct T3Link: Codable, Hashable {
     var baseBranch: String = "main"
     /// Move cards between columns as their agent thread progresses.
     var autoMoveCards: Bool = true
+
+    /// A link to `project`. Same project as the board: keep the board's settings. Otherwise the repo's
+    /// default branch (else "main") and auto-move on.
+    static func link(for project: T3Project, board: T3Link?,
+                     detectBranch: (String) -> String? = Git.defaultBranch) -> T3Link {
+        if var b = board, b.projectID == project.id {
+            b.projectTitle = project.title
+            b.workspaceRoot = project.workspaceRoot
+            return b
+        }
+        return T3Link(projectID: project.id, projectTitle: project.title, workspaceRoot: project.workspaceRoot,
+                      baseBranch: detectBranch(project.workspaceRoot) ?? "main")
+    }
 }
 
 /// The one T3 thread that coordinates a board ("master"). Optional on Board so older store files decode.
@@ -122,6 +135,8 @@ struct Board: Codable, Identifiable, Hashable {
     var prLabels: [String]?
     /// Why labelling last failed for good, e.g. a label the repo doesn't have. Cleared on success or a label change.
     var prLabelError: String?
+    /// T3 project id of the last quick task started on this board. Optional so older store files decode.
+    var lastTaskProjectID: String?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
@@ -259,6 +274,8 @@ struct Card: Codable, Identifiable, Hashable {
     var updatedAt: Date = .now
     var linear: CardLinear?
     var agent: CardAgent?
+    /// This card's own T3 project; nil uses the board's. Optional so older store files decode.
+    var t3: T3Link?
     /// Local edits not yet pushed to Linear.
     var dirty: Bool = false
     /// Deleted locally; the Linear issue still has to be archived.
