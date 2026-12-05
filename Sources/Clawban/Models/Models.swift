@@ -233,6 +233,8 @@ struct CardAgent: Codable, Hashable {
     var updatedAt: Date?
     /// Settled in T3 (filed away as done). Optional so older store files decode.
     var settled: Bool?
+    /// The thread's title in T3 the last time we looked, so a card that follows it can tell T3 renamed it.
+    var threadTitle: String?
 
     var isSettled: Bool { settled == true }
     var needsInput: Bool { status == .waiting || pendingRequestCount > 0 || waitingRequest != nil }
@@ -289,6 +291,9 @@ struct Card: Codable, Identifiable, Hashable {
     /// URLs of this card's PRs that already got the board's PR labels, so each is labelled once (and a label
     /// the user removes by hand stays removed). Optional so older store files decode.
     var labelledPRs: [String]?
+    /// The title tracks the agent thread's title in T3 (which T3 generates from the prompt), until the user
+    /// renames the card. Set on cards made from a prompt. Optional so older store files decode.
+    var titleFollowsThread: Bool?
 
     var isHandsOff: Bool { masterHandsOff == true }
     /// The Linear issue this card is about: the synced one, else the one it was imported from.

@@ -398,16 +398,19 @@ final class AppStore {
             ?? projects.first?.id
     }
 
-    /// Add a one-off agent card for `prompt` to the board's In Progress column (else its first To Do column).
+    /// Add a one-off agent card for `prompt` to `columnID`, else the board's In Progress column (else its first
+    /// To Do column). Its title follows the thread's title in T3.
     /// Doesn't start the agent. Remembers the project as the board's last quick-task project.
     @discardableResult
-    func addQuickTask(prompt: String, boardID: UUID, t3: T3Link, handsOff: Bool) -> Card? {
+    func addQuickTask(prompt: String, boardID: UUID, t3: T3Link, handsOff: Bool, columnID: UUID? = nil) -> Card? {
         guard let b = board(boardID),
-              let column = b.column(for: .inProgress) ?? b.column(for: .todo) ?? b.columns.first,
+              let column = b.columns.first(where: { $0.id == columnID })
+                ?? b.column(for: .inProgress) ?? b.column(for: .todo) ?? b.columns.first,
               var card = addCard(title: Self.quickTaskTitle(prompt), boardID: boardID, columnID: column.id,
                                  notes: prompt.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
         card.t3 = t3
         card.masterHandsOff = handsOff ? true : nil
+        card.titleFollowsThread = true
         updateCard(card)
         if let i = data.boards.firstIndex(where: { $0.id == boardID }) { data.boards[i].lastTaskProjectID = t3.projectID }
         save()

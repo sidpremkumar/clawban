@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// What the import sheet adds to: a board, and optionally a column (nil means the board's To Do column).
-struct LinearImportTarget: Identifiable {
+/// Where a sheet puts its new card: a column, or nil for the sheet's default column.
+struct ColumnTarget: Identifiable {
     let id = UUID()
     var columnID: UUID?
 }

@@ -13,7 +13,9 @@ struct BoardView: View {
     @State private var prPanelOpen = false
     @State private var panelLayout = CardPanelLayout()
     @State private var quickTaskOpen = false
-    @State private var importTarget: LinearImportTarget?
+    @State private var importTarget: ColumnTarget?
+    /// A column's "New T3 Session…": the quick task sheet, placing the card in that column.
+    @State private var sessionTarget: ColumnTarget?
 
     private var visibleColumns: [BoardColumn] {
         board.columns.filter { !$0.hidden && (showDone || ($0.role != .done && $0.role != .canceled)) }
@@ -89,7 +91,7 @@ struct BoardView: View {
                 if board.t3 != nil || store.cards(in: board.id).contains(where: { $0.agent != nil || $0.t3 != nil }) {
                     BoardPRButton(board: board, isPresented: $prPanelOpen)
                 }
-                Button { quickTaskOpen = true } label: { Label("New Task", systemImage: "bolt.fill") }
+                Button { quickTaskOpen = true } label: { Label("New T3 Session", systemImage: "bolt.fill") }
                     .help("Start a one-off T3 Code task on this board (⌥⌘N)")
                 Toggle(isOn: Binding(get: { store.masterPanelOpen }, set: { v in withAnimation(Theme.springy) { store.masterPanelOpen = v } })) {
                     Label("Master", systemImage: board.master == nil ? "crown" : "crown.fill")
@@ -105,9 +107,10 @@ struct BoardView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .newTask)) { _ in quickTaskOpen = true }
         .sheet(isPresented: $quickTaskOpen) { QuickTaskSheet(boardID: board.id) }
+        .sheet(item: $sessionTarget) { target in QuickTaskSheet(boardID: board.id, columnID: target.columnID) }
         // No column: the card goes to To Do (or, on a Linear board, the issue's status column).
         .onReceive(NotificationCenter.default.publisher(for: .importLinearIssue)) { _ in
-            importTarget = LinearImportTarget(columnID: nil)
+            importTarget = ColumnTarget(columnID: nil)
         }
         .sheet(item: $importTarget) { target in LinearImportSheet(boardID: board.id, columnID: target.columnID) }
     }
@@ -125,7 +128,8 @@ struct BoardView: View {
                                 let isDragged = drag.columnID == column.id
                                 ColumnView(board: board, column: column, cards: visibleCards(column.id), drag: drag,
                                            visibleCards: visibleCards, shownColumnIDs: shown, addRequest: $addRequest,
-                                           onImport: { importTarget = LinearImportTarget(columnID: $0) })
+                                           onImport: { importTarget = ColumnTarget(columnID: $0) },
+                                           onNewSession: { sessionTarget = ColumnTarget(columnID: $0) })
                                     .opacity(isDragged ? 0 : 1)
                                     .overlay { if isDragged { ColumnDropGap(color: Theme.accent(for: column)) } }
                             }
@@ -332,6 +336,7 @@ struct ColumnView: View {
     var floating = false
     /// Opens the Linear import sheet for this column.
     var onImport: (UUID) -> Void = { _ in }
+    var onNewSession: (UUID) -> Void = { _ in }
 
     @State private var adding = false
     @State private var newTitle = ""
@@ -396,8 +401,9 @@ struct ColumnView: View {
                 .contentTransition(.numericText())
                 .animation(Theme.snappy, value: cards.count)
             Spacer()
-            HeaderIconButton(symbol: "plus", help: "Add a card or import one from Linear") {
+            HeaderIconButton(symbol: "plus", help: "New T3 session, card, or Linear import") {
                 MenuChoice.popUp([
+                    MenuChoice(title: "New T3 Session…") { onNewSession(column.id) },
                     MenuChoice(title: "New Card") { adding = true },
                     MenuChoice(title: "Import from Linear…") { onImport(column.id) },
                 ])

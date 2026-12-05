@@ -71,7 +71,7 @@ struct ClawbanApp: App {
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("New Card") { NotificationCenter.default.post(name: .newCard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command])
-                Button("New Task…") { NotificationCenter.default.post(name: .newTask, object: nil) }
+                Button("New T3 Session…") { NotificationCenter.default.post(name: .newTask, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .option])
                 Button("Import Linear Issue…") { NotificationCenter.default.post(name: .importLinearIssue, object: nil) }
                     .keyboardShortcut("i", modifiers: [.command, .shift])

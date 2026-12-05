@@ -24,6 +24,7 @@ struct T3ThreadSnapshot {
     var updatedAt: Date?
     /// T3's "settled" flag: the user filed the thread away as done. Nil when T3 doesn't say.
     var settled: Bool? = nil
+    var title: String? = nil
 }
 
 struct T3Message: Hashable {
@@ -173,10 +174,12 @@ struct T3Client {
 
     /// Starts a thread in a new worktree and returns its id and link. Without an explicit `provider` and `model`
     /// the model is resolved (project default, last used, Settings, fallback) because T3 requires one.
-    static func startThread(projectID: String, title: String, prompt: String,
+    /// A nil `title` lets T3 name the thread (its first line at once, then a generated title).
+    static func startThread(projectID: String, title: String?, prompt: String,
                             baseBranch: String?, branch: String?,
                             provider: String? = nil, model: String? = nil) async throws -> (id: String, link: String?) {
-        var args = ["thread", "start", "--json", "--title", title]
+        var args = ["thread", "start", "--json"]
+        if let title { args += ["--title", title] }
         if let baseBranch, !baseBranch.isEmpty {
             args += ["--worktree", baseBranch]
             if let branch, !branch.isEmpty { args += ["--branch", branch] }
@@ -235,7 +238,8 @@ struct T3Client {
             pullRequests: prs,
             lastAssistantMessage: lastAssistant,
             updatedAt: LinearDates.parse(t["updatedAt"] as? String),
-            settled: t["settled"] as? Bool)
+            settled: t["settled"] as? Bool,
+            title: t["title"] as? String)
         return (snap, messages)
     }
 

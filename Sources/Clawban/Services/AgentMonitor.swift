@@ -107,6 +107,15 @@ final class AgentMonitor {
     }
 
     /// Starts the card's agent. `promptOverride` replaces the prompt built from the card (e.g. a fetched ticket).
+    /// The card's new title when it follows its thread and T3 renamed the thread, else nil. A card the user
+    /// renamed (its title no longer matches the thread's last title) stops following.
+    nonisolated static func followedTitle(cardTitle: String, lastThreadTitle: String?, threadTitle: String?) -> String? {
+        guard let new = threadTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !new.isEmpty,
+              new != lastThreadTitle, new != cardTitle else { return nil }
+        guard lastThreadTitle == nil || cardTitle == lastThreadTitle else { return nil }
+        return new
+    }
+
     func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool = true,
                     promptOverride: String? = nil) async {
         guard let card = store.card(cardID), let board = store.board(card.boardID),
@@ -116,7 +125,7 @@ final class AgentMonitor {
         let title = (card.linearIssue.map { "\($0.identifier) " } ?? "") + card.title
         do {
             let result = try await T3Client.startThread(
-                projectID: t3.projectID, title: title,
+                projectID: t3.projectID, title: card.titleFollowsThread == true ? nil : title,
                 prompt: promptOverride ?? Self.prompt(for: card, board: board, extra: extraInstructions),
                 baseBranch: useWorktree ? t3.baseBranch : nil,
                 branch: useWorktree ? Self.branchName(for: card) : nil)
@@ -215,7 +224,13 @@ final class AgentMonitor {
         agent.lastMessage = snap.lastAssistantMessage ?? agent.lastMessage
         agent.updatedAt = snap.updatedAt
         if let settled = snap.settled { agent.settled = settled ? true : nil }
+        if let title = snap.title { agent.threadTitle = title }
         if agent != old { store.setAgent(agent, for: cardID) }
+        if var c = store.card(cardID), c.titleFollowsThread == true,
+           let title = Self.followedTitle(cardTitle: c.title, lastThreadTitle: old.threadTitle, threadTitle: snap.title) {
+            c.title = title
+            store.updateCard(c)
+        }
         let newPRs = agent.pullRequests.filter { !old.pullRequests.contains($0) }.map(\.url)
         if !newPRs.isEmpty {
             let prs = prs

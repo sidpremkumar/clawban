@@ -38,6 +38,8 @@ struct QuickTaskSheet: View {
     @Environment(AgentMonitor.self) private var agents
     @Environment(\.dismiss) private var dismiss
     var boardID: UUID
+    /// The column the card goes in; nil means In Progress.
+    var columnID: UUID? = nil
     @State private var prompt = ""
     @State private var projects: [T3Project] = []
     @State private var link: T3Link?
@@ -51,7 +53,7 @@ struct QuickTaskSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("New Task", systemImage: "bolt.fill")
+            Label("New T3 Session", systemImage: "bolt.fill")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Theme.text)
             TextField("What should the agent do?", text: $prompt, axis: .vertical)
@@ -74,7 +76,7 @@ struct QuickTaskSheet: View {
                 .toggleStyle(.checkbox)
                 .font(.system(size: 12))
             HStack {
-                Text("Adds a card to the board and starts its agent.")
+                Text("Starts a T3 thread; the card takes the thread's title.")
                     .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -106,7 +108,8 @@ struct QuickTaskSheet: View {
 
     private func start() {
         guard canStart, let link,
-              let card = store.addQuickTask(prompt: prompt, boardID: boardID, t3: link, handsOff: handsOff) else { return }
+              let card = store.addQuickTask(prompt: prompt, boardID: boardID, t3: link, handsOff: handsOff,
+                                               columnID: columnID) else { return }
         let worktree = useWorktree
         Task { await agents.startAgent(cardID: card.id, useWorktree: worktree) }
         dismiss()

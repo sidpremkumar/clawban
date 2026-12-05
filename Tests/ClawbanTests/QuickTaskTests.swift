@@ -114,6 +114,39 @@ final class QuickTaskTests: XCTestCase {
         XCTAssertEqual(store.card(card.id)?.columnID, columns[1].id)
     }
 
+    func testAddQuickTaskUsesChosenColumnAndFollowsThreadTitle() throws {
+        let store = AppStore(fileURL: fileURL)
+        let columns = [BoardColumn(name: "Backlog", role: .backlog), BoardColumn(name: "Doing", role: .inProgress)]
+        let board = store.addBoard(Board(name: "Picked", columns: columns))
+        let card = try XCTUnwrap(store.addQuickTask(prompt: "Task", boardID: board.id, t3: link(repo), handsOff: true,
+                                                    columnID: columns[0].id))
+        XCTAssertEqual(store.card(card.id)?.columnID, columns[0].id)
+        XCTAssertEqual(store.card(card.id)?.titleFollowsThread, true)
+    }
+
+    func testFollowedTitle() {
+        // First sight of the thread: take T3's title.
+        XCTAssertEqual(AgentMonitor.followedTitle(cardTitle: "fix the thing", lastThreadTitle: nil,
+                                                  threadTitle: "fix the thing please"), "fix the thing please")
+        // T3 generated a title after the first-line one.
+        XCTAssertEqual(AgentMonitor.followedTitle(cardTitle: "fix the thing", lastThreadTitle: "fix the thing",
+                                                  threadTitle: "Fix login redirect loop"), "Fix login redirect loop")
+        // No change, empty, or already matching: nothing to do.
+        XCTAssertNil(AgentMonitor.followedTitle(cardTitle: "A", lastThreadTitle: "B", threadTitle: "B"))
+        XCTAssertNil(AgentMonitor.followedTitle(cardTitle: "A", lastThreadTitle: nil, threadTitle: "  "))
+        XCTAssertNil(AgentMonitor.followedTitle(cardTitle: "A", lastThreadTitle: nil, threadTitle: nil))
+        XCTAssertNil(AgentMonitor.followedTitle(cardTitle: "A", lastThreadTitle: nil, threadTitle: "A"))
+        // The user renamed the card: stop following.
+        XCTAssertNil(AgentMonitor.followedTitle(cardTitle: "My name", lastThreadTitle: "Old thread",
+                                                threadTitle: "New thread"))
+    }
+
+    func testOldCardJSONHasNoTitleFollowing() throws {
+        let json = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","boardID":"6F9619FF-8B86-D011-B42D-00C04FC964FE","columnID":"6F9619FF-8B86-D011-B42D-00C04FC964FD","title":"Old","notes":"","priority":0,"labels":[],"sortOrder":0,"createdAt":0,"updatedAt":0,"dirty":false,"pendingArchive":false}"#
+        let card = try JSONDecoder().decode(Card.self, from: Data(json.utf8))
+        XCTAssertNil(card.titleFollowsThread)
+    }
+
     // MARK: MCP
 
     func testStartAgentProjectArgSetsCardProject() async throws {
