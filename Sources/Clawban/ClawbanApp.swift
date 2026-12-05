@@ -73,6 +73,8 @@ struct ClawbanApp: App {
                     .keyboardShortcut("n", modifiers: [.command])
                 Button("New Task…") { NotificationCenter.default.post(name: .newTask, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .option])
+                Button("Import Linear Issue…") { NotificationCenter.default.post(name: .importLinearIssue, object: nil) }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
             }
             CommandMenu("Board") {
                 Button("Sync with Linear") { Task { await linear.syncAll() } }
@@ -139,5 +141,6 @@ extension Notification.Name {
     static let newCard = Notification.Name("clawban.newCard")
     /// Open the board's quick task composer.
     static let newTask = Notification.Name("clawban.newTask")
+    static let importLinearIssue = Notification.Name("clawban.importLinearIssue")
     static let editBoard = Notification.Name("clawban.editBoard")
 }

@@ -149,7 +149,7 @@ struct BoardPRPanel: View {
             isPresented = false
         } label: {
             HStack(spacing: 6) {
-                if let l = card.linear {
+                if let l = card.linearIssue {
                     Text(l.identifier).font(.system(size: 10.5, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.textFaint)
                 }
                 Text(card.title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.textDim).lineLimit(1)

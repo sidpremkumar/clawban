@@ -342,6 +342,39 @@ final class AppStore {
         save()
     }
 
+    /// Add a fetched Linear issue as a card on `boardID` (in `columnID`, else To Do; on a Linear board, the issue
+    /// state's column) and select it. If the issue is already on the board, selects that card instead.
+    /// Not marked dirty: the card matches Linear as fetched.
+    @discardableResult
+    func importLinearIssue(_ issue: LinearIssueDetail, boardID: UUID, columnID: UUID? = nil) throws -> LinearImport.Outcome {
+        guard let board = board(boardID) else { throw LinearError(message: "That board no longer exists.") }
+        if let existing = data.cards.first(where: { $0.boardID == boardID && !$0.pendingArchive
+                                                    && $0.linearIssue?.issueID == issue.id }) {
+            selectedCardID = existing.id
+            return .existing(existing)
+        }
+        if data.cards.contains(where: { $0.pendingArchive && $0.linear?.issueID == issue.id }) {
+            throw LinearError(message: "\(issue.identifier) was just deleted here and is still being archived in Linear. "
+                              + "Try again after the next sync.")
+        }
+        if board.isLinear, let other = data.cards.first(where: { $0.linear?.issueID == issue.id }) {
+            // Sync matches synced cards by issue across boards, so a second synced copy would fight the first.
+            let name = self.board(other.boardID)?.name ?? "another board"
+            throw LinearError(message: "\(issue.identifier) already syncs on \"\(name)\". Import it onto a personal board instead.")
+        }
+        let target = columnID ?? board.column(for: .todo)?.id
+        let order = target.map { cards(in: boardID, column: $0).map(\.sortOrder).max() ?? -1 } ?? -1
+        var card = try LinearImport.card(from: issue, board: board, columnID: columnID, sortOrder: order + 1)
+        if card.columnID != target {
+            // Landed in another column (the issue state's): put it at the end of that one.
+            card.sortOrder = (cards(in: boardID, column: card.columnID).map(\.sortOrder).max() ?? -1) + 1
+        }
+        data.cards.append(card)
+        selectedCardID = card.id
+        save()
+        return .added(card)
+    }
+
     // MARK: Agent projects
 
     /// The T3 project a card's agent runs in: the card's own, else the board's.

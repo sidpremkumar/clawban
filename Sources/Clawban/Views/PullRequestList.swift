@@ -205,7 +205,7 @@ struct CardPRPopover: View {
         let prs = card.agent?.pullRequests ?? []
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                if let l = card.linear {
+                if let l = card.linearIssue {
                     Text(l.identifier).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.textFaint)
                 }
                 Text(prs.count == 1 ? "1 pull request" : "\(prs.count) pull requests")

@@ -52,6 +52,43 @@ struct LinearIssue: Decodable, Identifiable {
     var labels: Labels?
 }
 
+/// One issue in full, for importing it as a card or using it as an agent prompt.
+struct LinearIssueDetail: Decodable, Identifiable {
+    struct Team: Decodable { var id: String; var key: String; var name: String }
+    struct State: Decodable { var id: String; var name: String; var type: String }
+    struct Comment: Decodable {
+        struct User: Decodable { var name: String }
+        var body: String
+        var createdAt: String
+        var user: User?
+    }
+    struct Comments: Decodable { var nodes: [Comment] }
+    var id: String
+    var identifier: String
+    var title: String
+    var description: String?
+    var priority: Int
+    var url: String
+    var updatedAt: String
+    var state: State
+    var team: Team
+    var project: LinearIssue.Ref?
+    var labels: LinearIssue.Labels?
+    /// Only fetched when asked for.
+    var comments: Comments?
+
+    var labelNames: [String] { labels?.nodes.map(\.name) ?? [] }
+}
+
+/// A `searchIssues` hit: enough to pick one from a list.
+struct LinearIssueHit: Decodable, Identifiable, Hashable {
+    struct State: Decodable, Hashable { var name: String }
+    var id: String
+    var identifier: String
+    var title: String
+    var state: State?
+}
+
 /// Minimal GraphQL client for Linear's public API, authenticated with a personal API key.
 struct LinearClient {
     var apiKey: String
@@ -156,6 +193,33 @@ struct LinearClient {
             after = cursor
         }
         return all
+    }
+
+    /// One issue by id or identifier (Linear's `issue(id:)` takes either). With `comments`, its comments too.
+    func issue(idOrIdentifier: String, comments: Bool = false) async throws -> LinearIssueDetail {
+        struct R: Decodable { var issue: LinearIssueDetail? }
+        let q = """
+        query($id: String!, $withComments: Boolean!) {
+          issue(id: $id) {
+            id identifier title description priority url updatedAt
+            state { id name type } team { id key name } project { id } labels { nodes { name } }
+            comments(first: 50) @include(if: $withComments) { nodes { body createdAt user { name } } }
+          }
+        }
+        """
+        guard let issue = try await query(q, variables: ["id": idOrIdentifier, "withComments": comments], as: R.self).issue else {
+            throw LinearError(message: "Linear has no issue \(idOrIdentifier).")
+        }
+        return issue
+    }
+
+    /// Full-text issue search, best matches first.
+    func searchIssues(_ term: String, first: Int = 10) async throws -> [LinearIssueHit] {
+        struct R: Decodable { struct C: Decodable { var nodes: [LinearIssueHit] }; var searchIssues: C }
+        let q = """
+        query($term: String!, $first: Int) { searchIssues(term: $term, first: $first) { nodes { id identifier title state { name } } } }
+        """
+        return try await query(q, variables: ["term": term, "first": first], as: R.self).searchIssues.nodes
     }
 
     // MARK: Writes

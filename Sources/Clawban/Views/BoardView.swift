@@ -13,6 +13,7 @@ struct BoardView: View {
     @State private var prPanelOpen = false
     @State private var panelLayout = CardPanelLayout()
     @State private var quickTaskOpen = false
+    @State private var importTarget: LinearImportTarget?
 
     private var visibleColumns: [BoardColumn] {
         board.columns.filter { !$0.hidden && (showDone || ($0.role != .done && $0.role != .canceled)) }
@@ -22,7 +23,7 @@ struct BoardView: View {
         let q = search.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty else { return true }
         return card.title.localizedCaseInsensitiveContains(q) || card.notes.localizedCaseInsensitiveContains(q)
-            || (card.linear?.identifier.localizedCaseInsensitiveContains(q) ?? false)
+            || (card.linearIssue?.identifier.localizedCaseInsensitiveContains(q) ?? false)
             || card.labels.contains { $0.localizedCaseInsensitiveContains(q) }
     }
 
@@ -104,6 +105,11 @@ struct BoardView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .newTask)) { _ in quickTaskOpen = true }
         .sheet(isPresented: $quickTaskOpen) { QuickTaskSheet(boardID: board.id) }
+        // No column: the card goes to To Do (or, on a Linear board, the issue's status column).
+        .onReceive(NotificationCenter.default.publisher(for: .importLinearIssue)) { _ in
+            importTarget = LinearImportTarget(columnID: nil)
+        }
+        .sheet(item: $importTarget) { target in LinearImportSheet(boardID: board.id, columnID: target.columnID) }
     }
 
     private var boardCanvas: some View {
@@ -118,7 +124,8 @@ struct BoardView: View {
                             ForEach(displayedColumns) { column in
                                 let isDragged = drag.columnID == column.id
                                 ColumnView(board: board, column: column, cards: visibleCards(column.id), drag: drag,
-                                           visibleCards: visibleCards, shownColumnIDs: shown, addRequest: $addRequest)
+                                           visibleCards: visibleCards, shownColumnIDs: shown, addRequest: $addRequest,
+                                           onImport: { importTarget = LinearImportTarget(columnID: $0) })
                                     .opacity(isDragged ? 0 : 1)
                                     .overlay { if isDragged { ColumnDropGap(color: Theme.accent(for: column)) } }
                             }
@@ -323,6 +330,8 @@ struct ColumnView: View {
     @Binding var addRequest: UUID?
     /// The lifted copy shown while this column is dragged: reports no frames.
     var floating = false
+    /// Opens the Linear import sheet for this column.
+    var onImport: (UUID) -> Void = { _ in }
 
     @State private var adding = false
     @State private var newTitle = ""
@@ -387,7 +396,12 @@ struct ColumnView: View {
                 .contentTransition(.numericText())
                 .animation(Theme.snappy, value: cards.count)
             Spacer()
-            HeaderIconButton(symbol: "plus", help: "Add a card") { adding = true }
+            HeaderIconButton(symbol: "plus", help: "Add a card or import one from Linear") {
+                MenuChoice.popUp([
+                    MenuChoice(title: "New Card") { adding = true },
+                    MenuChoice(title: "Import from Linear…") { onImport(column.id) },
+                ])
+            }
             HeaderIconButton(symbol: "arrow.right.and.line.vertical.and.arrow.left", help: "Collapse column") { setCollapsed(true) }
         }
         .padding(.horizontal, 12)
@@ -528,7 +542,7 @@ struct ColumnView: View {
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
         } else {
-            AddCardButton { adding = true }
+            AddCardButton(onImport: { onImport(column.id) }) { adding = true }
         }
     }
 }
@@ -577,24 +591,44 @@ struct HeaderIconButton: View {
 }
 
 struct AddCardButton: View {
+    /// Shows a small import icon at the trailing edge when set.
+    var onImport: (() -> Void)? = nil
     var action: () -> Void
     @State private var hovering = false
+    @State private var hoveringImport = false
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
-                Text("Add card").font(.system(size: 12.5))
-                Spacer()
+        HStack(spacing: 0) {
+            Button(action: action) {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                    Text("Add card").font(.system(size: 12.5))
+                    Spacer()
+                }
+                .padding(.leading, 10)
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
             }
-            .foregroundStyle(hovering ? Theme.text : Theme.textFaint)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(Color.white.opacity(hovering ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 8))
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .foregroundStyle(hovering && !hoveringImport ? Theme.text : Theme.textFaint)
+            if let onImport {
+                Button(action: onImport) {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(hoveringImport ? Theme.text : Theme.textFaint)
+                .opacity(hovering ? 1 : 0.6)
+                .onHover { hoveringImport = $0 }
+                .help("Import from Linear…")
+                .padding(.trailing, 4)
+            }
         }
-        .buttonStyle(.plain)
+        .background(Color.white.opacity(hovering ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 8))
         .onHover { hovering = $0 }
         .animation(Theme.snappy, value: hovering)
+        .animation(Theme.snappy, value: hoveringImport)
     }
 }
 
@@ -655,7 +689,7 @@ struct CardView: View {
     private var titleRow: some View {
         HStack(alignment: .top, spacing: 6) {
             Group {
-                if let l = card.linear {
+                if let l = card.linearIssue {
                     Text("\(Text(l.identifier).font(.system(size: 11, weight: .semibold, design: .monospaced)).foregroundStyle(Theme.textFaint))  \(Text(card.title))")
                 } else {
                     Text(card.title)
@@ -670,7 +704,7 @@ struct CardView: View {
                 Chip(text: "You", tint: Theme.amber, symbol: "hand.raised.fill")
                     .help("Hands-off: you handle this card; the master leaves it alone")
             }
-            if let l = card.linear, let url = URL(string: l.url) {
+            if let l = card.linearIssue, let url = URL(string: l.url) {
                 Button { NSWorkspace.shared.open(url) } label: {
                     Image(systemName: "arrow.up.right.square").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                 }
@@ -934,7 +968,7 @@ struct CardMenu: View {
                 Button("Start Agent in T3 Code") { Task { await agents.startAgent(cardID: card.id) } }
             }
         }
-        if let l = card.linear, let url = URL(string: l.url) {
+        if let l = card.linearIssue, let url = URL(string: l.url) {
             Button("Open \(l.identifier) in Linear") { NSWorkspace.shared.open(url) }
             Button("Copy \(l.identifier)") {
                 NSPasteboard.general.clearContents()

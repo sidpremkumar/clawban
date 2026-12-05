@@ -5,9 +5,13 @@ import SwiftUI
 struct CardDetailView: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
+    @Environment(LinearSync.self) private var linear
     var cardID: UUID
     @State private var extraInstructions = ""
     @State private var useWorktree = true
+    @State private var useTicketPrompt = true
+    @State private var fetchingTicket = false
+    @State private var ticketError: String?
     @State private var followUp = ""
     @State private var sending = false
     @State private var replyExpanded = false
@@ -46,7 +50,7 @@ struct CardDetailView: View {
                     PanelSection(title: "Notes") {
                         NotesField(text: binding(card, \.notes))
                     }
-                    if board.isLinear { linearSection(card) }
+                    if board.isLinear || card.importedFrom != nil { linearSection(card) }
                     agentSection(card, board)
                     deleteButton(card)
                 }
@@ -183,7 +187,7 @@ struct CardDetailView: View {
 
     private func linearSection(_ card: Card) -> some View {
         PanelSection(title: "Linear") {
-            if let l = card.linear {
+            if let l = card.linearIssue {
                 PanelRow(label: "Issue") {
                     if let url = URL(string: l.url) {
                         Link(destination: url) { Chip(text: l.identifier, tint: Theme.indigo, mono: true, symbol: "arrow.up.right") }
@@ -192,7 +196,10 @@ struct CardDetailView: View {
                         Chip(text: l.identifier, mono: true)
                     }
                 }
-                if card.dirty {
+                if card.linear == nil {
+                    Label("Imported: edits here stay on this board and never sync", systemImage: "square.and.arrow.down")
+                        .font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                } else if card.dirty {
                     Label("Local changes waiting to sync", systemImage: "icloud.and.arrow.up")
                         .font(.system(size: 12)).foregroundStyle(Theme.textDim)
                 }
@@ -315,22 +322,69 @@ struct CardDetailView: View {
         Toggle("Work in a new worktree off \(t3?.baseBranch ?? "main")", isOn: $useWorktree)
             .toggleStyle(.checkbox)
             .font(.system(size: 12))
-        if agents.startingCardIDs.contains(card.id) {
+        let ticket = card.linearIssue
+        if ticket != nil {
+            Toggle("Use the Linear ticket as the prompt (fetches the latest)", isOn: $useTicketPrompt)
+                .toggleStyle(.checkbox)
+                .font(.system(size: 12))
+                .disabled(fetchingTicket)
+        }
+        let fromTicket = ticket != nil && useTicketPrompt
+        if fetchingTicket {
+            HStack(spacing: 6) {
+                Spinner(color: Theme.indigo)
+                Text("Fetching \(ticket?.identifier ?? "the ticket")…").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+            }
+        } else if agents.startingCardIDs.contains(card.id) {
             HStack(spacing: 6) { Spinner(); Text("Starting thread…").font(.system(size: 12)).foregroundStyle(Theme.textDim) }
         } else {
             Button {
-                let extra = extraInstructions
-                Task { await agents.startAgent(cardID: card.id, extraInstructions: extra, useWorktree: useWorktree) }
+                if fromTicket, let ticket { startFromTicket(card.id, ticket) } else {
+                    let extra = extraInstructions
+                    Task { await agents.startAgent(cardID: card.id, extraInstructions: extra, useWorktree: useWorktree) }
+                }
             } label: {
                 Label("Start Agent", systemImage: "play.fill")
             }
             .buttonStyle(CardButtonStyle(prominent: true))
-            .disabled(t3 == nil)
-            .help(t3 == nil ? "Pick a T3 Code project first." : "")
+            .disabled(t3 == nil || (fromTicket && linear.client == nil))
+            .help(t3 == nil ? "Pick a T3 Code project first."
+                  : fromTicket && linear.client == nil ? "Add a Linear API key in Settings to fetch the ticket." : "")
         }
-        Text("Starts a T3 Code thread with the card's title and notes as the prompt. The card follows the thread: In Progress while it runs, In Review when a PR opens, Done when it merges.")
+        if let ticketError {
+            Label(ticketError, systemImage: "exclamationmark.triangle.fill")
+                .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        Text(fromTicket
+             ? "Starts a T3 Code thread with the Linear ticket (description and latest comments) as the prompt. The card follows the thread: In Progress while it runs, In Review when a PR opens, Done when it merges."
+             : "Starts a T3 Code thread with the card's title and notes as the prompt. The card follows the thread: In Progress while it runs, In Review when a PR opens, Done when it merges.")
             .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
             .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Fetches the ticket (with comments) and starts the agent with it as the prompt. A failed fetch starts nothing.
+    private func startFromTicket(_ cardID: UUID, _ ticket: CardLinear) {
+        guard let client = linear.client else {
+            ticketError = "Add a Linear API key in Settings to fetch the ticket."
+            return
+        }
+        let extra = extraInstructions
+        let worktree = useWorktree
+        fetchingTicket = true
+        ticketError = nil
+        Task {
+            do {
+                let issue = try await client.issue(idOrIdentifier: ticket.issueID, comments: true)
+                fetchingTicket = false
+                await agents.startAgent(cardID: cardID, extraInstructions: extra, useWorktree: worktree,
+                                        promptOverride: AgentMonitor.ticketPrompt(issue, extra: extra))
+            } catch {
+                fetchingTicket = false
+                ticketError = "Couldn't fetch \(ticket.identifier): \(error.localizedDescription)"
+            }
+        }
     }
 
     private func sendFollowUp() {

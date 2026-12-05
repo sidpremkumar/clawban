@@ -57,35 +57,67 @@ final class AgentMonitor {
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
             .prefix(40)
         // Linear links a branch to its issue when the branch name contains the identifier.
-        if let id = card.linear?.identifier { return "clawban/\(id.lowercased())-\(slug)" }
+        if let id = card.linearIssue?.identifier { return "clawban/\(id.lowercased())-\(slug)" }
         return "clawban/\(slug)-\(card.id.uuidString.prefix(4).lowercased())"
     }
 
     static func prompt(for card: Card, board: Board, extra: String) -> String {
         var p = "# \(card.title)\n\n"
-        if let l = card.linear { p += "Linear issue: \(l.identifier) (\(l.url))\n\n" }
+        if let l = card.linearIssue { p += "Linear issue: \(l.identifier) (\(l.url))\n\n" }
         if !card.notes.isEmpty { p += card.notes + "\n\n" }
         if !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p += extra + "\n\n" }
-        p += """
+        return p + promptFooter(identifier: card.linearIssue?.identifier)
+    }
+
+    /// How many of the ticket's latest comments `ticketPrompt` includes.
+    static let ticketPromptComments = 8
+
+    /// An agent prompt built from a freshly fetched Linear ticket: its title, link, description, latest comments,
+    /// then any extra instructions and the standard footer.
+    static func ticketPrompt(_ issue: LinearIssueDetail, extra: String) -> String {
+        var p = "# \(issue.identifier) \(issue.title)\n\n\(issue.url)\n\n"
+        let description = (issue.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !description.isEmpty { p += description + "\n\n" }
+        let comments = (issue.comments?.nodes ?? [])
+            .filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            .sorted { $0.createdAt < $1.createdAt }
+            .suffix(ticketPromptComments)
+        if !comments.isEmpty {
+            p += "## Comments\n\n"
+            for c in comments {
+                // createdAt is ISO 8601; its first ten characters are the (UTC) day.
+                let date = LinearDates.parse(c.createdAt) != nil ? String(c.createdAt.prefix(10)) : nil
+                let byline = [c.user?.name, date].compactMap { $0 }.joined(separator: ", ")
+                p += (byline.isEmpty ? "" : "**\(byline)**:\n") + c.body.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n"
+            }
+        }
+        if !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p += extra + "\n\n" }
+        return p + promptFooter(identifier: issue.identifier)
+    }
+
+    /// The instructions every agent prompt ends with.
+    static func promptFooter(identifier: String?) -> String {
+        """
         ---
         You are working in your own git worktree on a fresh branch. Make the change, run the relevant \
         checks, commit, push the branch and open a pull request\
-        \(card.linear.map { " whose title or description mentions \($0.identifier)" } ?? ""). \
+        \(identifier.map { " whose title or description mentions \($0)" } ?? ""). \
         If something is ambiguous, ask before guessing.
         """
-        return p
     }
 
-    func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool = true) async {
+    /// Starts the card's agent. `promptOverride` replaces the prompt built from the card (e.g. a fetched ticket).
+    func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool = true,
+                    promptOverride: String? = nil) async {
         guard let card = store.card(cardID), let board = store.board(card.boardID),
               let t3 = AppStore.effectiveT3(card, board) else { return }
         startingCardIDs.insert(cardID)
         defer { startingCardIDs.remove(cardID) }
-        let title = (card.linear.map { "\($0.identifier) " } ?? "") + card.title
+        let title = (card.linearIssue.map { "\($0.identifier) " } ?? "") + card.title
         do {
             let result = try await T3Client.startThread(
                 projectID: t3.projectID, title: title,
-                prompt: Self.prompt(for: card, board: board, extra: extraInstructions),
+                prompt: promptOverride ?? Self.prompt(for: card, board: board, extra: extraInstructions),
                 baseBranch: useWorktree ? t3.baseBranch : nil,
                 branch: useWorktree ? Self.branchName(for: card) : nil)
             let agent = CardAgent(threadID: result.id, link: result.link, status: .starting)
@@ -242,7 +274,7 @@ final class AgentMonitor {
     private func transitions(card: Card, old: CardAgent, new: CardAgent) {
         let handsOff = card.isHandsOff
         let autoMove = store.t3(for: card)?.autoMoveCards == true
-        let name = card.linear.map { "\($0.identifier) \(card.title)" } ?? card.title
+        let name = card.linearIssue.map { "\($0.identifier) \(card.title)" } ?? card.title
 
         if new.needsInput && !old.needsInput && !handsOff {
             notify(title: "Agent needs your input", body: name, id: "input-\(card.id)", cardID: card.id)

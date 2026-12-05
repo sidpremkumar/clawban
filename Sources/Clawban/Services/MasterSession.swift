@@ -14,6 +14,7 @@ enum MasterSession {
         - `clawban_get_board` {board}: every column and card, with ids, Linear identifiers, agent status and PRs.
         - `clawban_add_cards` {board, cards}: add planned work as cards (title, notes, priority, column, labels, due_date).
         - `clawban_update_card` {card, ...}: edit a card or move it to another column.
+        - `clawban_import_linear_issue` {issue, board?, column?}: add an existing Linear issue (ENG-123 or URL) as a card.
         - `clawban_start_agent` {card, instructions?}: start a T3 agent on a card in its own worktree.
         - `clawban_send_to_agent` {card, message}: message the agent working on a card (answer its questions, steer it).
         - `clawban_read_agent` {card, messages?}: read the latest messages of a card's agent.

@@ -273,6 +273,9 @@ struct Card: Codable, Identifiable, Hashable {
     var createdAt: Date = .now
     var updatedAt: Date = .now
     var linear: CardLinear?
+    /// The Linear issue a card on a personal board was imported from. Display and agent prompts only: it never
+    /// syncs, marks the card dirty or archives the issue (only `linear` does). Optional so older store files decode.
+    var importedFrom: CardLinear?
     var agent: CardAgent?
     /// This card's own T3 project; nil uses the board's. Optional so older store files decode.
     var t3: T3Link?
@@ -288,6 +291,8 @@ struct Card: Codable, Identifiable, Hashable {
     var labelledPRs: [String]?
 
     var isHandsOff: Bool { masterHandsOff == true }
+    /// The Linear issue this card is about: the synced one, else the one it was imported from.
+    var linearIssue: CardLinear? { linear ?? importedFrom }
     /// For UI toggles: stores true or nil, never false.
     var isHandsOffBinding: Bool {
         get { isHandsOff }

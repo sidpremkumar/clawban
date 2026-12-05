@@ -47,6 +47,8 @@ final class ToolRouter {
         try await T3Client.conversation(threadID: $0, messages: $1)
     }
     var opener: (DeepLink) -> Bool
+    /// Fetches one Linear issue by identifier; replaced in tests. nil uses the Linear key from Settings.
+    var fetchLinearIssue: ((_ identifier: String) async throws -> LinearIssueDetail)?
 
     init(store: AppStore, linear: LinearSync?, agents: AgentMonitor?) {
         self.store = store
@@ -67,6 +69,7 @@ final class ToolRouter {
             case "clawban_list_t3_projects": return listT3Projects()
             case "clawban_create_board": return try await createBoard(arguments, context: context)
             case "clawban_add_cards": return try addCards(arguments)
+            case "clawban_import_linear_issue": return try await importLinearIssue(arguments)
             case "clawban_update_card": return try updateCard(arguments)
             case "clawban_start_agent": return try await startAgent(arguments)
             case "clawban_board_status": return try boardStatus(arguments)
@@ -152,6 +155,17 @@ final class ToolRouter {
                                 "due_date": due,
                               ], required: ["title"], nil)],
                  ], required: ["board", "cards"]),
+            tool("clawban_import_linear_issue",
+                 "Import one existing Linear issue as a card. On a personal board the card keeps a link to the issue "
+                 + "but never syncs (edits stay local; deleting it never touches Linear). On a Linear board of the "
+                 + "issue's team (and project) it syncs like any other card and goes to the issue's status column; "
+                 + "issues from another team or project are refused. If the issue is already on the board, nothing is "
+                 + "added and the existing card is returned.",
+                 [
+                    "issue": str("Issue identifier like ENG-123, or a linear.app issue URL."),
+                    "board": str("Board id or name. Default: the board open in the app."),
+                    "column": str("Personal boards only: column name or role. Default To Do."),
+                 ], required: ["issue"]),
             tool("clawban_update_card",
                  "Edit a card: title, notes, priority, due date, labels, or move it to another column. Only the fields "
                  + "given change. Refused on hands-off cards (the user handles those).",
@@ -292,7 +306,7 @@ final class ToolRouter {
         let pool = store.data.cards.filter { !$0.pendingArchive && (board == nil || $0.boardID == board!.id) }
         if let url = URL(string: raw), case .card(let id)? = DeepLink(url: url), let c = pool.first(where: { $0.id == id }) { return c }
         if let id = UUID(uuidString: raw), let c = pool.first(where: { $0.id == id }) { return c }
-        if let c = pool.first(where: { $0.linear?.identifier.caseInsensitiveCompare(raw) == .orderedSame }) { return c }
+        if let c = pool.first(where: { $0.linearIssue?.identifier.caseInsensitiveCompare(raw) == .orderedSame }) { return c }
         let titled = pool.filter { $0.title.caseInsensitiveCompare(raw) == .orderedSame }
         if titled.count == 1 { return titled[0] }
         if titled.count > 1 {
@@ -360,6 +374,9 @@ final class ToolRouter {
         ]
         if let l = c.linear { d["linear"] = ["identifier": l.identifier, "url": l.url] }
         else if board.isLinear { d["linear"] = "pending sync" }
+        if c.linear == nil, let l = c.importedFrom {
+            d["imported_from"] = ["identifier": l.identifier, "url": l.url, "syncs": false] as [String: Any]
+        }
         if !c.labels.isEmpty { d["labels"] = c.labels }
         if let due = LinearDates.day(c.dueDate) { d["due_date"] = due }
         if includeNotes, !c.notes.isEmpty { d["notes"] = c.notes.count > 400 ? String(c.notes.prefix(400)) + "…" : c.notes }
@@ -580,6 +597,46 @@ final class ToolRouter {
                       + notes.joined(separator: "\n"), boardInfo(b))
     }
 
+    private func importLinearIssue(_ args: [String: Any]) async throws -> ToolResult {
+        guard let raw = (args["issue"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            throw ToolError("Missing `issue`. Pass an identifier like ENG-123 or a Linear issue URL.")
+        }
+        guard let identifier = LinearImport.parseReference(raw) else {
+            throw ToolError("\"\(raw)\" isn't a Linear issue identifier (like ENG-123) or issue URL.")
+        }
+        let board: Board
+        if args["board"] != nil {
+            board = try resolveBoard(args["board"])
+        } else if let b = store.board(store.selectedBoardID) {
+            board = b
+        } else {
+            throw ToolError("Missing `board`. Pass a board id or name (see clawban_list_boards).")
+        }
+        // Check the column before going to Linear. Linear boards place the card by the issue's state.
+        let column = try (args["column"] as? String).flatMap { raw in
+            raw.trimmingCharacters(in: .whitespaces).isEmpty ? nil : try resolveColumn(raw, board: board)
+        }
+        let issue: LinearIssueDetail
+        if let fetchLinearIssue {
+            issue = try await fetchLinearIssue(identifier)
+        } else {
+            issue = try await requireLinear().1.issue(idOrIdentifier: identifier)
+        }
+        let outcome = try store.importLinearIssue(issue, boardID: board.id, columnID: column?.id)
+        let card = outcome.card
+        let info = cardInfo(card, board: board)
+        switch outcome {
+        case .existing:
+            return result("\(issue.identifier) is already on \"\(board.name)\"; nothing added. \(DeepLink.card(card.id).markdown)",
+                          ["board": board.name, "added": false, "card": info])
+        case .added:
+            var summary = "Imported \(issue.identifier) to \"\(board.name)\" · \(columnName(card, board)). \(DeepLink.card(card.id).markdown)"
+            summary += board.isLinear ? "\nIt syncs with Linear like the board's other cards."
+                                      : "\nIt stays local: edits don't sync and deleting it doesn't touch Linear."
+            return result(summary, ["board": board.name, "added": true, "card": info])
+        }
+    }
+
     private func addCards(_ args: [String: Any]) throws -> ToolResult {
         let board = try resolveBoard(args["board"])
         guard let specs = args["cards"] as? [[String: Any]], !specs.isEmpty else {
@@ -696,7 +753,7 @@ final class ToolRouter {
         let cards = allCards.filter { !$0.isHandsOff }
         let doneIDs = Set(b.columns.filter { $0.role == .done || $0.role == .canceled }.map(\.id))
         let today = Calendar.current.startOfDay(for: .now)
-        let label = { (c: Card) in (c.linear.map { "\($0.identifier) " } ?? "") + c.title }
+        let label = { (c: Card) in (c.linearIssue.map { "\($0.identifier) " } ?? "") + c.title }
 
         let counts = b.columns.filter { !$0.hidden }.map { col in (col.name, allCards.filter { $0.columnID == col.id }.count) }
         let running = cards.filter { $0.agent?.status.isActive == true && $0.agent?.needsInput != true }

@@ -90,7 +90,7 @@ struct MasterNotifications {
 
     /// One line per card event, e.g. `[Clawban] PLA-1 "Title": agent needs your input — "…". Card: clawban://card/<id>.`
     static func line(for card: Card, _ event: MasterEvent) -> String {
-        let id = card.linear.map { "\($0.identifier) " } ?? ""
+        let id = card.linearIssue.map { "\($0.identifier) " } ?? ""
         return "[Clawban] \(id)\"\(oneLine(card.title, limit: 60))\": \(describe(event)). Card: \(DeepLink.card(card.id).string)."
     }
 
@@ -103,7 +103,7 @@ struct MasterNotifications {
     }
 
     static func cardLabel(_ card: Card) -> String {
-        card.linear.map { "\($0.identifier) \(card.title)" } ?? card.title
+        card.linearIssue.map { "\($0.identifier) \(card.title)" } ?? card.title
     }
 
     /// macOS notification title and id prefix for an event (used for hands-off cards).
