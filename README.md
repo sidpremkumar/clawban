@@ -82,6 +82,11 @@ Tool results include links that open the app:
 - `clawban://board/<board-id>/master`: select a board and open its master chat
 - `clawban://card/<card-id>`: select a card and show its details
 
+<p align="center">
+  <img src="docs/master.png" alt="How the master works: you chat with the board's master T3 thread, which drives Clawban through MCP; Clawban starts a T3 thread per card, watches them, and reports back to the master" width="900">
+</p>
+<p align="center"><sub>Edit it: open <code>docs/master.excalidraw</code> on <a href="https://excalidraw.com">excalidraw.com</a>.</sub></p>
+
 **Master session.** Each board can have one master T3 thread that coordinates it. When an agent creates a
 board from a T3 thread, that thread becomes the master by default (the bridge passes `T3CODE_THREAD_ID`).
 Open the master panel on a board to chat with that thread inside Clawban; it can call
