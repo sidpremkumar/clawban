@@ -1022,6 +1022,11 @@ struct CardMenu: View {
         if AppStore.effectiveT3(card, board) != nil || card.agent != nil {
             if let a = card.agent {
                 Button("Open Thread in T3 Code") { T3Client.open(link: a.link) }
+                if store.awaitsUser(card) {
+                    Button("Dismiss \u{201C}Your Turn\u{201D}", systemImage: "bell.slash") { store.setTurnDismissed(true, cardID: card.id) }
+                } else if a.turnDismissed == true {
+                    Button("Restore \u{201C}Your Turn\u{201D}", systemImage: "bell") { store.setTurnDismissed(false, cardID: card.id) }
+                }
                 if a.isSettled {
                     Button("Unsettle Thread") { Task { await agents.setSettled(false, cardID: card.id) } }
                 } else {

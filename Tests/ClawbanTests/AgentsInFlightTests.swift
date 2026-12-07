@@ -117,3 +117,37 @@ final class AgentsInFlightTests: XCTestCase {
         XCTAssertEqual(pending?.text, "PR #3 · Review pending")
     }
 }
+
+@MainActor
+final class DismissTurnTests: XCTestCase {
+    func testDismissHidesYourTurnUntilAgentWorksAgain() {
+        var a = CardAgent(threadID: "t-1", status: .completed)
+        XCTAssertTrue(a.finishedAwaitingUser)
+        a.turnDismissed = true
+        XCTAssertFalse(a.finishedAwaitingUser, "Dismissed: not flagged")
+        let json = try! JSONEncoder().encode(a)
+        XCTAssertEqual(try! JSONDecoder().decode(CardAgent.self, from: json).turnDismissed, true)
+    }
+
+    func testRefreshClearsDismissalWhenAgentRunsAgain() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("claw-dismiss-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = AppStore(fileURL: url)
+        let board = store.addBoard(Board(name: "W", columns: Board.projectColumns()))
+        let card = try XCTUnwrap(store.addCard(title: "Wait a week", boardID: board.id,
+                                               columnID: try XCTUnwrap(board.column(for: .todo)).id))
+        var agent = CardAgent(threadID: "t-1", status: .completed)
+        agent.turnDismissed = true
+        store.setAgent(agent, for: card.id)
+        let monitor = AgentMonitor(store: store)
+        monitor.waitingRequests = { _ in nil }
+        monitor.backgroundWork = { _ in nil }
+        monitor.postNotification = { _, _, _, _ in }
+        monitor.showThread = { id in T3ThreadSnapshot(threadID: id, status: .completed, pendingRequestCount: 0, pullRequests: []) }
+        await monitor.refresh(cardID: card.id)
+        XCTAssertEqual(store.card(card.id)?.agent?.turnDismissed, true, "Still idle: stays dismissed")
+        monitor.showThread = { id in T3ThreadSnapshot(threadID: id, status: .running, pendingRequestCount: 0, pullRequests: []) }
+        await monitor.refresh(cardID: card.id)
+        XCTAssertNil(store.card(card.id)?.agent?.turnDismissed)
+    }
+}

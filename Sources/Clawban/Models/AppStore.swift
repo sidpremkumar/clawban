@@ -144,6 +144,13 @@ final class AppStore {
         board(card.boardID)?.awaitsUser(card) ?? false
     }
 
+    /// Hide (or bring back) a card's "Your turn" until its agent runs again or needs input.
+    func setTurnDismissed(_ dismissed: Bool, cardID: UUID) {
+        guard var a = card(cardID)?.agent else { return }
+        a.turnDismissed = dismissed ? true : nil
+        setAgent(a, for: cardID)
+    }
+
     /// The card waits on the user: needs input, or it's the user's turn.
     func needsUser(_ card: Card) -> Bool {
         card.agent?.needsInput == true || awaitsUser(card)

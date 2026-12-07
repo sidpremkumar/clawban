@@ -281,6 +281,9 @@ struct CardAgent: Codable, Hashable {
     /// it doesn't settle it again after the user unsettles it there. Cleared once the card leaves Done.
     /// Optional so older files decode (nil on cards already in Done, so they're settled once after updating).
     var doneSettleHandled: Bool?
+    /// The user dismissed "Your turn" for now (e.g. it waits on something outside). Cleared once the agent runs
+    /// again or needs input, so the next hand-back flags again.
+    var turnDismissed: Bool?
 
     var isSettled: Bool { settled == true }
     /// The run ended but T3 still holds the thread for background work (a PR watch, a subagent, an awaited task).
@@ -302,7 +305,8 @@ struct CardAgent: Codable, Hashable {
     /// pushed X, I can…", so this is state-based. The card's column matters too (Done/Canceled never count), which
     /// only the board knows: use `Board.awaitsUser(_:)` rather than this alone.
     var finishedAwaitingUser: Bool {
-        guard !needsInput, !isWorking, !isSettled, status == .completed || status == .idle else { return false }
+        guard !needsInput, !isWorking, !isSettled, turnDismissed != true,
+              status == .completed || status == .idle else { return false }
         if allPRsDone { return false }
         return !pullRequests.contains { $0.state == "open" || $0.state == nil || $0.state == "merged" }
     }

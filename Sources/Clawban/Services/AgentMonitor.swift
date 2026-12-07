@@ -397,6 +397,7 @@ final class AgentMonitor {
                 if ThreadTitle.isPrefixed(title) { agent.titlePrefixed = true }
             }
         }
+        if agent.isWorking || agent.needsInput { agent.turnDismissed = nil }
         if agent != old { store.setAgent(agent, for: cardID) }
         if var c = store.card(cardID), c.titleFollowsThread == true,
            let title = Self.followedTitle(cardTitle: c.title, lastThreadTitle: old.threadTitle, threadTitle: snap.title) {
