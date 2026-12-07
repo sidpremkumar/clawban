@@ -82,6 +82,33 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(T3BackgroundWork.summarize(threadPayload: thread([pr(9)]), providerPayloads: [sub]), "Watching PR #9")
     }
 
+    func testRunningSubagentsHold() {
+        // T3 keeps these in its subagents table, not in pendingBackgroundTasks (which can be empty meanwhile).
+        let two = ["Triage findings 11-20", "Triage findings 21-30"]
+        XCTAssertEqual(T3BackgroundWork.summarize(threadPayload: thread([]), providerPayloads: [provider([])],
+                                                  runningSubagents: two),
+                       "2 subagents: Triage findings 11-20, Triage findings 21-30")
+        XCTAssertEqual(T3BackgroundWork.summarize(threadPayload: nil, providerPayloads: [], runningSubagents: ["Review"]),
+                       "Subagent: Review")
+        XCTAssertEqual(T3BackgroundWork.subagentLabel([""]), "Subagent running")
+        XCTAssertEqual(T3BackgroundWork.subagentLabel(["", " "]), "2 subagents running")
+        XCTAssertNil(T3BackgroundWork.subagentLabel([]))
+        // A PR watch still wins; subagents beat a provider task.
+        XCTAssertEqual(T3BackgroundWork.summarize(threadPayload: thread([pr(9)]), providerPayloads: [],
+                                                  runningSubagents: two), "Watching PR #9")
+        let task = provider([["taskId": "x", "kind": "background_task", "description": "Other"]])
+        XCTAssertEqual(T3BackgroundWork.summarize(threadPayload: nil, providerPayloads: [task],
+                                                  runningSubagents: ["Review"]), "Subagent: Review")
+    }
+
+    func testSubagentsBlockYourTurn() {
+        var a = CardAgent(threadID: "t-1", status: .completed)
+        XCTAssertTrue(a.finishedAwaitingUser)
+        a.backgroundWork = T3BackgroundWork.subagentLabel(["Triage findings 21-30"])
+        XCTAssertFalse(a.finishedAwaitingUser, "Still working: not the user's turn")
+        XCTAssertTrue(a.isWorking)
+    }
+
     func testLinkRequestCountsAsWaiting() {
         XCTAssertTrue(T3WaitingRequests.types.contains("link_request"))
         let w = T3WaitingRequests.summarize([#"{"type":"link_request","reason":"Open the staging link"}"#])

@@ -6,7 +6,7 @@ import SQLite3
 /// would move to In Review while its agent is still watching its PR's checks or waiting on a background task.
 ///
 /// Mirrors T3's `derivePendingBackgroundWork`: a PR link holds the thread while it has a `watch`, isn't
-/// `stack-dismissed` and isn't merged; a provider thread's pending background task holds it when the agent said it
+/// `stack-dismissed` and isn't merged; a subagent the agent started holds it while it runs; a provider thread's pending background task holds it when the agent said it
 /// awaits it (`awaited: true`) or it is a subagent / background task (plain commands and monitors don't hold).
 /// T3 only counts this once the latest run has settled, so callers ignore it while the thread is running.
 enum T3BackgroundWork {
@@ -35,7 +35,16 @@ enum T3BackgroundWork {
         let providerPayloads = providerRows
             .filter { activeProviderThread == nil || ($0.count > 1 && $0[1] == activeProviderThread) }
             .compactMap { $0.first ?? nil }
-        return summarize(threadPayload: thread.first ?? nil, providerPayloads: providerPayloads)
+        // Subagents the agent started that are still going (T3: "Waiting on 2 subagents"). A row that hasn't
+        // moved in 12 hours is taken as abandoned, so a crashed subagent can't hold the card forever.
+        let subagentTitles = rows(db, """
+            SELECT json_extract(payload_json, '$.title') FROM orchestration_v2_projection_subagents
+            WHERE thread_id = ? AND status IN ('running', 'starting', 'queued', 'pending')
+              AND updated_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-12 hours')
+            ORDER BY started_at
+            """, threadID).map { ($0.first ?? nil) ?? "" }
+        return summarize(threadPayload: thread.first ?? nil, providerPayloads: providerPayloads,
+                         runningSubagents: subagentTitles)
     }
 
     private static func rows(_ db: OpaquePointer?, _ sql: String, _ threadID: String) -> [[String?]] {
@@ -53,8 +62,23 @@ enum T3BackgroundWork {
 
     static let fallbackLabel = "Background task running"
 
+    /// `Subagent: Triage findings 1-10`, or `2 subagents: A, B`; nil when none run.
+    static func subagentLabel(_ titles: [String]) -> String? {
+        guard !titles.isEmpty else { return nil }
+        let named = titles.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let label: String
+        if titles.count == 1 {
+            label = named.first.map { "Subagent: \($0)" } ?? "Subagent running"
+        } else {
+            label = named.isEmpty ? "\(titles.count) subagents running"
+                : "\(titles.count) subagents: " + named.joined(separator: ", ")
+        }
+        return String(label.prefix(200))
+    }
+
     /// Pure: the thread's `payload_json` and its provider threads' `payload_json` → a label, or nil.
-    static func summarize(threadPayload: String?, providerPayloads: [String]) -> String? {
+    /// - Parameter runningSubagents: titles of the thread's subagents still running (empty title if none).
+    static func summarize(threadPayload: String?, providerPayloads: [String], runningSubagents: [String] = []) -> String? {
         var watched: [Int] = []
         if let raw = threadPayload,
            let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
@@ -70,6 +94,8 @@ enum T3BackgroundWork {
             return watched.count == 1 ? "Watching PR #\(watched[0])"
                 : "Watching PRs " + watched.map { "#\($0)" }.joined(separator: ", ")
         }
+
+        if let label = subagentLabel(runningSubagents) { return label }
 
         for raw in providerPayloads {
             guard let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
