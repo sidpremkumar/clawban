@@ -134,6 +134,13 @@ final class AutoSettleTests: XCTestCase {
         await r.monitor.settleDoneCards()
         XCTAssertEqual(r.fake.calls, [], "Not while background work is pending")
 
+        var asking = try XCTUnwrap(agent(r))
+        asking.backgroundWork = nil
+        asking.pendingRequestCount = 1
+        r.store.setAgent(asking, for: r.card.id)
+        await r.monitor.settleDoneCards()
+        XCTAssertEqual(r.fake.calls, [], "Not while the agent waits on the user")
+
         r.fake.status = .completed
         await r.monitor.refresh(cardID: r.card.id)
         await r.monitor.settleDoneCards()

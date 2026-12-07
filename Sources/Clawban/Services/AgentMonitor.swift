@@ -287,7 +287,8 @@ final class AgentMonitor {
                 store.setAgent(handled, for: card.id)
                 continue
             }
-            guard !agent.isWorking, agent.status != .missing else { continue }
+            // Nothing left on the agent: not running, no background work, not waiting on the user.
+            guard !agent.isWorking, !agent.needsInput, agent.status != .missing else { continue }
             if connected == nil { connected = canSettle() }
             guard connected == true else { continue }
             if let a = autoSettleAttempts[card.id],
