@@ -144,4 +144,54 @@ final class PullRequestTests: XCTestCase {
         XCTAssertEqual(items.map(\.details?.number), [1, nil])
         XCTAssertFalse(cache.isLive, "never calls gh until started")
     }
+
+    // MARK: Merge queue and auto-merge
+
+    func testParseAutoMergeRequest() throws {
+        let base: [String: Any] = ["number": 7, "url": "https://github.com/a/b/pull/7", "reviewDecision": "APPROVED"]
+        XCTAssertFalse(try XCTUnwrap(PRLogic.parse(base)).autoMerge)
+        XCTAssertFalse(try XCTUnwrap(PRLogic.parse(base.merging(["autoMergeRequest": NSNull()]) { $1 })).autoMerge)
+        XCTAssertTrue(try XCTUnwrap(PRLogic.parse(base.merging(["autoMergeRequest": ["mergeMethod": "SQUASH"]]) { $1 })).autoMerge)
+    }
+
+    func testApplyQueueResponse() throws {
+        let d = details(7, review: .approved)
+        let queued = #"{"data":{"repository":{"pullRequest":{"isInMergeQueue":true,"mergeQueueEntry":{"position":2},"autoMergeRequest":null}}}}"#
+        let q = PRLogic.applyQueue(Data(queued.utf8), to: d)
+        XCTAssertTrue(q.inMergeQueue)
+        XCTAssertEqual(q.queuePosition, 2)
+        XCTAssertFalse(q.autoMerge)
+
+        let auto = #"{"data":{"repository":{"pullRequest":{"isInMergeQueue":false,"mergeQueueEntry":null,"autoMergeRequest":{"enabledAt":"2026-01-01T00:00:00Z"}}}}}"#
+        let a = PRLogic.applyQueue(Data(auto.utf8), to: d)
+        XCTAssertFalse(a.inMergeQueue)
+        XCTAssertNil(a.queuePosition)
+        XCTAssertTrue(a.autoMerge)
+
+        XCTAssertEqual(PRLogic.applyQueue(Data("nope".utf8), to: d), d, "garbage leaves details alone")
+    }
+
+    func testRepoParts() {
+        let p = PRLogic.repoParts("https://github.com/acme/web/pull/25292")
+        XCTAssertEqual(p?.0, "acme"); XCTAssertEqual(p?.1, "web"); XCTAssertEqual(p?.2, 25292)
+        XCTAssertNil(PRLogic.repoParts("https://github.com/acme/web"))
+    }
+
+    func testBadges() {
+        var a = details(1, review: .approved)
+        a.inMergeQueue = true; a.queuePosition = 3
+        XCTAssertEqual(PRLogic.badges([(ref(1), a)]), [.queued(position: 3, count: 1), .approved(1)])
+
+        var auto = details(2, review: .reviewRequired)
+        auto.autoMerge = true
+        XCTAssertEqual(PRLogic.badges([(ref(2), auto)]), [.autoMerge(1)])
+
+        let changes = details(3, review: .changesRequested)
+        XCTAssertEqual(PRLogic.badges([(ref(1), a), (ref(3), changes), (ref(2), auto)]),
+                       [.queued(position: 3, count: 1), .approved(1), .changesRequested(1), .autoMerge(1)])
+
+        let merged = details(4, state: "merged", review: .approved)
+        XCTAssertEqual(PRLogic.badges([(ref(4, "merged"), merged)]), [], "only open PRs get badges")
+        XCTAssertEqual(PRLogic.badges([(ref(5), nil)]), [])
+    }
 }

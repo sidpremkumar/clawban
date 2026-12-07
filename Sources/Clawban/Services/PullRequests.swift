@@ -36,6 +36,12 @@ struct PRDetails: Codable, Hashable, Sendable {
     var deletions: Int?
     var headRefName: String?
     var mergedAt: Date?
+    /// In GitHub's merge queue (only fetched for open, non-draft PRs).
+    var inMergeQueue = false
+    /// 1-based place in the queue, when GitHub reports one.
+    var queuePosition: Int?
+    /// Auto-merge is enabled: it merges once checks and reviews pass.
+    var autoMerge = false
 }
 
 /// The color a card's PR stage takes for all its PRs together.
@@ -88,7 +94,7 @@ enum PRLogic {
         }
     }
 
-    static let ghFields = "number,title,state,isDraft,reviewDecision,statusCheckRollup,additions,deletions,headRefName,mergedAt,url"
+    static let ghFields = "number,title,state,isDraft,reviewDecision,statusCheckRollup,additions,deletions,headRefName,mergedAt,url,autoMergeRequest"
 
     /// Parses `gh pr view --json <ghFields>` output.
     static func parse(ghJSON data: Data) -> PRDetails? {
@@ -109,7 +115,51 @@ enum PRLogic {
                          state: (o["state"] as? String ?? "open").lowercased(), isDraft: o["isDraft"] as? Bool ?? false,
                          review: review, checks: foldChecks(o["statusCheckRollup"] as? [[String: Any]] ?? []),
                          additions: o["additions"] as? Int, deletions: o["deletions"] as? Int,
-                         headRefName: o["headRefName"] as? String, mergedAt: mergedAt)
+                         headRefName: o["headRefName"] as? String, mergedAt: mergedAt,
+                         autoMerge: !(o["autoMergeRequest"] is NSNull) && o["autoMergeRequest"] != nil)
+    }
+
+    /// `gh api graphql` query for merge queue state; variables o, r, n.
+    static let queueQuery = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt}}}}"
+
+    /// (owner, repo, number) from "https://github.com/o/r/pull/1".
+    static func repoParts(_ url: String) -> (String, String, Int)? {
+        let parts = (URL(string: url)?.pathComponents ?? []).filter { $0 != "/" }
+        guard parts.count >= 4, parts[2] == "pull", let n = Int(parts[3]) else { return nil }
+        return (parts[0], parts[1], n)
+    }
+
+    /// Folds the `queueQuery` response into `d`. Returns d unchanged if the JSON isn't what we expect.
+    static func applyQueue(_ data: Data, to d: PRDetails) -> PRDetails {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let pr = ((root["data"] as? [String: Any])?["repository"] as? [String: Any])?["pullRequest"] as? [String: Any]
+        else { return d }
+        var out = d
+        let entry = pr["mergeQueueEntry"] as? [String: Any]
+        out.inMergeQueue = (pr["isInMergeQueue"] as? Bool ?? false) || entry != nil
+        out.queuePosition = out.inMergeQueue ? entry?["position"] as? Int : nil
+        if let a = pr["autoMergeRequest"] { out.autoMerge = !(a is NSNull) }
+        return out
+    }
+
+    /// What a card shows for its PRs' approval and queue state, e.g. "Approved", "In merge queue #2".
+    enum Badge: Hashable, Sendable {
+        case approved(Int), changesRequested(Int), queued(position: Int?, count: Int), autoMerge(Int)
+    }
+
+    /// Badges for the open PRs of a card. Several PRs: "2 approved", "1 in queue" by count; one PR: exact.
+    static func badges(_ prs: [(PullRequestRef, PRDetails?)]) -> [Badge] {
+        let live = prs.filter { state($0.0, $0.1) == .open }.compactMap(\.1)
+        var out: [Badge] = []
+        let queued = live.filter(\.inMergeQueue)
+        if !queued.isEmpty { out.append(.queued(position: queued.count == 1 ? queued[0].queuePosition : nil, count: queued.count)) }
+        let approved = live.filter { $0.review == .approved }.count
+        if approved > 0 { out.append(.approved(approved)) }
+        let changes = live.filter { $0.review == .changesRequested }.count
+        if changes > 0 { out.append(.changesRequested(changes)) }
+        let auto = live.filter { $0.autoMerge && !$0.inMergeQueue }.count
+        if auto > 0 { out.append(.autoMerge(auto)) }
+        return out
     }
 
     /// Any failure wins, then anything still running, then passing. No checks at all is `.none`.
@@ -368,16 +418,24 @@ final class PullRequestCache {
             log.info("gh pr view \(url, privacy: .public) failed: \(out.prefix(200), privacy: .public)")
             return nil
         }
-        return PRLogic.parse(ghJSON: Data(out.utf8))
+        guard let d = PRLogic.parse(ghJSON: Data(out.utf8)) else { return nil }
+        // `gh pr view` has no merge queue field, so open PRs get one small GraphQL call. Failure is non-fatal.
+        guard d.state == "open", !d.isDraft, let (o, r, n) = PRLogic.repoParts(url) else { return d }
+        let (qs, qout) = await run(gh, ["api", "graphql", "-F", "o=\(o)", "-F", "r=\(r)", "-F", "n=\(n)",
+                                        "-f", "query=\(PRLogic.queueQuery)"], timeout: 30)
+        return qs == 0 ? PRLogic.applyQueue(Data(qout.utf8), to: d) : d
     }
 
-    /// Runs a process off the main thread. Returns its exit status and stdout (stderr when it failed).
-    nonisolated static func run(_ exe: String, _ args: [String], timeout: TimeInterval) async -> (Int32, String) {
+    /// Runs a process off the main thread, in `cwd` when given. Returns its exit status and stdout (stderr when
+    /// it failed).
+    nonisolated static func run(_ exe: String, _ args: [String], cwd: String? = nil,
+                                timeout: TimeInterval) async -> (Int32, String) {
         await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .utility).async {
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: exe)
                 p.arguments = args
+                if let cwd { p.currentDirectoryURL = URL(fileURLWithPath: cwd, isDirectory: true) }
                 var env = ProcessInfo.processInfo.environment
                 env["PATH"] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", env["PATH"] ?? ""].joined(separator: ":")
                 env["NO_COLOR"] = "1"
@@ -419,6 +477,8 @@ extension ToolRouter {
         d["title"] = x.title
         d["checks"] = x.checks.rawValue
         d["review"] = x.review.rawValue
+        if x.inMergeQueue { d["mergeQueue"] = x.queuePosition ?? 0 }
+        if x.autoMerge { d["autoMerge"] = true }
         if let a = x.additions, let r = x.deletions { d["additions"] = a; d["deletions"] = r }
         return d
     }

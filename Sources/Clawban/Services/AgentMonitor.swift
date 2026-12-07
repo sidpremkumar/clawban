@@ -36,6 +36,16 @@ final class AgentMonitor {
     @ObservationIgnored var waitingRequests: @Sendable (_ threadID: String) -> T3WaitingRequests.Waiting? = {
         T3WaitingRequests.waiting(threadID: $0)
     }
+    /// What the thread still waits on after its run ended (a PR watch, a background task); replaced in tests.
+    @ObservationIgnored var backgroundWork: @Sendable (_ threadID: String) -> String? = {
+        T3BackgroundWork.label(threadID: $0)
+    }
+    /// Shows a macOS notification; replaced in tests.
+    @ObservationIgnored var postNotification: @MainActor (_ title: String, _ body: String, _ id: String, _ cardID: UUID) -> Void = {
+        AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, cardID: $3)
+    }
+    /// Cards whose PR merged while the agent was still working: "PR merged" is due once it's done.
+    @ObservationIgnored private var mergeNoticeDue: Set<UUID> = []
     /// Renames a thread or asks T3 to generate its title (over T3's WebSocket); replaced in tests.
     @ObservationIgnored var retitleThread: @Sendable (_ threadID: String, _ update: TitleUpdate) async throws -> Void = { id, update in
         switch update {
@@ -238,12 +248,13 @@ final class AgentMonitor {
     func detach(cardID: UUID) {
         store.setAgent(nil, for: cardID)
         masterState.forget(cardID: cardID)
+        mergeNoticeDue.remove(cardID)
     }
 
     // MARK: Polling
 
     private func shouldPoll(_ agent: CardAgent, cardID: UUID) -> Bool {
-        if agent.status.isActive || agent.needsInput || agent.status == .unknown { return true }
+        if agent.status.isActive || agent.needsInput || agent.isBackgroundWorking || agent.status == .unknown { return true }
         if agent.allPRsDone || agent.status == .missing { return false }
         // Finished threads: check now and then for a PR being opened or merged, or a follow-up run.
         let last = lastSlowPoll[cardID] ?? .distantPast
@@ -278,6 +289,13 @@ final class AgentMonitor {
         let waitingRequests = waitingRequests
         let waiting = await Task.detached { waitingRequests(old.threadID) }.value
         agent.waitingRequest = (waiting?.count ?? 0) > 0 ? (waiting?.title ?? "Needs your input") : nil
+        // T3 only holds a thread for background work once its run has ended.
+        if snap.status.isActive {
+            agent.backgroundWork = nil
+        } else {
+            let backgroundWork = backgroundWork
+            agent.backgroundWork = await Task.detached { backgroundWork(old.threadID) }.value
+        }
         agent.link = snap.link ?? agent.link
         agent.branch = snap.branch ?? agent.branch
         agent.worktreePath = snap.worktreePath ?? agent.worktreePath
@@ -411,20 +429,30 @@ final class AgentMonitor {
             notify(title: "Agent needs your input", body: name, id: "input-\(card.id)", cardID: card.id)
         }
         if new.status.isActive, !old.status.isActive, autoMove { advance(card.id, to: .inProgress) }
-        if !new.status.isActive && old.status.isActive && !handsOff {
-            if new.status.isFinishedBadly {
+        if !handsOff {
+            if !new.status.isActive && old.status.isActive && new.status.isFinishedBadly {
                 notify(title: "Agent stopped (\(new.status.rawValue))", body: name, id: "fail-\(card.id)", cardID: card.id)
-            } else if !new.needsInput {
+            } else if old.isWorking && !new.isWorking && !new.status.isFinishedBadly && !new.needsInput {
+                // Once the run and any background work it left (e.g. watching its PR) are done.
                 notify(title: new.hasOpenPR ? "Agent opened a PR" : "Agent finished", body: name, id: "done-\(card.id)", cardID: card.id)
             }
         }
-        if autoMove {
-            if new.allPRsDone && !old.allPRsDone {
-                advance(card.id, to: .done)
-                if !handsOff { notify(title: "PR merged", body: name, id: "merged-\(card.id)", cardID: card.id) }
-            } else if new.hasOpenPR && !old.hasOpenPR {
-                advance(card.id, to: .review)
-            }
+        guard autoMove else { return }
+        let newlyMerged = new.allPRsDone && !old.allPRsDone
+        // The agent isn't done yet (running, or e.g. watching its PR's checks): the card stays where it is,
+        // and moves on once the work ends.
+        if new.isWorking {
+            if newlyMerged { mergeNoticeDue.insert(card.id) }
+            return
+        }
+        let released = old.isWorking
+        if new.allPRsDone && (newlyMerged || released) {
+            advance(card.id, to: .done)
+            let due = mergeNoticeDue.remove(card.id) != nil
+            if !handsOff && (newlyMerged || due) { notify(title: "PR merged", body: name, id: "merged-\(card.id)", cardID: card.id) }
+        } else if new.hasOpenPR && (!old.hasOpenPR || released) {
+            mergeNoticeDue.remove(card.id)
+            advance(card.id, to: .review)
         }
     }
 
@@ -443,6 +471,10 @@ final class AgentMonitor {
     }
 
     private func notify(title: String, body: String, id: String, cardID: UUID) {
+        postNotification(title, body, id, cardID)
+    }
+
+    static func deliverNotification(title: String, body: String, id: String, cardID: UUID) {
         let content = UNMutableNotificationContent()
         content.userInfo = ["url": DeepLink.card(cardID).string]
         content.title = title

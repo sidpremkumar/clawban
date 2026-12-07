@@ -11,6 +11,8 @@ struct SettingsView: View {
     @State private var t3ProjectCount = 0
     @AppStorage("t3Provider") private var t3Provider = ""
     @AppStorage("t3Model") private var t3Model = ""
+    @AppStorage(PROpener.targetKey) private var prTarget = PROpener.Target.browser.rawValue
+    @AppStorage(PROpener.templateKey) private var prTemplate = ""
     @State private var registering = false
     @State private var registerSteps: [MCPSetup.Step] = []
     @State private var t3Connection: T3Server.Connection?
@@ -47,6 +49,26 @@ struct SettingsView: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            }
+
+            Section {
+                Picker("Open pull requests in", selection: $prTarget) {
+                    Text("Browser").tag(PROpener.Target.browser.rawValue)
+                    Text(PROpener.donzoInstalled ? "Donzo Code" : "Donzo Code (not installed)")
+                        .tag(PROpener.Target.donzoCode.rawValue)
+                    Text("Custom…").tag(PROpener.Target.custom.rawValue)
+                }
+                if prTarget == PROpener.Target.custom.rawValue {
+                    TextField("URL template", text: $prTemplate, prompt: Text("myapp://pr/{owner}/{repo}/{number}"))
+                        .font(.system(.body, design: .monospaced))
+                }
+            } header: {
+                Text("Pull requests")
+            } footer: {
+                Text(prTarget == PROpener.Target.custom.rawValue
+                     ? "Placeholders: {owner} {repo} {number} {url} (URL-encoded). Falls back to GitHub if nothing handles the link."
+                     : "Used by Review and Open. Right-click a PR for \"Open on GitHub\".")
+                    .font(.caption).foregroundStyle(.secondary)
             }
 
             Section("T3 Code") {

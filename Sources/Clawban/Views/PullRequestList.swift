@@ -4,9 +4,10 @@ import SwiftUI
 // MARK: Helpers
 
 enum PRActions {
-    static func open(_ url: String) {
-        if let u = URL(string: url) { NSWorkspace.shared.open(u) }
-    }
+    /// Opens per Settings → "Open pull requests in".
+    static func open(_ url: String) { PROpener.open(url) }
+
+    static func openOnGitHub(_ url: String) { PROpener.openOnGitHub(url) }
 
     static func copy(_ url: String) {
         NSPasteboard.general.clearContents()
@@ -85,9 +86,37 @@ struct ReviewChip: View {
     var body: some View {
         switch review {
         case .approved: Chip(text: "Approved", tint: Theme.green, symbol: "checkmark")
-        case .changesRequested: Chip(text: "Changes", tint: Theme.red, symbol: "arrow.uturn.backward")
+        case .changesRequested: Chip(text: "Changes", tint: Color.orange, symbol: "arrow.uturn.backward")
         case .reviewRequired: Chip(text: "Review", tint: Theme.amber, symbol: "eye")
         case .none: EmptyView()
+        }
+    }
+}
+
+struct QueueChip: View {
+    var position: Int?
+    var body: some View {
+        Chip(text: position.map { "In merge queue #\($0)" } ?? "In merge queue", tint: Theme.purple, symbol: "arrow.triangle.merge")
+    }
+}
+
+/// Approved / changes requested / merge queue / auto-merge chips for a card's open PRs.
+struct PRBadgeChips: View {
+    @Environment(AgentMonitor.self) private var agents
+    var pullRequests: [PullRequestRef]
+
+    var body: some View {
+        let badges = PRLogic.badges(pullRequests.map { ($0, agents.prs.box($0.url).details) })
+        HStack(spacing: 4) {
+            ForEach(badges, id: \.self) { b in
+                switch b {
+                case .approved(let n): Chip(text: n > 1 ? "\(n) approved" : "Approved", tint: Theme.green, symbol: "checkmark")
+                case .changesRequested(let n): Chip(text: n > 1 ? "\(n) changes requested" : "Changes requested", tint: Color.orange, symbol: "arrow.uturn.backward")
+                case .queued(let pos, let n):
+                    if n > 1 { Chip(text: "\(n) in merge queue", tint: Theme.purple, symbol: "arrow.triangle.merge") } else { QueueChip(position: pos) }
+                case .autoMerge(let n): Chip(text: n > 1 ? "\(n) auto-merge" : "Auto-merge", symbol: "bolt.horizontal")
+                }
+            }
         }
     }
 }
@@ -120,7 +149,11 @@ struct PullRequestRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(d.map { "\($0.title)\n\($0.headRefName ?? "")" } ?? ref.url)
             if let d {
-                if state == .open { ReviewChip(review: d.review) }
+                if state == .open {
+                    if d.inMergeQueue { QueueChip(position: d.queuePosition) }
+                    ReviewChip(review: d.review)
+                    if d.autoMerge && !d.inMergeQueue { Chip(text: "Auto-merge", symbol: "bolt.horizontal") }
+                }
                 if state.isLive { ChecksDot(checks: d.checks) }
                 if let a = d.additions, let r = d.deletions {
                     HStack(spacing: 3) {
@@ -146,7 +179,7 @@ struct PullRequestRow: View {
             .help("Copy link")
             Button("Open") { PRActions.open(ref.url) }
                 .buttonStyle(CardButtonStyle(tint: selected ? Theme.blue : nil))
-                .help("Open in the browser")
+                .help(PROpener.currentTarget == .browser ? "Open in the browser" : "Open in your chosen app (Settings)")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
@@ -156,7 +189,8 @@ struct PullRequestRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .contextMenu {
-            Button("Open in Browser") { PRActions.open(ref.url) }
+            Button("Open") { PRActions.open(ref.url) }
+            Button("Open on GitHub") { PRActions.openOnGitHub(ref.url) }
             Button("Copy Link") { PRActions.copy(ref.url) }
         }
     }

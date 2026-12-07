@@ -76,6 +76,7 @@ final class ThreadTitleTests: XCTestCase {
         monitor.startThread = { r in try t3.start(r) }
         monitor.showThread = { id in t3.show(id) }
         monitor.waitingRequests = { _ in nil }
+        monitor.backgroundWork = { _ in nil }
         monitor.retitleThread = { id, u in try t3.retitle(id, u) }
         monitor.canRetitle = { token && t3.hasToken }
         monitor.now = { clock.now }

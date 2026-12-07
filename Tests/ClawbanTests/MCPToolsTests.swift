@@ -318,6 +318,7 @@ final class MCPToolsTests: XCTestCase {
     func testSettleThread() async throws {
         let store = AppStore(fileURL: fileURL)
         let monitor = AgentMonitor(store: store)
+        monitor.backgroundWork = { _ in nil }
         let log = SettleLog()
         monitor.settleThread = { id, on in log.add(id, on) }
         let r = ToolRouter(store: store, linear: nil, agents: monitor)

@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-/// Requests a T3 thread is blocked on (questions, approvals, sign-ins / secrets), read read-only from T3's
+/// Requests a T3 thread is blocked on (questions, approvals, sign-ins / secrets, links), read read-only from T3's
 /// state database. `t3 thread show` reports `pendingRequestCount: 0` for secret requests (e.g. "log in, then
 /// type done") and keeps the status `running`, so without this Clawban shows "Agent working" while the agent
 /// is actually waiting on the user.
@@ -12,7 +12,7 @@ enum T3WaitingRequests {
         var title: String?
     }
 
-    static let types = ["user_input_request", "approval_request", "secret_request"]
+    static let types = ["user_input_request", "approval_request", "secret_request", "link_request"]
 
     static func waiting(threadID: String) -> Waiting? {
         var db: OpaquePointer?
@@ -24,7 +24,7 @@ enum T3WaitingRequests {
         sqlite3_busy_timeout(db, 1000)
         let sql = """
             SELECT payload_json FROM orchestration_v2_projection_turn_items
-            WHERE thread_id = ? AND type IN ('user_input_request','approval_request','secret_request')
+            WHERE thread_id = ? AND type IN ('user_input_request','approval_request','secret_request','link_request')
               AND status IN ('waiting','pending')
             ORDER BY updated_at DESC
             """
@@ -54,6 +54,7 @@ enum T3WaitingRequests {
             switch obj["type"] as? String {
             case "approval_request": return "Approval needed"
             case "secret_request": return "Sign-in or secret needed"
+            case "link_request": return "Link needed"
             default: return "Question for you"
             }
         }

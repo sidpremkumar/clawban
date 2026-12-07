@@ -131,12 +131,18 @@ Changes within about 5 seconds are batched into one message, and each change is 
 after launch only records where agents are, so nothing that happened while Clawban was closed is reported.
 Agents whose thread is the master itself are skipped. Turn it off per board in Board Settings → Master thread.
 
+**Approval and merge queue.** Open PRs on a card show compact chips next to "PR #N open": Approved, Changes requested, In merge queue (with position, e.g. #2) and Auto-merge. The PR rows show them too. They come from `gh pr view` (review decision, auto-merge) plus one small `gh api graphql` call per open PR for the queue, refreshed with the usual ~60 s PR poll.
+
+**Opening PRs.** Settings → Pull requests → "Open pull requests in" sends Review/Open to the browser (default), Donzo Code (`donzo-code://pr/<owner>/<repo>/<n>`), or a custom URL template; right-click a PR for "Open on GitHub".
+
 **PR labels.** Set "Labels for agent PRs" in Board Settings (or `clawban_set_pr_labels` / `pr_labels` on
 `clawban_create_board`) and Clawban adds those GitHub labels, e.g. `security-audit, ai-generated`, to each open or
 draft PR an agent opens for the board's cards, with `gh pr edit --add-label`. Each PR is labelled once (so a label
 you remove by hand stays removed). Labels must already exist in the repo: a missing one is shown in Board Settings
 and not retried, while other failures are retried every 10 minutes. Nothing happens without a signed-in `gh`, in
-demo mode or in tests. "Label existing PRs" labels every PR already open on the board.
+demo mode or in tests. "Label existing PRs" labels every PR already open on the board. Board Settings lists the
+repo's labels (`gh label list`, run in the board's T3 project folder with your local `gh` sign-in) so you pick them
+from a searchable list; without `gh` or a repo, or if listing fails, you type them comma-separated instead.
 
 ## How sync works
 
@@ -180,6 +186,7 @@ open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo
   incrementally. `MasterAttachments.swift`: composer images. `Views/MasterPanel.swift`, `MasterComposer.swift`,
   `MasterTranscriptViews.swift`: the master chat.
 - `Services/PullRequests.swift`: `gh pr view` details for agent PRs. `PRLabels.swift`: adds the board's GitHub
-  labels to new agent PRs.
+  labels to new agent PRs. `GitHubLabels.swift`: lists a repo's labels for the Board Settings picker
+  (`Views/PRLabelPicker.swift`).
 - `Services/BoardIcons.swift`: board icon images (validation, https downloads, files in `icons/`).
 - `Views/`: the SwiftUI views.

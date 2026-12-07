@@ -53,6 +53,9 @@ struct BoardSettingsSheet: View {
     @State private var prLabelsText = ""
     @State private var labellingExisting = false
     @State private var labelReport: String?
+    /// The repo's GitHub labels, loaded once per repo while the sheet is open.
+    @State private var labelLoader = GitHubLabelLoader()
+    @State private var ghPath: String?
 
     @State private var saving = false
 
@@ -295,9 +298,8 @@ struct BoardSettingsSheet: View {
         let gh = agents.prs.gh
         let error = existing.flatMap { store.board($0.id)?.prLabelError }
         Section("Labels for agent PRs") {
-            TextField("Labels", text: $prLabelsText, prompt: Text("security-audit, ai-generated"))
-            Text("Comma-separated GitHub labels added once to each PR an agent opens for this board. They must already exist in the repo.")
-                .font(.caption).foregroundStyle(.secondary)
+            PRLabelPicker(text: $prLabelsText, repoRoot: labelRepoRoot, ghPath: gh == .ready ? ghPath : nil,
+                          loader: labelLoader, otherRepos: otherLabelRepos)
             LabeledContent("GitHub CLI") {
                 switch gh {
                 case .ready: Label("Installed and signed in", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
@@ -319,7 +321,19 @@ struct BoardSettingsSheet: View {
                 }
             }
         }
-        .task { _ = await agents.prs.usableGH() }
+        .task(id: gh) { ghPath = await agents.prs.usableGH() }
+    }
+
+    /// The repo labels are listed from: the chosen T3 project's folder.
+    private var labelRepoRoot: String? {
+        t3Projects.first { $0.id == t3ProjectID }?.workspaceRoot
+            ?? existing.flatMap { b in b.t3?.projectID == t3ProjectID ? b.t3?.workspaceRoot : nil }
+    }
+
+    /// Folders of cards on this board that use a project other than the board's.
+    private var otherLabelRepos: [String] {
+        guard let id = existing?.id else { return [] }
+        return GitHubLabelLogic.otherRepos(board: labelRepoRoot, cards: store.cards(in: id).map { $0.t3?.workspaceRoot })
     }
 
     /// Saves the labels as typed, then applies them to every open PR on the board.

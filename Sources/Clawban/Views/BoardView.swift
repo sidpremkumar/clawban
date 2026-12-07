@@ -781,7 +781,10 @@ struct CardView: View {
                     Text(a.status == .missing ? "Thread missing in T3" : "Agent stopped · \(a.status.rawValue)")
                         .foregroundStyle(Theme.red)
                 } else if let summary = PRLogic.statusSummary(a.pullRequests) {
-                    Text(verbatim: summary.text).foregroundStyle(summary.anyOpen ? Theme.green : Theme.purple)
+                    HStack(spacing: 6) {
+                        Text(verbatim: summary.text).foregroundStyle(summary.anyOpen ? Theme.green : Theme.purple)
+                        if summary.anyOpen { PRBadgeChips(pullRequests: a.pullRequests) }
+                    }
                 } else {
                     Text("Agent finished\(a.updatedAt.map { " · " + $0.formatted(.relative(presentation: .named)) } ?? "")")
                         .foregroundStyle(Theme.textDim)
@@ -1002,7 +1005,7 @@ struct ReviewButton: View {
     private var open: [PullRequestRef] { pullRequests.filter { $0.state == "open" } }
 
     private func launch(_ prs: [PullRequestRef]) {
-        for pr in prs { if let url = URL(string: pr.url) { NSWorkspace.shared.open(url) } }
+        for pr in prs { PROpener.open(pr.url) }
     }
 
     var body: some View {

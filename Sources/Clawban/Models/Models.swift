@@ -240,8 +240,15 @@ struct CardAgent: Codable, Hashable {
     var titlePrefixed: Bool?
     /// The thread's first title (unmarked), so a pending agent can tell when T3's generated title arrives.
     var titleBaseline: String?
+    /// What T3 still waits on after the run ended, e.g. `Watching PR #25292` (T3 shows the thread as "Waiting").
+    /// While set the agent isn't done: the card stays put. Optional so older files decode.
+    var backgroundWork: String?
 
     var isSettled: Bool { settled == true }
+    /// The run ended but T3 still holds the thread for background work (a PR watch, a subagent, an awaited task).
+    var isBackgroundWorking: Bool { backgroundWork != nil && !status.isActive }
+    /// Running, or waiting on background work: not done yet, so not ready for review.
+    var isWorking: Bool { status.isActive || isBackgroundWorking }
     var needsInput: Bool { status == .waiting || pendingRequestCount > 0 || waitingRequest != nil }
     var hasMergedPR: Bool { pullRequests.contains { $0.state == "merged" } }
     var hasOpenPR: Bool { pullRequests.contains { $0.state == "open" } }
@@ -255,6 +262,7 @@ struct CardAgent: Codable, Hashable {
     var displayState: String {
         if needsInput { return "Needs input" }
         if status.isActive { return "Running" }
+        if let backgroundWork { return backgroundWork }
         if allPRsDone { return "PR merged" }
         if hasOpenPR { return openPRCount > 1 ? "\(openPRCount) PRs open" : "PR open" }
         switch status {
