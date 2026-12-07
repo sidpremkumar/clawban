@@ -111,6 +111,8 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            NotificationSettingsSection()
+
             mcpSection
         }
         .formStyle(.grouped)

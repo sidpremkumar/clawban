@@ -34,4 +34,86 @@ final class AgentsInFlightTests: XCTestCase {
         XCTAssertEqual(groups.first { $0.group == .background }?.cards.map(\.id), [background.id])
         XCTAssertNil(store.agentGroup(failed))
     }
+
+    // MARK: To Review
+
+    func testOpenPRNotWorkingGoesToReview() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("claw-review-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = AppStore(fileURL: url)
+        let board = store.addBoard(Board(name: "Work", columns: Board.projectColumns()))
+        let review = try XCTUnwrap(board.column(for: .review)).id
+        let done = try XCTUnwrap(board.column(for: .done)).id
+        let pr = PullRequestRef(number: 7, url: "https://github.com/o/r/pull/7", state: "open")
+        func card(_ title: String, _ status: AgentStatus, column: UUID, prs: [PullRequestRef] = [pr],
+                  edit: (inout CardAgent) -> Void = { _ in }) throws -> Card {
+            let c = try XCTUnwrap(store.addCard(title: title, boardID: board.id, columnID: column))
+            var a = CardAgent(threadID: UUID().uuidString, status: status)
+            a.pullRequests = prs
+            edit(&a)
+            store.setAgent(a, for: c.id)
+            return try XCTUnwrap(store.card(c.id))
+        }
+        let toReview = try card("PR waiting", .completed, column: review)
+        let asking = try card("PR but asking", .waiting, column: review)
+        let running = try card("PR, still running", .running, column: review)
+        let inDone = try card("PR in Done", .completed, column: done)
+        let settled = try card("Settled", .completed, column: review) { $0.settled = true }
+        let merged = try card("Merged", .completed, column: review,
+                              prs: [PullRequestRef(number: 8, url: "https://github.com/o/r/pull/8", state: "merged")])
+
+        XCTAssertEqual(store.agentGroup(toReview), .toReview)
+        XCTAssertEqual(store.agentGroup(asking), .needsInput, "Needs input wins")
+        XCTAssertEqual(store.agentGroup(running), .running)
+        XCTAssertNil(store.agentGroup(inDone), "Done/Canceled columns are excluded")
+        XCTAssertFalse(store.isToReview(inDone))
+        XCTAssertNil(store.agentGroup(settled))
+        XCTAssertNil(store.agentGroup(merged), "Merged PRs aren't waiting on review")
+
+        let ids = Set(store.agentCardsInFlight.map(\.id))
+        XCTAssertTrue(ids.contains(toReview.id))
+        XCTAssertFalse(ids.contains(inDone.id))
+        XCTAssertEqual(store.agentCardsByGroup.map(\.group), [.needsInput, .toReview, .running],
+                       "To Review sits after Your Turn and before Running")
+        XCTAssertEqual(store.agentCardsByGroup.first { $0.group == .toReview }?.cards.map(\.id), [toReview.id])
+    }
+
+    func testReviewStatusSummary() {
+        func ref(_ n: Int, _ state: String? = "open") -> PullRequestRef {
+            PullRequestRef(number: n, url: "https://github.com/o/r/pull/\(n)", state: state)
+        }
+        func details(_ n: Int, review: PRReview = .reviewRequired, checks: PRChecks = .passing,
+                     queue: Int? = nil, queued: Bool = false) -> PRDetails {
+            PRDetails(url: "https://github.com/o/r/pull/\(n)", number: n, title: "PR \(n)", state: "open", isDraft: false,
+                      review: review, checks: checks, inMergeQueue: queued, queuePosition: queue)
+        }
+
+        XCTAssertNil(PRLogic.reviewStatus([]))
+        XCTAssertNil(PRLogic.reviewStatus([(ref(1, "merged"), nil)]))
+
+        // Without gh: just the number.
+        let bare = PRLogic.reviewStatus([(ref(5), nil)])
+        XCTAssertEqual(bare?.review, nil)
+        XCTAssertEqual(bare?.text, "PR #5")
+
+        let approvedQueued = PRLogic.reviewStatus([(ref(9), details(9, review: .approved, queue: 2, queued: true))])
+        XCTAssertEqual(approvedQueued?.review, .approved)
+        XCTAssertEqual(approvedQueued?.inMergeQueue, true)
+        XCTAssertEqual(approvedQueued?.text, "PR #9 · Approved · In merge queue #2")
+
+        // Several PRs: the failing one is shown, with a count.
+        let several = PRLogic.reviewStatus([
+            (ref(10), details(10, review: .approved)),
+            (ref(11), details(11, review: .changesRequested, checks: .failing)),
+            (ref(12, "merged"), nil),
+        ])
+        XCTAssertEqual(several?.number, 11)
+        XCTAssertEqual(several?.liveCount, 2)
+        XCTAssertEqual(several?.checksFailing, true)
+        XCTAssertEqual(several?.text, "PR #11 · Changes requested · Checks failing · +1 more open PR")
+
+        let pending = PRLogic.reviewStatus([(ref(3), details(3, review: .none))])
+        XCTAssertEqual(pending?.review, .pending)
+        XCTAssertEqual(pending?.text, "PR #3 · Review pending")
+    }
 }

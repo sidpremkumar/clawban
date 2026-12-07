@@ -561,9 +561,11 @@ final class AgentMonitor {
         postNotification(title, body, id, cardID)
     }
 
-    static func deliverNotification(title: String, body: String, id: String, cardID: UUID) {
+    /// Posts a macOS notification. With a card, clicking it opens the card; without one (Settings' test
+    /// notification) it just brings the app forward.
+    static func deliverNotification(title: String, body: String, id: String, cardID: UUID?) {
         let content = UNMutableNotificationContent()
-        content.userInfo = ["url": DeepLink.card(cardID).string]
+        if let cardID { content.userInfo = ["url": DeepLink.card(cardID).string] }
         content.title = title
         content.body = body
         content.sound = .default

@@ -7,6 +7,7 @@ struct ContentView: View {
     @Environment(\.openWindow) private var openWindow
     @State private var showingNewBoard = false
     @State private var editingBoard: Board?
+    @State private var showingAgentSearch = false
 
     var body: some View {
         @Bindable var store = store
@@ -37,9 +38,23 @@ struct ContentView: View {
         .sheet(item: $editingBoard) { board in
             BoardSettingsSheet(existing: board)
         }
+        .sheet(isPresented: $showingAgentSearch) {
+            AgentSearchSheet()
+        }
         .onAppear {
             Navigator.openMainWindow = { [openWindow] in openWindow(id: "main") }
             Navigator.mainWindowAppeared()
+            AgentSearchRequest.mainWindowShown = true
+            if AgentSearchRequest.pending {
+                AgentSearchRequest.pending = false
+                showingAgentSearch = true
+            }
+        }
+        .onDisappear { AgentSearchRequest.mainWindowShown = false }
+        .onReceive(NotificationCenter.default.publisher(for: .findAgent)) { _ in
+            // ⌘K toggles; it waits while another sheet is up.
+            if showingAgentSearch { showingAgentSearch = false }
+            else if !showingNewBoard && editingBoard == nil { showingAgentSearch = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             let boardID = store.selectedBoardID
@@ -48,6 +63,22 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .newBoard)) { _ in showingNewBoard = true }
         .onReceive(NotificationCenter.default.publisher(for: .editBoard)) { _ in
             editingBoard = store.board(store.selectedBoardID)
+        }
+    }
+}
+
+/// ⌘K from the menu: shows the agent search in the main window, opening the window first if it's closed.
+@MainActor
+enum AgentSearchRequest {
+    static var mainWindowShown = false
+    static var pending = false
+
+    static func show(openMainWindow: () -> Void) {
+        if mainWindowShown {
+            NotificationCenter.default.post(name: .findAgent, object: nil)
+        } else {
+            pending = true
+            openMainWindow()
         }
     }
 }
@@ -119,6 +150,10 @@ struct SidebarView: View {
                     .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
                     .symbolEffect(.pulse, isActive: card.agent?.isWorking == true)
                 Text(card.title).lineLimit(1)
+                if let status = reviewStatus(card) {
+                    Spacer(minLength: 2)
+                    ReviewStatusIndicators(status: status)
+                }
             }
         }
         .buttonStyle(.plain)
@@ -134,9 +169,16 @@ struct SidebarView: View {
         }
     }
 
+    /// PR status for a To Review row, from the details the PR cache already fetched (no extra gh calls).
+    private func reviewStatus(_ card: Card) -> PRLogic.ReviewStatus? {
+        guard store.isToReview(card), let prs = card.agent?.pullRequests else { return nil }
+        return PRLogic.reviewStatus(prs.map { ($0, agents.prs.box($0.url).details) })
+    }
+
     private func agentHelp(_ card: Card) -> String {
         let action = card.agent?.link == nil ? "Show on the board"
             : "Open in T3 Code (right-click to show it on the board)"
+        if let status = reviewStatus(card) { return "\(status.text)\n\(action)" }
         guard let bg = card.agent?.backgroundWork, card.agent?.isBackgroundWorking == true else { return action }
         return "T3: Waiting · \(AgentHold.t3Wording(bg))\n\(action)"
     }

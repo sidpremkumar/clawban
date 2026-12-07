@@ -149,20 +149,29 @@ final class AppStore {
         card.agent?.needsInput == true || awaitsUser(card)
     }
 
+    /// The card's agent is done and has an open PR waiting on review or merge: not working, not needing input,
+    /// not settled, and the card isn't in a Done/Canceled column.
+    func isToReview(_ card: Card) -> Bool {
+        guard let a = card.agent, a.hasOpenPR, !a.isWorking, !a.needsInput, !a.isSettled,
+              let board = board(card.boardID) else { return false }
+        return !board.isClosedColumn(card.columnID)
+    }
+
     /// Cards the sidebar lists under Agents: running, held by T3 for background work (a PR watch, an awaited
-    /// session…), or waiting on the user.
+    /// session…), waiting on the user, or done with an open PR to review.
     var agentCardsInFlight: [Card] {
-        cardsWithAgents.filter { $0.agent?.isWorking == true || needsUser($0) }
+        cardsWithAgents.filter { $0.agent?.isWorking == true || needsUser($0) || isToReview($0) }
     }
 
     /// What an in-flight agent is up to, in the order the sidebar groups them (most urgent first).
     enum AgentGroup: Int, CaseIterable, Identifiable {
-        case needsInput, yourTurn, running, background
+        case needsInput, yourTurn, toReview, running, background
         var id: Int { rawValue }
         var title: String {
             switch self {
             case .needsInput: "Needs Input"
             case .yourTurn: "Your Turn"
+            case .toReview: "To Review"
             case .running: "Running"
             case .background: "Waiting in Background"
             }
@@ -173,6 +182,7 @@ final class AppStore {
         guard let a = card.agent else { return nil }
         if a.needsInput { return .needsInput }
         if awaitsUser(card) { return .yourTurn }
+        if isToReview(card) { return .toReview }
         if a.status.isActive { return .running }
         if a.isBackgroundWorking { return .background }
         return nil

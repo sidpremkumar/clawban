@@ -79,6 +79,9 @@ struct ClawbanApp: App {
                     .keyboardShortcut("i", modifiers: [.command, .shift])
             }
             CommandMenu("Board") {
+                Button("Find Agent…") { AgentSearchRequest.show { openWindow(id: "main") } }
+                    .keyboardShortcut("k", modifiers: [.command])
+                Divider()
                 Button("Sync with Linear") { Task { await linear.syncAll() } }
                     .keyboardShortcut("r", modifiers: [.command])
                     .disabled(!linear.isConfigured)
@@ -147,4 +150,6 @@ extension Notification.Name {
     /// Open the selected board's Import T3 Session sheet (⇧⌘T).
     static let importT3Session = Notification.Name("clawban.importT3Session")
     static let editBoard = Notification.Name("clawban.editBoard")
+    /// Toggle the ⌘K agent search in the main window.
+    static let findAgent = Notification.Name("clawban.findAgent")
 }

@@ -100,6 +100,39 @@ struct QueueChip: View {
     }
 }
 
+/// Compact icons for a sidebar To Review row: review state, failing checks, merge queue (with position) and how
+/// many PRs are open. The full wording is in `status.text` (the row's hover text).
+struct ReviewStatusIndicators: View {
+    var status: PRLogic.ReviewStatus
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if status.inMergeQueue {
+                Image(systemName: "arrow.triangle.merge").foregroundStyle(Theme.purple)
+                if let p = status.queuePosition {
+                    Text(verbatim: String(p)).foregroundStyle(Theme.purple)
+                }
+            }
+            if status.checksFailing {
+                Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.red)
+            }
+            switch status.review {
+            case .approved?: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green)
+            case .changesRequested?: Image(systemName: "arrow.uturn.backward.circle.fill").foregroundStyle(Color.orange)
+            case .pending?: Image(systemName: "eye").foregroundStyle(Theme.amber)
+            case nil: EmptyView()
+            }
+            if status.liveCount > 1 {
+                Text(verbatim: "×" + String(status.liveCount)).foregroundStyle(Theme.textDim)
+            }
+        }
+        .font(.system(size: 10.5, weight: .semibold))
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(status.text)
+    }
+}
+
 /// Approved / changes requested / merge queue / auto-merge chips for a card's open PRs.
 struct PRBadgeChips: View {
     @Environment(AgentMonitor.self) private var agents

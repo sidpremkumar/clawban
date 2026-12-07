@@ -200,6 +200,59 @@ enum PRLogic {
 
     static func count(_ items: [PRItem], _ filter: PRFilter) -> Int { items.filter { matches($0, filter) }.count }
 
+    /// Where a card's open PRs stand, for the sidebar's To Review rows: the most urgent live PR (failing, then
+    /// waiting on review, then changes requested, then the rest; see `rank`) and how many are live.
+    struct ReviewStatus: Equatable, Sendable {
+        enum Review: Equatable, Sendable { case approved, changesRequested, pending }
+        var number: Int
+        /// Live (open, draft or unknown) PRs on the card.
+        var liveCount: Int
+        /// nil until gh has reported the PR.
+        var review: Review?
+        var isDraft = false
+        var checksFailing = false
+        var inMergeQueue = false
+        var queuePosition: Int?
+        var autoMerge = false
+
+        /// "PR #12 · Approved · In merge queue #2 · +1 more open PR"
+        var text: String {
+            var parts = ["PR " + PRLogic.numberLabel(number)]
+            if isDraft { parts.append("Draft") }
+            switch review {
+            case .approved?: parts.append("Approved")
+            case .changesRequested?: parts.append("Changes requested")
+            case .pending?: parts.append("Review pending")
+            case nil: break
+            }
+            if checksFailing { parts.append("Checks failing") }
+            if inMergeQueue {
+                parts.append(queuePosition.map { "In merge queue #" + String($0) } ?? "In merge queue")
+            } else if autoMerge {
+                parts.append("Auto-merge")
+            }
+            if liveCount > 1 { parts.append("+\(liveCount - 1) more open PR" + (liveCount > 2 ? "s" : "")) }
+            return parts.joined(separator: " · ")
+        }
+    }
+
+    static func reviewStatus(_ prs: [(PullRequestRef, PRDetails?)]) -> ReviewStatus? {
+        let live = prs.filter { state($0.0, $0.1).isLive }
+            .map { PRItem(cardID: UUID(uuid: UUID_NULL), ref: $0.0, details: $0.1) }
+        guard let top = sorted(live).first else { return nil }
+        let d = top.details
+        let review: ReviewStatus.Review? = switch d?.review {
+        case .approved?: .approved
+        case .changesRequested?: .changesRequested
+        case .reviewRequired?, PRReview.none?: .pending
+        case nil: nil
+        }
+        return ReviewStatus(number: top.ref.number, liveCount: live.count, review: review,
+                            isDraft: d?.isDraft == true, checksFailing: isFailing(top.ref, d),
+                            inMergeQueue: d?.inMergeQueue == true, queuePosition: d?.queuePosition,
+                            autoMerge: d?.autoMerge == true)
+    }
+
     /// Open (including drafts) PRs, for badges.
     static func openCount(_ items: [PRItem]) -> Int {
         items.filter { let s = state($0.ref, $0.details); return s == .open || s == .draft }.count

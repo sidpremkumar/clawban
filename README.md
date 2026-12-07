@@ -44,7 +44,8 @@ A native macOS kanban app (SwiftUI). The name is a pun on claw + kanban. Inspire
   agent uses the card's title. A New T3 Session asks T3 to generate a title (when Clawban is connected to T3,
   see below) and renames the thread once with the mark when it arrives; without a connection it uses the
   prompt's first line. Card titles never include the mark. Master threads aren't renamed.
-- **Shortcuts**: ⌘N New T3 Session, ⌥⌘N New Card, ⇧⌘N New Board, ⇧⌘I Import Linear Issue, ⇧⌘T Import T3 Session, ⌥⌘M master panel.
+- **Shortcuts**: ⌘N New T3 Session, ⌥⌘N New Card, ⇧⌘N New Board, ⇧⌘I Import Linear Issue, ⇧⌘T Import T3 Session, ⌥⌘M master panel,
+  ⌘K find an agent (by title, Linear id, board, PR number or PR URL; ↩ opens it in T3 Code, ⌘↩ shows the card).
 - **Menu bar**: quick-add a card to any board, and see which agents are running or waiting on you.
 
 ## Screenshots
