@@ -150,7 +150,7 @@ Changes within about 5 seconds are batched into one message, and each change is 
 after launch only records where agents are, so nothing that happened while Clawban was closed is reported.
 Agents whose thread is the master itself are skipped. Turn it off per board in Board Settings → Master thread.
 
-**Approval and merge queue.** Open PRs on a card show compact chips next to "PR #N open": Approved, Changes requested, In merge queue (with position, e.g. #2) and Auto-merge. The PR rows show them too. They come from `gh pr view` (review decision, auto-merge) plus one small `gh api graphql` call per open PR for the queue, refreshed with the usual ~60 s PR poll.
+**Approval and merge queue.** Open PRs on a card show compact chips next to "PR #N open": Approved, Changes requested, In merge queue (with position, e.g. #2) and Auto-merge. The PR rows show them too. They come from the PR poll: one read-only `gh api graphql` query fetches up to 20 PRs at once (state, title, review decision, check rollup, diff size, merge queue, auto-merge). Each PR is refetched every 60 s while something is moving (merge queue, checks running, a recent change, or the card's agent working), every 3 min otherwise, 5 min for drafts and 30 min once closed; merged PRs stop once their agent is done. Opening a PR list or bringing the app to the front refreshes at once. If fewer than 200 GitHub API points are left in the hour (or GitHub reports a rate limit), PR updates pause until the limit resets, with a note in the PR panel.
 
 **Opening PRs.** Settings → Pull requests → "Open pull requests in" sends Review/Open to the browser (default), Donzo Code (`donzo-code://pr/<owner>/<repo>/<n>`), or a custom URL template; right-click a PR for "Open on GitHub".
 
@@ -205,7 +205,7 @@ open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo
 - `Services/MasterTranscript.swift`: parses T3 turn items into the master chat transcript and reads them
   incrementally. `MasterAttachments.swift`: composer images. `Views/MasterPanel.swift`, `MasterComposer.swift`,
   `MasterTranscriptViews.swift`: the master chat.
-- `Services/PullRequests.swift`: `gh pr view` details for agent PRs. `PRLabels.swift`: adds the board's GitHub
+- `Services/PullRequests.swift`: batched `gh api graphql` details for agent PRs, their poll schedule and rate-limit pause. `PRLabels.swift`: adds the board's GitHub
   labels to new agent PRs. `GitHubLabels.swift`: lists a repo's labels for the Board Settings picker
   (`Views/PRLabelPicker.swift`).
 - `Services/BoardIcons.swift`: board icon images (validation, https downloads, files in `icons/`).

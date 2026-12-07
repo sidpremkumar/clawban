@@ -288,24 +288,27 @@ struct T3Client {
     static func allThreads(projects: [T3Project],
                            list: @escaping @Sendable (String) async throws -> [T3ThreadSummary] = { try await threads(projectID: $0) })
         async -> T3ThreadListing {
-        await withTaskGroup(of: (T3Project, [T3ThreadSummary]?, String?).self) { group in
-            for p in projects {
-                group.addTask {
-                    do { return (p, try await list(p.id), nil) } catch { return (p, nil, error.localizedDescription) }
-                }
-            }
-            var listing = T3ThreadListing()
-            for await (project, threads, error) in group {
-                if let error { listing.errors.append("\(project.title): \(error)") }
-                for var t in threads ?? [] {
-                    if t.projectID == nil { t.projectID = project.id }
-                    listing.threads.append(t)
-                }
-            }
-            listing.threads.sort { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
-            listing.errors.sort()
-            return listing
+        // One plain Task per project, awaited in order. (A task group returning a tuple crashed in Release builds
+        // inside the concurrency runtime when ⇧⌘T opened the import sheet.)
+        struct ProjectResult: Sendable { var threads: [T3ThreadSummary]?; var error: String? }
+        let tasks = projects.map { p in
+            (p, Task.detached { () async -> ProjectResult in
+                do { return ProjectResult(threads: try await list(p.id), error: nil) }
+                catch { return ProjectResult(threads: nil, error: error.localizedDescription) }
+            })
         }
+        var listing = T3ThreadListing()
+        for (project, task) in tasks {
+            let result = await task.value
+            if let error = result.error { listing.errors.append("\(project.title): \(error)") }
+            for var t in result.threads ?? [] {
+                if t.projectID == nil { t.projectID = project.id }
+                listing.threads.append(t)
+            }
+        }
+        listing.threads.sort { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
+        listing.errors.sort()
+        return listing
     }
 
     /// Opens the thread in the T3 Code desktop app (falls back to the web link).

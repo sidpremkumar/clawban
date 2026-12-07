@@ -3,10 +3,18 @@ import XCTest
 
 /// gh parsing, the card's aggregate PR state, and the board PR panel's filter and sort.
 final class PullRequestTests: XCTestCase {
+    static let fixtureURLs = [34, 35, 36, 32, 40, 99].map { "https://github.com/demo/trailhead/pull/\($0)" }
+        + ["https://github.com/demo/gone/pull/1"]
+
+    /// A batched `gh api graphql` response for `fixtureURLs`: five PRs, a missing PR and a missing repository.
+    static func fixtureData() throws -> Data {
+        try Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/gh_graphql_batch.json"))
+    }
+
     private func fixture() throws -> [PRDetails] {
-        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/gh_pr_view.json")
-        let list = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [[String: Any]])
-        return try list.map { try XCTUnwrap(PRLogic.parse($0)) }
+        let result = try XCTUnwrap(PRQuery.parse(Self.fixtureData(), batch: PRQuery.build(Self.fixtureURLs)))
+        return Self.fixtureURLs.compactMap { result.details[$0] }
     }
 
     private func ref(_ n: Int, _ state: String? = "open") -> PullRequestRef {
@@ -29,37 +37,50 @@ final class PullRequestTests: XCTestCase {
         XCTAssertEqual(failing.state, "open")
         XCTAssertFalse(failing.isDraft)
         XCTAssertEqual(failing.review, .reviewRequired)
-        XCTAssertEqual(failing.checks, .failing, "a failure beats a run still in progress")
+        XCTAssertEqual(failing.checks, .failing, "rollup FAILURE")
         XCTAssertEqual(failing.additions, 21)
         XCTAssertEqual(failing.deletions, 24)
         XCTAssertEqual(failing.headRefName, "clawban/trl-15-search")
         XCTAssertNil(failing.mergedAt)
 
         XCTAssertEqual(prs[1].review, .approved)
-        XCTAssertEqual(prs[1].checks, .pending, "a pending status context")
+        XCTAssertEqual(prs[1].checks, .pending, "rollup PENDING")
+        XCTAssertTrue(prs[1].inMergeQueue)
+        XCTAssertEqual(prs[1].queuePosition, 2)
+        XCTAssertTrue(prs[1].autoMerge)
+        XCTAssertFalse(failing.inMergeQueue)
+        XCTAssertNil(failing.queuePosition)
+        XCTAssertFalse(failing.autoMerge)
         XCTAssertTrue(prs[2].isDraft)
         XCTAssertEqual(prs[2].review, .none)
         XCTAssertEqual(prs[2].checks, .none)
         XCTAssertEqual(prs[3].state, "merged")
-        XCTAssertEqual(prs[3].checks, .passing, "success, skipped and a successful status")
+        XCTAssertEqual(prs[3].checks, .passing, "rollup SUCCESS")
         XCTAssertEqual(prs[3].mergedAt, ISO8601DateFormatter().date(from: "2026-12-03T16:15:49Z"))
         XCTAssertEqual(prs[4].state, "closed")
         XCTAssertEqual(prs[4].review, .changesRequested)
-        XCTAssertEqual(prs[4].checks, .failing, "an errored status context")
+        XCTAssertEqual(prs[4].checks, .failing, "rollup ERROR")
     }
 
     func testParseRejectsGarbage() {
-        XCTAssertNil(PRLogic.parse(ghJSON: Data("not json".utf8)))
-        XCTAssertNil(PRLogic.parse(ghJSON: Data(#"{"title":"no number"}"#.utf8)))
-        XCTAssertEqual(PRLogic.parse(ghJSON: Data(#"{"number":1,"url":"u","state":"OPEN"}"#.utf8))?.checks, PRChecks.none)
+        let batch = PRQuery.build(["https://github.com/a/b/pull/1"])
+        XCTAssertNil(PRQuery.parse(Data("not json".utf8), batch: batch))
+        XCTAssertNil(PRQuery.parse(Data(#"{"data":null,"errors":[{"type":"RATE_LIMITED"}]}"#.utf8), batch: batch))
+        XCTAssertNil(PRQuery.details(["title": "no number"]))
+        let bare = PRQuery.details(["number": 1, "url": "u", "state": "OPEN", "commits": ["nodes": [["commit": ["statusCheckRollup": NSNull()]]]]])
+        XCTAssertEqual(bare?.checks, PRChecks.none)
+        XCTAssertEqual(bare?.state, "open")
     }
 
-    func testFoldChecks() {
-        XCTAssertEqual(PRLogic.foldChecks([]), .none)
-        XCTAssertEqual(PRLogic.foldChecks([["__typename": "CheckRun", "status": "QUEUED", "conclusion": ""]]), .pending)
-        XCTAssertEqual(PRLogic.foldChecks([["__typename": "CheckRun", "status": "COMPLETED", "conclusion": "TIMED_OUT"]]), .failing)
-        XCTAssertEqual(PRLogic.foldChecks([["__typename": "CheckRun", "status": "COMPLETED", "conclusion": "NEUTRAL"]]), .passing)
-        XCTAssertEqual(PRLogic.foldChecks([["__typename": "StatusContext", "state": "EXPECTED"]]), .pending)
+    func testCheckRollupStates() {
+        func checks(_ state: String) -> PRChecks? {
+            PRQuery.details(["number": 1, "url": "u", "commits": ["nodes": [["commit": ["statusCheckRollup": ["state": state]]]]]])?.checks
+        }
+        XCTAssertEqual(checks("SUCCESS"), .passing)
+        XCTAssertEqual(checks("FAILURE"), .failing)
+        XCTAssertEqual(checks("ERROR"), .failing)
+        XCTAssertEqual(checks("PENDING"), .pending)
+        XCTAssertEqual(checks("EXPECTED"), .pending)
     }
 
     // MARK: Aggregate
@@ -147,28 +168,21 @@ final class PullRequestTests: XCTestCase {
 
     // MARK: Merge queue and auto-merge
 
-    func testParseAutoMergeRequest() throws {
+    func testParseMergeQueueAndAutoMerge() throws {
         let base: [String: Any] = ["number": 7, "url": "https://github.com/a/b/pull/7", "reviewDecision": "APPROVED"]
-        XCTAssertFalse(try XCTUnwrap(PRLogic.parse(base)).autoMerge)
-        XCTAssertFalse(try XCTUnwrap(PRLogic.parse(base.merging(["autoMergeRequest": NSNull()]) { $1 })).autoMerge)
-        XCTAssertTrue(try XCTUnwrap(PRLogic.parse(base.merging(["autoMergeRequest": ["mergeMethod": "SQUASH"]]) { $1 })).autoMerge)
-    }
+        let plain = try XCTUnwrap(PRQuery.details(base))
+        XCTAssertFalse(plain.autoMerge)
+        XCTAssertFalse(plain.inMergeQueue)
+        XCTAssertFalse(try XCTUnwrap(PRQuery.details(base.merging(["autoMergeRequest": NSNull()]) { $1 })).autoMerge)
+        XCTAssertTrue(try XCTUnwrap(PRQuery.details(base.merging(["autoMergeRequest": ["enabledAt": "2026-01-01T00:00:00Z"]]) { $1 })).autoMerge)
 
-    func testApplyQueueResponse() throws {
-        let d = details(7, review: .approved)
-        let queued = #"{"data":{"repository":{"pullRequest":{"isInMergeQueue":true,"mergeQueueEntry":{"position":2},"autoMergeRequest":null}}}}"#
-        let q = PRLogic.applyQueue(Data(queued.utf8), to: d)
-        XCTAssertTrue(q.inMergeQueue)
-        XCTAssertEqual(q.queuePosition, 2)
-        XCTAssertFalse(q.autoMerge)
-
-        let auto = #"{"data":{"repository":{"pullRequest":{"isInMergeQueue":false,"mergeQueueEntry":null,"autoMergeRequest":{"enabledAt":"2026-01-01T00:00:00Z"}}}}}"#
-        let a = PRLogic.applyQueue(Data(auto.utf8), to: d)
-        XCTAssertFalse(a.inMergeQueue)
-        XCTAssertNil(a.queuePosition)
-        XCTAssertTrue(a.autoMerge)
-
-        XCTAssertEqual(PRLogic.applyQueue(Data("nope".utf8), to: d), d, "garbage leaves details alone")
+        let queued = try XCTUnwrap(PRQuery.details(base.merging(["isInMergeQueue": true, "mergeQueueEntry": ["position": 3]]) { $1 }))
+        XCTAssertTrue(queued.inMergeQueue)
+        XCTAssertEqual(queued.queuePosition, 3)
+        let entryOnly = try XCTUnwrap(PRQuery.details(base.merging(["isInMergeQueue": false, "mergeQueueEntry": ["position": 1]]) { $1 }))
+        XCTAssertTrue(entryOnly.inMergeQueue, "an entry means queued")
+        let notQueued = try XCTUnwrap(PRQuery.details(base.merging(["isInMergeQueue": false, "mergeQueueEntry": NSNull()]) { $1 }))
+        XCTAssertNil(notQueued.queuePosition)
     }
 
     func testRepoParts() {

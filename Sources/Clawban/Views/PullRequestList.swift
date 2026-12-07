@@ -225,7 +225,11 @@ struct GHHint: View {
             Text("Run `gh auth login` to see titles, checks and reviews.")
                 .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
         case .unknown, .ready:
-            EmptyView()
+            if let until = agents.prs.pausedUntil {
+                Text("GitHub rate limit low · PR updates paused until \(until.formatted(date: .omitted, time: .shortened))")
+                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                    .help("Clawban stops polling PRs while fewer than \(PRPolling.lowRemaining) GitHub API points are left this hour.")
+            }
         }
     }
 }

@@ -22,7 +22,7 @@ enum PRState: String, Sendable {
     var isLive: Bool { self == .open || self == .draft || self == .unknown }
 }
 
-/// Extra PR data from `gh pr view`. Kept in `PullRequestCache` by URL, never in store.json.
+/// Extra PR data from GitHub (see `PRQuery`). Kept in `PullRequestCache` by URL, never in store.json.
 struct PRDetails: Codable, Hashable, Sendable {
     var url: String
     var number: Int
@@ -36,7 +36,7 @@ struct PRDetails: Codable, Hashable, Sendable {
     var deletions: Int?
     var headRefName: String?
     var mergedAt: Date?
-    /// In GitHub's merge queue (only fetched for open, non-draft PRs).
+    /// In GitHub's merge queue.
     var inMergeQueue = false
     /// 1-based place in the queue, when GitHub reports one.
     var queuePosition: Int?
@@ -94,52 +94,11 @@ enum PRLogic {
         }
     }
 
-    static let ghFields = "number,title,state,isDraft,reviewDecision,statusCheckRollup,additions,deletions,headRefName,mergedAt,url,autoMergeRequest"
-
-    /// Parses `gh pr view --json <ghFields>` output.
-    static func parse(ghJSON data: Data) -> PRDetails? {
-        guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        return parse(o)
-    }
-
-    static func parse(_ o: [String: Any]) -> PRDetails? {
-        guard let number = o["number"] as? Int, let url = o["url"] as? String else { return nil }
-        let review: PRReview = switch (o["reviewDecision"] as? String ?? "").uppercased() {
-        case "APPROVED": .approved
-        case "CHANGES_REQUESTED": .changesRequested
-        case "REVIEW_REQUIRED": .reviewRequired
-        default: .none
-        }
-        let mergedAt = (o["mergedAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
-        return PRDetails(url: url, number: number, title: o["title"] as? String ?? "",
-                         state: (o["state"] as? String ?? "open").lowercased(), isDraft: o["isDraft"] as? Bool ?? false,
-                         review: review, checks: foldChecks(o["statusCheckRollup"] as? [[String: Any]] ?? []),
-                         additions: o["additions"] as? Int, deletions: o["deletions"] as? Int,
-                         headRefName: o["headRefName"] as? String, mergedAt: mergedAt,
-                         autoMerge: !(o["autoMergeRequest"] is NSNull) && o["autoMergeRequest"] != nil)
-    }
-
-    /// `gh api graphql` query for merge queue state; variables o, r, n.
-    static let queueQuery = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt}}}}"
-
     /// (owner, repo, number) from "https://github.com/o/r/pull/1".
     static func repoParts(_ url: String) -> (String, String, Int)? {
         let parts = (URL(string: url)?.pathComponents ?? []).filter { $0 != "/" }
         guard parts.count >= 4, parts[2] == "pull", let n = Int(parts[3]) else { return nil }
         return (parts[0], parts[1], n)
-    }
-
-    /// Folds the `queueQuery` response into `d`. Returns d unchanged if the JSON isn't what we expect.
-    static func applyQueue(_ data: Data, to d: PRDetails) -> PRDetails {
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let pr = ((root["data"] as? [String: Any])?["repository"] as? [String: Any])?["pullRequest"] as? [String: Any]
-        else { return d }
-        var out = d
-        let entry = pr["mergeQueueEntry"] as? [String: Any]
-        out.inMergeQueue = (pr["isInMergeQueue"] as? Bool ?? false) || entry != nil
-        out.queuePosition = out.inMergeQueue ? entry?["position"] as? Int : nil
-        if let a = pr["autoMergeRequest"] { out.autoMerge = !(a is NSNull) }
-        return out
     }
 
     /// What a card shows for its PRs' approval and queue state, e.g. "Approved", "In merge queue #2".
@@ -160,31 +119,6 @@ enum PRLogic {
         let auto = live.filter { $0.autoMerge && !$0.inMergeQueue }.count
         if auto > 0 { out.append(.autoMerge(auto)) }
         return out
-    }
-
-    /// Any failure wins, then anything still running, then passing. No checks at all is `.none`.
-    static func foldChecks(_ rollup: [[String: Any]]) -> PRChecks {
-        guard !rollup.isEmpty else { return .none }
-        var pending = false
-        for c in rollup {
-            if (c["__typename"] as? String) == "StatusContext" || (c["status"] == nil && c["state"] != nil) {
-                switch (c["state"] as? String ?? "").uppercased() {
-                case "FAILURE", "ERROR": return .failing
-                case "SUCCESS": break
-                default: pending = true      // PENDING, EXPECTED
-                }
-            } else {
-                let status = (c["status"] as? String ?? "").uppercased()
-                let conclusion = (c["conclusion"] as? String ?? "").uppercased()
-                if !status.isEmpty && status != "COMPLETED" { pending = true; continue }
-                switch conclusion {
-                case "FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE": return .failing
-                case "": pending = true
-                default: break               // SUCCESS, NEUTRAL, SKIPPED, STALE
-                }
-            }
-        }
-        return pending ? .pending : .passing
     }
 
     static func state(_ ref: PullRequestRef, _ d: PRDetails?) -> PRState {
@@ -272,6 +206,200 @@ enum PRLogic {
     }
 }
 
+// MARK: GraphQL
+
+/// GitHub's GraphQL rate limit, as the batch query reports it.
+struct GHRateLimit: Equatable, Sendable {
+    var remaining: Int
+    var resetAt: Date
+}
+
+/// One `gh api graphql` query for many PRs: each PR is an aliased field under its repository, and the query also
+/// reads `rateLimit` (free). A batch of up to `batchSize` PRs costs one GraphQL point.
+enum PRQuery {
+    static let batchSize = 20
+
+    /// Only what the app shows. The latest commit's check rollup state stands in for the full list of checks.
+    static let fragment = "fragment F on PullRequest{number url title state isDraft reviewDecision additions deletions "
+        + "headRefName mergedAt isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} "
+        + "commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"
+
+    /// Where one PR's node sits in the response: `data[repo][pr]`.
+    struct Slot: Hashable, Sendable {
+        var repo: String
+        var pr: String
+    }
+
+    struct Batch: Equatable, Sendable {
+        var query: String
+        /// PR url to its aliases.
+        var slots: [String: Slot]
+        /// URLs that aren't GitHub PR links (not queried).
+        var invalid: [String]
+    }
+
+    struct Result: Equatable, Sendable {
+        var details: [String: PRDetails]
+        /// Queried but GitHub has no such PR or repository (or no access to it).
+        var missing: [String]
+        var rateLimit: GHRateLimit?
+    }
+
+    static func chunks(_ urls: [String]) -> [[String]] {
+        stride(from: 0, to: urls.count, by: batchSize).map { Array(urls[$0..<min($0 + batchSize, urls.count)]) }
+    }
+
+    /// Owner and repo names go into the query text, so only GitHub's name characters are allowed.
+    private static func safeName(_ s: String) -> Bool {
+        !s.isEmpty && s.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == ".") }
+    }
+
+    /// The query for `urls`: `r0: repository(owner:,name:){p0: pullRequest(number:){...F} ...}`, one `r` per
+    /// repository and one `p` per PR. Repeated URLs are queried once.
+    static func build(_ urls: [String]) -> Batch {
+        var repos: [String] = []
+        var prsByRepo: [String: [(alias: String, number: Int)]] = [:]
+        var slots: [String: Slot] = [:]
+        var invalid: [String] = []
+        for url in urls where slots[url] == nil && !invalid.contains(url) {
+            guard let (owner, name, number) = PRLogic.repoParts(url), safeName(owner), safeName(name) else {
+                invalid.append(url)
+                continue
+            }
+            let key = owner + "/" + name
+            if prsByRepo[key] == nil { repos.append(key) }
+            let alias = "p\(slots.count)"
+            prsByRepo[key, default: []].append((alias, number))
+            slots[url] = Slot(repo: "r\(repos.firstIndex(of: key) ?? 0)", pr: alias)
+        }
+        var body = "rateLimit{remaining resetAt}"
+        for (i, key) in repos.enumerated() {
+            let parts = key.split(separator: "/", maxSplits: 1).map(String.init)
+            let fields = (prsByRepo[key] ?? []).map { "\($0.alias):pullRequest(number:\($0.number)){...F}" }.joined(separator: " ")
+            body += " r\(i):repository(owner:\"\(parts[0])\",name:\"\(parts[1])\"){\(fields)}"
+        }
+        return Batch(query: "query{\(body)}" + fragment, slots: slots, invalid: invalid)
+    }
+
+    /// Reads a batch response. `gh` exits non-zero when part of it failed (a deleted PR), but still prints the
+    /// data, so callers parse stdout whatever the status. nil when there's no `data` at all.
+    static func parse(_ data: Data, batch: Batch) -> Result? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let d = root["data"] as? [String: Any] else { return nil }
+        var out = Result(details: [:], missing: [], rateLimit: nil)
+        if let rl = d["rateLimit"] as? [String: Any], let remaining = rl["remaining"] as? Int,
+           let reset = (rl["resetAt"] as? String).flatMap({ ISO8601DateFormatter().date(from: $0) }) {
+            out.rateLimit = GHRateLimit(remaining: remaining, resetAt: reset)
+        }
+        for (url, slot) in batch.slots.sorted(by: { $0.key < $1.key }) {
+            if let node = (d[slot.repo] as? [String: Any])?[slot.pr] as? [String: Any], let pr = details(node) {
+                out.details[url] = pr
+            } else {
+                out.missing.append(url)
+            }
+        }
+        return out
+    }
+
+    /// One `pullRequest` node into `PRDetails`.
+    static func details(_ o: [String: Any]) -> PRDetails? {
+        guard let number = o["number"] as? Int, let url = o["url"] as? String else { return nil }
+        let review: PRReview = switch (o["reviewDecision"] as? String ?? "").uppercased() {
+        case "APPROVED": .approved
+        case "CHANGES_REQUESTED": .changesRequested
+        case "REVIEW_REQUIRED": .reviewRequired
+        default: .none
+        }
+        let commit = (((o["commits"] as? [String: Any])?["nodes"] as? [[String: Any]])?.last)?["commit"] as? [String: Any]
+        let checks: PRChecks = switch ((commit?["statusCheckRollup"] as? [String: Any])?["state"] as? String ?? "").uppercased() {
+        case "SUCCESS": .passing
+        case "FAILURE", "ERROR": .failing
+        case "PENDING", "EXPECTED": .pending
+        default: .none
+        }
+        let entry = o["mergeQueueEntry"] as? [String: Any]
+        let queued = (o["isInMergeQueue"] as? Bool ?? false) || entry != nil
+        return PRDetails(url: url, number: number, title: o["title"] as? String ?? "",
+                         state: (o["state"] as? String ?? "open").lowercased(), isDraft: o["isDraft"] as? Bool ?? false,
+                         review: review, checks: checks,
+                         additions: o["additions"] as? Int, deletions: o["deletions"] as? Int,
+                         headRefName: o["headRefName"] as? String,
+                         mergedAt: (o["mergedAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) },
+                         inMergeQueue: queued, queuePosition: queued ? entry?["position"] as? Int : nil,
+                         autoMerge: o["autoMergeRequest"] is [String: Any])
+    }
+
+    /// gh's error text for GitHub's primary or secondary rate limit (HTTP 403 or 429 with a rate-limit message).
+    static func isRateLimited(_ text: String) -> Bool {
+        let t = text.lowercased()
+        return t.contains("rate limit") || t.contains("rate_limited") || t.contains("http 429")
+    }
+}
+
+// MARK: Poll schedule
+
+/// How often each PR is refetched, and when all fetching pauses for the rate limit. Pure, so it's tested without gh.
+enum PRPolling {
+    /// Something is moving: in the merge queue, checks running, a recent change, or the card's agent at work.
+    static let hot: TimeInterval = 60
+    static let open: TimeInterval = 3 * 60
+    static let draft: TimeInterval = 5 * 60
+    static let closed: TimeInterval = 30 * 60
+    /// How long a PR stays hot after its details changed.
+    static let recentChange: TimeInterval = 10 * 60
+    static let failureBackoff: TimeInterval = 5 * 60
+    /// A forced refresh still skips PRs fetched this recently.
+    static let forceMinAge: TimeInterval = 5
+    /// Pause when fewer GraphQL points than this are left in the hour (the budget is shared with T3 and others).
+    static let lowRemaining = 200
+    /// Pause after a rate-limit error, when GitHub didn't say when the limit resets.
+    static let errorPause: TimeInterval = 10 * 60
+
+    /// Seconds between fetches of one PR; nil means never again (merged, and the card's agent isn't working).
+    static func interval(_ d: PRDetails?, agentWorking: Bool, changedAt: Date?, now: Date) -> TimeInterval? {
+        guard let d else { return hot }
+        switch d.state {
+        case "merged": return agentWorking ? closed : nil
+        case "closed": return closed
+        default: break
+        }
+        if agentWorking { return hot }
+        if d.isDraft { return draft }
+        if d.inMergeQueue || d.checks == .pending { return hot }
+        if let changedAt, now.timeIntervalSince(changedAt) < recentChange { return hot }
+        return open
+    }
+
+    struct Entry: Sendable {
+        var url: String
+        var fetchedAt: Date?
+        var failedAt: Date?
+        var interval: TimeInterval?
+    }
+
+    /// The URLs to fetch now. Once anything is due, PRs past half their interval ride along in the same batch
+    /// (a batch costs the same for 1 or 20 PRs), which keeps the PRs' schedules lined up.
+    static func select(_ entries: [Entry], force: Bool, now: Date) -> [String] {
+        var due: [String] = []
+        var early: [String] = []
+        for e in entries {
+            if let f = e.failedAt, now.timeIntervalSince(f) < failureBackoff, !force { continue }
+            guard let at = e.fetchedAt else { due.append(e.url); continue }
+            guard let interval = e.interval else { continue }
+            let age = now.timeIntervalSince(at)
+            if force ? age > forceMinAge : age >= interval { due.append(e.url) }
+            else if age >= interval / 2 { early.append(e.url) }
+        }
+        return due.isEmpty ? [] : due + early
+    }
+
+    /// When fetching may resume after a response reported `rateLimit`; nil when there's budget left.
+    static func pause(after rateLimit: GHRateLimit?, now: Date) -> Date? {
+        guard let rateLimit, rateLimit.remaining < lowRemaining else { return nil }
+        return max(rateLimit.resetAt, now.addingTimeInterval(60))
+    }
+}
+
 // MARK: Cache
 
 /// One PR's details. Views read through a box so a refresh only redraws the rows showing that PR.
@@ -281,7 +409,18 @@ final class PRDetailsBox {
     fileprivate(set) var details: PRDetails?
 }
 
-/// `gh pr view` results by PR URL: refreshed about every minute while a PR is open, and on demand.
+/// gh's output for one command.
+struct GHOutput: Sendable {
+    var status: Int32
+    var stdout: String
+    var stderr: String
+}
+
+/// Runs gh (path, arguments). Injected in tests so they never call the real gh.
+typealias GHRunner = @Sendable (String, [String]) async -> GHOutput
+
+/// PR details by URL, from one batched GraphQL query per poll. Each PR is refetched on its own schedule
+/// (`PRPolling`), and everything pauses while the GraphQL rate limit is low.
 /// Without `gh` (or not signed in) nothing is fetched and the UI uses what T3 reports.
 @MainActor
 @Observable
@@ -290,10 +429,14 @@ final class PullRequestCache {
 
     private(set) var gh: GH = .unknown
     private(set) var isRefreshing = false
+    /// No PR fetches until then: the rate limit is low or GitHub said it was exceeded.
+    private(set) var pausedUntil: Date?
 
     @ObservationIgnored private var boxes: [String: PRDetailsBox] = [:]
     @ObservationIgnored private var fetchedAt: [String: Date] = [:]
     @ObservationIgnored private var failedAt: [String: Date] = [:]
+    /// When a PR's details last changed between two fetches (keeps it on the fast schedule for a while).
+    @ObservationIgnored private var changedAt: [String: Date] = [:]
     @ObservationIgnored private var inFlight: Set<String> = []
     @ObservationIgnored private var ghPath: String?
     @ObservationIgnored private var ghCheckedAt: Date?
@@ -301,11 +444,20 @@ final class PullRequestCache {
     /// Fetching is off until `start` (so demo runs and tests never call gh).
     @ObservationIgnored private(set) var isLive = false
     @ObservationIgnored private var urls: () -> [String] = { [] }
+    /// PR urls on cards whose agent is working right now.
+    @ObservationIgnored private var working: () -> Set<String> = { [] }
+    @ObservationIgnored private let runner: GHRunner
+    @ObservationIgnored private let injected: Bool
+    @ObservationIgnored var clock: () -> Date = { .now }
+    /// Number of gh GraphQL requests made (tests, logging).
+    @ObservationIgnored private(set) var requestCount = 0
     nonisolated private static let log = Logger(subsystem: "Clawban", category: "PullRequests")
 
-    static let openTTL: TimeInterval = 60
-    static let closedTTL: TimeInterval = 30 * 60
-    static let failureBackoff: TimeInterval = 5 * 60
+    /// `runner` replaces gh (tests); with one, gh is never looked up.
+    init(runner: GHRunner? = nil) {
+        injected = runner != nil
+        self.runner = runner ?? { gh, args in await PullRequestCache.runFull(gh, args, timeout: 30) }
+    }
 
     func box(_ url: String) -> PRDetailsBox {
         if let b = boxes[url] { return b }
@@ -327,15 +479,22 @@ final class PullRequestCache {
 
     private func store(_ d: PRDetails, for url: String) {
         let b = box(url)
+        if let old = b.details, old != d { changedAt[url] = clock() }
         if b.details != d { b.details = d }
-        fetchedAt[url] = .now
+        fetchedAt[url] = clock()
         failedAt[url] = nil
     }
 
-    /// Polls the PRs `urls` returns, every 15 s, fetching the stale ones.
-    func start(urls: @escaping () -> [String]) {
+    /// Turns fetching on for the PRs `urls` returns, without the poll loop (`start` adds it).
+    func activate(urls: @escaping () -> [String], working: @escaping () -> Set<String> = { [] }) {
         self.urls = urls
+        self.working = working
         isLive = true
+    }
+
+    /// Polls the PRs `urls` returns, every 15 s, fetching the ones whose time has come.
+    func start(urls: @escaping () -> [String], working: @escaping () -> Set<String> = { [] }) {
+        activate(urls: urls, working: working)
         loop?.cancel()
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -356,15 +515,18 @@ final class PullRequestCache {
 
     func refresh(_ list: [String], force: Bool) async {
         guard isLive else { return }
-        let now = Date.now
-        let due = Array(Set(list)).filter { url in
-            guard !inFlight.contains(url) else { return false }
-            if let f = failedAt[url], now.timeIntervalSince(f) < Self.failureBackoff, !force { return false }
-            guard let at = fetchedAt[url] else { return true }
-            if force { return now.timeIntervalSince(at) > 5 }
-            let live = boxes[url]?.details.map { PRLogic.state(PullRequestRef(number: $0.number, url: url), $0).isLive } ?? true
-            return now.timeIntervalSince(at) > (live ? Self.openTTL : Self.closedTTL)
+        let now = clock()
+        if let p = pausedUntil {
+            guard now >= p else { return }
+            pausedUntil = nil
         }
+        let busy = working()
+        let entries = Array(Set(list)).sorted().filter { !inFlight.contains($0) }.map { url in
+            PRPolling.Entry(url: url, fetchedAt: fetchedAt[url], failedAt: failedAt[url],
+                            interval: PRPolling.interval(boxes[url]?.details, agentWorking: busy.contains(url),
+                                                         changedAt: changedAt[url], now: now))
+        }
+        let due = PRPolling.select(entries, force: force, now: now)
         guard !due.isEmpty, let gh = await usableGH() else { return }
         inFlight.formUnion(due)
         isRefreshing = true
@@ -372,18 +534,41 @@ final class PullRequestCache {
             inFlight.subtract(due)
             isRefreshing = !inFlight.isEmpty
         }
-        // A few at a time: each gh call is a GraphQL round trip.
-        for chunk in stride(from: 0, to: due.count, by: 4).map({ Array(due[$0..<min($0 + 4, due.count)]) }) {
-            let results = await withTaskGroup(of: (String, PRDetails?).self) { group in
-                for url in chunk { group.addTask { (url, await Self.fetch(gh: gh, url: url)) } }
-                var out: [(String, PRDetails?)] = []
-                for await r in group { out.append(r) }
-                return out
-            }
-            for (url, d) in results {
-                if let d { store(d, for: url) } else { failedAt[url] = .now }
-            }
+        for chunk in PRQuery.chunks(due) {
+            guard pausedUntil == nil else { break }
+            await fetch(chunk, gh: gh)
         }
+    }
+
+    /// One GraphQL request for `urls` (at most `PRQuery.batchSize`).
+    private func fetch(_ urls: [String], gh: String) async {
+        let batch = PRQuery.build(urls)
+        for url in batch.invalid { failedAt[url] = clock() }
+        guard !batch.slots.isEmpty else { return }
+        requestCount += 1
+        let out = await runner(gh, ["api", "graphql", "-f", "query=\(batch.query)"])
+        let now = clock()
+        let result = PRQuery.parse(Data(out.stdout.utf8), batch: batch)
+        if let rl = result?.rateLimit, let until = PRPolling.pause(after: rl, now: now) {
+            pause(until: until, reason: "\(rl.remaining) GraphQL points left")
+        }
+        guard let result else {
+            if PRQuery.isRateLimited(out.stderr + out.stdout) {
+                pause(until: now.addingTimeInterval(PRPolling.errorPause), reason: "rate limited")
+            } else {
+                Self.log.info("gh api graphql failed (\(out.status)): \(out.stderr.prefix(200), privacy: .public)")
+                for url in batch.slots.keys { failedAt[url] = now }
+            }
+            return
+        }
+        for (url, d) in result.details { store(d, for: url) }
+        for url in result.missing { failedAt[url] = now }
+    }
+
+    private func pause(until: Date, reason: String) {
+        if let p = pausedUntil, p >= until { return }
+        pausedUntil = until
+        Self.log.info("PR fetches paused until \(until, privacy: .public): \(reason, privacy: .public)")
     }
 
     // MARK: gh
@@ -392,6 +577,7 @@ final class PullRequestCache {
     /// with `recheck`. Never runs gh before `start` (demo runs and tests).
     func usableGH(recheck: Bool = false) async -> String? {
         guard isLive else { return nil }
+        if injected { gh = .ready; return "gh" }
         if gh == .ready, let ghPath { return ghPath }
         if !recheck, let at = ghCheckedAt, Date.now.timeIntervalSince(at) < 600 { return nil }
         ghCheckedAt = .now
@@ -412,24 +598,17 @@ final class PullRequestCache {
         return status == 0 && path.hasPrefix("/") && FileManager.default.isExecutableFile(atPath: path) ? path : nil
     }
 
-    nonisolated static func fetch(gh: String, url: String) async -> PRDetails? {
-        let (status, out) = await run(gh, ["pr", "view", url, "--json", PRLogic.ghFields], timeout: 30)
-        guard status == 0 else {
-            log.info("gh pr view \(url, privacy: .public) failed: \(out.prefix(200), privacy: .public)")
-            return nil
-        }
-        guard let d = PRLogic.parse(ghJSON: Data(out.utf8)) else { return nil }
-        // `gh pr view` has no merge queue field, so open PRs get one small GraphQL call. Failure is non-fatal.
-        guard d.state == "open", !d.isDraft, let (o, r, n) = PRLogic.repoParts(url) else { return d }
-        let (qs, qout) = await run(gh, ["api", "graphql", "-F", "o=\(o)", "-F", "r=\(r)", "-F", "n=\(n)",
-                                        "-f", "query=\(PRLogic.queueQuery)"], timeout: 30)
-        return qs == 0 ? PRLogic.applyQueue(Data(qout.utf8), to: d) : d
-    }
-
     /// Runs a process off the main thread, in `cwd` when given. Returns its exit status and stdout (stderr when
     /// it failed).
     nonisolated static func run(_ exe: String, _ args: [String], cwd: String? = nil,
                                 timeout: TimeInterval) async -> (Int32, String) {
+        let o = await runFull(exe, args, cwd: cwd, timeout: timeout)
+        return (o.status, o.status == 0 ? o.stdout : o.stderr)
+    }
+
+    /// Runs a process off the main thread, in `cwd` when given, and returns its status, stdout and stderr.
+    nonisolated static func runFull(_ exe: String, _ args: [String], cwd: String? = nil,
+                                    timeout: TimeInterval) async -> GHOutput {
         await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .utility).async {
                 let p = Process()
@@ -446,7 +625,7 @@ final class PullRequestCache {
                 p.standardError = err
                 p.standardInput = FileHandle.nullDevice
                 do { try p.run() } catch {
-                    cont.resume(returning: (-1, error.localizedDescription))
+                    cont.resume(returning: GHOutput(status: -1, stdout: "", stderr: error.localizedDescription))
                     return
                 }
                 let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
@@ -459,8 +638,8 @@ final class PullRequestCache {
                 group.wait()
                 p.waitUntilExit()
                 killer.cancel()
-                let status = p.terminationStatus
-                cont.resume(returning: (status, String(decoding: status == 0 ? outData : errData, as: UTF8.self)))
+                cont.resume(returning: GHOutput(status: p.terminationStatus, stdout: String(decoding: outData, as: UTF8.self),
+                                                stderr: String(decoding: errData, as: UTF8.self)))
             }
         }
     }

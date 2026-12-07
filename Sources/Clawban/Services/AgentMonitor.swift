@@ -93,7 +93,11 @@ final class AgentMonitor {
                 try? await Task.sleep(for: .seconds(5))
             }
         }
-        prs.start { [store] in store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] } }
+        prs.start(urls: { [store] in store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] } },
+                  working: { [store] in
+                      Set(store.cardsWithAgents.filter { $0.agent?.status.isActive == true }
+                          .flatMap { $0.agent?.pullRequests.map(\.url) ?? [] })
+                  })
     }
 
     // MARK: Starting work
