@@ -146,6 +146,7 @@ struct BoardView: View {
                     .padding(.vertical, 12)
                     .frame(maxHeight: .infinity, alignment: .top)
                     .background(EnclosingScrollViewReader { drag.scrollView = $0 })
+                    .background(BoardScrollMemoryReader(boardID: board.id))
                     .background { closeCardTarget }
                     CardPanelInsetSpacer(layout: panelLayout)
                 }

@@ -338,3 +338,103 @@ struct DropGap: View {
             .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
     }
 }
+
+/// Remembers a board's horizontal scroll offset (`BoardScrollStore`) and puts it back when the board
+/// is shown again. Restores once per appearance: as soon as the columns have laid out wide enough,
+/// or never if the user starts scrolling first. Recording only starts after that, so the initial
+/// layout at x = 0 can't overwrite the saved offset.
+struct BoardScrollMemoryReader: NSViewRepresentable {
+    var boardID: UUID
+
+    func makeNSView(context: Context) -> NSView { Probe(boardID: boardID) }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    final class Probe: NSView {
+        let boardID: UUID
+        private weak var scrollView: NSScrollView?
+        private var observers: [NSObjectProtocol] = []
+        private var target: Double = 0
+        private var restoring = false
+        private var deadline: Task<Void, Never>?
+
+        init(boardID: UUID) { self.boardID = boardID; super.init(frame: .zero) }
+        required init?(coder: NSCoder) { fatalError() }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, scrollView == nil, let sv = enclosingScrollView else { return }
+            attach(to: sv)
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            if newWindow == nil { detach() }
+            super.viewWillMove(toWindow: newWindow)
+        }
+
+        private func attach(to sv: NSScrollView) {
+            scrollView = sv
+            let clip = sv.contentView
+            clip.postsBoundsChangedNotifications = true
+            let center = NotificationCenter.default
+            target = MainActor.assumeIsolated { BoardScrollStore.shared.offset(for: boardID) }
+            restoring = target > 0
+            observers.append(center.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.boundsChanged() }
+            })
+            if let doc = sv.documentView {
+                doc.postsFrameChangedNotifications = true
+                observers.append(center.addObserver(forName: NSView.frameDidChangeNotification, object: doc, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.tryRestore() }
+                })
+            }
+            // The user took over: leave their scrolling alone.
+            observers.append(center.addObserver(forName: NSScrollView.willStartLiveScrollNotification, object: sv, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.finishRestoring() }
+            })
+            guard restoring else { return }
+            tryRestore()
+            deadline = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1.5))
+                guard !Task.isCancelled else { return }
+                self?.tryRestore(force: true)
+            }
+        }
+
+        /// Scrolls to the saved offset if the content is wide enough (or `force`, clamped, when we give up waiting).
+        private func tryRestore(force: Bool = false) {
+            guard restoring, let sv = scrollView, let doc = sv.documentView else { return }
+            let clip = sv.contentView
+            let content = Double(doc.frame.width), viewport = Double(clip.bounds.width)
+            guard force || BoardScrollOffsets.isReachable(target, contentWidth: content, viewportWidth: viewport) else { return }
+            let x = BoardScrollOffsets.clamp(target, contentWidth: content, viewportWidth: viewport)
+            clip.scroll(to: NSPoint(x: x, y: clip.bounds.minY))
+            sv.reflectScrolledClipView(clip)
+            finishRestoring()
+        }
+
+        private func finishRestoring() {
+            restoring = false
+            deadline?.cancel()
+            deadline = nil
+        }
+
+        private func boundsChanged() {
+            guard !restoring, let clip = scrollView?.contentView else { return }
+            BoardScrollStore.shared.set(Double(clip.bounds.minX), for: boardID)
+        }
+
+        private func detach() {
+            if !restoring, let clip = scrollView?.contentView {
+                MainActor.assumeIsolated {
+                    BoardScrollStore.shared.set(Double(clip.bounds.minX), for: boardID)
+                    BoardScrollStore.shared.flush()
+                }
+            }
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            deadline?.cancel()
+            scrollView = nil
+        }
+    }
+}
