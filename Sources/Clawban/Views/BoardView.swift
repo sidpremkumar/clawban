@@ -741,6 +741,11 @@ struct CardView: View {
                     .help(card.autoMoveOffByMove == true ? "Auto-move off: you moved this card out of Done"
                                                           : "Auto-move off: this card stays where you put it")
             }
+            if let col = store.pinnedLinearColumn(card) {
+                Chip(text: "Linear: \(col.name)", tint: Theme.textFaint, symbol: "pin")
+                    .help("Auto-move is off, so Clawban kept this card here. Linear has it in \(col.name). "
+                          + "Move the card to set Linear, or turn auto-move back on to follow Linear.")
+            }
             if let l = card.linearIssue, let url = URL(string: l.url) {
                 Button { NSWorkspace.shared.open(url) } label: {
                     Image(systemName: "arrow.up.right.square").font(.system(size: 11)).foregroundStyle(Theme.textFaint)

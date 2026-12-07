@@ -533,6 +533,8 @@ final class AppStore {
         guard fromColumn != columnID else { save(); return }
         data.cards[i].columnID = columnID
         data.cards[i].updatedAt = .now
+        // The move is pushed to Linear, so Linear will agree with the card again.
+        data.cards[i].linear?.pinnedStateID = nil
         if byUser, let b = board(boardID) { Self.stopAutoMoveIfReopened(&data.cards[i], from: fromColumn, board: b) }
         let syncs = Self.syncs(data.cards[i], board(boardID))
         if syncs { data.cards[i].dirty = true }
@@ -558,7 +560,25 @@ final class AppStore {
         guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
         data.cards[i].autoMove = on ? nil : false
         data.cards[i].autoMoveOffByMove = nil
+        // Turned back on: follow Linear again, catching up with a status change made while pinned.
+        if on, let stateID = data.cards[i].linear?.pinnedStateID {
+            data.cards[i].linear?.pinnedStateID = nil
+            let card = data.cards[i]
+            if let col = board(card.boardID)?.columns.first(where: { $0.linearStateID == stateID }), col.id != card.columnID {
+                save()
+                moveCard(cardID, toColumn: col.id)
+                return
+            }
+        }
         save()
+    }
+
+    /// The column Linear has a pinned card in, when that differs from where the card sits.
+    func pinnedLinearColumn(_ card: Card) -> BoardColumn? {
+        guard card.autoMove == false, let stateID = card.linear?.pinnedStateID,
+              let col = board(card.boardID)?.columns.first(where: { $0.linearStateID == stateID }),
+              col.id != card.columnID else { return nil }
+        return col
     }
 
     func moveCard(_ cardID: UUID, toRole role: ColumnRole) {

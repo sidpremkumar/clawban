@@ -233,6 +233,9 @@ struct CardLinear: Codable, Hashable {
     var url: String
     /// Linear's `updatedAt` the last time we saw or wrote the issue.
     var remoteUpdatedAt: Date?
+    /// Linear's workflow state when it differs from the card's column because the card is pinned (auto-move
+    /// off): sync left the card where the user put it. Nil when they agree.
+    var pinnedStateID: String?
 }
 
 /// Thread status values from T3 Code.

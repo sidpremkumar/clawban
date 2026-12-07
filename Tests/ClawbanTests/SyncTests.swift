@@ -268,3 +268,70 @@ final class T3WaitingRequestsTests: XCTestCase {
         XCTAssertEqual(T3WaitingRequests.summarize([]), T3WaitingRequests.Waiting(count: 0, title: nil))
     }
 }
+
+/// A card with auto-move off stays where the user put it when Linear's status changes.
+extension SyncTests {
+    func testPinnedCardIgnoresLinearStatus() {
+        let store = tempStore()
+        let sync = LinearSync(store: store)
+        let board = linearBoard(store, sync)
+        sync.pull(boardID: board.id, issues: [issue("1", title: "A", state: "s-prog", updated: "2026-12-01T10:00:00.000Z")])
+        let card = store.cards(in: board.id)[0]
+        store.setAutoMove(false, cardID: card.id)
+
+        // Linear's GitHub integration marks it Done on merge: the card stays, with the hint.
+        sync.pull(boardID: board.id, issues: [issue("1", title: "A", state: "s-done", updated: "2026-12-02T10:00:00.000Z")])
+        var c = store.card(card.id)!
+        XCTAssertEqual(c.columnID, board.columns[1].id)
+        XCTAssertEqual(c.linear?.pinnedStateID, "s-done")
+        XCTAssertEqual(store.pinnedLinearColumn(c)?.name, "Done")
+        XCTAssertFalse(c.dirty, "pinning doesn't push the card's column back to Linear on its own")
+
+        // Linear agrees again: the hint goes.
+        sync.pull(boardID: board.id, issues: [issue("1", title: "A", state: "s-prog", updated: "2026-12-03T10:00:00.000Z")])
+        c = store.card(card.id)!
+        XCTAssertNil(c.linear?.pinnedStateID)
+        XCTAssertNil(store.pinnedLinearColumn(c))
+    }
+
+    func testTurningAutoMoveBackOnFollowsLinear() {
+        let store = tempStore()
+        let sync = LinearSync(store: store)
+        let board = linearBoard(store, sync)
+        sync.pull(boardID: board.id, issues: [issue("1", title: "A", state: "s-prog", updated: "2026-12-01T10:00:00.000Z")])
+        let card = store.cards(in: board.id)[0]
+        store.setAutoMove(false, cardID: card.id)
+        sync.pull(boardID: board.id, issues: [issue("1", title: "A", state: "s-done", updated: "2026-12-02T10:00:00.000Z")])
+
+        store.setAutoMove(true, cardID: card.id)
+        let c = store.card(card.id)!
+        XCTAssertEqual(c.columnID, board.columns[3].id)
+        XCTAssertNil(c.linear?.pinnedStateID)
+        XCTAssertTrue(c.movesWithAgent)
+    }
+
+    func testUserMoveClearsPinHint() {
+        let store = tempStore()
+        let sync = LinearSync(store: store)
+        let board = linearBoard(store, sync)
+        sync.pull(boardID: board.id, issues: [issue("1", title: "A", state: "s-prog", updated: "2026-12-01T10:00:00.000Z")])
+        let card = store.cards(in: board.id)[0]
+        store.setAutoMove(false, cardID: card.id)
+        sync.pull(boardID: board.id, issues: [issue("1", title: "A", state: "s-done", updated: "2026-12-02T10:00:00.000Z")])
+
+        store.moveCard(card.id, toColumn: board.columns[2].id, byUser: true)
+        let c = store.card(card.id)!
+        XCTAssertNil(c.linear?.pinnedStateID)
+        XCTAssertTrue(c.dirty, "the move goes to Linear")
+    }
+
+    func testCardsWithAutoMoveOnStillFollowLinear() {
+        let store = tempStore()
+        let sync = LinearSync(store: store)
+        let board = linearBoard(store, sync)
+        sync.pull(boardID: board.id, issues: [issue("1", title: "A", state: "s-prog", updated: "2026-12-01T10:00:00.000Z")])
+        let card = store.cards(in: board.id)[0]
+        sync.pull(boardID: board.id, issues: [issue("1", title: "A", state: "s-done", updated: "2026-12-02T10:00:00.000Z")])
+        XCTAssertEqual(store.card(card.id)!.columnID, board.columns[3].id)
+    }
+}

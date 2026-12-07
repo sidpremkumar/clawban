@@ -247,10 +247,17 @@ final class LinearSync {
                     c.priority = Priority(rawValue: issue.priority) ?? .none
                     c.dueDate = LinearDates.fromDay(issue.dueDate)
                     c.labels = labels
-                    if c.columnID != columnID {
-                        // Entering a column: to its top, like every other move.
-                        c.sortOrder = AppStore.topSortOrder(data.cards, boardID: boardID, columnID: columnID, excluding: c.id)
-                        c.columnID = columnID
+                    if c.autoMove == false && c.columnID != columnID {
+                        // Pinned (auto-move off): Linear's status changes (e.g. Linear's GitHub integration
+                        // marking it Done on merge) don't move the card. Remember Linear's state for the hint.
+                        c.linear?.pinnedStateID = issue.state.id
+                    } else {
+                        c.linear?.pinnedStateID = nil
+                        if c.columnID != columnID {
+                            // Entering a column: to its top, like every other move.
+                            c.sortOrder = AppStore.topSortOrder(data.cards, boardID: boardID, columnID: columnID, excluding: c.id)
+                            c.columnID = columnID
+                        }
                     }
                     c.linear?.remoteUpdatedAt = remoteDate
                     c.linear?.identifier = issue.identifier
