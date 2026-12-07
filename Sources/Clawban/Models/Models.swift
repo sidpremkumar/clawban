@@ -380,6 +380,8 @@ struct Card: Codable, Identifiable, Hashable {
     var isLocalOnly: Bool { localOnly == true }
     /// The Linear issue this card is about: the synced one, else the one it was imported from.
     var linearIssue: CardLinear? { linear ?? importedFrom }
+    /// "Link Linear Ticket…" applies: the card has no issue yet (synced or referenced), on any board.
+    var canLinkLinearIssue: Bool { linearIssue == nil && !pendingArchive }
     /// For UI toggles: stores true or nil, never false.
     var isHandsOffBinding: Bool {
         get { isHandsOff }

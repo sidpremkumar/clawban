@@ -51,7 +51,7 @@ struct CardDetailView: View {
                     PanelSection(title: "Notes") {
                         NotesField(text: binding(card, \.notes))
                     }
-                    if board.isLinear || card.importedFrom != nil { linearSection(card) }
+                    if board.isLinear || card.linearIssue != nil || card.canLinkLinearIssue { linearSection(card, board) }
                     agentSection(card, board)
                     deleteButton(card)
                 }
@@ -188,7 +188,7 @@ struct CardDetailView: View {
 
     // MARK: Linear
 
-    private func linearSection(_ card: Card) -> some View {
+    private func linearSection(_ card: Card, _ board: Board) -> some View {
         PanelSection(title: "Linear") {
             if let l = card.linearIssue {
                 PanelRow(label: "Issue") {
@@ -200,12 +200,15 @@ struct CardDetailView: View {
                     }
                 }
                 if card.linear == nil {
-                    Label("Imported: edits here stay on this board and never sync", systemImage: "square.and.arrow.down")
+                    Label("Not synced: edits here stay on this board and never reach Linear", systemImage: "square.and.arrow.down")
                         .font(.system(size: 12)).foregroundStyle(Theme.textDim)
                 } else if card.dirty {
                     Label("Local changes waiting to sync", systemImage: "icloud.and.arrow.up")
                         .font(.system(size: 12)).foregroundStyle(Theme.textDim)
                 }
+            } else if !board.isLinear {
+                linkTicketButton(card, help: "Attach a Linear ticket to this card for reference, or move the card to "
+                                 + "the Linear board that syncs the ticket. Nothing is sent to Linear.")
             } else if card.isLocalOnly {
                 Label("Local only: not synced to Linear", systemImage: "icloud.slash")
                     .font(.system(size: 12)).foregroundStyle(Theme.textDim)
@@ -226,13 +229,14 @@ struct CardDetailView: View {
         .sheet(item: $linkTarget) { target in LinkLinearIssueSheet(cardID: target.cardID) }
     }
 
-    private func linkTicketButton(_ card: Card) -> some View {
+    private func linkTicketButton(_ card: Card,
+                                  help: String = "Link this card to an existing Linear ticket instead. Nothing is sent to Linear.") -> some View {
         Button { linkTarget = LinkTarget(cardID: card.id) } label: {
             Label("Link Linear Ticket…", systemImage: "link")
         }
         .buttonStyle(CardButtonStyle())
         .disabled(card.pendingArchive)
-        .help("Link this card to an existing Linear ticket instead. Nothing is sent to Linear.")
+        .help(help)
     }
 
     // MARK: Agent

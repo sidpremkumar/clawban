@@ -148,14 +148,144 @@ final class LinkLinearIssueTests: XCTestCase {
         XCTAssertNil(store.card(card.id)?.linear)
     }
 
-    func testNonLinearBoardRefused() throws {
-        let board = store.addBoard(Board(name: "Home", columns: Board.personalColumns()))
+    // MARK: Personal boards
+
+    /// A card on a personal board ("Misc"), in Doing, with an agent working in the board's T3 project.
+    private func personalCard(boardT3: T3Link? = nil) throws -> (Board, Card) {
+        var b = Board(name: "Misc", columns: Board.personalColumns())
+        b.t3 = boardT3
+        let board = store.addBoard(b)
+        let doing = try XCTUnwrap(board.column(for: .inProgress)).id
+        var c = try XCTUnwrap(store.addCard(title: "Chores", boardID: board.id, columnID: doing, notes: "my notes",
+                                            priority: .high))
+        c.labels = ["home"]
+        c.agent = CardAgent(threadID: "thread-1", status: .running)
+        c.prLabels = ["agent"]
+        store.updateCard(c)
+        return (board, try XCTUnwrap(store.card(c.id)))
+    }
+
+    func testPersonalBoardLinkAddsReferenceAndKeepsDetails() throws {
+        let (board, card) = try personalCard()
+        XCTAssertTrue(card.canLinkLinearIssue)
+        try store.linkLinearIssue(cardID: card.id, issue: issue(dueDate: "2026-12-31"), useTicketTitle: false)
+        let linked = try XCTUnwrap(store.card(card.id))
+        XCTAssertEqual(linked.importedFrom?.issueID, "issue-1")
+        XCTAssertEqual(linked.linearIssue?.identifier, "PLA-1745", "Chip, Open/Copy and ⌘K use linearIssue")
+        XCTAssertEqual(linked.linearIssue?.url, "https://linear.app/acme/issue/PLA-1745/slug")
+        XCTAssertNil(linked.linear, "Nothing syncs on a personal board")
+        XCTAssertFalse(linked.dirty)
+        XCTAssertFalse(AppStore.syncs(linked, board))
+        XCTAssertFalse(linked.canLinkLinearIssue)
+        XCTAssertEqual(linked.boardID, board.id)
+        XCTAssertEqual(linked.columnID, card.columnID, "Keeps its column")
+        XCTAssertEqual(linked.notes, "my notes")
+        XCTAssertEqual(linked.priority, .high)
+        XCTAssertEqual(linked.labels, ["home"])
+        XCTAssertNil(linked.dueDate)
+        XCTAssertEqual(linked.title, "Chores")
+        XCTAssertEqual(linked.agent?.threadID, "thread-1")
+    }
+
+    func testPersonalBoardTitleFollowsCheckbox() throws {
+        let (_, card) = try personalCard()
+        var c = card
+        c.titleFollowsThread = true
+        store.updateCard(c)
+        try store.linkLinearIssue(cardID: card.id, issue: issue(), useTicketTitle: true)
+        let linked = try XCTUnwrap(store.card(card.id))
+        XCTAssertEqual(linked.title, "Ticket title")
+        XCTAssertNil(linked.titleFollowsThread)
+        XCTAssertEqual(linked.notes, "my notes")
+    }
+
+    func testPersonalBoardDuplicates() throws {
+        // A synced copy elsewhere doesn't block a reference here.
+        let platform = linearBoard()
+        let synced = try localCard(on: platform)
+        try store.linkLinearIssue(cardID: synced.id, issue: issue(), useTicketTitle: false)
+        let (board, card) = try personalCard()
+        XCTAssertNoThrow(try store.linkLinearIssue(cardID: card.id, issue: issue(), useTicketTitle: false))
+        // A second reference on the same personal board is refused.
         let col = try XCTUnwrap(board.columns.first).id
-        let card = try XCTUnwrap(store.addCard(title: "Chores", boardID: board.id, columnID: col))
-        assertRefused({ try store.linkLinearIssue(cardID: card.id, issue: issue(), useTicketTitle: true) },
-                      containing: "Only cards on a Linear board")
-        XCTAssertNil(store.card(card.id)?.linear)
-        XCTAssertEqual(store.card(card.id)?.title, "Chores")
+        let second = try XCTUnwrap(store.addCard(title: "Second", boardID: board.id, columnID: col))
+        assertRefused({ try store.linkLinearIssue(cardID: second.id, issue: issue(), useTicketTitle: true) },
+                      containing: "already on this board")
+        XCTAssertNil(store.card(second.id)?.linearIssue)
+        XCTAssertEqual(store.card(second.id)?.title, "Second")
+    }
+
+    func testMoveToLinearBoardSyncsAndKeepsAgent() throws {
+        let project = T3Link(projectID: "p-misc", projectTitle: "misc", workspaceRoot: "/nonexistent/misc")
+        let (personal, card) = try personalCard(boardT3: project)
+        let platform = linearBoard()
+        // A personal copy of the issue elsewhere doesn't block the move.
+        let other = store.addBoard(Board(name: "Notes", columns: Board.personalColumns()))
+        _ = try store.importLinearIssue(issue(), boardID: other.id)
+
+        try store.linkLinearIssue(cardID: card.id, issue: issue(dueDate: "2026-12-31"), useTicketTitle: false,
+                                  moveTo: platform.id)
+        let moved = try XCTUnwrap(store.card(card.id))
+        XCTAssertEqual(moved.boardID, platform.id)
+        XCTAssertEqual(moved.columnID, platform.columns.first { $0.linearStateID == "s-prog" }?.id, "The issue's status column")
+        XCTAssertEqual(moved.linear?.issueID, "issue-1")
+        XCTAssertNil(moved.importedFrom)
+        XCTAssertFalse(moved.dirty, "Linking pushes nothing")
+        XCTAssertFalse(moved.isLocalOnly)
+        XCTAssertTrue(AppStore.syncs(moved, store.board(platform.id)))
+        XCTAssertEqual(moved.notes, "From Linear")
+        XCTAssertEqual(moved.priority, Priority(rawValue: 2))
+        XCTAssertEqual(moved.labels, ["bug"])
+        XCTAssertEqual(moved.dueDate, LinearDates.fromDay("2026-12-31"))
+        XCTAssertEqual(moved.title, "Chores")
+        XCTAssertEqual(moved.agent?.threadID, "thread-1")
+        XCTAssertEqual(moved.agent?.status, .running)
+        XCTAssertEqual(moved.prLabels, ["agent"])
+        XCTAssertEqual(moved.t3, project, "The agent keeps the project it was started in")
+        XCTAssertTrue(store.cards(in: personal.id).isEmpty)
+        XCTAssertEqual(store.cards(in: platform.id).map(\.id), [card.id])
+    }
+
+    func testMoveRefusesIssueSyncedOnTargetBoard() throws {
+        let platform = linearBoard()
+        let synced = try localCard(on: platform, title: "Already here")
+        try store.linkLinearIssue(cardID: synced.id, issue: issue(), useTicketTitle: false)
+        let (personal, card) = try personalCard()
+        XCTAssertEqual(store.cardSyncing(issueID: "issue-1", except: card.id)?.id, synced.id)
+        assertRefused({ try store.linkLinearIssue(cardID: card.id, issue: issue(), useTicketTitle: true, moveTo: platform.id) },
+                      containing: "already on \"Platform\"")
+        let unchanged = try XCTUnwrap(store.card(card.id))
+        XCTAssertEqual(unchanged.boardID, personal.id)
+        XCTAssertEqual(unchanged.columnID, card.columnID)
+        XCTAssertNil(unchanged.linearIssue)
+        XCTAssertEqual(unchanged.title, "Chores")
+        XCTAssertEqual(unchanged.notes, "my notes")
+    }
+
+    func testMoveRefusesNonLinearTarget() throws {
+        let (_, card) = try personalCard()
+        let other = store.addBoard(Board(name: "Home", columns: Board.personalColumns()))
+        assertRefused({ try store.linkLinearIssue(cardID: card.id, issue: issue(), useTicketTitle: true, moveTo: other.id) },
+                      containing: "isn't a Linear board")
+        XCTAssertNil(store.card(card.id)?.linearIssue)
+    }
+
+    func testSyncingBoardLookup() {
+        func board(_ name: String, team: String, project: String? = nil) -> Board {
+            Board(name: name, columns: [], linear: LinearLink(teamID: team, teamKey: "K", teamName: team, projectID: project))
+        }
+        let personal = Board(name: "Misc", columns: Board.personalColumns())
+        let design = board("Design", team: "design")
+        let platform = board("Platform", team: "t")
+        let infra = board("Infra", team: "t", project: "p1")
+        let other = board("Other", team: "t", project: "p2")
+        let boards = [personal, design, platform, infra, other]
+        XCTAssertEqual(AppStore.syncingBoard(for: issue(), in: boards)?.name, "Platform", "Team-wide board; not other projects")
+        XCTAssertEqual(AppStore.syncingBoard(for: issue(project: "p1"), in: boards)?.name, "Infra", "The project's board wins")
+        XCTAssertEqual(AppStore.syncingBoard(for: issue(project: "p3"), in: boards)?.name, "Platform")
+        XCTAssertEqual(AppStore.syncingBoard(for: issue(project: "p2"), in: [personal, other])?.name, "Other")
+        XCTAssertNil(AppStore.syncingBoard(for: issue(project: "p1"), in: [personal, other]), "Wrong project")
+        XCTAssertNil(AppStore.syncingBoard(for: issue(team: "nope"), in: boards), "No board of the team")
     }
 
     func testCardWithIssueRefused() throws {

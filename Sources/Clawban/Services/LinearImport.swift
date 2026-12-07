@@ -106,7 +106,7 @@ enum LinearImport {
         return true
     }
 
-    /// "Link Linear Ticket…": `card` (on Linear board `board`, with no issue yet) linked to `issue`. The card takes the
+    /// "Link Linear Ticket…" on a Linear board: `card` (on Linear board `board`, with no issue yet) linked to `issue`. The card takes the
     /// issue's description, priority, due date, labels and status column, and its title when `useTicketTitle`, so it
     /// matches the issue and nothing is pushed: it's left not dirty, and its `remoteUpdatedAt` is the issue's, so the
     /// next pull leaves it alone until the issue changes in Linear. Duplicate checks are the store's.
@@ -147,6 +147,25 @@ enum LinearImport {
         if let column = board.columns.first(where: { $0.linearStateID == issue.state.id })?.id, column != c.columnID {
             c.sortOrder = topSortOrder(column)
             c.columnID = column
+        }
+        c.updatedAt = .now
+        return c
+    }
+
+    /// "Link Linear Ticket…" on a personal board: `card` with `issue` attached as a reference (`Card.importedFrom`,
+    /// the shape of an imported copy). Nothing syncs there, so the card keeps its notes, priority, due date, labels
+    /// and column; it takes the ticket's title only when `useTicketTitle`. Duplicate checks are the store's.
+    static func referenced(_ card: Card, to issue: LinearIssueDetail, useTicketTitle: Bool) throws -> Card {
+        if let l = card.linearIssue {
+            throw LinearError(message: "This card is already linked to \(l.identifier).")
+        }
+        var c = card
+        c.importedFrom = CardLinear(issueID: issue.id, identifier: issue.identifier, url: issue.url,
+                                    remoteUpdatedAt: LinearDates.parse(issue.updatedAt))
+        if useTicketTitle {
+            c.title = issue.title
+            // The thread's title would replace the ticket's.
+            c.titleFollowsThread = nil
         }
         c.updatedAt = .now
         return c

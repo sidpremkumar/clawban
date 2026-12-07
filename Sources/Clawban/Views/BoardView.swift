@@ -1035,7 +1035,7 @@ struct CardMenu: View {
         if board.isLinear && card.isLocalOnly && card.linear == nil {
             Button("Create Linear Ticket", systemImage: "icloud.and.arrow.up") { store.createLinearTicket(for: card.id) }
         }
-        if board.isLinear && card.linear == nil && !card.pendingArchive {
+        if card.canLinkLinearIssue {
             Button("Link Linear Ticket…", systemImage: "link") {
                 NotificationCenter.default.post(name: .linkLinearIssue, object: card.id)
             }

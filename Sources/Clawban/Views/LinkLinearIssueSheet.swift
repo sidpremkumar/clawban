@@ -6,9 +6,10 @@ struct LinkTarget: Identifiable {
     var cardID: UUID
 }
 
-/// "Link Linear Ticket…": attach an existing Linear issue to a card on a Linear board that has none. Paste an
-/// identifier or URL, or search by title; the issue is fetched (read-only) to confirm before linking. Linking sends
-/// nothing to Linear.
+/// "Link Linear Ticket…": attach an existing Linear issue to a card that has none. Paste an identifier or URL, or
+/// search by title; the issue is fetched (read-only) to confirm before linking. Linking sends nothing to Linear.
+/// On a Linear board the card syncs with the issue. On a personal board the issue is attached as a reference (like
+/// an imported copy), or, when a Linear board syncs the issue, the card can move there and sync instead.
 struct LinkLinearIssueSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(LinearSync.self) private var linear
@@ -21,6 +22,8 @@ struct LinkLinearIssueSheet: View {
     @State private var fetching: String?
     @State private var candidate: LinearIssueDetail?
     @State private var useTicketTitle = true
+    /// Personal boards: move the card to `syncTarget` and sync, rather than keep a reference here.
+    @State private var moveToSyncingBoard = true
     @State private var error: String?
     @FocusState private var fieldFocused: Bool
 
@@ -29,7 +32,28 @@ struct LinkLinearIssueSheet: View {
     private var card: Card? { store.card(cardID) }
     private var board: Board? { card.flatMap { store.board($0.boardID) } }
     /// A card waiting for its issue to be created could be mid-push: linking then could create a second issue.
-    private var waitingForSync: Bool { card.map { !$0.isLocalOnly } == true && linear.isSyncing }
+    private var waitingForSync: Bool {
+        board?.isLinear == true && card.map { !$0.isLocalOnly } == true && linear.isSyncing
+    }
+    private var isPersonal: Bool { board.map { !$0.isLinear } ?? false }
+    /// Personal boards: the Linear board that would sync the fetched issue, if any.
+    private var syncTarget: Board? {
+        guard isPersonal, let candidate else { return nil }
+        return store.syncingBoard(for: candidate)
+    }
+    /// A card that already syncs the fetched issue: the card can't move to sync it too.
+    private var syncedCopy: Card? {
+        guard let candidate else { return nil }
+        return store.cardSyncing(issueID: candidate.id, except: cardID)
+    }
+    /// Linking moves the card to `syncTarget`.
+    private var moving: Bool { moveToSyncingBoard && syncTarget != nil && syncedCopy == nil }
+    private var footnote: String {
+        if isPersonal && !moving {
+            return "Nothing is sent to Linear or synced: the card keeps its details and shows the ticket for reference."
+        }
+        return "Nothing is sent to Linear: the card takes the ticket's details and syncs from then on."
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -63,7 +87,7 @@ struct LinkLinearIssueSheet: View {
                     .textSelection(.enabled)
             }
             HStack {
-                Text("Nothing is sent to Linear: the card takes the ticket's details and syncs from then on.")
+                Text(footnote)
                     .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
@@ -72,7 +96,9 @@ struct LinkLinearIssueSheet: View {
                     .buttonStyle(CardButtonStyle())
                     .keyboardShortcut(.cancelAction)
                 if let candidate {
-                    Button { link(candidate) } label: { Label("Link \(candidate.identifier)", systemImage: "link") }
+                    Button { link(candidate) } label: {
+                        Label(moving ? "Move and Link \(candidate.identifier)" : "Link \(candidate.identifier)", systemImage: "link")
+                    }
                         .buttonStyle(CardButtonStyle(prominent: true))
                         .keyboardShortcut(.defaultAction)
                         .disabled(waitingForSync)
@@ -102,8 +128,26 @@ struct LinkLinearIssueSheet: View {
             }
             Toggle("Use ticket title", isOn: $useTicketTitle)
                 .font(.system(size: 12))
-                .help("Rename the card to the ticket's title. Off: the card keeps its title (until the ticket changes in Linear).")
-            if let card, !card.notes.isEmpty, card.notes != (issue.description ?? "") {
+                .help(isPersonal && !moving
+                      ? "Rename the card to the ticket's title. Off: the card keeps its title."
+                      : "Rename the card to the ticket's title. Off: the card keeps its title (until the ticket changes in Linear).")
+            if let target = syncTarget {
+                Toggle("Move to \(target.name) and sync with Linear", isOn: $moveToSyncingBoard)
+                    .font(.system(size: 12))
+                    .disabled(syncedCopy != nil)
+                    .help("Move the card (with its agent) to \(target.name), the board that syncs \(issue.identifier). "
+                          + "Off: the card stays here and shows the ticket for reference only.")
+                if let copy = syncedCopy {
+                    Text("\(issue.identifier) already syncs on \(store.board(copy.boardID).map { "“\($0.name)”" } ?? "another board") "
+                         + "(card “\(copy.title)”), so this card can only keep it for reference.")
+                        .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if isPersonal && !moving {
+                Text("The card keeps its notes, priority and column; only the ticket's ID and link are added.")
+                    .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+            } else if let card, !card.notes.isEmpty, card.notes != (issue.description ?? "") {
                 Text("The card's notes are replaced by the ticket's description.")
                     .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
             }
@@ -115,6 +159,7 @@ struct LinkLinearIssueSheet: View {
             }
             Button("Choose another ticket") {
                 candidate = nil
+                moveToSyncingBoard = true
                 error = nil
                 fieldFocused = true
             }
@@ -211,11 +256,17 @@ struct LinkLinearIssueSheet: View {
 
     private func link(_ issue: LinearIssueDetail) {
         error = nil
+        let target = moving ? syncTarget?.id : nil
         do {
             try withAnimation(Theme.springy) {
-                try store.linkLinearIssue(cardID: cardID, issue: issue, useTicketTitle: useTicketTitle)
+                try store.linkLinearIssue(cardID: cardID, issue: issue, useTicketTitle: useTicketTitle, moveTo: target)
             }
             dismiss()
+            if let target {
+                // Follow the card to its new board.
+                store.selectedBoardID = target
+                store.selectedCardID = cardID
+            }
         } catch {
             self.error = error.localizedDescription
         }

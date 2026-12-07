@@ -376,31 +376,102 @@ final class AppStore {
         return true
     }
 
-    /// "Link Linear Ticket…": attach an existing Linear issue to a card on a Linear board that has none (typically a
-    /// local-only card from a session started with "Create Linear ticket" off). See `LinearImport.linked` for what
-    /// the card takes from the issue. Nothing is pushed: the card is left not dirty. Refuses, rather than merging,
-    /// when another card on any board already has the issue (sync matches cards by issue across boards).
-    func linkLinearIssue(cardID: UUID, issue: LinearIssueDetail, useTicketTitle: Bool) throws {
+    /// "Link Linear Ticket…": attach an existing Linear issue to a card that has none (`Card.canLinkLinearIssue`).
+    /// Nothing is pushed to Linear in any case.
+    ///
+    /// - On a Linear board (typically a local-only card from a session started with "Create Linear ticket" off):
+    ///   the card syncs with the issue from then on. See `LinearImport.linked` for what it takes from the issue; it's
+    ///   left not dirty. Refuses, rather than merging, when another card on any board already syncs the issue (sync
+    ///   matches cards by issue across boards).
+    /// - On a personal board, with `moveTo` nil: the issue is attached as a reference, like an imported copy
+    ///   (`LinearImport.referenced`); nothing syncs. Refuses only when another card on the same board already
+    ///   refers to the issue; copies on other boards don't block.
+    /// - With `moveTo` a Linear board (from a personal board): the card moves there (keeping its agent, see `moved`)
+    ///   and links as on a Linear board. A personal copy of the issue elsewhere doesn't block; a synced one does.
+    func linkLinearIssue(cardID: UUID, issue: LinearIssueDetail, useTicketTitle: Bool, moveTo targetID: UUID? = nil) throws {
         guard let i = data.cards.firstIndex(where: { $0.id == cardID }), !data.cards[i].pendingArchive else {
             throw LinearError(message: "That card no longer exists.")
         }
-        guard let board = board(data.cards[i].boardID) else { throw LinearError(message: "That board no longer exists.") }
-        let linked = try LinearImport.linked(data.cards[i], to: issue, board: board, useTicketTitle: useTicketTitle) {
+        guard let current = board(data.cards[i].boardID) else { throw LinearError(message: "That board no longer exists.") }
+        var board = current
+        if let targetID, targetID != current.id {
+            guard let target = self.board(targetID) else { throw LinearError(message: "That board no longer exists.") }
+            guard target.isLinear else {
+                throw LinearError(message: "\"\(target.name)\" isn't a Linear board, so the card can't sync there.")
+            }
+            board = target
+        }
+        if data.cards.contains(where: { $0.id != cardID && $0.pendingArchive && $0.linear?.issueID == issue.id }) {
+            throw LinearError(message: "\(issue.identifier) was just deleted here and is still being archived in Linear. "
+                              + "Try again after the next sync.")
+        }
+        guard board.isLinear else {
+            let referenced = try LinearImport.referenced(data.cards[i], to: issue, useTicketTitle: useTicketTitle)
+            if let other = data.cards.first(where: { $0.id != cardID && $0.boardID == board.id && !$0.pendingArchive
+                                                     && $0.linearIssue?.issueID == issue.id }) {
+                throw LinearError(message: "\(issue.identifier) is already on this board (card \"\(other.title)\").")
+            }
+            data.cards[i] = referenced
+            save()
+            return
+        }
+        let moving = board.id == current.id ? data.cards[i]
+            : try Self.moved(data.cards[i], from: current, to: board, cards: data.cards)
+        let linked = try LinearImport.linked(moving, to: issue, board: board, useTicketTitle: useTicketTitle) {
             column in Self.topSortOrder(data.cards, boardID: board.id, columnID: column, excluding: cardID)
         }
         if let other = data.cards.first(where: { $0.id != cardID && $0.linear?.issueID == issue.id }) {
-            if other.pendingArchive {
-                throw LinearError(message: "\(issue.identifier) was just deleted here and is still being archived in Linear. "
-                                  + "Try again after the next sync.")
-            }
             if other.boardID == board.id {
-                throw LinearError(message: "\(issue.identifier) is already on this board (card \"\(other.title)\").")
+                let here = board.id == current.id ? "this board" : "\"\(board.name)\""
+                throw LinearError(message: "\(issue.identifier) is already on \(here) (card \"\(other.title)\").")
             }
             let name = self.board(other.boardID)?.name ?? "another board"
             throw LinearError(message: "\(issue.identifier) already syncs on \"\(name)\" (card \"\(other.title)\").")
         }
         data.cards[i] = linked
         save()
+    }
+
+    /// The Linear board that would sync `issue`: one of its team, and of its project when the board is limited to
+    /// one. A board limited to the issue's project wins over a team-wide one; otherwise the first in `boards` order.
+    nonisolated static func syncingBoard(for issue: LinearIssueDetail, in boards: [Board]) -> Board? {
+        let matching = boards.filter { b in b.linear.map { LinearImport.scopeProblem(issue, $0) == nil } ?? false }
+        return matching.first { $0.linear?.projectID != nil } ?? matching.first
+    }
+
+    func syncingBoard(for issue: LinearIssueDetail) -> Board? { Self.syncingBoard(for: issue, in: boards) }
+
+    /// A card (other than `except`) that syncs with the Linear issue `issueID`.
+    func cardSyncing(issueID: String, except: UUID? = nil) -> Card? {
+        data.cards.first { $0.id != except && $0.linear?.issueID == issueID }
+    }
+
+    /// `card` moved from board `from` to board `to`, into the column with the same role (else To Do, else the first
+    /// shown), at its top. Everything else stays: agent, notes, labels, PR labels, auto-move and so on. Its agent
+    /// keeps working in the T3 project it was started in: a card that used the old board's project gets that
+    /// project as its own. On a Linear board it arrives local-only and not dirty, so the move alone never creates an
+    /// issue (linking clears that). Refuses a card that syncs with an issue (sync owns it) or is being deleted.
+    nonisolated static func moved(_ card: Card, from: Board, to: Board, cards: [Card]) throws -> Card {
+        guard card.boardID == from.id, from.id != to.id else { return card }
+        if card.pendingArchive { throw LinearError(message: "That card is being deleted.") }
+        if let l = card.linear {
+            throw LinearError(message: "This card syncs with \(l.identifier) on \"\(from.name)\", so it can't move to another board.")
+        }
+        let role = from.columns.first { $0.id == card.columnID }?.role
+        let shown = to.columns.filter { !$0.hidden }
+        guard let column = (role.flatMap { r in shown.first { $0.role == r } } ?? to.column(for: .todo)
+                            ?? shown.first ?? to.columns.first)?.id else {
+            throw LinearError(message: "Board \"\(to.name)\" has no columns yet.")
+        }
+        var c = card
+        if c.t3 == nil, c.agent != nil, let old = from.t3, old.projectID != to.t3?.projectID { c.t3 = old }
+        c.sortOrder = topSortOrder(cards, boardID: to.id, columnID: column, excluding: card.id)
+        c.boardID = to.id
+        c.columnID = column
+        c.localOnly = to.isLinear ? true : nil
+        c.dirty = false
+        c.updatedAt = .now
+        return c
     }
 
     /// Remember the New T3 Session / Import T3 Session "Create Linear ticket" choice for a Linear board.
