@@ -235,6 +235,11 @@ struct CardAgent: Codable, Hashable {
     var settled: Bool?
     /// The thread's title in T3 the last time we looked, so a card that follows it can tell T3 renamed it.
     var threadTitle: String?
+    /// The `[🦞 board]` title mark: nil when Clawban doesn't manage it (older agents), false while a New T3 Session
+    /// waits for T3's generated title before renaming the thread once, true when done. Optional so older files decode.
+    var titlePrefixed: Bool?
+    /// The thread's first title (unmarked), so a pending agent can tell when T3's generated title arrives.
+    var titleBaseline: String?
 
     var isSettled: Bool { settled == true }
     var needsInput: Bool { status == .waiting || pendingRequestCount > 0 || waitingRequest != nil }

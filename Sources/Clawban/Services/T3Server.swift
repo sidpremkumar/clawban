@@ -1,6 +1,6 @@
 import Foundation
 
-/// Talks to the running T3 Code server for what its CLI can't do (settling threads).
+/// Talks to the running T3 Code server for what its CLI can't do (settling and renaming threads).
 ///
 /// Auth is a scoped bearer token (orchestration read + operate) that `t3 auth session issue` wrote to
 /// `~/Library/Application Support/Clawban/t3-token`. The token is never logged or shown.
@@ -64,6 +64,16 @@ enum T3Server {
             : ["type": "thread.unsettle", "commandId": commandID, "threadId": threadID, "reason": "user"]
     }
 
+    /// Rename the thread (`title`), or ask T3 to name it from its messages (`regenerate`). An explicit title
+    /// cancels a pending generation.
+    static func titleCommand(threadID: String, title: String?, regenerate: Bool = false,
+                             commandID: String = UUID().uuidString.lowercased()) -> [String: Any] {
+        var c: [String: Any] = ["type": "thread.metadata.update", "commandId": commandID, "threadId": threadID]
+        if let title { c["title"] = title }
+        if regenerate { c["regenerateTitle"] = true }
+        return c
+    }
+
     static func dispatchFrame(command: [String: Any], requestID: String) throws -> String {
         let frame: [String: Any] = ["_tag": "Request", "id": requestID, "tag": "orchestration.dispatchCommand",
                                     "payload": command, "headers": [Any]()]
@@ -114,6 +124,14 @@ enum T3Server {
 
     static func setSettled(_ settled: Bool, threadID: String) async throws {
         try await dispatch(settleCommand(threadID: threadID, settled: settled))
+    }
+
+    static func setTitle(_ title: String, threadID: String) async throws {
+        try await dispatch(titleCommand(threadID: threadID, title: title))
+    }
+
+    static func regenerateTitle(threadID: String) async throws {
+        try await dispatch(titleCommand(threadID: threadID, title: nil, regenerate: true))
     }
 
     private static func dispatch(_ command: [String: Any]) async throws {

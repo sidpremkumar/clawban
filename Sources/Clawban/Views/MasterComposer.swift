@@ -11,9 +11,24 @@ struct ComposerTextView: NSViewRepresentable {
     var onSubmit: () -> Void
     var onImages: ([ComposerImage]) -> Void
     var onFocusChange: (Bool) -> Void
+    var fontSize: CGFloat = 12.5
+    var maximumHeight: CGFloat = ComposerTextView.maxHeight
+    /// Called with the text and the cursor (UTF-16 offset) whenever either changes.
+    var onCursorChange: ((String, Int) -> Void)? = nil
+    /// Arrow keys, Return, Tab and Escape go here first; return true to swallow the key (e.g. for a popup list).
+    var onKey: ((ComposerKey) -> Bool)? = nil
+    /// Put the cursor here when the request's id changes (after setting `text`).
+    var cursorRequest: CursorRequest? = nil
 
     static let minHeight: CGFloat = 20
     static let maxHeight: CGFloat = 140
+
+    enum ComposerKey { case up, down, submit, tab, escape }
+
+    struct CursorRequest: Equatable {
+        var id = UUID()
+        var location: Int
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -31,7 +46,7 @@ struct ComposerTextView: NSViewRepresentable {
         tv.importsGraphics = false
         tv.allowsUndo = true
         tv.drawsBackground = false
-        tv.font = .systemFont(ofSize: 12.5)
+        tv.font = .systemFont(ofSize: fontSize)
         tv.textColor = NSColor(white: 1, alpha: 0.92)
         tv.insertionPointColor = NSColor(white: 1, alpha: 0.92)
         tv.textContainerInset = NSSize(width: 0, height: 1)
@@ -56,6 +71,11 @@ struct ComposerTextView: NSViewRepresentable {
             tv.string = text
             context.coordinator.recalcHeight(tv)
         }
+        if let req = cursorRequest, context.coordinator.lastCursorRequest != req.id {
+            context.coordinator.lastCursorRequest = req.id
+            let loc = min(max(req.location, 0), (tv.string as NSString).length)
+            tv.setSelectedRange(NSRange(location: loc, length: 0))
+        }
         if context.coordinator.lastFocusRequest != focusRequest {
             context.coordinator.lastFocusRequest = focusRequest
             DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
@@ -66,6 +86,7 @@ struct ComposerTextView: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ComposerTextView
         var lastFocusRequest = 0
+        var lastCursorRequest: UUID?
 
         init(_ parent: ComposerTextView) {
             self.parent = parent
@@ -76,20 +97,37 @@ struct ComposerTextView: NSViewRepresentable {
             guard let tv = note.object as? NSTextView else { return }
             parent.text = tv.string
             recalcHeight(tv)
+            parent.onCursorChange?(tv.string, tv.selectedRange().location)
+        }
+
+        func textViewDidChangeSelection(_ note: Notification) {
+            guard let tv = note.object as? NSTextView, !tv.hasMarkedText() else { return }
+            parent.onCursorChange?(tv.string, tv.selectedRange().location)
         }
 
         func textDidBeginEditing(_ notification: Notification) { parent.onFocusChange(true) }
         func textDidEndEditing(_ notification: Notification) { parent.onFocusChange(false) }
 
         func textView(_ tv: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if tv.hasMarkedText() { return false }
+            if let onKey = parent.onKey {
+                let key: ComposerKey? = switch selector {
+                case #selector(NSResponder.moveUp(_:)): .up
+                case #selector(NSResponder.moveDown(_:)): .down
+                case #selector(NSResponder.insertTab(_:)): .tab
+                case #selector(NSResponder.cancelOperation(_:)): .escape
+                default: nil
+                }
+                if let key, onKey(key) { return true }
+            }
             guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
             // An IME candidate being confirmed never reaches here, but be safe.
-            if tv.hasMarkedText() { return false }
             let flags = NSApp.currentEvent?.modifierFlags ?? []
             if flags.contains(.shift) || flags.contains(.option) {
                 tv.insertNewlineIgnoringFieldEditor(nil)
                 return true
             }
+            if let onKey = parent.onKey, onKey(.submit) { return true }
             parent.onSubmit()
             return true
         }
@@ -98,7 +136,7 @@ struct ComposerTextView: NSViewRepresentable {
             guard let lm = tv.layoutManager, let tc = tv.textContainer else { return }
             lm.ensureLayout(for: tc)
             let h = lm.usedRect(for: tc).height + tv.textContainerInset.height * 2
-            let clamped = min(max(h, ComposerTextView.minHeight), ComposerTextView.maxHeight)
+            let clamped = min(max(h, ComposerTextView.minHeight), parent.maximumHeight)
             if abs(clamped - parent.height) > 0.5 {
                 DispatchQueue.main.async { self.parent.height = clamped }
             }

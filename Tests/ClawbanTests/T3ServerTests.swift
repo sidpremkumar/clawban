@@ -14,6 +14,28 @@ final class T3ServerTests: XCTestCase {
         XCTAssertEqual(unsettle["reason"] as? String, "user")
     }
 
+    func testTitleCommands() throws {
+        let set = T3Server.titleCommand(threadID: "th-1", title: "[🦞 Work] Fix it", commandID: "c1")
+        XCTAssertEqual(set["type"] as? String, "thread.metadata.update")
+        XCTAssertEqual(set["threadId"] as? String, "th-1")
+        XCTAssertEqual(set["commandId"] as? String, "c1")
+        XCTAssertEqual(set["title"] as? String, "[🦞 Work] Fix it")
+        XCTAssertNil(set["regenerateTitle"])
+        XCTAssertEqual(Set(set.keys), ["type", "commandId", "threadId", "title"])
+
+        let regen = T3Server.titleCommand(threadID: "th-1", title: nil, regenerate: true, commandID: "c2")
+        XCTAssertEqual(regen["type"] as? String, "thread.metadata.update")
+        XCTAssertEqual(regen["regenerateTitle"] as? Bool, true)
+        XCTAssertNil(regen["title"])
+
+        // It survives the trip through a dispatch frame as JSON.
+        let frame = try T3Server.dispatchFrame(command: regen, requestID: "9")
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any])
+        let payload = try XCTUnwrap(obj["payload"] as? [String: Any])
+        XCTAssertEqual(payload["regenerateTitle"] as? Bool, true)
+        XCTAssertEqual(payload["threadId"] as? String, "th-1")
+    }
+
     func testDispatchFrame() throws {
         let frame = try T3Server.dispatchFrame(command: ["type": "thread.settle", "threadId": "a"], requestID: "1")
         let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any])

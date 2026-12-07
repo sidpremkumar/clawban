@@ -32,7 +32,8 @@ struct T3ProjectPicker: View {
     }
 }
 
-/// Fire off a one-off T3 Code task from any board: makes a card for the prompt and starts its agent.
+/// New T3 Session: a chat-style composer that starts a T3 Code thread from any board, with the project picker
+/// and the project's skills and commands after `/`. Makes a card for the session and starts its agent.
 struct QuickTaskSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
@@ -41,28 +42,69 @@ struct QuickTaskSheet: View {
     /// The column the card goes in; nil means In Progress.
     var columnID: UUID? = nil
     @State private var prompt = ""
+    @State private var images: [ComposerImage] = []
+    @State private var composerHeight: CGFloat = ComposerTextView.minHeight
+    @State private var composerFocused = false
+    @State private var focusRequest = 0
+    @State private var cursorRequest: ComposerTextView.CursorRequest?
     @State private var projects: [T3Project] = []
     @State private var link: T3Link?
     @State private var useWorktree = true
     @State private var handsOff = true
-    @FocusState private var promptFocused: Bool
+    @State private var started = false
+    // `/` completion
+    @State private var skills: [T3Skill] = []
+    @State private var slash: SlashToken?
+    @State private var highlighted = 0
+    /// The `/word` (by its start) the user closed the list for with Escape.
+    @State private var dismissedSlashAt: Int?
+
+    struct SlashToken: Equatable {
+        var range: NSRange
+        var query: String
+    }
 
     private var canStart: Bool {
         link != nil && !AppStore.quickTaskTitle(prompt).isEmpty
     }
 
+    private var matches: [T3Skill] {
+        guard let slash else { return [] }
+        return Array(T3Skills.filter(skills, query: slash.query).prefix(60))
+    }
+
+    private var listOpen: Bool {
+        guard let slash, slash.range.location != dismissedSlashAt else { return false }
+        return !matches.isEmpty
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("New T3 Session", systemImage: "bolt.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.text)
-            TextField("What should the agent do?", text: $prompt, axis: .vertical)
-                .lineLimit(4...12)
-                .focused($promptFocused)
-                .panelField(focused: promptFocused)
+            HStack(spacing: 8) {
+                Label("New T3 Session", systemImage: "bolt.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Spacer()
+                if let board = store.board(boardID) {
+                    Text(ThreadTitle.prefix(board: board.name).trimmingCharacters(in: .whitespaces))
+                        .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                        .help("New threads are titled with the board so they stand out in T3 Code")
+                }
+            }
+            composer
+                .overlay(alignment: .topLeading) {
+                    if listOpen {
+                        skillList
+                            .offset(y: composerBoxHeight + 4)
+                    }
+                }
+                .zIndex(1)
             HStack(spacing: 8) {
                 Text("Project").font(.system(size: 12)).foregroundStyle(Theme.textDim)
                 T3ProjectPicker(selected: link, projects: { projects }) { pick($0) }
+                Spacer()
+                Text(skills.isEmpty ? "" : "/ for \(skills.count) skills & commands")
+                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
             }
             if projects.isEmpty {
                 Text(T3Client.isInstalled ? "No T3 Code projects found. Add the repo in T3 Code first."
@@ -76,30 +118,166 @@ struct QuickTaskSheet: View {
                 .toggleStyle(.checkbox)
                 .font(.system(size: 12))
             HStack {
-                Text("Starts a T3 thread; the card takes the thread's title.")
+                Text("⏎ start · ⇧⏎ new line · / skills. The card takes the thread's title.")
                     .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                 Spacer()
                 Button("Cancel") { dismiss() }
                     .buttonStyle(CardButtonStyle())
-                    .keyboardShortcut(.cancelAction)
+                    .keyboardShortcut(listOpen ? nil : .cancelAction)
                 Button { start() } label: { Label("Start", systemImage: "play.fill") }
                     .buttonStyle(CardButtonStyle(prominent: true))
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!canStart)
-                    .help("Start (⌘↩)")
+                    .help("Start (⏎ or ⌘↩)")
             }
         }
         .padding(18)
-        .frame(width: 480)
+        .frame(width: 560)
         .background(Theme.column)
         .task {
             projects = T3Client.projects()
-            promptFocused = true
             guard let board = store.board(boardID),
                   let id = AppStore.quickTaskProjectID(board: board, projects: projects),
                   let p = projects.first(where: { $0.id == id }) else { return }
             pick(p)
         }
+        .task(id: link?.workspaceRoot) {
+            let root = link?.workspaceRoot
+            skills = await Task.detached {
+                T3Skills.discover(configDir: T3Skills.configDir(), workspaceRoot: root)
+            }.value
+            highlighted = 0
+        }
+        .onDisappear {
+            // Images never sent are copies in Clawban's attachments folder.
+            if !started { images.forEach(MasterAttachments.discard) }
+        }
+    }
+
+    private static let composerMinHeight: CGFloat = 96
+    private var composerBoxHeight: CGFloat {
+        max(composerHeight, Self.composerMinHeight) + (images.isEmpty ? 0 : 66) + 20
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if !images.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(images) { img in
+                            ComposerThumbnail(image: img, onRemove: { remove(img) }, onOpen: { NSWorkspace.shared.open(img.url) })
+                        }
+                    }
+                    .padding(.top, 5).padding(.trailing, 5)
+                }
+                .frame(height: 58)
+            }
+            ZStack(alignment: .topLeading) {
+                if prompt.isEmpty {
+                    Text("What should the agent do? Type / for skills and commands.")
+                        .font(.system(size: 13)).foregroundStyle(Theme.textFaint)
+                        .padding(.leading, 4).padding(.top, 1)
+                        .allowsHitTesting(false)
+                }
+                ComposerTextView(text: $prompt, height: $composerHeight, focusRequest: focusRequest,
+                                 onSubmit: start,
+                                 onImages: { images.append(contentsOf: $0) },
+                                 onFocusChange: { composerFocused = $0 },
+                                 fontSize: 13, maximumHeight: 260,
+                                 onCursorChange: { text, cursor in
+                                     DispatchQueue.main.async { updateSlash(text: text, cursor: cursor) }
+                                 },
+                                 onKey: handleKey,
+                                 cursorRequest: cursorRequest)
+                    .frame(height: composerHeight)
+            }
+            .frame(minHeight: Self.composerMinHeight, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .onTapGesture { focusRequest += 1 }
+        }
+        .padding(10)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8)
+            .strokeBorder(composerFocused ? Theme.blue.opacity(0.5) : Theme.hairlineStrong, lineWidth: 0.75))
+    }
+
+    private var skillList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    ForEach(Array(matches.enumerated()), id: \.element.id) { i, skill in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: skill.kind == .command ? "chevron.right.square" : "sparkles")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(i == highlighted ? Theme.text : Theme.textFaint)
+                                .frame(width: 14)
+                            Text("/\(skill.name)")
+                                .font(.system(size: 12.5, weight: .medium, design: .monospaced))
+                                .foregroundStyle(Theme.text)
+                                .lineLimit(1)
+                                .layoutPriority(1)
+                            Text(skill.description)
+                                .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
+                            if skill.source != .user {
+                                Text(skill.source.rawValue).font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                            }
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .background(i == highlighted ? Theme.blue.opacity(0.28) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 5))
+                        .contentShape(Rectangle())
+                        .onTapGesture { choose(skill) }
+                        .onHover { if $0 { highlighted = i } }
+                        .id(skill.id)
+                    }
+                }
+                .padding(4)
+            }
+            .frame(width: 524, height: min(CGFloat(matches.count) * 26 + 8, 232))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+            .shadow(color: .black.opacity(0.5), radius: 12, y: 6)
+            .onChange(of: highlighted) { _, i in
+                if matches.indices.contains(i) { proxy.scrollTo(matches[i].id) }
+            }
+        }
+    }
+
+    private func updateSlash(text: String, cursor: Int) {
+        let token = T3Skills.slashToken(in: text, cursor: cursor).map { SlashToken(range: $0.range, query: $0.query) }
+        if token?.query != slash?.query || token?.range.location != slash?.range.location { highlighted = 0 }
+        slash = token
+        if token == nil || token?.range.location != dismissedSlashAt { dismissedSlashAt = nil }
+    }
+
+    private func handleKey(_ key: ComposerTextView.ComposerKey) -> Bool {
+        guard listOpen else {
+            if key == .escape { dismiss(); return true }
+            return false
+        }
+        switch key {
+        case .up: highlighted = max(highlighted - 1, 0)
+        case .down: highlighted = min(highlighted + 1, matches.count - 1)
+        case .submit, .tab: if matches.indices.contains(highlighted) { choose(matches[highlighted]) }
+        case .escape: dismissedSlashAt = slash?.range.location
+        }
+        return true
+    }
+
+    private func choose(_ skill: T3Skill) {
+        guard let slash else { return }
+        let result = T3Skills.insert(skill, into: prompt, replacing: slash.range)
+        prompt = result.text
+        cursorRequest = .init(location: result.cursor)
+        self.slash = nil
+        focusRequest += 1
+    }
+
+    private func remove(_ img: ComposerImage) {
+        images.removeAll { $0.id == img.id }
+        MasterAttachments.discard(img)
     }
 
     private func pick(_ project: T3Project) {
@@ -107,9 +285,11 @@ struct QuickTaskSheet: View {
     }
 
     private func start() {
-        guard canStart, let link,
-              let card = store.addQuickTask(prompt: prompt, boardID: boardID, t3: link, handsOff: handsOff,
-                                               columnID: columnID) else { return }
+        guard canStart, !listOpen, let link else { return }
+        let text = MasterAttachments.messageText(prompt, images: images)
+        guard let card = store.addQuickTask(prompt: text, boardID: boardID, t3: link, handsOff: handsOff,
+                                            columnID: columnID) else { return }
+        started = true
         let worktree = useWorktree
         Task { await agents.startAgent(cardID: card.id, useWorktree: worktree) }
         dismiss()

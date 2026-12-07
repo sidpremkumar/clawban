@@ -15,6 +15,16 @@ A native macOS kanban app (SwiftUI). The name is a pun on claw + kanban. Inspire
   a new worktree, with the card's title and notes as the prompt. The card tracks the thread's status and PRs,
   and you get a notification when the agent needs input. If **Move cards as agents progress** is on, the card
   moves to In Progress while the agent runs, In Review when a PR opens, and Done when it merges.
+- **New T3 Session** (⌘N, the toolbar bolt, or a column's + menu): a chat-style composer for a new T3 Code
+  thread on the selected board. Pick the project like in T3, type `/` for the project's Claude skills and
+  commands (user, project and enabled-plugin skills, plus `commands/*.md`, read from T3's Claude config dir),
+  paste images, then Return to start (Shift+Return for a new line). A prompt that starts with `/name` goes as
+  typed, so Claude Code runs the skill. The session gets a card whose title follows the thread.
+- **Thread titles**: threads Clawban starts are titled `[🦞 <board name>] …` so they stand out in T3. A card's
+  agent uses the card's title. A New T3 Session asks T3 to generate a title (when Clawban is connected to T3,
+  see below) and renames the thread once with the mark when it arrives; without a connection it uses the
+  prompt's first line. Card titles never include the mark. Master threads aren't renamed.
+- **Shortcuts**: ⌘N New T3 Session, ⌥⌘N New Card, ⇧⌘N New Board, ⇧⌘I Import Linear Issue, ⌥⌘M master panel.
 - **Menu bar**: quick-add a card to any board, and see which agents are running or waiting on you.
 
 ## Screenshots

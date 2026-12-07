@@ -92,7 +92,7 @@ struct BoardView: View {
                     BoardPRButton(board: board, isPresented: $prPanelOpen)
                 }
                 Button { quickTaskOpen = true } label: { Label("New T3 Session", systemImage: "bolt.fill") }
-                    .help("Start a one-off T3 Code task on this board (⌥⌘N)")
+                    .help("New T3 Session on this board: pick a project, use skills with / (⌘N)")
                 Toggle(isOn: Binding(get: { store.masterPanelOpen }, set: { v in withAnimation(Theme.springy) { store.masterPanelOpen = v } })) {
                     Label("Master", systemImage: board.master == nil ? "crown" : "crown.fill")
                 }

@@ -23,7 +23,44 @@ final class AgentMonitor {
     @ObservationIgnored var sendToThread: @Sendable (_ threadID: String, _ message: String) async throws -> Void = {
         try await T3Client.send(threadID: $0, message: $1)
     }
+    /// Starts a T3 thread; replaced in tests.
+    @ObservationIgnored var startThread: @Sendable (_ request: StartRequest) async throws -> (id: String, link: String?) = { r in
+        try await T3Client.startThread(projectID: r.projectID, title: r.title, prompt: r.prompt,
+                                       baseBranch: r.baseBranch, branch: r.branch)
+    }
+    /// Reads a thread's state; replaced in tests.
+    @ObservationIgnored var showThread: @Sendable (_ threadID: String) async throws -> T3ThreadSnapshot = {
+        try await T3Client.show(threadID: $0)
+    }
+    /// Requests the thread is blocked on that T3's count misses; replaced in tests.
+    @ObservationIgnored var waitingRequests: @Sendable (_ threadID: String) -> T3WaitingRequests.Waiting? = {
+        T3WaitingRequests.waiting(threadID: $0)
+    }
+    /// Renames a thread or asks T3 to generate its title (over T3's WebSocket); replaced in tests.
+    @ObservationIgnored var retitleThread: @Sendable (_ threadID: String, _ update: TitleUpdate) async throws -> Void = { id, update in
+        switch update {
+        case .set(let title): try await T3Server.setTitle(title, threadID: id)
+        case .regenerate: try await T3Server.regenerateTitle(threadID: id)
+        }
+    }
+    /// Whether Clawban can rename threads (it has a T3 token); replaced in tests.
+    @ObservationIgnored var canRetitle: () -> Bool = { T3Server.hasToken }
+    @ObservationIgnored var now: () -> Date = { .now }
+    @ObservationIgnored private var lastRetitleAttempt: [UUID: Date] = [:]
     nonisolated private static let log = Logger(subsystem: "Clawban", category: "AgentMonitor")
+
+    struct StartRequest: Equatable, Sendable {
+        var projectID: String
+        var title: String?
+        var prompt: String
+        var baseBranch: String?
+        var branch: String?
+    }
+
+    enum TitleUpdate: Equatable, Sendable {
+        case set(String)
+        case regenerate
+    }
     /// gh details (title, checks, review) for every PR the board's agents opened.
     let prs: PullRequestCache
     /// Adds the board's GitHub labels to new agent PRs.
@@ -62,6 +99,12 @@ final class AgentMonitor {
     }
 
     static func prompt(for card: Card, board: Board, extra: String) -> String {
+        // A New T3 Session that starts with a skill or command goes as typed, so Claude Code expands `/name args`.
+        let notes = card.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        if card.titleFollowsThread == true, notes.hasPrefix("/") {
+            let more = extra.trimmingCharacters(in: .whitespacesAndNewlines)
+            return more.isEmpty ? notes : notes + "\n\n" + more
+        }
         var p = "# \(card.title)\n\n"
         if let l = card.linearIssue { p += "Linear issue: \(l.identifier) (\(l.url))\n\n" }
         if !card.notes.isEmpty { p += card.notes + "\n\n" }
@@ -106,35 +149,52 @@ final class AgentMonitor {
         """
     }
 
-    /// Starts the card's agent. `promptOverride` replaces the prompt built from the card (e.g. a fetched ticket).
     /// The card's new title when it follows its thread and T3 renamed the thread, else nil. A card the user
     /// renamed (its title no longer matches the thread's last title) stops following.
     nonisolated static func followedTitle(cardTitle: String, lastThreadTitle: String?, threadTitle: String?) -> String? {
-        guard let new = threadTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !new.isEmpty,
+        // Compare unmarked titles: adding the `[🦞 board]` mark is neither a rename by T3 nor by the user.
+        let lastThreadTitle = lastThreadTitle.map(ThreadTitle.stripped)
+        guard let new = threadTitle.map(ThreadTitle.stripped), !new.isEmpty,
               new != lastThreadTitle, new != cardTitle else { return nil }
         guard lastThreadTitle == nil || cardTitle == lastThreadTitle else { return nil }
         return new
     }
 
+    /// Starts the card's agent. `promptOverride` replaces the prompt built from the card (e.g. a fetched ticket).
+    /// The thread is titled `[🦞 board] …`: a card's own title, or for a New T3 Session (a card that follows its
+    /// thread) T3's generated title once it arrives (see `retitleIfDue`), else the prompt's first line.
     func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool = true,
                     promptOverride: String? = nil) async {
         guard let card = store.card(cardID), let board = store.board(card.boardID),
               let t3 = AppStore.effectiveT3(card, board) else { return }
         startingCardIDs.insert(cardID)
         defer { startingCardIDs.remove(cardID) }
-        let title = (card.linearIssue.map { "\($0.identifier) " } ?? "") + card.title
+        let follows = card.titleFollowsThread == true
+        let generate = follows && canRetitle()
+        let base = follows ? card.title : (card.linearIssue.map { "\($0.identifier) " } ?? "") + card.title
+        let request = StartRequest(
+            projectID: t3.projectID, title: generate ? nil : ThreadTitle.prefixed(base, board: board.name),
+            prompt: promptOverride ?? Self.prompt(for: card, board: board, extra: extraInstructions),
+            baseBranch: useWorktree ? t3.baseBranch : nil,
+            branch: useWorktree ? Self.branchName(for: card) : nil)
         do {
-            let result = try await T3Client.startThread(
-                projectID: t3.projectID, title: card.titleFollowsThread == true ? nil : title,
-                prompt: promptOverride ?? Self.prompt(for: card, board: board, extra: extraInstructions),
-                baseBranch: useWorktree ? t3.baseBranch : nil,
-                branch: useWorktree ? Self.branchName(for: card) : nil)
-            let agent = CardAgent(threadID: result.id, link: result.link, status: .starting)
+            let result = try await startThread(request)
+            var agent = CardAgent(threadID: result.id, link: result.link, status: .starting)
+            agent.startedAt = now()
+            agent.titlePrefixed = generate ? false : true
             store.setAgent(agent, for: cardID)
             masterState.setBaseline(cardID: cardID, agent: agent)
             lastError = nil
             if t3.autoMoveCards { advance(cardID, to: .inProgress) }
+            // The first look records the first-line title; only then ask T3 for a generated one.
             await refresh(cardID: cardID)
+            if generate {
+                do {
+                    try await retitleThread(result.id, .regenerate)
+                } catch {
+                    Self.log.error("Couldn't ask T3 to title thread \(result.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                }
+            }
         } catch {
             lastError = error.localizedDescription
         }
@@ -205,7 +265,7 @@ final class AgentMonitor {
         guard let card = store.card(cardID), let old = card.agent else { return }
         let snap: T3ThreadSnapshot
         do {
-            snap = try await T3Client.show(threadID: old.threadID)
+            snap = try await showThread(old.threadID)
             t3Reachable = true
         } catch {
             t3Reachable = false
@@ -215,7 +275,8 @@ final class AgentMonitor {
         guard var agent = store.card(cardID)?.agent, agent.threadID == old.threadID else { return }
         agent.status = snap.status
         agent.pendingRequestCount = snap.pendingRequestCount
-        let waiting = await Task.detached { T3WaitingRequests.waiting(threadID: old.threadID) }.value
+        let waitingRequests = waitingRequests
+        let waiting = await Task.detached { waitingRequests(old.threadID) }.value
         agent.waitingRequest = (waiting?.count ?? 0) > 0 ? (waiting?.title ?? "Needs your input") : nil
         agent.link = snap.link ?? agent.link
         agent.branch = snap.branch ?? agent.branch
@@ -224,7 +285,14 @@ final class AgentMonitor {
         agent.lastMessage = snap.lastAssistantMessage ?? agent.lastMessage
         agent.updatedAt = snap.updatedAt
         if let settled = snap.settled { agent.settled = settled ? true : nil }
-        if let title = snap.title { agent.threadTitle = title }
+        if let title = snap.title {
+            agent.threadTitle = title
+            if agent.titlePrefixed == false {
+                if agent.titleBaseline == nil { agent.titleBaseline = ThreadTitle.stripped(title) }
+                // Marked already (e.g. renamed in T3 by hand with the mark): nothing left to do.
+                if ThreadTitle.isPrefixed(title) { agent.titlePrefixed = true }
+            }
+        }
         if agent != old { store.setAgent(agent, for: cardID) }
         if var c = store.card(cardID), c.titleFollowsThread == true,
            let title = Self.followedTitle(cardTitle: c.title, lastThreadTitle: old.threadTitle, threadTitle: snap.title) {
@@ -239,6 +307,54 @@ final class AgentMonitor {
         }
         transitions(card: card, old: old, new: agent)
         notifyMaster(card: store.card(cardID) ?? card, agent: agent)
+        await retitleIfDue(cardID: cardID)
+    }
+
+    // MARK: Thread titles
+
+    /// How long a New T3 Session waits for T3's generated title before marking whatever title it has.
+    nonisolated static let generatedTitleTimeout: TimeInterval = 240
+
+    /// The marked title to rename a pending thread to, or nil to keep waiting: T3's generated title once it
+    /// differs from the first-line one, else the current title after the timeout or once the run has ended.
+    nonisolated static func pendingTitle(threadTitle: String?, baseline: String?, startedAt: Date, now: Date,
+                                         active: Bool, board: String) -> String? {
+        guard let raw = threadTitle else { return nil }
+        let current = ThreadTitle.stripped(raw)
+        guard !current.isEmpty else { return nil }
+        let generated = baseline != nil && current != baseline
+        let elapsed = now.timeIntervalSince(startedAt)
+        let giveUp = elapsed >= generatedTitleTimeout || (!active && elapsed >= 20)
+        guard generated || giveUp else { return nil }
+        return ThreadTitle.prefixed(current, board: board)
+    }
+
+    /// Rename a New T3 Session's thread to `[🦞 board] <title>` once, when its title is ready.
+    func retitleIfDue(cardID: UUID) async {
+        guard let card = store.card(cardID), let agent = card.agent, agent.titlePrefixed == false,
+              let board = store.board(card.boardID),
+              let title = Self.pendingTitle(threadTitle: agent.threadTitle, baseline: agent.titleBaseline,
+                                            startedAt: agent.startedAt, now: now(), active: agent.status.isActive,
+                                            board: board.name) else { return }
+        if let last = lastRetitleAttempt[cardID], now().timeIntervalSince(last) < 60 { return }
+        guard canRetitle() else {
+            // Disconnected from T3 since the start: nothing can rename it, so stop trying.
+            var done = agent
+            done.titlePrefixed = true
+            store.setAgent(done, for: cardID)
+            return
+        }
+        lastRetitleAttempt[cardID] = now()
+        do {
+            try await retitleThread(agent.threadID, .set(title))
+            guard var latest = store.card(cardID)?.agent, latest.threadID == agent.threadID else { return }
+            latest.titlePrefixed = true
+            latest.threadTitle = title
+            store.setAgent(latest, for: cardID)
+            lastRetitleAttempt[cardID] = nil
+        } catch {
+            Self.log.error("Couldn't rename thread \(agent.threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     // MARK: Master notifications

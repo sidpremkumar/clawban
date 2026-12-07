@@ -69,9 +69,9 @@ struct ClawbanApp: App {
             CommandGroup(after: .newItem) {
                 Button("New Board…") { NotificationCenter.default.post(name: .newBoard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("New Card") { NotificationCenter.default.post(name: .newCard, object: nil) }
-                    .keyboardShortcut("n", modifiers: [.command])
                 Button("New T3 Session…") { NotificationCenter.default.post(name: .newTask, object: nil) }
+                    .keyboardShortcut("n", modifiers: [.command])
+                Button("New Card") { NotificationCenter.default.post(name: .newCard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .option])
                 Button("Import Linear Issue…") { NotificationCenter.default.post(name: .importLinearIssue, object: nil) }
                     .keyboardShortcut("i", modifiers: [.command, .shift])
@@ -139,7 +139,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 extension Notification.Name {
     static let newBoard = Notification.Name("clawban.newBoard")
     static let newCard = Notification.Name("clawban.newCard")
-    /// Open the board's quick task composer.
+    /// Open the selected board's New T3 Session composer (⌘N).
     static let newTask = Notification.Name("clawban.newTask")
     static let importLinearIssue = Notification.Name("clawban.importLinearIssue")
     static let editBoard = Notification.Name("clawban.editBoard")
