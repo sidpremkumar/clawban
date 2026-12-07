@@ -309,6 +309,11 @@ struct BoardStatsBar: View {
         .scrollIndicators(.never)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .background(Theme.canvas)
+        // The bar sits right under the toolbar, so treat it as title bar: dragging anywhere but a
+        // button moves the window (buttons and chips keep their own clicks).
+        .contentShape(Rectangle())
+        .gesture(WindowDragGesture())
+        .allowsWindowActivationEvents(true)
         .overlay(alignment: .bottom) {
             ZStack {
                 Rectangle().fill(Theme.hairline).frame(height: 1)
