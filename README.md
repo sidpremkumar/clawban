@@ -15,6 +15,8 @@ A native macOS kanban app (SwiftUI). The name is a pun on claw + kanban. Inspire
   a new worktree, with the card's title and notes as the prompt. The card tracks the thread's status and PRs,
   and you get a notification when the agent needs input. If **Move cards as agents progress** is on, the card
   moves to In Progress while the agent runs, In Review when a PR opens, and Done when it merges.
+  An agent that finished without a PR (idle, not settled, card not in Done) shows **Your turn** in amber and counts
+  in **Needs you**; it clears when you reply, a PR opens, the card moves to Done, or you settle the thread.
 - **New T3 Session** (⌘N, the toolbar bolt, or a column's + menu): a chat-style composer for a new T3 Code
   thread on the selected board. Pick the project like in T3, type `/` for the project's Claude skills and
   commands (user, project and enabled-plugin skills, plus `commands/*.md`, read from T3's Claude config dir),

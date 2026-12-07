@@ -227,7 +227,7 @@ struct BoardStatsBar: View {
     var body: some View {
         let cards = store.cards(in: board.id)
         let running = cards.filter { $0.agent?.status.isActive == true || agents.startingCardIDs.contains($0.id) }.count
-        let waiting = cards.filter { $0.agent?.needsInput == true }
+        let waiting = board.cardsNeedingUser(cards)
         let doneIDs = Set(board.columns.filter { $0.role == .done || $0.role == .canceled }.map(\.id))
         let open = cards.filter { !doneIDs.contains($0.columnID) }.count
 
@@ -250,6 +250,7 @@ struct BoardStatsBar: View {
                     .foregroundStyle(Theme.amber)
                 }
                 .buttonStyle(.plain)
+                .help("Cards whose agent needs input or finished without a PR (your turn). Click to open the first.")
                 .transition(.scale.combined(with: .opacity))
             }
             Text("\(open) open").foregroundStyle(Theme.textDim)
@@ -657,13 +658,15 @@ struct CardView: View {
     private var starting: Bool { agents.startingCardIDs.contains(card.id) }
     private var role: ColumnRole? { board.columns.first { $0.id == card.columnID }?.role }
     private var isDone: Bool { role == .done || role == .canceled }
+    /// The agent finished and handed the work back: shown like needs-input.
+    private var yourTurn: Bool { board.awaitsUser(card) }
     private var hasProject: Bool { AppStore.effectiveT3(card, board) != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             titleRow
             chips
-            if hasProject || card.agent != nil { StagePipeline(card: card, role: role, starting: starting) }
+            if hasProject || card.agent != nil { StagePipeline(card: card, role: role, starting: starting, yourTurn: yourTurn) }
             statusLine
             actions
         }
@@ -684,7 +687,7 @@ struct CardView: View {
 
     @ViewBuilder
     private var border: some View {
-        if card.agent?.needsInput == true {
+        if card.agent?.needsInput == true || yourTurn {
             BreathingGlow(color: Theme.amber)
         } else if starting {
             RunningBorder(color: Theme.indigo)
@@ -780,6 +783,12 @@ struct CardView: View {
                 } else if a.status.isFinishedBadly {
                     Text(a.status == .missing ? "Thread missing in T3" : "Agent stopped · \(a.status.rawValue)")
                         .foregroundStyle(Theme.red)
+                } else if yourTurn {
+                    Label("Your turn · agent finished\(a.updatedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "")",
+                          systemImage: "arrowshape.turn.up.left.fill")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Theme.amber)
+                        .help(YourTurn.help)
                 } else if let summary = PRLogic.statusSummary(a.pullRequests) {
                     HStack(spacing: 6) {
                         Text(verbatim: summary.text).foregroundStyle(summary.anyOpen ? Theme.green : Theme.purple)
@@ -802,7 +811,7 @@ struct CardView: View {
                 Button { T3Client.open(link: a.link) } label: {
                     Label("Open in T3", systemImage: "arrow.up.forward.app")
                 }
-                .buttonStyle(CardButtonStyle(tint: a.needsInput ? Theme.amber : nil))
+                .buttonStyle(CardButtonStyle(tint: a.needsInput || yourTurn ? Theme.amber : nil))
             }
         } else if hasProject && !isDone && !starting {
             Button { Task { await agents.startAgent(cardID: card.id) } } label: {
@@ -819,6 +828,7 @@ struct StagePipeline: View {
     var card: Card
     var role: ColumnRole?
     var starting: Bool
+    var yourTurn = false
 
     enum S { case pending, active, done, attention, failed, open }
 
@@ -828,7 +838,7 @@ struct StagePipeline: View {
             if starting { return [("Todo", .done), ("Agent", .active), ("PR", .pending), ("Merged", .pending)] }
             return [("Todo", done ? .done : .open), ("Agent", .pending), ("PR", .pending), ("Merged", done ? .done : .pending)]
         }
-        let agent: S = a.needsInput ? .attention : a.status.isActive ? .active : a.status.isFinishedBadly ? .failed : .done
+        let agent: S = a.needsInput || yourTurn ? .attention : a.status.isActive ? .active : a.status.isFinishedBadly ? .failed : .done
         let pr: S = a.allPRsDone ? .done : a.hasOpenPR ? .open : a.hasMergedPR ? .done : .pending
         let merged: S = a.allPRsDone || done ? .done : .pending
         return [("Todo", .done), ("Agent", agent), ("PR", pr), ("Merged", merged)]

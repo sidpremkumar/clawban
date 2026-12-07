@@ -272,8 +272,8 @@ struct MenuBarView: View {
             if let added { Text(added).font(.caption).foregroundStyle(.secondary) }
 
             let agentCards = store.cardsWithAgents
-                .filter { $0.agent?.status.isActive == true || $0.agent?.needsInput == true }
-                .sorted { ($0.agent?.needsInput == true ? 0 : 1) < ($1.agent?.needsInput == true ? 0 : 1) }
+                .filter { $0.agent?.status.isActive == true || store.needsUser($0) }
+                .sorted { (store.needsUser($0) ? 0 : 1) < (store.needsUser($1) ? 0 : 1) }
             if !agentCards.isEmpty {
                 Divider()
                 Text("Agents").font(.headline)
@@ -282,10 +282,12 @@ struct MenuBarView: View {
                         T3Client.open(link: card.agent?.link)
                     } label: {
                         HStack {
-                            Image(systemName: card.agent?.symbol ?? "gearshape").foregroundStyle(card.agent?.tint ?? .secondary)
+                            let yourTurn = store.awaitsUser(card)
+                            Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
+                                .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
                             Text(card.title).lineLimit(1)
                             Spacer()
-                            Text(card.agent?.displayState ?? "").font(.caption).foregroundStyle(.secondary)
+                            Text(card.agent?.displayState(awaitingUser: yourTurn) ?? "").font(.caption).foregroundStyle(.secondary)
                         }
                         .contentShape(Rectangle())
                     }

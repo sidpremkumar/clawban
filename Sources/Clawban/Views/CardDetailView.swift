@@ -215,7 +215,7 @@ struct CardDetailView: View {
     private func agentSection(_ card: Card, _ board: Board) -> some View {
         PanelSection(title: "Agent · T3 Code") {
             if let a = card.agent {
-                runningAgent(card, a)
+                runningAgent(card, a, yourTurn: board.awaitsUser(card))
             } else if AppStore.effectiveT3(card, board) == nil && !T3Client.isInstalled {
                 Text("T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
                     .font(.system(size: 12)).foregroundStyle(Theme.textDim)
@@ -226,8 +226,13 @@ struct CardDetailView: View {
     }
 
     @ViewBuilder
-    private func runningAgent(_ card: Card, _ a: CardAgent) -> some View {
-        PanelRow(label: "Status") { AgentPill(agent: a) }
+    private func runningAgent(_ card: Card, _ a: CardAgent, yourTurn: Bool) -> some View {
+        PanelRow(label: "Status") { AgentPill(agent: a, awaitingUser: yourTurn) }
+        if yourTurn {
+            Text("The agent finished without a PR. Reply below, or settle the thread if you're done with it.")
+                .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
+                .help(YourTurn.help)
+        }
         if let branch = a.branch {
             PanelRow(label: "Branch") {
                 Text(branch).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.text)

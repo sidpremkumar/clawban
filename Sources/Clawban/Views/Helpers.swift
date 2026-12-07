@@ -41,16 +41,35 @@ extension CardAgent {
     }
 }
 
+extension CardAgent {
+    /// `tint`, amber like needs-input when it's the user's turn (see `Board.awaitsUser(_:)`).
+    func tint(awaitingUser: Bool) -> Color { awaitingUser && !needsInput ? .orange : tint }
+    func symbol(awaitingUser: Bool) -> String {
+        awaitingUser && !needsInput ? "arrowshape.turn.up.left.fill" : symbol
+    }
+}
+
+/// The "Your turn" state: the agent finished and handed the work back without a PR.
+enum YourTurn {
+    static let help = "The agent finished without opening a PR and nothing is running, so the next step is yours. "
+        + "It clears when you reply, a PR opens or the card moves to Done. Done with it? Settle the thread "
+        + "(right-click the card or use the card panel)."
+}
+
 struct AgentPill: View {
     var agent: CardAgent
+    /// It's the user's turn: show "Your turn" in amber, like needs-input.
+    var awaitingUser = false
     var body: some View {
-        Label(agent.displayState, systemImage: agent.symbol)
+        let tint = agent.tint(awaitingUser: awaitingUser)
+        Label(agent.displayState(awaitingUser: awaitingUser), systemImage: agent.symbol(awaitingUser: awaitingUser))
             .font(.caption2.weight(.semibold))
-            .foregroundStyle(agent.tint)
+            .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(agent.tint.opacity(0.12), in: Capsule())
+            .background(tint.opacity(0.12), in: Capsule())
             .symbolEffect(.pulse, isActive: agent.status.isActive)
+            .help(awaitingUser && !agent.needsInput ? YourTurn.help : "")
     }
 }
 

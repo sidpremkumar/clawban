@@ -139,6 +139,22 @@ final class AppStore {
         cardsWithAgents.filter { $0.agent?.needsInput == true }
     }
 
+    /// The card's agent finished and handed the work back (see `Board.awaitsUser(_:)`).
+    func awaitsUser(_ card: Card) -> Bool {
+        board(card.boardID)?.awaitsUser(card) ?? false
+    }
+
+    /// The card waits on the user: needs input, or it's the user's turn.
+    func needsUser(_ card: Card) -> Bool {
+        card.agent?.needsInput == true || awaitsUser(card)
+    }
+
+    /// Every card waiting on the user across boards: needs input, then "your turn".
+    var cardsNeedingUser: [Card] {
+        let input = cardsNeedingInput
+        return input + cardsWithAgents.filter { awaitsUser($0) }
+    }
+
     // MARK: Boards
 
     @discardableResult

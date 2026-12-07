@@ -148,6 +148,31 @@ struct Board: Codable, Identifiable, Hashable {
         columns.first { $0.role == role && !$0.hidden } ?? columns.first { $0.role == role }
     }
 
+    /// The column is Done or Canceled: the card's work is closed.
+    func isClosedColumn(_ columnID: UUID) -> Bool {
+        guard let role = columns.first(where: { $0.id == columnID })?.role else { return false }
+        return role == .done || role == .canceled
+    }
+
+    /// "Your turn": the card's agent finished and handed the work back (no PR, idle, not settled) and the card
+    /// isn't in a Done/Canceled column. Clears when the user replies, a PR opens, the card moves to Done, or the
+    /// thread is settled. Never true while the agent needs input (that state wins).
+    func awaitsUser(_ card: Card) -> Bool {
+        guard card.boardID == id, card.agent?.finishedAwaitingUser == true else { return false }
+        return !isClosedColumn(card.columnID)
+    }
+
+    /// The card waits on the user: its agent needs input, or it's the user's turn.
+    func needsUser(_ card: Card) -> Bool {
+        card.agent?.needsInput == true || awaitsUser(card)
+    }
+
+    /// Cards that wait on the user, needs-input first (the stats bar's "Needs you" jumps to the first).
+    func cardsNeedingUser(_ cards: [Card]) -> [Card] {
+        let input = cards.filter { $0.agent?.needsInput == true }
+        return input + cards.filter { awaitsUser($0) }
+    }
+
     static func personalColumns() -> [BoardColumn] {
         [
             BoardColumn(name: "To Do", role: .todo, colorHex: "#8E8E93"),
@@ -257,6 +282,21 @@ struct CardAgent: Codable, Hashable {
     /// A PR with an unknown (nil) state counts as not done, so we keep polling until it resolves.
     var allPRsDone: Bool {
         hasMergedPR && pullRequests.allSatisfy { $0.state == "merged" || $0.state == "closed" }
+    }
+
+    /// The run finished cleanly and handed the work back without a PR: nothing is running, nothing is pending, no PR
+    /// is open (or unknown) or merged, and the thread isn't settled. T3 doesn't flag a final message like "once you've
+    /// pushed X, I can…", so this is state-based. The card's column matters too (Done/Canceled never count), which
+    /// only the board knows: use `Board.awaitsUser(_:)` rather than this alone.
+    var finishedAwaitingUser: Bool {
+        guard !needsInput, !isWorking, !isSettled, status == .completed || status == .idle else { return false }
+        if allPRsDone { return false }
+        return !pullRequests.contains { $0.state == "open" || $0.state == nil || $0.state == "merged" }
+    }
+
+    /// `displayState`, saying "Your turn" when the card awaits the user (see `Board.awaitsUser(_:)`).
+    func displayState(awaitingUser: Bool) -> String {
+        awaitingUser && !needsInput ? "Your turn" : displayState
     }
 
     var displayState: String {

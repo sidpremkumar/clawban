@@ -71,7 +71,7 @@ struct SidebarView: View {
                         .onMove { from, to in move(linked, from, to) }
                 }
             }
-            let working = store.cardsWithAgents.filter { $0.agent?.status.isActive == true || $0.agent?.needsInput == true }
+            let working = store.cardsWithAgents.filter { $0.agent?.status.isActive == true || store.needsUser($0) }
             if !working.isEmpty {
                 Section("Agents") {
                     ForEach(working) { card in
@@ -79,9 +79,10 @@ struct SidebarView: View {
                             store.selectedBoardID = card.boardID
                             store.selectedCardID = card.id
                         } label: {
+                            let yourTurn = store.awaitsUser(card)
                             HStack(spacing: 6) {
-                                Image(systemName: card.agent?.symbol ?? "gearshape")
-                                    .foregroundStyle(card.agent?.tint ?? .secondary)
+                                Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
+                                    .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
                                     .symbolEffect(.pulse, isActive: card.agent?.status.isActive == true)
                                 Text(card.title).lineLimit(1)
                             }
@@ -128,7 +129,7 @@ struct SidebarView: View {
             let role = board.columns.first { $0.id == c.columnID }?.role
             return role != .done && role != .canceled
         }.count
-        let waiting = store.cards(in: board.id).filter { $0.agent?.needsInput == true }.count
+        let waiting = board.cardsNeedingUser(store.cards(in: board.id)).count
         Label {
             HStack {
                 Text(board.name).lineLimit(1)
@@ -143,7 +144,7 @@ struct SidebarView: View {
                 }
                 if waiting > 0 {
                     Image(systemName: "questionmark.bubble.fill").foregroundStyle(.orange)
-                        .help("\(waiting) agent(s) need your input")
+                        .help("\(waiting) card(s) need you: an agent needs input or finished without a PR")
                 }
             }
         } icon: {

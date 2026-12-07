@@ -98,7 +98,7 @@ struct ClawbanApp: App {
                 .environment(store)
                 .environment(agents)
         } label: {
-            let waiting = store.cardsNeedingInput.count
+            let waiting = store.cardsNeedingUser.count
             Image(systemName: waiting > 0 ? "rectangle.3.group.bubble.fill" : "rectangle.3.group")
             if waiting > 0 { Text("\(waiting)") }
         }
