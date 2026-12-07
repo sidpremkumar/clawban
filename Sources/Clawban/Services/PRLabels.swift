@@ -24,6 +24,10 @@ enum PRLabelLogic {
 
     static func format(_ labels: [String]) -> String { labels.joined(separator: ", ") }
 
+    /// What a card's PR gets: the board's labels, then the card's own extra ones, without duplicates
+    /// (ignoring case; the board's spelling wins).
+    static func combined(board: [String], card: [String]?) -> [String] { normalize(board + (card ?? [])) }
+
     /// Board Settings shows "Labels for agent PRs" when agents can open PRs for the board: it hands cards to
     /// T3 itself, or a card has an agent or its own T3 project (New T3 Session cards on a board without one),
     /// or the board has labels already (so they can be changed or cleared).
@@ -38,10 +42,10 @@ enum PRLabelLogic {
     }
 
     /// The card's PRs to label now: in `candidates` (nil means every PR on the card), open or draft, not
-    /// labelled before, and only when the board has labels.
+    /// labelled before, and only when the board or the card has labels.
     static func prsToLabel(card: Card, boardLabels: [String], candidates: Set<String>? = nil,
                            details: (String) -> PRDetails? = { _ in nil }) -> [PullRequestRef] {
-        guard !boardLabels.isEmpty else { return [] }
+        guard !combined(board: boardLabels, card: card.prLabels).isEmpty else { return [] }
         let done = Set(card.labelledPRs ?? [])
         return (card.agent?.pullRequests ?? []).filter { pr in
             (candidates?.contains(pr.url) ?? true) && !done.contains(pr.url) && isLabelable(pr, details(pr.url))
@@ -92,10 +96,15 @@ enum PRLabelLogic {
         return parts.count >= 2 ? "\(parts[0])/\(parts[1])" : nil
     }
 
-    static func missingMessage(_ labels: [String], url: String) -> String {
+    /// `cardOnly`: the missing ones that come from the card's own labels rather than the board's.
+    static func missingMessage(_ labels: [String], url: String, cardOnly: [String] = []) -> String {
         let repo = repository(url).map { " in \($0)" } ?? ""
         let names = labels.map { "\"\($0)\"" }.joined(separator: ", ")
-        return "GitHub has no label \(names)\(repo). Create it on GitHub (Clawban doesn't create labels), then use Label existing PRs."
+        var s = "GitHub has no label \(names)\(repo). Create it on GitHub (Clawban doesn't create labels), then use Label existing PRs."
+        if !cardOnly.isEmpty {
+            s += " \(cardOnly.map { "\"\($0)\"" }.joined(separator: ", ")) comes from a card's own PR labels, not the board's."
+        }
+        return s
     }
 }
 
@@ -151,8 +160,10 @@ final class PRLabeler {
     /// The "Label existing PRs" button: every open or draft PR on the board, labelled before or not.
     func labelExisting(boardID: UUID) async -> Report {
         guard isAllowed else { return Report(unavailable: "Labelling is off in demo mode.") }
-        guard let board = store.board(boardID), !board.agentPRLabels.isEmpty else { return Report(unavailable: "Add labels first.") }
-        let jobs = store.cards(in: boardID).flatMap { c in
+        guard let board = store.board(boardID) else { return Report(unavailable: "Add labels first.") }
+        let cards = store.cards(in: boardID).filter { !PRLabelLogic.combined(board: board.agentPRLabels, card: $0.prLabels).isEmpty }
+        guard !cards.isEmpty else { return Report(unavailable: "Add labels first.") }
+        let jobs = cards.flatMap { c in
             (c.agent?.pullRequests ?? []).filter { PRLabelLogic.isLabelable($0, prs.details($0.url)) }.map { (c.id, $0.url) }
         }
         return await label(jobs, recheckGH: true)
@@ -171,7 +182,7 @@ final class PRLabeler {
         for job in jobs {
             // Read the labels now, so a retry uses the board's current ones.
             guard let card = store.card(job.cardID), let board = store.board(card.boardID) else { pending[job.url] = nil; continue }
-            let labels = board.agentPRLabels
+            let labels = PRLabelLogic.combined(board: board.agentPRLabels, card: card.prLabels)
             guard !labels.isEmpty else { pending[job.url] = nil; continue }
             let (status, out) = await PullRequestCache.run(gh, ["pr", "edit", job.url, "--add-label", labels.joined(separator: ",")],
                                                            timeout: 30)
@@ -186,7 +197,8 @@ final class PRLabeler {
                 report.failed += 1
                 report.missing = PRLabelLogic.normalize(report.missing + names)
                 pending[job.url] = nil
-                store.setPRLabelError(PRLabelLogic.missingMessage(names, url: job.url), for: board.id)
+                store.setPRLabelError(PRLabelLogic.missingMessage(names, url: job.url, cardOnly: names.filter { n in
+                    !board.agentPRLabels.contains { $0.caseInsensitiveCompare(n) == .orderedSame } }), for: board.id)
             case .failed(let message):
                 report.failed += 1
                 pending[job.url] = job.cardID

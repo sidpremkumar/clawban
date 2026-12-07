@@ -47,6 +47,10 @@ final class ToolRouter {
         try await T3Client.conversation(threadID: $0, messages: $1)
     }
     var opener: (DeepLink) -> Bool
+    /// Lists every T3 project's threads; replaced in tests.
+    var t3Threads: (_ projects: [T3Project]) async -> T3ThreadListing = { await T3Client.allThreads(projects: $0) }
+    /// The base branch for a project's link when it isn't the board's project; replaced in tests.
+    var detectBranch: (String) -> String? = { Git.defaultBranch($0) }
     /// Fetches one Linear issue by identifier; replaced in tests. nil uses the Linear key from Settings.
     var fetchLinearIssue: ((_ identifier: String) async throws -> LinearIssueDetail)?
 
@@ -70,6 +74,7 @@ final class ToolRouter {
             case "clawban_create_board": return try await createBoard(arguments, context: context)
             case "clawban_add_cards": return try addCards(arguments)
             case "clawban_import_linear_issue": return try await importLinearIssue(arguments)
+            case "clawban_import_t3_thread": return try await importT3Thread(arguments)
             case "clawban_update_card": return try updateCard(arguments)
             case "clawban_start_agent": return try await startAgent(arguments)
             case "clawban_board_status": return try boardStatus(arguments)
@@ -166,6 +171,21 @@ final class ToolRouter {
                     "board": str("Board id or name. Default: the board open in the app."),
                     "column": str("Personal boards only: column name or role. Default To Do."),
                  ], required: ["issue"]),
+            tool("clawban_import_t3_thread",
+                 "Import a T3 Code thread the user started themselves as a card that tracks it (status, PRs, title). "
+                 + "The card is hands-off (the user's own session: the master must not act on it) and the thread is "
+                 + "not renamed or messaged. Refused for a board's master thread and for threads already on a card. "
+                 + "Without `column` the card goes where the thread's state fits: running or needing input → In "
+                 + "Progress, open PR → In Review, all PRs merged → Done, else To Do. On a Linear board the card "
+                 + "becomes a Linear issue unless `create_linear_issue` is false (then it's local-only and never syncs).",
+                 [
+                    "thread": str("T3 thread id, or its app.t3.codes thread link."),
+                    "board": str("Board id or name. Default: the board open in the app."),
+                    "column": str("Column name or role. Default: by the thread's state."),
+                    "create_linear_issue": ["type": "boolean", "description":
+                        "Linear boards only: create a Linear issue for the card. Default: the board's choice from the "
+                        + "app's New/Import T3 Session sheets (on unless the user turned it off)."],
+                 ], required: ["thread"]),
             tool("clawban_update_card",
                  "Edit a card: title, notes, priority, due date, labels, or move it to another column. Only the fields "
                  + "given change. Refused on hands-off cards (the user handles those).",
@@ -373,6 +393,7 @@ final class ToolRouter {
             "link": DeepLink.card(c.id).string,
         ]
         if let l = c.linear { d["linear"] = ["identifier": l.identifier, "url": l.url] }
+        else if board.isLinear && c.isLocalOnly { d["local_only"] = true }
         else if board.isLinear { d["linear"] = "pending sync" }
         if c.linear == nil, let l = c.importedFrom {
             d["imported_from"] = ["identifier": l.identifier, "url": l.url, "syncs": false] as [String: Any]
@@ -637,6 +658,64 @@ final class ToolRouter {
         }
     }
 
+    private func importT3Thread(_ args: [String: Any]) async throws -> ToolResult {
+        guard let raw = Self.nonEmpty(args["thread"]), let ref = T3Import.threadReference(raw) else {
+            throw ToolError("Missing `thread`. Pass a T3 thread id or its thread link.")
+        }
+        let board: Board
+        if args["board"] != nil {
+            board = try resolveBoard(args["board"])
+        } else if let b = store.board(store.selectedBoardID) {
+            board = b
+        } else {
+            throw ToolError("Missing `board`. Pass a board id or name (see clawban_list_boards).")
+        }
+        let column = try Self.nonEmpty(args["column"]).map { try resolveColumn($0, board: board) }
+        let createIssue: Bool?
+        switch args["create_linear_issue"] {
+        case nil, is NSNull: createIssue = nil
+        case let b as Bool: createIssue = b
+        default: throw ToolError("`create_linear_issue` must be true or false.")
+        }
+        // Refuse before listing T3: masters and threads already on a card.
+        switch T3Import.claims(store.data)[T3Import.key(ref)] {
+        case .master(_, let name):
+            throw ToolError("Thread \(ref) is the master of board \"\(name)\"; it can't be imported as a card.")
+        case .card(let cardID, _, let name):
+            throw ToolError("Thread \(ref) is already on board \"\(name)\" (card \(cardID.uuidString)). "
+                            + DeepLink.card(cardID).markdown)
+        case nil: break
+        }
+        let projects = t3Projects()
+        guard !projects.isEmpty else {
+            throw ToolError(T3Client.isInstalled ? "No T3 Code projects found." : "T3 Code's CLI isn't installed (~/.t3/bin/t3).")
+        }
+        let listing = await t3Threads(projects)
+        guard let thread = listing.threads.first(where: { T3Import.key($0.id) == T3Import.key(ref) }) else {
+            let failed = listing.errors.isEmpty ? "" : " Some projects couldn't be listed: \(listing.errors.joined(separator: "; "))."
+            throw ToolError("No T3 thread \(ref) in any T3 Code project.\(failed) Is T3 Code running?")
+        }
+        guard let project = projects.first(where: { $0.id == thread.projectID }) else {
+            throw ToolError("Thread \(ref)'s T3 project isn't available.")
+        }
+        let link = T3Link.link(for: project, board: board.t3, detectBranch: detectBranch)
+        let card: Card
+        do {
+            card = try store.importT3Thread(thread, t3: link, boardID: board.id, columnID: column?.id,
+                                            createLinearIssue: createIssue)
+        } catch {
+            throw ToolError(error.localizedDescription)
+        }
+        if let agents { await agents.refresh(cardID: card.id) }
+        let now = store.card(card.id) ?? card
+        var info = cardInfo(now, board: board, includeNotes: false)
+        info["thread_id"] = thread.id
+        let linearNote = !board.isLinear ? "" : now.isLocalOnly ? " It's local-only: no Linear issue."
+            : " It becomes a Linear issue on the next sync."
+        return result("Imported T3 thread \"\(now.title)\" to \"\(board.name)\" · \(columnName(now, board)) as a hands-off card "
+                      + "(the thread wasn't renamed or messaged).\(linearNote) \(DeepLink.card(now.id).markdown)", info)
+    }
+
     private func addCards(_ args: [String: Any]) throws -> ToolResult {
         let board = try resolveBoard(args["board"])
         guard let specs = args["cards"] as? [[String: Any]], !specs.isEmpty else {
@@ -715,7 +794,7 @@ final class ToolRouter {
         }
         let now = store.card(card.id) ?? card
         let summary = changed.isEmpty ? "Nothing changed on \"\(now.title)\"."
-            : "Updated \"\(now.title)\": \(changed.joined(separator: ", "))." + (board.isLinear ? " Syncing to Linear." : "")
+            : "Updated \"\(now.title)\": \(changed.joined(separator: ", "))." + (AppStore.syncs(now, board) ? " Syncing to Linear." : "")
         return result(summary + " \(DeepLink.card(now.id).markdown)", cardInfo(now, board: board))
     }
 

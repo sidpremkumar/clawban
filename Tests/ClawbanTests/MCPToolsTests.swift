@@ -20,6 +20,8 @@ final class MCPToolsTests: XCTestCase {
         let store = AppStore(fileURL: fileURL)
         let router = ToolRouter(store: store, linear: nil, agents: nil)
         router.t3Projects = { [] }
+        router.t3Threads = { _ in T3ThreadListing() }
+        router.detectBranch = { _ in "main" }
         router.opener = { _ in true }
         return (router, store)
     }

@@ -291,17 +291,49 @@ final class AppStore {
 
     // MARK: Cards
 
+    /// Add a card. On a Linear board it becomes an issue on the next sync, unless `localOnly` (then it never syncs;
+    /// `localOnly` is ignored on personal boards, where nothing syncs anyway).
     @discardableResult
-    func addCard(title: String, boardID: UUID, columnID: UUID, notes: String = "", priority: Priority = .none) -> Card? {
+    func addCard(title: String, boardID: UUID, columnID: UUID, notes: String = "", priority: Priority = .none,
+                 localOnly: Bool = false) -> Card? {
         guard let board = board(boardID) else { return nil }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let maxOrder = cards(in: boardID, column: columnID).map(\.sortOrder).max() ?? -1
-        let card = Card(boardID: boardID, columnID: columnID, title: trimmed, notes: notes,
-                        priority: priority, sortOrder: maxOrder + 1, dirty: board.isLinear)
+        var card = Card(boardID: boardID, columnID: columnID, title: trimmed, notes: notes,
+                        priority: priority, sortOrder: maxOrder + 1)
+        if board.isLinear && localOnly { card.localOnly = true }
+        card.dirty = Self.syncs(card, board)
         data.cards.append(card)
-        touched(board)
+        touched(board, syncing: card.dirty)
         return card
+    }
+
+    /// The card is kept in step with Linear: it's on a Linear board and not local-only.
+    nonisolated static func syncs(_ card: Card, _ board: Board?) -> Bool {
+        board?.isLinear == true && !card.isLocalOnly
+    }
+
+    /// "Create Linear Ticket": turn a local-only card on a Linear board into a synced one (one way). The next sync
+    /// creates its issue. Returns false if the card isn't local-only on a Linear board.
+    @discardableResult
+    func createLinearTicket(for cardID: UUID) -> Bool {
+        guard let i = data.cards.firstIndex(where: { $0.id == cardID }), data.cards[i].isLocalOnly,
+              data.cards[i].linear == nil, !data.cards[i].pendingArchive,
+              let b = board(data.cards[i].boardID), b.isLinear else { return false }
+        data.cards[i].localOnly = nil
+        data.cards[i].dirty = true
+        data.cards[i].updatedAt = .now
+        touched(b)
+        return true
+    }
+
+    /// Remember the New T3 Session / Import T3 Session "Create Linear ticket" choice for a Linear board.
+    func setCreateTicketForSessions(_ on: Bool, for boardID: UUID) {
+        guard let i = data.boards.firstIndex(where: { $0.id == boardID }), data.boards[i].isLinear,
+              data.boards[i].createsTicketsForSessions != on else { return }
+        data.boards[i].createTicketForSessions = on ? nil : false
+        save()
     }
 
     /// Replace a card with an edited copy (from the detail view).
@@ -309,14 +341,16 @@ final class AppStore {
         guard let i = data.cards.firstIndex(where: { $0.id == card.id }) else { return }
         let old = data.cards[i]
         var c = card
+        // Only addCard and createLinearTicket set this: a stale copy must not make a synced card local again.
+        c.localOnly = old.localOnly
         let contentChanged = old.title != c.title || old.notes != c.notes || old.priority != c.priority
             || old.dueDate != c.dueDate || old.columnID != c.columnID
         if contentChanged {
             c.updatedAt = .now
-            if board(c.boardID)?.isLinear == true { c.dirty = true }
+            if Self.syncs(c, board(c.boardID)) { c.dirty = true }
         }
         data.cards[i] = c
-        if contentChanged, let b = board(c.boardID) { touched(b) } else { save() }
+        if contentChanged, let b = board(c.boardID) { touched(b, syncing: c.dirty) } else { save() }
     }
 
     /// Move a card to a column, placing it before `beforeCardID` (or at the end).
@@ -332,8 +366,9 @@ final class AppStore {
         if data.cards[i].columnID != columnID {
             data.cards[i].columnID = columnID
             data.cards[i].updatedAt = .now
-            if board(boardID)?.isLinear == true { data.cards[i].dirty = true }
-            if let b = board(boardID) { touched(b) }
+            let syncs = Self.syncs(data.cards[i], board(boardID))
+            if syncs { data.cards[i].dirty = true }
+            if let b = board(boardID) { touched(b, syncing: syncs) }
         } else {
             save()
         }
@@ -347,7 +382,7 @@ final class AppStore {
 
     func deleteCard(_ id: UUID) {
         guard let i = data.cards.firstIndex(where: { $0.id == id }) else { return }
-        if data.cards[i].linear != nil {
+        if data.cards[i].linear != nil && !data.cards[i].isLocalOnly {
             // Keep a tombstone until the sync engine archives the issue in Linear.
             data.cards[i].pendingArchive = true
             onLocalLinearChange?()
@@ -417,18 +452,55 @@ final class AppStore {
     /// Add a one-off agent card for `prompt` to `columnID`, else the board's In Progress column (else its first
     /// To Do column). Its title follows the thread's title in T3.
     /// Doesn't start the agent. Remembers the project as the board's last quick-task project.
+    /// On a Linear board the card becomes an issue unless `createLinearIssue` is false (nil: the board's
+    /// remembered choice, see `Board.createsTicketsForSessions`); without one it's local-only.
     @discardableResult
-    func addQuickTask(prompt: String, boardID: UUID, t3: T3Link, handsOff: Bool, columnID: UUID? = nil) -> Card? {
+    func addQuickTask(prompt: String, boardID: UUID, t3: T3Link, handsOff: Bool, columnID: UUID? = nil,
+                      createLinearIssue: Bool? = nil) -> Card? {
         guard let b = board(boardID),
               let column = b.columns.first(where: { $0.id == columnID })
                 ?? b.column(for: .inProgress) ?? b.column(for: .todo) ?? b.columns.first,
               var card = addCard(title: Self.quickTaskTitle(prompt), boardID: boardID, columnID: column.id,
-                                 notes: prompt.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+                                 notes: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+                                 localOnly: !(createLinearIssue ?? b.createsTicketsForSessions)) else { return nil }
         card.t3 = t3
         card.masterHandsOff = handsOff ? true : nil
         card.titleFollowsThread = true
         updateCard(card)
         if let i = data.boards.firstIndex(where: { $0.id == boardID }) { data.boards[i].lastTaskProjectID = t3.projectID }
+        save()
+        return card
+    }
+
+    /// Add a card for a thread the user started in T3 Code and select it: in `columnID`, else the column its state
+    /// suggests (see `T3Import.column`). The card is hands-off (the session is the user's) and its title follows the
+    /// thread. The thread isn't renamed or messaged. On a Linear board the card is new local work, like a quick task,
+    /// and becomes an issue on the next sync unless `createLinearIssue` is false (nil: the board's remembered
+    /// choice); then it's local-only. Throws if the thread is a board's master or already on a card.
+    @discardableResult
+    func importT3Thread(_ thread: T3ThreadSummary, t3: T3Link, boardID: UUID, columnID: UUID? = nil,
+                        createLinearIssue: Bool? = nil) throws -> Card {
+        guard let b = board(boardID) else { throw T3Error(message: "That board no longer exists.") }
+        switch T3Import.claims(data)[T3Import.key(thread.id)] {
+        case .master(_, let name):
+            throw T3Error(message: "That thread is the master of \"\(name)\", so it can't be a card.")
+        case .card(let cardID, _, let name):
+            let title = card(cardID)?.title ?? "a card"
+            throw T3Error(message: "That thread is already on \"\(name)\" (card \"\(title)\").")
+        case nil: break
+        }
+        guard let column = T3Import.column(for: thread, board: b, columnID: columnID),
+              var card = addCard(title: T3Import.cardTitle(thread), boardID: boardID, columnID: column.id,
+                             notes: T3Import.notes(thread),
+                             localOnly: !(createLinearIssue ?? b.createsTicketsForSessions)) else {
+            throw T3Error(message: "Board \"\(b.name)\" has no columns yet.")
+        }
+        card.t3 = t3
+        card.agent = T3Import.agent(for: thread)
+        card.masterHandsOff = true
+        card.titleFollowsThread = true
+        updateCard(card)
+        selectedCardID = card.id
         save()
         return card
     }
@@ -439,9 +511,10 @@ final class AppStore {
         save()
     }
 
-    private func touched(_ board: Board) {
+    /// Save, and on a Linear board push soon (unless the change was to a local-only card: `syncing` false).
+    private func touched(_ board: Board, syncing: Bool = true) {
         save()
-        if board.isLinear { onLocalLinearChange?() }
+        if board.isLinear && syncing { onLocalLinearChange?() }
     }
 
     // MARK: Sync engine access (no dirty marking)

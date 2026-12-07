@@ -71,6 +71,8 @@ struct ClawbanApp: App {
                     .keyboardShortcut("n", modifiers: [.command, .shift])
                 Button("New T3 Session…") { NotificationCenter.default.post(name: .newTask, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command])
+                Button("Import T3 Session…") { NotificationCenter.default.post(name: .importT3Session, object: nil) }
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
                 Button("New Card") { NotificationCenter.default.post(name: .newCard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .option])
                 Button("Import Linear Issue…") { NotificationCenter.default.post(name: .importLinearIssue, object: nil) }
@@ -142,5 +144,7 @@ extension Notification.Name {
     /// Open the selected board's New T3 Session composer (⌘N).
     static let newTask = Notification.Name("clawban.newTask")
     static let importLinearIssue = Notification.Name("clawban.importLinearIssue")
+    /// Open the selected board's Import T3 Session sheet (⇧⌘T).
+    static let importT3Session = Notification.Name("clawban.importT3Session")
     static let editBoard = Notification.Name("clawban.editBoard")
 }

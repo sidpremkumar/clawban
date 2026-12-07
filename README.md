@@ -21,12 +21,24 @@ A native macOS kanban app (SwiftUI). The name is a pun on claw + kanban. Inspire
   thread on the selected board. Pick the project like in T3, type `/` for the project's Claude skills and
   commands (user, project and enabled-plugin skills, plus `commands/*.md`, read from T3's Claude config dir),
   paste images, then Return to start (Shift+Return for a new line). A prompt that starts with `/name` goes as
-  typed, so Claude Code runs the skill. The session gets a card whose title follows the thread.
+  typed, so Claude Code runs the skill. The session gets a card whose title follows the thread. On a Linear
+  board, **Create Linear ticket** decides whether the card becomes a Linear issue; the board remembers your last
+  choice (on by default), shared with Import T3 Session.
+- **Import T3 Session** (⇧⌘T, or a column's + menu): pick a thread you started in T3 Code (every project,
+  newest first, searchable) and add it as a hands-off card that tracks its status, PRs and title. It lands in
+  the column its state fits (running or needs input → In Progress, open PR → In Review, all merged → Done, else
+  To Do). The thread isn't renamed or messaged. Master threads and sub-threads aren't offered; a thread already
+  on a card is marked and picking it selects that card. On a Linear board the card becomes an issue on sync,
+  unless you untick **Create Linear ticket** (same remembered per-board choice as New T3 Session).
+- **Local-only cards** on a Linear board (a session made with Create Linear ticket off) show a **Local** chip
+  ("Not synced to Linear") and never sync: no issue is created, edits and moves stay local, deleting never
+  touches Linear, and pulls never remove them. **Create Linear Ticket** (card panel or context menu) turns one
+  into a synced card; the next sync creates its issue. There is no way back.
 - **Thread titles**: threads Clawban starts are titled `[🦞 <board name>] …` so they stand out in T3. A card's
   agent uses the card's title. A New T3 Session asks T3 to generate a title (when Clawban is connected to T3,
   see below) and renames the thread once with the mark when it arrives; without a connection it uses the
   prompt's first line. Card titles never include the mark. Master threads aren't renamed.
-- **Shortcuts**: ⌘N New T3 Session, ⌥⌘N New Card, ⇧⌘N New Board, ⇧⌘I Import Linear Issue, ⌥⌘M master panel.
+- **Shortcuts**: ⌘N New T3 Session, ⌥⌘N New Card, ⇧⌘N New Board, ⇧⌘I Import Linear Issue, ⇧⌘T Import T3 Session, ⌥⌘M master panel.
 - **Menu bar**: quick-add a card to any board, and see which agents are running or waiting on you.
 
 ## Screenshots
@@ -59,6 +71,11 @@ app through a local API on `127.0.0.1` (port and a per-launch token in
 With it, an agent can list boards, create a personal or Linear board (linking an existing Linear project or
 creating one), add planned cards, edit and move cards, start T3 agents on cards, report board status, set the
 board's master thread, open the app on a board or card, and delete a personal board (it must repeat the name).
+`clawban_import_linear_issue` adds an existing Linear issue as a card, and `clawban_import_t3_thread` {thread,
+board?, column?, create_linear_issue?} adds a T3 thread the user started (id or thread link) as a hands-off card,
+as Import T3 Session does; it refuses master threads and threads already on a card. On a Linear board
+`create_linear_issue` defaults to the board's remembered choice; false makes the card local-only. Card info
+reports `local_only: true` for such cards.
 
 It can also manage the agents working on cards: `clawban_read_agent` returns an agent's status, branch, PRs and
 last messages (default 10, at most 50, each cut to about 2,000 characters), `clawban_send_to_agent` sends it a
@@ -142,7 +159,7 @@ Agents whose thread is the master itself are skipped. Turn it off per board in B
 draft PR an agent opens for the board's cards, with `gh pr edit --add-label`. Each PR is labelled once (so a label
 you remove by hand stays removed). Labels must already exist in the repo: a missing one is shown in Board Settings
 and not retried, while other failures are retried every 10 minutes. Nothing happens without a signed-in `gh`, in
-demo mode or in tests. "Label existing PRs" labels every PR already open on the board. Board Settings lists the
+demo mode or in tests. "Label existing PRs" labels every PR already open on the board. A New T3 Session (and any card, in its panel) can add its own PR labels on top of the board's; its PRs get both. Board Settings lists the
 repo's labels (`gh label list`, run in the board's T3 project folder with your local `gh` sign-in) so you pick them
 from a searchable list; without `gh` or a repo, or if listing fails, you type them comma-separated instead.
 
@@ -153,6 +170,7 @@ from a searchable list; without `gh` or a repo, or if listing fails, you type th
 - A card with unpushed edits is never overwritten by a pull. Otherwise the newer Linear `updatedAt` wins.
 - An issue that leaves the board's scope in Linear (archived, deleted, or moved to another project) is
   removed from the board, unless an agent is still running on it.
+- Local-only cards are skipped entirely: never created, updated or archived in Linear, never removed by a pull.
 - Card order within a column is local. Linear's own ordering is used only when a card first arrives.
 - Column order is local too: reorder columns from a column header's context menu (Move Left / Move Right) or
   by dragging them in Board Settings. Sync keeps your order and never pushes it to Linear. A workflow state

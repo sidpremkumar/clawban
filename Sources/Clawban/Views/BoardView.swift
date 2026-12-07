@@ -16,6 +16,8 @@ struct BoardView: View {
     @State private var importTarget: ColumnTarget?
     /// A column's "New T3 Session…": the quick task sheet, placing the card in that column.
     @State private var sessionTarget: ColumnTarget?
+    /// "Import T3 Session…": a thread the user started in T3 Code, as a card (in that column, or by its state).
+    @State private var t3ImportTarget: ColumnTarget?
 
     private var visibleColumns: [BoardColumn] {
         board.columns.filter { !$0.hidden && (showDone || ($0.role != .done && $0.role != .canceled)) }
@@ -113,6 +115,10 @@ struct BoardView: View {
             importTarget = ColumnTarget(columnID: nil)
         }
         .sheet(item: $importTarget) { target in LinearImportSheet(boardID: board.id, columnID: target.columnID) }
+        .onReceive(NotificationCenter.default.publisher(for: .importT3Session)) { _ in
+            t3ImportTarget = ColumnTarget(columnID: nil)
+        }
+        .sheet(item: $t3ImportTarget) { target in T3ImportSheet(boardID: board.id, columnID: target.columnID) }
     }
 
     private var boardCanvas: some View {
@@ -129,7 +135,8 @@ struct BoardView: View {
                                 ColumnView(board: board, column: column, cards: visibleCards(column.id), drag: drag,
                                            visibleCards: visibleCards, shownColumnIDs: shown, addRequest: $addRequest,
                                            onImport: { importTarget = ColumnTarget(columnID: $0) },
-                                           onNewSession: { sessionTarget = ColumnTarget(columnID: $0) })
+                                           onNewSession: { sessionTarget = ColumnTarget(columnID: $0) },
+                                           onImportSession: { t3ImportTarget = ColumnTarget(columnID: $0) })
                                     .opacity(isDragged ? 0 : 1)
                                     .overlay { if isDragged { ColumnDropGap(color: Theme.accent(for: column)) } }
                             }
@@ -343,6 +350,7 @@ struct ColumnView: View {
     /// Opens the Linear import sheet for this column.
     var onImport: (UUID) -> Void = { _ in }
     var onNewSession: (UUID) -> Void = { _ in }
+    var onImportSession: (UUID) -> Void = { _ in }
 
     @State private var adding = false
     @State private var newTitle = ""
@@ -407,9 +415,10 @@ struct ColumnView: View {
                 .contentTransition(.numericText())
                 .animation(Theme.snappy, value: cards.count)
             Spacer()
-            HeaderIconButton(symbol: "plus", help: "New T3 session, card, or Linear import") {
+            HeaderIconButton(symbol: "plus", help: "New or imported T3 session, card, or Linear import") {
                 MenuChoice.popUp([
                     MenuChoice(title: "New T3 Session…") { onNewSession(column.id) },
+                    MenuChoice(title: "Import T3 Session…") { onImportSession(column.id) },
                     MenuChoice(title: "New Card") { adding = true },
                     MenuChoice(title: "Import from Linear…") { onImport(column.id) },
                 ])
@@ -725,6 +734,9 @@ struct CardView: View {
                 .buttonStyle(.plain)
                 .opacity(hovering ? 1 : 0.5)
                 .help("Open \(l.identifier) in Linear")
+            } else if card.isLocalOnly && board.isLinear {
+                Chip(text: "Local", symbol: "icloud.slash")
+                    .help("Not synced to Linear")
             } else if card.dirty && board.isLinear {
                 Image(systemName: "icloud.and.arrow.up").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                     .help("Not yet in Linear")
@@ -774,12 +786,14 @@ struct CardView: View {
                         }
                     }
                     .foregroundStyle(Theme.amber)
-                } else if a.status.isActive {
-                    TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                        Text("Agent working · \(Elapsed.short(ctx.date.timeIntervalSince(a.startedAt)))")
-                            .monospacedDigit()
+                } else if let hold = AgentHold.reason(a, column: board.columns.first { $0.id == card.columnID }?.name,
+                                                      nextColumn: AgentHold.nextColumn(a, board: board, autoMove: autoMove)) {
+                    // Still working (running, or T3 holds the thread, e.g. watching its PR): say why the card
+                    // hasn't moved on, ahead of the PR line.
+                    VStack(alignment: .leading, spacing: 4) {
+                        AgentHoldLine(reason: hold, startedAt: a.startedAt)
+                        if let summary = PRLogic.statusSummary(a.pullRequests) { prLine(summary, a) }
                     }
-                    .foregroundStyle(Theme.blue)
                 } else if a.status.isFinishedBadly {
                     Text(a.status == .missing ? "Thread missing in T3" : "Agent stopped · \(a.status.rawValue)")
                         .foregroundStyle(Theme.red)
@@ -790,16 +804,22 @@ struct CardView: View {
                         .foregroundStyle(Theme.amber)
                         .help(YourTurn.help)
                 } else if let summary = PRLogic.statusSummary(a.pullRequests) {
-                    HStack(spacing: 6) {
-                        Text(verbatim: summary.text).foregroundStyle(summary.anyOpen ? Theme.green : Theme.purple)
-                        if summary.anyOpen { PRBadgeChips(pullRequests: a.pullRequests) }
-                    }
+                    prLine(summary, a)
                 } else {
                     Text("Agent finished\(a.updatedAt.map { " · " + $0.formatted(.relative(presentation: .named)) } ?? "")")
                         .foregroundStyle(Theme.textDim)
                 }
             }
             .font(.system(size: 12))
+        }
+    }
+
+    private var autoMove: Bool { store.t3(for: card)?.autoMoveCards == true }
+
+    private func prLine(_ summary: (text: String, anyOpen: Bool), _ a: CardAgent) -> some View {
+        HStack(spacing: 6) {
+            Text(verbatim: summary.text).foregroundStyle(summary.anyOpen ? Theme.green : Theme.purple)
+            if summary.anyOpen { PRBadgeChips(pullRequests: a.pullRequests) }
         }
     }
 
@@ -991,6 +1011,9 @@ struct CardMenu: View {
             } else {
                 Button("Start Agent in T3 Code") { Task { await agents.startAgent(cardID: card.id) } }
             }
+        }
+        if board.isLinear && card.isLocalOnly && card.linear == nil {
+            Button("Create Linear Ticket", systemImage: "icloud.and.arrow.up") { store.createLinearTicket(for: card.id) }
         }
         if let l = card.linearIssue, let url = URL(string: l.url) {
             Button("Open \(l.identifier) in Linear") { NSWorkspace.shared.open(url) }

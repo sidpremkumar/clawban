@@ -272,6 +272,27 @@ final class AgentMonitor {
         }
     }
 
+    @ObservationIgnored private var lastActivationRefresh: Date?
+    @ObservationIgnored private var activationRefreshing = false
+
+    /// The app came back to the front: re-read the board's agent threads and re-fetch their live PRs now.
+    /// At most every `ActivationRefresh.minInterval`, and not while one is still running.
+    func refreshOnActivation(boardID: UUID?) async {
+        guard let boardID, ActivationRefresh.shouldRun(now: now(), last: lastActivationRefresh, inFlight: activationRefreshing) else { return }
+        lastActivationRefresh = now()
+        activationRefreshing = true
+        defer { activationRefreshing = false }
+        let cards = store.cards(in: boardID)
+        for chunk in ActivationRefresh.chunks(ActivationRefresh.agentTargets(cards)) {
+            await withTaskGroup(of: Void.self) { group in
+                for id in chunk { group.addTask { @MainActor [self] in await refresh(cardID: id) } }
+            }
+        }
+        // Read the cards again: the refresh may have found new PRs.
+        let urls = ActivationRefresh.prTargets(store.cards(in: boardID)) { [prs] in prs.details($0) }
+        await prs.refresh(urls, force: true)
+    }
+
     func refresh(cardID: UUID) async {
         guard let card = store.card(cardID), let old = card.agent else { return }
         let snap: T3ThreadSnapshot

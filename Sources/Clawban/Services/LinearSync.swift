@@ -5,7 +5,8 @@ import Observation
 ///
 /// Each pass, per board: mirror the team's workflow states as columns, push local changes
 /// (creates, edits, moves, deletes → archive), then pull issues. A card with unpushed edits
-/// is never overwritten by a pull; otherwise the newer Linear `updatedAt` wins.
+/// is never overwritten by a pull; otherwise the newer Linear `updatedAt` wins. Local-only cards
+/// (`Card.localOnly`) are left out entirely: never created, updated or archived in Linear, never removed by a pull.
 @MainActor
 @Observable
 final class LinearSync {
@@ -122,7 +123,8 @@ final class LinearSync {
 
     // MARK: One board
 
-    private func sync(boardID: UUID, client: LinearClient) async throws {
+    /// One pass for one board with the given client (internal so tests can pass a client on a fake session).
+    func sync(boardID: UUID, client: LinearClient) async throws {
         guard let link = store.board(boardID)?.linear else { return }
         let states = try await client.states(teamID: link.teamID)
         reconcileColumns(boardID: boardID, states: states)
@@ -176,13 +178,14 @@ final class LinearSync {
     private func push(boardID: UUID, link: LinearLink, client: LinearClient) async throws {
         // Deletes → archive in Linear (reversible there).
         for card in store.data.cards where card.boardID == boardID && card.pendingArchive {
-            if let issueID = card.linear?.issueID {
+            if let issueID = card.linear?.issueID, !card.isLocalOnly {
                 try await client.archiveIssue(id: issueID)
             }
             store.syncMutate { $0.cards.removeAll { $0.id == card.id } }
         }
 
-        for card in store.data.cards where card.boardID == boardID && card.dirty && !card.pendingArchive {
+        for card in store.data.cards where card.boardID == boardID && card.dirty && !card.pendingArchive
+            && !card.isLocalOnly {
             guard let board = store.board(boardID) else { return }
             let stateID = board.columns.first { $0.id == card.columnID }?.linearStateID
             let editedAt = card.updatedAt
@@ -267,7 +270,7 @@ final class LinearSync {
             // Issues that left the board's scope in Linear (archived, deleted, moved to another
             // project or team). Keep cards with an agent still working so their thread isn't lost.
             data.cards.removeAll { c in
-                guard c.boardID == boardID, let id = c.linear?.issueID else { return false }
+                guard c.boardID == boardID, !c.isLocalOnly, let id = c.linear?.issueID else { return false }
                 return !seen.contains(id) && !c.dirty && !c.pendingArchive && c.agent?.status.isActive != true
             }
         }

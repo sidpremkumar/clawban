@@ -41,6 +41,10 @@ struct ContentView: View {
             Navigator.openMainWindow = { [openWindow] in openWindow(id: "main") }
             Navigator.mainWindowAppeared()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            let boardID = store.selectedBoardID
+            Task { await agents.refreshOnActivation(boardID: boardID) }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .newBoard)) { _ in showingNewBoard = true }
         .onReceive(NotificationCenter.default.publisher(for: .editBoard)) { _ in
             editingBoard = store.board(store.selectedBoardID)

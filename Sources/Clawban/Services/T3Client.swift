@@ -40,6 +40,18 @@ struct T3ThreadSummary: Identifiable, Hashable {
     var status: AgentStatus
     var link: String?
     var updatedAt: Date?
+    var projectID: String? = nil
+    var pullRequests: [PullRequestRef] = []
+    var settled: Bool? = nil
+    var createdAt: Date? = nil
+    /// Set on a sub-thread T3 spawned from another thread; those aren't offered for import.
+    var parentThreadID: String? = nil
+}
+
+/// Threads across every T3 project, newest first, plus the projects whose list failed.
+struct T3ThreadListing {
+    var threads: [T3ThreadSummary] = []
+    var errors: [String] = []
 }
 
 /// A provider instance id plus model slug, always passed to `t3 thread start` together.
@@ -246,14 +258,53 @@ struct T3Client {
     /// A project's threads, newest first.
     static func threads(projectID: String) async throws -> [T3ThreadSummary] {
         let out = try await run(["thread", "list", "--project", projectID, "--json"])
-        guard let list = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [[String: Any]] else {
+        guard let list = parseThreadList(out) else {
             throw T3Error(message: "Unexpected output from t3 thread list: \(out.prefix(200))")
         }
+        return list
+    }
+
+    /// Parses `t3 thread list --json`: an array of threads (threadId, projectId, title, status, link, pullRequests,
+    /// settled, createdAt, updatedAt, parentThreadId). Nil if it isn't a JSON array.
+    static func parseThreadList(_ out: String) -> [T3ThreadSummary]? {
+        guard let list = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [[String: Any]] else { return nil }
         return list.compactMap { t in
-            guard let id = t["threadId"] as? String else { return nil }
-            return T3ThreadSummary(id: id, title: t["title"] as? String ?? "Untitled",
+            guard let id = t["threadId"] as? String, !id.isEmpty else { return nil }
+            let prs = (t["pullRequests"] as? [[String: Any]] ?? []).compactMap { p -> PullRequestRef? in
+                guard let n = p["number"] as? Int, let url = p["url"] as? String else { return nil }
+                return PullRequestRef(number: n, url: url, state: p["state"] as? String, repository: p["repository"] as? String)
+            }
+            let title = (t["title"] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+            return T3ThreadSummary(id: id, title: title ?? "Untitled",
                                    status: AgentStatus(rawValue: t["status"] as? String ?? "") ?? .unknown,
-                                   link: t["link"] as? String, updatedAt: LinearDates.parse(t["updatedAt"] as? String))
+                                   link: t["link"] as? String, updatedAt: LinearDates.parse(t["updatedAt"] as? String),
+                                   projectID: t["projectId"] as? String, pullRequests: prs,
+                                   settled: t["settled"] as? Bool, createdAt: LinearDates.parse(t["createdAt"] as? String),
+                                   parentThreadID: (t["parentThreadId"] as? String).flatMap { $0.isEmpty ? nil : $0 })
+        }
+    }
+
+    /// Every project's threads (T3's CLI lists one project at a time), newest first. `list` is replaced in tests.
+    static func allThreads(projects: [T3Project],
+                           list: @escaping @Sendable (String) async throws -> [T3ThreadSummary] = { try await threads(projectID: $0) })
+        async -> T3ThreadListing {
+        await withTaskGroup(of: (T3Project, [T3ThreadSummary]?, String?).self) { group in
+            for p in projects {
+                group.addTask {
+                    do { return (p, try await list(p.id), nil) } catch { return (p, nil, error.localizedDescription) }
+                }
+            }
+            var listing = T3ThreadListing()
+            for await (project, threads, error) in group {
+                if let error { listing.errors.append("\(project.title): \(error)") }
+                for var t in threads ?? [] {
+                    if t.projectID == nil { t.projectID = project.id }
+                    listing.threads.append(t)
+                }
+            }
+            listing.threads.sort { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }
+            listing.errors.sort()
+            return listing
         }
     }
 

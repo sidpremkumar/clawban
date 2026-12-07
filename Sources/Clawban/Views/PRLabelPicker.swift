@@ -12,6 +12,11 @@ struct PRLabelPicker: View {
     var loader: GitHubLabelLoader
     /// Repos of cards with their own project, other than the board's.
     var otherRepos: [String] = []
+    /// Labels that apply anyway (the board's), shown greyed and not removable. Only used with `compact`.
+    var inherited: [String] = []
+    /// A themed one-row layout for the card panel and the New T3 Session sheet, with its own help text.
+    var compact = false
+    var compactHelp: String?
 
     @State private var showingList = false
     @State private var query = ""
@@ -36,12 +41,13 @@ struct PRLabelPicker: View {
             } else {
                 textField
             }
-            Text(helpText).font(.caption).foregroundStyle(.secondary)
+            if !helpText.isEmpty { Text(helpText).font(.caption).foregroundStyle(.secondary) }
         }
         .task(id: "\(repoRoot ?? "")|\(ghPath ?? "")") { await load(force: false) }
     }
 
     private var helpText: String {
+        if compact { return compactHelp ?? "" }
         var s = canPick && !isFailed
             ? "GitHub labels from \(repoName), added once to each PR an agent opens for this board."
             : "Comma-separated GitHub labels added once to each PR an agent opens for this board. They must already exist in the repo."
@@ -66,7 +72,26 @@ struct PRLabelPicker: View {
     // MARK: Text field fallback
 
     private var textField: some View {
-        TextField("Labels", text: $text, prompt: Text("security-audit, ai-generated"))
+        VStack(alignment: .leading, spacing: 6) {
+            if compact { inheritedChips }
+            TextField("Labels", text: $text, prompt: Text("security-audit, ai-generated"))
+        }
+    }
+
+    @ViewBuilder private var inheritedChips: some View {
+        if !inherited.isEmpty {
+            FlowLayout(spacing: 5) {
+                ForEach(inherited, id: \.self) { name in
+                    Text(name).lineLimit(1)
+                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                        .help("From the board's PR labels")
+                }
+                Text("from board").font(.caption2).foregroundStyle(.tertiary)
+            }
+        }
     }
 
     // MARK: Picker
@@ -76,9 +101,17 @@ struct PRLabelPicker: View {
         return nil
     }
 
-    private var picker: some View {
-        LabeledContent("Labels") {
-            VStack(alignment: .trailing, spacing: 6) {
+    @ViewBuilder private var picker: some View {
+        if compact {
+            pickerBody(alignment: .leading)
+        } else {
+            LabeledContent("Labels") { pickerBody(alignment: .trailing) }
+        }
+    }
+
+    private func pickerBody(alignment: HorizontalAlignment) -> some View {
+        VStack(alignment: alignment, spacing: 6) {
+            if compact { inheritedChips }
                 if !selected.isEmpty {
                     FlowLayout(spacing: 5) {
                         ForEach(selected, id: \.self) { chip($0) }
@@ -94,7 +127,6 @@ struct PRLabelPicker: View {
                         .disabled(labels == nil)
                         .popover(isPresented: $showingList, arrowEdge: .bottom) { list }
                 }
-            }
         }
     }
 
@@ -173,5 +205,33 @@ struct PRLabelPicker: View {
     private func toggle(_ label: GitHubLabel) {
         // A selected name in another case is removed; a new one uses the repo's spelling.
         setSelected(GitHubLabelLogic.toggled(label.name, in: selected))
+    }
+}
+
+/// The extra PR labels for one card or new session: the board's labels greyed as "from board", plus this
+/// card's own, picked from the repo's labels. Used by New T3 Session and the card panel.
+struct PRLabelsField: View {
+    @Environment(AgentMonitor.self) private var agents
+    var boardLabels: [String]
+    /// The card's project folder; nil until a project is chosen.
+    var repoRoot: String?
+    var initial: [String]
+    var onChange: ([String]) -> Void
+
+    @State private var text = ""
+    @State private var loader = GitHubLabelLoader()
+    @State private var ghPath: String?
+
+    var body: some View {
+        let gh = agents.prs.gh
+        PRLabelPicker(text: $text, repoRoot: repoRoot, ghPath: gh == .ready ? ghPath : nil, loader: loader,
+                      inherited: boardLabels, compact: true,
+                      compactHelp: "Added to this session's PRs on top of the board's labels. They must exist in the repo.")
+            .onAppear { text = PRLabelLogic.format(initial) }
+            .onChange(of: text) { _, new in
+                let labels = PRLabelLogic.parse(new)
+                if labels != PRLabelLogic.normalize(initial) { onChange(labels) }
+            }
+            .task(id: gh) { ghPath = await agents.prs.usableGH() }
     }
 }

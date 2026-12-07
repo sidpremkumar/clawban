@@ -51,6 +51,10 @@ struct QuickTaskSheet: View {
     @State private var link: T3Link?
     @State private var useWorktree = true
     @State private var handsOff = true
+    /// "Create Linear ticket" as changed in this sheet; nil shows the board's remembered choice.
+    @State private var ticketChoice: Bool?
+    @State private var extraLabels: [String] = []
+    @State private var showLabels = false
     @State private var started = false
     // `/` completion
     @State private var skills: [T3Skill] = []
@@ -117,6 +121,10 @@ struct QuickTaskSheet: View {
             Toggle("Master hands-off — the board's master leaves this card alone", isOn: $handsOff)
                 .toggleStyle(.checkbox)
                 .font(.system(size: 12))
+            if store.board(boardID)?.isLinear == true {
+                CreateTicketToggle(isOn: createTicket)
+            }
+            labelsRow
             HStack {
                 Text("⏎ start · ⇧⏎ new line · / skills. The card takes the thread's title.")
                     .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
@@ -280,6 +288,33 @@ struct QuickTaskSheet: View {
         MasterAttachments.discard(img)
     }
 
+    /// Collapsed by default: a button that shows how many labels the session's PRs get, opening the picker.
+    @ViewBuilder private var labelsRow: some View {
+        let boardLabels = store.board(boardID)?.agentPRLabels ?? []
+        VStack(alignment: .leading, spacing: 6) {
+            Button { withAnimation(.easeOut(duration: 0.12)) { showLabels.toggle() } } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: showLabels ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                    Text(extraLabels.isEmpty ? "PR labels" : "PR labels · +\(extraLabels.count) for this session")
+                        .font(.system(size: 12))
+                    if !showLabels, !extraLabels.isEmpty {
+                        Text(PRLabelLogic.format(extraLabels)).font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                    }
+                }
+                .foregroundStyle(Theme.textDim)
+            }
+            .buttonStyle(.plain)
+            if showLabels {
+                PRLabelsField(boardLabels: boardLabels, repoRoot: link?.workspaceRoot, initial: extraLabels) { extraLabels = $0 }
+            }
+        }
+    }
+
+    private var createTicket: Binding<Bool> {
+        Binding(get: { ticketChoice ?? store.board(boardID)?.createsTicketsForSessions ?? true },
+                set: { ticketChoice = $0 })
+    }
+
     private func pick(_ project: T3Project) {
         link = T3Link.link(for: project, board: store.board(boardID)?.t3)
     }
@@ -287,11 +322,32 @@ struct QuickTaskSheet: View {
     private func start() {
         guard canStart, !listOpen, let link else { return }
         let text = MasterAttachments.messageText(prompt, images: images)
+        let ticket = createTicket.wrappedValue
         guard let card = store.addQuickTask(prompt: text, boardID: boardID, t3: link, handsOff: handsOff,
-                                            columnID: columnID) else { return }
+                                            columnID: columnID, createLinearIssue: ticket) else { return }
+        store.setCreateTicketForSessions(ticket, for: boardID)
         started = true
+        if !extraLabels.isEmpty {
+            var c = card
+            c.prLabels = extraLabels
+            store.updateCard(c)
+        }
         let worktree = useWorktree
         Task { await agents.startAgent(cardID: card.id, useWorktree: worktree) }
         dismiss()
+    }
+}
+
+/// "Create Linear ticket" in New T3 Session and Import T3 Session (Linear boards only). Off makes the card
+/// local-only. The board remembers the last choice.
+struct CreateTicketToggle: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle("Create Linear ticket", isOn: $isOn)
+            .toggleStyle(.checkbox)
+            .font(.system(size: 12))
+            .help(isOn ? "The card becomes a Linear issue on the next sync"
+                       : "The card stays on this board and never syncs to Linear (you can create the ticket later)")
     }
 }

@@ -137,12 +137,17 @@ struct Board: Codable, Identifiable, Hashable {
     var prLabelError: String?
     /// T3 project id of the last quick task started on this board. Optional so older store files decode.
     var lastTaskProjectID: String?
+    /// Linear boards: whether New T3 Session and Import T3 Session create a Linear issue for the new card (the
+    /// sheets remember the last choice here). nil means on. Optional so older store files decode.
+    var createTicketForSessions: Bool?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
     var isLinear: Bool { linear != nil }
     var notifiesMaster: Bool { notifyMaster ?? true }
     var agentPRLabels: [String] { prLabels ?? [] }
+    /// New sessions on this Linear board get a Linear issue unless the user turned that off.
+    var createsTicketsForSessions: Bool { createTicketForSessions ?? true }
 
     func column(for role: ColumnRole) -> BoardColumn? {
         columns.first { $0.role == role && !$0.hidden } ?? columns.first { $0.role == role }
@@ -344,11 +349,19 @@ struct Card: Codable, Identifiable, Hashable {
     /// URLs of this card's PRs that already got the board's PR labels, so each is labelled once (and a label
     /// the user removes by hand stays removed). Optional so older store files decode.
     var labelledPRs: [String]?
+    /// Extra GitHub labels for this card's PRs, on top of the board's. Set in New T3 Session or the card panel.
+    /// Optional so older store files decode.
+    var prLabels: [String]?
     /// The title tracks the agent thread's title in T3 (which T3 generates from the prompt), until the user
     /// renames the card. Set on cards made from a prompt. Optional so older store files decode.
     var titleFollowsThread: Bool?
+    /// A card on a Linear board that stays on this Mac: sync never creates, updates or archives an issue for it,
+    /// local edits don't mark it dirty, and pulls never remove it. Cleared (one way) by "Create Linear Ticket".
+    /// nil means false, so older store files decode.
+    var localOnly: Bool?
 
     var isHandsOff: Bool { masterHandsOff == true }
+    var isLocalOnly: Bool { localOnly == true }
     /// The Linear issue this card is about: the synced one, else the one it was imported from.
     var linearIssue: CardLinear? { linear ?? importedFrom }
     /// For UI toggles: stores true or nil, never false.

@@ -203,6 +203,14 @@ struct CardDetailView: View {
                     Label("Local changes waiting to sync", systemImage: "icloud.and.arrow.up")
                         .font(.system(size: 12)).foregroundStyle(Theme.textDim)
                 }
+            } else if card.isLocalOnly {
+                Label("Local only: not synced to Linear", systemImage: "icloud.slash")
+                    .font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                Button { store.createLinearTicket(for: card.id) } label: {
+                    Label("Create Linear Ticket", systemImage: "icloud.and.arrow.up")
+                }
+                .buttonStyle(CardButtonStyle())
+                .help("Create a Linear issue for this card on the next sync. It then syncs like the board's other cards.")
             } else {
                 Label("Will be created in Linear on the next sync", systemImage: "icloud.and.arrow.up")
                     .font(.system(size: 12)).foregroundStyle(Theme.textDim)
@@ -222,6 +230,19 @@ struct CardDetailView: View {
             } else {
                 startAgent(card, board)
             }
+            if card.agent != nil || AppStore.effectiveT3(card, board) != nil { prLabelsRow(card, board) }
+        }
+    }
+
+    /// Extra GitHub labels for this card's PRs, on top of the board's. Applied once to each PR the agent opens.
+    private func prLabelsRow(_ card: Card, _ board: Board) -> some View {
+        PanelRow(label: "PR labels") {
+            PRLabelsField(boardLabels: board.agentPRLabels,
+                          repoRoot: AppStore.effectiveT3(card, board)?.workspaceRoot,
+                          initial: card.prLabels ?? []) { labels in
+                set(\.prLabels, labels.isEmpty ? nil : labels)
+            }
+            .id("\(card.id)|\(AppStore.effectiveT3(card, board)?.workspaceRoot ?? "")")
         }
     }
 
