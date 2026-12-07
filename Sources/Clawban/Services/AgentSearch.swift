@@ -160,8 +160,107 @@ enum AgentSearch {
     }
 }
 
+/// New T3 Session: an in-progress session the prompt seems to be about, so the user can go to it instead of
+/// starting a duplicate.
+struct SessionSuggestion: Equatable, Hashable, Identifiable {
+    enum Kind: Equatable, Hashable {
+        /// The prompt names the card's Linear issue.
+        case ticket
+        /// The card's title strongly matches the prompt.
+        case similar
+    }
+
+    var cardID: UUID
+    var kind: Kind
+    var id: UUID { cardID }
+}
+
+extension AgentSearch {
+    /// Similar-title suggestions are shown at most this many at a time.
+    static let maxSimilarSessions = 3
+    /// Similar-title matching starts once the prompt has this many words.
+    static let similarMinWords = 3
+    /// The lowest `score` that counts as a strong match: every contiguous tier (exact, prefix, substring, all
+    /// words present), never a scattered subsequence (always below 500).
+    static let strongScore = 500
+
+    /// Linear identifiers the text names, uppercased, de-duplicated, in order of appearance: bare ids ("PLA-1234",
+    /// any case, anywhere in a sentence) and Linear issue URLs.
+    static func linearReferences(in text: String) -> [String] {
+        var found: [(offset: Int, id: String)] = []
+        let ns = text as NSString
+        let pattern = #"(?<![A-Za-z0-9])[A-Za-z]{2,10}-[0-9]{1,9}(?![A-Za-z0-9])"#
+        if let re = try? NSRegularExpression(pattern: pattern) {
+            for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                found.append((m.range.location, ns.substring(with: m.range).uppercased()))
+            }
+        }
+        // URLs also go through LinearImport, which accepts team keys the bare pattern doesn't (digits, "_").
+        if let re = try? NSRegularExpression(pattern: #"[^\s<>()\[\]"']*linear\.app/[^\s<>()\[\]"']*"#,
+                                             options: .caseInsensitive) {
+            for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+                if let id = LinearImport.parseReference(ns.substring(with: m.range)) { found.append((m.range.location, id)) }
+            }
+        }
+        var seen = Set<String>()
+        return found.sorted { $0.offset < $1.offset }.compactMap { seen.insert($0.id).inserted ? $0.id : nil }
+    }
+
+    /// A session still under way: the card has an agent that isn't settled or missing, and isn't being deleted.
+    /// Cards in Done still count until their thread is settled.
+    static func isInProgress(_ card: Card) -> Bool {
+        guard let agent = card.agent, !card.pendingArchive else { return false }
+        return !agent.isSettled && agent.status != .missing
+    }
+
+    /// How strongly the prompt and a card title match; nil unless strong. Either the prompt is found in the title,
+    /// or a title of `similarMinWords`+ words is found in the prompt (the user pasted or retyped the ticket's title).
+    static func similarity(prompt: String, title: String) -> Int? {
+        let forward = score(prompt, in: title).flatMap { $0 >= strongScore ? $0 : nil }
+        let longTitle = title.split(whereSeparator: \.isWhitespace).count >= similarMinWords
+        let reverse = longTitle ? score(title, in: prompt).flatMap { $0 >= strongScore ? $0 : nil } : nil
+        return [forward, reverse].compactMap { $0 }.max()
+    }
+
+    /// In-progress sessions the prompt seems to be about. First every card whose Linear issue the prompt names
+    /// (in the order the prompt names them), then up to `maxSimilarSessions` cards whose title strongly matches a
+    /// prompt of `similarMinWords`+ words, best first. A card appears once. `cards` is the search's default order
+    /// and breaks ties.
+    static func sessionSuggestions(prompt: String, cards: [Card]) -> [SessionSuggestion] {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return [] }
+        let live = cards.filter(isInProgress)
+        var result: [SessionSuggestion] = []
+        var taken = Set<UUID>()
+
+        for ref in linearReferences(in: text) {
+            for card in live where !taken.contains(card.id)
+                && card.linearIssue?.identifier.caseInsensitiveCompare(ref) == .orderedSame {
+                result.append(SessionSuggestion(cardID: card.id, kind: .ticket))
+                taken.insert(card.id)
+            }
+        }
+
+        guard text.split(whereSeparator: \.isWhitespace).count >= similarMinWords else { return result }
+        let similar = live.enumerated().compactMap { i, card -> (card: Card, score: Int, index: Int)? in
+            guard !taken.contains(card.id), let s = similarity(prompt: text, title: card.title) else { return nil }
+            return (card, s, i)
+        }
+        .sorted { $0.score != $1.score ? $0.score > $1.score : $0.index < $1.index }
+        .prefix(maxSimilarSessions)
+        return result + similar.map { SessionSuggestion(cardID: $0.card.id, kind: .similar) }
+    }
+}
+
 @MainActor
 extension AppStore {
+    /// New T3 Session: in-progress sessions on any board the prompt seems to be about
+    /// (see `AgentSearch.sessionSuggestions`).
+    func existingSessions(forPrompt prompt: String) -> [SessionSuggestion] {
+        let order = AgentSearch.defaultOrder(inFlight: agentCardsByGroup.flatMap(\.cards), all: cardsWithAgents)
+        return AgentSearch.sessionSuggestions(prompt: prompt, cards: order)
+    }
+
     /// ⌘K: cards with an agent matching `query` (see `AgentSearch.results`).
     func searchAgents(_ query: String) -> [Card] {
         let order = AgentSearch.defaultOrder(inFlight: agentCardsByGroup.flatMap(\.cards), all: cardsWithAgents)

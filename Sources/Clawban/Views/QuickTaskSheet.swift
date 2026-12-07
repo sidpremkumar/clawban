@@ -62,6 +62,10 @@ struct QuickTaskSheet: View {
     @State private var highlighted = 0
     /// The `/word` (by its start) the user closed the list for with Escape.
     @State private var dismissedSlashAt: Int?
+    // Existing sessions the prompt seems to be about
+    @State private var suggestions: [SessionSuggestion] = []
+    /// Cards whose suggestion the user closed; cleared when the prompt is emptied.
+    @State private var dismissedSuggestions: Set<UUID> = []
 
     struct SlashToken: Equatable {
         var range: NSRange
@@ -103,6 +107,9 @@ struct QuickTaskSheet: View {
                     }
                 }
                 .zIndex(1)
+            if !visibleSuggestions.isEmpty {
+                suggestionBanner
+            }
             HStack(spacing: 8) {
                 Text("Project").font(.system(size: 12)).foregroundStyle(Theme.textDim)
                 T3ProjectPicker(selected: link, projects: { projects }) { pick($0) }
@@ -155,6 +162,17 @@ struct QuickTaskSheet: View {
                 T3Skills.discover(configDir: T3Skills.configDir(), workspaceRoot: root)
             }.value
             highlighted = 0
+        }
+        .task(id: prompt) {
+            // Debounced: typing stays smooth, and the banner doesn't flicker mid-word.
+            if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                suggestions = []
+                dismissedSuggestions = []
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            suggestions = store.existingSessions(forPrompt: prompt)
         }
         .onDisappear {
             // Images never sent are copies in Clawban's attachments folder.
@@ -250,6 +268,89 @@ struct QuickTaskSheet: View {
             .onChange(of: highlighted) { _, i in
                 if matches.indices.contains(i) { proxy.scrollTo(matches[i].id) }
             }
+        }
+    }
+
+    /// Suggestions still worth showing: the card still exists and the user hasn't closed it.
+    private var visibleSuggestions: [(suggestion: SessionSuggestion, card: Card)] {
+        suggestions.compactMap { s in
+            guard !dismissedSuggestions.contains(s.cardID), let card = store.card(s.cardID) else { return nil }
+            return (s, card)
+        }
+    }
+
+    /// "Already in progress": sessions the prompt seems to duplicate, with a way to go there instead.
+    private var suggestionBanner: some View {
+        let rows = visibleSuggestions
+        let ticket = rows.contains { $0.suggestion.kind == .ticket }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: ticket ? "exclamationmark.triangle.fill" : "rectangle.on.rectangle")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(ticket ? Theme.amber : Theme.textDim)
+                Text(ticket ? "This ticket already has a session in progress" : "Similar sessions in progress")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Theme.textDim)
+                Spacer()
+                Button { dismissedSuggestions.formUnion(rows.map(\.suggestion.cardID)) } label: {
+                    Image(systemName: "xmark").font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Theme.textFaint)
+                        .frame(width: 16, height: 16)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Hide — start a new session anyway")
+            }
+            ForEach(rows, id: \.suggestion.cardID) { row in
+                suggestionRow(row.card, kind: row.suggestion.kind)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background((ticket ? Theme.amber : Theme.blue).opacity(0.07), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8)
+            .strokeBorder((ticket ? Theme.amber : Theme.hairlineStrong).opacity(ticket ? 0.35 : 1), lineWidth: 0.75))
+    }
+
+    private func suggestionRow(_ card: Card, kind: SessionSuggestion.Kind) -> some View {
+        let yourTurn = store.awaitsUser(card)
+        let boardName = store.board(card.boardID)?.name
+        let state = card.agent?.displayState(awaitingUser: yourTurn) ?? ""
+        return HStack(spacing: 7) {
+            Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
+                .font(.system(size: 11))
+                .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? Theme.textDim)
+                .frame(width: 14)
+            if let id = card.linearIssue?.identifier {
+                Text(id)
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(kind == .ticket ? Theme.text : Theme.textDim)
+            }
+            VStack(alignment: .leading, spacing: 1) {
+                Text(card.title)
+                    .font(.system(size: 12)).foregroundStyle(Theme.text)
+                    .lineLimit(1).truncationMode(.tail)
+                Text([kind == .similar ? "Similar session" : nil, boardName, state]
+                        .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
+                    .lineLimit(1)
+            }
+            .layoutPriority(-1)
+            Spacer(minLength: 4)
+            if let link = card.agent?.link {
+                Button("Open in T3") {
+                    T3Client.open(link: link)
+                    dismiss()
+                }
+                .buttonStyle(CardButtonStyle(prominent: kind == .ticket))
+                .help("Open this session in T3 Code instead of starting a new one")
+            }
+            Button("Show Card") {
+                store.selectedBoardID = card.boardID
+                store.selectedCardID = card.id
+                dismiss()
+            }
+            .buttonStyle(CardButtonStyle())
+            .help("Show the card on its board")
         }
     }
 
