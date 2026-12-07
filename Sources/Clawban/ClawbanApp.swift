@@ -147,6 +147,8 @@ extension Notification.Name {
     /// Open the selected board's New T3 Session composer (⌘N).
     static let newTask = Notification.Name("clawban.newTask")
     static let importLinearIssue = Notification.Name("clawban.importLinearIssue")
+    /// Open "Link Linear Ticket…" for the card whose id is the notification's object.
+    static let linkLinearIssue = Notification.Name("clawban.linkLinearIssue")
     /// Open the selected board's Import T3 Session sheet (⇧⌘T).
     static let importT3Session = Notification.Name("clawban.importT3Session")
     static let editBoard = Notification.Name("clawban.editBoard")

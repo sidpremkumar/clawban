@@ -62,13 +62,14 @@ enum LinearImport {
             ?? board.columns.first?.id
         var card: Card
         if let team = board.linear {
-            guard team.teamID == issue.team.id else {
+            switch scopeProblem(issue, team) {
+            case .team:
                 throw LinearError(message: "\(issue.identifier) is in team \(issue.team.name), but this board syncs \(team.teamName). "
                                   + "Import it onto a \(issue.team.name) board or a personal board.")
-            }
-            if let projectID = team.projectID, issue.project?.id != projectID {
+            case .project:
                 throw LinearError(message: "\(issue.identifier) isn't in this board's project (\(team.projectName ?? "its project")), "
                                   + "so the next sync would drop it. Add it to the project in Linear, or import it onto a personal board.")
+            case nil: break
             }
             let stateColumn = board.columns.first { $0.linearStateID == issue.state.id }?.id
             guard let column = stateColumn ?? fallback else { throw noColumns(board) }
@@ -82,8 +83,73 @@ enum LinearImport {
         }
         card.priority = Priority(rawValue: issue.priority) ?? .none
         card.labels = issue.labelNames
+        card.dueDate = LinearDates.fromDay(issue.dueDate)
         card.sortOrder = sortOrder
         return card
+    }
+
+    /// Why an issue can't sync on a Linear board: outside its team, or outside its project (when it has one).
+    enum ScopeProblem { case team, project }
+
+    static func scopeProblem(_ issue: LinearIssueDetail, _ link: LinearLink) -> ScopeProblem? {
+        if link.teamID != issue.team.id { return .team }
+        if let projectID = link.projectID, issue.project?.id != projectID { return .project }
+        return nil
+    }
+
+    /// A search hit could be linked or imported on a board syncing `link`. Hits without team info pass (the full
+    /// issue is checked again before anything changes).
+    static func inScope(_ hit: LinearIssueHit, _ link: LinearLink) -> Bool {
+        if let team = hit.team, team.id != link.teamID { return false }
+        if let projectID = link.projectID, let project = hit.project, project.id != projectID { return false }
+        if link.projectID != nil, hit.team != nil, hit.project == nil { return false }
+        return true
+    }
+
+    /// "Link Linear Ticket…": `card` (on Linear board `board`, with no issue yet) linked to `issue`. The card takes the
+    /// issue's description, priority, due date, labels and status column, and its title when `useTicketTitle`, so it
+    /// matches the issue and nothing is pushed: it's left not dirty, and its `remoteUpdatedAt` is the issue's, so the
+    /// next pull leaves it alone until the issue changes in Linear. Duplicate checks are the store's.
+    /// Throws a user-facing message when the board isn't a Linear board, the card already has an issue, or the issue
+    /// is outside the board's team or project.
+    static func linked(_ card: Card, to issue: LinearIssueDetail, board: Board, useTicketTitle: Bool,
+                       topSortOrder: (UUID) -> Double) throws -> Card {
+        if let l = card.linearIssue {
+            throw LinearError(message: "This card is already linked to \(l.identifier).")
+        }
+        guard let team = board.linear else {
+            throw LinearError(message: "Only cards on a Linear board can be linked to a Linear ticket. "
+                              + "Import the issue as a card instead.")
+        }
+        switch scopeProblem(issue, team) {
+        case .team:
+            throw LinearError(message: "\(issue.identifier) is in team \(issue.team.name), but this board syncs \(team.teamName). "
+                              + "Only \(team.teamName) tickets can be linked here.")
+        case .project:
+            throw LinearError(message: "\(issue.identifier) isn't in this board's project (\(team.projectName ?? "its project")), "
+                              + "so the next sync would drop it. Add it to the project in Linear first.")
+        case nil: break
+        }
+        let remoteDate = LinearDates.parse(issue.updatedAt)
+        var c = card
+        c.linear = CardLinear(issueID: issue.id, identifier: issue.identifier, url: issue.url, remoteUpdatedAt: remoteDate)
+        c.localOnly = nil
+        c.dirty = false
+        if useTicketTitle {
+            c.title = issue.title
+            // The thread's title would replace the ticket's, and push it to Linear.
+            c.titleFollowsThread = nil
+        }
+        c.notes = issue.description ?? ""
+        c.priority = Priority(rawValue: issue.priority) ?? .none
+        c.dueDate = LinearDates.fromDay(issue.dueDate)
+        c.labels = issue.labelNames
+        if let column = board.columns.first(where: { $0.linearStateID == issue.state.id })?.id, column != c.columnID {
+            c.sortOrder = topSortOrder(column)
+            c.columnID = column
+        }
+        c.updatedAt = .now
+        return c
     }
 
     private static func noColumns(_ board: Board) -> LinearError {

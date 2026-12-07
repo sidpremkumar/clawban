@@ -176,7 +176,7 @@ struct LinearImportSheet: View {
     }
 }
 
-private struct HitRowStyle: ButtonStyle {
+struct HitRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         HitRow(configuration: configuration)
     }

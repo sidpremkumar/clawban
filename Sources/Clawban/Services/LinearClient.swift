@@ -74,6 +74,8 @@ struct LinearIssueDetail: Decodable, Identifiable {
     var team: Team
     var project: LinearIssue.Ref?
     var labels: LinearIssue.Labels?
+    /// "2026-12-31". Optional: older fixtures and responses may leave it out.
+    var dueDate: String?
     /// Only fetched when asked for.
     var comments: Comments?
 
@@ -83,10 +85,14 @@ struct LinearIssueDetail: Decodable, Identifiable {
 /// A `searchIssues` hit: enough to pick one from a list.
 struct LinearIssueHit: Decodable, Identifiable, Hashable {
     struct State: Decodable, Hashable { var name: String }
+    struct Ref: Decodable, Hashable { var id: String }
     var id: String
     var identifier: String
     var title: String
     var state: State?
+    /// For narrowing hits to a board's team and project.
+    var team: Ref?
+    var project: Ref?
 }
 
 /// Minimal GraphQL client for Linear's public API, authenticated with a personal API key.
@@ -201,7 +207,7 @@ struct LinearClient {
         let q = """
         query($id: String!, $withComments: Boolean!) {
           issue(id: $id) {
-            id identifier title description priority url updatedAt
+            id identifier title description priority url updatedAt dueDate
             state { id name type } team { id key name } project { id } labels { nodes { name } }
             comments(first: 50) @include(if: $withComments) { nodes { body createdAt user { name } } }
           }
@@ -217,7 +223,7 @@ struct LinearClient {
     func searchIssues(_ term: String, first: Int = 10) async throws -> [LinearIssueHit] {
         struct R: Decodable { struct C: Decodable { var nodes: [LinearIssueHit] }; var searchIssues: C }
         let q = """
-        query($term: String!, $first: Int) { searchIssues(term: $term, first: $first) { nodes { id identifier title state { name } } } }
+        query($term: String!, $first: Int) { searchIssues(term: $term, first: $first) { nodes { id identifier title state { name } team { id } project { id } } } }
         """
         return try await query(q, variables: ["term": term, "first": first], as: R.self).searchIssues.nodes
     }

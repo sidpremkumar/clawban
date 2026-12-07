@@ -117,6 +117,37 @@ final class AgentSearchTests: XCTestCase {
         XCTAssertEqual(titles("404"), ["Agent with PR", "Fix 404 page"])
     }
 
+    func testLinearNumberParsing() {
+        XCTAssertEqual(AgentSearch.linearNumber("PLA-1745"), 1745)
+        XCTAssertEqual(AgentSearch.linearNumber("ENG2-7"), 7)
+        XCTAssertNil(AgentSearch.linearNumber("PLA-"))
+        XCTAssertNil(AgentSearch.linearNumber("-12"))
+        XCTAssertNil(AgentSearch.linearNumber("PLA1745"))
+        XCTAssertNil(AgentSearch.linearNumber("PLA-17a"))
+    }
+
+    func testBareNumberMatchesLinearIdentifierNumber() throws {
+        try card("Ticket card", linearID: "PLA-1745")
+        try card("Other ticket", linearID: "PLA-17450")
+        try card("Unrelated")
+        XCTAssertEqual(titles("1745").first, "Ticket card")
+        XCTAssertEqual(titles("#1745").first, "Ticket card")
+        XCTAssertFalse(titles("1745").contains("Unrelated"))
+    }
+
+    func testLinearNumberRanksWithPRHitsAboveFuzzy() throws {
+        try card("Fix 1745 crash")
+        try card("Ticket card", linearID: "PLA-1745")
+        try card("Agent with PR", prs: [pr(1745)])
+        let found = titles("1745")
+        XCTAssertEqual(Set(found.prefix(2)), ["Ticket card", "Agent with PR"], "Exact Linear number ranks with PR hits")
+        XCTAssertEqual(found.last, "Fix 1745 crash")
+        // A partial number is only a fuzzy match: below a PR hit.
+        try card("Partial ticket", linearID: "PLA-990")
+        try card("PR 99", prs: [pr(99)])
+        XCTAssertEqual(titles("99"), ["PR 99", "Partial ticket"])
+    }
+
     func testPRURLMatchesOwnerAndRepo() throws {
         try card("Web PR", prs: [pr(25296, "acme/web")])
         try card("API PR", prs: [pr(25296, "acme/api")])

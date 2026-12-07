@@ -32,6 +32,14 @@ enum AgentSearch {
             || q.hasPrefix("www.github.com/")
     }
 
+    /// The number of a Linear identifier: 1745 for "PLA-1745". nil for anything else.
+    static func linearNumber(_ identifier: String) -> Int? {
+        guard let dash = identifier.lastIndex(of: "-"), dash != identifier.startIndex else { return nil }
+        let digits = identifier[identifier.index(after: dash)...]
+        guard !digits.isEmpty, digits.count <= 9, digits.allSatisfy(\.isASCIIDigit) else { return nil }
+        return Int(digits)
+    }
+
     /// The PR is the one the query names. A URL query also has to match the PR's owner and repo.
     static func matches(_ pr: PullRequestRef, _ query: PRQuery) -> Bool {
         switch query {
@@ -105,7 +113,8 @@ enum AgentSearch {
     // MARK: Results
 
     /// Cards with an agent matching `query`, best first. `cards` is the empty-query order and breaks ties.
-    /// A PR query puts the cards with that PR first; a bare number still fuzzy-matches titles and Linear ids below.
+    /// A PR query puts the cards with that PR first, and a bare number ("1745", "#1745") ranks a card whose Linear id has
+    /// that number ("PLA-1745") with them. A bare number still fuzzy-matches titles and Linear ids below.
     static func results(query: String, cards: [Card], boardName: (UUID) -> String?) -> [Card] {
         let cards = cards.filter { $0.agent != nil }
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -117,6 +126,10 @@ enum AgentSearch {
         let fuzzy = q.hasPrefix("#") ? String(q.dropFirst()) : q
         for (i, card) in cards.enumerated() {
             if let pr, card.agent?.pullRequests.contains(where: { matches($0, pr) }) == true {
+                scored.append((card, 2000, i))
+                continue
+            }
+            if case .number(let n)? = pr, card.linearIssue.flatMap({ linearNumber($0.identifier) }) == n {
                 scored.append((card, 2000, i))
                 continue
             }

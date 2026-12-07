@@ -18,6 +18,7 @@ struct BoardView: View {
     @State private var sessionTarget: ColumnTarget?
     /// "Import T3 Session…": a thread the user started in T3 Code, as a card (in that column, or by its state).
     @State private var t3ImportTarget: ColumnTarget?
+    @State private var linkTarget: LinkTarget?
 
     private var visibleColumns: [BoardColumn] {
         board.columns.filter { !$0.hidden && (showDone || ($0.role != .done && $0.role != .canceled)) }
@@ -119,6 +120,12 @@ struct BoardView: View {
             t3ImportTarget = ColumnTarget(columnID: nil)
         }
         .sheet(item: $t3ImportTarget) { target in T3ImportSheet(boardID: board.id, columnID: target.columnID) }
+        // A card's "Link Linear Ticket…" (context menu): only this board's cards.
+        .onReceive(NotificationCenter.default.publisher(for: .linkLinearIssue)) { note in
+            guard let id = note.object as? UUID, store.card(id)?.boardID == board.id else { return }
+            linkTarget = LinkTarget(cardID: id)
+        }
+        .sheet(item: $linkTarget) { target in LinkLinearIssueSheet(cardID: target.cardID) }
     }
 
     private var boardCanvas: some View {
@@ -1027,6 +1034,11 @@ struct CardMenu: View {
         }
         if board.isLinear && card.isLocalOnly && card.linear == nil {
             Button("Create Linear Ticket", systemImage: "icloud.and.arrow.up") { store.createLinearTicket(for: card.id) }
+        }
+        if board.isLinear && card.linear == nil && !card.pendingArchive {
+            Button("Link Linear Ticket…", systemImage: "link") {
+                NotificationCenter.default.post(name: .linkLinearIssue, object: card.id)
+            }
         }
         if let l = card.linearIssue, let url = URL(string: l.url) {
             Button("Open \(l.identifier) in Linear") { NSWorkspace.shared.open(url) }

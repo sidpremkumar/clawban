@@ -18,6 +18,7 @@ struct CardDetailView: View {
     @State private var settling = false
     @State private var settleError: String?
     @State private var showingDuePicker = false
+    @State private var linkTarget: LinkTarget?
     @FocusState private var followUpFocused: Bool
 
     var body: some View {
@@ -208,16 +209,30 @@ struct CardDetailView: View {
             } else if card.isLocalOnly {
                 Label("Local only: not synced to Linear", systemImage: "icloud.slash")
                     .font(.system(size: 12)).foregroundStyle(Theme.textDim)
-                Button { store.createLinearTicket(for: card.id) } label: {
-                    Label("Create Linear Ticket", systemImage: "icloud.and.arrow.up")
+                HStack(spacing: 8) {
+                    Button { store.createLinearTicket(for: card.id) } label: {
+                        Label("Create Linear Ticket", systemImage: "icloud.and.arrow.up")
+                    }
+                    .buttonStyle(CardButtonStyle())
+                    .help("Create a Linear issue for this card on the next sync. It then syncs like the board's other cards.")
+                    linkTicketButton(card)
                 }
-                .buttonStyle(CardButtonStyle())
-                .help("Create a Linear issue for this card on the next sync. It then syncs like the board's other cards.")
             } else {
                 Label("Will be created in Linear on the next sync", systemImage: "icloud.and.arrow.up")
                     .font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                linkTicketButton(card)
             }
         }
+        .sheet(item: $linkTarget) { target in LinkLinearIssueSheet(cardID: target.cardID) }
+    }
+
+    private func linkTicketButton(_ card: Card) -> some View {
+        Button { linkTarget = LinkTarget(cardID: card.id) } label: {
+            Label("Link Linear Ticket…", systemImage: "link")
+        }
+        .buttonStyle(CardButtonStyle())
+        .disabled(card.pendingArchive)
+        .help("Link this card to an existing Linear ticket instead. Nothing is sent to Linear.")
     }
 
     // MARK: Agent

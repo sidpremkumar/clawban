@@ -376,6 +376,33 @@ final class AppStore {
         return true
     }
 
+    /// "Link Linear Ticket…": attach an existing Linear issue to a card on a Linear board that has none (typically a
+    /// local-only card from a session started with "Create Linear ticket" off). See `LinearImport.linked` for what
+    /// the card takes from the issue. Nothing is pushed: the card is left not dirty. Refuses, rather than merging,
+    /// when another card on any board already has the issue (sync matches cards by issue across boards).
+    func linkLinearIssue(cardID: UUID, issue: LinearIssueDetail, useTicketTitle: Bool) throws {
+        guard let i = data.cards.firstIndex(where: { $0.id == cardID }), !data.cards[i].pendingArchive else {
+            throw LinearError(message: "That card no longer exists.")
+        }
+        guard let board = board(data.cards[i].boardID) else { throw LinearError(message: "That board no longer exists.") }
+        let linked = try LinearImport.linked(data.cards[i], to: issue, board: board, useTicketTitle: useTicketTitle) {
+            column in Self.topSortOrder(data.cards, boardID: board.id, columnID: column, excluding: cardID)
+        }
+        if let other = data.cards.first(where: { $0.id != cardID && $0.linear?.issueID == issue.id }) {
+            if other.pendingArchive {
+                throw LinearError(message: "\(issue.identifier) was just deleted here and is still being archived in Linear. "
+                                  + "Try again after the next sync.")
+            }
+            if other.boardID == board.id {
+                throw LinearError(message: "\(issue.identifier) is already on this board (card \"\(other.title)\").")
+            }
+            let name = self.board(other.boardID)?.name ?? "another board"
+            throw LinearError(message: "\(issue.identifier) already syncs on \"\(name)\" (card \"\(other.title)\").")
+        }
+        data.cards[i] = linked
+        save()
+    }
+
     /// Remember the New T3 Session / Import T3 Session "Create Linear ticket" choice for a Linear board.
     func setCreateTicketForSessions(_ on: Bool, for boardID: UUID) {
         guard let i = data.boards.firstIndex(where: { $0.id == boardID }), data.boards[i].isLinear,
