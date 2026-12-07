@@ -149,6 +149,11 @@ struct SidebarView: View {
                     .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
                     .symbolEffect(.pulse, isActive: card.agent?.isWorking == true)
                 Text(card.title).lineLimit(1)
+                if store.agentGroup(card) == .recentlyFinished {
+                    Spacer(minLength: 2)
+                    Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                        .help("Finished since you last opened it in T3")
+                }
                 if let status = reviewStatus(card) {
                     Spacer(minLength: 2)
                     ReviewStatusIndicators(status: status)
@@ -170,11 +175,16 @@ struct SidebarView: View {
                 store.selectedBoardID = card.boardID
                 store.selectedCardID = card.id
             }
+            if card.agent?.hasUnreadFinish() == true {
+                Divider()
+                Button("Mark as Read") { store.markFinishRead(cardID: card.id) }
+            }
         }
     }
 
     /// Open the agent's thread in T3 Code, or show its card when it has no thread link.
     private func openAgent(_ card: Card) {
+        if card.agent?.hasUnreadFinish() == true { store.markFinishRead(cardID: card.id) }
         if let link = card.agent?.link {
             T3Client.open(link: link)
         } else {

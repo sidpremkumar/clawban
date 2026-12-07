@@ -40,6 +40,8 @@ final class AgentMonitor {
     @ObservationIgnored var backgroundWork: @Sendable (_ threadID: String) -> String? = {
         T3BackgroundWork.label(threadID: $0)
     }
+    /// When each recently finished thread's run ended and when the user last opened it; replaced in tests.
+    @ObservationIgnored var visits: @Sendable () -> [String: T3Visits.Visit] = { T3Visits.recent() }
     /// Shows a macOS notification; replaced in tests.
     @ObservationIgnored var postNotification: @MainActor (_ title: String, _ body: String, _ id: String, _ cardID: UUID) -> Void = {
         AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, cardID: $3)
@@ -330,6 +332,10 @@ final class AgentMonitor {
     func pollOnce() async {
         let targets = store.cardsWithAgents.filter { c in c.agent.map { shouldPoll($0, cardID: c.id) } ?? false }
         for card in targets { await refresh(cardID: card.id) }
+        if !store.cardsWithAgents.isEmpty {
+            let visits = visits
+            store.applyT3Visits(await Task.detached { visits() }.value)
+        }
         labeler.retryDue()
         await settleDoneCards()
         if targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {

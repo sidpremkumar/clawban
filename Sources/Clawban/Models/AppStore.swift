@@ -167,12 +167,13 @@ final class AppStore {
     /// Cards the sidebar lists under Agents: running, held by T3 for background work (a PR watch, an awaited
     /// session…), waiting on the user, or done with an open PR to review.
     var agentCardsInFlight: [Card] {
-        cardsWithAgents.filter { $0.agent?.isWorking == true || needsUser($0) || isToReview($0) }
+        cardsWithAgents.filter { $0.agent?.isWorking == true || needsUser($0) || isToReview($0)
+            || $0.agent?.hasUnreadFinish() == true }
     }
 
     /// What an in-flight agent is up to, in the order the sidebar groups them (most urgent first).
     enum AgentGroup: Int, CaseIterable, Identifiable {
-        case needsInput, yourTurn, toReview, running, background
+        case needsInput, yourTurn, toReview, running, background, recentlyFinished
         var id: Int { rawValue }
         var title: String {
             switch self {
@@ -181,6 +182,7 @@ final class AppStore {
             case .toReview: "To Review"
             case .running: "Running"
             case .background: "Waiting in Background"
+            case .recentlyFinished: "Recently Finished"
             }
         }
     }
@@ -192,7 +194,29 @@ final class AppStore {
         if isToReview(card) { return .toReview }
         if a.status.isActive { return .running }
         if a.isBackgroundWorking { return .background }
+        if a.hasUnreadFinish() { return .recentlyFinished }
         return nil
+    }
+
+    /// Mark the agent's latest finish as seen (its sidebar row was clicked, or Mark as Read).
+    func markFinishRead(cardID: UUID) {
+        guard var agent = card(cardID)?.agent else { return }
+        agent.finishAckedAt = .now
+        setAgent(agent, for: cardID)
+    }
+
+    /// T3's latest finish and visit times for each agent card; saves only when something changed.
+    func applyT3Visits(_ visits: [String: T3Visits.Visit]) {
+        var changed = false
+        for i in data.cards.indices {
+            guard let a = data.cards[i].agent, let v = visits[a.threadID] else { continue }
+            if a.lastFinishedAt != v.finishedAt || a.lastVisitedAt != v.visitedAt {
+                data.cards[i].agent?.lastFinishedAt = v.finishedAt
+                data.cards[i].agent?.lastVisitedAt = v.visitedAt
+                changed = true
+            }
+        }
+        if changed { save() }
     }
 
     /// `agentCardsInFlight` by group, empty groups left out.

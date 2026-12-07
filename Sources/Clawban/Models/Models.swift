@@ -287,8 +287,21 @@ struct CardAgent: Codable, Hashable {
     /// The user dismissed "Your turn" for now (e.g. it waits on something outside). Cleared once the agent runs
     /// again or needs input, so the next hand-back flags again.
     var turnDismissed: Bool?
+    /// When the thread's latest run finished and when the user last opened it in T3 (from T3's state DB), and
+    /// when the user marked that finish read in Clawban (a click on its sidebar row, or Mark as Read).
+    var lastFinishedAt: Date?
+    var lastVisitedAt: Date?
+    var finishAckedAt: Date?
 
     var isSettled: Bool { settled == true }
+
+    /// The latest run finished within `T3Visits.window` and the user hasn't opened the thread since.
+    func hasUnreadFinish(now: Date = .now) -> Bool {
+        guard !status.isActive, let finished = lastFinishedAt, now.timeIntervalSince(finished) < T3Visits.window
+        else { return false }
+        let seen = [lastVisitedAt, finishAckedAt].compactMap { $0 }.max() ?? .distantPast
+        return finished > seen
+    }
     /// The run ended but T3 still holds the thread for background work (a PR watch, a subagent, an awaited task).
     var isBackgroundWorking: Bool { backgroundWork != nil && !status.isActive }
     /// Running, or waiting on background work: not done yet, so not ready for review.
