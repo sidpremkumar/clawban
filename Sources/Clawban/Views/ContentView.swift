@@ -79,9 +79,14 @@ struct SidebarView: View {
             if !working.isEmpty {
                 Section("Agents") {
                     ForEach(working) { card in
+                        // Click opens the thread in T3 Code; the board view is one right-click away.
                         Button {
-                            store.selectedBoardID = card.boardID
-                            store.selectedCardID = card.id
+                            if let link = card.agent?.link {
+                                T3Client.open(link: link)
+                            } else {
+                                store.selectedBoardID = card.boardID
+                                store.selectedCardID = card.id
+                            }
                         } label: {
                             let yourTurn = store.awaitsUser(card)
                             HStack(spacing: 6) {
@@ -92,6 +97,16 @@ struct SidebarView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .help(card.agent?.link == nil ? "Show on the board" : "Open in T3 Code (right-click to show it on the board)")
+                        .contextMenu {
+                            if let link = card.agent?.link {
+                                Button("Open in T3 Code") { T3Client.open(link: link) }
+                            }
+                            Button("Show on Board in Clawban") {
+                                store.selectedBoardID = card.boardID
+                                store.selectedCardID = card.id
+                            }
+                        }
                     }
                 }
             }
