@@ -249,6 +249,65 @@ final class AgentMonitor {
         }
     }
 
+    // MARK: Settle on Done
+
+    /// Whether Clawban can settle threads (it has a T3 token); replaced in tests.
+    @ObservationIgnored var canSettle: () -> Bool = { T3Server.hasToken }
+    /// Failed automatic settles this session, per card: how many and when the last one ran.
+    @ObservationIgnored private var autoSettleAttempts: [UUID: (count: Int, last: Date)] = [:]
+    nonisolated static let autoSettleRetryInterval: TimeInterval = 180
+    nonisolated static let autoSettleMaxAttempts = 3
+
+    /// Settle the T3 thread of every card sitting in a Done column, once per stay there, however it got there
+    /// (auto-move, drag, menu, MCP, Linear pull), including cards already in Done when this first runs. Skips
+    /// master threads, agents still working (settled once they stop), boards with the setting off, and runs while
+    /// T3 isn't connected. Leaving Done never unsettles; it only re-arms the card for its next time in Done.
+    /// Failures retry every few minutes and stop after a few attempts until the next launch.
+    func settleDoneCards() async {
+        let boards = store.boards
+        let masters = Set(boards.compactMap { $0.master?.threadID })
+        var connected: Bool?
+        for card in store.cardsWithAgents {
+            guard let agent = card.agent, let board = boards.first(where: { $0.id == card.boardID }) else { continue }
+            let inDone = board.columns.first { $0.id == card.columnID }?.role == .done
+            guard inDone else {
+                autoSettleAttempts[card.id] = nil
+                if agent.doneSettleHandled == true {
+                    var cleared = agent
+                    cleared.doneSettleHandled = nil
+                    store.setAgent(cleared, for: card.id)
+                }
+                continue
+            }
+            guard agent.doneSettleHandled != true, !masters.contains(agent.threadID),
+                  board.settlesThreadsOnDone else { continue }
+            if agent.isSettled {
+                var handled = agent
+                handled.doneSettleHandled = true
+                store.setAgent(handled, for: card.id)
+                continue
+            }
+            guard !agent.isWorking, agent.status != .missing else { continue }
+            if connected == nil { connected = canSettle() }
+            guard connected == true else { continue }
+            if let a = autoSettleAttempts[card.id],
+               a.count >= Self.autoSettleMaxAttempts || now().timeIntervalSince(a.last) < Self.autoSettleRetryInterval { continue }
+            let attempt = (autoSettleAttempts[card.id]?.count ?? 0) + 1
+            autoSettleAttempts[card.id] = (attempt, now())
+            do {
+                try await settleThread(agent.threadID, true)
+                autoSettleAttempts[card.id] = nil
+                guard var latest = store.card(card.id)?.agent, latest.threadID == agent.threadID else { continue }
+                latest.settled = true
+                latest.doneSettleHandled = true
+                store.setAgent(latest, for: card.id)
+            } catch {
+                let last = attempt >= Self.autoSettleMaxAttempts ? "; giving up until next launch" : ""
+                Self.log.error("Couldn't settle thread \(agent.threadID, privacy: .public) (attempt \(attempt)\(last, privacy: .public)): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
     func detach(cardID: UUID) {
         store.setAgent(nil, for: cardID)
         masterState.forget(cardID: cardID)
@@ -271,6 +330,7 @@ final class AgentMonitor {
         let targets = store.cardsWithAgents.filter { c in c.agent.map { shouldPoll($0, cardID: c.id) } ?? false }
         for card in targets { await refresh(cardID: card.id) }
         labeler.retryDue()
+        await settleDoneCards()
         if targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {
             t3Reachable = FileManager.default.fileExists(atPath: T3Client.stateDBPath)
         }

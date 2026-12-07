@@ -50,6 +50,7 @@ struct BoardSettingsSheet: View {
     @State private var t3ProjectID: String?
     @State private var baseBranch = "main"
     @State private var autoMove = true
+    @State private var settleOnDone = true
     @State private var prLabelsText = ""
     @State private var labellingExisting = false
     @State private var labelReport: String?
@@ -290,6 +291,11 @@ struct BoardSettingsSheet: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Toggle("Settle T3 threads when cards move to Done", isOn: $settleOnDone)
+                .help("Files a card's T3 thread away as done once the card is in a Done column and its agent has stopped. "
+                      + "Moving the card out of Done doesn't unsettle it. Never touches the board's master thread.")
+            Text("Once its agent stops. Moving a card back out of Done doesn't unsettle its thread.")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -448,6 +454,7 @@ struct BoardSettingsSheet: View {
             case nil: iconMode = .symbol
             }
             notifyMaster = b.notifiesMaster
+            settleOnDone = b.settlesThreadsOnDone
             kind = b.isLinear ? .linear : .personal
             columns = b.columns
             if let t = b.t3 {
@@ -494,6 +501,7 @@ struct BoardSettingsSheet: View {
             b.symbol = symbol
             b.icon = chosenIcon
             b.notifyMaster = notifyMaster ? nil : false
+            b.autoSettleOnDone = settleOnDone ? nil : false
             b.t3 = t3
             let labels = parsedPRLabels
             if b.agentPRLabels != labels {
@@ -517,6 +525,7 @@ struct BoardSettingsSheet: View {
         var board = Board(name: name.trimmingCharacters(in: .whitespaces), symbol: symbol,
                           columns: kind == .personal ? columns : [], t3: t3)
         board.icon = chosenIcon
+        if !settleOnDone { board.autoSettleOnDone = false }
         if useT3, !parsedPRLabels.isEmpty { board.prLabels = parsedPRLabels }
         if kind == .linear, let team = teams.first(where: { $0.id == teamID }) {
             let project = projects.first { $0.id == projectID }

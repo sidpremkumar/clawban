@@ -88,6 +88,9 @@ on loopback over its WebSocket API, using a T3 session limited to reading and op
 Settings → T3 Code (Clawban runs `t3 auth session issue` and keeps the token in
 `~/Library/Application Support/Clawban/t3-token`, mode 600). Disconnect forgets the token; revoke the session in
 T3 or with `t3 auth session revoke`. Settled cards show a "settled" chip.
+When a card lands in a Done column (auto-move, drag, MCP or a Linear pull), Clawban settles its thread once its
+agent has stopped, including cards already in Done; never the board's master thread, and moving a card back out
+doesn't unsettle it. Turn it off per board in Board Settings → Agents ("Settle T3 threads when cards move to Done").
 
 Board icons: `clawban_set_board_icon` takes a board (`board` or `board_id`) and exactly one of `emoji`,
 `image_url` (https), `image_path` (absolute local path) or `clear: true`. `clawban_create_board` also accepts

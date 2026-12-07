@@ -140,6 +140,8 @@ struct Board: Codable, Identifiable, Hashable {
     /// Linear boards: whether New T3 Session and Import T3 Session create a Linear issue for the new card (the
     /// sheets remember the last choice here). nil means on. Optional so older store files decode.
     var createTicketForSessions: Bool?
+    /// Settle a card's T3 thread when the card lands in a Done column. nil means on. Optional so older store files decode.
+    var autoSettleOnDone: Bool?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
@@ -148,6 +150,8 @@ struct Board: Codable, Identifiable, Hashable {
     var agentPRLabels: [String] { prLabels ?? [] }
     /// New sessions on this Linear board get a Linear issue unless the user turned that off.
     var createsTicketsForSessions: Bool { createTicketForSessions ?? true }
+    /// Cards that land in Done get their T3 thread settled unless the user turned that off.
+    var settlesThreadsOnDone: Bool { autoSettleOnDone ?? true }
 
     func column(for role: ColumnRole) -> BoardColumn? {
         columns.first { $0.role == role && !$0.hidden } ?? columns.first { $0.role == role }
@@ -273,6 +277,10 @@ struct CardAgent: Codable, Hashable {
     /// What T3 still waits on after the run ended, e.g. `Watching PR #25292` (T3 shows the thread as "Waiting").
     /// While set the agent isn't done: the card stays put. Optional so older files decode.
     var backgroundWork: String?
+    /// Clawban already settled the thread (or found it settled) for the card's current stay in a Done column, so
+    /// it doesn't settle it again after the user unsettles it there. Cleared once the card leaves Done.
+    /// Optional so older files decode (nil on cards already in Done, so they're settled once after updating).
+    var doneSettleHandled: Bool?
 
     var isSettled: Bool { settled == true }
     /// The run ended but T3 still holds the thread for background work (a PR watch, a subagent, an awaited task).
