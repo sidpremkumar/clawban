@@ -115,6 +115,12 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        // Backstop: if a click still selects an agent row (its id isn't a board), undo that and treat it as the click.
+        .onChange(of: store.selectedBoardID) { old, new in
+            guard let new, store.board(new) == nil, let card = store.card(new) else { return }
+            store.selectedBoardID = old
+            openAgent(card)
+        }
         .scrollContentBackground(.hidden)
         .background(Theme.sidebar)
         .safeAreaInset(edge: .bottom) { statusFooter }
@@ -136,14 +142,7 @@ struct SidebarView: View {
 
     /// Click opens the thread in T3 Code; the board view is one right-click away.
     private func agentRow(_ card: Card) -> some View {
-        Button {
-            if let link = card.agent?.link {
-                T3Client.open(link: link)
-            } else {
-                store.selectedBoardID = card.boardID
-                store.selectedCardID = card.id
-            }
-        } label: {
+        Button { openAgent(card) } label: {
             let yourTurn = store.awaitsUser(card)
             HStack(spacing: 6) {
                 Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
@@ -155,8 +154,13 @@ struct SidebarView: View {
                     ReviewStatusIndicators(status: status)
                 }
             }
+            // The whole row is the button, not just the icon and text.
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // Agent rows aren't list selections: the list's selection is the board, and a card's id there means "No board".
+        .selectionDisabled()
         .help(agentHelp(card))
         .contextMenu {
             if let link = card.agent?.link {
@@ -166,6 +170,16 @@ struct SidebarView: View {
                 store.selectedBoardID = card.boardID
                 store.selectedCardID = card.id
             }
+        }
+    }
+
+    /// Open the agent's thread in T3 Code, or show its card when it has no thread link.
+    private func openAgent(_ card: Card) {
+        if let link = card.agent?.link {
+            T3Client.open(link: link)
+        } else {
+            store.selectedBoardID = card.boardID
+            store.selectedCardID = card.id
         }
     }
 
