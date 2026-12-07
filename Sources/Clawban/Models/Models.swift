@@ -296,11 +296,18 @@ struct CardAgent: Codable, Hashable {
     var isSettled: Bool { settled == true }
 
     /// The latest run finished within `T3Visits.window` and the user hasn't opened the thread since.
+    /// A T3 visit this close after the finish is T3's own stamp, not the user.
+    static let finishStampSlack: TimeInterval = 5
+
     func hasUnreadFinish(now: Date = .now) -> Bool {
         guard !status.isActive, let finished = lastFinishedAt, now.timeIntervalSince(finished) < T3Visits.window
         else { return false }
-        let seen = [lastVisitedAt, finishAckedAt].compactMap { $0 }.max() ?? .distantPast
-        return finished > seen
+        // T3 stamps `lastVisitedAt` with the run's finish time when the run ends (whether or not anyone looked),
+        // so only a visit clearly after the finish counts as the user opening it.
+        let visited = lastVisitedAt.flatMap { $0.timeIntervalSince(finished) > Self.finishStampSlack ? $0 : nil }
+        if visited != nil { return false }
+        if let acked = finishAckedAt, acked >= finished { return false }
+        return true
     }
     /// The run ended but T3 still holds the thread for background work (a PR watch, a subagent, an awaited task).
     var isBackgroundWorking: Bool { backgroundWork != nil && !status.isActive }

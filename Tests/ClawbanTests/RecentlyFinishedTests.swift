@@ -27,6 +27,10 @@ final class RecentlyFinishedTests: XCTestCase {
         XCTAssertTrue(a.hasUnreadFinish(now: now), "never visited")
         a.lastVisitedAt = now.addingTimeInterval(-1200)
         XCTAssertTrue(a.hasUnreadFinish(now: now), "visited before it finished")
+        a.lastVisitedAt = a.lastFinishedAt
+        XCTAssertTrue(a.hasUnreadFinish(now: now), "T3 stamps a visit at the finish itself; that isn't the user")
+        a.lastVisitedAt = a.lastFinishedAt!.addingTimeInterval(2)
+        XCTAssertTrue(a.hasUnreadFinish(now: now), "still T3's own stamp")
         a.lastVisitedAt = now.addingTimeInterval(-60)
         XCTAssertFalse(a.hasUnreadFinish(now: now), "opened in T3 since")
         a.lastVisitedAt = nil
