@@ -24,7 +24,7 @@ extension Priority {
 extension CardAgent {
     var tint: Color {
         if needsInput { return .orange }
-        if status.isActive { return .blue }
+        if status.isActive || isBackgroundWorking { return .blue }
         if allPRsDone { return .purple }
         if hasOpenPR { return .green }
         if status.isFinishedBadly { return .red }
@@ -34,6 +34,7 @@ extension CardAgent {
     var symbol: String {
         if needsInput { return "questionmark.bubble.fill" }
         if status.isActive { return "gearshape.2.fill" }
+        if isBackgroundWorking { return "hourglass" }
         if allPRsDone { return "arrow.triangle.merge" }
         if hasOpenPR { return "arrow.triangle.pull" }
         if status.isFinishedBadly { return "xmark.octagon.fill" }

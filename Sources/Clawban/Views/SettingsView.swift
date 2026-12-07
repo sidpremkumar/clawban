@@ -271,8 +271,7 @@ struct MenuBarView: View {
             }
             if let added { Text(added).font(.caption).foregroundStyle(.secondary) }
 
-            let agentCards = store.cardsWithAgents
-                .filter { $0.agent?.status.isActive == true || store.needsUser($0) }
+            let agentCards = store.agentCardsInFlight
                 .sorted { (store.needsUser($0) ? 0 : 1) < (store.needsUser($1) ? 0 : 1) }
             if !agentCards.isEmpty {
                 Divider()

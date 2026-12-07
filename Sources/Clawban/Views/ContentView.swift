@@ -75,39 +75,11 @@ struct SidebarView: View {
                         .onMove { from, to in move(linked, from, to) }
                 }
             }
-            let working = store.cardsWithAgents.filter { $0.agent?.status.isActive == true || store.needsUser($0) }
-            if !working.isEmpty {
-                Section("Agents") {
-                    ForEach(working) { card in
-                        // Click opens the thread in T3 Code; the board view is one right-click away.
-                        Button {
-                            if let link = card.agent?.link {
-                                T3Client.open(link: link)
-                            } else {
-                                store.selectedBoardID = card.boardID
-                                store.selectedCardID = card.id
-                            }
-                        } label: {
-                            let yourTurn = store.awaitsUser(card)
-                            HStack(spacing: 6) {
-                                Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
-                                    .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
-                                    .symbolEffect(.pulse, isActive: card.agent?.status.isActive == true)
-                                Text(card.title).lineLimit(1)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .help(card.agent?.link == nil ? "Show on the board" : "Open in T3 Code (right-click to show it on the board)")
-                        .contextMenu {
-                            if let link = card.agent?.link {
-                                Button("Open in T3 Code") { T3Client.open(link: link) }
-                            }
-                            Button("Show on Board in Clawban") {
-                                store.selectedBoardID = card.boardID
-                                store.selectedCardID = card.id
-                            }
-                        }
-                    }
+            ForEach(store.agentCardsByGroup, id: \.group) { entry in
+                Section {
+                    ForEach(entry.cards) { agentRow($0) }
+                } header: {
+                    Text("\(entry.group.title) · \(entry.cards.count)")
                 }
             }
         }
@@ -129,6 +101,44 @@ struct SidebarView: View {
                  ? "Removes the board from Clawban. Issues in Linear are not touched."
                  : "Deletes the board and its cards. This can't be undone.")
         }
+    }
+
+    /// Click opens the thread in T3 Code; the board view is one right-click away.
+    private func agentRow(_ card: Card) -> some View {
+        Button {
+            if let link = card.agent?.link {
+                T3Client.open(link: link)
+            } else {
+                store.selectedBoardID = card.boardID
+                store.selectedCardID = card.id
+            }
+        } label: {
+            let yourTurn = store.awaitsUser(card)
+            HStack(spacing: 6) {
+                Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
+                    .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
+                    .symbolEffect(.pulse, isActive: card.agent?.isWorking == true)
+                Text(card.title).lineLimit(1)
+            }
+        }
+        .buttonStyle(.plain)
+        .help(agentHelp(card))
+        .contextMenu {
+            if let link = card.agent?.link {
+                Button("Open in T3 Code") { T3Client.open(link: link) }
+            }
+            Button("Show on Board in Clawban") {
+                store.selectedBoardID = card.boardID
+                store.selectedCardID = card.id
+            }
+        }
+    }
+
+    private func agentHelp(_ card: Card) -> String {
+        let action = card.agent?.link == nil ? "Show on the board"
+            : "Open in T3 Code (right-click to show it on the board)"
+        guard let bg = card.agent?.backgroundWork, card.agent?.isBackgroundWorking == true else { return action }
+        return "T3: Waiting · \(AgentHold.t3Wording(bg))\n\(action)"
     }
 
     private func move(_ subset: [Board], _ from: IndexSet, _ to: Int) {

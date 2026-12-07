@@ -149,6 +149,44 @@ final class AppStore {
         card.agent?.needsInput == true || awaitsUser(card)
     }
 
+    /// Cards the sidebar lists under Agents: running, held by T3 for background work (a PR watch, an awaited
+    /// session…), or waiting on the user.
+    var agentCardsInFlight: [Card] {
+        cardsWithAgents.filter { $0.agent?.isWorking == true || needsUser($0) }
+    }
+
+    /// What an in-flight agent is up to, in the order the sidebar groups them (most urgent first).
+    enum AgentGroup: Int, CaseIterable, Identifiable {
+        case needsInput, yourTurn, running, background
+        var id: Int { rawValue }
+        var title: String {
+            switch self {
+            case .needsInput: "Needs Input"
+            case .yourTurn: "Your Turn"
+            case .running: "Running"
+            case .background: "Waiting in Background"
+            }
+        }
+    }
+
+    func agentGroup(_ card: Card) -> AgentGroup? {
+        guard let a = card.agent else { return nil }
+        if a.needsInput { return .needsInput }
+        if awaitsUser(card) { return .yourTurn }
+        if a.status.isActive { return .running }
+        if a.isBackgroundWorking { return .background }
+        return nil
+    }
+
+    /// `agentCardsInFlight` by group, empty groups left out.
+    var agentCardsByGroup: [(group: AgentGroup, cards: [Card])] {
+        let cards = agentCardsInFlight
+        return AgentGroup.allCases.compactMap { g in
+            let these = cards.filter { agentGroup($0) == g }
+            return these.isEmpty ? nil : (g, these)
+        }
+    }
+
     /// Every card waiting on the user across boards: needs input, then "your turn".
     var cardsNeedingUser: [Card] {
         let input = cardsNeedingInput
