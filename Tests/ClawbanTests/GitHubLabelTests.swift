@@ -43,6 +43,44 @@ final class GitHubLabelTests: XCTestCase {
         XCTAssertEqual(GitHubLabelLogic.toggled("help wanted", in: []), ["help wanted"])
     }
 
+    // MARK: Card repos (boards without a T3 project)
+
+    private func link(_ id: String, _ root: String) -> T3Link {
+        T3Link(projectID: id, projectTitle: id.uppercased(), workspaceRoot: root)
+    }
+
+    private func card(_ t3: T3Link?, created: TimeInterval, agentStarted: TimeInterval? = nil) -> Card {
+        var c = Card(boardID: UUID(), columnID: UUID(), title: "Card")
+        c.t3 = t3
+        c.createdAt = Date(timeIntervalSince1970: created)
+        if let agentStarted {
+            var a = CardAgent(threadID: "t")
+            a.startedAt = Date(timeIntervalSince1970: agentStarted)
+            c.agent = a
+        }
+        return c
+    }
+
+    func testCardReposAreOnePerFolderMostRecentFirst() {
+        let cards = [
+            card(link("app", "/r/app"), created: 100),
+            card(link("api", "/r/api/"), created: 50, agentStarted: 300),  // agent start counts over creation
+            card(nil, created: 999),                                        // no project of its own
+            card(link("app2", "/r/app"), created: 200),                     // same folder, another project id
+        ]
+        let repos = GitHubLabelLogic.cardRepos(cards: cards, lastProjectID: nil)
+        XCTAssertEqual(repos.map(\.root), ["/r/api", "/r/app"])
+        XCTAssertEqual(repos.map(\.title), ["API", "APP2"], "the most recent card's project names the folder")
+        XCTAssertEqual(GitHubLabelLogic.cardRepos(cards: [card(nil, created: 1)], lastProjectID: "app"), [])
+    }
+
+    func testCardReposPutTheBoardsLastTaskProjectFirst() {
+        let cards = [card(link("app", "/r/app"), created: 100), card(link("api", "/r/api"), created: 300)]
+        XCTAssertEqual(GitHubLabelLogic.cardRepos(cards: cards, lastProjectID: "app").map(\.root), ["/r/app", "/r/api"])
+        XCTAssertEqual(GitHubLabelLogic.cardRepos(cards: cards, lastProjectID: "gone").map(\.root), ["/r/api", "/r/app"],
+                       "a last project no card uses is ignored")
+    }
+
     func testOtherReposAndTextColor() {
         XCTAssertEqual(GitHubLabelLogic.otherRepos(board: "/r/app", cards: [nil, "/r/app", "/r/app/", "/r/api", "/r/api"]),
                        ["/r/api"])

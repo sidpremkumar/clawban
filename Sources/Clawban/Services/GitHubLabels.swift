@@ -11,6 +11,15 @@ struct GitHubLabel: Hashable, Identifiable, Sendable {
     var id: String { name.lowercased() }
 }
 
+/// A repo the label picker can list labels from: a T3 project's folder.
+struct LabelRepo: Hashable, Identifiable, Sendable {
+    var root: String
+    var title: String
+    var projectID: String
+
+    var id: String { root }
+}
+
 // MARK: Pure logic
 
 /// Reading `gh label list` and the picker's selection rules. No gh here.
@@ -71,6 +80,23 @@ enum GitHubLabelLogic {
         let boardPath = board.map(norm)
         var seen: Set<String> = []
         return cards.compactMap { $0 }.map(norm).filter { $0 != boardPath && seen.insert($0).inserted }
+    }
+
+    /// The projects a board's cards use, one per repo folder, for a board with no T3 project of its own: the
+    /// board's last quick-task project first when a card uses it, then the most recently used (a card's agent
+    /// start, else its creation). The first is the label picker's default repo.
+    static func cardRepos(cards: [Card], lastProjectID: String?) -> [LabelRepo] {
+        let norm = { (p: String) in URL(fileURLWithPath: p).standardizedFileURL.path }
+        let used = cards.compactMap { c in c.t3.map { ($0, c.agent?.startedAt ?? c.createdAt) } }
+            .sorted { $0.1 > $1.1 }
+            .map(\.0)
+        let ordered = used.filter { $0.projectID == lastProjectID } + used.filter { $0.projectID != lastProjectID }
+        var seen: Set<String> = []
+        return ordered.compactMap { t in
+            let root = norm(t.workspaceRoot)
+            guard seen.insert(root).inserted else { return nil }
+            return LabelRepo(root: root, title: t.projectTitle, projectID: t.projectID)
+        }
     }
 
     /// Black text on light label colors, white on dark ones (like GitHub).

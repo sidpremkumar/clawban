@@ -56,6 +56,8 @@ struct BoardSettingsSheet: View {
     /// The repo's GitHub labels, loaded once per repo while the sheet is open.
     @State private var labelLoader = GitHubLabelLoader()
     @State private var ghPath: String?
+    /// The card repo labels are listed from, on a board without a T3 project whose cards use several.
+    @State private var cardRepoChoice: String?
 
     @State private var saving = false
 
@@ -81,7 +83,7 @@ struct BoardSettingsSheet: View {
 
                 if kind == .linear { linearSection }
                 t3Section
-                if useT3 { prLabelsSection }
+                if showsPRLabels { prLabelsSection }
                 if !isNew { masterSection }
                 columnsSection
             }
@@ -298,6 +300,11 @@ struct BoardSettingsSheet: View {
         let gh = agents.prs.gh
         let error = existing.flatMap { store.board($0.id)?.prLabelError }
         Section("Labels for agent PRs") {
+            if labelRepoFromCards, cardRepos.count > 1 {
+                Picker("Repo", selection: Binding(get: { labelRepoRoot ?? "" }, set: { cardRepoChoice = $0 })) {
+                    ForEach(cardRepos) { Text($0.title).tag($0.root) }
+                }
+            }
             PRLabelPicker(text: $prLabelsText, repoRoot: labelRepoRoot, ghPath: gh == .ready ? ghPath : nil,
                           loader: labelLoader, otherRepos: otherLabelRepos)
             LabeledContent("GitHub CLI") {
@@ -324,9 +331,29 @@ struct BoardSettingsSheet: View {
         .task(id: gh) { ghPath = await agents.prs.usableGH() }
     }
 
-    /// The repo labels are listed from: the chosen T3 project's folder.
+    /// Agents can open PRs for this board: it hands cards to T3, or its cards have agents or their own project.
+    private var showsPRLabels: Bool {
+        PRLabelLogic.showsSettings(boardUsesT3: useT3, labels: existing.flatMap { store.board($0.id)?.agentPRLabels } ?? [],
+                                   cards: existing.map { store.cards(in: $0.id) } ?? [])
+    }
+
+    /// The board doesn't hand cards to T3, so labels are listed from a repo its cards use.
+    private var labelRepoFromCards: Bool { !useT3 }
+
+    /// The projects this board's cards use (New T3 Session cards), most recently used first.
+    private var cardRepos: [LabelRepo] {
+        guard let id = existing?.id else { return [] }
+        return GitHubLabelLogic.cardRepos(cards: store.cards(in: id), lastProjectID: store.board(id)?.lastTaskProjectID)
+    }
+
+    /// The repo labels are listed from: the chosen T3 project's folder; without one, the card repo picked in
+    /// the Repo picker, else the default one.
     private var labelRepoRoot: String? {
-        t3Projects.first { $0.id == t3ProjectID }?.workspaceRoot
+        if labelRepoFromCards {
+            let repos = cardRepos
+            return repos.first { $0.root == cardRepoChoice }?.root ?? repos.first?.root
+        }
+        return t3Projects.first { $0.id == t3ProjectID }?.workspaceRoot
             ?? existing.flatMap { b in b.t3?.projectID == t3ProjectID ? b.t3?.workspaceRoot : nil }
     }
 

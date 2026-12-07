@@ -30,6 +30,24 @@ final class PRLabelTests: XCTestCase {
         XCTAssertEqual(PRLabelLogic.format(["a", "b"]), "a, b")
     }
 
+    // MARK: Board Settings
+
+    func testLabelsSectionShowsWhenAgentsCanOpenPRs() {
+        let plain = Card(boardID: UUID(), columnID: UUID(), title: "Chore")
+        var ownProject = plain
+        ownProject.t3 = T3Link(projectID: "p", projectTitle: "P", workspaceRoot: "/r/p")
+        let withAgent = card([])
+
+        XCTAssertTrue(PRLabelLogic.showsSettings(boardUsesT3: true, labels: [], cards: []))
+        XCTAssertFalse(PRLabelLogic.showsSettings(boardUsesT3: false, labels: [], cards: []))
+        XCTAssertFalse(PRLabelLogic.showsSettings(boardUsesT3: false, labels: [], cards: [plain]))
+        // A board without a T3 project whose cards are New T3 Sessions.
+        XCTAssertTrue(PRLabelLogic.showsSettings(boardUsesT3: false, labels: [], cards: [plain, ownProject]))
+        XCTAssertTrue(PRLabelLogic.showsSettings(boardUsesT3: false, labels: [], cards: [withAgent]))
+        XCTAssertTrue(PRLabelLogic.showsSettings(boardUsesT3: false, labels: ["ai-generated"], cards: []),
+                      "labels already set can still be changed")
+    }
+
     // MARK: Which PRs
 
     func testOnlyNewOpenUnlabelledPRsWhenTheBoardHasLabels() {
