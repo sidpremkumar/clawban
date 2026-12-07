@@ -546,9 +546,10 @@ final class AgentMonitor {
         .triage: 0, .backlog: 1, .todo: 2, .inProgress: 3, .review: 4, .done: 5, .canceled: 6,
     ]
 
-    /// Move a card forward only: never pull a card back out of a column the user put it in.
+    /// Move a card forward only: never pull a card back out of a column the user put it in. Never moves a card
+    /// whose auto-move the user turned off.
     private func advance(_ cardID: UUID, to role: ColumnRole) {
-        guard let card = store.card(cardID), let board = store.board(card.boardID),
+        guard let card = store.card(cardID), card.movesWithAgent, let board = store.board(card.boardID),
               let current = board.columns.first(where: { $0.id == card.columnID }),
               (Self.roleRank[current.role] ?? 0) < (Self.roleRank[role] ?? 0) else { return }
         // Boards without a review column go straight on to the next one that exists.

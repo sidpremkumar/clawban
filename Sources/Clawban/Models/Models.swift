@@ -367,8 +367,16 @@ struct Card: Codable, Identifiable, Hashable {
     /// local edits don't mark it dirty, and pulls never remove it. Cleared (one way) by "Create Linear Ticket".
     /// nil means false, so older store files decode.
     var localOnly: Bool?
+    /// false: the card never moves with its agent (In Progress / In Review / Done), whatever the board says.
+    /// nil follows the board's "Move cards as agents progress", so older store files decode.
+    var autoMove: Bool?
+    /// The user's own move out of Done/Canceled turned `autoMove` off (shown as a hint). Cleared when the user
+    /// sets the toggle. Optional so older store files decode.
+    var autoMoveOffByMove: Bool?
 
     var isHandsOff: Bool { masterHandsOff == true }
+    /// The card may move as its agent progresses (when the board's auto-move is on too).
+    var movesWithAgent: Bool { autoMove != false }
     var isLocalOnly: Bool { localOnly == true }
     /// The Linear issue this card is about: the synced one, else the one it was imported from.
     var linearIssue: CardLinear? { linear ?? importedFrom }

@@ -109,7 +109,9 @@ struct CardDetailView: View {
         return Button {
             MenuChoice.popUp(board.columns.map { c in
                 MenuChoice(title: c.name, image: .tinted("circle.fill", Theme.accent(for: c), pointSize: 9),
-                           checked: c.id == card.columnID) { set(\.columnID, c.id) }
+                           checked: c.id == card.columnID) {
+                    if c.id != card.columnID { store.moveCard(cardID, toColumn: c.id, byUser: true) }
+                }
             })
         } label: {
             HStack(spacing: 6) {
@@ -224,6 +226,7 @@ struct CardDetailView: View {
         PanelSection(title: "Agent · T3 Code") {
             if let a = card.agent {
                 runningAgent(card, a, yourTurn: board.awaitsUser(card))
+                autoMoveRow(card, board)
             } else if AppStore.effectiveT3(card, board) == nil && !T3Client.isInstalled {
                 Text("T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
                     .font(.system(size: 12)).foregroundStyle(Theme.textDim)
@@ -231,6 +234,27 @@ struct CardDetailView: View {
                 startAgent(card, board)
             }
             if card.agent != nil || AppStore.effectiveT3(card, board) != nil { prLabelsRow(card, board) }
+        }
+    }
+
+    /// "Auto-move with agent": off keeps the card where the user puts it. A move out of Done turns it off.
+    @ViewBuilder
+    private func autoMoveRow(_ card: Card, _ board: Board) -> some View {
+        let boardMoves = AppStore.effectiveT3(card, board)?.autoMoveCards == true
+        Toggle(isOn: Binding(get: { store.card(cardID)?.movesWithAgent ?? card.movesWithAgent },
+                             set: { store.setAutoMove($0, cardID: cardID) })) {
+            Label("Auto-move with agent", systemImage: "arrow.right.circle")
+                .font(.system(size: 12, weight: .medium))
+        }
+        .toggleStyle(.switch)
+        .disabled(!boardMoves)
+        .help(boardMoves ? "Move this card to In Progress, In Review and Done as its agent works."
+                         : "The board's \"Move cards as agents progress\" is off.")
+        if boardMoves && !card.movesWithAgent {
+            Text(card.autoMoveOffByMove == true ? "Auto-move off — you moved this card out of Done."
+                                                : "Auto-move off — this card stays where you put it.")
+                .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

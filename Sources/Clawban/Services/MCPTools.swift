@@ -187,7 +187,7 @@ final class ToolRouter {
                         + "app's New/Import T3 Session sheets (on unless the user turned it off)."],
                  ], required: ["thread"]),
             tool("clawban_update_card",
-                 "Edit a card: title, notes, priority, due date, labels, or move it to another column. Only the fields "
+                 "Edit a card: title, notes, priority, due date, labels, auto-move, or move it to another column. Only the fields "
                  + "given change. Refused on hands-off cards (the user handles those).",
                  [
                     "card": cardArg,
@@ -198,6 +198,9 @@ final class ToolRouter {
                     "column": column,
                     "due_date": due,
                     "labels": ["type": "array", "items": ["type": "string"], "description": "Replace the labels."],
+                    "auto_move": ["type": "boolean", "description":
+                        "false: the card never moves with its agent (In Progress / In Review / Done). true: it follows "
+                        + "the board's \"Move cards as agents progress\" again."],
                  ], required: ["card"]),
             tool("clawban_start_agent",
                  "Start a T3 Code agent on a card: a new thread in its own git worktree, with the card's title and notes "
@@ -405,6 +408,7 @@ final class ToolRouter {
             d["hands_off"] = true
             d["hands_off_note"] = Self.handsOffNote + " No agent details are shown."
         } else if let a = c.agent {
+            d["auto_move"] = c.movesWithAgent
             var ad: [String: Any] = ["thread_id": a.threadID, "status": a.status.rawValue, "state": a.displayState,
                                      "needs_input": a.needsInput]
             if let link = a.link { ad["t3_link"] = link }
@@ -788,6 +792,10 @@ final class ToolRouter {
         if let labels = args["labels"] as? [String], labels != card.labels { card.labels = labels; changed.append("labels") }
         let target = args["column"] != nil ? try resolveColumn(args["column"], board: board) : nil
         if !changed.isEmpty { store.updateCard(card) }
+        if let on = args["auto_move"] as? Bool, on != card.movesWithAgent {
+            store.setAutoMove(on, cardID: card.id)
+            changed.append("auto-move \(on ? "on" : "off")")
+        }
         if let target, target.id != card.columnID {
             store.moveCard(card.id, toColumn: target.id)
             changed.append("column → \(target.name)")

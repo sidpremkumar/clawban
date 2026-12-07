@@ -15,6 +15,12 @@ A native macOS kanban app (SwiftUI). The name is a pun on claw + kanban. Inspire
   a new worktree, with the card's title and notes as the prompt. The card tracks the thread's status and PRs,
   and you get a notification when the agent needs input. If **Move cards as agents progress** is on, the card
   moves to In Progress while the agent runs, In Review when a PR opens, and Done when it merges.
+  Turn **Auto-move with agent** off on one card (its right-click menu or panel) to keep it where you put it; a pin
+  shows on the card. Dragging a card with an agent out of Done (or Canceled) turns it off for that card, so a
+  long-lived session with merged PRs isn't pulled back to Done every time you talk to it.
+  `clawban_update_card` takes `auto_move`, and card info reports it.
+- **Column order**: a card entering a column (Move to, auto-move, MCP or a Linear pull) goes to the top, so the
+  latest arrival is first. Drag and drop puts it where you drop it; new cards are added at the bottom.
   An agent that finished without a PR (idle, not settled, card not in Done) shows **Your turn** in amber and counts
   in **Needs you**; it clears when you reply, a PR opens, the card moves to Done, or you settle the thread.
 - **New T3 Session** (⌘N, the toolbar bolt, or a column's + menu): a chat-style composer for a new T3 Code

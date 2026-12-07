@@ -525,7 +525,8 @@ struct ColumnView: View {
                     .onEnded { _ in
                         drag.end { id, columnID, index in
                             let list = visibleCards(columnID).filter { $0.id != id }
-                            store.moveCard(id, toColumn: columnID, before: index < list.count ? list[index].id : nil)
+                            store.moveCard(id, toColumn: columnID, before: index < list.count ? list[index].id : nil,
+                                          byUser: true, dropped: true)
                         }
                     })
     }
@@ -728,6 +729,11 @@ struct CardView: View {
                 Chip(text: "You", tint: Theme.amber, symbol: "hand.raised.fill")
                     .help("Hands-off: you handle this card; the master leaves it alone")
             }
+            if card.agent != nil && !card.movesWithAgent && autoMove {
+                Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
+                    .help(card.autoMoveOffByMove == true ? "Auto-move off: you moved this card out of Done"
+                                                          : "Auto-move off: this card stays where you put it")
+            }
             if let l = card.linearIssue, let url = URL(string: l.url) {
                 Button { NSWorkspace.shared.open(url) } label: {
                     Image(systemName: "arrow.up.right.square").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
@@ -788,7 +794,7 @@ struct CardView: View {
                     }
                     .foregroundStyle(Theme.amber)
                 } else if let hold = AgentHold.reason(a, column: board.columns.first { $0.id == card.columnID }?.name,
-                                                      nextColumn: AgentHold.nextColumn(a, board: board, autoMove: autoMove)) {
+                                                      nextColumn: AgentHold.nextColumn(a, board: board, autoMove: autoMove && card.movesWithAgent)) {
                     // Still working (running, or T3 holds the thread, e.g. watching its PR): say why the card
                     // hasn't moved on, ahead of the PR line.
                     VStack(alignment: .leading, spacing: 4) {
@@ -986,7 +992,7 @@ struct CardMenu: View {
     var body: some View {
         Menu("Move to") {
             ForEach(board.columns.filter { $0.id != card.columnID }) { col in
-                Button(col.name) { withAnimation(Theme.springy) { store.moveCard(card.id, toColumn: col.id) } }
+                Button(col.name) { withAnimation(Theme.springy) { store.moveCard(card.id, toColumn: col.id, byUser: true) } }
             }
         }
         Menu("Priority") {
@@ -1000,6 +1006,12 @@ struct CardMenu: View {
         Toggle(isOn: Binding(get: { card.isHandsOff }, set: { on in
             var c = card; c.masterHandsOff = on ? true : nil; store.updateCard(c)
         })) { Label("Master hands-off (I handle this)", systemImage: "hand.raised") }
+        if card.agent != nil {
+            Toggle(isOn: Binding(get: { card.movesWithAgent }, set: { store.setAutoMove($0, cardID: card.id) })) {
+                Label("Auto-move with agent", systemImage: "arrow.right.circle")
+            }
+            .disabled(AppStore.effectiveT3(card, board)?.autoMoveCards != true)
+        }
         if AppStore.effectiveT3(card, board) != nil || card.agent != nil {
             if let a = card.agent {
                 Button("Open Thread in T3 Code") { T3Client.open(link: a.link) }

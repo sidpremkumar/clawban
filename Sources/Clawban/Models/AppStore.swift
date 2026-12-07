@@ -345,6 +345,9 @@ final class AppStore {
         c.localOnly = old.localOnly
         let contentChanged = old.title != c.title || old.notes != c.notes || old.priority != c.priority
             || old.dueDate != c.dueDate || old.columnID != c.columnID
+        if old.columnID != c.columnID {
+            c.sortOrder = Self.topSortOrder(data.cards, boardID: c.boardID, columnID: c.columnID, excluding: c.id)
+        }
         if contentChanged {
             c.updatedAt = .now
             if Self.syncs(c, board(c.boardID)) { c.dirty = true }
@@ -353,25 +356,56 @@ final class AppStore {
         if contentChanged, let b = board(c.boardID) { touched(b, syncing: c.dirty) } else { save() }
     }
 
-    /// Move a card to a column, placing it before `beforeCardID` (or at the end).
-    func moveCard(_ cardID: UUID, toColumn columnID: UUID, before beforeCardID: UUID? = nil) {
+    /// Move a card to a column. A card entering a different column goes to its top (the latest arrival first),
+    /// unless `dropped`: a drag and drop places it before `beforeCardID` (or at the end), where the user dropped it.
+    /// Within the same column it's always placed before `beforeCardID` (or at the end).
+    /// `byUser`: the user moved it by hand (drag and drop, "Move to", the card panel's status). Taking a card with
+    /// an agent out of Done/Canceled that way turns its auto-move off, so the agent doesn't pull it back to Done.
+    /// Auto-moves, Linear pulls and MCP moves leave that alone.
+    func moveCard(_ cardID: UUID, toColumn columnID: UUID, before beforeCardID: UUID? = nil,
+                  byUser: Bool = false, dropped: Bool = false) {
         guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
         let boardID = data.cards[i].boardID
-        var siblings = cards(in: boardID, column: columnID).filter { $0.id != cardID }
-        let insertAt = beforeCardID.flatMap { id in siblings.firstIndex { $0.id == id } } ?? siblings.count
-        siblings.insert(data.cards[i], at: insertAt)
-        for (n, s) in siblings.enumerated() {
-            if let j = data.cards.firstIndex(where: { $0.id == s.id }) { data.cards[j].sortOrder = Double(n) }
-        }
-        if data.cards[i].columnID != columnID {
-            data.cards[i].columnID = columnID
-            data.cards[i].updatedAt = .now
-            let syncs = Self.syncs(data.cards[i], board(boardID))
-            if syncs { data.cards[i].dirty = true }
-            if let b = board(boardID) { touched(b, syncing: syncs) }
+        let fromColumn = data.cards[i].columnID
+        if fromColumn != columnID && !dropped {
+            data.cards[i].sortOrder = Self.topSortOrder(data.cards, boardID: boardID, columnID: columnID, excluding: cardID)
         } else {
-            save()
+            var siblings = cards(in: boardID, column: columnID).filter { $0.id != cardID }
+            let insertAt = beforeCardID.flatMap { id in siblings.firstIndex { $0.id == id } } ?? siblings.count
+            siblings.insert(data.cards[i], at: insertAt)
+            for (n, s) in siblings.enumerated() {
+                if let j = data.cards.firstIndex(where: { $0.id == s.id }) { data.cards[j].sortOrder = Double(n) }
+            }
         }
+        guard fromColumn != columnID else { save(); return }
+        data.cards[i].columnID = columnID
+        data.cards[i].updatedAt = .now
+        if byUser, let b = board(boardID) { Self.stopAutoMoveIfReopened(&data.cards[i], from: fromColumn, board: b) }
+        let syncs = Self.syncs(data.cards[i], board(boardID))
+        if syncs { data.cards[i].dirty = true }
+        if let b = board(boardID) { touched(b, syncing: syncs) }
+    }
+
+    /// A sortOrder that puts a card at the top of `columnID` (cards sort ascending).
+    nonisolated static func topSortOrder(_ cards: [Card], boardID: UUID, columnID: UUID, excluding: UUID? = nil) -> Double {
+        let orders = cards.lazy.filter { $0.boardID == boardID && $0.columnID == columnID && $0.id != excluding }.map(\.sortOrder)
+        return (orders.min() ?? 1) - 1
+    }
+
+    /// The user took a card with an agent out of Done/Canceled into an open column: stop auto-moving it.
+    nonisolated static func stopAutoMoveIfReopened(_ card: inout Card, from oldColumn: UUID, board: Board) {
+        guard card.agent != nil, card.movesWithAgent, board.isClosedColumn(oldColumn),
+              !board.isClosedColumn(card.columnID) else { return }
+        card.autoMove = false
+        card.autoMoveOffByMove = true
+    }
+
+    /// The card's "Auto-move with agent" toggle. On follows the board again.
+    func setAutoMove(_ on: Bool, cardID: UUID) {
+        guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        data.cards[i].autoMove = on ? nil : false
+        data.cards[i].autoMoveOffByMove = nil
+        save()
     }
 
     func moveCard(_ cardID: UUID, toRole role: ColumnRole) {

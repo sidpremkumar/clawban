@@ -248,8 +248,9 @@ final class LinearSync {
                     c.dueDate = LinearDates.fromDay(issue.dueDate)
                     c.labels = labels
                     if c.columnID != columnID {
+                        // Entering a column: to its top, like every other move.
+                        c.sortOrder = AppStore.topSortOrder(data.cards, boardID: boardID, columnID: columnID, excluding: c.id)
                         c.columnID = columnID
-                        c.sortOrder = issue.sortOrder ?? c.sortOrder
                     }
                     c.linear?.remoteUpdatedAt = remoteDate
                     c.linear?.identifier = issue.identifier
