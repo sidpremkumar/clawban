@@ -1063,34 +1063,11 @@ struct CardMenu: View {
 }
 
 
-/// "Review" on a card. One open PR: one click opens it. Several: a menu listing each PR plus "Open all open PRs".
+/// "Review" on a card: the shared `PRReviewButton` (one open PR opens directly; several show a picker).
 struct ReviewButton: View {
-    @Environment(AgentMonitor.self) private var agents
     var pullRequests: [PullRequestRef]
 
-    private var open: [PullRequestRef] { pullRequests.filter { $0.state == "open" } }
-
-    private func launch(_ prs: [PullRequestRef]) {
-        for pr in prs { PROpener.open(pr.url) }
-    }
-
     var body: some View {
-        if open.count == 1 {
-            Button("Review") { launch(open) }
-                .buttonStyle(CardButtonStyle(tint: Theme.blue, prominent: true))
-        } else if open.count > 1 {
-            Menu {
-                ForEach(pullRequests, id: \.url) { pr in
-                    Button(PRLogic.menuTitle(pr, title: agents.prs.box(pr.url).details?.title)) { launch([pr]) }
-                }
-                Divider()
-                Button("Open all open PRs (\(open.count))") { launch(open) }
-            } label: {
-                Text(verbatim: "Review " + String(open.count))
-            }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .buttonStyle(CardButtonStyle(tint: Theme.blue, prominent: true))
-        }
+        PRReviewButton(pullRequests: pullRequests, style: .card)
     }
 }

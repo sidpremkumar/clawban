@@ -140,37 +140,43 @@ struct SidebarView: View {
         }
     }
 
-    /// Click opens the thread in T3 Code; the board view is one right-click away.
+    /// Click opens the thread in T3 Code; the board view is one right-click away. To Review rows also get a
+    /// trailing Review button, a sibling of the row's button so its click doesn't open T3.
     private func agentRow(_ card: Card) -> some View {
-        Button { openAgent(card) } label: {
-            let yourTurn = store.awaitsUser(card)
-            HStack(spacing: 6) {
-                if card.agent?.isWorking == true {
-                    Spinner(color: card.agent?.tint(awaitingUser: yourTurn) ?? .secondary, size: 10, lineWidth: 1.5)
-                        .frame(width: 14)
-                } else {
-                    Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
-                        .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
+        HStack(spacing: 4) {
+            Button { openAgent(card) } label: {
+                let yourTurn = store.awaitsUser(card)
+                HStack(spacing: 6) {
+                    if card.agent?.isWorking == true {
+                        Spinner(color: card.agent?.tint(awaitingUser: yourTurn) ?? .secondary, size: 10, lineWidth: 1.5)
+                            .frame(width: 14)
+                    } else {
+                        Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
+                            .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
+                    }
+                    Text(card.title).lineLimit(1)
+                    if store.agentGroup(card) == .recentlyFinished {
+                        Spacer(minLength: 2)
+                        Circle().fill(Color.accentColor).frame(width: 6, height: 6)
+                            .help("Finished since you last opened it in T3")
+                    }
+                    if let status = reviewStatus(card) {
+                        Spacer(minLength: 2)
+                        ReviewStatusIndicators(status: status)
+                    }
                 }
-                Text(card.title).lineLimit(1)
-                if store.agentGroup(card) == .recentlyFinished {
-                    Spacer(minLength: 2)
-                    Circle().fill(Color.accentColor).frame(width: 6, height: 6)
-                        .help("Finished since you last opened it in T3")
-                }
-                if let status = reviewStatus(card) {
-                    Spacer(minLength: 2)
-                    ReviewStatusIndicators(status: status)
-                }
+                // The whole row is the button, not just the icon and text.
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            // The whole row is the button, not just the icon and text.
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .help(agentHelp(card))
+            if store.isToReview(card), let prs = card.agent?.pullRequests {
+                PRReviewButton(pullRequests: prs, style: .compact)
+            }
         }
-        .buttonStyle(.plain)
         // Agent rows aren't list selections: the list's selection is the board, and a card's id there means "No board".
         .selectionDisabled()
-        .help(agentHelp(card))
         .contextMenu {
             if let link = card.agent?.link {
                 Button("Open in T3 Code") { T3Client.open(link: link) }
