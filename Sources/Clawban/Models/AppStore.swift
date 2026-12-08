@@ -540,7 +540,7 @@ final class AppStore {
     /// an agent out of Done/Canceled that way turns its auto-move off, so the agent doesn't pull it back to Done.
     /// Auto-moves, Linear pulls and MCP moves leave that alone.
     func moveCard(_ cardID: UUID, toColumn columnID: UUID, before beforeCardID: UUID? = nil,
-                  byUser: Bool = false, dropped: Bool = false) {
+                  byUser: Bool = false, dropped: Bool = false, by: String? = nil) {
         guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
         let boardID = data.cards[i].boardID
         let fromColumn = data.cards[i].columnID
@@ -557,6 +557,9 @@ final class AppStore {
         guard fromColumn != columnID else { save(); return }
         data.cards[i].columnID = columnID
         data.cards[i].updatedAt = .now
+        if let b = board(boardID) {
+            Self.noteMove(&data.cards[i], from: fromColumn, board: b, by: by ?? (byUser ? "you" : "Clawban"))
+        }
         // The move is pushed to Linear, so Linear will agree with the card again.
         data.cards[i].linear?.pinnedStateID = nil
         if byUser, let b = board(boardID) { Self.stopAutoMoveIfReopened(&data.cards[i], from: fromColumn, board: b) }
@@ -590,7 +593,7 @@ final class AppStore {
             let card = data.cards[i]
             if let col = board(card.boardID)?.columns.first(where: { $0.linearStateID == stateID }), col.id != card.columnID {
                 save()
-                moveCard(cardID, toColumn: col.id)
+                moveCard(cardID, toColumn: col.id, by: "turning auto-move back on (follows Linear)")
                 return
             }
         }
@@ -605,10 +608,20 @@ final class AppStore {
         return col
     }
 
-    func moveCard(_ cardID: UUID, toRole role: ColumnRole) {
+    func moveCard(_ cardID: UUID, toRole role: ColumnRole, by: String? = nil) {
         guard let c = card(cardID), let b = board(c.boardID), let col = b.column(for: role),
               col.id != c.columnID else { return }
-        moveCard(cardID, toColumn: col.id)
+        moveCard(cardID, toColumn: col.id, by: by)
+    }
+
+    /// Record `card`'s move from `oldColumn` to its current column, on the card and in moves.log.
+    nonisolated static func noteMove(_ card: inout Card, from oldColumn: UUID, board: Board, by: String) {
+        guard oldColumn != card.columnID else { return }
+        func name(_ id: UUID) -> String { board.columns.first { $0.id == id }?.name ?? "?" }
+        let move = CardMove(from: name(oldColumn), to: name(card.columnID), by: by)
+        card.lastMove = move
+        let label = card.linear?.identifier ?? "“\(card.title.prefix(60))”"
+        LinearSync.log("\(board.name): \(label) \(move.from) → \(move.to) by \(by)", file: "moves.log")
     }
 
     func deleteCard(_ id: UUID) {

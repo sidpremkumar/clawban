@@ -99,10 +99,12 @@ final class LinearSync {
     }
 
     /// Sync errors go to ~/Library/Logs/Clawban/sync.log as well, so a passing failure can be read later.
-    static func log(_ line: String) {
+    nonisolated static func log(_ line: String, file: String = "sync.log") {
+        // Unit tests mustn't write into the user's real logs.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
         let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Clawban")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appending(path: "sync.log")
+        let url = dir.appending(path: file)
         let entry = Data("\(Date.now.formatted(.iso8601)) \(line)\n".utf8)
         if let h = try? FileHandle(forWritingTo: url) {
             defer { try? h.close() }
@@ -167,6 +169,8 @@ final class LinearSync {
             let fallback = columns.first(where: { !$0.hidden })?.id ?? columns[0].id
             for ci in data.cards.indices where data.cards[ci].boardID == boardID && !keep.contains(data.cards[ci].columnID) {
                 data.cards[ci].columnID = fallback
+                data.cards[ci].lastMove = CardMove(from: "a removed column", to: columns.first { $0.id == fallback }?.name ?? "?",
+                                                   by: "Linear sync (its Linear state was removed)")
             }
             if data.boards[bi].columns != columns { data.boards[bi].columns = columns }
         }
@@ -216,8 +220,10 @@ final class LinearSync {
             }
             store.syncMutate { data in
                 guard let i = data.cards.firstIndex(where: { $0.id == card.id }) else { return }
+                let pinned = data.cards[i].linear?.pinnedStateID
                 data.cards[i].linear = CardLinear(issueID: result.id, identifier: result.identifier,
-                                                  url: result.url, remoteUpdatedAt: LinearDates.parse(result.updatedAt))
+                                                  url: result.url, remoteUpdatedAt: LinearDates.parse(result.updatedAt),
+                                                  pinnedStateID: pinned)
                 // An edit made while the request was in flight stays dirty for the next pass.
                 if data.cards[i].updatedAt == editedAt { data.cards[i].dirty = false }
             }
@@ -256,7 +262,10 @@ final class LinearSync {
                         if c.columnID != columnID {
                             // Entering a column: to its top, like every other move.
                             c.sortOrder = AppStore.topSortOrder(data.cards, boardID: boardID, columnID: columnID, excluding: c.id)
+                            let from = c.columnID
                             c.columnID = columnID
+                            AppStore.noteMove(&c, from: from, board: board,
+                                              by: "Linear sync (the ticket's status changed in Linear)")
                         }
                     }
                     c.linear?.remoteUpdatedAt = remoteDate

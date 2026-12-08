@@ -797,7 +797,7 @@ final class ToolRouter {
             changed.append("auto-move \(on ? "on" : "off")")
         }
         if let target, target.id != card.columnID {
-            store.moveCard(card.id, toColumn: target.id)
+            store.moveCard(card.id, toColumn: target.id, by: "a clawban_update_card tool call (an agent or the master)")
             changed.append("column → \(target.name)")
         }
         let now = store.card(card.id) ?? card

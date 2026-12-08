@@ -335,3 +335,27 @@ extension SyncTests {
         XCTAssertEqual(store.card(card.id)!.columnID, board.columns[3].id)
     }
 }
+
+/// Each column change records what made it.
+extension SyncTests {
+    func testMovesRecordWhatMadeThem() {
+        let store = tempStore()
+        let sync = LinearSync(store: store)
+        let board = linearBoard(store, sync)
+        sync.pull(boardID: board.id, issues: [issue("1", title: "A", state: "s-todo", updated: "2026-12-01T10:00:00.000Z")])
+        let card = store.cards(in: board.id)[0]
+        XCTAssertNil(card.lastMove, "arriving isn't a move")
+
+        sync.pull(boardID: board.id, issues: [issue("1", title: "A", state: "s-done", updated: "2026-12-02T10:00:00.000Z")])
+        var m = store.card(card.id)!.lastMove
+        XCTAssertEqual(m?.from, "Todo"); XCTAssertEqual(m?.to, "Done")
+        XCTAssertTrue(m?.by.hasPrefix("Linear sync") == true)
+
+        store.moveCard(card.id, toColumn: board.columns[1].id, byUser: true)
+        m = store.card(card.id)!.lastMove
+        XCTAssertEqual(m?.to, "In Progress"); XCTAssertEqual(m?.by, "you")
+
+        store.moveCard(card.id, toRole: .review, by: "auto-move: its agent opened a PR")
+        XCTAssertEqual(store.card(card.id)!.lastMove?.by, "auto-move: its agent opened a PR")
+    }
+}

@@ -201,7 +201,7 @@ final class AgentMonitor {
             store.setAgent(agent, for: cardID)
             masterState.setBaseline(cardID: cardID, agent: agent)
             lastError = nil
-            if t3.autoMoveCards { advance(cardID, to: .inProgress) }
+            if t3.autoMoveCards { advance(cardID, to: .inProgress, why: "its agent started") }
             // The first look records the first-line title; only then ask T3 for a generated one.
             await refresh(cardID: cardID)
             if generate {
@@ -521,7 +521,7 @@ final class AgentMonitor {
         if new.needsInput && !old.needsInput && !handsOff {
             notify(title: "Agent needs your input", body: name, id: "input-\(card.id)", cardID: card.id)
         }
-        if new.status.isActive, !old.status.isActive, autoMove { advance(card.id, to: .inProgress) }
+        if new.status.isActive, !old.status.isActive, autoMove { advance(card.id, to: .inProgress, why: "its agent started running") }
         if !handsOff {
             if !new.status.isActive && old.status.isActive && new.status.isFinishedBadly {
                 notify(title: "Agent stopped (\(new.status.rawValue))", body: name, id: "fail-\(card.id)", cardID: card.id)
@@ -540,12 +540,12 @@ final class AgentMonitor {
         }
         let released = old.isWorking
         if new.allPRsDone && (newlyMerged || released) {
-            advance(card.id, to: .done)
+            advance(card.id, to: .done, why: "all its PRs merged or closed")
             let due = mergeNoticeDue.remove(card.id) != nil
             if !handsOff && (newlyMerged || due) { notify(title: "PR merged", body: name, id: "merged-\(card.id)", cardID: card.id) }
         } else if new.hasOpenPR && (!old.hasOpenPR || released) {
             mergeNoticeDue.remove(card.id)
-            advance(card.id, to: .review)
+            advance(card.id, to: .review, why: "its agent opened a PR")
         }
     }
 
@@ -555,13 +555,13 @@ final class AgentMonitor {
 
     /// Move a card forward only: never pull a card back out of a column the user put it in. Never moves a card
     /// whose auto-move the user turned off.
-    private func advance(_ cardID: UUID, to role: ColumnRole) {
+    private func advance(_ cardID: UUID, to role: ColumnRole, why: String) {
         guard let card = store.card(cardID), card.movesWithAgent, let board = store.board(card.boardID),
               let current = board.columns.first(where: { $0.id == card.columnID }),
               (Self.roleRank[current.role] ?? 0) < (Self.roleRank[role] ?? 0) else { return }
         // Boards without a review column go straight on to the next one that exists.
         if board.column(for: role) == nil, role == .review { return }
-        store.moveCard(cardID, toRole: role)
+        store.moveCard(cardID, toRole: role, by: "auto-move: \(why)")
     }
 
     private func notify(title: String, body: String, id: String, cardID: UUID) {

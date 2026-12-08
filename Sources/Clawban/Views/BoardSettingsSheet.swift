@@ -512,7 +512,7 @@ struct BoardSettingsSheet: View {
             let keep = Set(columns.map(\.id))
             if let first = columns.first?.id {
                 for c in store.cards(in: b.id) where !keep.contains(c.columnID) {
-                    store.moveCard(c.id, toColumn: first)
+                    store.moveCard(c.id, toColumn: first, by: "its column was removed in Board Settings")
                 }
             }
             b.columns = columns

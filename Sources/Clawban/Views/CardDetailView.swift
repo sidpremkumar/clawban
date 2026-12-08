@@ -275,6 +275,12 @@ struct CardDetailView: View {
                 .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                 .fixedSize(horizontal: false, vertical: true)
         }
+        if let m = card.lastMove {
+            Text("Last moved \(m.from) → \(m.to) by \(m.by), \(m.at.formatted(.relative(presentation: .named))).")
+                .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
     }
 
     /// Extra GitHub labels for this card's PRs, on top of the board's. Applied once to each PR the agent opens.

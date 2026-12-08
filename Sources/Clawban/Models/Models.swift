@@ -400,6 +400,8 @@ struct Card: Codable, Identifiable, Hashable {
     /// The user's own move out of Done/Canceled turned `autoMove` off (shown as a hint). Cleared when the user
     /// sets the toggle. Optional so older store files decode.
     var autoMoveOffByMove: Bool?
+    /// The card's last column change: where to, and what did it. Shown in the card panel; also in moves.log.
+    var lastMove: CardMove?
 
     var isHandsOff: Bool { masterHandsOff == true }
     /// The card may move as its agent progresses (when the board's auto-move is on too).
@@ -420,4 +422,13 @@ struct AppData: Codable {
     var boards: [Board] = []
     var cards: [Card] = []
     var version: Int = 1
+}
+
+
+/// One column change of a card, and what made it (you, auto-move, Linear sync, a tool call…).
+struct CardMove: Codable, Hashable {
+    var from: String
+    var to: String
+    var by: String
+    var at: Date = .now
 }

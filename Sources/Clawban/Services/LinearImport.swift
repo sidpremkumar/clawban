@@ -146,7 +146,9 @@ enum LinearImport {
         c.labels = issue.labelNames
         if let column = board.columns.first(where: { $0.linearStateID == issue.state.id })?.id, column != c.columnID {
             c.sortOrder = topSortOrder(column)
+            let from = c.columnID
             c.columnID = column
+            AppStore.noteMove(&c, from: from, board: board, by: "linking the Linear ticket (its status)")
         }
         c.updatedAt = .now
         return c
