@@ -150,6 +150,66 @@ final class UnsettleMoveTests: XCTestCase {
         XCTAssertEqual(r.store.card(r.card.id)?.dirty, true, "Marked for the next Linear push")
     }
 
+    // MARK: Unsettle from Clawban
+
+    func testUnsettleFromClawbanMovesOnceAndPollLeavesItAlone() async throws {
+        let r = try rig(column: .done, agent: settledAgent(prs: [mergedPR]))
+        r.thread.prs = [mergedPR]
+        let error = await r.monitor.setSettled(false, cardID: r.card.id)
+        XCTAssertNil(error)
+        XCTAssertEqual(role(r), .inProgress)
+        XCTAssertEqual(r.store.card(r.card.id)?.lastMove?.by, "auto-move: you unsettled its thread")
+        XCTAssertNil(r.store.card(r.card.id)?.autoMove)
+
+        // The user puts it back in Done; polls of the (unsettled) thread don't move it again.
+        r.store.moveCard(r.card.id, toColumn: try XCTUnwrap(r.board.column(for: .done)).id, byUser: true)
+        r.thread.settled = false
+        r.monitor.unsettledThreads = { ["t-1"] }
+        await r.monitor.refresh(cardID: r.card.id)
+        await r.monitor.pollOnce()
+        XCTAssertEqual(role(r), .done)
+        XCTAssertEqual(r.store.card(r.card.id)?.lastMove?.by, "you")
+    }
+
+    func testPollDuringClawbanUnsettleDoesNotMoveIt() async throws {
+        let r = try rig(column: .done, agent: settledAgent())
+        let monitor = r.monitor, thread = r.thread, cardID = r.card.id
+        // A poll lands while the unsettle request is in flight and already sees it unsettled.
+        monitor.settleThread = { _, on in
+            thread.settled = on
+            await monitor.refresh(cardID: cardID)
+        }
+        await monitor.setSettled(false, cardID: cardID)
+        XCTAssertEqual(role(r), .inProgress)
+        XCTAssertEqual(r.store.card(cardID)?.lastMove?.by, "auto-move: you unsettled its thread", "Moved once, by the unsettle")
+        XCTAssertNil(r.store.card(cardID)?.agent?.settled)
+    }
+
+    func testUnsettleFromClawbanRespectsAutoMoveOff() async throws {
+        let r = try rig(column: .done, agent: settledAgent())
+        r.store.setAutoMove(false, cardID: r.card.id)
+        await r.monitor.setSettled(false, cardID: r.card.id)
+        XCTAssertEqual(role(r), .done)
+        XCTAssertNil(r.store.card(r.card.id)?.agent?.settled)
+
+        let b = try rig(column: .done, agent: settledAgent()) { $0.t3?.autoMoveCards = false }
+        await b.monitor.setSettled(false, cardID: b.card.id)
+        XCTAssertEqual(role(b), .done)
+    }
+
+    func testFailedOrSettleFromClawbanDoesNotMove() async throws {
+        let r = try rig(column: .done, agent: settledAgent())
+        r.monitor.settleThread = { _, _ in throw T3Error(message: "T3 refused") }
+        let error = await r.monitor.setSettled(false, cardID: r.card.id)
+        XCTAssertEqual(error, "T3 refused")
+        XCTAssertEqual(role(r), .done)
+
+        let s = try rig(column: .review, agent: CardAgent(threadID: "t-1", status: .completed), columns: Board.projectColumns())
+        await s.monitor.setSettled(true, cardID: s.card.id)
+        XCTAssertEqual(role(s), .review)
+        XCTAssertEqual(s.store.card(s.card.id)?.agent?.settled, true)
+    }
+
     // MARK: Merged cards (not polled otherwise)
 
     func testPollChecksSettledMergedCardOnlyWhenT3ShowsItUnsettled() async throws {

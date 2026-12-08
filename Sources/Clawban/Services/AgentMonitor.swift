@@ -236,16 +236,27 @@ final class AgentMonitor {
         try await T3Server.setSettled($1, threadID: $0)
     }
 
+    /// Cards Clawban is unsettling right now: `setSettled` moves them, so the poll doesn't.
+    @ObservationIgnored private var unsettlingCardIDs: Set<UUID> = []
+
     /// Settle (file away as done) or unsettle the card's T3 thread. Returns an error message, or nil on success.
+    /// Unsettling a settled thread moves the card back to In Progress (like an unsettle in T3); `why` is the move's
+    /// reason.
     @discardableResult
-    func setSettled(_ settled: Bool, cardID: UUID) async -> String? {
-        guard let threadID = store.card(cardID)?.agent?.threadID else { return "This card has no agent thread." }
+    func setSettled(_ settled: Bool, cardID: UUID, why: String = "you unsettled its thread") async -> String? {
+        guard let old = store.card(cardID)?.agent else { return "This card has no agent thread." }
+        let threadID = old.threadID
+        if !settled { unsettlingCardIDs.insert(cardID) }
+        defer { if !settled { unsettlingCardIDs.remove(cardID) } }
         do {
             try await settleThread(threadID, settled)
             // Finished cards are polled rarely (merged-PR cards never), so record it here.
             if var agent = store.card(cardID)?.agent, agent.threadID == threadID {
                 agent.settled = settled ? true : nil
                 store.setAgent(agent, for: cardID)
+                if !settled, old.isSettled, let card = store.card(cardID), store.t3(for: card)?.autoMoveCards == true {
+                    reopen(cardID, why: why)
+                }
             }
             lastError = nil
             return nil
@@ -519,7 +530,9 @@ final class AgentMonitor {
     private func transitions(card: Card, old: CardAgent, new: CardAgent) {
         guard store.t3(for: card)?.autoMoveCards == true else { return }
         if new.status.isActive, !old.status.isActive { advance(card.id, to: .inProgress, why: "its agent started running") }
-        if old.isSettled, !new.isSettled { reopen(card.id, why: "its thread was unsettled in T3") }
+        if old.isSettled, !new.isSettled, !unsettlingCardIDs.contains(card.id) {
+            reopen(card.id, why: "its thread was unsettled in T3")
+        }
         // The agent isn't done yet (running, or e.g. watching its PR's checks): the card stays where it is,
         // and moves on once the work ends.
         if new.isWorking { return }

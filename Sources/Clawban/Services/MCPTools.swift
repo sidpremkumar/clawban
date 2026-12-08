@@ -1082,7 +1082,8 @@ final class ToolRouter {
             throw ToolError("The agent on \"\(card.title)\" is still running; settle it once it has finished. \(DeepLink.card(card.id).markdown)")
         }
         guard let agents else { throw ToolError("Agent control isn't available.") }
-        if let error = await agents.setSettled(settle, cardID: card.id) {
+        if let error = await agents.setSettled(settle, cardID: card.id,
+                                               why: "a clawban_settle_thread tool call unsettled its thread") {
             throw ToolError("Couldn't \(settle ? "settle" : "unsettle") thread \(agent.threadID): \(error)")
         }
         return ToolResult(text: "\(settle ? "Settled" : "Unsettled") the T3 thread for \"\(card.title)\". \(DeepLink.card(card.id).markdown)",
