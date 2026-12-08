@@ -129,9 +129,9 @@ struct BoardCanvas: View {
                     .zIndex(10)
             }
         }
+        // The board's own probe: card and column frames are measured against it, only during a drag.
+        .background(FrameProbe(registry: drag.frames, role: .board))
         .coordinateSpace(name: BoardDragController.space)
-        .onPreferenceChange(CardFramesKey.self) { drag.cardFrames = $0 }
-        .onPreferenceChange(ColumnFramesKey.self) { drag.columnFrames = $0 }
         .onPreferenceChange(PlaceholderFrameKey.self) { drag.placeholderFrame = $0 }
         .environment(\.canvasActive, isActive)
         // Hidden canvases stay built but invisible, inert and out of the accessibility tree.

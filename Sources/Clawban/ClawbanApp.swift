@@ -11,6 +11,8 @@ struct ClawbanApp: App {
     @Environment(\.openWindow) private var openWindow
 
     static let isDemo = ProcessInfo.processInfo.arguments.contains("-demo")
+    /// `-demo -demo-big`: demo data plus four boards of ~60 cards, for profiling scrolling.
+    static let isDemoBig = isDemo && ProcessInfo.processInfo.arguments.contains("-demo-big")
     /// Unit tests run inside the app (TEST_HOST); don't start the network server or sync there.
     static let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
@@ -22,6 +24,7 @@ struct ClawbanApp: App {
             try? FileManager.default.removeItem(at: url)
             store = AppStore(fileURL: url)
             DemoData.load(into: store)
+            DemoAutoScroll.startIfRequested()
         } else {
             store = AppStore()
         }

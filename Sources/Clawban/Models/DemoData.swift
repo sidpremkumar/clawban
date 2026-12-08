@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 /// Staged boards for `-demo` runs: every card state the board can show.
 @MainActor
@@ -59,6 +59,42 @@ enum DemoData {
             ]
         }
         store.selectedBoardID = project.id
+        if ClawbanApp.isDemoBig { addBigBoards(to: store) }
+    }
+
+    /// `-demo-big`, a profiling aid: four project boards with ~60 cards each, in every card state, to scroll through.
+    static func addBigBoards(to store: AppStore) {
+        let roles: [ColumnRole] = [.backlog, .todo, .inProgress, .review, .done]
+        let statuses: [AgentStatus] = [.running, .waiting, .completed, .failed]
+        var boards: [Board] = []
+        var cards: [Card] = []
+        for b in 0..<4 {
+            var board = Board(name: "Big \(b + 1)", symbol: "leaf", columns: Board.projectColumns())
+            board.t3 = T3Link(projectID: "demo-big-\(b)", projectTitle: "big-\(b)", workspaceRoot: "~/code/big-\(b)", baseBranch: "main")
+            board.sortOrder = Double(10 + b)
+            let col = Dictionary(uniqueKeysWithValues: board.columns.map { ($0.role, $0.id) })
+            for i in 0..<60 {
+                let role = roles[i % roles.count]
+                guard let column = col[role] else { continue }
+                var agent: CardAgent?
+                if i % 3 != 0 {
+                    let status = statuses[i % statuses.count]
+                    let pr = PullRequestRef(number: 100 + i, url: "https://github.com/demo/big/pull/\(100 + i)", state: "open")
+                    agent = CardAgent(threadID: UUID().uuidString, link: nil, status: status, pendingRequestCount: status == .waiting ? 1 : 0,
+                                      branch: "clawban/big", pullRequests: i % 2 == 0 ? [pr] : [], startedAt: .now.addingTimeInterval(-600),
+                                      updatedAt: .now.addingTimeInterval(-200))
+                }
+                cards.append(Card(boardID: board.id, columnID: column, title: "Task \(b + 1)-\(i): a card with a reasonably long title to wrap",
+                                  notes: i % 4 == 0 ? "Some notes" : "", priority: i % 5 == 0 ? .high : .none,
+                                  labels: i % 2 == 0 ? ["feature", "small"] : [], sortOrder: Double(i), agent: agent))
+            }
+            boards.append(board)
+        }
+        store.syncMutate { data in
+            data.boards += boards
+            data.cards += cards
+        }
+        store.selectedBoardID = boards[0].id
     }
 
     /// What `gh pr view` would say about the demo PRs, so `-demo` shows titles, checks and reviews.
@@ -80,5 +116,57 @@ enum DemoData {
             d(37, "Confirm before deleting a trip", review: .changesRequested, 96, 18),
             d(38, "Undo toast after deleting a trip", draft: true, review: .none, checks: .none, 41, 2),
         ]
+    }
+}
+
+/// `-demo -demo-autoscroll v|h|vh`, a profiling aid: scrolls the board's columns (v) and/or the board
+/// itself (h) back and forth every frame, like a trackpad would, so `sample` can measure scrolling.
+@MainActor
+enum DemoAutoScroll {
+    static func startIfRequested() {
+        let args = ProcessInfo.processInfo.arguments
+        guard ClawbanApp.isDemo, let i = args.firstIndex(of: "-demo-autoscroll"), i + 1 < args.count else { return }
+        let mode = args[i + 1]
+        var direction: [ObjectIdentifier: CGFloat] = [:]
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    guard let root = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil })?.contentView else { return }
+                    for sv in scrollViews(in: root) {
+                        guard let doc = sv.documentView else { continue }
+                        let clip = sv.contentView
+                        let vertical = doc.frame.height > clip.bounds.height + 1 && sv.frame.width < 400
+                        let horizontal = doc.frame.width > clip.bounds.width + 1 && sv.frame.height > 400
+                        guard (vertical && mode.contains("v")) || (horizontal && mode.contains("h")) else { continue }
+                        let key = ObjectIdentifier(sv)
+                        var d = direction[key] ?? 1
+                        var p = clip.bounds.origin
+                        if vertical {
+                            let maxY = doc.frame.height - clip.bounds.height
+                            if p.y + 12 * d > maxY || p.y + 12 * d < 0 { d = -d }
+                            p.y = min(max(p.y + 12 * d, 0), maxY)
+                        } else {
+                            let maxX = doc.frame.width - clip.bounds.width
+                            if p.x + 12 * d > maxX || p.x + 12 * d < 0 { d = -d }
+                            p.x = min(max(p.x + 12 * d, 0), maxX)
+                        }
+                        direction[key] = d
+                        clip.scroll(to: p)
+                        sv.reflectScrolledClipView(clip)
+                    }
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+        }
+    }
+
+    private static func scrollViews(in view: NSView) -> [NSScrollView] {
+        var found: [NSScrollView] = []
+        for sub in view.subviews {
+            if let sv = sub as? NSScrollView { found.append(sv) }
+            found += scrollViews(in: sub)
+        }
+        return found
     }
 }

@@ -16,9 +16,13 @@ final class BoardDragController {
 
     @ObservationIgnored var grabOffset: CGSize = .zero
     @ObservationIgnored var startFrame: CGRect = .zero
-    @ObservationIgnored var cardFrames: [UUID: CGRect] = [:]
-    @ObservationIgnored var columnFrames: [UUID: CGRect] = [:]
+    /// Cards and columns on screen register a probe view here; their frames are measured only when a
+    /// drag needs them, so scrolling the board costs no per-frame geometry reporting.
+    @ObservationIgnored let frames = BoardFrameRegistry()
     @ObservationIgnored var placeholderFrame: CGRect?
+
+    func cardFrame(_ id: UUID) -> CGRect? { frames.frame(card: id) }
+    func columnFrame(_ id: UUID) -> CGRect? { frames.frame(column: id) }
 
     var isDragging: Bool { cardID != nil }
     static let spacing: CGFloat = 8
@@ -52,7 +56,7 @@ final class BoardDragController {
 
     /// Called with the ordered cards each column shows (search applied).
     func begin(card: Card, sourceIndex: Int, location: CGPoint) {
-        guard columnID == nil, let frame = cardFrames[card.id] else { return }
+        guard columnID == nil, let frame = cardFrame(card.id) else { return }
         startFrame = frame
         grabOffset = CGSize(width: location.x - frame.minX, height: location.y - frame.minY)
         cardSize = frame.size
@@ -71,7 +75,7 @@ final class BoardDragController {
         let center = CGPoint(x: origin.x + cardSize.width / 2, y: origin.y + cardSize.height / 2)
 
         // Column under the card's center, or the nearest one within reach.
-        let column = columnFrames
+        let column = frames.columnFrames()
             .map { (id: $0.key, frame: $0.value, dist: abs($0.value.midX - center.x) - $0.value.width / 2) }
             .filter { $0.dist < 120 }
             .min { $0.dist < $1.dist }?.id
@@ -84,7 +88,7 @@ final class BoardDragController {
             for (i, c) in list.enumerated() {
                 // Lazy columns only have frames for cards on screen. Ones before the first on-screen card are
                 // scrolled off above the pointer; the ones after the last are below it and don't count.
-                guard var f = cardFrames[c.id] else {
+                guard var f = cardFrame(c.id) else {
                     if !seenFrame { index = i + 1 }
                     continue
                 }
@@ -137,7 +141,7 @@ extension BoardDragController {
         }
         guard !columnCancelled, cardID == nil else { return }
         if columnID == nil {
-            guard let frame = columnFrames[id], let source = shown.firstIndex(of: id) else { return }
+            guard let frame = columnFrame(id), let source = shown.firstIndex(of: id) else { return }
             columnStart = frame
             columnGrabX = start.x - frame.minX
             columnX = frame.minX
@@ -185,7 +189,7 @@ extension BoardDragController {
             let gap = columnStart.width + Self.columnSpacing
             index = 0
             for (i, c) in shownColumns.filter({ $0 != id }).enumerated() {
-                guard var f = columnFrames[c] else { continue }
+                guard var f = columnFrame(c) else { continue }
                 // Measure against the layout without the gap, so the gap doesn't flicker.
                 if i >= columnTarget { f.origin.x -= gap }
                 if center > f.midX { index = i + 1 }
@@ -203,7 +207,7 @@ extension BoardDragController {
         let index = columnTarget
         let scrolled = (scrollView?.contentView.bounds.minX ?? 0) - scrollStartX
         // At home the gap's frame may not be laid out yet; the start frame shifted by the scroll is exact.
-        let landing = index == columnSource ? columnStart.minX - scrolled : (columnFrames[id]?.minX ?? columnStart.minX)
+        let landing = index == columnSource ? columnStart.minX - scrolled : (columnFrame(id)?.minX ?? columnStart.minX)
         withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
             columnSettling = true
             columnX = landing
@@ -302,22 +306,90 @@ struct ColumnDropGap: View {
     }
 }
 
-// MARK: Frame reporting
+// MARK: Frame lookup
 
-struct CardFramesKey: PreferenceKey {
-    static let defaultValue: [UUID: CGRect] = [:]
-    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
-        value.merge(nextValue()) { $1 }
+/// Probe views of the cards and columns on screen, by id, and the board's own probe. Frames are converted to
+/// board space (top-left origin, y down, like `.named("board")`) only when asked, i.e. during a drag.
+@MainActor
+final class BoardFrameRegistry {
+    private var cards: [UUID: WeakView] = [:]
+    private var columns: [UUID: WeakView] = [:]
+    /// Fills the board's coordinate space (the canvas ZStack).
+    weak var board: NSView?
+
+    private struct WeakView { weak var view: NSView? }
+
+    func register(_ view: NSView, role: FrameProbe.Role) {
+        switch role {
+        case .card(let id): cards[id] = WeakView(view: view)
+        case .column(let id): columns[id] = WeakView(view: view)
+        case .board: board = view
+        }
+    }
+
+    /// Forgets `view` if it's still the one registered for its role (a newer probe for the same id stays).
+    func unregister(_ view: NSView, role: FrameProbe.Role) {
+        switch role {
+        case .card(let id): if cards[id]?.view == nil || cards[id]?.view === view { cards[id] = nil }
+        case .column(let id): if columns[id]?.view == nil || columns[id]?.view === view { columns[id] = nil }
+        case .board: if board == nil || board === view { board = nil }
+        }
+    }
+
+    func frame(card id: UUID) -> CGRect? { cards[id]?.view.flatMap(frame(of:)) }
+    func frame(column id: UUID) -> CGRect? { columns[id]?.view.flatMap(frame(of:)) }
+
+    func columnFrames() -> [UUID: CGRect] {
+        columns.compactMapValues { $0.view.flatMap(frame(of:)) }
+    }
+
+    /// `view`'s bounds in board space, or nil if it isn't in the board's view tree. Hidden probes don't count:
+    /// a lazy column keeps some scrolled-off cards' views around hidden, and their frames may be stale.
+    func frame(of view: NSView) -> CGRect? {
+        guard let board, view.window === board.window, !view.isHiddenOrHasHiddenAncestor,
+              view.ancestorShared(with: board) != nil else { return nil }
+        return Self.rect(of: view, in: board)
+    }
+
+    /// `view`'s bounds in `board`'s coordinates with a top-left origin, whether or not either view is flipped.
+    static func rect(of view: NSView, in board: NSView) -> CGRect {
+        let r = view.convert(view.bounds, to: board)
+        let b = board.bounds
+        let y = board.isFlipped ? r.minY - b.minY : b.maxY - r.maxY
+        return CGRect(x: r.minX - b.minX, y: y, width: r.width, height: r.height)
     }
 }
 
-struct ColumnFramesKey: PreferenceKey {
-    static let defaultValue: [UUID: CGRect] = [:]
-    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
-        value.merge(nextValue()) { $1 }
+/// A marker view behind a card, column or the board: registers itself so its frame can be measured on
+/// demand. It never hit-tests or draws, and reports nothing while the board scrolls.
+struct FrameProbe: NSViewRepresentable {
+    enum Role: Equatable { case card(UUID), column(UUID), board }
+    var registry: BoardFrameRegistry
+    var role: Role
+
+    func makeNSView(context: Context) -> ProbeView { ProbeView() }
+
+    func updateNSView(_ view: ProbeView, context: Context) {
+        if let old = view.registered, old.registry !== registry || old.role != role {
+            old.registry.unregister(view, role: old.role)
+        }
+        view.registered = (registry, role)
+        registry.register(view, role: role)
+    }
+
+    static func dismantleNSView(_ view: ProbeView, coordinator: ()) {
+        if let old = view.registered { old.registry.unregister(view, role: old.role) }
+        view.registered = nil
+    }
+
+    final class ProbeView: NSView {
+        var registered: (registry: BoardFrameRegistry, role: Role)?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
     }
 }
 
+/// The drop gap's frame. It only exists during a drag, so reporting it continuously is cheap.
 struct PlaceholderFrameKey: PreferenceKey {
     static let defaultValue: CGRect? = nil
     static func reduce(value: inout CGRect?, nextValue: () -> CGRect?) { value = nextValue() ?? value }

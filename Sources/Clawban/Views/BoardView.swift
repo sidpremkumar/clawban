@@ -364,7 +364,7 @@ struct ColumnView: View {
         Group {
             if column.collapsed == true { collapsed } else { expanded }
         }
-        .reportFrame(ColumnFramesKey.self) { floating ? [:] : [column.id: $0] }
+        .background { if !floating { FrameProbe(registry: drag.frames, role: .column(column.id)) } }
         .onChange(of: addRequest) { _, req in
             if req == column.id { adding = true; addRequest = nil }
         }
@@ -513,7 +513,7 @@ struct ColumnView: View {
     private func cardRow(_ card: Card, sourceIndex: Int) -> some View {
         let isDragged = drag.cardID == card.id
         CardView(card: card, board: board, isSelected: store.selectedCardID == card.id)
-            .reportFrame(CardFramesKey.self) { floating ? [:] : [card.id: $0] }
+            .background { if !floating { FrameProbe(registry: drag.frames, role: .card(card.id)) } }
             .opacity(isDragged ? 0 : 1)
             .frame(height: isDragged ? 0 : nil, alignment: .top)
             .padding(.bottom, isDragged ? 0 : BoardDragController.spacing)
