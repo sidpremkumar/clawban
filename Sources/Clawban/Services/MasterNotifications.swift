@@ -7,6 +7,8 @@ enum MasterEvent: Hashable {
     case prMerged(PullRequestRef)
     case completed(lastMessage: String?)
     case stopped(AgentStatus)
+    /// The run failed: T3's error and what to do about it. Sent by the monitor once per failure, not by `observe`.
+    case failed(message: String, fix: String)
 }
 
 /// Decides which agent changes notify the master. Pure state: no I/O, so it is unit-tested directly.
@@ -64,7 +66,7 @@ struct MasterNotifications {
                 }
             }
         }
-        if new.status.isFinishedBadly && !old.status.isFinishedBadly {
+        if new.status.isFinishedBadly && !old.status.isFinishedBadly && new.status != .failed {
             // Including e.g. running → missing between polls without passing through an inactive state we saw.
             candidates.append((.stopped(new.status), key("stopped-\(new.status.rawValue)", String(msg.hashValue))))
         } else if old.status.isActive && !new.status.isActive && !new.needsInput
@@ -98,6 +100,9 @@ struct MasterNotifications {
         case .prMerged(let pr): return "PR #\(pr.number) was merged"
         case .completed(let m): return "agent finished" + quoted(m)
         case .stopped(let s): return s == .missing ? "agent's thread is missing" : "agent stopped (\(s.rawValue))"
+        case .failed(let m, let fix):
+            let fix = fix.hasSuffix(".") ? String(fix.dropLast()) : fix
+            return "agent failed — \"\(oneLine(m, limit: 600))\". Suggested fix: \(fix)"
         }
     }
 
@@ -126,14 +131,15 @@ struct MasterNotifications {
     ///   one (`finishedAwaitingUser`), else "Agent finished". A PR opened mid-run is told here, not on its own.
     /// Plus "Agent needs your input" and "Agent failed". Runs cancelled, interrupted or rolled back (usually by the
     /// user) and deleted threads aren't notified.
-    static func userNotifications(for events: [MasterEvent], agent: CardAgent) -> [(title: String, id: String)] {
-        var out: [(title: String, id: String)] = []
+    static func userNotifications(for events: [MasterEvent], agent: CardAgent)
+        -> [(title: String, id: String, detail: String?)] {
+        var out: [(title: String, id: String, detail: String?)] = []
         var merged: [PullRequestRef] = []
         var completed = false
         for event in events {
             switch event {
-            case .needsInput: out.append(("Agent needs your input", "input"))
-            case .stopped(.failed): out.append(("Agent failed", "fail"))
+            case .needsInput: out.append(("Agent needs your input", "input", nil))
+            case .failed(let m, _): out.append(("Agent failed", "fail", T3Failures.summary(m)))
             case .stopped, .prOpened: break
             case .prMerged(let pr): merged.append(pr)
             case .completed: completed = true
@@ -141,14 +147,14 @@ struct MasterNotifications {
         }
         let watching = agent.isBackgroundWorking ? agent.backgroundWork.map { " · " + lowercasedFirst($0) } ?? "" : ""
         if let pr = merged.first {
-            out.append((merged.count == 1 ? "PR #\(pr.number) merged" : "\(merged.count) PRs merged", "merged"))
+            out.append((merged.count == 1 ? "PR #\(pr.number) merged" : "\(merged.count) PRs merged", "merged", nil))
         } else if completed {
             if agent.hasOpenPR {
-                out.append(("Agent opened a PR" + watching, "opened"))
+                out.append(("Agent opened a PR" + watching, "opened", nil))
             } else if agent.finishedAwaitingUser {
-                out.append(("Your turn" + watching, "done"))
+                out.append(("Your turn" + watching, "done", nil))
             } else {
-                out.append(("Agent finished" + watching, "done"))
+                out.append(("Agent finished" + watching, "done", nil))
             }
         }
         return out

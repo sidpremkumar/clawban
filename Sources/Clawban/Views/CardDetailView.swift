@@ -314,6 +314,7 @@ struct CardDetailView: View {
                 .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
                 .help(YourTurn.help)
         }
+        if a.status == .failed { failureBox(a) }
         if let branch = a.branch {
             PanelRow(label: "Branch") {
                 Text(branch).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.text)
@@ -385,6 +386,26 @@ struct CardDetailView: View {
         if let settleError {
             Text(settleError).font(.system(size: 11.5)).foregroundStyle(Theme.red).textSelection(.enabled)
         }
+    }
+
+    /// T3's full error for a failed run, when it failed, and what to do (Retry happens in T3).
+    private func failureBox(_ a: CardAgent) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("Agent failed\(a.failedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "")",
+                  systemImage: "xmark.octagon.fill")
+                .font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.red)
+            Text(a.failure ?? T3Failures.genericMessage)
+                .font(.system(size: 11.5)).foregroundStyle(Theme.text)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(T3Failures.suggestedFix(a.failure, branch: a.branch))
+                .font(.system(size: 11)).foregroundStyle(Theme.textDim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.red.opacity(0.4), lineWidth: 1) }
     }
 
     private func settle(_ cardID: UUID, _ on: Bool) {

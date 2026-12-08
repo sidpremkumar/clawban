@@ -154,9 +154,14 @@ final class AppStore {
         setAgent(a, for: cardID)
     }
 
-    /// The card waits on the user: needs input, or it's the user's turn.
+    /// The card's agent failed (see `Board.hasFailedAgent(_:)`).
+    func hasFailedAgent(_ card: Card) -> Bool {
+        board(card.boardID)?.hasFailedAgent(card) ?? false
+    }
+
+    /// The card waits on the user: its agent failed or needs input, or it's the user's turn.
     func needsUser(_ card: Card) -> Bool {
-        card.agent?.needsInput == true || awaitsUser(card)
+        hasFailedAgent(card) || card.agent?.needsInput == true || awaitsUser(card)
     }
 
     /// The card's agent is done and has an open PR waiting on review or merge: not working, not needing input,
@@ -176,10 +181,11 @@ final class AppStore {
 
     /// What an in-flight agent is up to, in the order the sidebar groups them (most urgent first).
     enum AgentGroup: Int, CaseIterable, Identifiable {
-        case needsInput, yourTurn, toReview, running, background, recentlyFinished
+        case failed, needsInput, yourTurn, toReview, running, background, recentlyFinished
         var id: Int { rawValue }
         var title: String {
             switch self {
+            case .failed: "Failed"
             case .needsInput: "Needs Input"
             case .yourTurn: "Your Turn"
             case .toReview: "To Review"
@@ -192,6 +198,7 @@ final class AppStore {
 
     func agentGroup(_ card: Card) -> AgentGroup? {
         guard let a = card.agent else { return nil }
+        if hasFailedAgent(card) { return .failed }
         if a.needsInput { return .needsInput }
         if awaitsUser(card) { return .yourTurn }
         if isToReview(card) { return .toReview }
@@ -231,10 +238,11 @@ final class AppStore {
         }
     }
 
-    /// Every card waiting on the user across boards: needs input, then "your turn".
+    /// Every card waiting on the user across boards: failed, needs input, then "your turn".
     var cardsNeedingUser: [Card] {
-        let input = cardsNeedingInput
-        return input + cardsWithAgents.filter { awaitsUser($0) }
+        let failed = cardsWithAgents.filter { hasFailedAgent($0) }
+        let input = cardsNeedingInput.filter { !hasFailedAgent($0) }
+        return failed + input + cardsWithAgents.filter { awaitsUser($0) }
     }
 
     // MARK: Boards

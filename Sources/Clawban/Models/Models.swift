@@ -171,15 +171,22 @@ struct Board: Codable, Identifiable, Hashable {
         return !isClosedColumn(card.columnID)
     }
 
-    /// The card waits on the user: its agent needs input, or it's the user's turn.
-    func needsUser(_ card: Card) -> Bool {
-        card.agent?.needsInput == true || awaitsUser(card)
+    /// The card's agent failed (and isn't settled) and the card isn't in a Done/Canceled column.
+    func hasFailedAgent(_ card: Card) -> Bool {
+        guard card.boardID == id, card.agent?.hasFailed == true else { return false }
+        return !isClosedColumn(card.columnID)
     }
 
-    /// Cards that wait on the user, needs-input first (the stats bar's "Needs you" jumps to the first).
+    /// The card waits on the user: its agent failed or needs input, or it's the user's turn.
+    func needsUser(_ card: Card) -> Bool {
+        hasFailedAgent(card) || card.agent?.needsInput == true || awaitsUser(card)
+    }
+
+    /// Cards that wait on the user, failed then needs-input first (the stats bar's "Needs you" jumps to the first).
     func cardsNeedingUser(_ cards: [Card]) -> [Card] {
-        let input = cards.filter { $0.agent?.needsInput == true }
-        return input + cards.filter { awaitsUser($0) }
+        let failed = cards.filter { hasFailedAgent($0) }
+        let input = cards.filter { $0.agent?.needsInput == true && !hasFailedAgent($0) }
+        return failed + input + cards.filter { awaitsUser($0) }
     }
 
     static func personalColumns() -> [BoardColumn] {
@@ -292,8 +299,16 @@ struct CardAgent: Codable, Hashable {
     var lastFinishedAt: Date?
     var lastVisitedAt: Date?
     var finishAckedAt: Date?
+    /// Why the run failed (T3's error, e.g. "… (branch_already_exists)") and when, while the status is failed.
+    /// Optional so older files decode.
+    var failure: String?
+    var failedAt: Date?
 
     var isSettled: Bool { settled == true }
+    /// The agent's run failed and the user hasn't filed it away (settled).
+    var hasFailed: Bool { status == .failed && !isSettled }
+    /// Running, waiting or needing input: a second start would compete with it.
+    var isLive: Bool { status.isActive || needsInput }
 
     /// The latest run finished within `T3Visits.window` and the user hasn't opened the thread since.
     /// A T3 visit this close after the finish is T3's own stamp, not the user.

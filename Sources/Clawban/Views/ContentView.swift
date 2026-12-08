@@ -235,6 +235,9 @@ struct SidebarView: View {
         let action = card.agent?.link == nil ? "Show on the board"
             : "Open in T3 Code (right-click to show it on the board)"
         if let status = reviewStatus(card) { return "\(status.text)\n\(action)" }
+        if store.hasFailedAgent(card) {
+            return "\(card.agent?.failure ?? T3Failures.genericMessage)\n\(action) to Retry there"
+        }
         guard let bg = card.agent?.backgroundWork, card.agent?.isBackgroundWorking == true else { return action }
         return "T3: Waiting · \(AgentHold.t3Wording(bg))\n\(action)"
     }

@@ -670,6 +670,8 @@ struct CardView: View {
     private var isDone: Bool { role == .done || role == .canceled }
     /// The agent finished and handed the work back: shown like needs-input.
     private var yourTurn: Bool { board.awaitsUser(card) }
+    /// The agent's run failed (not settled, not in Done/Canceled): shown in red until it's retried in T3.
+    private var failed: Bool { board.hasFailedAgent(card) }
     private var hasProject: Bool { AppStore.effectiveT3(card, board) != nil }
 
     var body: some View {
@@ -682,7 +684,10 @@ struct CardView: View {
         }
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(hovering && !floating ? Theme.cardHover : Theme.card, in: RoundedRectangle(cornerRadius: 9))
+        .background {
+            RoundedRectangle(cornerRadius: 9).fill(hovering && !floating ? Theme.cardHover : Theme.card)
+                .overlay { if failed { RoundedRectangle(cornerRadius: 9).fill(Theme.red.opacity(0.07)) } }
+        }
         .overlay { border }
         .shimmer(starting)
         .contentShape(RoundedRectangle(cornerRadius: 9))
@@ -697,7 +702,9 @@ struct CardView: View {
 
     @ViewBuilder
     private var border: some View {
-        if card.agent?.needsInput == true || yourTurn {
+        if failed {
+            RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.red.opacity(0.75), lineWidth: 1.5)
+        } else if card.agent?.needsInput == true || yourTurn {
             BreathingGlow(color: Theme.amber)
         } else if starting {
             RunningBorder(color: Theme.indigo)
@@ -789,7 +796,13 @@ struct CardView: View {
             .foregroundStyle(Theme.indigo)
         } else if let a = card.agent {
             Group {
-                if a.needsInput {
+                if a.status == .failed {
+                    Label(T3Failures.summary(a.failure), systemImage: "xmark.octagon.fill")
+                        .fontWeight(failed ? .semibold : .regular)
+                        .lineLimit(2)
+                        .foregroundStyle(Theme.red)
+                        .help((a.failure ?? T3Failures.genericMessage) + "\n\n" + T3Failures.suggestedFix(a.failure, branch: a.branch))
+                } else if a.needsInput {
                     VStack(alignment: .leading, spacing: 2) {
                         Label("Waiting for you", systemImage: "hand.raised.fill").fontWeight(.semibold)
                         if let what = a.waitingRequest {
@@ -842,7 +855,8 @@ struct CardView: View {
                 Button { T3Client.open(link: a.link) } label: {
                     Label("Open in T3", systemImage: "arrow.up.forward.app")
                 }
-                .buttonStyle(CardButtonStyle(tint: a.needsInput || yourTurn ? Theme.amber : nil))
+                .buttonStyle(CardButtonStyle(tint: failed ? Theme.red : a.needsInput || yourTurn ? Theme.amber : nil))
+                .help(failed ? "Open the thread in T3 Code to see the error and Retry" : "")
             }
         } else if hasProject && !isDone && !starting {
             Button { Task { await agents.startAgent(cardID: card.id) } } label: {

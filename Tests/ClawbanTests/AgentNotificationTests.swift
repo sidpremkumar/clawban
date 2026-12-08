@@ -22,6 +22,7 @@ final class AgentNotificationTests: XCTestCase {
         var posted: [(title: String, body: String, cardID: UUID)] = []
         var titles: [String] { posted.map(\.title) }
         var masterMessages = 0
+        var masterTexts: [String] = []
     }
 
     private final class Box<T>: @unchecked Sendable {
@@ -57,10 +58,11 @@ final class AgentNotificationTests: XCTestCase {
         monitor.showThread = { _ in thread.snap }
         monitor.waitingRequests = { _ in nil }
         monitor.backgroundWork = { _ in nil }
+        monitor.failureDetail = { _ in nil }
         monitor.canRetitle = { false }
         monitor.masterBatchDelay = .milliseconds(1)
         monitor.postNotification = { title, body, _, cardID in rec.posted.append((title, body, cardID)) }
-        monitor.sendToThread = { _, _ in await MainActor.run { rec.masterMessages += 1 } }
+        monitor.sendToThread = { _, text in await MainActor.run { rec.masterMessages += 1; rec.masterTexts.append(text) } }
         return (store, monitor, thread, rec, try XCTUnwrap(store.card(card.id)))
     }
 
@@ -207,5 +209,157 @@ final class AgentNotificationTests: XCTestCase {
         XCTAssertEqual(titles([.stopped(.interrupted)], CardAgent(threadID: "t", status: .interrupted)), [])
         XCTAssertEqual(titles([.stopped(.missing)], CardAgent(threadID: "t", status: .missing)), [])
         XCTAssertEqual(titles([], done), [])
+    }
+
+    // MARK: Failures
+
+    private let branchExists = "Workspace preparation failed during provision worktree: Git command failed in "
+        + "GitVcsDriver.createWorktree.createBranch (/repo): git worktree add failed (branch_already_exists)"
+
+    private func failure(at seconds: TimeInterval) -> T3Failures.Failure {
+        T3Failures.Failure(title: "Workspace preparation failed", message: branchExists,
+                           code: "workspace_preparation_failed", errorClass: "validation_error",
+                           failedAt: Date(timeIntervalSince1970: seconds))
+    }
+
+    func testFailureIsRecordedAndToldOnceWithTheErrorAndAFix() async throws {
+        let (store, monitor, thread, rec, card) = try setUp(handsOff: false)
+        let detail = Box<T3Failures.Failure?>(failure(at: 1000))
+        monitor.failureDetail = { _ in detail.value }
+        await monitor.refresh(cardID: card.id) // baseline: running
+        thread.snap.status = .failed
+        await monitor.refresh(cardID: card.id)
+
+        let agent = try XCTUnwrap(store.card(card.id)?.agent)
+        XCTAssertEqual(agent.failure, branchExists)
+        XCTAssertEqual(agent.failedAt, Date(timeIntervalSince1970: 1000))
+        XCTAssertEqual(rec.titles, ["Agent failed"])
+        XCTAssertEqual(rec.posted.first?.body, "Fix the export — Workspace setup failed: branch already exists")
+        monitor.flushMasterOutbox()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(rec.masterMessages, 1)
+        let text = try XCTUnwrap(rec.masterTexts.first)
+        XCTAssertTrue(text.contains("agent failed"), text)
+        XCTAssertTrue(text.contains("(branch_already_exists)"), text)
+        XCTAssertTrue(text.contains("Suggested fix: A git branch with this name already exists"), text)
+        XCTAssertTrue(text.contains("Retry in T3"), text)
+        let board = try XCTUnwrap(store.board(card.boardID))
+        let failedCard = try XCTUnwrap(store.card(card.id))
+        XCTAssertEqual(store.agentGroup(failedCard), .failed)
+        XCTAssertEqual(board.cardsNeedingUser(store.cards(in: board.id)).map(\.id), [card.id])
+
+        // Repeated polls don't tell it again.
+        await monitor.refresh(cardID: card.id)
+        await monitor.refresh(cardID: card.id)
+        monitor.flushMasterOutbox()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(rec.titles, ["Agent failed"])
+        XCTAssertEqual(rec.masterMessages, 1)
+
+        // A later failure (retried in T3 between polls) is new.
+        detail.value = failure(at: 2000)
+        await monitor.refresh(cardID: card.id)
+        XCTAssertEqual(rec.titles, ["Agent failed", "Agent failed"])
+        XCTAssertEqual(store.card(card.id)?.agent?.failedAt, Date(timeIntervalSince1970: 2000))
+
+        // Recovery clears it.
+        thread.snap.status = .running
+        await monitor.refresh(cardID: card.id)
+        XCTAssertNil(store.card(card.id)?.agent?.failure)
+        XCTAssertNil(store.card(card.id)?.agent?.failedAt)
+        XCTAssertNotEqual(store.agentGroup(try XCTUnwrap(store.card(card.id))), .failed)
+    }
+
+    func testFailureWithoutDetailsUsesAGenericMessage() async throws {
+        let (store, monitor, thread, rec, card) = try setUp(handsOff: false)
+        await monitor.refresh(cardID: card.id)
+        thread.snap.status = .failed
+        await monitor.refresh(cardID: card.id)
+        XCTAssertEqual(store.card(card.id)?.agent?.failure, T3Failures.genericMessage)
+        XCTAssertNotNil(store.card(card.id)?.agent?.failedAt)
+        XCTAssertEqual(rec.titles, ["Agent failed"])
+    }
+
+    func testStoredFailedStatusWithoutAFailureIsRecordedSilently() async throws {
+        let (store, monitor, thread, rec, card) = try setUp(handsOff: false, status: .failed)
+        let f = failure(at: 1000)
+        monitor.failureDetail = { _ in f }
+        thread.snap.status = .failed
+        await monitor.refresh(cardID: card.id)
+        await monitor.refresh(cardID: card.id)
+        XCTAssertEqual(store.card(card.id)?.agent?.failure, branchExists)
+        XCTAssertEqual(rec.titles, [])
+        monitor.flushMasterOutbox()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(rec.masterMessages, 0)
+    }
+
+    func testHandsOffFailureTellsTheUserNotTheMaster() async throws {
+        let (_, monitor, thread, rec, card) = try setUp(handsOff: true)
+        let f = failure(at: 1000)
+        monitor.failureDetail = { _ in f }
+        await monitor.refresh(cardID: card.id)
+        thread.snap.status = .failed
+        await monitor.refresh(cardID: card.id)
+        XCTAssertEqual(rec.titles, ["Agent failed"])
+        monitor.flushMasterOutbox()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(rec.masterMessages, 0)
+    }
+
+    func testOldStoreAgentDecodesWithoutAFailure() throws {
+        let json = #"{"threadID":"t","status":"failed","pendingRequestCount":0,"pullRequests":[],"startedAt":0}"#
+        let agent = try JSONDecoder().decode(CardAgent.self, from: Data(json.utf8))
+        XCTAssertEqual(agent.status, .failed)
+        XCTAssertNil(agent.failure)
+        XCTAssertNil(agent.failedAt)
+    }
+
+    func testFailureWording() {
+        XCTAssertEqual(T3Failures.describe(failure(at: 0)), branchExists, "T3's title already heads the message")
+        XCTAssertEqual(T3Failures.describe(T3Failures.Failure(title: "Provider error", message: "The provider could not start this turn.")),
+                       "Provider error: The provider could not start this turn.")
+        XCTAssertEqual(T3Failures.describe(nil), T3Failures.genericMessage)
+        XCTAssertEqual(T3Failures.summary(branchExists), "Workspace setup failed: branch already exists")
+        XCTAssertEqual(T3Failures.summary("Answer delivery not confirmed: T3 Code could not…"), "Answer delivery not confirmed")
+        XCTAssertTrue(T3Failures.suggestedFix(branchExists).contains("already exists"))
+        XCTAssertEqual(T3Failures.suggestedFix("Provider error: x"), "Check the error, then Retry in T3.")
+    }
+
+    // MARK: Duplicate starts
+
+    func testStartIsRefusedWhileTheAgentIsLiveOrStarting() async throws {
+        let (store, monitor, thread, _, card) = try setUp(handsOff: false)
+        store.setAgent(nil, for: card.id)
+        let starts = Box(0)
+        monitor.startThread = { _ in
+            starts.value += 1
+            try await Task.sleep(for: .milliseconds(100))
+            return ("t-1", nil)
+        }
+        thread.snap.status = .running
+        let first = Task { await monitor.startAgent(cardID: card.id) }
+        try await Task.sleep(for: .milliseconds(20))
+        let inFlight = await monitor.startAgent(cardID: card.id)
+        XCTAssertEqual(inFlight, "This card's agent is already starting; open it in T3 once it's up.")
+        let firstResult = await first.value
+        XCTAssertNil(firstResult)
+        XCTAssertEqual(starts.value, 1)
+
+        let running = await monitor.startAgent(cardID: card.id)
+        XCTAssertEqual(running, "This card's agent is already running; open it in T3.")
+        thread.snap.status = .waiting
+        await monitor.refresh(cardID: card.id)
+        let waiting = await monitor.startAgent(cardID: card.id)
+        XCTAssertNotNil(waiting, "Needs input counts as live")
+        XCTAssertEqual(starts.value, 1)
+
+        for done in [AgentStatus.completed, .failed, .cancelled] {
+            thread.snap.status = done
+            await monitor.refresh(cardID: card.id)
+            let again = await monitor.startAgent(cardID: card.id)
+            XCTAssertNil(again, "\(done): a new start is allowed")
+        }
+        XCTAssertEqual(starts.value, 4)
     }
 }

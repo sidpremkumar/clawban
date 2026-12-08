@@ -394,7 +394,7 @@ final class MCPToolsTests: XCTestCase {
         a.status = .running
         _ = n.observe(cardID: card, agent: a)
         a.status = .failed
-        XCTAssertEqual(n.observe(cardID: card, agent: a), [.stopped(.failed)])
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [], "Failures are told by the monitor, with T3's error")
 
         // A new thread on the card starts a new baseline.
         let fresh = CardAgent(threadID: "t2", status: .waiting)

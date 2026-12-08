@@ -42,6 +42,10 @@ final class AgentMonitor {
     }
     /// When each recently finished thread's run ended and when the user last opened it; replaced in tests.
     @ObservationIgnored var visits: @Sendable () -> [String: T3Visits.Visit] = { T3Visits.recent() }
+    /// Why the thread's latest run failed (T3's error turn item); replaced in tests.
+    @ObservationIgnored var failureDetail: @Sendable (_ threadID: String) -> T3Failures.Failure? = {
+        T3Failures.latest(threadID: $0)
+    }
     /// Threads the user unsettled in T3; replaced in tests.
     @ObservationIgnored var unsettledThreads: @Sendable () -> Set<String> = { T3Unsettled.threadIDs() }
     /// Shows a macOS notification; replaced in tests.
@@ -180,13 +184,28 @@ final class AgentMonitor {
         return new
     }
 
+    /// Why a new agent can't start on the card now, or nil: its agent is still running, waiting or needs input,
+    /// or a start is already in flight. A second thread would compete for the same branch.
+    func startRefusal(cardID: UUID) -> String? {
+        if startingCardIDs.contains(cardID) { return "This card's agent is already starting; open it in T3 once it's up." }
+        if store.card(cardID)?.agent?.isLive == true { return "This card's agent is already running; open it in T3." }
+        return nil
+    }
+
     /// Starts the card's agent. `promptOverride` replaces the prompt built from the card (e.g. a fetched ticket).
     /// The thread is titled `[🦞 board] …`: a card's own title, or for a New T3 Session (a card that follows its
     /// thread) T3's generated title once it arrives (see `retitleIfDue`), else the prompt's first line.
+    /// Refused (returns why) while the card's agent is live or already starting; nil once started or on other errors
+    /// (see `lastError`).
+    @discardableResult
     func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool = true,
-                    promptOverride: String? = nil) async {
+                    promptOverride: String? = nil) async -> String? {
+        if let refusal = startRefusal(cardID: cardID) {
+            lastError = refusal
+            return refusal
+        }
         guard let card = store.card(cardID), let board = store.board(card.boardID),
-              let t3 = AppStore.effectiveT3(card, board) else { return }
+              let t3 = AppStore.effectiveT3(card, board) else { return nil }
         startingCardIDs.insert(cardID)
         defer { startingCardIDs.remove(cardID) }
         let follows = card.titleFollowsThread == true
@@ -218,6 +237,7 @@ final class AgentMonitor {
         } catch {
             lastError = error.localizedDescription
         }
+        return nil
     }
 
     func send(cardID: UUID, message: String) async {
@@ -334,15 +354,33 @@ final class AgentMonitor {
     // MARK: Polling
 
     private func shouldPoll(_ agent: CardAgent, cardID: UUID, unsettled: Set<String>) -> Bool {
-        if agent.status.isActive || agent.needsInput || agent.isBackgroundWorking || agent.status == .unknown { return true }
+        if agent.status.isActive || agent.needsInput || agent.isBackgroundWorking || agent.hasFailed
+            || agent.status == .unknown { return true }
         if agent.status == .missing { return false }
-        // Merged cards aren't polled, unless T3 shows a thread we have as settled was unsettled.
-        if agent.allPRsDone && !(agent.isSettled && unsettled.contains(agent.threadID)) { return false }
+        // Merged cards: a settled thread only when T3 shows it unsettled; otherwise now and then, in case the
+        // thread ran again and opened another PR.
+        if agent.allPRsDone {
+            if agent.isSettled { return unsettled.contains(agent.threadID) }
+            return Self.recheckMerged(lastRefresh: lastRefreshAt[cardID], finishedAt: agent.lastFinishedAt, now: now())
+        }
         // Finished threads: check now and then for a PR being opened or merged, or a follow-up run.
         let last = lastSlowPoll[cardID] ?? .distantPast
         guard Date.now.timeIntervalSince(last) > 60 else { return false }
         lastSlowPoll[cardID] = .now
         return true
+    }
+
+    /// When the last refresh of each card started. In memory: after a launch every merged card is checked once.
+    @ObservationIgnored private var lastRefreshAt: [UUID: Date] = [:]
+    /// The backstop for merged cards whose thread ran again without T3 telling us when it finished.
+    nonisolated static let mergedRecheckInterval: TimeInterval = 10 * 60
+
+    /// Re-check a merged, unsettled card: once after launch, when its thread finished a run since the last check,
+    /// or every `mergedRecheckInterval`.
+    nonisolated static func recheckMerged(lastRefresh: Date?, finishedAt: Date?, now: Date) -> Bool {
+        guard let lastRefresh else { return true }
+        if let finishedAt, finishedAt > lastRefresh { return true }
+        return now.timeIntervalSince(lastRefresh) >= mergedRecheckInterval
     }
 
     func pollOnce() async {
@@ -385,6 +423,7 @@ final class AgentMonitor {
 
     func refresh(cardID: UUID) async {
         guard let card = store.card(cardID), let old = card.agent else { return }
+        lastRefreshAt[cardID] = now()
         let snap: T3ThreadSnapshot
         do {
             snap = try await showThread(old.threadID)
@@ -423,6 +462,7 @@ final class AgentMonitor {
             }
         }
         if agent.isWorking || agent.needsInput { agent.turnDismissed = nil }
+        let newFailure = await recordFailure(&agent, old: old, snap: snap)
         if agent != old { store.setAgent(agent, for: cardID) }
         if var c = store.card(cardID), c.titleFollowsThread == true,
            let title = Self.followedTitle(cardTitle: c.title, lastThreadTitle: old.threadTitle, threadTitle: snap.title) {
@@ -436,8 +476,26 @@ final class AgentMonitor {
             labeler.labelNew(cardID: cardID, urls: newPRs)
         }
         transitions(card: card, old: old, new: agent)
-        notifyChanges(card: store.card(cardID) ?? card, agent: agent)
+        notifyChanges(card: store.card(cardID) ?? card, agent: agent, newFailure: newFailure)
         await retitleIfDue(cardID: cardID)
+    }
+
+    /// Keep the agent's failure (T3's error and when) while its status is failed; clear it otherwise. Returns
+    /// whether this is a new failure to tell: none recorded before, or a later one (`failedAt` changed). A stored
+    /// failed status without a failure (from before Clawban recorded them) is recorded silently.
+    private func recordFailure(_ agent: inout CardAgent, old: CardAgent, snap: T3ThreadSnapshot) async -> Bool {
+        guard agent.status == .failed else {
+            agent.failure = nil
+            agent.failedAt = nil
+            return false
+        }
+        let failureDetail = failureDetail
+        let threadID = old.threadID
+        let detail = await Task.detached { failureDetail(threadID) }.value
+        agent.failure = T3Failures.describe(detail)
+        agent.failedAt = detail?.failedAt ?? old.failedAt ?? snap.updatedAt ?? now()
+        if old.status == .failed && old.failure == nil { return false }
+        return old.failure == nil || agent.failedAt != old.failedAt
     }
 
     // MARK: Thread titles
@@ -492,10 +550,16 @@ final class AgentMonitor {
     /// Tell the user (macOS notifications) and the board's master about this card's new transitions. Every refresh
     /// feeds the state, so the first one after launch is only the baseline: nothing that happened before is told.
     /// Hands-off cards keep the master out, but the user is still notified.
-    private func notifyChanges(card: Card, agent: CardAgent) {
-        let events = masterState.observe(cardID: card.id, agent: agent)
-        for (title, id) in MasterNotifications.userNotifications(for: events, agent: agent) {
-            notify(title: title, body: MasterNotifications.cardLabel(card), id: "\(id)-\(card.id)", cardID: card.id)
+    /// A new failure (`newFailure`, see `recordFailure`) is told once, with T3's error and a suggested fix.
+    private func notifyChanges(card: Card, agent: CardAgent, newFailure: Bool = false) {
+        var events = masterState.observe(cardID: card.id, agent: agent)
+        if newFailure {
+            let message = agent.failure ?? T3Failures.genericMessage
+            events.append(.failed(message: message, fix: T3Failures.suggestedFix(message, branch: agent.branch)))
+        }
+        for n in MasterNotifications.userNotifications(for: events, agent: agent) {
+            let body = MasterNotifications.cardLabel(card) + (n.detail.map { " — \($0)" } ?? "")
+            notify(title: n.title, body: body, id: "\(n.id)-\(card.id)", cardID: card.id)
         }
         guard !events.isEmpty,
               let master = MasterNotifications.masterThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
@@ -533,6 +597,8 @@ final class AgentMonitor {
         if old.isSettled, !new.isSettled, !unsettlingCardIDs.contains(card.id) {
             reopen(card.id, why: "its thread was unsettled in T3")
         }
+        // Its work had merged, and the thread has since opened another PR: out of Done, back to review.
+        if old.allPRsDone, new.hasOpenPR { returnToReview(card.id) }
         // The agent isn't done yet (running, or e.g. watching its PR's checks): the card stays where it is,
         // and moves on once the work ends.
         if new.isWorking { return }
@@ -557,6 +623,15 @@ final class AgentMonitor {
         // Boards without a review column go straight on to the next one that exists.
         if board.column(for: role) == nil, role == .review { return }
         store.moveCard(cardID, toRole: role, by: "auto-move: \(why)")
+    }
+
+    /// Move a card in Done back to Review (In Progress on boards without one) when a new PR opens after its work
+    /// merged. Honors the card's auto-move, and leaves it on: the card goes back to Done when that PR merges.
+    private func returnToReview(_ cardID: UUID) {
+        guard let card = store.card(cardID), card.movesWithAgent, let board = store.board(card.boardID),
+              board.columns.first(where: { $0.id == card.columnID })?.role == .done else { return }
+        let role: ColumnRole = board.column(for: .review) == nil ? .inProgress : .review
+        store.moveCard(cardID, toRole: role, by: "auto-move: its agent opened another PR after its work merged")
     }
 
     /// Move a card back to In Progress from any other column (the only backward auto-move). An unsettle is the

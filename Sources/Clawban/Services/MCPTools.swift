@@ -414,6 +414,10 @@ final class ToolRouter {
             var ad: [String: Any] = ["thread_id": a.threadID, "status": a.status.rawValue, "state": a.displayState,
                                      "needs_input": a.needsInput]
             if let link = a.link { ad["t3_link"] = link }
+            if let failure = a.failure {
+                ad["failure"] = failure
+                ad["suggested_fix"] = T3Failures.suggestedFix(failure, branch: a.branch)
+            }
             if !a.pullRequests.isEmpty {
                 ad["pull_requests"] = a.pullRequests.map(pullRequestInfo)
             }
@@ -813,8 +817,13 @@ final class ToolRouter {
         var card = try resolveCard(args["card"], board: scope)
         try refuseHandsOff(card, tool: "clawban_start_agent")
         guard let board = store.board(card.boardID) else { throw ToolError("The card's board no longer exists.") }
-        if let a = card.agent, a.status.isActive || a.needsInput {
-            throw ToolError("An agent is already working on \"\(card.title)\" (\(a.displayState), thread \(a.threadID)).")
+        if let a = card.agent, a.isLive {
+            throw ToolError("An agent is already working on \"\(card.title)\" (\(a.displayState), thread \(a.threadID)). "
+                            + "Don't start another: message it with clawban_send_to_agent, or open it in T3.")
+        }
+        if agents?.startingCardIDs.contains(card.id) == true {
+            throw ToolError("An agent is already starting on \"\(card.title)\". Don't start another: wait for it, "
+                            + "then check it with clawban_read_agent.")
         }
         if let raw = Self.nonEmpty(args["project"]) {
             card.t3 = T3Link.link(for: try resolveT3Project(raw), board: board.t3)
@@ -827,7 +836,9 @@ final class ToolRouter {
         guard let agents else { throw ToolError("Agents aren't available in this Clawban session.") }
         guard T3Client.isInstalled else { throw ToolError("T3 Code's CLI isn't installed (~/.t3/bin/t3).") }
         let before = card.agent?.threadID
-        await agents.startAgent(cardID: card.id, extraInstructions: args["instructions"] as? String ?? "")
+        if let refusal = await agents.startAgent(cardID: card.id, extraInstructions: args["instructions"] as? String ?? "") {
+            throw ToolError("Not started: \(refusal)")
+        }
         guard let now = store.card(card.id), let agent = now.agent, agent.threadID != before else {
             throw ToolError("Couldn't start the agent: \(agents.lastError ?? "unknown error"). Is T3 Code running?")
         }
@@ -862,7 +873,9 @@ final class ToolRouter {
         }
         section("Running agents", running.map { "\(label($0)) [\(columnName($0, b))]" })
         section("Waiting on the user", waiting.map { "\(label($0)) — \($0.agent?.link ?? "")" })
-        section("Agents that stopped badly", failed.map { "\(label($0)): \($0.agent?.status.rawValue ?? "")" })
+        section("Agents that stopped badly", failed.map { c in
+            "\(label(c)): \(c.agent?.status.rawValue ?? "")" + (c.agent?.failure.map { " — \(MasterNotifications.oneLine($0, limit: 200))" } ?? "")
+        })
         section("Open PRs", openPRs.map { "#\($0.1.number) \($0.1.url) (\(label($0.0)))\(pullRequestSuffix($0.1))" })
         section("Merged PRs", mergedPRs.map { "#\($0.1.number) (\(label($0.0)))" })
         section("Blocked", blocked.map(label))

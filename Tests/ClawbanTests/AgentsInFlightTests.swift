@@ -26,13 +26,25 @@ final class AgentsInFlightTests: XCTestCase {
         XCTAssertTrue(ids.contains(running.id))
         XCTAssertTrue(ids.contains(background.id), "Held by T3 for background work: still in flight")
         XCTAssertTrue(ids.contains(asking.id))
-        XCTAssertFalse(ids.contains(failed.id))
+        XCTAssertTrue(ids.contains(failed.id), "A failed run waits on the user (Retry in T3)")
         XCTAssertEqual(held.symbol, "hourglass")
 
         let groups = store.agentCardsByGroup
-        XCTAssertEqual(groups.map(\.group), [.needsInput, .running, .background], "Urgent first; empty groups left out")
+        XCTAssertEqual(groups.map(\.group), [.failed, .needsInput, .running, .background], "Urgent first; empty groups left out")
         XCTAssertEqual(groups.first { $0.group == .background }?.cards.map(\.id), [background.id])
-        XCTAssertNil(store.agentGroup(failed))
+        XCTAssertEqual(store.agentGroup(try XCTUnwrap(store.card(failed.id))), .failed)
+
+        // Settled, or in Done/Canceled: filed away, not listed.
+        var settled = CardAgent(threadID: "t-5", status: .failed)
+        settled.settled = true
+        let settledCard = try card("Settled", settled)
+        let doneCard = try XCTUnwrap(store.addCard(title: "Done", boardID: board.id,
+                                                   columnID: try XCTUnwrap(board.column(for: .done)).id))
+        store.setAgent(CardAgent(threadID: "t-6", status: .failed), for: doneCard.id)
+        let later = Set(store.agentCardsInFlight.map(\.id))
+        XCTAssertFalse(later.contains(settledCard.id))
+        XCTAssertFalse(later.contains(doneCard.id))
+        XCTAssertEqual(store.cardsNeedingUser.map(\.id).first, failed.id)
     }
 
     // MARK: To Review

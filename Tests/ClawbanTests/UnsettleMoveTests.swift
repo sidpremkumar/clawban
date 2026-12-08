@@ -229,6 +229,82 @@ final class UnsettleMoveTests: XCTestCase {
         XCTAssertNil(r.store.card(r.card.id)?.agent?.settled)
     }
 
+    // MARK: Merged, unsettled cards: re-checked for new PRs
+
+    private let openPR = PullRequestRef(number: 8, url: "https://github.com/o/r/pull/8", state: "open")
+
+    func testMergedCardRecheckedWhenThreadFinishesAgainAndMovesToReview() async throws {
+        let mergedAgent = CardAgent(threadID: "t-1", status: .completed, pullRequests: [mergedPR])
+        let r = try rig(column: .done, agent: mergedAgent, columns: Board.projectColumns())
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        r.monitor.now = { clock }
+        r.thread.prs = [mergedPR]
+
+        await r.monitor.pollOnce()
+        XCTAssertEqual(r.thread.shows, 1, "Checked once after launch")
+        clock += 60
+        await r.monitor.pollOnce()
+        XCTAssertEqual(r.thread.shows, 1, "Nothing new, backstop not due")
+
+        // The thread runs again and opens another PR; T3 records the finish.
+        r.thread.prs = [mergedPR, openPR]
+        r.monitor.visits = { ["t-1": T3Visits.Visit(finishedAt: clock - 5, visitedAt: nil)] }
+        await r.monitor.pollOnce()
+        XCTAssertEqual(r.thread.shows, 1, "The finish is read after this poll's checks")
+        clock += 5
+        await r.monitor.pollOnce()
+        XCTAssertEqual(r.thread.shows, 2, "Finished after the last check: re-checked")
+        XCTAssertEqual(role(r), .review)
+        let card = try XCTUnwrap(r.store.card(r.card.id))
+        XCTAssertEqual(card.lastMove?.by, "auto-move: its agent opened another PR after its work merged")
+        XCTAssertTrue(card.movesWithAgent, "Still moves on to Done when the new PR merges")
+
+        // The new PR is labelled with the card's own labels, not the board's.
+        r.store.setPRLabelOverride(["ci-improvements"], cardID: r.card.id)
+        let latest = try XCTUnwrap(r.store.card(r.card.id))
+        XCTAssertEqual(PRLabelLogic.prsToLabel(card: latest, boardLabels: ["board-label"], candidates: [openPR.url]).map(\.url),
+                       [openPR.url])
+        XCTAssertEqual(PRLabelLogic.effective(board: ["board-label"], card: latest), ["ci-improvements"])
+    }
+
+    func testMergedCardBackstopRecheck() async throws {
+        let r = try rig(column: .inProgress, agent: CardAgent(threadID: "t-1", status: .completed, pullRequests: [mergedPR]),
+                        columns: Board.projectColumns())
+        var clock = Date(timeIntervalSince1970: 1_000_000)
+        r.monitor.now = { clock }
+        r.thread.prs = [mergedPR]
+        await r.monitor.pollOnce()
+        XCTAssertEqual(r.thread.shows, 1)
+
+        r.thread.prs = [mergedPR, openPR]
+        clock += AgentMonitor.mergedRecheckInterval - 1
+        await r.monitor.pollOnce()
+        XCTAssertEqual(r.thread.shows, 1)
+        clock += 1
+        await r.monitor.pollOnce()
+        XCTAssertEqual(r.thread.shows, 2, "Backstop: found without a finish time from T3")
+        XCTAssertEqual(role(r), .review, "In Progress moves forward to Review as usual")
+    }
+
+    func testMergedCardWithAutoMoveOffStaysInDone() async throws {
+        let r = try rig(column: .done, agent: CardAgent(threadID: "t-1", status: .completed, pullRequests: [mergedPR]),
+                        columns: Board.projectColumns())
+        r.store.setAutoMove(false, cardID: r.card.id)
+        r.thread.prs = [mergedPR, openPR]
+        await r.monitor.pollOnce()
+        XCTAssertEqual(r.thread.shows, 1)
+        XCTAssertEqual(r.store.card(r.card.id)?.agent?.hasOpenPR, true, "The PR is still picked up")
+        XCTAssertEqual(role(r), .done)
+    }
+
+    func testRecheckMergedRule() {
+        let t = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertTrue(AgentMonitor.recheckMerged(lastRefresh: nil, finishedAt: nil, now: t))
+        XCTAssertFalse(AgentMonitor.recheckMerged(lastRefresh: t, finishedAt: t - 1, now: t + 60))
+        XCTAssertTrue(AgentMonitor.recheckMerged(lastRefresh: t, finishedAt: t + 1, now: t + 60))
+        XCTAssertTrue(AgentMonitor.recheckMerged(lastRefresh: t, finishedAt: nil, now: t + AgentMonitor.mergedRecheckInterval))
+    }
+
     // MARK: Reading T3's state database
 
     func testUnsettledThreadIDsFromStateDB() throws {
