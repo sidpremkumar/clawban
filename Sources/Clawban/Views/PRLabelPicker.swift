@@ -12,9 +12,7 @@ struct PRLabelPicker: View {
     var loader: GitHubLabelLoader
     /// Repos of cards with their own project, other than the board's.
     var otherRepos: [String] = []
-    /// Labels that apply anyway (the board's), shown greyed and not removable. Only used with `compact`.
-    var inherited: [String] = []
-    /// A themed one-row layout for the card panel and the New T3 Session sheet, with its own help text.
+    /// A themed one-row layout for "PR Labels…" and the New T3 Session sheet, with its own help text.
     var compact = false
     var compactHelp: String?
 
@@ -72,26 +70,7 @@ struct PRLabelPicker: View {
     // MARK: Text field fallback
 
     private var textField: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if compact { inheritedChips }
-            TextField("Labels", text: $text, prompt: Text("security-audit, ai-generated"))
-        }
-    }
-
-    @ViewBuilder private var inheritedChips: some View {
-        if !inherited.isEmpty {
-            FlowLayout(spacing: 5) {
-                ForEach(inherited, id: \.self) { name in
-                    Text(name).lineLimit(1)
-                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        .padding(.horizontal, 7).padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.12), in: Capsule())
-                        .overlay(Capsule().strokeBorder(Color.secondary.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
-                        .help("From the board's PR labels")
-                }
-                Text("from board").font(.caption2).foregroundStyle(.tertiary)
-            }
-        }
+        TextField("Labels", text: $text, prompt: Text("security-audit, ai-generated"))
     }
 
     // MARK: Picker
@@ -111,22 +90,21 @@ struct PRLabelPicker: View {
 
     private func pickerBody(alignment: HorizontalAlignment) -> some View {
         VStack(alignment: alignment, spacing: 6) {
-            if compact { inheritedChips }
-                if !selected.isEmpty {
-                    FlowLayout(spacing: 5) {
-                        ForEach(selected, id: \.self) { chip($0) }
-                    }
+            if !selected.isEmpty {
+                FlowLayout(spacing: 5) {
+                    ForEach(selected, id: \.self) { chip($0) }
                 }
-                HStack(spacing: 6) {
-                    if labels == nil {
-                        ProgressView().controlSize(.small)
-                        Text("Loading labels…").font(.caption).foregroundStyle(.secondary)
-                    }
-                    Button { query = ""; showingList = true } label: { Label("Add label", systemImage: "plus") }
-                        .controlSize(.small)
-                        .disabled(labels == nil)
-                        .popover(isPresented: $showingList, arrowEdge: .bottom) { list }
+            }
+            HStack(spacing: 6) {
+                if labels == nil {
+                    ProgressView().controlSize(.small)
+                    Text("Loading labels…").font(.caption).foregroundStyle(.secondary)
                 }
+                Button { query = ""; showingList = true } label: { Label("Add label", systemImage: "plus") }
+                    .controlSize(.small)
+                    .disabled(labels == nil)
+                    .popover(isPresented: $showingList, arrowEdge: .bottom) { list }
+            }
         }
     }
 
@@ -208,30 +186,46 @@ struct PRLabelPicker: View {
     }
 }
 
-/// The extra PR labels for one card or new session: the board's labels greyed as "from board", plus this
-/// card's own, picked from the repo's labels. Used by New T3 Session and the card panel.
+/// One card's (or new session's) PR labels, starting from the board's. Any change from the board's becomes the
+/// card's override (empty: no labels); "Use board labels" goes back. Used by New T3 Session and "PR Labels…".
 struct PRLabelsField: View {
     @Environment(AgentMonitor.self) private var agents
     var boardLabels: [String]
     /// The card's project folder; nil until a project is chosen.
     var repoRoot: String?
-    var initial: [String]
-    var onChange: ([String]) -> Void
+    /// The override so far; nil uses the board's.
+    var initial: [String]?
+    var onChange: ([String]?) -> Void
 
     @State private var text = ""
     @State private var loader = GitHubLabelLoader()
     @State private var ghPath: String?
 
+    private var override: [String]? { PRLabelLogic.override(PRLabelLogic.parse(text), board: boardLabels) }
+
     var body: some View {
         let gh = agents.prs.gh
-        PRLabelPicker(text: $text, repoRoot: repoRoot, ghPath: gh == .ready ? ghPath : nil, loader: loader,
-                      inherited: boardLabels, compact: true,
-                      compactHelp: "Added to this session's PRs on top of the board's labels. They must exist in the repo.")
-            .onAppear { text = PRLabelLogic.format(initial) }
-            .onChange(of: text) { _, new in
-                let labels = PRLabelLogic.parse(new)
-                if labels != PRLabelLogic.normalize(initial) { onChange(labels) }
+        VStack(alignment: .leading, spacing: 6) {
+            PRLabelPicker(text: $text, repoRoot: repoRoot, ghPath: gh == .ready ? ghPath : nil, loader: loader,
+                          compact: true, compactHelp: "Added once to each PR this card's agent opens. They must exist in the repo.")
+            HStack(spacing: 6) {
+                Text(status).font(.caption).foregroundStyle(.secondary)
+                if override != nil {
+                    Button("Use board labels") { text = PRLabelLogic.format(boardLabels) }
+                        .buttonStyle(.link).font(.caption)
+                }
             }
-            .task(id: gh) { ghPath = await agents.prs.usableGH() }
+        }
+        .onAppear { text = PRLabelLogic.format(initial ?? boardLabels) }
+        .onChange(of: text) { _, _ in
+            if override != initial.map(PRLabelLogic.normalize) { onChange(override) }
+        }
+        .task(id: gh) { ghPath = await agents.prs.usableGH() }
+    }
+
+    private var status: String {
+        guard let o = override else { return boardLabels.isEmpty ? "The board has no PR labels." : "The board's labels." }
+        if o.isEmpty { return boardLabels.isEmpty ? "No labels." : "No labels: the board's aren't added." }
+        return boardLabels.isEmpty ? "This card's own labels." : "Replaces the board's (\(PRLabelLogic.format(boardLabels)))."
     }
 }

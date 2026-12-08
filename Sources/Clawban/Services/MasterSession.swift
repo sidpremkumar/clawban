@@ -40,7 +40,8 @@ enum MasterSession {
         }
         if !board.agentPRLabels.isEmpty {
             p += " Clawban automatically adds the GitHub labels \(board.agentPRLabels.map { "`\($0)`" }.joined(separator: ", ")) "
-                + "to every PR an agent opens for this board's cards, so agents don't need to label their PRs."
+                + "to every PR an agent opens for this board's cards (unless a card has its own PR labels), so agents don't "
+                + "need to label their PRs."
         }
         p += """
 

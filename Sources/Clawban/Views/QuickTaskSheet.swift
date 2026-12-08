@@ -57,7 +57,8 @@ struct QuickTaskSheet: View {
     /// A Linear ticket the prompt names that no card has yet; offered as "Link this card to …".
     @State private var linkableRef: String?
     @State private var linkTicket = true
-    @State private var extraLabels: [String] = []
+    /// The new card's PR labels if changed from the board's (empty: none); nil uses the board's.
+    @State private var labelOverride: [String]?
     @State private var showLabels = false
     @State private var started = false
     // `/` completion
@@ -423,24 +424,25 @@ struct QuickTaskSheet: View {
         MasterAttachments.discard(img)
     }
 
-    /// Collapsed by default: a button that shows how many labels the session's PRs get, opening the picker.
+    /// Collapsed by default: a button that shows which labels the session's PRs get, opening the picker.
     @ViewBuilder private var labelsRow: some View {
         let boardLabels = store.board(boardID)?.agentPRLabels ?? []
+        let labels = labelOverride ?? boardLabels
         VStack(alignment: .leading, spacing: 6) {
             Button { withAnimation(.easeOut(duration: 0.12)) { showLabels.toggle() } } label: {
                 HStack(spacing: 5) {
                     Image(systemName: showLabels ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
-                    Text(extraLabels.isEmpty ? "PR labels" : "PR labels · +\(extraLabels.count) for this session")
-                        .font(.system(size: 12))
-                    if !showLabels, !extraLabels.isEmpty {
-                        Text(PRLabelLogic.format(extraLabels)).font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                    Text(labelOverride == nil ? "PR labels" : "PR labels · for this session").font(.system(size: 12))
+                    if !showLabels, labelOverride != nil || !labels.isEmpty {
+                        Text(labels.isEmpty ? "none" : PRLabelLogic.format(labels))
+                            .font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1)
                     }
                 }
                 .foregroundStyle(Theme.textDim)
             }
             .buttonStyle(.plain)
             if showLabels {
-                PRLabelsField(boardLabels: boardLabels, repoRoot: link?.workspaceRoot, initial: extraLabels) { extraLabels = $0 }
+                PRLabelsField(boardLabels: boardLabels, repoRoot: link?.workspaceRoot, initial: labelOverride) { labelOverride = $0 }
             }
         }
     }
@@ -464,11 +466,7 @@ struct QuickTaskSheet: View {
                                             columnID: columnID, createLinearIssue: ticket) else { return }
         if ref == nil { store.setCreateTicketForSessions(ticket, for: boardID) }
         started = true
-        if !extraLabels.isEmpty {
-            var c = card
-            c.prLabels = extraLabels
-            store.updateCard(c)
-        }
+        if let labelOverride { store.setPRLabelOverride(labelOverride, cardID: card.id) }
         let worktree = useWorktree
         let store = store, agents = agents
         let client = ref == nil ? nil : linear.client

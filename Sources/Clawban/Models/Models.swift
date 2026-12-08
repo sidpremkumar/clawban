@@ -384,9 +384,12 @@ struct Card: Codable, Identifiable, Hashable {
     /// URLs of this card's PRs that already got the board's PR labels, so each is labelled once (and a label
     /// the user removes by hand stays removed). Optional so older store files decode.
     var labelledPRs: [String]?
-    /// Extra GitHub labels for this card's PRs, on top of the board's. Set in New T3 Session or the card panel.
-    /// Optional so older store files decode.
+    /// Older builds: extra GitHub labels on top of the board's. Still honored until `prLabelOverride` is set
+    /// (which clears it). Optional so older store files decode.
     var prLabels: [String]?
+    /// This card's PR labels, replacing the board's: nil uses the board's (plus any legacy `prLabels`), empty
+    /// means none. Set in New T3 Session, "PR Labels…" or the card panel. Optional so older store files decode.
+    var prLabelOverride: [String]?
     /// The title tracks the agent thread's title in T3 (which T3 generates from the prompt), until the user
     /// renames the card. Set on cards made from a prompt. Optional so older store files decode.
     var titleFollowsThread: Bool?
@@ -404,6 +407,8 @@ struct Card: Codable, Identifiable, Hashable {
     var lastMove: CardMove?
 
     var isHandsOff: Bool { masterHandsOff == true }
+    /// The labels this card's PRs get on `board`.
+    func agentPRLabels(on board: Board) -> [String] { PRLabelLogic.effective(board: board.agentPRLabels, card: self) }
     /// The card may move as its agent progresses (when the board's auto-move is on too).
     var movesWithAgent: Bool { autoMove != false }
     var isLocalOnly: Bool { localOnly == true }

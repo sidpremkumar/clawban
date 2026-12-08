@@ -73,7 +73,7 @@ final class AgentMonitor {
     }
     /// gh details (title, checks, review) for every PR the board's agents opened.
     let prs: PullRequestCache
-    /// Adds the board's GitHub labels to new agent PRs.
+    /// Adds GitHub labels (the card's own, else the board's) to new agent PRs.
     let labeler: PRLabeler
 
     init(store: AppStore) {

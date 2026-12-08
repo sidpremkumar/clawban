@@ -294,7 +294,17 @@ final class AppStore {
         save()
     }
 
-    /// Remember that a card's PR got the board's labels.
+    /// Set a card's PR labels: nil uses the board's, empty means none. Replaces any legacy extra labels.
+    func setPRLabelOverride(_ labels: [String]?, cardID: UUID) {
+        guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        let new = labels.map(PRLabelLogic.normalize)
+        guard data.cards[i].prLabelOverride != new || data.cards[i].prLabels != nil else { return }
+        data.cards[i].prLabelOverride = new
+        data.cards[i].prLabels = nil
+        save()
+    }
+
+    /// Remember that a card's PR got its labels.
     func markPRLabelled(_ url: String, cardID: UUID) {
         guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
         var list = data.cards[i].labelledPRs ?? []

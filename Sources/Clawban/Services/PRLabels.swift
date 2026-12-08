@@ -28,6 +28,18 @@ enum PRLabelLogic {
     /// (ignoring case; the board's spelling wins).
     static func combined(board: [String], card: [String]?) -> [String] { normalize(board + (card ?? [])) }
 
+    /// What a card's PRs get: its override when set (empty means none), else the board's plus any legacy extras.
+    static func effective(board: [String], card: Card) -> [String] {
+        card.prLabelOverride.map(normalize) ?? combined(board: board, card: card.prLabels)
+    }
+
+    /// The override to store for labels picked from the board's: nil when they're the board's (ignoring case
+    /// and order), so the card follows later board changes; else exactly `picked` (empty removes them all).
+    static func override(_ picked: [String], board: [String]) -> [String]? {
+        let p = normalize(picked)
+        return Set(p.map { $0.lowercased() }) == Set(normalize(board).map { $0.lowercased() }) ? nil : p
+    }
+
     /// Board Settings shows "Labels for agent PRs" when agents can open PRs for the board: it hands cards to
     /// T3 itself, or a card has an agent or its own T3 project (New T3 Session cards on a board without one),
     /// or the board has labels already (so they can be changed or cleared).
@@ -42,10 +54,10 @@ enum PRLabelLogic {
     }
 
     /// The card's PRs to label now: in `candidates` (nil means every PR on the card), open or draft, not
-    /// labelled before, and only when the board or the card has labels.
+    /// labelled before, and only when the card's effective labels aren't empty.
     static func prsToLabel(card: Card, boardLabels: [String], candidates: Set<String>? = nil,
                            details: (String) -> PRDetails? = { _ in nil }) -> [PullRequestRef] {
-        guard !combined(board: boardLabels, card: card.prLabels).isEmpty else { return [] }
+        guard !effective(board: boardLabels, card: card).isEmpty else { return [] }
         let done = Set(card.labelledPRs ?? [])
         return (card.agent?.pullRequests ?? []).filter { pr in
             (candidates?.contains(pr.url) ?? true) && !done.contains(pr.url) && isLabelable(pr, details(pr.url))
@@ -110,7 +122,7 @@ enum PRLabelLogic {
 
 // MARK: Labeller
 
-/// Adds a board's `prLabels` to the PRs its agents open, with `gh pr edit --add-label`. Each PR is labelled
+/// Adds a card's PR labels (its override, else the board's `prLabels`) to the PRs its agents open, with `gh pr edit --add-label`. Each PR is labelled
 /// once (recorded in `Card.labelledPRs`). Missing labels are reported on the board and not retried; other
 /// failures are retried at most every 10 minutes. Does nothing without a signed-in gh, in demo runs and in tests.
 @MainActor
@@ -148,6 +160,12 @@ final class PRLabeler {
         Task { _ = await self.label(todo.map { (cardID, $0.url) }) }
     }
 
+    /// After the card's labels change: label its open PRs that haven't been labelled yet. Labelled ones keep theirs.
+    func labelUnlabelled(cardID: UUID) {
+        guard let urls = store.card(cardID)?.agent?.pullRequests.map(\.url) else { return }
+        labelNew(cardID: cardID, urls: urls)
+    }
+
     /// Retry failed PRs whose last attempt is more than 10 minutes old. Called from the agent poll loop.
     func retryDue() {
         guard isAllowed, !pending.isEmpty else { return }
@@ -161,7 +179,7 @@ final class PRLabeler {
     func labelExisting(boardID: UUID) async -> Report {
         guard isAllowed else { return Report(unavailable: "Labelling is off in demo mode.") }
         guard let board = store.board(boardID) else { return Report(unavailable: "Add labels first.") }
-        let cards = store.cards(in: boardID).filter { !PRLabelLogic.combined(board: board.agentPRLabels, card: $0.prLabels).isEmpty }
+        let cards = store.cards(in: boardID).filter { !$0.agentPRLabels(on: board).isEmpty }
         guard !cards.isEmpty else { return Report(unavailable: "Add labels first.") }
         let jobs = cards.flatMap { c in
             (c.agent?.pullRequests ?? []).filter { PRLabelLogic.isLabelable($0, prs.details($0.url)) }.map { (c.id, $0.url) }
@@ -180,9 +198,9 @@ final class PRLabeler {
         inFlight.formUnion(jobs.map(\.url))
         defer { inFlight.subtract(jobs.map(\.url)) }
         for job in jobs {
-            // Read the labels now, so a retry uses the board's current ones.
+            // Read the labels now, so a retry uses the card's and board's current ones.
             guard let card = store.card(job.cardID), let board = store.board(card.boardID) else { pending[job.url] = nil; continue }
-            let labels = PRLabelLogic.combined(board: board.agentPRLabels, card: card.prLabels)
+            let labels = card.agentPRLabels(on: board)
             guard !labels.isEmpty else { pending[job.url] = nil; continue }
             let (status, out) = await PullRequestCache.run(gh, ["pr", "edit", job.url, "--add-label", labels.joined(separator: ",")],
                                                            timeout: 30)

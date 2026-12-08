@@ -20,6 +20,7 @@ struct BoardView: View {
     /// "Import T3 Session…": a thread the user started in T3 Code, as a card (in that column, or by its state).
     @State private var t3ImportTarget: ColumnTarget?
     @State private var linkTarget: LinkTarget?
+    @State private var prLabelsTarget: PRLabelsTarget?
 
     /// Search and Show Done for the selected board; another board's leftovers read as defaults.
     private var currentFilter: BoardFilter { filter.resolved(for: board.id) }
@@ -138,6 +139,12 @@ struct BoardView: View {
             linkTarget = LinkTarget(cardID: id)
         }
         .sheet(item: $linkTarget) { target in LinkLinearIssueSheet(cardID: target.cardID) }
+        // A card's "PR Labels…" (context menu): only this board's cards.
+        .onReceive(NotificationCenter.default.publisher(for: .editCardPRLabels)) { note in
+            guard let id = note.object as? UUID, store.card(id)?.boardID == board.id else { return }
+            prLabelsTarget = PRLabelsTarget(cardID: id)
+        }
+        .sheet(item: $prLabelsTarget) { target in CardPRLabelsSheet(cardID: target.cardID) }
     }
 
     /// The selected board's canvas on top of the kept-alive ones.
@@ -1028,6 +1035,9 @@ struct CardMenu: View {
                 }
             } else {
                 Button("Start Agent in T3 Code") { Task { await agents.startAgent(cardID: card.id) } }
+            }
+            Button("PR Labels…", systemImage: "tag") {
+                NotificationCenter.default.post(name: .editCardPRLabels, object: card.id)
             }
         }
         if board.isLinear && card.isLocalOnly && card.linear == nil {

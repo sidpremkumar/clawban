@@ -19,6 +19,7 @@ struct CardDetailView: View {
     @State private var settleError: String?
     @State private var showingDuePicker = false
     @State private var linkTarget: LinkTarget?
+    @State private var prLabelsTarget: PRLabelsTarget?
     @FocusState private var followUpFocused: Bool
 
     var body: some View {
@@ -283,16 +284,26 @@ struct CardDetailView: View {
         }
     }
 
-    /// Extra GitHub labels for this card's PRs, on top of the board's. Applied once to each PR the agent opens.
+    /// The labels this card's PRs get (its own, else the board's), with "Edit…" opening "PR Labels…".
     private func prLabelsRow(_ card: Card, _ board: Board) -> some View {
-        PanelRow(label: "PR labels") {
-            PRLabelsField(boardLabels: board.agentPRLabels,
-                          repoRoot: AppStore.effectiveT3(card, board)?.workspaceRoot,
-                          initial: card.prLabels ?? []) { labels in
-                set(\.prLabels, labels.isEmpty ? nil : labels)
+        let labels = card.agentPRLabels(on: board)
+        let own = card.prLabelOverride != nil || card.prLabels?.isEmpty == false
+        return PanelRow(label: "PR labels") {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(labels.isEmpty ? "None" : PRLabelLogic.format(labels))
+                        .font(.system(size: 12)).foregroundStyle(labels.isEmpty ? Theme.textFaint : Theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(own ? "This card's own" : "From the board")
+                        .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+                }
+                Spacer(minLength: 0)
+                Button("Edit…") { prLabelsTarget = PRLabelsTarget(cardID: card.id) }
+                    .buttonStyle(CardButtonStyle())
+                    .help("Choose this card's PR labels, replacing or removing the board's")
             }
-            .id("\(card.id)|\(AppStore.effectiveT3(card, board)?.workspaceRoot ?? "")")
         }
+        .sheet(item: $prLabelsTarget) { target in CardPRLabelsSheet(cardID: target.cardID) }
     }
 
     @ViewBuilder

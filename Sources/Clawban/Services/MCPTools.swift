@@ -402,6 +402,8 @@ final class ToolRouter {
             d["imported_from"] = ["identifier": l.identifier, "url": l.url, "syncs": false] as [String: Any]
         }
         if !c.labels.isEmpty { d["labels"] = c.labels }
+        // Only when the card's PR labels differ from the board's.
+        if c.prLabelOverride != nil || c.prLabels?.isEmpty == false { d["pr_labels"] = c.agentPRLabels(on: board) }
         if let due = LinearDates.day(c.dueDate) { d["due_date"] = due }
         if includeNotes, !c.notes.isEmpty { d["notes"] = c.notes.count > 400 ? String(c.notes.prefix(400)) + "…" : c.notes }
         if c.isHandsOff {
