@@ -1,0 +1,150 @@
+import SwiftUI
+
+extension Board {
+    /// Columns on screen: not hidden, and not Done/Canceled when "Show Done" is off.
+    func visibleColumns(showDone: Bool) -> [BoardColumn] {
+        columns.filter { !$0.hidden && (showDone || ($0.role != .done && $0.role != .canceled)) }
+    }
+}
+
+/// One drag controller per alive canvas: two canvases never share scroll view or frame state.
+@MainActor
+final class BoardDragRegistry {
+    private var drags: [UUID: BoardDragController] = [:]
+
+    func drag(for boardID: UUID) -> BoardDragController {
+        if let d = drags[boardID] { return d }
+        let d = BoardDragController()
+        drags[boardID] = d
+        return d
+    }
+
+    func retain(_ ids: Set<UUID>) {
+        drags = drags.filter { ids.contains($0.key) }
+    }
+}
+
+private struct CanvasActiveKey: EnvironmentKey { static let defaultValue = true }
+
+extension EnvironmentValues {
+    /// False on a kept-alive canvas that isn't the selected board.
+    var canvasActive: Bool {
+        get { self[CanvasActiveKey.self] }
+        set { self[CanvasActiveKey.self] = newValue }
+    }
+}
+
+/// Runs `cancel` when the canvas goes hidden. Its own view, so the environment change re-evaluates only this.
+struct CancelWhenInactive: View {
+    @Environment(\.canvasActive) private var active
+    var cancel: () -> Void
+    var body: some View {
+        Color.clear.onChange(of: active) { _, now in if !now { cancel() } }
+    }
+}
+
+/// A board's columns and the floating drag card/column. Kept alive (hidden) after you leave the board,
+/// so coming back doesn't rebuild it. The toolbar, sheets and panels live in BoardView and act on the
+/// selected board only.
+struct BoardCanvas: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var drag: BoardDragController
+    var panelLayout: CardPanelLayout
+    var search: String
+    var showDone: Bool
+    var isActive: Bool
+    @Binding var addRequest: UUID?
+    var onImport: (UUID) -> Void
+    var onNewSession: (UUID) -> Void
+    var onImportSession: (UUID) -> Void
+
+    private var visibleColumns: [BoardColumn] { board.visibleColumns(showDone: showDone) }
+
+    private func matches(_ card: Card) -> Bool {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return true }
+        return card.title.localizedCaseInsensitiveContains(q) || card.notes.localizedCaseInsensitiveContains(q)
+            || (card.linearIssue?.identifier.localizedCaseInsensitiveContains(q) ?? false)
+            || card.labels.contains { $0.localizedCaseInsensitiveContains(q) }
+    }
+
+    /// Shown columns, with a dragged column moved to where it would land.
+    private var displayedColumns: [BoardColumn] {
+        guard let id = drag.columnID, let moving = visibleColumns.first(where: { $0.id == id }) else { return visibleColumns }
+        var list = visibleColumns.filter { $0.id != id }
+        list.insert(moving, at: min(max(drag.columnTarget, 0), list.count))
+        return list
+    }
+
+    private func visibleCards(_ columnID: UUID) -> [Card] {
+        store.cards(in: board.id, column: columnID).filter(matches)
+    }
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    HStack(alignment: .top, spacing: 10) {
+                        if board.columns.isEmpty {
+                            SkeletonColumns()
+                        } else {
+                            let shown = visibleColumns.map(\.id)
+                            ForEach(displayedColumns) { column in
+                                let isDragged = drag.columnID == column.id
+                                ColumnView(board: board, column: column, cards: visibleCards(column.id), drag: drag,
+                                           visibleCards: visibleCards, shownColumnIDs: shown, addRequest: $addRequest,
+                                           onImport: onImport, onNewSession: onNewSession, onImportSession: onImportSession)
+                                    .opacity(isDragged ? 0 : 1)
+                                    .overlay { if isDragged { ColumnDropGap(color: Theme.accent(for: column)) } }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .background(EnclosingScrollViewReader { drag.scrollView = $0 })
+                    .background(BoardScrollMemoryReader(boardID: board.id))
+                    .background { closeCardTarget }
+                    CardPanelInsetSpacer(layout: panelLayout)
+                }
+            }
+            .scrollIndicators(.automatic)
+            .background { closeCardTarget }
+
+            if let id = drag.cardID, let card = store.card(id) {
+                CardView(card: card, board: board, floating: true)
+                    .frame(width: drag.cardSize.width)
+                    .scaleEffect(drag.settling ? 1 : 1.045)
+                    .rotationEffect(.degrees(drag.settling ? 0 : 2.4))
+                    .shadow(color: .black.opacity(drag.settling ? 0.25 : 0.6),
+                            radius: drag.settling ? 3 : 24, y: drag.settling ? 1 : 16)
+                    .offset(x: drag.origin.x, y: drag.origin.y)
+                    .allowsHitTesting(false)
+                    .zIndex(10)
+            }
+
+            if let id = drag.columnID, let column = board.columns.first(where: { $0.id == id }) {
+                FloatingColumn(board: board, column: column, cards: visibleCards(id), drag: drag, visibleCards: visibleCards)
+                    .zIndex(10)
+            }
+        }
+        .coordinateSpace(name: BoardDragController.space)
+        .onPreferenceChange(CardFramesKey.self) { drag.cardFrames = $0 }
+        .onPreferenceChange(ColumnFramesKey.self) { drag.columnFrames = $0 }
+        .onPreferenceChange(PlaceholderFrameKey.self) { drag.placeholderFrame = $0 }
+        .environment(\.canvasActive, isActive)
+        // Hidden canvases stay built but invisible, inert and out of the accessibility tree.
+        .opacity(isActive ? 1 : 0)
+        .allowsHitTesting(isActive)
+        .accessibilityHidden(!isActive)
+        .zIndex(isActive ? 1 : 0)
+    }
+
+    /// Clicking empty board space (behind the columns) closes the card panel.
+    private var closeCardTarget: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { if store.selectedCardID != nil { store.selectedCardID = nil } }
+    }
+}

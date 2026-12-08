@@ -4,11 +4,12 @@ struct BoardView: View {
     @Environment(AppStore.self) private var store
     @Environment(LinearSync.self) private var linear
     @Environment(AgentMonitor.self) private var agents
+    /// The selected board. The chrome (toolbar, sheets, panels) acts on it; canvases of recent boards stay alive behind it.
     var board: Board
     @Binding var editingBoard: Board?
-    @State private var search = ""
-    @State private var showDone = true
-    @State private var drag = BoardDragController()
+    @State private var filter = BoardFilter()
+    @State private var alive = AliveBoards()
+    @State private var drags = BoardDragRegistry()
     @State private var addRequest: UUID?
     @State private var prPanelOpen = false
     @State private var panelLayout = CardPanelLayout()
@@ -20,37 +21,21 @@ struct BoardView: View {
     @State private var t3ImportTarget: ColumnTarget?
     @State private var linkTarget: LinkTarget?
 
-    private var visibleColumns: [BoardColumn] {
-        board.columns.filter { !$0.hidden && (showDone || ($0.role != .done && $0.role != .canceled)) }
+    /// Search and Show Done for the selected board; another board's leftovers read as defaults.
+    private var currentFilter: BoardFilter { filter.resolved(for: board.id) }
+    private var searchBinding: Binding<String> {
+        Binding(get: { currentFilter.search }, set: { var f = currentFilter; f.search = $0; filter = f })
     }
-
-    private func matches(_ card: Card) -> Bool {
-        let q = search.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return true }
-        return card.title.localizedCaseInsensitiveContains(q) || card.notes.localizedCaseInsensitiveContains(q)
-            || (card.linearIssue?.identifier.localizedCaseInsensitiveContains(q) ?? false)
-            || card.labels.contains { $0.localizedCaseInsensitiveContains(q) }
-    }
-
-    /// Shown columns, with a dragged column moved to where it would land.
-    private var displayedColumns: [BoardColumn] {
-        guard let id = drag.columnID, let moving = visibleColumns.first(where: { $0.id == id }) else { return visibleColumns }
-        var list = visibleColumns.filter { $0.id != id }
-        list.insert(moving, at: min(max(drag.columnTarget, 0), list.count))
-        return list
-    }
-
-    private func visibleCards(_ columnID: UUID) -> [Card] {
-        store.cards(in: board.id, column: columnID).filter(matches)
+    private var showDoneBinding: Binding<Bool> {
+        Binding(get: { currentFilter.showDone }, set: { var f = currentFilter; f.showDone = $0; filter = f })
     }
 
     var body: some View {
         @Bindable var store = store
         HStack(spacing: 0) {
-            // Only the canvas (and the master panel) start fresh per board: the toolbar, search field and sheets
-            // stay put, so switching boards doesn't tear down and re-lay out the window's toolbar.
-            boardCanvas
-                .id(board.id)
+            // Canvases of recent boards stay built and hidden, so a switch is a show/hide. The toolbar, search
+            // field and sheets are one set, so switching doesn't re-lay out the window's toolbar either.
+            canvases
                 // The canvas's ScrollView stretches under the stats bar (safe-area expansion), so its
                 // own frame is too big; the panel uses it clipped to the HStack's safe frame below.
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelLayout.canvas = $0 }
@@ -66,8 +51,9 @@ struct BoardView: View {
         .background(Theme.canvas)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelLayout.safe = $0 }
         .overlay {
-            CardPanelHost(layout: panelLayout) { [drag, panelLayout] in
-                guard let sv = drag.scrollView, let doc = sv.documentView else { return true }
+            // The panel uses the selected board's scroll view.
+            CardPanelHost(layout: panelLayout) { [drags, panelLayout, boardID = board.id] in
+                guard let sv = drags.drag(for: boardID).scrollView, let doc = sv.documentView else { return true }
                 return sv.contentView.bounds.maxX <= doc.frame.width - panelLayout.inset + 1
             }
         }
@@ -78,17 +64,23 @@ struct BoardView: View {
             }
         }
         .navigationTitle(board.name)
-        .onChange(of: board.id) {
-            // What used to reset when the whole board view was rebuilt per board.
-            if !search.isEmpty { search = "" }
-            if !showDone { showDone = true }
+        .onChange(of: board.id, initial: true) {
+            alive.visit(board.id)
+            drags.retain(Set(alive.ids))
+            // What used to reset when the whole board view was rebuilt per board (search and Show Done
+            // already read as defaults for the new board).
+            filter = BoardFilter()
             if prPanelOpen { prPanelOpen = false }
             addRequest = nil
         }
-        .searchable(text: $search, placement: .toolbar, prompt: "Filter")
+        .onChange(of: store.boards.map(\.id)) { _, ids in
+            alive.prune(keeping: Set(ids))
+            drags.retain(Set(alive.ids))
+        }
+        .searchable(text: searchBinding, placement: .toolbar, prompt: "Filter")
         .toolbar {
             ToolbarItemGroup {
-                Toggle(isOn: $showDone.animation(Theme.springy)) { Label("Show Done", systemImage: "checkmark.circle") }
+                Toggle(isOn: showDoneBinding.animation(Theme.springy)) { Label("Show Done", systemImage: "checkmark.circle") }
                     .help("Show Done columns")
                 if let url = linearURL {
                     Link(destination: url) { Label("Open in Linear", systemImage: "arrow.up.right.square") }
@@ -123,8 +115,10 @@ struct BoardView: View {
                     .help("Board settings (⇧⌘,)")
             }
         }
+        // These handlers exist once, so they only ever act on the selected board.
         .onReceive(NotificationCenter.default.publisher(for: .newCard)) { _ in
-            addRequest = visibleColumns.first(where: { $0.role == .todo })?.id ?? visibleColumns.first?.id
+            let columns = board.visibleColumns(showDone: currentFilter.showDone)
+            addRequest = columns.first(where: { $0.role == .todo })?.id ?? columns.first?.id
         }
         .onReceive(NotificationCenter.default.publisher(for: .newTask)) { _ in quickTaskOpen = true }
         .sheet(isPresented: $quickTaskOpen) { QuickTaskSheet(boardID: board.id) }
@@ -146,67 +140,22 @@ struct BoardView: View {
         .sheet(item: $linkTarget) { target in LinkLinearIssueSheet(cardID: target.cardID) }
     }
 
-    private var boardCanvas: some View {
+    /// The selected board's canvas on top of the kept-alive ones.
+    private var canvases: some View {
         ZStack(alignment: .topLeading) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 0) {
-                    HStack(alignment: .top, spacing: 10) {
-                        if board.columns.isEmpty {
-                            SkeletonColumns()
-                        } else {
-                            let shown = visibleColumns.map(\.id)
-                            ForEach(displayedColumns) { column in
-                                let isDragged = drag.columnID == column.id
-                                ColumnView(board: board, column: column, cards: visibleCards(column.id), drag: drag,
-                                           visibleCards: visibleCards, shownColumnIDs: shown, addRequest: $addRequest,
-                                           onImport: { importTarget = ColumnTarget(columnID: $0) },
-                                           onNewSession: { sessionTarget = ColumnTarget(columnID: $0) },
-                                           onImportSession: { t3ImportTarget = ColumnTarget(columnID: $0) })
-                                    .opacity(isDragged ? 0 : 1)
-                                    .overlay { if isDragged { ColumnDropGap(color: Theme.accent(for: column)) } }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .background(EnclosingScrollViewReader { drag.scrollView = $0 })
-                    .background(BoardScrollMemoryReader(boardID: board.id))
-                    .background { closeCardTarget }
-                    CardPanelInsetSpacer(layout: panelLayout)
+            ForEach(alive.rendered(selected: board.id), id: \.self) { id in
+                if let b = store.board(id) {
+                    let active = id == board.id
+                    let f = active ? currentFilter : BoardFilter(boardID: id)
+                    BoardCanvas(board: b, drag: drags.drag(for: id), panelLayout: panelLayout,
+                                search: f.search, showDone: f.showDone, isActive: active,
+                                addRequest: active ? $addRequest : .constant(nil),
+                                onImport: { importTarget = ColumnTarget(columnID: $0) },
+                                onNewSession: { sessionTarget = ColumnTarget(columnID: $0) },
+                                onImportSession: { t3ImportTarget = ColumnTarget(columnID: $0) })
                 }
             }
-            .scrollIndicators(.automatic)
-            .background { closeCardTarget }
-
-            if let id = drag.cardID, let card = store.card(id) {
-                CardView(card: card, board: board, floating: true)
-                    .frame(width: drag.cardSize.width)
-                    .scaleEffect(drag.settling ? 1 : 1.045)
-                    .rotationEffect(.degrees(drag.settling ? 0 : 2.4))
-                    .shadow(color: .black.opacity(drag.settling ? 0.25 : 0.6),
-                            radius: drag.settling ? 3 : 24, y: drag.settling ? 1 : 16)
-                    .offset(x: drag.origin.x, y: drag.origin.y)
-                    .allowsHitTesting(false)
-                    .zIndex(10)
-            }
-
-            if let id = drag.columnID, let column = board.columns.first(where: { $0.id == id }) {
-                FloatingColumn(board: board, column: column, cards: visibleCards(id), drag: drag, visibleCards: visibleCards)
-                    .zIndex(10)
-            }
         }
-        .coordinateSpace(name: BoardDragController.space)
-        .onPreferenceChange(CardFramesKey.self) { drag.cardFrames = $0 }
-        .onPreferenceChange(ColumnFramesKey.self) { drag.columnFrames = $0 }
-        .onPreferenceChange(PlaceholderFrameKey.self) { drag.placeholderFrame = $0 }
-    }
-
-    /// Clicking empty board space (behind the columns) closes the card panel.
-    private var closeCardTarget: some View {
-        Color.clear
-            .contentShape(Rectangle())
-            .onTapGesture { if store.selectedCardID != nil { store.selectedCardID = nil } }
     }
 
     private var linearURL: URL? {
@@ -408,6 +357,8 @@ struct ColumnView: View {
         .onChange(of: addRequest) { _, req in
             if req == column.id { adding = true; addRequest = nil }
         }
+        // A hidden canvas can't keep a text field focused.
+        .background(CancelWhenInactive { adding = false; newTitle = "" })
     }
 
     private var expanded: some View {
