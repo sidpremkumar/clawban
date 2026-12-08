@@ -13,8 +13,17 @@ final class LinearSync {
     private(set) var isSyncing = false
     private(set) var lastError: String?
     private(set) var lastSyncedAt: Date?
-    var apiKey: String? {
-        didSet { Keychain.set(apiKey, for: "linear-api-key") }
+    /// The Linear key, saved in the keychain by `saveKey` and deleted only by `removeKey` (the user's "Remove Key").
+    private(set) var apiKey: String?
+
+    func saveKey(_ key: String) {
+        apiKey = key
+        Keychain.set(key, for: "linear-api-key")
+    }
+
+    func removeKey() {
+        apiKey = nil
+        Keychain.remove("linear-api-key")
     }
 
     @ObservationIgnored private let store: AppStore

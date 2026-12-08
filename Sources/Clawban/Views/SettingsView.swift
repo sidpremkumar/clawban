@@ -28,7 +28,7 @@ struct SettingsView: View {
                         .disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty || checking)
                     if linear.isConfigured {
                         Button("Remove Key", role: .destructive) {
-                            linear.apiKey = nil
+                            linear.removeKey()
                             keyDraft = ""
                             checkResult = nil
                         }
@@ -218,7 +218,7 @@ struct SettingsView: View {
         let key = keyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let name = try await LinearClient(apiKey: key).viewerName()
-            linear.apiKey = key
+            linear.saveKey(key)
             checkOK = true
             checkResult = "Connected as \(name)"
             await linear.syncAll()
