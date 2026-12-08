@@ -42,6 +42,8 @@ final class AgentMonitor {
     }
     /// When each recently finished thread's run ended and when the user last opened it; replaced in tests.
     @ObservationIgnored var visits: @Sendable () -> [String: T3Visits.Visit] = { T3Visits.recent() }
+    /// Threads the user unsettled in T3; replaced in tests.
+    @ObservationIgnored var unsettledThreads: @Sendable () -> Set<String> = { T3Unsettled.threadIDs() }
     /// Shows a macOS notification; replaced in tests.
     @ObservationIgnored var postNotification: @MainActor (_ title: String, _ body: String, _ id: String, _ cardID: UUID) -> Void = {
         AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, cardID: $3)
@@ -320,9 +322,11 @@ final class AgentMonitor {
 
     // MARK: Polling
 
-    private func shouldPoll(_ agent: CardAgent, cardID: UUID) -> Bool {
+    private func shouldPoll(_ agent: CardAgent, cardID: UUID, unsettled: Set<String>) -> Bool {
         if agent.status.isActive || agent.needsInput || agent.isBackgroundWorking || agent.status == .unknown { return true }
-        if agent.allPRsDone || agent.status == .missing { return false }
+        if agent.status == .missing { return false }
+        // Merged cards aren't polled, unless T3 shows a thread we have as settled was unsettled.
+        if agent.allPRsDone && !(agent.isSettled && unsettled.contains(agent.threadID)) { return false }
         // Finished threads: check now and then for a PR being opened or merged, or a follow-up run.
         let last = lastSlowPoll[cardID] ?? .distantPast
         guard Date.now.timeIntervalSince(last) > 60 else { return false }
@@ -331,7 +335,10 @@ final class AgentMonitor {
     }
 
     func pollOnce() async {
-        let targets = store.cardsWithAgents.filter { c in c.agent.map { shouldPoll($0, cardID: c.id) } ?? false }
+        let settledMerged = store.cardsWithAgents.contains { $0.agent.map { $0.isSettled && $0.allPRsDone } ?? false }
+        let unsettledThreads = unsettledThreads
+        let unsettled = settledMerged ? await Task.detached { unsettledThreads() }.value : []
+        let targets = store.cardsWithAgents.filter { c in c.agent.map { shouldPoll($0, cardID: c.id, unsettled: unsettled) } ?? false }
         for card in targets { await refresh(cardID: card.id) }
         if !store.cardsWithAgents.isEmpty {
             let visits = visits
@@ -512,6 +519,7 @@ final class AgentMonitor {
     private func transitions(card: Card, old: CardAgent, new: CardAgent) {
         guard store.t3(for: card)?.autoMoveCards == true else { return }
         if new.status.isActive, !old.status.isActive { advance(card.id, to: .inProgress, why: "its agent started running") }
+        if old.isSettled, !new.isSettled { reopen(card.id, why: "its thread was unsettled in T3") }
         // The agent isn't done yet (running, or e.g. watching its PR's checks): the card stays where it is,
         // and moves on once the work ends.
         if new.isWorking { return }
@@ -536,6 +544,14 @@ final class AgentMonitor {
         // Boards without a review column go straight on to the next one that exists.
         if board.column(for: role) == nil, role == .review { return }
         store.moveCard(cardID, toRole: role, by: "auto-move: \(why)")
+    }
+
+    /// Move a card back to In Progress from any other column (the only backward auto-move). Never moves a card
+    /// whose auto-move the user turned off.
+    private func reopen(_ cardID: UUID, why: String) {
+        guard let card = store.card(cardID), card.movesWithAgent, let board = store.board(card.boardID),
+              board.columns.first(where: { $0.id == card.columnID })?.role != .inProgress else { return }
+        store.moveCard(cardID, toRole: .inProgress, by: "auto-move: \(why)")
     }
 
     private func notify(title: String, body: String, id: String, cardID: UUID) {
