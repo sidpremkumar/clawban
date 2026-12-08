@@ -54,8 +54,6 @@ struct BoardCanvas: View, Equatable {
     var search: String
     var showDone: Bool
     var isActive: Bool
-    /// Room left on the trailing edge for the master panel (the selected canvas only).
-    var trailingInset: CGFloat = 0
     @Binding var addRequest: UUID?
     var onImport: (UUID) -> Void
     var onNewSession: (UUID) -> Void
@@ -105,7 +103,6 @@ struct BoardCanvas: View, Equatable {
             .onGeometryChange(for: CGSize.self) { $0.size } action: { if isActive { activeSize = $0 } }
             .overlay(alignment: .topLeading) {
                 content
-                    .padding(.trailing, trailingInset)
                     .frame(width: isActive ? nil : activeSize?.width, height: isActive ? nil : activeSize?.height)
             }
             .environment(store)
@@ -190,7 +187,6 @@ struct IsolatedCanvasHost<Content: View>: NSViewRepresentable {
     func makeNSView(context: Context) -> NSHostingView<Content> {
         let host = NSHostingView(rootView: content)
         host.sizingOptions = []      // take the frame it's given; no intrinsic size constraints
-        host.safeAreaRegions = []
         return host
     }
 

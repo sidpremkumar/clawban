@@ -15,6 +15,8 @@ struct BoardView: View {
     @State private var panelLayout = CardPanelLayout()
     /// The master panel's measured width (divider included), once it has been shown.
     @State private var masterWidth: CGFloat?
+    /// Whether the selected canvas has made room for the open master panel (see `canvasInset`).
+    @State private var canvasMakesRoom = false
     @State private var quickTaskOpen = false
     @State private var importTarget: ColumnTarget?
     /// A column's "New T3 Session…": the quick task sheet, placing the card in that column.
@@ -31,6 +33,15 @@ struct BoardView: View {
         guard store.masterPanelOpen else { return 0 }
         return masterWidth ?? PanelWidth.master.clamp(PanelWidth.master.saved(), available: panelLayout.safe.width) + 1
     }
+
+    /// The selected canvas's room for the master panel. It never animates (that would re-lay out the board every
+    /// frame), so making room as the panel starts to slide in would leave an empty strip of window background
+    /// until the panel got there. Instead the panel slides in over the board and the canvas makes room once it
+    /// has landed; on close the room goes at once, under the panel that's sliding out. Either way the board
+    /// reflows once, hidden by the opaque panel.
+    private var canvasInset: CGFloat { canvasMakesRoom ? masterInset : 0 }
+    /// About when `Theme.springy` (the toggle's animation) has landed.
+    private static let masterSlide: Duration = .milliseconds(400)
 
     /// Search and Show Done for the selected board; another board's leftovers read as defaults.
     private var currentFilter: BoardFilter { filter.resolved(for: board.id) }
@@ -61,8 +72,14 @@ struct BoardView: View {
                     MasterPanelColumn(board: board, editingBoard: $editingBoard, layout: panelLayout)
                         .frame(maxHeight: .infinity)
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { masterWidth = $0 }
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                        // Opaque all the way, so the board (not the window background) is what it slides over.
+                        .transition(.move(edge: .trailing))
                 }
+            }
+            .task(id: store.masterPanelOpen) {
+                guard store.masterPanelOpen else { canvasMakesRoom = false; return }
+                try? await Task.sleep(for: Self.masterSlide)
+                if !Task.isCancelled { canvasMakesRoom = true }
             }
         .background(Theme.canvas)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelLayout.safe = $0 }
@@ -179,7 +196,7 @@ struct BoardView: View {
                     // sliding) don't tick the hidden canvases' attributes every frame.
                     IsolatedCanvasHost(content:
                         BoardCanvas(board: b, drag: drags.drag(for: id), panelLayout: panelLayout,
-                                    search: f.search, showDone: f.showDone, isActive: active, trailingInset: masterInset,
+                                    search: f.search, showDone: f.showDone, isActive: active,
                                     addRequest: $addRequest,
                                     onImport: { importTarget = ColumnTarget(columnID: $0) },
                                     onNewSession: { sessionTarget = ColumnTarget(columnID: $0) },
@@ -188,6 +205,10 @@ struct BoardView: View {
                             .environment(store)
                             .environment(agents)
                             .environment(linear))
+                    // Outside the hosting view, so the canvas takes its new size in the same layout pass as
+                    // the panel, not whenever the hosted graph next updates.
+                    .padding(.trailing, active ? canvasInset : 0)
+                    .animation(nil, value: canvasInset)
                     .opacity(active ? 1 : 0)
                     .allowsHitTesting(active)
                     .accessibilityHidden(!active)

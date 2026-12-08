@@ -114,4 +114,25 @@ final class BoardFrameRegistryTests: XCTestCase {
         drag.begin(card: card, sourceIndex: 0, location: .zero)
         XCTAssertNil(drag.cardID)
     }
+
+    /// A card that moves columns has its old and new probe registered together, in either order, and the old one
+    /// is removed last: the new one must still be found (this made moved cards undraggable).
+    func testMovedCardKeepsItsNewProbeWhenTheOldOneIsRemoved() {
+        let reg = BoardFrameRegistry()
+        let board = NSView(frame: CGRect(x: 0, y: 0, width: 500, height: 400))
+        reg.register(board, role: .board)
+        let id = UUID()
+        let old = NSView(frame: CGRect(x: 10, y: 10, width: 100, height: 50))
+        let new = NSView(frame: CGRect(x: 200, y: 10, width: 100, height: 50))
+        board.addSubview(old)
+        board.addSubview(new)
+        reg.register(old, role: .card(id))
+        reg.register(new, role: .card(id))
+        reg.register(old, role: .card(id))   // the old row refreshed after the new one registered
+        reg.unregister(old, role: .card(id))
+        old.removeFromSuperview()
+        XCTAssertEqual(reg.frame(card: id)?.minX, 200)
+        reg.unregister(new, role: .card(id))
+        XCTAssertNil(reg.frame(card: id))
+    }
 }

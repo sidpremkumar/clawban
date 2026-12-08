@@ -312,35 +312,54 @@ struct ColumnDropGap: View {
 /// board space (top-left origin, y down, like `.named("board")`) only when asked, i.e. during a drag.
 @MainActor
 final class BoardFrameRegistry {
-    private var cards: [UUID: WeakView] = [:]
-    private var columns: [UUID: WeakView] = [:]
+    /// Every live probe per id. A card that moves between columns briefly has two (the old row is still being
+    /// removed while the new one appears, and SwiftUI may refresh either after the other registers), so the
+    /// lookup picks whichever is on screen rather than trusting the last one to register.
+    private var cards: [UUID: [WeakView]] = [:]
+    private var columns: [UUID: [WeakView]] = [:]
     /// Fills the board's coordinate space (the canvas ZStack).
     weak var board: NSView?
 
     private struct WeakView { weak var view: NSView? }
 
+    private static func add(_ view: NSView, to list: inout [UUID: [WeakView]], id: UUID) {
+        var views = (list[id] ?? []).filter { $0.view != nil }
+        if !views.contains(where: { $0.view === view }) { views.append(WeakView(view: view)) }
+        list[id] = views
+    }
+
+    private static func remove(_ view: NSView, from list: inout [UUID: [WeakView]], id: UUID) {
+        let views = (list[id] ?? []).filter { $0.view != nil && $0.view !== view }
+        list[id] = views.isEmpty ? nil : views
+    }
+
     func register(_ view: NSView, role: FrameProbe.Role) {
         switch role {
-        case .card(let id): cards[id] = WeakView(view: view)
-        case .column(let id): columns[id] = WeakView(view: view)
+        case .card(let id): Self.add(view, to: &cards, id: id)
+        case .column(let id): Self.add(view, to: &columns, id: id)
         case .board: board = view
         }
     }
 
-    /// Forgets `view` if it's still the one registered for its role (a newer probe for the same id stays).
+    /// Forgets `view` only; another probe for the same id stays.
     func unregister(_ view: NSView, role: FrameProbe.Role) {
         switch role {
-        case .card(let id): if cards[id]?.view == nil || cards[id]?.view === view { cards[id] = nil }
-        case .column(let id): if columns[id]?.view == nil || columns[id]?.view === view { columns[id] = nil }
+        case .card(let id): Self.remove(view, from: &cards, id: id)
+        case .column(let id): Self.remove(view, from: &columns, id: id)
         case .board: if board == nil || board === view { board = nil }
         }
     }
 
-    func frame(card id: UUID) -> CGRect? { cards[id]?.view.flatMap(frame(of:)) }
-    func frame(column id: UUID) -> CGRect? { columns[id]?.view.flatMap(frame(of:)) }
+    func frame(card id: UUID) -> CGRect? { cards[id].flatMap(frame(of:)) }
+    func frame(column id: UUID) -> CGRect? { columns[id].flatMap(frame(of:)) }
+
+    private func frame(of views: [WeakView]) -> CGRect? {
+        for w in views.reversed() { if let v = w.view, let f = frame(of: v) { return f } }
+        return nil
+    }
 
     func columnFrames() -> [UUID: CGRect] {
-        columns.compactMapValues { $0.view.flatMap(frame(of:)) }
+        columns.compactMapValues { frame(of: $0) }
     }
 
     /// `view`'s bounds in board space, or nil if it isn't in the board's view tree. Hidden probes don't count:
