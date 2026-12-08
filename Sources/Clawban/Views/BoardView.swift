@@ -47,7 +47,10 @@ struct BoardView: View {
     var body: some View {
         @Bindable var store = store
         HStack(spacing: 0) {
+            // Only the canvas (and the master panel) start fresh per board: the toolbar, search field and sheets
+            // stay put, so switching boards doesn't tear down and re-lay out the window's toolbar.
             boardCanvas
+                .id(board.id)
                 // The canvas's ScrollView stretches under the stats bar (safe-area expansion), so its
                 // own frame is too big; the panel uses it clipped to the HStack's safe frame below.
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelLayout.canvas = $0 }
@@ -55,6 +58,7 @@ struct BoardView: View {
             if store.masterPanelOpen {
                 Rectangle().fill(Theme.hairlineStrong).frame(width: 1)
                 MasterPanel(board: board, editingBoard: $editingBoard)
+                    .id(board.id)
                     .frame(width: 380)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
@@ -74,6 +78,13 @@ struct BoardView: View {
             }
         }
         .navigationTitle(board.name)
+        .onChange(of: board.id) {
+            // What used to reset when the whole board view was rebuilt per board.
+            if !search.isEmpty { search = "" }
+            if !showDone { showDone = true }
+            if prPanelOpen { prPanelOpen = false }
+            addRequest = nil
+        }
         .searchable(text: $search, placement: .toolbar, prompt: "Filter")
         .toolbar {
             ToolbarItemGroup {

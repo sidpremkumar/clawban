@@ -16,8 +16,8 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
         } detail: {
             if let board = store.board(store.selectedBoardID) {
+                // No `.id(board.id)`: BoardView keeps its toolbar across boards and re-ids only its canvas.
                 BoardView(board: board, editingBoard: $editingBoard)
-                    .id(board.id)
             } else {
                 ContentUnavailableView {
                     Label("No board", systemImage: "rectangle.3.group")
