@@ -595,6 +595,14 @@ final class AppStore {
         card.autoMoveOffByMove = true
     }
 
+    /// A card reopened out of Done (its thread was unsettled): auto-move turns off, so only the user puts it back in Done.
+    func stopAutoMoveAfterReopen(cardID: UUID) {
+        guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        data.cards[i].autoMove = false
+        data.cards[i].autoMoveOffByMove = true
+        save()
+    }
+
     /// The card's "Auto-move with agent" toggle. On follows the board again.
     func setAutoMove(_ on: Bool, cardID: UUID) {
         guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }

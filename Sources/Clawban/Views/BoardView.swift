@@ -730,7 +730,7 @@ struct CardView: View {
             }
             if card.agent != nil && !card.movesWithAgent && autoMove {
                 Image(systemName: "pin.fill").font(.system(size: 10)).foregroundStyle(Theme.textFaint)
-                    .help(card.autoMoveOffByMove == true ? "Auto-move off: you moved this card out of Done"
+                    .help(card.autoMoveOffByMove == true ? "Auto-move off: this card was reopened out of Done, so it goes back to Done only by hand"
                                                           : "Auto-move off: this card stays where you put it")
             }
             if let col = store.pinnedLinearColumn(card) {

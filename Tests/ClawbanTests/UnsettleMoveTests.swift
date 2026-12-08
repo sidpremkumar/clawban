@@ -79,7 +79,9 @@ final class UnsettleMoveTests: XCTestCase {
         XCTAssertEqual(card.lastMove?.from, "Done")
         XCTAssertEqual(card.lastMove?.to, "Doing")
         XCTAssertEqual(card.lastMove?.by, "auto-move: its thread was unsettled in T3")
-        XCTAssertNil(card.autoMove, "An auto-move, not the user's: auto-move stays on")
+        XCTAssertEqual(card.autoMove, false, "Reopened: only the user puts it back in Done")
+        XCTAssertEqual(card.autoMoveOffByMove, true)
+        XCTAssertFalse(card.movesWithAgent)
 
         // Out of Done: re-armed, so Clawban settles it again next time it lands in Done.
         await r.monitor.settleDoneCards()
@@ -159,7 +161,7 @@ final class UnsettleMoveTests: XCTestCase {
         XCTAssertNil(error)
         XCTAssertEqual(role(r), .inProgress)
         XCTAssertEqual(r.store.card(r.card.id)?.lastMove?.by, "auto-move: you unsettled its thread")
-        XCTAssertNil(r.store.card(r.card.id)?.autoMove)
+        XCTAssertEqual(r.store.card(r.card.id)?.autoMove, false, "Back to Done only by hand")
 
         // The user puts it back in Done; polls of the (unsettled) thread don't move it again.
         r.store.moveCard(r.card.id, toColumn: try XCTUnwrap(r.board.column(for: .done)).id, byUser: true)

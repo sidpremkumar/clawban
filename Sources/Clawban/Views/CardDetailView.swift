@@ -271,7 +271,7 @@ struct CardDetailView: View {
         .help(boardMoves ? "Move this card to In Progress, In Review and Done as its agent works."
                          : "The board's \"Move cards as agents progress\" is off.")
         if boardMoves && !card.movesWithAgent {
-            Text(card.autoMoveOffByMove == true ? "Auto-move off — you moved this card out of Done."
+            Text(card.autoMoveOffByMove == true ? "Auto-move off — this card was reopened out of Done, so it goes back only by hand."
                                                 : "Auto-move off — this card stays where you put it.")
                 .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                 .fixedSize(horizontal: false, vertical: true)

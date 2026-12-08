@@ -565,6 +565,8 @@ final class AgentMonitor {
         guard let card = store.card(cardID), card.movesWithAgent, let board = store.board(card.boardID),
               board.columns.first(where: { $0.id == card.columnID })?.role != .inProgress else { return }
         store.moveCard(cardID, toRole: .inProgress, by: "auto-move: \(why)")
+        // Reopened work goes back to Done only by hand, like a card the user dragged out of Done.
+        store.stopAutoMoveAfterReopen(cardID: cardID)
     }
 
     private func notify(title: String, body: String, id: String, cardID: UUID) {
