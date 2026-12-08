@@ -403,14 +403,19 @@ struct ColumnView: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             ScrollView(.vertical) {
-                VStack(spacing: 0) {
+                // Lazy: a long column only lays out the cards on screen (switching to a 70-card board was
+                // sizing every card). Drag hit-testing copes with cards that have no frame yet.
+                LazyVStack(spacing: 0) {
                     let gapIndex = isTarget ? drag.targetIndex : -1
-                    let othersIndex = Dictionary(uniqueKeysWithValues: others.enumerated().map { ($1.id, $0) })
-                    ForEach(cards) { card in
-                        if othersIndex[card.id] == gapIndex {
+                    let dragID = drag.cardID
+                    let dragPosition = dragID.flatMap { id in cards.firstIndex { $0.id == id } }
+                    ForEach(Array(cards.enumerated()), id: \.element.id) { position, card in
+                        // Index among the cards without the dragged one: what the drop gap is measured in.
+                        let sourceIndex = position - ((dragPosition ?? Int.max) < position ? 1 : 0)
+                        if gapIndex >= 0, card.id != dragID, sourceIndex == gapIndex {
                             DropGap(height: drag.cardSize.height, color: accent).padding(.bottom, BoardDragController.spacing)
                         }
-                        cardRow(card, sourceIndex: othersIndex[card.id] ?? cards.firstIndex(of: card) ?? 0)
+                        cardRow(card, sourceIndex: sourceIndex)
                     }
                     if isTarget && gapIndex >= others.count {
                         DropGap(height: drag.cardSize.height, color: accent).padding(.bottom, BoardDragController.spacing)

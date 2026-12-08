@@ -80,8 +80,15 @@ final class BoardDragController {
         if let column {
             let list = visibleCards(column).filter { $0.id != id }
             let gap = cardSize.height + Self.spacing
+            var seenFrame = false
             for (i, c) in list.enumerated() {
-                guard var f = cardFrames[c.id] else { continue }
+                // Lazy columns only have frames for cards on screen. Ones before the first on-screen card are
+                // scrolled off above the pointer; the ones after the last are below it and don't count.
+                guard var f = cardFrames[c.id] else {
+                    if !seenFrame { index = i + 1 }
+                    continue
+                }
+                seenFrame = true
                 // Measure against the layout without the current gap, so the gap doesn't flicker.
                 if column == targetColumn && i >= targetIndex { f.origin.y -= gap }
                 if center.y > f.midY { index = i + 1 }
