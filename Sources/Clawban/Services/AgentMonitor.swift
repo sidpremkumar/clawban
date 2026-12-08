@@ -559,10 +559,10 @@ final class AgentMonitor {
         store.moveCard(cardID, toRole: role, by: "auto-move: \(why)")
     }
 
-    /// Move a card back to In Progress from any other column (the only backward auto-move). Never moves a card
-    /// whose auto-move the user turned off.
+    /// Move a card back to In Progress from any other column (the only backward auto-move). An unsettle is the
+    /// user's own signal, so it reopens the card even when the card's auto-move is off (the board's switch still gates it).
     private func reopen(_ cardID: UUID, why: String) {
-        guard let card = store.card(cardID), card.movesWithAgent, let board = store.board(card.boardID),
+        guard let card = store.card(cardID), let board = store.board(card.boardID),
               board.columns.first(where: { $0.id == card.columnID })?.role != .inProgress else { return }
         store.moveCard(cardID, toRole: .inProgress, by: "auto-move: \(why)")
         // Reopened work goes back to Done only by hand, like a card the user dragged out of Done.

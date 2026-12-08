@@ -104,12 +104,12 @@ final class UnsettleMoveTests: XCTestCase {
         XCTAssertNil(r.store.card(r.card.id)?.lastMove, "No move recorded")
     }
 
-    func testAutoMoveOffStays() async throws {
+    func testUnsettleReopensEvenWithCardAutoMoveOff() async throws {
         let r = try rig(column: .done, agent: settledAgent())
         r.store.setAutoMove(false, cardID: r.card.id)
         r.thread.settled = false
         await r.monitor.refresh(cardID: r.card.id)
-        XCTAssertEqual(role(r), .done)
+        XCTAssertEqual(role(r), .inProgress, "An unsettle is the user's signal")
         XCTAssertNil(r.store.card(r.card.id)?.agent?.settled, "Settled state still follows T3")
     }
 
@@ -187,11 +187,11 @@ final class UnsettleMoveTests: XCTestCase {
         XCTAssertNil(r.store.card(cardID)?.agent?.settled)
     }
 
-    func testUnsettleFromClawbanRespectsAutoMoveOff() async throws {
+    func testUnsettleFromClawbanIgnoresCardAutoMoveButNotBoards() async throws {
         let r = try rig(column: .done, agent: settledAgent())
         r.store.setAutoMove(false, cardID: r.card.id)
         await r.monitor.setSettled(false, cardID: r.card.id)
-        XCTAssertEqual(role(r), .done)
+        XCTAssertEqual(role(r), .inProgress)
         XCTAssertNil(r.store.card(r.card.id)?.agent?.settled)
 
         let b = try rig(column: .done, agent: settledAgent()) { $0.t3?.autoMoveCards = false }
