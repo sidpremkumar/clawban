@@ -132,8 +132,15 @@ struct CardPanelInsetSpacer: View {
 struct CloseCardPanelShortcut: View {
     @Environment(AppStore.self) private var store
     var body: some View {
+        // Esc closes the open card; with no card open, the master panel.
         if store.selectedCardID != nil {
             Button("Close Card") { store.selectedCardID = nil }
+                .keyboardShortcut(.cancelAction)
+                .opacity(0)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        } else if store.masterPanelOpen {
+            Button("Close Master") { withAnimation(Theme.springy) { store.masterPanelOpen = false } }
                 .keyboardShortcut(.cancelAction)
                 .opacity(0)
                 .allowsHitTesting(false)

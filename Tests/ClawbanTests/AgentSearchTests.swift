@@ -177,4 +177,18 @@ final class AgentSearchTests: XCTestCase {
         XCTAssertEqual(all.count, 4)
         XCTAssertLessThan(all.firstIndex(of: "Newer")!, all.firstIndex(of: "Older")!)
     }
+
+    func testUnattachedLinearReference() throws {
+        let attached = try card("Has ticket", linearID: "PLA-7")
+        let cards = [attached]
+        let ref = { (text: String) in AgentSearch.unattachedLinearReference(in: text, cards: cards) }
+        XCTAssertEqual(ref("Fix PLA-1806 please"), "PLA-1806", "A bare id in the text")
+        XCTAssertEqual(ref("see https://linear.app/acme/issue/ENG-42/some-title"), "ENG-42", "An issue URL")
+        XCTAssertEqual(ref("pla-1806 is broken"), "PLA-1806", "Lowercase, normalised")
+        XCTAssertNil(ref("Continue PLA-7"), "Already on a card")
+        XCTAssertNil(ref("continue pla-7"), "Already on a card, any case")
+        XCTAssertEqual(ref("PLA-7 then PLA-8"), "PLA-8", "The first one nothing has")
+        XCTAssertNil(ref("no ticket here"))
+        XCTAssertNil(AgentSearch.unattachedLinearReference(in: "", cards: []))
+    }
 }

@@ -209,6 +209,9 @@ struct BoardView: View {
         if let err = agents.lastError {
             Banner(text: "T3 Code: \(err)", symbol: "exclamationmark.octagon.fill", tint: Theme.red)
         }
+        if let notice = store.notice {
+            Banner(text: notice, symbol: "link.badge.plus", tint: Theme.amber, onDismiss: { store.notice = nil })
+        }
     }
 }
 
@@ -216,12 +219,23 @@ struct Banner: View {
     var text: String
     var symbol: String
     var tint: Color
+    /// When set, the banner shows a close button.
+    var onDismiss: (() -> Void)? = nil
     var body: some View {
-        Label(text, systemImage: symbol)
-            .font(.callout)
-            .foregroundStyle(tint)
-            .lineLimit(2)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        HStack(spacing: 8) {
+            Label(text, systemImage: symbol)
+                .font(.callout)
+                .foregroundStyle(tint)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss")
+            }
+        }
             .padding(.horizontal, 16)
             .padding(.vertical, 7)
             .background(tint.opacity(0.1))

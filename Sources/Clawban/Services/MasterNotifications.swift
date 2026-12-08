@@ -13,8 +13,8 @@ enum MasterEvent: Hashable {
 ///
 /// - The first time a card is seen (the first poll after launch, or a new thread on the card) only records
 ///   a baseline, so state that already existed is never reported.
-/// - While the agent's run has ended but T3 still holds the thread for background work (e.g. watching its PR),
-///   "PR opened" and "finished" wait: they're reported once that work ends.
+/// - "Finished" is reported when the run itself ends, even if T3 then holds the thread for background work (e.g.
+///   watching its PR); that work ending later isn't reported again. "PR opened" waits for that work to end.
 /// - Each card + transition is reported once, keyed by the thread, the kind of change, and the PR number or
 ///   the agent's last message (so a second question or a follow-up run is new, a repeat of the same one isn't).
 struct MasterNotifications {
@@ -67,8 +67,9 @@ struct MasterNotifications {
         if new.status.isFinishedBadly && !old.status.isFinishedBadly {
             // Including e.g. running → missing between polls without passing through an inactive state we saw.
             candidates.append((.stopped(new.status), key("stopped-\(new.status.rawValue)", String(msg.hashValue))))
-        } else if old.isWorking && !new.isWorking && !new.needsInput && (new.status == .completed || new.status == .idle) {
-            // The run ended and nothing holds the thread any more (e.g. it stopped watching its PR).
+        } else if old.status.isActive && !new.status.isActive && !new.needsInput
+                    && (new.status == .completed || new.status == .idle) {
+            // The run ended (T3 may still hold the thread for background work; that ending isn't news).
             candidates.append((.completed(lastMessage: new.lastMessage), key("completed", String(msg.hashValue))))
         }
 
@@ -118,15 +119,43 @@ struct MasterNotifications {
         card.linearIssue.map { "\($0.identifier) \(card.title)" } ?? card.title
     }
 
-    /// macOS notification title and id prefix for an event (used for hands-off cards).
-    static func userNotification(for event: MasterEvent) -> (title: String, id: String) {
-        switch event {
-        case .needsInput: ("Agent needs your input", "input")
-        case .prOpened(let pr): ("Agent opened PR #\(pr.number)", "opened")
-        case .prMerged(let pr): ("PR #\(pr.number) merged", "merged")
-        case .completed: ("Agent finished", "done")
-        case .stopped(let s): ("Agent stopped (\(s.rawValue))", "fail")
+    /// The macOS notifications for one look at a card's agent (`observe`'s events), for every card: hands-off only
+    /// keeps the master out, never the user. At most one says the run ended:
+    /// - a PR merged: "PR #N merged" (and nothing else about the run ending);
+    /// - else the run ended: "Agent opened a PR" if a PR is open, "Your turn" if it handed the work back without
+    ///   one (`finishedAwaitingUser`), else "Agent finished". A PR opened mid-run is told here, not on its own.
+    /// Plus "Agent needs your input" and "Agent failed". Runs cancelled, interrupted or rolled back (usually by the
+    /// user) and deleted threads aren't notified.
+    static func userNotifications(for events: [MasterEvent], agent: CardAgent) -> [(title: String, id: String)] {
+        var out: [(title: String, id: String)] = []
+        var merged: [PullRequestRef] = []
+        var completed = false
+        for event in events {
+            switch event {
+            case .needsInput: out.append(("Agent needs your input", "input"))
+            case .stopped(.failed): out.append(("Agent failed", "fail"))
+            case .stopped, .prOpened: break
+            case .prMerged(let pr): merged.append(pr)
+            case .completed: completed = true
+            }
         }
+        let watching = agent.isBackgroundWorking ? agent.backgroundWork.map { " · " + lowercasedFirst($0) } ?? "" : ""
+        if let pr = merged.first {
+            out.append((merged.count == 1 ? "PR #\(pr.number) merged" : "\(merged.count) PRs merged", "merged"))
+        } else if completed {
+            if agent.hasOpenPR {
+                out.append(("Agent opened a PR" + watching, "opened"))
+            } else if agent.finishedAwaitingUser {
+                out.append(("Your turn" + watching, "done"))
+            } else {
+                out.append(("Agent finished" + watching, "done"))
+            }
+        }
+        return out
+    }
+
+    private static func lowercasedFirst(_ text: String) -> String {
+        text.prefix(1).lowercased() + text.dropFirst()
     }
 
     static let replyHint = "Reply with clawban_send_to_agent, read more with clawban_read_agent."

@@ -206,6 +206,13 @@ extension AgentSearch {
         return found.sorted { $0.offset < $1.offset }.compactMap { seen.insert($0.id).inserted ? $0.id : nil }
     }
 
+    /// The first Linear identifier the prompt names that no card has yet (as its ticket or an imported copy's), uppercased.
+    /// New T3 Session offers to link the new card to it.
+    static func unattachedLinearReference(in prompt: String, cards: [Card]) -> String? {
+        let taken = Set(cards.flatMap { [$0.linear?.identifier, $0.importedFrom?.identifier] }.compactMap { $0?.uppercased() })
+        return linearReferences(in: prompt).first { !taken.contains($0.uppercased()) }
+    }
+
     /// A session still under way: the card has an agent that isn't settled or missing, and isn't being deleted.
     /// Cards in Done still count until their thread is settled.
     static func isInProgress(_ card: Card) -> Bool {

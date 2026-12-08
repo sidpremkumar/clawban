@@ -479,8 +479,9 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(MasterNotifications.masterThread(for: card, board: board, agent: agent), "master-1")
         card.masterHandsOff = true
         XCTAssertNil(MasterNotifications.masterThread(for: card, board: board, agent: agent))
-        let (title, _) = MasterNotifications.userNotification(for: .prMerged(PullRequestRef(number: 25120, url: "u")))
-        XCTAssertEqual(title, "PR #25120 merged")
+        let merged = MasterNotifications.userNotifications(for: [.prMerged(PullRequestRef(number: 25120, url: "u"))],
+                                                           agent: agent)
+        XCTAssertEqual(merged.map(\.title), ["PR #25120 merged"])
     }
 
     func testOldCardJSONWithoutHandsOffDecodes() throws {

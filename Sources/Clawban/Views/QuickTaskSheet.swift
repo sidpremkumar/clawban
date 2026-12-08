@@ -37,6 +37,7 @@ struct T3ProjectPicker: View {
 struct QuickTaskSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
+    @Environment(LinearSync.self) private var linear
     @Environment(\.dismiss) private var dismiss
     var boardID: UUID
     /// The column the card goes in; nil means In Progress.
@@ -53,6 +54,9 @@ struct QuickTaskSheet: View {
     @State private var handsOff = true
     /// "Create Linear ticket" as changed in this sheet; nil shows the board's remembered choice.
     @State private var ticketChoice: Bool?
+    /// A Linear ticket the prompt names that no card has yet; offered as "Link this card to …".
+    @State private var linkableRef: String?
+    @State private var linkTicket = true
     @State private var extraLabels: [String] = []
     @State private var showLabels = false
     @State private var started = false
@@ -71,6 +75,9 @@ struct QuickTaskSheet: View {
         var range: NSRange
         var query: String
     }
+
+    /// Link the new card to `linkableRef` once its agent starts (Linear configured, box checked).
+    private var linking: Bool { linkableRef != nil && linkTicket && linear.isConfigured }
 
     private var canStart: Bool {
         link != nil && !AppStore.quickTaskTitle(prompt).isEmpty
@@ -128,7 +135,15 @@ struct QuickTaskSheet: View {
             Toggle("Master hands-off — the board's master leaves this card alone", isOn: $handsOff)
                 .toggleStyle(.checkbox)
                 .font(.system(size: 12))
-            if store.board(boardID)?.isLinear == true {
+            if linear.isConfigured, let ref = linkableRef {
+                Toggle("Link this card to \(ref)", isOn: $linkTicket)
+                    .toggleStyle(.checkbox)
+                    .font(.system(size: 12))
+                    .help(store.board(boardID)?.isLinear == true
+                          ? "The card syncs with \(ref) instead of creating a new ticket"
+                          : "Attach \(ref) to the card for reference")
+            }
+            if store.board(boardID)?.isLinear == true && !linking {
                 CreateTicketToggle(isOn: createTicket)
             }
             labelsRow
@@ -168,11 +183,13 @@ struct QuickTaskSheet: View {
             if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 suggestions = []
                 dismissedSuggestions = []
+                linkableRef = nil
                 return
             }
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             suggestions = store.existingSessions(forPrompt: prompt)
+            linkableRef = AgentSearch.unattachedLinearReference(in: prompt, cards: store.data.cards)
         }
         .onDisappear {
             // Images never sent are copies in Clawban's attachments folder.
@@ -423,10 +440,12 @@ struct QuickTaskSheet: View {
     private func start() {
         guard canStart, !listOpen, let link else { return }
         let text = MasterAttachments.messageText(prompt, images: images)
-        let ticket = createTicket.wrappedValue
+        // Linking to an existing ticket replaces creating a new one (and leaves the remembered choice alone).
+        let ref = linking ? linkableRef : nil
+        let ticket = ref == nil ? createTicket.wrappedValue : false
         guard let card = store.addQuickTask(prompt: text, boardID: boardID, t3: link, handsOff: handsOff,
                                             columnID: columnID, createLinearIssue: ticket) else { return }
-        store.setCreateTicketForSessions(ticket, for: boardID)
+        if ref == nil { store.setCreateTicketForSessions(ticket, for: boardID) }
         started = true
         if !extraLabels.isEmpty {
             var c = card
@@ -434,8 +453,28 @@ struct QuickTaskSheet: View {
             store.updateCard(c)
         }
         let worktree = useWorktree
-        Task { await agents.startAgent(cardID: card.id, useWorktree: worktree) }
+        let store = store, agents = agents
+        let client = ref == nil ? nil : linear.client
+        Task {
+            await agents.startAgent(cardID: card.id, useWorktree: worktree)
+            if let ref, let client { await Self.linkTicket(ref, client: client, cardID: card.id, store: store) }
+        }
         dismiss()
+    }
+
+    /// After the agent has started: attach the ticket the prompt named. On a Linear board the card takes the ticket's
+    /// title (so the thread's generated title can't rename the real ticket); on a personal board it's a reference.
+    /// Nothing here can fail the session: a problem becomes a notice on the board.
+    @MainActor
+    static func linkTicket(_ ref: String, client: LinearClient, cardID: UUID, store: AppStore) async {
+        do {
+            let issue = try await client.issue(idOrIdentifier: ref)
+            guard let card = store.card(cardID) else { return }
+            let onLinearBoard = store.board(card.boardID)?.isLinear == true
+            try store.linkLinearIssue(cardID: cardID, issue: issue, useTicketTitle: onLinearBoard)
+        } catch {
+            store.notice = "Couldn't link \(ref): \(error.localizedDescription)"
+        }
     }
 }
 

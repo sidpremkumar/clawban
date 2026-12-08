@@ -46,8 +46,6 @@ final class AgentMonitor {
     @ObservationIgnored var postNotification: @MainActor (_ title: String, _ body: String, _ id: String, _ cardID: UUID) -> Void = {
         AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, cardID: $3)
     }
-    /// Cards whose PR merged while the agent was still working: "PR merged" is due once it's done.
-    @ObservationIgnored private var mergeNoticeDue: Set<UUID> = []
     /// Renames a thread or asks T3 to generate its title (over T3's WebSocket); replaced in tests.
     @ObservationIgnored var retitleThread: @Sendable (_ threadID: String, _ update: TitleUpdate) async throws -> Void = { id, update in
         switch update {
@@ -87,7 +85,11 @@ final class AgentMonitor {
     }
 
     func start() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+            guard !granted else { return }
+            let reason = error?.localizedDescription ?? "denied or not yet decided"
+            AgentMonitor.log.notice("Notifications not allowed: \(reason, privacy: .public)")
+        }
         loop?.cancel()
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -314,7 +316,6 @@ final class AgentMonitor {
     func detach(cardID: UUID) {
         store.setAgent(nil, for: cardID)
         masterState.forget(cardID: cardID)
-        mergeNoticeDue.remove(cardID)
     }
 
     // MARK: Polling
@@ -417,7 +418,7 @@ final class AgentMonitor {
             labeler.labelNew(cardID: cardID, urls: newPRs)
         }
         transitions(card: card, old: old, new: agent)
-        notifyMaster(card: store.card(cardID) ?? card, agent: agent)
+        notifyChanges(card: store.card(cardID) ?? card, agent: agent)
         await retitleIfDue(cardID: cardID)
     }
 
@@ -468,16 +469,15 @@ final class AgentMonitor {
         }
     }
 
-    // MARK: Master notifications
+    // MARK: Notifications
 
-    /// Queue master messages for this card's new transitions. Every refresh feeds the state (so the first
-    /// one after launch is the baseline), even when the board has no master or notifications are off.
-    private func notifyMaster(card: Card, agent: CardAgent) {
+    /// Tell the user (macOS notifications) and the board's master about this card's new transitions. Every refresh
+    /// feeds the state, so the first one after launch is only the baseline: nothing that happened before is told.
+    /// Hands-off cards keep the master out, but the user is still notified.
+    private func notifyChanges(card: Card, agent: CardAgent) {
         let events = masterState.observe(cardID: card.id, agent: agent)
-        // Hands-off cards: the master hears nothing; the user gets the macOS notification instead.
-        if card.isHandsOff {
-            for event in events { notifyUserHandsOff(card: card, event: event) }
-            return
+        for (title, id) in MasterNotifications.userNotifications(for: events, agent: agent) {
+            notify(title: title, body: MasterNotifications.cardLabel(card), id: "\(id)-\(card.id)", cardID: card.id)
         }
         guard !events.isEmpty,
               let master = MasterNotifications.masterThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
@@ -508,43 +508,17 @@ final class AgentMonitor {
         }
     }
 
-    private func notifyUserHandsOff(card: Card, event: MasterEvent) {
-        let (title, id) = MasterNotifications.userNotification(for: event)
-        notify(title: title, body: MasterNotifications.cardLabel(card), id: "\(id)-\(card.id)", cardID: card.id)
-    }
-
+    /// Auto-move as the agent progresses. (Notifications are `notifyChanges`.)
     private func transitions(card: Card, old: CardAgent, new: CardAgent) {
-        let handsOff = card.isHandsOff
-        let autoMove = store.t3(for: card)?.autoMoveCards == true
-        let name = card.linearIssue.map { "\($0.identifier) \(card.title)" } ?? card.title
-
-        if new.needsInput && !old.needsInput && !handsOff {
-            notify(title: "Agent needs your input", body: name, id: "input-\(card.id)", cardID: card.id)
-        }
-        if new.status.isActive, !old.status.isActive, autoMove { advance(card.id, to: .inProgress, why: "its agent started running") }
-        if !handsOff {
-            if !new.status.isActive && old.status.isActive && new.status.isFinishedBadly {
-                notify(title: "Agent stopped (\(new.status.rawValue))", body: name, id: "fail-\(card.id)", cardID: card.id)
-            } else if old.isWorking && !new.isWorking && !new.status.isFinishedBadly && !new.needsInput {
-                // Once the run and any background work it left (e.g. watching its PR) are done.
-                notify(title: new.hasOpenPR ? "Agent opened a PR" : "Agent finished", body: name, id: "done-\(card.id)", cardID: card.id)
-            }
-        }
-        guard autoMove else { return }
-        let newlyMerged = new.allPRsDone && !old.allPRsDone
+        guard store.t3(for: card)?.autoMoveCards == true else { return }
+        if new.status.isActive, !old.status.isActive { advance(card.id, to: .inProgress, why: "its agent started running") }
         // The agent isn't done yet (running, or e.g. watching its PR's checks): the card stays where it is,
         // and moves on once the work ends.
-        if new.isWorking {
-            if newlyMerged { mergeNoticeDue.insert(card.id) }
-            return
-        }
+        if new.isWorking { return }
         let released = old.isWorking
-        if new.allPRsDone && (newlyMerged || released) {
+        if new.allPRsDone && (!old.allPRsDone || released) {
             advance(card.id, to: .done, why: "all its PRs merged or closed")
-            let due = mergeNoticeDue.remove(card.id) != nil
-            if !handsOff && (newlyMerged || due) { notify(title: "PR merged", body: name, id: "merged-\(card.id)", cardID: card.id) }
         } else if new.hasOpenPR && (!old.hasOpenPR || released) {
-            mergeNoticeDue.remove(card.id)
             advance(card.id, to: .review, why: "its agent opened a PR")
         }
     }
@@ -577,6 +551,8 @@ final class AgentMonitor {
         content.body = body
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id + "-\(Date.now.timeIntervalSince1970)",
-                                                                     content: content, trigger: nil))
+                                                                     content: content, trigger: nil)) { error in
+            if let error { AgentMonitor.log.error("Couldn't post notification: \(error.localizedDescription, privacy: .public)") }
+        }
     }
 }

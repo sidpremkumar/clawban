@@ -186,16 +186,17 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(role(store, card), .inProgress)
         XCTAssertEqual(store.card(card.id)?.agent?.backgroundWork, "Watching PR #25292")
         XCTAssertEqual(store.card(card.id)?.agent?.displayState, "Watching PR #25292")
-        XCTAssertEqual(fake.notifications, [], "No 'agent finished / opened a PR' while it watches")
+        XCTAssertEqual(fake.notifications, ["Agent opened a PR · watching PR #25292"],
+                       "Told when the run ends, mentioning the watch")
 
-        // The watch ends: on to review, notified once.
+        // The watch ends: on to review, with nothing more to say.
         fake.background = nil
         await monitor.refresh(cardID: card.id)
         XCTAssertEqual(role(store, card), .review)
         XCTAssertEqual(store.card(card.id)?.agent?.displayState, "PR open")
-        XCTAssertEqual(fake.notifications, ["Agent opened a PR"])
+        XCTAssertEqual(fake.notifications, ["Agent opened a PR · watching PR #25292"])
         await monitor.refresh(cardID: card.id)
-        XCTAssertEqual(fake.notifications, ["Agent opened a PR"], "Only once")
+        XCTAssertEqual(fake.notifications.count, 1, "Only once")
     }
 
     func testPROpenedMidRunWaitsForTheRunToEnd() async throws {
@@ -230,6 +231,9 @@ final class BackgroundWorkTests: XCTestCase {
     func testMergeWhileHoldingMovesToDoneOnceDone() async throws {
         let (store, monitor, fake, card) = try setUp(
             column: .inProgress, agent: CardAgent(threadID: "t-1", status: .running, pullRequests: [openPR]))
+        fake.status = .running
+        fake.prs = [openPR]
+        await monitor.refresh(cardID: card.id) // the first look is the baseline
         var merged = openPR
         merged.state = "merged"
         fake.status = .completed
@@ -237,19 +241,19 @@ final class BackgroundWorkTests: XCTestCase {
         fake.background = "Waiting for deploy"
         await monitor.refresh(cardID: card.id)
         XCTAssertEqual(role(store, card), .inProgress)
-        XCTAssertEqual(fake.notifications, [])
+        XCTAssertEqual(fake.notifications, ["PR #25292 merged"], "Told when it merges")
 
         fake.background = nil
         await monitor.refresh(cardID: card.id)
         XCTAssertEqual(role(store, card), .done)
-        XCTAssertEqual(Set(fake.notifications), ["Agent finished", "PR merged"])
+        XCTAssertEqual(fake.notifications, ["PR #25292 merged"], "The background work ending is nothing new")
         await monitor.refresh(cardID: card.id)
-        XCTAssertEqual(fake.notifications.count, 2)
+        XCTAssertEqual(fake.notifications.count, 1)
     }
 
     // MARK: Master notifications
 
-    func testMasterHoldsFinishedAndPROpenedWhileWatching() {
+    func testMasterHearsFinishedAtRunEndAndHoldsPROpenedWhileWatching() {
         var n = MasterNotifications()
         let card = UUID()
         var a = CardAgent(threadID: "t", status: .running)
@@ -259,11 +263,12 @@ final class BackgroundWorkTests: XCTestCase {
         a.lastMessage = "PR is up."
         a.pullRequests = [openPR]
         a.backgroundWork = "Watching PR #25292"
-        XCTAssertEqual(n.observe(cardID: card, agent: a), [], "Held while T3 watches the PR")
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [.completed(lastMessage: "PR is up.")],
+                       "The run ended: finished is told now; the PR waits for the watch")
         XCTAssertEqual(n.observe(cardID: card, agent: a), [])
 
         a.backgroundWork = nil
-        XCTAssertEqual(n.observe(cardID: card, agent: a), [.prOpened(openPR), .completed(lastMessage: "PR is up.")])
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [.prOpened(openPR)], "The watch ending doesn't finish again")
         XCTAssertEqual(n.observe(cardID: card, agent: a), [], "Once")
 
         // Watching again (e.g. after a wake) and done again: the same events aren't repeated.

@@ -11,6 +11,9 @@ final class AppStore {
     var selectedCardID: UUID?
     /// Whether the board's master chat panel is open (not persisted).
     var masterPanelOpen = false
+    /// A one-line message for the user about something that happened in the background (e.g. a ticket that couldn't
+    /// be linked after its sheet closed); shown as a dismissible banner on the board. Not persisted.
+    var notice: String?
 
     @ObservationIgnored private let fileURL: URL
     /// Board icon images live in an `icons` folder next to the store file.
