@@ -1,0 +1,146 @@
+import SwiftUI
+
+/// Inline markdown (bold, code, links) with the text's own line breaks kept.
+enum InlineMarkdown {
+    static func render(_ s: String) -> AttributedString {
+        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(s)
+    }
+}
+
+/// Message text with GFM tables drawn as tables; everything else renders as inline markdown.
+struct MarkdownMessageText: View {
+    var text: String
+
+    var body: some View {
+        let blocks = MarkdownBlocks.parse(text)
+        if blocks.count == 1, case .text(let s) = blocks[0] {
+            paragraph(s)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                    switch block {
+                    case .text(let s): paragraph(s)
+                    case .table(let t): MarkdownTableView(table: t)
+                    }
+                }
+            }
+        }
+    }
+
+    private func paragraph(_ s: String) -> some View {
+        Text(InlineMarkdown.render(s))
+            .font(.system(size: 12.5))
+            .foregroundStyle(Theme.text)
+            .textSelection(.enabled)
+    }
+}
+
+/// A table that wraps its cells to fit the width it's offered, and scrolls sideways only when even
+/// narrow columns don't fit.
+struct MarkdownTableView: View {
+    var table: MarkdownTable
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            grid(cap: nil)
+            ScrollView(.horizontal) { grid(cap: 240) }
+        }
+    }
+
+    private func grid(cap: CGFloat?) -> some View {
+        let rows = [table.header] + table.rows
+        let n = table.header.count
+        return TableGridLayout(columns: n, cap: cap) {
+            ForEach(rows.indices, id: \.self) { r in
+                ForEach(0..<n, id: \.self) { c in
+                    cell(rows[r][c], row: r, column: c)
+                }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+    }
+
+    private func cell(_ s: String, row: Int, column: Int) -> some View {
+        let align = table.alignments[column]
+        return Text(InlineMarkdown.render(s))
+            .font(.system(size: 12, weight: row == 0 ? .semibold : .regular))
+            .foregroundStyle(Theme.text)
+            .multilineTextAlignment(align == .center ? .center : align == .trailing ? .trailing : .leading)
+            .textSelection(.enabled)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity,
+                   alignment: align == .center ? .top : align == .trailing ? .topTrailing : .topLeading)
+            .background(row == 0 ? Color.white.opacity(0.04) : .clear)
+            .overlay(alignment: .top) {
+                if row > 0 { Rectangle().fill(row == 1 ? Theme.hairlineStrong : Theme.hairline).frame(height: 0.75) }
+            }
+            .overlay(alignment: .leading) {
+                if column > 0 { Rectangle().fill(Theme.hairline).frame(width: 0.75) }
+            }
+    }
+}
+
+/// Lays cells out row-major in `columns` columns, every cell in a row as tall as the row's tallest.
+/// Without `cap` columns share the offered width (see `MarkdownTable.columnWidths`); its ideal width is the
+/// narrowest it can go, so `ViewThatFits` picks scrolling only when that doesn't fit. With `cap` (inside a
+/// scroll view) each column takes its natural width up to `cap` and wraps past it.
+struct TableGridLayout: Layout {
+    var columns: Int
+    var cap: CGFloat?
+    static let floor: CGFloat = 64
+
+    struct Cache { var ideal: [CGFloat] }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache(ideal: idealWidths(subviews)) }
+    func updateCache(_ cache: inout Cache, subviews: Subviews) { cache.ideal = idealWidths(subviews) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        let w = widths(proposal.width, cache)
+        return CGSize(width: w.reduce(0, +), height: rowHeights(w, subviews).reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        let w = widths(proposal.width == nil ? nil : bounds.width, cache)
+        let h = rowHeights(w, subviews)
+        var y = bounds.minY
+        for r in h.indices {
+            var x = bounds.minX
+            for c in 0..<columns {
+                let i = r * columns + c
+                guard i < subviews.count else { break }
+                subviews[i].place(at: CGPoint(x: x, y: y), anchor: .topLeading,
+                                  proposal: ProposedViewSize(width: w[c], height: h[r]))
+                x += w[c]
+            }
+            y += h[r]
+        }
+    }
+
+    private func idealWidths(_ subviews: Subviews) -> [CGFloat] {
+        var w = Array(repeating: CGFloat(0), count: max(columns, 1))
+        for (i, s) in subviews.enumerated() {
+            w[i % w.count] = max(w[i % w.count], ceil(s.sizeThatFits(.unspecified).width))
+        }
+        return w
+    }
+
+    private func widths(_ available: CGFloat?, _ cache: Cache) -> [CGFloat] {
+        if let cap { return cache.ideal.map { min($0, cap) } }
+        guard let available else { return cache.ideal.map { min($0, Self.floor) } }
+        return MarkdownTable.columnWidths(ideal: cache.ideal, available: available, floor: Self.floor)
+    }
+
+    private func rowHeights(_ w: [CGFloat], _ subviews: Subviews) -> [CGFloat] {
+        let count = (subviews.count + columns - 1) / max(columns, 1)
+        return (0..<count).map { r in
+            (0..<columns).reduce(CGFloat(0)) { m, c in
+                let i = r * columns + c
+                guard i < subviews.count else { return m }
+                return max(m, ceil(subviews[i].sizeThatFits(ProposedViewSize(width: w[c], height: nil)).height))
+            }
+        }
+    }
+}

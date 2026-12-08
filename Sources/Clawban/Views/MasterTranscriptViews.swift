@@ -39,11 +39,6 @@ struct MessageBubble: View {
     var streaming = false
     var onOpenImage: (TranscriptImage) -> Void = { _ in }
 
-    private var rendered: AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
-    }
-
     var body: some View {
         HStack {
             if isUser { Spacer(minLength: 40) }
@@ -57,10 +52,7 @@ struct MessageBubble: View {
                 }
                 if !text.isEmpty || streaming {
                     HStack(alignment: .lastTextBaseline, spacing: 4) {
-                        Text(rendered)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(Theme.text)
-                            .textSelection(.enabled)
+                        MarkdownMessageText(text: text)
                             .tint(Theme.cyan)
                         if streaming { PulseDot(color: Theme.blue, size: 5) }
                     }
