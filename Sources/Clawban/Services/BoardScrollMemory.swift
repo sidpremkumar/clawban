@@ -35,29 +35,38 @@ struct BoardScrollOffsets: Equatable {
     }
 }
 
-/// The app-wide memory of `BoardScrollOffsets`, persisted (debounced) in UserDefaults under `boardScrollX`.
+/// The app-wide memory of `BoardScrollOffsets`, persisted in UserDefaults under `boardScrollX`.
+/// Saves are coalesced: the first change starts one timer, and every change until it fires rides along,
+/// so a scroll gesture costs at most one write (and one Task) per `saveDelay`, with the last position saved.
 @MainActor
 final class BoardScrollStore {
-    static let shared = BoardScrollStore()
+    static let shared = BoardScrollStore(defaults: AppDefaults.current)
     static let key = "boardScrollX"
 
     private let defaults: UserDefaults
+    private let saveDelay: Duration
     private var offsets: BoardScrollOffsets
     private var pending: Task<Void, Never>?
+    /// How many save timers were started (tests).
+    private(set) var timersStarted = 0
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, saveDelay: Duration = .milliseconds(500)) {
         self.defaults = defaults
+        self.saveDelay = saveDelay
         offsets = BoardScrollOffsets(decoding: defaults.dictionary(forKey: Self.key))
     }
+
+    var hasPendingSave: Bool { pending != nil }
 
     func offset(for board: UUID) -> Double { offsets.values[board] ?? 0 }
 
     func set(_ x: Double, for board: UUID) {
         guard offsets.values[board] ?? 0 != x else { return }
         offsets.values[board] = x
-        pending?.cancel()
-        pending = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(500))
+        guard pending == nil else { return }
+        timersStarted += 1
+        pending = Task { [weak self, saveDelay] in
+            try? await Task.sleep(for: saveDelay)
             guard !Task.isCancelled else { return }
             self?.flush()
         }

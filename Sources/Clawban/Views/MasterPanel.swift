@@ -167,7 +167,7 @@ struct MasterPanelColumn: View {
     var layout: CardPanelLayout
 
     private static let size = PanelWidth.master
-    @AppStorage(PanelWidth.master.key) private var storedWidth = Double(PanelWidth.master.ideal)
+    @AppStorage(PanelWidth.master.key, store: AppDefaults.current) private var storedWidth = Double(PanelWidth.master.ideal)
     /// The width while the divider is dragged; committed to storage when the drag ends.
     @State private var liveWidth: CGFloat?
     @State private var dragStartWidth: CGFloat?

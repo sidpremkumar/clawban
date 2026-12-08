@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 /// Staged boards for `-demo` runs: every card state the board can show.
 @MainActor
@@ -168,5 +169,30 @@ enum DemoAutoScroll {
             found += scrollViews(in: sub)
         }
         return found
+    }
+}
+
+/// `-demo -demo-toggle-panel`, a profiling aid: visits every board once (so each canvas is kept alive),
+/// ends on the first, then opens and closes the master panel every 1.5s. Demo-only.
+@MainActor
+enum DemoPanelToggle {
+    static func startIfRequested(store: AppStore) {
+        guard ClawbanApp.isDemo, ProcessInfo.processInfo.arguments.contains("-demo-toggle-panel") else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            let ids = store.boards.sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
+            // `-demo-no-visit`: stay on the first board (only one canvas alive), for comparison.
+            let visit = !ProcessInfo.processInfo.arguments.contains("-demo-no-visit")
+            for id in visit ? Array(ids.dropFirst() + ids.prefix(1)) : [] {
+                store.selectedBoardID = id
+                try? await Task.sleep(for: .seconds(1))
+            }
+            // `-demo-no-toggle`: only visit the boards, to measure the idle cost of the alive canvases.
+            let toggle = !ProcessInfo.processInfo.arguments.contains("-demo-no-toggle")
+            while toggle, !Task.isCancelled {
+                withAnimation(Theme.springy) { store.masterPanelOpen.toggle() }
+                try? await Task.sleep(for: .seconds(1.5))
+            }
+        }
     }
 }

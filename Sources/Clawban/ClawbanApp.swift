@@ -25,6 +25,7 @@ struct ClawbanApp: App {
             store = AppStore(fileURL: url)
             DemoData.load(into: store)
             DemoAutoScroll.startIfRequested()
+            DemoPanelToggle.startIfRequested(store: store)
         } else {
             store = AppStore()
         }

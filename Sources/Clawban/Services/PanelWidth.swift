@@ -1,6 +1,17 @@
 import CoreGraphics
 import Foundation
 
+/// Where the app keeps its preferences. A `-demo` run uses its own suite, so profiling and UI work
+/// never touch the real app's saved panel widths or board scroll offsets.
+enum AppDefaults {
+    static let demoSuite = "app.clawban.demo"
+    static let current: UserDefaults = {
+        guard ProcessInfo.processInfo.arguments.contains("-demo"),
+              let d = UserDefaults(suiteName: demoSuite) else { return .standard }
+        return d
+    }()
+}
+
 /// Width limits of a resizable side panel, and the UserDefaults key its width is saved under.
 /// One saved width per panel kind, shared by every board.
 struct PanelWidth: Equatable {
@@ -30,12 +41,12 @@ struct PanelWidth: Equatable {
     }
 
     /// The saved width, clamped; `ideal` when none was saved yet.
-    func saved(in defaults: UserDefaults = .standard) -> CGFloat {
+    func saved(in defaults: UserDefaults = AppDefaults.current) -> CGFloat {
         guard let w = defaults.object(forKey: key) as? Double else { return ideal }
         return clamp(CGFloat(w))
     }
 
-    func save(_ width: CGFloat, in defaults: UserDefaults = .standard) {
+    func save(_ width: CGFloat, in defaults: UserDefaults = AppDefaults.current) {
         defaults.set(Double(clamp(width).rounded()), forKey: key)
     }
 

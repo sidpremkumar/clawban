@@ -46,18 +46,35 @@ struct CancelWhenInactive: View {
 /// A board's columns and the floating drag card/column. Kept alive (hidden) after you leave the board,
 /// so coming back doesn't rebuild it. The toolbar, sheets and panels live in BoardView and act on the
 /// selected board only.
-struct BoardCanvas: View {
-    @Environment(AppStore.self) private var store
+struct BoardCanvas: View, Equatable {
+    @Environment(AppStore.self) private var liveStore
     var board: Board
     var drag: BoardDragController
     var panelLayout: CardPanelLayout
     var search: String
     var showDone: Bool
     var isActive: Bool
+    /// Room left on the trailing edge for the master panel (the selected canvas only).
+    var trailingInset: CGFloat = 0
     @Binding var addRequest: UUID?
     var onImport: (UUID) -> Void
     var onNewSession: (UUID) -> Void
     var onImportSession: (UUID) -> Void
+
+    /// The last size this canvas had while active. A hidden canvas keeps it as a fixed frame, so the
+    /// window or the master panel changing the board's width never re-lays out its columns.
+    @State private var activeSize: CGSize?
+    /// What a hidden canvas reads instead of the live store: a copy taken when it was hidden, so the
+    /// agent polling that mutates `AppStore.data` every few seconds doesn't re-evaluate it.
+    @State private var frozenStore: AppStore?
+
+    /// Hidden canvases are equal to themselves (the parent re-evaluating can't touch them); an active
+    /// one is never equal, as before. Closures and bindings can't be compared anyway.
+    nonisolated static func == (a: BoardCanvas, b: BoardCanvas) -> Bool {
+        !a.isActive && !b.isActive && a.board.id == b.board.id
+    }
+
+    private var store: AppStore { isActive ? liveStore : (frozenStore ?? liveStore) }
 
     private var visibleColumns: [BoardColumn] { board.visibleColumns(showDone: showDone) }
 
@@ -82,6 +99,28 @@ struct BoardCanvas: View {
     }
 
     var body: some View {
+        // The clear base takes whatever room the board has; the content hangs off it, so a fixed-size
+        // hidden canvas never changes the size the parent sees.
+        Color.clear
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { if isActive { activeSize = $0 } }
+            .overlay(alignment: .topLeading) {
+                content
+                    .padding(.trailing, trailingInset)
+                    .frame(width: isActive ? nil : activeSize?.width, height: isActive ? nil : activeSize?.height)
+            }
+            .environment(store)
+            .environment(\.canvasActive, isActive)
+            .onChange(of: isActive) { _, now in
+                frozenStore = now ? nil : AppStore(frozenCopyOf: liveStore)
+            }
+            // Hidden canvases stay built but invisible, inert and out of the accessibility tree.
+            .opacity(isActive ? 1 : 0)
+            .allowsHitTesting(isActive)
+            .accessibilityHidden(!isActive)
+            .zIndex(isActive ? 1 : 0)
+    }
+
+    private var content: some View {
         ZStack(alignment: .topLeading) {
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
@@ -133,12 +172,6 @@ struct BoardCanvas: View {
         .background(FrameProbe(registry: drag.frames, role: .board))
         .coordinateSpace(name: BoardDragController.space)
         .onPreferenceChange(PlaceholderFrameKey.self) { drag.placeholderFrame = $0 }
-        .environment(\.canvasActive, isActive)
-        // Hidden canvases stay built but invisible, inert and out of the accessibility tree.
-        .opacity(isActive ? 1 : 0)
-        .allowsHitTesting(isActive)
-        .accessibilityHidden(!isActive)
-        .zIndex(isActive ? 1 : 0)
     }
 
     /// Clicking empty board space (behind the columns) closes the card panel.
@@ -146,5 +179,22 @@ struct BoardCanvas: View {
         Color.clear
             .contentShape(Rectangle())
             .onTapGesture { if store.selectedCardID != nil { store.selectedCardID = nil } }
+    }
+}
+
+/// Hosts a board canvas in its own `NSHostingView`, i.e. its own view graph. Hidden canvases then cost
+/// nothing while the main graph animates. Environment objects don't cross the boundary: pass them in.
+struct IsolatedCanvasHost<Content: View>: NSViewRepresentable {
+    var content: Content
+
+    func makeNSView(context: Context) -> NSHostingView<Content> {
+        let host = NSHostingView(rootView: content)
+        host.sizingOptions = []      // take the frame it's given; no intrinsic size constraints
+        host.safeAreaRegions = []
+        return host
+    }
+
+    func updateNSView(_ host: NSHostingView<Content>, context: Context) {
+        host.rootView = content
     }
 }

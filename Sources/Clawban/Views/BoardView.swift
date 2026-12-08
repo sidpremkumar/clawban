@@ -13,6 +13,8 @@ struct BoardView: View {
     @State private var addRequest: UUID?
     @State private var prPanelOpen = false
     @State private var panelLayout = CardPanelLayout()
+    /// The master panel's measured width (divider included), once it has been shown.
+    @State private var masterWidth: CGFloat?
     @State private var quickTaskOpen = false
     @State private var importTarget: ColumnTarget?
     /// A column's "New T3 Session…": the quick task sheet, placing the card in that column.
@@ -22,6 +24,13 @@ struct BoardView: View {
     @State private var linkTarget: LinkTarget?
     @State private var prLabelsTarget: PRLabelsTarget?
     @State private var switchThreadTarget: PRLabelsTarget?
+
+    /// The room the selected canvas leaves on its trailing edge for the master panel. Before the panel was
+    /// ever measured, its saved width, so the first open doesn't snap a frame late.
+    private var masterInset: CGFloat {
+        guard store.masterPanelOpen else { return 0 }
+        return masterWidth ?? PanelWidth.master.clamp(PanelWidth.master.saved(), available: panelLayout.safe.width) + 1
+    }
 
     /// Search and Show Done for the selected board; another board's leftovers read as defaults.
     private var currentFilter: BoardFilter { filter.resolved(for: board.id) }
@@ -34,19 +43,27 @@ struct BoardView: View {
 
     var body: some View {
         @Bindable var store = store
-        HStack(spacing: 0) {
-            // Canvases of recent boards stay built and hidden, so a switch is a show/hide. The toolbar, search
-            // field and sheets are one set, so switching doesn't re-lay out the window's toolbar either.
-            canvases
-                // The canvas's ScrollView stretches under the stats bar (safe-area expansion), so its
-                // own frame is too big; the panel uses it clipped to the HStack's safe frame below.
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelLayout.canvas = $0 }
-                .transaction(value: store.masterPanelOpen) { $0.animation = nil }
-            if store.masterPanelOpen {
-                MasterPanelColumn(board: board, editingBoard: $editingBoard, layout: panelLayout)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+        // Canvases of recent boards stay built and hidden, so a switch is a show/hide. The toolbar, search
+        // field and sheets are one set, so switching doesn't re-lay out the window's toolbar either.
+        // The master panel floats over the trailing edge and only the selected canvas makes room for it
+        // (trailing inset), so opening or closing it never changes the size the hidden canvases are offered.
+        canvases
+            // The canvas's ScrollView stretches under the stats bar (safe-area expansion), so its own frame
+            // is too big; the card panel docks to this area (minus the master panel), clipped to the safe frame.
+            .background {
+                Color.clear
+                    .padding(.trailing, masterInset)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelLayout.canvas = $0 }
             }
-        }
+            .transaction(value: store.masterPanelOpen) { $0.animation = nil }
+            .overlay(alignment: .trailing) {
+                if store.masterPanelOpen {
+                    MasterPanelColumn(board: board, editingBoard: $editingBoard, layout: panelLayout)
+                        .frame(maxHeight: .infinity)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { masterWidth = $0 }
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
         .background(Theme.canvas)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelLayout.safe = $0 }
         .overlay {
@@ -158,12 +175,23 @@ struct BoardView: View {
                 if let b = store.board(id) {
                     let active = id == board.id
                     let f = active ? currentFilter : BoardFilter(boardID: id)
-                    BoardCanvas(board: b, drag: drags.drag(for: id), panelLayout: panelLayout,
-                                search: f.search, showDone: f.showDone, isActive: active,
-                                addRequest: active ? $addRequest : .constant(nil),
-                                onImport: { importTarget = ColumnTarget(columnID: $0) },
-                                onNewSession: { sessionTarget = ColumnTarget(columnID: $0) },
-                                onImportSession: { t3ImportTarget = ColumnTarget(columnID: $0) })
+                    // Each canvas runs in its own view graph, so animations elsewhere (the master panel
+                    // sliding) don't tick the hidden canvases' attributes every frame.
+                    IsolatedCanvasHost(content:
+                        BoardCanvas(board: b, drag: drags.drag(for: id), panelLayout: panelLayout,
+                                    search: f.search, showDone: f.showDone, isActive: active, trailingInset: masterInset,
+                                    addRequest: $addRequest,
+                                    onImport: { importTarget = ColumnTarget(columnID: $0) },
+                                    onNewSession: { sessionTarget = ColumnTarget(columnID: $0) },
+                                    onImportSession: { t3ImportTarget = ColumnTarget(columnID: $0) })
+                            .equatable()
+                            .environment(store)
+                            .environment(agents)
+                            .environment(linear))
+                    .opacity(active ? 1 : 0)
+                    .allowsHitTesting(active)
+                    .accessibilityHidden(!active)
+                    .zIndex(active ? 1 : 0)
                 }
             }
         }

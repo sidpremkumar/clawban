@@ -26,7 +26,7 @@ struct CardPanelHost: View {
     var insetHidden: () -> Bool
 
     private static let size = PanelWidth.card
-    @AppStorage(PanelWidth.card.key) private var storedWidth = Double(PanelWidth.card.ideal)
+    @AppStorage(PanelWidth.card.key, store: AppDefaults.current) private var storedWidth = Double(PanelWidth.card.ideal)
     /// The width while the leading edge is dragged; committed to storage when the drag ends.
     @State private var liveWidth: CGFloat?
     @State private var dragStartWidth: CGFloat?

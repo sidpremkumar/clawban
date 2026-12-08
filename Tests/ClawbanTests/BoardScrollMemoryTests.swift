@@ -38,4 +38,33 @@ final class BoardScrollMemoryTests: XCTestCase {
         store.flush()
         XCTAssertEqual(BoardScrollStore(defaults: defaults).offset(for: id), 640)
     }
+
+    @MainActor func testScrollFramesShareOneSaveTimerAndLastValueIsSaved() async throws {
+        let suite = "BoardScrollMemoryTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let id = UUID()
+        let store = BoardScrollStore(defaults: defaults, saveDelay: .milliseconds(80))
+        for x in stride(from: 10.0, through: 600, by: 10) { store.set(x, for: id) }
+        XCTAssertEqual(store.timersStarted, 1)
+        XCTAssertTrue(store.hasPendingSave)
+        XCTAssertNil(defaults.dictionary(forKey: BoardScrollStore.key))
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(store.hasPendingSave)
+        XCTAssertEqual(BoardScrollStore(defaults: defaults).offset(for: id), 600)
+        store.set(700, for: id)
+        XCTAssertEqual(store.timersStarted, 2)
+    }
+
+    @MainActor func testFlushSavesImmediatelyAndClearsTimer() {
+        let suite = "BoardScrollMemoryTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let id = UUID()
+        let store = BoardScrollStore(defaults: defaults)
+        store.set(5, for: id)
+        store.flush()
+        XCTAssertFalse(store.hasPendingSave)
+        XCTAssertEqual(BoardScrollStore(defaults: defaults).offset(for: id), 5)
+    }
 }

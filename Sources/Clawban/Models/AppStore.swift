@@ -43,6 +43,16 @@ final class AppStore {
         selectedBoardID = data.boards.sorted { $0.sortOrder < $1.sortOrder }.first?.id
     }
 
+    /// A read-only stand-in for `other`, as it is now: what a hidden board canvas reads so later changes to
+    /// the real store don't re-evaluate it. Never saved (nothing mutates it).
+    init(frozenCopyOf other: AppStore) {
+        fileURL = other.fileURL
+        iconsDirectory = other.iconsDirectory
+        data = other.data
+        selectedBoardID = other.selectedBoardID
+        selectedCardID = other.selectedCardID
+    }
+
     static func defaultFileURL() -> URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Clawban", isDirectory: true)
