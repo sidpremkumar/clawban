@@ -151,6 +151,7 @@ extension Notification.Name {
     static let linkLinearIssue = Notification.Name("clawban.linkLinearIssue")
     /// Open "PR Labels…" for the card whose id is the notification's object.
     static let editCardPRLabels = Notification.Name("clawban.editCardPRLabels")
+    static let switchCardThread = Notification.Name("clawban.switchCardThread")
     /// Open the selected board's Import T3 Session sheet (⇧⌘T).
     static let importT3Session = Notification.Name("clawban.importT3Session")
     static let editBoard = Notification.Name("clawban.editBoard")

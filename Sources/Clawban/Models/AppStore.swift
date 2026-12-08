@@ -780,6 +780,10 @@ final class AppStore {
 
     func setAgent(_ agent: CardAgent?, for cardID: UUID) {
         guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        if let old = data.cards[i].agent, old.threadID != agent?.threadID, agent != nil {
+            data.cards[i].pastThreadIDs = ThreadSwitch.remember(old.threadID, in: data.cards[i].pastThreadIDs,
+                                                                 current: agent?.threadID)
+        }
         data.cards[i].agent = agent
         save()
     }

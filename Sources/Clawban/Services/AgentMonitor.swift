@@ -346,6 +346,18 @@ final class AgentMonitor {
         }
     }
 
+    /// Point the card at another of its T3 threads ("Switch Thread…"). The old one is kept in the card's past
+    /// threads. What the new thread already did isn't told again: it becomes the notification baseline.
+    func switchThread(cardID: UUID, to thread: T3ThreadSummary) async {
+        guard let card = store.card(cardID), card.agent.map({ T3Import.key($0.threadID) }) != T3Import.key(thread.id)
+        else { return }
+        let agent = ThreadSwitch.agent(switchingTo: thread, from: card.agent)
+        store.setAgent(agent, for: cardID)
+        masterState.setBaseline(cardID: cardID, agent: agent)
+        lastRefreshAt[cardID] = nil
+        await refresh(cardID: cardID)
+    }
+
     func detach(cardID: UUID) {
         store.setAgent(nil, for: cardID)
         masterState.forget(cardID: cardID)

@@ -21,6 +21,7 @@ struct BoardView: View {
     @State private var t3ImportTarget: ColumnTarget?
     @State private var linkTarget: LinkTarget?
     @State private var prLabelsTarget: PRLabelsTarget?
+    @State private var switchThreadTarget: PRLabelsTarget?
 
     /// Search and Show Done for the selected board; another board's leftovers read as defaults.
     private var currentFilter: BoardFilter { filter.resolved(for: board.id) }
@@ -142,6 +143,12 @@ struct BoardView: View {
             prLabelsTarget = PRLabelsTarget(cardID: id)
         }
         .sheet(item: $prLabelsTarget) { target in CardPRLabelsSheet(cardID: target.cardID) }
+        // A card's "Switch Thread…" (context menu): only this board's cards.
+        .onReceive(NotificationCenter.default.publisher(for: .switchCardThread)) { note in
+            guard let id = note.object as? UUID, store.card(id)?.boardID == board.id else { return }
+            switchThreadTarget = PRLabelsTarget(cardID: id)
+        }
+        .sheet(item: $switchThreadTarget) { target in ThreadSwitchSheet(cardID: target.cardID) }
     }
 
     /// The selected board's canvas on top of the kept-alive ones.
@@ -1033,6 +1040,9 @@ struct CardMenu: View {
         if AppStore.effectiveT3(card, board) != nil || card.agent != nil {
             if let a = card.agent {
                 Button("Open Thread in T3 Code") { T3Client.open(link: a.link) }
+                Button("Switch Thread…", systemImage: "arrow.triangle.swap") {
+                    NotificationCenter.default.post(name: .switchCardThread, object: card.id)
+                }
                 if store.awaitsUser(card) {
                     Button("Dismiss \u{201C}Your Turn\u{201D}", systemImage: "bell.slash") { store.setTurnDismissed(true, cardID: card.id) }
                 } else if a.turnDismissed == true {

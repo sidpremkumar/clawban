@@ -405,6 +405,9 @@ struct Card: Codable, Identifiable, Hashable {
     /// This card's PR labels, replacing the board's: nil uses the board's (plus any legacy `prLabels`), empty
     /// means none. Set in New T3 Session, "PR Labels…" or the card panel. Optional so older store files decode.
     var prLabelOverride: [String]?
+    /// T3 threads this card was linked to before its current one (a restart, or "Switch Thread…"), oldest first.
+    /// Offered again by "Switch Thread…". Optional so older store files decode.
+    var pastThreadIDs: [String]?
     /// The title tracks the agent thread's title in T3 (which T3 generates from the prompt), until the user
     /// renames the card. Set on cards made from a prompt. Optional so older store files decode.
     var titleFollowsThread: Bool?
