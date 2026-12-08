@@ -67,6 +67,8 @@ final class QuickTaskTests: XCTestCase {
         XCTAssertEqual(AppStore.quickTaskTitle("Fix the login bug\nIt fails on Safari."), "Fix the login bug")
         XCTAssertEqual(AppStore.quickTaskTitle("\n\n   Bump deps  \nmore"), "Bump deps")
         XCTAssertEqual(AppStore.quickTaskTitle("   \n "), "")
+        XCTAssertEqual(AppStore.quickTaskTitle("```\nDeploy Bot [12:54 PM]\nMerges blocked"), "Deploy Bot [12:54 PM]", "A bare code fence is no title")
+        XCTAssertEqual(AppStore.quickTaskTitle("```"), "```", "Nothing better: keep the line")
         let long = String(repeating: "word ", count: 40)
         let title = AppStore.quickTaskTitle(long)
         XCTAssertLessThanOrEqual(title.count, 80)

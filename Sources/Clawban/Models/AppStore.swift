@@ -718,9 +718,11 @@ final class AppStore {
 
     /// A quick task's card title: the prompt's first non-empty line, cut to `limit` characters.
     nonisolated static func quickTaskTitle(_ prompt: String, limit: Int = 80) -> String {
-        let line = prompt.split(whereSeparator: \.isNewline)
+        let lines = prompt.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-            .first { !$0.isEmpty } ?? ""
+            .filter { !$0.isEmpty }
+        // A pasted block opens with a bare ``` fence: that would show as three dots, so title from the first real line.
+        let line = lines.first { $0.contains(where: \.isLetter) || $0.contains(where: \.isNumber) } ?? lines.first ?? ""
         guard line.count > limit else { return line }
         return String(line.prefix(limit - 1)).trimmingCharacters(in: .whitespaces) + "…"
     }
