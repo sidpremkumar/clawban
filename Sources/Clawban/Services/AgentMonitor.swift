@@ -133,7 +133,7 @@ final class AgentMonitor {
         if let l = card.linearIssue { p += "Linear issue: \(l.identifier) (\(l.url))\n\n" }
         if !card.notes.isEmpty { p += card.notes + "\n\n" }
         if !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p += extra + "\n\n" }
-        return p + promptFooter(identifier: card.linearIssue?.identifier)
+        return p + BoardCanvasPrompt.section(board) + promptFooter(identifier: card.linearIssue?.identifier)
     }
 
     /// How many of the ticket's latest comments `ticketPrompt` includes.
@@ -141,7 +141,7 @@ final class AgentMonitor {
 
     /// An agent prompt built from a freshly fetched Linear ticket: its title, link, description, latest comments,
     /// then any extra instructions and the standard footer.
-    static func ticketPrompt(_ issue: LinearIssueDetail, extra: String) -> String {
+    static func ticketPrompt(_ issue: LinearIssueDetail, extra: String, board: Board? = nil) -> String {
         var p = "# \(issue.identifier) \(issue.title)\n\n\(issue.url)\n\n"
         let description = (issue.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !description.isEmpty { p += description + "\n\n" }
@@ -159,7 +159,7 @@ final class AgentMonitor {
             }
         }
         if !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p += extra + "\n\n" }
-        return p + promptFooter(identifier: issue.identifier)
+        return p + BoardCanvasPrompt.section(board) + promptFooter(identifier: issue.identifier)
     }
 
     /// The instructions every agent prompt ends with.

@@ -306,6 +306,31 @@ final class AppStore {
         save()
     }
 
+    /// Link a canvas to the board. One already linked keeps its place and takes a new title when one is given.
+    /// Returns the canvas as stored.
+    @discardableResult
+    func linkCanvas(id: String, title: String?, to boardID: UUID) -> LinkedCanvas? {
+        guard let i = data.boards.firstIndex(where: { $0.id == boardID }) else { return nil }
+        let name = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var list = data.boards[i].linkedCanvases
+        if let j = list.firstIndex(where: { $0.id == id }) {
+            if !name.isEmpty && list[j].title != name { list[j].title = name }
+        } else {
+            list.append(LinkedCanvas(id: id, title: name.isEmpty ? "Canvas" : name))
+        }
+        data.boards[i].canvases = list
+        save()
+        return list.first { $0.id == id }
+    }
+
+    func unlinkCanvas(id: String, from boardID: UUID) {
+        guard let i = data.boards.firstIndex(where: { $0.id == boardID }),
+              data.boards[i].linkedCanvases.contains(where: { $0.id == id }) else { return }
+        let list = data.boards[i].linkedCanvases.filter { $0.id != id }
+        data.boards[i].canvases = list.isEmpty ? nil : list
+        save()
+    }
+
     func setPRLabelError(_ error: String?, for boardID: UUID) {
         guard let i = data.boards.firstIndex(where: { $0.id == boardID }), data.boards[i].prLabelError != error else { return }
         data.boards[i].prLabelError = error

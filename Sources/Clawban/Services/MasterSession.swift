@@ -22,6 +22,8 @@ enum MasterSession {
         - `clawban_detach_agent` {card}: stop tracking a card's agent (the T3 thread itself keeps running).
         - `clawban_settle_thread` {card, settled?}: settle a finished card's T3 thread (files it away as done in T3); settled: false unsettles.
         - `clawban_set_pr_labels` {board, labels}: the GitHub labels added to every PR the board's agents open.
+        - `clawban_get_canvases` {board}, `clawban_link_canvas` {board, canvas, title?}, `clawban_unlink_canvas` {board, canvas}: \
+        the Vitalize canvases (Studio pages) tracking this board; see "Board canvas" below.
         - `clawban_list_boards`, `clawban_create_board`, `clawban_set_master`, `clawban_open`, \
         `clawban_list_linear_teams`, `clawban_list_linear_projects`, `clawban_list_t3_projects`.
 
@@ -56,12 +58,23 @@ enum MasterSession {
         details; just mention them as "yours". Only the user can set or clear the flag, in the app.
         6. Report progress concisely: what moved, what is running, what is waiting on the user, PRs open or merged, \
         anything blocked or overdue.
-        7. End every reply with the link to the board: \(link)
+        7. **Board canvas.** A board can have a Vitalize canvas: its living tracking page, shown on the board \
+        (Canvas button) and given to every agent. Call `clawban_get_canvases` early, read the canvas with the Vitalize \
+        MCP's `canvas__get`, and keep it current as the work moves (`canvas__publish` with its id: the link stays). \
+        If the board has none and the user wants one, publish a canvas with `canvas__publish` and attach it with \
+        `clawban_link_canvas`.\(canvasLines(board))
+        8. End every reply with the link to the board: \(link)
 
         Start by calling `clawban_board_status` for this board and give the user a short summary of where things stand. \
         Do not change anything until the user asks.
         """
         return p
+    }
+
+    private static func canvasLines(_ board: Board) -> String {
+        let list = board.linkedCanvases
+        guard !list.isEmpty else { return "" }
+        return " Linked now: " + list.map { "\($0.title) (\($0.url.absoluteString), id `\($0.id)`)" }.joined(separator: "; ") + "."
     }
 
     /// Starts a new master thread in the board's T3 project root (no worktree) and records it on the board.

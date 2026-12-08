@@ -83,6 +83,9 @@ final class ToolRouter {
             case "clawban_delete_board": return try deleteBoard(arguments)
             case "clawban_set_board_icon": return try await setBoardIcon(arguments)
             case "clawban_set_pr_labels": return try setPRLabels(arguments)
+            case "clawban_get_canvases": return try getCanvases(arguments, context: context)
+            case "clawban_link_canvas": return try linkCanvas(arguments, context: context)
+            case "clawban_unlink_canvas": return try unlinkCanvas(arguments, context: context)
             case "clawban_send_to_agent": return try await sendToAgent(arguments)
             case "clawban_read_agent": return try await readAgent(arguments)
             case "clawban_detach_agent": return try detachAgent(arguments)
@@ -252,6 +255,23 @@ final class ToolRouter {
                  + "security-audit, ai-generated). Each PR is labelled once, when Clawban first sees it; the labels must "
                  + "already exist in the repo (Clawban doesn't create them). An empty list turns labelling off.",
                  ["board": boardArg, "labels": labelsArg], required: ["board", "labels"]),
+            tool("clawban_get_canvases",
+                 "The Vitalize canvases linked to a board: its tracking pages (id, title, link). A linked canvas is the "
+                 + "board's living status page: read it with Vitalize's canvas__get {id}, and keep it current with "
+                 + "canvas__publish {id, ...} (same id: the link stays and the version goes up). Without board, the "
+                 + "calling agent's own board (or the board it is master of) is used.",
+                 ["board": boardArg]),
+            tool("clawban_link_canvas",
+                 "Link a Vitalize canvas to a board, so it shows on the board, in the master's and agents' prompts and "
+                 + "behind the board's Canvas button. Pass the canvas link (https://studio.vitalize.build/c/<id>) or its "
+                 + "id, e.g. from canvas__publish. Linking one that's already linked just updates its title. Without "
+                 + "board, the calling agent's own board is used.",
+                 ["board": boardArg, "canvas": str("Canvas link or id."),
+                  "title": str("The canvas's title (from canvas__get / canvas__publish). Optional.")],
+                 required: ["canvas"]),
+            tool("clawban_unlink_canvas",
+                 "Unlink a canvas from a board. The canvas itself is left alone.",
+                 ["board": boardArg, "canvas": str("Canvas link or id.")], required: ["canvas"]),
             tool("clawban_send_to_agent",
                  "Send a message to the T3 agent working on a card: answer its question, give feedback, or ask for "
                  + "changes. Errors if the card has no agent. Refused on hands-off cards.",
@@ -453,6 +473,7 @@ final class ToolRouter {
             d["master"] = md
         }
         if !b.agentPRLabels.isEmpty { d["pr_labels"] = b.agentPRLabels }
+        if !b.linkedCanvases.isEmpty { d["canvases"] = b.linkedCanvases.map(Self.canvasInfo) }
         if let e = b.prLabelError { d["pr_label_error"] = e }
         switch b.icon {
         case .emoji(let e)?: d["icon"] = ["emoji": e]
@@ -883,6 +904,10 @@ final class ToolRouter {
         section("Hands-off (the user handles these; do not act on them)", handsOff.map { "\(label($0)) [\(columnName($0, b))] \(DeepLink.card($0.id).string)" })
         if running.isEmpty && waiting.isEmpty && failed.isEmpty { lines.append("No agents running.") }
         if let e = b.linear?.lastSyncError { lines.append("Linear sync error: \(e)") }
+        if !b.linkedCanvases.isEmpty {
+            lines.append("Board canvas (the tracking page; keep it current): "
+                + b.linkedCanvases.map { "\($0.title) \($0.url.absoluteString)" }.joined(separator: ", "))
+        }
         if let m = b.master { lines.append("Master thread: \(m.threadID)") }
         lines.append(DeepLink.board(b.id).markdown)
 
@@ -893,6 +918,7 @@ final class ToolRouter {
             "failed": failed.map(\.id.uuidString), "open_prs": openPRs.count, "merged_prs": mergedPRs.count,
             "blocked": blocked.map(\.id.uuidString), "overdue": overdue.map(\.id.uuidString),
             "hands_off": handsOff.map(\.id.uuidString), "hands_off_note": Self.handsOffNote,
+            "canvases": b.linkedCanvases.map(Self.canvasInfo),
         ]
         return ToolResult(text: lines.joined(separator: "\n"), data: data)
     }
@@ -1021,6 +1047,58 @@ final class ToolRouter {
             : "New agent PRs on \"\(b.name)\" will be labelled \(PRLabelLogic.format(labels)). PRs already open keep "
                 + "their labels; the user can label them with Label existing PRs in Board Settings."
         return result(summary + " \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
+    }
+
+    // MARK: Canvases
+
+    /// The board the call is about: the one named, else the calling agent's card's board, else the board it masters.
+    private func callerBoard(_ args: [String: Any], context: ToolContext) throws -> Board {
+        if let named = args["board"] as? String, !named.trimmingCharacters(in: .whitespaces).isEmpty {
+            return try resolveBoard(named)
+        }
+        if let thread = context.t3ThreadID {
+            if let card = store.data.cards.first(where: { $0.agent?.threadID == thread }), let b = store.board(card.boardID) { return b }
+            if let b = store.boards.first(where: { $0.master?.threadID == thread }) { return b }
+        }
+        throw ToolError("Missing `board`. Pass a board id or name (see clawban_list_boards).")
+    }
+
+    static func canvasInfo(_ c: LinkedCanvas) -> [String: Any] {
+        ["id": c.id, "title": c.title, "link": c.url.absoluteString]
+    }
+
+    private func canvasResult(_ b: Board, _ summary: String) -> ToolResult {
+        let list = (store.board(b.id) ?? b).linkedCanvases
+        return result(summary, ["board": b.name, "canvases": list.map(Self.canvasInfo),
+                                "how_to_use": BoardCanvasPrompt.howTo])
+    }
+
+    private func getCanvases(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        let n = b.linkedCanvases.count
+        return canvasResult(b, n == 0 ? "No canvas is linked to \"\(b.name)\" yet. Link one with clawban_link_canvas."
+                                      : "\(n) canvas(es) linked to \"\(b.name)\".")
+    }
+
+    private func linkCanvas(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        guard let id = (args["canvas"] as? String).flatMap(LinkedCanvas.parseID) else {
+            throw ToolError("`canvas` must be a Studio canvas link (https://studio.vitalize.build/c/<id>) or a canvas id.")
+        }
+        guard let c = store.linkCanvas(id: id, title: args["title"] as? String, to: b.id) else {
+            throw ToolError("That board no longer exists.")
+        }
+        return canvasResult(b, "Linked canvas \"\(c.title)\" to \"\(b.name)\". \(DeepLink.board(b.id).markdown)")
+    }
+
+    private func unlinkCanvas(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        guard let id = (args["canvas"] as? String).flatMap(LinkedCanvas.parseID),
+              b.linkedCanvases.contains(where: { $0.id == id }) else {
+            throw ToolError("That canvas isn't linked to \"\(b.name)\" (see clawban_get_canvases).")
+        }
+        store.unlinkCanvas(id: id, from: b.id)
+        return canvasResult(b, "Unlinked the canvas from \"\(b.name)\".")
     }
 
     // MARK: Card agents

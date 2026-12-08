@@ -118,6 +118,35 @@ enum BoardIcon: Codable, Hashable {
     }
 }
 
+/// A Vitalize canvas (a page published to Studio) linked to a board: the board's tracking page. Clawban only keeps
+/// the reference; agents and the master read and update the canvas with Vitalize's `canvas__*` tools.
+struct LinkedCanvas: Codable, Identifiable, Hashable {
+    /// The canvas id, the last part of its Studio link.
+    var id: String
+    var title: String
+    var addedAt: Date = .now
+
+    var url: URL { Self.url(id) }
+    static func url(_ id: String) -> URL { URL(string: "https://studio.vitalize.build/c/\(id)")! }
+
+    /// The canvas id in a Studio link (`https://studio.vitalize.build/c/<id>`, any host, query or fragment ignored)
+    /// or a bare id. nil when it's neither.
+    static func parseID(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return nil }
+        func valid(_ id: String) -> String? {
+            id.range(of: "^[A-Za-z0-9_-]{3,100}$", options: .regularExpression) != nil ? id : nil
+        }
+        if t.contains("/") {
+            guard let comps = URLComponents(string: t.contains("://") ? t : "https://" + t) else { return nil }
+            let parts = comps.path.split(separator: "/").map(String.init)
+            guard let i = parts.firstIndex(of: "c"), parts.indices.contains(i + 1) else { return nil }
+            return valid(parts[i + 1])
+        }
+        return valid(t)
+    }
+}
+
 struct Board: Codable, Identifiable, Hashable {
     var id: UUID = UUID()
     var name: String
@@ -142,10 +171,13 @@ struct Board: Codable, Identifiable, Hashable {
     var createTicketForSessions: Bool?
     /// Settle a card's T3 thread when the card lands in a Done column. nil means on. Optional so older store files decode.
     var autoSettleOnDone: Bool?
+    /// Vitalize canvases the board tracks its work in. Optional so older store files decode.
+    var canvases: [LinkedCanvas]?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
     var isLinear: Bool { linear != nil }
+    var linkedCanvases: [LinkedCanvas] { canvases ?? [] }
     var notifiesMaster: Bool { notifyMaster ?? true }
     var agentPRLabels: [String] { prLabels ?? [] }
     /// New sessions on this Linear board get a Linear issue unless the user turned that off.
@@ -454,4 +486,19 @@ struct CardMove: Codable, Hashable {
     var to: String
     var by: String
     var at: Date = .now
+}
+
+/// How prompts describe a board's linked canvases to the master and to agents.
+enum BoardCanvasPrompt {
+    static let howTo = "A linked canvas is the board's living tracking page on Vitalize Studio. Read it with the "
+        + "Vitalize MCP's canvas__get {id}; keep it current with canvas__publish {id, title, tsx or html} (the same id "
+        + "keeps the link and bumps the version; only the canvas's owner can change it); add PRs or issues to it with "
+        + "canvas__link {id, refs}."
+
+    /// A prompt section for the board's canvases, or "" when it has none.
+    static func section(_ board: Board?) -> String {
+        guard let list = board?.linkedCanvases, !list.isEmpty else { return "" }
+        let lines = list.map { "- \($0.title): \($0.url.absoluteString) (id `\($0.id)`)" }.joined(separator: "\n")
+        return "## Board canvas\n\nThe board \"\(board?.name ?? "")\" tracks its work in:\n\(lines)\n\n\(howTo)\n\n"
+    }
 }

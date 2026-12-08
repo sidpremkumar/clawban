@@ -486,7 +486,7 @@ struct CardDetailView: View {
                 let issue = try await client.issue(idOrIdentifier: ticket.issueID, comments: true)
                 fetchingTicket = false
                 await agents.startAgent(cardID: cardID, extraInstructions: extra, useWorktree: worktree,
-                                        promptOverride: AgentMonitor.ticketPrompt(issue, extra: extra))
+                                        promptOverride: AgentMonitor.ticketPrompt(issue, extra: extra, board: store.card(cardID).flatMap { store.board($0.boardID) }))
             } catch {
                 fetchingTicket = false
                 ticketError = "Couldn't fetch \(ticket.identifier): \(error.localizedDescription)"

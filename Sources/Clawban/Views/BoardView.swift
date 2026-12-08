@@ -18,6 +18,7 @@ struct BoardView: View {
     /// Whether the selected canvas has made room for the open master panel (see `canvasInset`).
     @State private var canvasMakesRoom = false
     @State private var quickTaskOpen = false
+    @State private var canvasSheetOpen = false
     @State private var importTarget: ColumnTarget?
     /// A column's "New T3 Session…": the quick task sheet, placing the card in that column.
     @State private var sessionTarget: ColumnTarget?
@@ -137,6 +138,7 @@ struct BoardView: View {
                 if board.t3 != nil || store.cards(in: board.id).contains(where: { $0.agent != nil || $0.t3 != nil }) {
                     BoardPRButton(board: board, isPresented: $prPanelOpen)
                 }
+                BoardCanvasButton(board: board) { canvasSheetOpen = true }
                 Button { quickTaskOpen = true } label: { Label("New T3 Session", systemImage: "bolt.fill") }
                     .help("New T3 Session on this board: pick a project, use skills with / (⌘N)")
                 Toggle(isOn: Binding(get: { store.masterPanelOpen }, set: { v in withAnimation(Theme.springy) { store.masterPanelOpen = v } })) {
@@ -155,6 +157,7 @@ struct BoardView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .newTask)) { _ in quickTaskOpen = true }
         .sheet(isPresented: $quickTaskOpen) { QuickTaskSheet(boardID: board.id) }
+        .sheet(isPresented: $canvasSheetOpen) { LinkCanvasSheet(boardID: board.id) }
         .sheet(item: $sessionTarget) { target in QuickTaskSheet(boardID: board.id, columnID: target.columnID) }
         // No column: the card goes to To Do (or, on a Linear board, the issue's status column).
         .onReceive(NotificationCenter.default.publisher(for: .importLinearIssue)) { _ in
@@ -345,6 +348,10 @@ struct BoardStatsBar: View {
                     Chip(text: t.baseBranch, mono: true, symbol: "arrow.triangle.branch")
                     if t.autoMoveCards { Chip(text: "auto-move", tint: Theme.green) }
                 }
+            }
+            if !board.linkedCanvases.isEmpty {
+                Divider().frame(height: 14)
+                BoardCanvasChips(board: board)
             }
             if board.master != nil {
                 Divider().frame(height: 14)
