@@ -17,11 +17,15 @@ final class MasterChat {
         return c
     }
 
-    struct PendingSend: Equatable {
+    struct PendingSend: Equatable, Identifiable {
+        var id = UUID()
         var text: String
         var images: [ComposerImage]
         /// Highest ordinal before sending; the send is shown until a newer user message appears.
         var afterOrdinal: Int
+        /// True once T3 accepted it. A busy thread keeps it as its next turn, so it stays listed as queued until the
+        /// agent records it as a user message (T3 never interrupts the running turn).
+        var delivered = false
     }
 
     let threadID: String
@@ -30,8 +34,10 @@ final class MasterChat {
     private(set) var runState: MasterRunState = .idle
     private(set) var error: String?
     private(set) var loaded = false
-    /// Message being sent, shown as an optimistic bubble.
-    private(set) var pending: PendingSend?
+    /// Messages being sent or waiting for the agent's next turn, shown as optimistic bubbles in send order.
+    private(set) var queue: [PendingSend] = []
+    @ObservationIgnored private var sendChain: Task<Void, Never>?
+    var isSending: Bool { queue.contains { !$0.delivered } }
     /// Set when T3's state database can't be read; the transcript then falls back to `t3 thread show` text.
     private(set) var usingCLIFallback = false
     @ObservationIgnored private var refreshing = false
@@ -41,7 +47,7 @@ final class MasterChat {
     init(threadID: String) { self.threadID = threadID }
 
     var status: AgentStatus? { snapshot?.status }
-    var isActive: Bool { runState.isActive || snapshot?.status.isActive == true || pending != nil }
+    var isActive: Bool { runState.isActive || snapshot?.status.isActive == true || isSending }
     var needsInput: Bool {
         runState == .waitingForInput || snapshot.map { $0.status == .waiting || $0.pendingRequestCount > 0 } ?? false
     }
@@ -73,9 +79,7 @@ final class MasterChat {
             if MasterTranscript.merge(batch.rows, into: &copy) { items = copy }
             let state = MasterTranscript.runState(latestRunStatus: batch.latestRunStatus, items: items)
             if state != runState { runState = state }
-            if let p = pending, items.contains(where: { $0.ordinal > p.afterOrdinal && $0.isUserMessage }) {
-                pending = nil
-            }
+            dropRecorded()
         } catch {
             usingCLIFallback = true
             let r = try? await T3Client.conversation(threadID: threadID, messages: 30)
@@ -98,24 +102,51 @@ final class MasterChat {
         loaded = true
     }
 
-    func send(_ text: String, images: [ComposerImage]) async {
+    /// Removes queued messages the agent has recorded: the n-th new user message belongs to the n-th queued send.
+    private func dropRecorded() {
+        guard let base = queue.first?.afterOrdinal else { return }
+        let recorded = items.filter { $0.ordinal > base && $0.isUserMessage }
+        let n = min(recorded.count, queue.prefix { $0.delivered }.count)
+        guard n > 0 else { return }
+        queue.removeFirst(n)
+        // The rest only wait for user messages after the ones just matched.
+        for i in queue.indices { queue[i].afterOrdinal = recorded[n - 1].ordinal }
+    }
+
+    /// Sends a message. While the agent is busy T3 queues it as the next turn, so it is listed as queued, not dropped.
+    /// Returns false when T3 refused it, so the caller can put the text back in the composer.
+    @discardableResult
+    func send(_ text: String, images: [ComposerImage]) async -> Bool {
         let message = MasterAttachments.messageText(text, images: images)
-        guard !message.isEmpty, pending == nil else { return }
-        pending = PendingSend(text: text.trimmingCharacters(in: .whitespacesAndNewlines), images: images,
-                              afterOrdinal: items.last?.ordinal ?? -1)
-        do {
-            try await T3Client.send(threadID: threadID, message: message)
-            error = nil
-            // Poll quickly until T3 records the message so the optimistic bubble hands over cleanly.
-            for _ in 0..<20 where pending != nil {
-                await pollTranscript()
-                if usingCLIFallback { await refresh(); break }
-                try? await Task.sleep(for: .milliseconds(250))
+        guard !message.isEmpty else { return false }
+        let entry = PendingSend(text: text.trimmingCharacters(in: .whitespacesAndNewlines), images: images,
+                                afterOrdinal: queue.first?.afterOrdinal ?? items.last?.ordinal ?? -1)
+        queue.append(entry)
+        // One CLI call at a time, so quick successive messages keep their order.
+        let previous = sendChain
+        let task = Task { @MainActor () -> Bool in
+            await previous?.value
+            do {
+                try await T3Client.send(threadID: threadID, message: message)
+                error = nil
+                if let i = queue.firstIndex(where: { $0.id == entry.id }) { queue[i].delivered = true }
+                return true
+            } catch {
+                self.error = error.localizedDescription
+                queue.removeAll { $0.id == entry.id }
+                return false
             }
-        } catch {
-            self.error = error.localizedDescription
         }
-        pending = nil
+        sendChain = Task { _ = await task.value }
+        let ok = await task.value
+        guard ok else { return false }
+        // Poll quickly until T3 records the message so the optimistic bubble hands over cleanly.
+        for _ in 0..<20 where queue.contains(where: { $0.id == entry.id }) {
+            await pollTranscript()
+            if usingCLIFallback { await refresh(); break }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
+        return true
     }
 }
 
@@ -343,7 +374,7 @@ struct MasterStatusChip: View {
                 Text("needs you").foregroundStyle(Theme.amber)
             } else if chat.isActive {
                 Spinner(color: Theme.blue, size: 9)
-                Text(chat.pending != nil ? "sending" : "working").foregroundStyle(Theme.blue)
+                Text(chat.isSending ? "sending" : "working").foregroundStyle(Theme.blue)
             } else if let s = chat.status {
                 Circle().fill(s.isFinishedBadly ? Theme.red : Theme.green.opacity(0.8)).frame(width: 6, height: 6)
                 Text(s == .unknown ? "…" : s.rawValue.replacingOccurrences(of: "_", with: " ")).foregroundStyle(Theme.textDim)
@@ -378,7 +409,7 @@ struct MasterConversation: View {
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(Theme.amber.opacity(0.08))
             }
-            RunStateBar(state: chat.runState, sending: chat.pending != nil)
+            RunStateBar(state: chat.runState, sending: chat.isSending, queued: chat.queue.filter(\.delivered).count)
             Rectangle().fill(Theme.hairline).frame(height: 1)
             composer
         }
@@ -429,7 +460,7 @@ struct MasterConversation: View {
                                 .frame(maxWidth: .infinity, alignment: i == 1 ? .trailing : .leading)
                                 .shimmer()
                         }
-                    } else if chat.items.isEmpty && chat.pending == nil {
+                    } else if chat.items.isEmpty && chat.queue.isEmpty {
                         Text(chat.snapshot?.status == .missing ? "T3 can't find this thread any more."
                              : "No messages yet.")
                             .font(.callout).foregroundStyle(Theme.textDim)
@@ -439,11 +470,18 @@ struct MasterConversation: View {
                         TranscriptRow(item: item, onOpenImage: { img in preview = PreviewTarget(url: img.url, name: img.name) })
                             .equatable()
                     }
-                    if let p = chat.pending {
-                        MessageBubble(text: p.text, isUser: true,
-                                      images: p.images.map { TranscriptImage(id: $0.id.uuidString, name: $0.url.lastPathComponent,
-                                                                             url: $0.url, sentAsPath: true) })
-                            .shimmer().opacity(0.8)
+                    ForEach(chat.queue) { p in
+                        VStack(alignment: .trailing, spacing: 3) {
+                            MessageBubble(text: p.text, isUser: true,
+                                          images: p.images.map { TranscriptImage(id: $0.id.uuidString, name: $0.url.lastPathComponent,
+                                                                                 url: $0.url, sentAsPath: true) })
+                                .shimmer(!p.delivered).opacity(0.8)
+                            if p.delivered {
+                                Label("Queued, sends when the agent finishes this turn", systemImage: "clock")
+                                    .font(.caption2).foregroundStyle(Theme.textFaint)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
@@ -458,8 +496,8 @@ struct MasterConversation: View {
             .onChange(of: chat.items.last) { _, _ in
                 if pinnedToBottom { proxy.scrollTo("bottom", anchor: .bottom) }
             }
-            .onChange(of: chat.pending) { _, p in
-                if p != nil { pinnedToBottom = true; withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
+            .onChange(of: chat.queue.count) { old, new in
+                if new > old { pinnedToBottom = true; withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
             .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
             .overlay(alignment: .bottomTrailing) {
@@ -485,7 +523,7 @@ struct MasterConversation: View {
     // MARK: Composer
 
     private var canSend: Bool {
-        chat.pending == nil && (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty)
+        (!draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty)
     }
 
     private var composer: some View {
@@ -504,7 +542,8 @@ struct MasterConversation: View {
                 }
                 ZStack(alignment: .topLeading) {
                     if draft.isEmpty {
-                        Text(images.isEmpty ? "Message the master…" : "Add a message, or just send the images")
+                        Text(!images.isEmpty ? "Add a message, or just send the images"
+                             : chat.isActive ? "Message the master (queued until this turn ends)…" : "Message the master…")
                             .font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
                             .padding(.leading, 4).padding(.top, 1)
                             .allowsHitTesting(false)
@@ -525,7 +564,7 @@ struct MasterConversation: View {
             .padding(8)
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(composerFocused ? Theme.blue.opacity(0.5) : Theme.hairlineStrong, lineWidth: 0.75))
+                .strokeBorder(composerFocused && !chat.isActive ? Theme.blue.opacity(0.5) : Theme.hairlineStrong, lineWidth: 0.75))
             HStack(spacing: 8) {
                 Button(action: pickImages) {
                     Image(systemName: "paperclip").foregroundStyle(Theme.textDim)
@@ -551,7 +590,13 @@ struct MasterConversation: View {
         draft = ""
         images = []
         pinnedToBottom = true
-        Task { await chat.send(text, images: imgs) }
+        Task {
+            // If T3 refuses it, put the words back so nothing typed is lost.
+            if await chat.send(text, images: imgs) == false, draft.isEmpty, images.isEmpty {
+                draft = text
+                images = imgs
+            }
+        }
     }
 
     private func remove(_ img: ComposerImage) {
@@ -599,6 +644,7 @@ struct MasterConversation: View {
 struct RunStateBar: View {
     var state: MasterRunState
     var sending: Bool
+    var queued = 0
 
     var body: some View {
         Group {
@@ -606,7 +652,8 @@ struct RunStateBar: View {
                 row(Spinner(color: Theme.blue, size: 9), "Sending…", Theme.blue)
             } else {
                 switch state {
-                case .running: row(Spinner(color: Theme.blue, size: 9), "Working…", Theme.blue)
+                case .running:
+                    row(Spinner(color: Theme.blue, size: 9), queued > 0 ? "Working… · \(queued) queued" : "Working…", Theme.blue)
                 case .waitingForInput: row(PulseDot(color: Theme.amber, size: 6), "Waiting for your input", Theme.amber)
                 case .failed(let msg):
                     row(Image(systemName: "xmark.octagon.fill").foregroundStyle(Theme.red), "Run failed" + (msg.map { ": " + $0 } ?? ""), Theme.red)
