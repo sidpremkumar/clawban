@@ -461,7 +461,13 @@ struct MasterConversation: View {
                     ComposerTextView(text: $draft, height: $composerHeight, focusRequest: focusRequest,
                                      onSubmit: send,
                                      onImages: { images.append(contentsOf: $0) },
-                                     onFocusChange: { composerFocused = $0 })
+                                     onFocusChange: { composerFocused = $0 },
+                                     // The text view gets Escape before any shortcut button, so close here.
+                                     onKey: { key in
+                                         guard key == .escape else { return false }
+                                         withAnimation(Theme.springy) { store.masterPanelOpen = false }
+                                         return true
+                                     })
                         .frame(height: composerHeight)
                 }
             }
