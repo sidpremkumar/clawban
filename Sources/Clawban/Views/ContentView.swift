@@ -145,9 +145,13 @@ struct SidebarView: View {
         Button { openAgent(card) } label: {
             let yourTurn = store.awaitsUser(card)
             HStack(spacing: 6) {
-                Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
-                    .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
-                    .symbolEffect(.pulse, isActive: card.agent?.isWorking == true)
+                if card.agent?.isWorking == true {
+                    Spinner(color: card.agent?.tint(awaitingUser: yourTurn) ?? .secondary, size: 10, lineWidth: 1.5)
+                        .frame(width: 14)
+                } else {
+                    Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
+                        .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
+                }
                 Text(card.title).lineLimit(1)
                 if store.agentGroup(card) == .recentlyFinished {
                     Spacer(minLength: 2)

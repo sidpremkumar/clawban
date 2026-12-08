@@ -264,8 +264,12 @@ extension AppStore {
     /// New T3 Session: in-progress sessions on any board the prompt seems to be about
     /// (see `AgentSearch.sessionSuggestions`).
     func existingSessions(forPrompt prompt: String) -> [SessionSuggestion] {
-        let order = AgentSearch.defaultOrder(inFlight: agentCardsByGroup.flatMap(\.cards), all: cardsWithAgents)
-        return AgentSearch.sessionSuggestions(prompt: prompt, cards: order)
+        AgentSearch.sessionSuggestions(prompt: prompt, cards: sessionSearchOrder())
+    }
+
+    /// The cards a session search walks, in its default order (breaks ties).
+    func sessionSearchOrder() -> [Card] {
+        AgentSearch.defaultOrder(inFlight: agentCardsByGroup.flatMap(\.cards), all: cardsWithAgents)
     }
 
     /// ⌘K: cards with an agent matching `query` (see `AgentSearch.results`).

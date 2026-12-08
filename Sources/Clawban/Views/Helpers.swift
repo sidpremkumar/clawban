@@ -63,13 +63,21 @@ struct AgentPill: View {
     var awaitingUser = false
     var body: some View {
         let tint = agent.tint(awaitingUser: awaitingUser)
-        Label(agent.displayState(awaitingUser: awaitingUser), systemImage: agent.symbol(awaitingUser: awaitingUser))
+        // A layer-driven spinner while it runs: SwiftUI's own symbol effects redraw the window every frame.
+        Label {
+            Text(agent.displayState(awaitingUser: awaitingUser))
+        } icon: {
+            if agent.status.isActive {
+                Spinner(color: tint, size: 9, lineWidth: 1.4)
+            } else {
+                Image(systemName: agent.symbol(awaitingUser: awaitingUser))
+            }
+        }
             .font(.caption2.weight(.semibold))
             .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(tint.opacity(0.12), in: Capsule())
-            .symbolEffect(.pulse, isActive: agent.status.isActive)
             .help(awaitingUser && !agent.needsInput ? YourTurn.help : "")
     }
 }

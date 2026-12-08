@@ -85,8 +85,15 @@ struct BoardView: View {
                 }
                 if board.isLinear {
                     Button { Task { await linear.sync(boardID: board.id) } } label: {
-                        Label("Sync", systemImage: "arrow.triangle.2.circlepath")
-                            .symbolEffect(.rotate, isActive: linear.isSyncing)
+                        Label {
+                            Text("Sync")
+                        } icon: {
+                            if linear.isSyncing {
+                                Spinner(color: Theme.textDim, size: 12)
+                            } else {
+                                Image(systemName: "arrow.triangle.2.circlepath")
+                            }
+                        }
                     }
                     .disabled(!linear.isConfigured || linear.isSyncing)
                     .help("Sync with Linear (⌘R)")

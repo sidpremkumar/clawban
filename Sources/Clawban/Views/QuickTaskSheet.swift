@@ -62,6 +62,7 @@ struct QuickTaskSheet: View {
     @State private var started = false
     // `/` completion
     @State private var skills: [T3Skill] = []
+    @State private var matches: [T3Skill] = []
     @State private var slash: SlashToken?
     @State private var highlighted = 0
     /// The `/word` (by its start) the user closed the list for with Escape.
@@ -83,9 +84,14 @@ struct QuickTaskSheet: View {
         link != nil && !AppStore.quickTaskTitle(prompt).isEmpty
     }
 
-    private var matches: [T3Skill] {
-        guard let slash else { return [] }
-        return Array(T3Skills.filter(skills, query: slash.query).prefix(60))
+    /// The skills the `/word` being typed matches. Kept as state: the body and the key handler read it
+    /// many times per keystroke, and filtering hundreds of skills each time made typing lag.
+    private func refreshMatches() {
+        guard let slash else {
+            if !matches.isEmpty { matches = [] }
+            return
+        }
+        matches = Array(T3Skills.filter(skills, query: slash.query).prefix(60))
     }
 
     private var listOpen: Bool {
@@ -177,7 +183,9 @@ struct QuickTaskSheet: View {
                 T3Skills.discover(configDir: T3Skills.configDir(), workspaceRoot: root)
             }.value
             highlighted = 0
+            refreshMatches()
         }
+        .onChange(of: slash) { refreshMatches() }
         .task(id: prompt) {
             // Debounced: typing stays smooth, and the banner doesn't flicker mid-word.
             if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -188,8 +196,17 @@ struct QuickTaskSheet: View {
             }
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
-            suggestions = store.existingSessions(forPrompt: prompt)
-            linkableRef = AgentSearch.unattachedLinearReference(in: prompt, cards: store.data.cards)
+            // The matching walks every card title, so it runs off the main thread on a snapshot.
+            let text = prompt
+            let order = store.sessionSearchOrder()
+            let cards = store.data.cards
+            let (found, ref) = await Task.detached(priority: .userInitiated) {
+                (AgentSearch.sessionSuggestions(prompt: text, cards: order),
+                 AgentSearch.unattachedLinearReference(in: text, cards: cards))
+            }.value
+            guard !Task.isCancelled else { return }
+            suggestions = found
+            linkableRef = ref
         }
         .onDisappear {
             // Images never sent are copies in Clawban's attachments folder.
