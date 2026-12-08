@@ -42,10 +42,7 @@ struct BoardView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelLayout.canvas = $0 }
                 .transaction(value: store.masterPanelOpen) { $0.animation = nil }
             if store.masterPanelOpen {
-                Rectangle().fill(Theme.hairlineStrong).frame(width: 1)
-                MasterPanel(board: board, editingBoard: $editingBoard)
-                    .id(board.id)
-                    .frame(width: 380)
+                MasterPanelColumn(board: board, editingBoard: $editingBoard, layout: panelLayout)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }

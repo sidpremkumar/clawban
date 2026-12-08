@@ -8,12 +8,16 @@ struct ContentView: View {
     @State private var showingNewBoard = false
     @State private var editingBoard: Board?
     @State private var showingAgentSearch = false
+    /// Read once at launch: feeding the live width back as `ideal` would fight the user's drag.
+    @State private var sidebarWidth = PanelWidth.sidebar.saved()
+    @State private var sidebarSaver = SidebarWidthSaver()
 
     var body: some View {
         @Bindable var store = store
         NavigationSplitView {
             SidebarView(showingNewBoard: $showingNewBoard, editingBoard: $editingBoard)
-                .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
+                .navigationSplitViewColumnWidth(min: PanelWidth.sidebar.min, ideal: sidebarWidth, max: PanelWidth.sidebar.max)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebarSaver.resized($0) }
         } detail: {
             if let board = store.board(store.selectedBoardID) {
                 // No `.id(board.id)`: BoardView keeps its toolbar across boards and keeps recent canvases alive.
@@ -63,6 +67,24 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .newBoard)) { _ in showingNewBoard = true }
         .onReceive(NotificationCenter.default.publisher(for: .editBoard)) { _ in
             editingBoard = store.board(store.selectedBoardID)
+        }
+    }
+}
+
+/// Saves the sidebar's width once the user stops dragging it. The split view reports no drag end, so this
+/// waits for the width to settle. A class, so resizes don't re-evaluate ContentView.
+@MainActor
+final class SidebarWidthSaver {
+    private var task: Task<Void, Never>?
+
+    func resized(_ width: CGFloat) {
+        task?.cancel()
+        // Collapsed or mid-collapse: keep the last real width.
+        guard width >= PanelWidth.sidebar.min - 1 else { return }
+        task = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            PanelWidth.sidebar.save(width)
         }
     }
 }

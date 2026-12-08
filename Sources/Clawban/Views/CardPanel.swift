@@ -25,16 +25,16 @@ struct CardPanelHost: View {
     /// True when dropping the board's trailing inset would not move anything on screen.
     var insetHidden: () -> Bool
 
-    static let minWidth: CGFloat = 340
-    static let maxWidth: CGFloat = 560
-    @AppStorage("cardPanelWidth") private var storedWidth: Double = 400
+    private static let size = PanelWidth.card
+    @AppStorage(PanelWidth.card.key) private var storedWidth = Double(PanelWidth.card.ideal)
     /// The width while the leading edge is dragged; committed to storage when the drag ends.
     @State private var liveWidth: CGFloat?
     @State private var dragStartWidth: CGFloat?
     @State private var insetTask: Task<Void, Never>?
 
+    /// Clamped to the board area too, so a width saved in a bigger window still fits.
     private var width: CGFloat {
-        liveWidth ?? min(Self.maxWidth, max(Self.minWidth, CGFloat(storedWidth)))
+        liveWidth ?? Self.size.clamp(CGFloat(storedWidth), available: layout.area.width)
     }
 
     var body: some View {
@@ -90,7 +90,8 @@ struct CardPanelHost: View {
                     .onChanged { value in
                         let start = dragStartWidth ?? width
                         if dragStartWidth == nil { dragStartWidth = start }
-                        liveWidth = min(Self.maxWidth, max(Self.minWidth, start - value.translation.width))
+                        liveWidth = Self.size.dragged(from: start, translation: value.translation.width,
+                                                      available: layout.area.width)
                     }
                     .onEnded { _ in
                         if let w = liveWidth { storedWidth = Double(w.rounded()) }

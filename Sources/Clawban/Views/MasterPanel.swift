@@ -159,6 +159,57 @@ struct MasterStatusLabel: View {
     }
 }
 
+/// The master panel with its leading divider, which drags to resize it. Its own view, so a drag
+/// re-evaluates only this, not BoardView.
+struct MasterPanelColumn: View {
+    var board: Board
+    @Binding var editingBoard: Board?
+    var layout: CardPanelLayout
+
+    private static let size = PanelWidth.master
+    @AppStorage(PanelWidth.master.key) private var storedWidth = Double(PanelWidth.master.ideal)
+    /// The width while the divider is dragged; committed to storage when the drag ends.
+    @State private var liveWidth: CGFloat?
+    @State private var dragStartWidth: CGFloat?
+
+    /// Capped by the board area (canvas plus this panel), so a width saved in a bigger window still fits.
+    private var width: CGFloat {
+        liveWidth ?? Self.size.clamp(CGFloat(storedWidth), available: layout.safe.width)
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Rectangle().fill(Theme.hairlineStrong).frame(width: 1)
+            MasterPanel(board: board, editingBoard: $editingBoard)
+                .id(board.id)
+                .frame(width: width)
+        }
+        .overlay(alignment: .leading) { resizeHandle }
+    }
+
+    /// A hit area a few points wider than the 1-pt divider, straddling it.
+    private var resizeHandle: some View {
+        Color.clear
+            .frame(width: 7)
+            .contentShape(Rectangle())
+            .offset(x: -3)
+            .pointerStyle(.frameResize(position: .leading))
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { value in
+                        let start = dragStartWidth ?? width
+                        if dragStartWidth == nil { dragStartWidth = start }
+                        liveWidth = Self.size.dragged(from: start, translation: value.translation.width,
+                                                      available: layout.safe.width)
+                    }
+                    .onEnded { _ in
+                        if let w = liveWidth { storedWidth = Double(w.rounded()) }
+                        liveWidth = nil
+                        dragStartWidth = nil
+                    })
+    }
+}
+
 struct MasterPanel: View {
     @Environment(AppStore.self) private var store
     var board: Board
