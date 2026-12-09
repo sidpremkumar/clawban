@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Observation
 import os
@@ -382,6 +383,12 @@ final class AgentMonitor {
         return true
     }
 
+    @ObservationIgnored var runSignatures: @Sendable () -> [String: String] = { T3RunSignatures.latest() }
+    @ObservationIgnored var isAppActive: () -> Bool = { NSApplication.shared.isActive }
+    @ObservationIgnored private var lastSignature: [String: String] = [:]
+    nonisolated static let liveRefreshInterval: TimeInterval = 20
+    nonisolated static let backgroundRefreshInterval: TimeInterval = 60
+
     /// When the last refresh of each card started. In memory: after a launch every merged card is checked once.
     @ObservationIgnored private var lastRefreshAt: [UUID: Date] = [:]
     /// The backstop for merged cards whose thread ran again without T3 telling us when it finished.
@@ -400,7 +407,18 @@ final class AgentMonitor {
         let unsettledThreads = unsettledThreads
         let unsettled = settledMerged ? await Task.detached { unsettledThreads() }.value : []
         let targets = store.cardsWithAgents.filter { c in c.agent.map { shouldPoll($0, cardID: c.id, unsettled: unsettled) } ?? false }
-        for card in targets { await refresh(cardID: card.id) }
+        // Each refresh launches T3's CLI (a whole Electron process), so a live card is only refreshed when its latest
+        // run changed in T3's database, or every `liveRefreshInterval` (longer while the app is in the background).
+        let signatures = targets.isEmpty ? [:] : await Task.detached { [runSignatures] in runSignatures() }.value
+        let interval = isAppActive() ? Self.liveRefreshInterval : Self.backgroundRefreshInterval
+        for card in targets {
+            guard let threadID = card.agent?.threadID else { continue }
+            let signature = signatures[threadID]
+            guard T3RunSignatures.needsRefresh(lastRefresh: lastRefreshAt[card.id], now: now(), signature: signature,
+                                               lastSignature: lastSignature[threadID], interval: interval) else { continue }
+            lastSignature[threadID] = signature
+            await refresh(cardID: card.id)
+        }
         if !store.cardsWithAgents.isEmpty {
             let visits = visits
             store.applyT3Visits(await Task.detached { visits() }.value)
