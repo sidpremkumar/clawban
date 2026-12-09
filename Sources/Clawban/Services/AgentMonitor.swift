@@ -503,6 +503,12 @@ final class AgentMonitor {
             lastError = error.localizedDescription
             return
         }
+        // The thread was deleted in T3: drop the stale link instead of failing on it every poll.
+        if snap.status == .missing {
+            if store.card(cardID)?.agent?.threadID == old.threadID { store.setAgent(nil, for: cardID) }
+            lastError = nil
+            return
+        }
         guard var agent = store.card(cardID)?.agent, agent.threadID == old.threadID else { return }
         agent.status = snap.status
         agent.pendingRequestCount = snap.pendingRequestCount

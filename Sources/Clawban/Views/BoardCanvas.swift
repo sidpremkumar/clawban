@@ -96,6 +96,12 @@ struct BoardCanvas: View, Equatable {
         store.cards(in: board.id, column: columnID).filter(matches)
     }
 
+    /// A column's card ids: only the board's layout is read, unless a search needs the cards' text.
+    private func cardIDs(_ columnID: UUID) -> [UUID] {
+        if search.trimmingCharacters(in: .whitespaces).isEmpty { return store.cardIDs(in: board.id, column: columnID) }
+        return visibleCards(columnID).map(\.id)
+    }
+
     var body: some View {
         // The clear base takes whatever room the board has; the content hangs off it, so a fixed-size
         // hidden canvas never changes the size the parent sees.
@@ -128,7 +134,7 @@ struct BoardCanvas: View, Equatable {
                             let shown = visibleColumns.map(\.id)
                             ForEach(displayedColumns) { column in
                                 let isDragged = drag.columnID == column.id
-                                ColumnView(board: board, column: column, cards: visibleCards(column.id), drag: drag,
+                                ColumnView(board: board, column: column, cardIDs: cardIDs(column.id), drag: drag,
                                            visibleCards: visibleCards, shownColumnIDs: shown, addRequest: $addRequest,
                                            onImport: onImport, onNewSession: onNewSession, onImportSession: onImportSession)
                                     .opacity(isDragged ? 0 : 1)
@@ -161,7 +167,7 @@ struct BoardCanvas: View, Equatable {
             }
 
             if let id = drag.columnID, let column = board.columns.first(where: { $0.id == id }) {
-                FloatingColumn(board: board, column: column, cards: visibleCards(id), drag: drag, visibleCards: visibleCards)
+                FloatingColumn(board: board, column: column, cardIDs: cardIDs(id), drag: drag, visibleCards: visibleCards)
                     .zIndex(10)
             }
         }

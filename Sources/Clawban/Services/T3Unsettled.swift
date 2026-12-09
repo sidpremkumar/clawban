@@ -6,13 +6,9 @@ import SQLite3
 enum T3Unsettled {
     /// Their thread ids. Missing or unreadable database: empty. Never writes.
     static func threadIDs(dbPath: String = T3Client.stateDBPath) -> Set<String> {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            return []
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 1000)
+        guard let lease = T3Database.acquire(dbPath) else { return [] }
+        defer { lease.release() }
+        let db = lease.db
         let sql = """
             SELECT thread_id FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL AND json_extract(payload_json, '$.unsettledAt') IS NOT NULL

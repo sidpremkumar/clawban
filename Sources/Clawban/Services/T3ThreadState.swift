@@ -48,13 +48,9 @@ enum T3ThreadState {
     }
 
     static func snapshot(threadID: String, dbPath: String = T3Client.stateDBPath) -> T3ThreadSnapshot? {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            return nil
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 1000)
+        guard let lease = T3Database.acquire(dbPath) else { return nil }
+        defer { lease.release() }
+        let db = lease.db
 
         guard let payloadText = rows(db, """
             SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ?1 AND deleted_at IS NULL

@@ -223,7 +223,8 @@ struct T3Client {
         do {
             out = try await run(["thread", "show", "--messages", String(count), "--json", threadID])
         } catch let e as T3Error where e.message.localizedCaseInsensitiveContains("not found")
-            || e.message.localizedCaseInsensitiveContains("no thread") {
+            || e.message.localizedCaseInsensitiveContains("no thread")
+            || e.message.localizedCaseInsensitiveContains("no longer available") {
             return (T3ThreadSnapshot(threadID: threadID, status: .missing, pendingRequestCount: 0, pullRequests: []), [])
         }
         guard let root = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any],

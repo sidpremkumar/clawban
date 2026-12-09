@@ -6,7 +6,41 @@ import Observation
 @MainActor
 @Observable
 final class AppStore {
-    private(set) var data: AppData
+    /// The persisted state. Storage is observation-ignored: views register only the narrow signals the queries
+    /// below hand out (one card, one board, a board's layout, derived aggregates), so one card's agent changing
+    /// re-evaluates that card's views and not everything that reads the store. Reading `data` itself is the
+    /// coarse dependency (any change), for rarely shown sheets and for services (where nothing is tracked).
+    @ObservationIgnored var storage: AppData
+    var data: AppData {
+        access(keyPath: \.data)
+        return storage
+    }
+
+    /// Every mutation goes through here: the coarse `data` observers are notified, then the diff against the
+    /// previous state bumps the narrow signals (see `publishChanges(from:)`). Reads are untracked.
+    private var live: AppData {
+        get { storage }
+        _modify {
+            let old = storage
+            _$observationRegistrar.willSet(self, keyPath: \.data)
+            yield &storage
+            _$observationRegistrar.didSet(self, keyPath: \.data)
+            publishChanges(from: old)
+        }
+    }
+
+    // Narrow change tokens (see AppStoreObservation.swift).
+    @ObservationIgnored var cardSignals: [UUID: StoreSignal] = [:]
+    @ObservationIgnored var boardSignals: [UUID: StoreSignal] = [:]
+    @ObservationIgnored var layoutSignals: [UUID: StoreSignal] = [:]
+    @ObservationIgnored var summaries: [UUID: BoardSummary] = [:]
+    /// Bumped when a board is added or removed, its order changes, or it turns Linear/personal.
+    @ObservationIgnored let boardListSignal = StoreSignal()
+    /// Bumped when any card is added or removed (what a lookup of a missing card waits on).
+    @ObservationIgnored let cardSetSignal = StoreSignal()
+    /// What the sidebar lists under Agents (ids by group), what the menu bar counts. Assigned only when it changed.
+    var agentGroups: [AgentGroupEntry] = []
+    var needingUserIDs: [UUID] = []
     var selectedBoardID: UUID?
     var selectedCardID: UUID?
     /// Whether the board's master chat panel is open (not persisted).
@@ -28,19 +62,20 @@ final class AppStore {
         self.iconsDirectory = url.deletingLastPathComponent().appendingPathComponent("icons", isDirectory: true)
         if let raw = try? Data(contentsOf: url) {
             if let decoded = try? AppStore.decoder.decode(AppData.self, from: raw) {
-                data = decoded
+                storage = decoded
             } else {
                 // Never overwrite data we couldn't read: keep a copy next to it.
                 let backup = url.deletingPathExtension()
                     .appendingPathExtension("unreadable-\(Int(Date.now.timeIntervalSince1970)).json")
                 try? FileManager.default.copyItem(at: url, to: backup)
-                data = AppData()
+                storage = AppData()
             }
         } else {
-            data = AppData()
+            storage = AppData()
         }
-        if data.boards.isEmpty { seed() }
-        selectedBoardID = data.boards.sorted { $0.sortOrder < $1.sortOrder }.first?.id
+        if live.boards.isEmpty { seed() }
+        selectedBoardID = live.boards.sorted { $0.sortOrder < $1.sortOrder }.first?.id
+        refreshAggregates()
     }
 
     /// A read-only stand-in for `other`, as it is now: what a hidden board canvas reads so later changes to
@@ -48,9 +83,11 @@ final class AppStore {
     init(frozenCopyOf other: AppStore) {
         fileURL = other.fileURL
         iconsDirectory = other.iconsDirectory
-        data = other.data
+        storage = other.storage
         selectedBoardID = other.selectedBoardID
         selectedCardID = other.selectedCardID
+        agentGroups = other.agentGroups
+        needingUserIDs = other.needingUserIDs
     }
 
     static func defaultFileURL() -> URL {
@@ -88,9 +125,9 @@ final class AppStore {
 
     private func seed() {
         let chores = Board(name: "Chores", symbol: "house", columns: Board.personalColumns(), sortOrder: 0)
-        data.boards = [chores]
+        live.boards = [chores]
         let todo = chores.columns[0].id
-        data.cards = [
+        live.cards = [
             Card(boardID: chores.id, columnID: todo, title: "Drag me to Doing", sortOrder: 0),
             Card(boardID: chores.id, columnID: todo, title: "Make a Linear board from the + button",
                  notes: "Add your Linear API key in Settings (⌘,) first.", sortOrder: 1),
@@ -102,7 +139,7 @@ final class AppStore {
 
     func save() {
         saveTask?.cancel()
-        let snapshot = data
+        let snapshot = live
         let url = fileURL
         saveTask = Task.detached(priority: .utility) {
             try? await Task.sleep(for: .milliseconds(300))
@@ -115,37 +152,67 @@ final class AppStore {
 
     func saveNow() {
         saveTask?.cancel()
-        if let raw = try? AppStore.encoder.encode(data) {
+        if let raw = try? AppStore.encoder.encode(live) {
             try? raw.write(to: fileURL, options: .atomic)
         }
     }
 
     // MARK: Queries
 
-    var boards: [Board] { data.boards.sorted { $0.sortOrder < $1.sortOrder } }
+    var boards: [Board] {
+        boardListSignal.track()
+        let list = storage.boards.sorted { $0.sortOrder < $1.sortOrder }
+        for b in list { boardSignal(b.id).track() }
+        return list
+    }
+
+    /// The board in order, personal then linked, as ids: tracks only membership/order changes.
+    func boardIDs(linked: Bool) -> [UUID] {
+        boardListSignal.track()
+        return storage.boards.sorted { $0.sortOrder < $1.sortOrder }.filter { $0.isLinear == linked }.map(\.id)
+    }
 
     func board(_ id: UUID?) -> Board? {
         guard let id else { return nil }
-        return data.boards.first { $0.id == id }
+        guard let b = storage.boards.first(where: { $0.id == id }) else { boardListSignal.track(); return nil }
+        boardSignal(id).track()
+        return b
     }
 
     func card(_ id: UUID?) -> Card? {
         guard let id else { return nil }
-        return data.cards.first { $0.id == id }
+        guard let c = storage.cards.first(where: { $0.id == id }) else { cardSetSignal.track(); return nil }
+        cardSignal(id).track()
+        return c
+    }
+
+    /// The ids of a column's cards in order: tracks only the board's card layout, not the cards themselves.
+    func cardIDs(in boardID: UUID, column columnID: UUID) -> [UUID] {
+        layoutSignal(boardID).track()
+        return storage.cards
+            .filter { $0.boardID == boardID && $0.columnID == columnID && !$0.pendingArchive }
+            .sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
     }
 
     func cards(in boardID: UUID, column columnID: UUID) -> [Card] {
-        data.cards
+        layoutSignal(boardID).track()
+        let list = storage.cards
             .filter { $0.boardID == boardID && $0.columnID == columnID && !$0.pendingArchive }
             .sorted { $0.sortOrder < $1.sortOrder }
+        for c in list { cardSignal(c.id).track() }
+        return list
     }
 
     func cards(in boardID: UUID) -> [Card] {
-        data.cards.filter { $0.boardID == boardID && !$0.pendingArchive }
+        layoutSignal(boardID).track()
+        let list = storage.cards.filter { $0.boardID == boardID && !$0.pendingArchive }
+        for c in list { cardSignal(c.id).track() }
+        return list
     }
 
     var cardsWithAgents: [Card] {
-        data.cards.filter { $0.agent != nil && !$0.pendingArchive }
+        access(keyPath: \.data)
+        return live.cards.filter { $0.agent != nil && !$0.pendingArchive }
     }
 
     var cardsNeedingInput: [Card] {
@@ -228,11 +295,11 @@ final class AppStore {
     /// T3's latest finish and visit times for each agent card; saves only when something changed.
     func applyT3Visits(_ visits: [String: T3Visits.Visit]) {
         var changed = false
-        for i in data.cards.indices {
-            guard let a = data.cards[i].agent, let v = visits[a.threadID] else { continue }
+        for i in live.cards.indices {
+            guard let a = live.cards[i].agent, let v = visits[a.threadID] else { continue }
             if a.lastFinishedAt != v.finishedAt || a.lastVisitedAt != v.visitedAt {
-                data.cards[i].agent?.lastFinishedAt = v.finishedAt
-                data.cards[i].agent?.lastVisitedAt = v.visitedAt
+                live.cards[i].agent?.lastFinishedAt = v.finishedAt
+                live.cards[i].agent?.lastVisitedAt = v.visitedAt
                 changed = true
             }
         }
@@ -260,26 +327,26 @@ final class AppStore {
     @discardableResult
     func addBoard(_ board: Board) -> Board {
         var b = board
-        b.sortOrder = (data.boards.map(\.sortOrder).max() ?? -1) + 1
-        data.boards.append(b)
+        b.sortOrder = (live.boards.map(\.sortOrder).max() ?? -1) + 1
+        live.boards.append(b)
         selectedBoardID = b.id
         save()
         return b
     }
 
     func updateBoard(_ board: Board) {
-        guard let i = data.boards.firstIndex(where: { $0.id == board.id }) else { return }
-        let oldIcon = data.boards[i].icon
-        data.boards[i] = board
+        guard let i = live.boards.firstIndex(where: { $0.id == board.id }) else { return }
+        let oldIcon = live.boards[i].icon
+        live.boards[i] = board
         removeIconFile(replaced: oldIcon, by: board.icon)
         save()
     }
 
     /// Set or clear a board's icon. A replaced image file is deleted.
     func setIcon(_ icon: BoardIcon?, for boardID: UUID) {
-        guard let i = data.boards.firstIndex(where: { $0.id == boardID }) else { return }
-        let oldIcon = data.boards[i].icon
-        data.boards[i].icon = icon
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        let oldIcon = live.boards[i].icon
+        live.boards[i].icon = icon
         removeIconFile(replaced: oldIcon, by: icon)
         save()
     }
@@ -298,11 +365,11 @@ final class AppStore {
 
     /// Set the labels for agent PRs (empty clears them). A change clears the last labelling error.
     func setPRLabels(_ labels: [String], for boardID: UUID) {
-        guard let i = data.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
         let new = labels.isEmpty ? nil : labels
-        guard data.boards[i].prLabels != new else { return }
-        data.boards[i].prLabels = new
-        data.boards[i].prLabelError = nil
+        guard live.boards[i].prLabels != new else { return }
+        live.boards[i].prLabels = new
+        live.boards[i].prLabelError = nil
         save()
     }
 
@@ -310,63 +377,63 @@ final class AppStore {
     /// Returns the canvas as stored.
     @discardableResult
     func linkCanvas(id: String, title: String?, to boardID: UUID) -> LinkedCanvas? {
-        guard let i = data.boards.firstIndex(where: { $0.id == boardID }) else { return nil }
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return nil }
         let name = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var list = data.boards[i].linkedCanvases
+        var list = live.boards[i].linkedCanvases
         if let j = list.firstIndex(where: { $0.id == id }) {
             if !name.isEmpty && list[j].title != name { list[j].title = name }
         } else {
             list.append(LinkedCanvas(id: id, title: name.isEmpty ? "Canvas" : name))
         }
-        data.boards[i].canvases = list
+        live.boards[i].canvases = list
         save()
         return list.first { $0.id == id }
     }
 
     func unlinkCanvas(id: String, from boardID: UUID) {
-        guard let i = data.boards.firstIndex(where: { $0.id == boardID }),
-              data.boards[i].linkedCanvases.contains(where: { $0.id == id }) else { return }
-        let list = data.boards[i].linkedCanvases.filter { $0.id != id }
-        data.boards[i].canvases = list.isEmpty ? nil : list
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              live.boards[i].linkedCanvases.contains(where: { $0.id == id }) else { return }
+        let list = live.boards[i].linkedCanvases.filter { $0.id != id }
+        live.boards[i].canvases = list.isEmpty ? nil : list
         save()
     }
 
     func setPRLabelError(_ error: String?, for boardID: UUID) {
-        guard let i = data.boards.firstIndex(where: { $0.id == boardID }), data.boards[i].prLabelError != error else { return }
-        data.boards[i].prLabelError = error
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }), live.boards[i].prLabelError != error else { return }
+        live.boards[i].prLabelError = error
         save()
     }
 
     /// Set a card's PR labels: nil uses the board's, empty means none. Replaces any legacy extra labels.
     func setPRLabelOverride(_ labels: [String]?, cardID: UUID) {
-        guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
         let new = labels.map(PRLabelLogic.normalize)
-        guard data.cards[i].prLabelOverride != new || data.cards[i].prLabels != nil else { return }
-        data.cards[i].prLabelOverride = new
-        data.cards[i].prLabels = nil
+        guard live.cards[i].prLabelOverride != new || live.cards[i].prLabels != nil else { return }
+        live.cards[i].prLabelOverride = new
+        live.cards[i].prLabels = nil
         save()
     }
 
     /// Remember that a card's PR got its labels.
     func markPRLabelled(_ url: String, cardID: UUID) {
-        guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
-        var list = data.cards[i].labelledPRs ?? []
+        guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        var list = live.cards[i].labelledPRs ?? []
         guard !list.contains(url) else { return }
         list.append(url)
-        data.cards[i].labelledPRs = list
+        live.cards[i].labelledPRs = list
         save()
     }
 
     func setMaster(_ master: MasterLink?, for boardID: UUID) {
-        guard let i = data.boards.firstIndex(where: { $0.id == boardID }) else { return }
-        data.boards[i].master = master
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        live.boards[i].master = master
         save()
     }
 
     func deleteBoard(_ id: UUID) {
         if let name = board(id)?.icon?.imageFileName { BoardIcons.remove(fileName: name, in: iconsDirectory) }
-        data.boards.removeAll { $0.id == id }
-        data.cards.removeAll { $0.boardID == id }
+        live.boards.removeAll { $0.id == id }
+        live.cards.removeAll { $0.boardID == id }
         if selectedBoardID == id { selectedBoardID = boards.first?.id }
         save()
     }
@@ -375,7 +442,7 @@ final class AppStore {
         var ordered = boards
         ordered.move(fromOffsets: source, toOffset: destination)
         for (i, b) in ordered.enumerated() {
-            if let j = data.boards.firstIndex(where: { $0.id == b.id }) { data.boards[j].sortOrder = Double(i) }
+            if let j = live.boards.firstIndex(where: { $0.id == b.id }) { live.boards[j].sortOrder = Double(i) }
         }
         save()
     }
@@ -416,11 +483,11 @@ final class AppStore {
 
     /// Reorder a board's columns by index into `Board.columns` (hidden ones included).
     func moveColumns(boardID: UUID, from source: IndexSet, to destination: Int) {
-        guard let bi = data.boards.firstIndex(where: { $0.id == boardID }) else { return }
-        var columns = data.boards[bi].columns
+        guard let bi = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        var columns = live.boards[bi].columns
         columns.move(fromOffsets: source, toOffset: destination)
-        guard columns != data.boards[bi].columns else { return }
-        data.boards[bi].columns = columns
+        guard columns != live.boards[bi].columns else { return }
+        live.boards[bi].columns = columns
         save()
     }
 
@@ -439,7 +506,7 @@ final class AppStore {
                         priority: priority, sortOrder: maxOrder + 1)
         if board.isLinear && localOnly { card.localOnly = true }
         card.dirty = Self.syncs(card, board)
-        data.cards.append(card)
+        live.cards.append(card)
         touched(board, syncing: card.dirty)
         return card
     }
@@ -453,12 +520,12 @@ final class AppStore {
     /// creates its issue. Returns false if the card isn't local-only on a Linear board.
     @discardableResult
     func createLinearTicket(for cardID: UUID) -> Bool {
-        guard let i = data.cards.firstIndex(where: { $0.id == cardID }), data.cards[i].isLocalOnly,
-              data.cards[i].linear == nil, !data.cards[i].pendingArchive,
-              let b = board(data.cards[i].boardID), b.isLinear else { return false }
-        data.cards[i].localOnly = nil
-        data.cards[i].dirty = true
-        data.cards[i].updatedAt = .now
+        guard let i = live.cards.firstIndex(where: { $0.id == cardID }), live.cards[i].isLocalOnly,
+              live.cards[i].linear == nil, !live.cards[i].pendingArchive,
+              let b = board(live.cards[i].boardID), b.isLinear else { return false }
+        live.cards[i].localOnly = nil
+        live.cards[i].dirty = true
+        live.cards[i].updatedAt = .now
         touched(b)
         return true
     }
@@ -476,10 +543,10 @@ final class AppStore {
     /// - With `moveTo` a Linear board (from a personal board): the card moves there (keeping its agent, see `moved`)
     ///   and links as on a Linear board. A personal copy of the issue elsewhere doesn't block; a synced one does.
     func linkLinearIssue(cardID: UUID, issue: LinearIssueDetail, useTicketTitle: Bool, moveTo targetID: UUID? = nil) throws {
-        guard let i = data.cards.firstIndex(where: { $0.id == cardID }), !data.cards[i].pendingArchive else {
+        guard let i = live.cards.firstIndex(where: { $0.id == cardID }), !live.cards[i].pendingArchive else {
             throw LinearError(message: "That card no longer exists.")
         }
-        guard let current = board(data.cards[i].boardID) else { throw LinearError(message: "That board no longer exists.") }
+        guard let current = board(live.cards[i].boardID) else { throw LinearError(message: "That board no longer exists.") }
         var board = current
         if let targetID, targetID != current.id {
             guard let target = self.board(targetID) else { throw LinearError(message: "That board no longer exists.") }
@@ -488,26 +555,26 @@ final class AppStore {
             }
             board = target
         }
-        if data.cards.contains(where: { $0.id != cardID && $0.pendingArchive && $0.linear?.issueID == issue.id }) {
+        if live.cards.contains(where: { $0.id != cardID && $0.pendingArchive && $0.linear?.issueID == issue.id }) {
             throw LinearError(message: "\(issue.identifier) was just deleted here and is still being archived in Linear. "
                               + "Try again after the next sync.")
         }
         guard board.isLinear else {
-            let referenced = try LinearImport.referenced(data.cards[i], to: issue, useTicketTitle: useTicketTitle)
-            if let other = data.cards.first(where: { $0.id != cardID && $0.boardID == board.id && !$0.pendingArchive
+            let referenced = try LinearImport.referenced(live.cards[i], to: issue, useTicketTitle: useTicketTitle)
+            if let other = live.cards.first(where: { $0.id != cardID && $0.boardID == board.id && !$0.pendingArchive
                                                      && $0.linearIssue?.issueID == issue.id }) {
                 throw LinearError(message: "\(issue.identifier) is already on this board (card \"\(other.title)\").")
             }
-            data.cards[i] = referenced
+            live.cards[i] = referenced
             save()
             return
         }
-        let moving = board.id == current.id ? data.cards[i]
-            : try Self.moved(data.cards[i], from: current, to: board, cards: data.cards)
+        let moving = board.id == current.id ? live.cards[i]
+            : try Self.moved(live.cards[i], from: current, to: board, cards: live.cards)
         let linked = try LinearImport.linked(moving, to: issue, board: board, useTicketTitle: useTicketTitle) {
-            column in Self.topSortOrder(data.cards, boardID: board.id, columnID: column, excluding: cardID)
+            column in Self.topSortOrder(live.cards, boardID: board.id, columnID: column, excluding: cardID)
         }
-        if let other = data.cards.first(where: { $0.id != cardID && $0.linear?.issueID == issue.id }) {
+        if let other = live.cards.first(where: { $0.id != cardID && $0.linear?.issueID == issue.id }) {
             if other.boardID == board.id {
                 let here = board.id == current.id ? "this board" : "\"\(board.name)\""
                 throw LinearError(message: "\(issue.identifier) is already on \(here) (card \"\(other.title)\").")
@@ -515,7 +582,7 @@ final class AppStore {
             let name = self.board(other.boardID)?.name ?? "another board"
             throw LinearError(message: "\(issue.identifier) already syncs on \"\(name)\" (card \"\(other.title)\").")
         }
-        data.cards[i] = linked
+        live.cards[i] = linked
         save()
     }
 
@@ -530,7 +597,7 @@ final class AppStore {
 
     /// A card (other than `except`) that syncs with the Linear issue `issueID`.
     func cardSyncing(issueID: String, except: UUID? = nil) -> Card? {
-        data.cards.first { $0.id != except && $0.linear?.issueID == issueID }
+        live.cards.first { $0.id != except && $0.linear?.issueID == issueID }
     }
 
     /// `card` moved from board `from` to board `to`, into the column with the same role (else To Do, else the first
@@ -563,29 +630,29 @@ final class AppStore {
 
     /// Remember the New T3 Session / Import T3 Session "Create Linear ticket" choice for a Linear board.
     func setCreateTicketForSessions(_ on: Bool, for boardID: UUID) {
-        guard let i = data.boards.firstIndex(where: { $0.id == boardID }), data.boards[i].isLinear,
-              data.boards[i].createsTicketsForSessions != on else { return }
-        data.boards[i].createTicketForSessions = on ? nil : false
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }), live.boards[i].isLinear,
+              live.boards[i].createsTicketsForSessions != on else { return }
+        live.boards[i].createTicketForSessions = on ? nil : false
         save()
     }
 
     /// Replace a card with an edited copy (from the detail view).
     func updateCard(_ card: Card) {
-        guard let i = data.cards.firstIndex(where: { $0.id == card.id }) else { return }
-        let old = data.cards[i]
+        guard let i = live.cards.firstIndex(where: { $0.id == card.id }) else { return }
+        let old = live.cards[i]
         var c = card
         // Only addCard and createLinearTicket set this: a stale copy must not make a synced card local again.
         c.localOnly = old.localOnly
         let contentChanged = old.title != c.title || old.notes != c.notes || old.priority != c.priority
             || old.dueDate != c.dueDate || old.columnID != c.columnID
         if old.columnID != c.columnID {
-            c.sortOrder = Self.topSortOrder(data.cards, boardID: c.boardID, columnID: c.columnID, excluding: c.id)
+            c.sortOrder = Self.topSortOrder(live.cards, boardID: c.boardID, columnID: c.columnID, excluding: c.id)
         }
         if contentChanged {
             c.updatedAt = .now
             if Self.syncs(c, board(c.boardID)) { c.dirty = true }
         }
-        data.cards[i] = c
+        live.cards[i] = c
         if contentChanged, let b = board(c.boardID) { touched(b, syncing: c.dirty) } else { save() }
     }
 
@@ -597,30 +664,30 @@ final class AppStore {
     /// Auto-moves, Linear pulls and MCP moves leave that alone.
     func moveCard(_ cardID: UUID, toColumn columnID: UUID, before beforeCardID: UUID? = nil,
                   byUser: Bool = false, dropped: Bool = false, by: String? = nil) {
-        guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
-        let boardID = data.cards[i].boardID
-        let fromColumn = data.cards[i].columnID
+        guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        let boardID = live.cards[i].boardID
+        let fromColumn = live.cards[i].columnID
         if fromColumn != columnID && !dropped {
-            data.cards[i].sortOrder = Self.topSortOrder(data.cards, boardID: boardID, columnID: columnID, excluding: cardID)
+            live.cards[i].sortOrder = Self.topSortOrder(live.cards, boardID: boardID, columnID: columnID, excluding: cardID)
         } else {
             var siblings = cards(in: boardID, column: columnID).filter { $0.id != cardID }
             let insertAt = beforeCardID.flatMap { id in siblings.firstIndex { $0.id == id } } ?? siblings.count
-            siblings.insert(data.cards[i], at: insertAt)
+            siblings.insert(live.cards[i], at: insertAt)
             for (n, s) in siblings.enumerated() {
-                if let j = data.cards.firstIndex(where: { $0.id == s.id }) { data.cards[j].sortOrder = Double(n) }
+                if let j = live.cards.firstIndex(where: { $0.id == s.id }) { live.cards[j].sortOrder = Double(n) }
             }
         }
         guard fromColumn != columnID else { save(); return }
-        data.cards[i].columnID = columnID
-        data.cards[i].updatedAt = .now
+        live.cards[i].columnID = columnID
+        live.cards[i].updatedAt = .now
         if let b = board(boardID) {
-            Self.noteMove(&data.cards[i], from: fromColumn, board: b, by: by ?? (byUser ? "you" : "Clawban"))
+            Self.noteMove(&live.cards[i], from: fromColumn, board: b, by: by ?? (byUser ? "you" : "Clawban"))
         }
         // The move is pushed to Linear, so Linear will agree with the card again.
-        data.cards[i].linear?.pinnedStateID = nil
-        if byUser, let b = board(boardID) { Self.stopAutoMoveIfReopened(&data.cards[i], from: fromColumn, board: b) }
-        let syncs = Self.syncs(data.cards[i], board(boardID))
-        if syncs { data.cards[i].dirty = true }
+        live.cards[i].linear?.pinnedStateID = nil
+        if byUser, let b = board(boardID) { Self.stopAutoMoveIfReopened(&live.cards[i], from: fromColumn, board: b) }
+        let syncs = Self.syncs(live.cards[i], board(boardID))
+        if syncs { live.cards[i].dirty = true }
         if let b = board(boardID) { touched(b, syncing: syncs) }
     }
 
@@ -640,21 +707,21 @@ final class AppStore {
 
     /// A card reopened out of Done (its thread was unsettled): auto-move turns off, so only the user puts it back in Done.
     func stopAutoMoveAfterReopen(cardID: UUID) {
-        guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
-        data.cards[i].autoMove = false
-        data.cards[i].autoMoveOffByMove = true
+        guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        live.cards[i].autoMove = false
+        live.cards[i].autoMoveOffByMove = true
         save()
     }
 
     /// The card's "Auto-move with agent" toggle. On follows the board again.
     func setAutoMove(_ on: Bool, cardID: UUID) {
-        guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
-        data.cards[i].autoMove = on ? nil : false
-        data.cards[i].autoMoveOffByMove = nil
+        guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        live.cards[i].autoMove = on ? nil : false
+        live.cards[i].autoMoveOffByMove = nil
         // Turned back on: follow Linear again, catching up with a status change made while pinned.
-        if on, let stateID = data.cards[i].linear?.pinnedStateID {
-            data.cards[i].linear?.pinnedStateID = nil
-            let card = data.cards[i]
+        if on, let stateID = live.cards[i].linear?.pinnedStateID {
+            live.cards[i].linear?.pinnedStateID = nil
+            let card = live.cards[i]
             if let col = board(card.boardID)?.columns.first(where: { $0.linearStateID == stateID }), col.id != card.columnID {
                 save()
                 moveCard(cardID, toColumn: col.id, by: "turning auto-move back on (follows Linear)")
@@ -665,9 +732,11 @@ final class AppStore {
     }
 
     /// The column Linear has a pinned card in, when that differs from where the card sits.
-    func pinnedLinearColumn(_ card: Card) -> BoardColumn? {
+    func pinnedLinearColumn(_ card: Card) -> BoardColumn? { Self.pinnedLinearColumn(card, board(card.boardID)) }
+
+    nonisolated static func pinnedLinearColumn(_ card: Card, _ board: Board?) -> BoardColumn? {
         guard card.autoMove == false, let stateID = card.linear?.pinnedStateID,
-              let col = board(card.boardID)?.columns.first(where: { $0.linearStateID == stateID }),
+              let col = board?.columns.first(where: { $0.linearStateID == stateID }),
               col.id != card.columnID else { return nil }
         return col
     }
@@ -689,13 +758,13 @@ final class AppStore {
     }
 
     func deleteCard(_ id: UUID) {
-        guard let i = data.cards.firstIndex(where: { $0.id == id }) else { return }
-        if data.cards[i].linear != nil && !data.cards[i].isLocalOnly {
+        guard let i = live.cards.firstIndex(where: { $0.id == id }) else { return }
+        if live.cards[i].linear != nil && !live.cards[i].isLocalOnly {
             // Keep a tombstone until the sync engine archives the issue in Linear.
-            data.cards[i].pendingArchive = true
+            live.cards[i].pendingArchive = true
             onLocalLinearChange?()
         } else {
-            data.cards.remove(at: i)
+            live.cards.remove(at: i)
         }
         if selectedCardID == id { selectedCardID = nil }
         save()
@@ -707,16 +776,16 @@ final class AppStore {
     @discardableResult
     func importLinearIssue(_ issue: LinearIssueDetail, boardID: UUID, columnID: UUID? = nil) throws -> LinearImport.Outcome {
         guard let board = board(boardID) else { throw LinearError(message: "That board no longer exists.") }
-        if let existing = data.cards.first(where: { $0.boardID == boardID && !$0.pendingArchive
+        if let existing = live.cards.first(where: { $0.boardID == boardID && !$0.pendingArchive
                                                     && $0.linearIssue?.issueID == issue.id }) {
             selectedCardID = existing.id
             return .existing(existing)
         }
-        if data.cards.contains(where: { $0.pendingArchive && $0.linear?.issueID == issue.id }) {
+        if live.cards.contains(where: { $0.pendingArchive && $0.linear?.issueID == issue.id }) {
             throw LinearError(message: "\(issue.identifier) was just deleted here and is still being archived in Linear. "
                               + "Try again after the next sync.")
         }
-        if board.isLinear, let other = data.cards.first(where: { $0.linear?.issueID == issue.id }) {
+        if board.isLinear, let other = live.cards.first(where: { $0.linear?.issueID == issue.id }) {
             // Sync matches synced cards by issue across boards, so a second synced copy would fight the first.
             let name = self.board(other.boardID)?.name ?? "another board"
             throw LinearError(message: "\(issue.identifier) already syncs on \"\(name)\". Import it onto a personal board instead.")
@@ -728,7 +797,7 @@ final class AppStore {
             // Landed in another column (the issue state's): put it at the end of that one.
             card.sortOrder = (cards(in: boardID, column: card.columnID).map(\.sortOrder).max() ?? -1) + 1
         }
-        data.cards.append(card)
+        live.cards.append(card)
         selectedCardID = card.id
         save()
         return .added(card)
@@ -777,7 +846,7 @@ final class AppStore {
         card.masterHandsOff = handsOff ? true : nil
         card.titleFollowsThread = true
         updateCard(card)
-        if let i = data.boards.firstIndex(where: { $0.id == boardID }) { data.boards[i].lastTaskProjectID = t3.projectID }
+        if let i = live.boards.firstIndex(where: { $0.id == boardID }) { live.boards[i].lastTaskProjectID = t3.projectID }
         save()
         return card
     }
@@ -791,7 +860,7 @@ final class AppStore {
     func importT3Thread(_ thread: T3ThreadSummary, t3: T3Link, boardID: UUID, columnID: UUID? = nil,
                         createLinearIssue: Bool? = nil) throws -> Card {
         guard let b = board(boardID) else { throw T3Error(message: "That board no longer exists.") }
-        switch T3Import.claims(data)[T3Import.key(thread.id)] {
+        switch T3Import.claims(live)[T3Import.key(thread.id)] {
         case .master(_, let name):
             throw T3Error(message: "That thread is the master of \"\(name)\", so it can't be a card.")
         case .card(let cardID, _, let name):
@@ -816,12 +885,12 @@ final class AppStore {
     }
 
     func setAgent(_ agent: CardAgent?, for cardID: UUID) {
-        guard let i = data.cards.firstIndex(where: { $0.id == cardID }) else { return }
-        if let old = data.cards[i].agent, old.threadID != agent?.threadID, agent != nil {
-            data.cards[i].pastThreadIDs = ThreadSwitch.remember(old.threadID, in: data.cards[i].pastThreadIDs,
+        guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        if let old = live.cards[i].agent, old.threadID != agent?.threadID, agent != nil {
+            live.cards[i].pastThreadIDs = ThreadSwitch.remember(old.threadID, in: live.cards[i].pastThreadIDs,
                                                                  current: agent?.threadID)
         }
-        data.cards[i].agent = agent
+        live.cards[i].agent = agent
         save()
     }
 
@@ -834,7 +903,7 @@ final class AppStore {
     // MARK: Sync engine access (no dirty marking)
 
     func syncMutate(_ body: (inout AppData) -> Void) {
-        body(&data)
+        body(&live)
         save()
     }
 }

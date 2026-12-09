@@ -112,68 +112,21 @@ enum AgentSearchRequest {
     }
 }
 
-struct SidebarView: View {
+/// One row of the sidebar's Agents section. Reads its own card, so one agent updating redraws only its row.
+struct AgentRow: View {
     @Environment(AppStore.self) private var store
-    @Environment(LinearSync.self) private var linear
     @Environment(AgentMonitor.self) private var agents
-    @Binding var showingNewBoard: Bool
-    @Binding var editingBoard: Board?
-    @State private var confirmDelete: Board?
+    var cardID: UUID
 
     var body: some View {
-        @Bindable var store = store
-        List(selection: $store.selectedBoardID) {
-            let personal = store.boards.filter { !$0.isLinear }
-            let linked = store.boards.filter(\.isLinear)
-            Section("Boards") {
-                ForEach(personal) { row($0) }
-                    .onMove { from, to in move(personal, from, to) }
-            }
-            if !linked.isEmpty {
-                Section("Linear") {
-                    ForEach(linked) { row($0) }
-                        .onMove { from, to in move(linked, from, to) }
-                }
-            }
-            ForEach(store.agentCardsByGroup, id: \.group) { entry in
-                Section {
-                    ForEach(entry.cards) { agentRow($0) }
-                } header: {
-                    Text("\(entry.group.title) · \(entry.cards.count)")
-                }
-            }
-        }
-        .listStyle(.sidebar)
-        // Backstop: if a click still selects an agent row (its id isn't a board), undo that and treat it as the click.
-        .onChange(of: store.selectedBoardID) { old, new in
-            guard let new, store.board(new) == nil, let card = store.card(new) else { return }
-            store.selectedBoardID = old
-            openAgent(card)
-        }
-        .scrollContentBackground(.hidden)
-        .background(Theme.sidebar)
-        .safeAreaInset(edge: .bottom) { statusFooter }
-        .toolbar {
-            ToolbarItem {
-                Button { showingNewBoard = true } label: { Label("New Board", systemImage: "plus") }
-                    .help("New board (⇧⌘N)")
-            }
-        }
-        .confirmationDialog("Delete “\(confirmDelete?.name ?? "")”?", isPresented: Binding(
-            get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), presenting: confirmDelete) { b in
-            Button("Delete Board", role: .destructive) { store.deleteBoard(b.id) }
-        } message: { b in
-            Text(b.isLinear
-                 ? "Removes the board from Clawban. Issues in Linear are not touched."
-                 : "Deletes the board and its cards. This can't be undone.")
-        }
+        if let card = store.card(cardID) { rowContent(card) }
     }
 
     /// Click opens the thread in T3 Code; the board view is one right-click away. To Review rows also get a
     /// trailing Review button, a sibling of the row's button so its click doesn't open T3.
-    private func agentRow(_ card: Card) -> some View {
+    private func rowContent(_ card: Card) -> some View {
         HStack(spacing: 4) {
-            Button { openAgent(card) } label: {
+            Button { Self.open(card, store: store) } label: {
                 let yourTurn = store.awaitsUser(card)
                 HStack(spacing: 6) {
                     if card.agent?.isWorking == true {
@@ -222,7 +175,7 @@ struct SidebarView: View {
     }
 
     /// Open the agent's thread in T3 Code, or show its card when it has no thread link.
-    private func openAgent(_ card: Card) {
+    static func open(_ card: Card, store: AppStore) {
         if card.agent?.hasUnreadFinish() == true { store.markFinishRead(cardID: card.id) }
         if let link = card.agent?.link {
             T3Client.open(link: link)
@@ -248,25 +201,25 @@ struct SidebarView: View {
         guard let bg = card.agent?.backgroundWork, card.agent?.isBackgroundWorking == true else { return action }
         return "T3: Waiting · \(AgentHold.t3Wording(bg))\n\(action)"
     }
+}
 
-    private func move(_ subset: [Board], _ from: IndexSet, _ to: Int) {
-        var ordered = subset
-        ordered.move(fromOffsets: from, toOffset: to)
-        // Sections are filtered separately, so order only has to hold within one.
-        for (i, b) in ordered.enumerated() {
-            var nb = b
-            nb.sortOrder = Double(i)
-            store.updateBoard(nb)
-        }
+/// One board row of the sidebar. Reads its board and summary only, so card churn elsewhere doesn't redraw it.
+struct BoardRow: View {
+    @Environment(AppStore.self) private var store
+    @Environment(LinearSync.self) private var linear
+    var boardID: UUID
+    @Binding var editingBoard: Board?
+    @Binding var confirmDelete: Board?
+
+    var body: some View {
+        if let board = store.board(boardID) { rowContent(board) }
     }
 
     @ViewBuilder
-    private func row(_ board: Board) -> some View {
-        let count = store.cards(in: board.id).filter { c in
-            let role = board.columns.first { $0.id == c.columnID }?.role
-            return role != .done && role != .canceled
-        }.count
-        let waiting = board.cardsNeedingUser(store.cards(in: board.id)).count
+    private func rowContent(_ board: Board) -> some View {
+        let summary = store.summary(for: board.id)
+        let count = summary.openCount
+        let waiting = summary.needingUserIDs.count
         Label {
             HStack {
                 Text(board.name).lineLimit(1)
@@ -296,6 +249,75 @@ struct SidebarView: View {
             }
             Divider()
             Button("Delete Board…", role: .destructive) { confirmDelete = board }
+        }
+    }
+}
+
+struct SidebarView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(LinearSync.self) private var linear
+    @Environment(AgentMonitor.self) private var agents
+    @Binding var showingNewBoard: Bool
+    @Binding var editingBoard: Board?
+    @State private var confirmDelete: Board?
+
+    var body: some View {
+        @Bindable var store = store
+        List(selection: $store.selectedBoardID) {
+            let personal = store.boardIDs(linked: false)
+            let linked = store.boardIDs(linked: true)
+            Section("Boards") {
+                ForEach(personal, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
+                    .onMove { from, to in move(personal, from, to) }
+            }
+            if !linked.isEmpty {
+                Section("Linear") {
+                    ForEach(linked, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
+                        .onMove { from, to in move(linked, from, to) }
+                }
+            }
+            ForEach(store.agentGroups) { entry in
+                Section {
+                    ForEach(entry.ids, id: \.self) { AgentRow(cardID: $0) }
+                } header: {
+                    Text("\(entry.group.title) · \(entry.ids.count)")
+                }
+            }
+        }
+        .listStyle(.sidebar)
+        // Backstop: if a click still selects an agent row (its id isn't a board), undo that and treat it as the click.
+        .onChange(of: store.selectedBoardID) { old, new in
+            guard let new, store.board(new) == nil, let card = store.card(new) else { return }
+            store.selectedBoardID = old
+            AgentRow.open(card, store: store)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Theme.sidebar)
+        .safeAreaInset(edge: .bottom) { statusFooter }
+        .toolbar {
+            ToolbarItem {
+                Button { showingNewBoard = true } label: { Label("New Board", systemImage: "plus") }
+                    .help("New board (⇧⌘N)")
+            }
+        }
+        .confirmationDialog("Delete “\(confirmDelete?.name ?? "")”?", isPresented: Binding(
+            get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), presenting: confirmDelete) { b in
+            Button("Delete Board", role: .destructive) { store.deleteBoard(b.id) }
+        } message: { b in
+            Text(b.isLinear
+                 ? "Removes the board from Clawban. Issues in Linear are not touched."
+                 : "Deletes the board and its cards. This can't be undone.")
+        }
+    }
+
+    private func move(_ subset: [UUID], _ from: IndexSet, _ to: Int) {
+        var ordered = subset
+        ordered.move(fromOffsets: from, toOffset: to)
+        // Sections are filtered separately, so order only has to hold within one.
+        for (i, id) in ordered.enumerated() {
+            guard var nb = store.board(id) else { continue }
+            nb.sortOrder = Double(i)
+            store.updateBoard(nb)
         }
     }
 

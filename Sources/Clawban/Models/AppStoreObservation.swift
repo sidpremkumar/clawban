@@ -1,0 +1,217 @@
+import Foundation
+import Observation
+
+/// A change token. A view's body calls `track()`; the store `bump()`s it when what it stands for changed.
+/// Small and separate so a view depends on exactly the pieces of the store it reads.
+@Observable
+final class StoreSignal {
+    private var version = 0
+    func track() { _ = version }
+    func bump() { version &+= 1 }
+}
+
+/// What the board chrome (sidebar row, stats bar, toolbar) needs from a board's cards. Every field is assigned only
+/// when its value changed, so a card's agent updating re-evaluates only the views whose summary value moved.
+@Observable
+final class BoardSummary {
+    struct PRRef: Equatable {
+        let cardID: UUID
+        let ref: PullRequestRef
+    }
+
+    /// Plain values of the summary: what `BoardSummary.apply` compares field by field.
+    struct Values: Equatable {
+        var openCount = 0
+        var cardIDs: Set<UUID> = []
+        var needingUserIDs: [UUID] = []
+        var activeIDs: Set<UUID> = []
+        var hasAgentOrT3 = false
+        var firstLinearURL: String?
+        var prRefs: [PRRef] = []
+
+        /// `cards` are the board's cards that aren't pending archive, in store order.
+        init(board: Board, cards: [Card]) {
+            let closed = Set(board.columns.filter { $0.role == .done || $0.role == .canceled }.map(\.id))
+            openCount = cards.filter { !closed.contains($0.columnID) }.count
+            cardIDs = Set(cards.map(\.id))
+            needingUserIDs = board.cardsNeedingUser(cards).map(\.id)
+            activeIDs = Set(cards.filter { $0.agent?.status.isActive == true }.map(\.id))
+            hasAgentOrT3 = cards.contains { $0.agent != nil || $0.t3 != nil }
+            firstLinearURL = cards.compactMap(\.linear).first?.url
+            prRefs = cards.flatMap { c in (c.agent?.pullRequests ?? []).map { PRRef(cardID: c.id, ref: $0) } }
+        }
+    }
+
+    /// Cards not in a Done/Canceled column.
+    private(set) var openCount: Int
+    /// Cards on the board (not pending archive).
+    private(set) var cardIDs: Set<UUID>
+    /// Cards waiting on the user, failed first, then needing input, then "your turn" (`Board.cardsNeedingUser`).
+    private(set) var needingUserIDs: [UUID]
+    /// Cards whose agent is running (`AgentStatus.isActive`).
+    private(set) var activeIDs: Set<UUID>
+    /// Some card has an agent or its own T3 project (the toolbar's PR button).
+    private(set) var hasAgentOrT3: Bool
+    /// The first card's Linear issue URL (the toolbar's "Open in Linear").
+    private(set) var firstLinearURL: String?
+    /// Every PR of the board's agents, by card.
+    private(set) var prRefs: [PRRef]
+
+    init(_ v: Values) {
+        openCount = v.openCount
+        cardIDs = v.cardIDs
+        needingUserIDs = v.needingUserIDs
+        activeIDs = v.activeIDs
+        hasAgentOrT3 = v.hasAgentOrT3
+        firstLinearURL = v.firstLinearURL
+        prRefs = v.prRefs
+    }
+
+    func apply(_ v: Values) {
+        if openCount != v.openCount { openCount = v.openCount }
+        if cardIDs != v.cardIDs { cardIDs = v.cardIDs }
+        if needingUserIDs != v.needingUserIDs { needingUserIDs = v.needingUserIDs }
+        if activeIDs != v.activeIDs { activeIDs = v.activeIDs }
+        if hasAgentOrT3 != v.hasAgentOrT3 { hasAgentOrT3 = v.hasAgentOrT3 }
+        if firstLinearURL != v.firstLinearURL { firstLinearURL = v.firstLinearURL }
+        if prRefs != v.prRefs { prRefs = v.prRefs }
+    }
+}
+
+extension AppStore {
+    /// One group of the sidebar's Agents section: the ids of its cards in store order.
+    struct AgentGroupEntry: Equatable, Identifiable {
+        let group: AgentGroup
+        let ids: [UUID]
+        var id: Int { group.rawValue }
+    }
+
+    // MARK: Signals
+
+    func cardSignal(_ id: UUID) -> StoreSignal {
+        if let s = cardSignals[id] { return s }
+        let s = StoreSignal()
+        cardSignals[id] = s
+        return s
+    }
+
+    func boardSignal(_ id: UUID) -> StoreSignal {
+        if let s = boardSignals[id] { return s }
+        let s = StoreSignal()
+        boardSignals[id] = s
+        return s
+    }
+
+    func layoutSignal(_ boardID: UUID) -> StoreSignal {
+        if let s = layoutSignals[boardID] { return s }
+        let s = StoreSignal()
+        layoutSignals[boardID] = s
+        return s
+    }
+
+    /// The board's summary (see `BoardSummary`), kept current by `publishChanges`. Reading a field registers
+    /// only that field.
+    func summary(for boardID: UUID) -> BoardSummary {
+        if let s = summaries[boardID] { return s }
+        let s = BoardSummary(summaryValues(boardID, in: storage) ?? BoardSummary.Values(board: Board(name: "", columns: []), cards: []))
+        summaries[boardID] = s
+        return s
+    }
+
+    /// Cards waiting on the user, across boards (the menu bar's count).
+    var needingUserCount: Int { needingUserIDs.count }
+
+    private func summaryValues(_ boardID: UUID, in data: AppData) -> BoardSummary.Values? {
+        guard let board = data.boards.first(where: { $0.id == boardID }) else { return nil }
+        return BoardSummary.Values(board: board, cards: data.cards.filter { $0.boardID == boardID && !$0.pendingArchive })
+    }
+
+    // MARK: Publishing
+
+    /// Diff the store against `old` (the state before a mutation) and notify only what changed: the signal of
+    /// each card/board that differs, the board list and the board's card layout when those moved, then the
+    /// derived summaries and aggregates, each only if its value changed.
+    ///
+    /// Everything derived is recomputed on every write, as it was before (a body re-evaluated on every write), so
+    /// the time-based `CardAgent.hasUnreadFinish()` (recently finished) is as fresh as it was.
+    func publishChanges(from old: AppData) {
+        let new = storage
+        var layoutDirty = Set<UUID>()
+        var cardSetChanged = false
+
+        func noteCard(old: Card?, new: Card?) {
+            guard old != new, let id = (new ?? old)?.id else { return }
+            cardSignals[id]?.bump()
+            if let old, let new {
+                if old.boardID != new.boardID || old.columnID != new.columnID || old.sortOrder != new.sortOrder
+                    || old.pendingArchive != new.pendingArchive {
+                    layoutDirty.insert(old.boardID)
+                    layoutDirty.insert(new.boardID)
+                }
+            } else {
+                cardSetChanged = true
+                layoutDirty.insert((old ?? new)!.boardID)
+                if new == nil { cardSignals[id] = nil }
+            }
+        }
+
+        if old.cards.count == new.cards.count, zip(old.cards, new.cards).allSatisfy({ $0.id == $1.id }) {
+            for (o, n) in zip(old.cards, new.cards) { noteCard(old: o, new: n) }
+        } else {
+            let oldByID = Dictionary(old.cards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            let newByID = Dictionary(new.cards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            for (id, o) in oldByID { noteCard(old: o, new: newByID[id]) }
+            for (id, n) in newByID where oldByID[id] == nil { noteCard(old: nil, new: n) }
+        }
+        if cardSetChanged { cardSetSignal.bump() }
+
+        func noteBoard(old: Board?, new: Board?) {
+            guard old != new, let id = (new ?? old)?.id else { return }
+            boardSignals[id]?.bump()
+            if new == nil {
+                boardSignals[id] = nil
+                summaries[id] = nil
+            }
+        }
+        if old.boards.count == new.boards.count, zip(old.boards, new.boards).allSatisfy({ $0.id == $1.id }) {
+            for (o, n) in zip(old.boards, new.boards) { noteBoard(old: o, new: n) }
+        } else {
+            let oldByID = Dictionary(old.boards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            let newByID = Dictionary(new.boards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            for (id, o) in oldByID { noteBoard(old: o, new: newByID[id]) }
+            for (id, n) in newByID where oldByID[id] == nil { noteBoard(old: nil, new: n) }
+        }
+        func listKey(_ d: AppData) -> [BoardListEntry] {
+            d.boards.sorted { $0.sortOrder < $1.sortOrder }.map { BoardListEntry(id: $0.id, isLinear: $0.isLinear) }
+        }
+        if listKey(old) != listKey(new) { boardListSignal.bump() }
+
+        let liveBoardIDs = Set(new.boards.map(\.id))
+        for id in layoutDirty {
+            layoutSignals[id]?.bump()
+            if !liveBoardIDs.contains(id) { layoutSignals[id] = nil }
+        }
+
+        for (id, summary) in summaries {
+            if let v = summaryValues(id, in: new) { summary.apply(v) }
+        }
+        refreshAggregates()
+    }
+
+    private struct BoardListEntry: Equatable {
+        let id: UUID
+        let isLinear: Bool
+    }
+
+    /// The sidebar's agent groups and the menu bar's waiting list, from the cards as they are now.
+    func refreshAggregates() {
+        let inFlight = agentCardsInFlight
+        let groups = AgentGroup.allCases.compactMap { g -> AgentGroupEntry? in
+            let ids = inFlight.filter { agentGroup($0) == g }.map(\.id)
+            return ids.isEmpty ? nil : AgentGroupEntry(group: g, ids: ids)
+        }
+        if groups != agentGroups { agentGroups = groups }
+        let waiting = cardsNeedingUser.map(\.id)
+        if waiting != needingUserIDs { needingUserIDs = waiting }
+    }
+}

@@ -15,13 +15,9 @@ enum T3Visits {
     /// Threads with a run that finished within `window`, by thread id. Missing or unreadable database: empty.
     /// Never writes.
     static func recent() -> [String: Visit] {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(T3Client.stateDBPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            return [:]
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 1000)
+        guard let lease = T3Database.acquire(T3Client.stateDBPath) else { return [:] }
+        defer { lease.release() }
+        let db = lease.db
         let sql = """
             SELECT r.thread_id, MAX(r.completed_at), json_extract(t.payload_json, '$.lastVisitedAt')
             FROM orchestration_v2_projection_runs r

@@ -13,13 +13,9 @@ enum T3BackgroundWork {
     /// The label for what the thread is waiting on, e.g. `Watching PR #25292`, or nil when it isn't waiting.
     /// A missing or unreadable database is nil. Never writes.
     static func label(threadID: String) -> String? {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(T3Client.stateDBPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            return nil
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 1000)
+        guard let lease = T3Database.acquire(T3Client.stateDBPath) else { return nil }
+        defer { lease.release() }
+        let db = lease.db
 
         let threadRows = rows(db, """
             SELECT payload_json, active_provider_thread_id FROM orchestration_v2_projection_threads

@@ -196,3 +196,38 @@ enum DemoPanelToggle {
         }
     }
 }
+
+/// `-demo -demo-agent-churn <seconds>`, a profiling aid: every N seconds mutates one random agent card through the
+/// normal store API (as agent polling does: last message, running/waiting status, pending requests), and every
+/// third tick also applies a new T3 visit time for one thread. Demo-only.
+@MainActor
+enum DemoAgentChurn {
+    static func startIfRequested(store: AppStore) {
+        let args = ProcessInfo.processInfo.arguments
+        guard ClawbanApp.isDemo, let i = args.firstIndex(of: "-demo-agent-churn"), i + 1 < args.count,
+              let seconds = Double(args[i + 1]), seconds > 0 else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            var tick = 0
+            while !Task.isCancelled {
+                tick += 1
+                let withAgent = store.cardsWithAgents
+                if let card = withAgent.randomElement(), var agent = card.agent {
+                    switch tick % 3 {
+                    case 0:
+                        agent.lastMessage = "churn \(tick): working through step \(Int.random(in: 1...99))"
+                    case 1:
+                        agent.status = agent.status == .running ? .waiting : .running
+                    default:
+                        agent.pendingRequestCount = (agent.pendingRequestCount == 0) ? 1 : 0
+                    }
+                    store.setAgent(agent, for: card.id)
+                    if tick % 3 == 0, let threadID = withAgent.randomElement()?.agent?.threadID {
+                        store.applyT3Visits([threadID: T3Visits.Visit(finishedAt: .now.addingTimeInterval(-60), visitedAt: .now)])
+                    }
+                }
+                try? await Task.sleep(for: .seconds(seconds))
+            }
+        }
+    }
+}

@@ -204,7 +204,7 @@ struct BoardPRButton: View {
     @Binding var isPresented: Bool
 
     var body: some View {
-        let items = agents.prs.items(for: store.cards(in: board.id))
+        let items = agents.prs.items(for: store.summary(for: board.id).prRefs)
         let open = PRLogic.openCount(items)
         let failing = PRLogic.count(items, .failing)
         Button { isPresented.toggle() } label: {
@@ -237,7 +237,7 @@ struct PRStatsItem: View {
     var onOpen: () -> Void
 
     var body: some View {
-        let items = agents.prs.items(for: store.cards(in: board.id))
+        let items = agents.prs.items(for: store.summary(for: board.id).prRefs)
         let open = PRLogic.openCount(items)
         let failing = PRLogic.count(items, .failing)
         if open > 0 {

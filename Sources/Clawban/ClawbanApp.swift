@@ -26,6 +26,7 @@ struct ClawbanApp: App {
             DemoData.load(into: store)
             DemoAutoScroll.startIfRequested()
             DemoPanelToggle.startIfRequested(store: store)
+            DemoAgentChurn.startIfRequested(store: store)
         } else {
             store = AppStore()
         }
@@ -107,7 +108,7 @@ struct ClawbanApp: App {
                 .environment(store)
                 .environment(agents)
         } label: {
-            let waiting = store.cardsNeedingUser.count
+            let waiting = store.needingUserCount
             Image(systemName: waiting > 0 ? "rectangle.3.group.bubble.fill" : "rectangle.3.group")
             if waiting > 0 { Text("\(waiting)") }
         }

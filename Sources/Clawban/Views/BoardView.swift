@@ -135,7 +135,7 @@ struct BoardView: View {
                     .disabled(!linear.isConfigured || linear.isSyncing)
                     .help("Sync with Linear (⌘R)")
                 }
-                if board.t3 != nil || store.cards(in: board.id).contains(where: { $0.agent != nil || $0.t3 != nil }) {
+                if board.t3 != nil || store.summary(for: board.id).hasAgentOrT3 {
                     BoardPRButton(board: board, isPresented: $prPanelOpen)
                 }
                 BoardCanvasButton(board: board) { canvasSheetOpen = true }
@@ -224,7 +224,7 @@ struct BoardView: View {
     private var linearURL: URL? {
         // Issue URLs look like https://linear.app/<workspace>/issue/KEY-1/…; reuse the workspace.
         guard let l = board.linear,
-              let issueURL = store.cards(in: board.id).compactMap(\.linear).first.flatMap({ URL(string: $0.url) }),
+              let issueURL = store.summary(for: board.id).firstLinearURL.flatMap({ URL(string: $0) }),
               let ws = issueURL.pathComponents.dropFirst().first else { return nil }
         return URL(string: "https://linear.app/\(ws)/team/\(l.teamKey)/all")
     }
@@ -284,11 +284,10 @@ struct BoardStatsBar: View {
     var openPRs: () -> Void = {}
 
     var body: some View {
-        let cards = store.cards(in: board.id)
-        let running = cards.filter { $0.agent?.status.isActive == true || agents.startingCardIDs.contains($0.id) }.count
-        let waiting = board.cardsNeedingUser(cards)
-        let doneIDs = Set(board.columns.filter { $0.role == .done || $0.role == .canceled }.map(\.id))
-        let open = cards.filter { !doneIDs.contains($0.columnID) }.count
+        let summary = store.summary(for: board.id)
+        let running = summary.activeIDs.union(agents.startingCardIDs.intersection(summary.cardIDs)).count
+        let waiting = summary.needingUserIDs
+        let open = summary.openCount
 
         ScrollView(.horizontal) {
         HStack(spacing: 16) {
@@ -300,7 +299,7 @@ struct BoardStatsBar: View {
             }
             if !waiting.isEmpty {
                 Button {
-                    store.selectedCardID = waiting.first?.id
+                    store.selectedCardID = waiting.first
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "questionmark.bubble.fill")
@@ -395,7 +394,7 @@ struct ColumnView: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var column: BoardColumn
-    var cards: [Card]
+    var cardIDs: [UUID]
     var drag: BoardDragController
     var visibleCards: (UUID) -> [Card]
     /// The columns on screen in order, so moves step past exactly one visible neighbour.
@@ -414,7 +413,7 @@ struct ColumnView: View {
 
     private var accent: Color { Theme.accent(for: column) }
     private var isTarget: Bool { drag.isDragging && drag.targetColumn == column.id }
-    private var others: [Card] { cards.filter { $0.id != drag.cardID } }
+    private var otherCount: Int { cardIDs.filter { $0 != drag.cardID }.count }
 
     var body: some View {
         Group {
@@ -437,26 +436,27 @@ struct ColumnView: View {
                 LazyVStack(spacing: 0) {
                     let gapIndex = isTarget ? drag.targetIndex : -1
                     let dragID = drag.cardID
-                    let dragPosition = dragID.flatMap { id in cards.firstIndex { $0.id == id } }
-                    ForEach(Array(cards.enumerated()), id: \.element.id) { position, card in
+                    let dragPosition = dragID.flatMap { id in cardIDs.firstIndex(of: id) }
+                    ForEach(Array(cardIDs.enumerated()), id: \.element) { position, cardID in
                         // Index among the cards without the dragged one: what the drop gap is measured in.
                         let sourceIndex = position - ((dragPosition ?? Int.max) < position ? 1 : 0)
-                        if gapIndex >= 0, card.id != dragID, sourceIndex == gapIndex {
+                        if gapIndex >= 0, cardID != dragID, sourceIndex == gapIndex {
                             DropGap(height: drag.cardSize.height, color: accent).padding(.bottom, BoardDragController.spacing)
                         }
-                        cardRow(card, sourceIndex: sourceIndex)
+                        CardRowView(cardID: cardID, board: board, drag: drag, floating: floating, sourceIndex: sourceIndex,
+                                   visibleCards: visibleCards)
                     }
-                    if isTarget && gapIndex >= others.count {
+                    if isTarget && gapIndex >= otherCount {
                         DropGap(height: drag.cardSize.height, color: accent).padding(.bottom, BoardDragController.spacing)
                     }
-                    if cards.isEmpty && !isTarget {
+                    if cardIDs.isEmpty && !isTarget {
                         emptyHint
                     }
                     addCard
                 }
                 .padding(.horizontal, 8)
                 .padding(.bottom, 10)
-                .animation(Theme.springy, value: cards.map(\.id))
+                .animation(Theme.springy, value: cardIDs)
             }
             .scrollIndicators(.never)
         }
@@ -474,9 +474,9 @@ struct ColumnView: View {
         HStack(spacing: 7) {
             Circle().fill(accent).frame(width: 7, height: 7)
             Text(column.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-            Text("\(cards.count)").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textFaint)
+            Text("\(cardIDs.count)").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.textFaint)
                 .contentTransition(.numericText())
-                .animation(Theme.snappy, value: cards.count)
+                .animation(Theme.snappy, value: cardIDs.count)
             Spacer()
             HeaderIconButton(symbol: "plus", help: "New or imported T3 session, card, or Linear import") {
                 MenuChoice.popUp([
@@ -535,7 +535,7 @@ struct ColumnView: View {
         VStack(spacing: 10) {
             HeaderIconButton(symbol: "arrow.left.and.line.vertical.and.arrow.right", help: "Expand column") { setCollapsed(false) }
             Circle().fill(accent).frame(width: 7, height: 7)
-            Text("\(cards.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
+            Text("\(cardIDs.count)").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.textDim)
             Text(column.name)
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Theme.text)
@@ -563,34 +563,6 @@ struct ColumnView: View {
         guard var b = store.board(board.id), let i = b.columns.firstIndex(where: { $0.id == column.id }) else { return }
         b.columns[i].collapsed = value ? true : nil
         withAnimation(Theme.springy) { store.updateBoard(b) }
-    }
-
-    @ViewBuilder
-    private func cardRow(_ card: Card, sourceIndex: Int) -> some View {
-        let isDragged = drag.cardID == card.id
-        CardView(card: card, board: board, isSelected: store.selectedCardID == card.id)
-            .background { if !floating { FrameProbe(registry: drag.frames, role: .card(card.id)) } }
-            .opacity(isDragged ? 0 : 1)
-            .frame(height: isDragged ? 0 : nil, alignment: .top)
-            .padding(.bottom, isDragged ? 0 : BoardDragController.spacing)
-            .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity),
-                                    removal: .scale(scale: 0.94).combined(with: .opacity)))
-            .onTapGesture { store.selectedCardID = card.id }
-            .gesture(
-                DragGesture(minimumDistance: 4, coordinateSpace: .named(BoardDragController.space))
-                    .onChanged { value in
-                        if !drag.isDragging {
-                            drag.begin(card: card, sourceIndex: sourceIndex, location: value.startLocation)
-                        }
-                        drag.move(to: value.location, visibleCards: visibleCards)
-                    }
-                    .onEnded { _ in
-                        drag.end { id, columnID, index in
-                            let list = visibleCards(columnID).filter { $0.id != id }
-                            store.moveCard(id, toColumn: columnID, before: index < list.count ? list[index].id : nil,
-                                          byUser: true, dropped: true)
-                        }
-                    })
     }
 
     private var emptyHint: some View {
@@ -632,17 +604,59 @@ struct ColumnView: View {
     }
 }
 
+/// One card in a column. Reads only its own card from the store, so a card's agent changing re-evaluates this
+/// row (and its equatable CardView) and not the column or its siblings.
+struct CardRowView: View {
+    @Environment(AppStore.self) private var store
+    var cardID: UUID
+    var board: Board
+    var drag: BoardDragController
+    var floating: Bool
+    var sourceIndex: Int
+    var visibleCards: (UUID) -> [Card]
+
+    var body: some View {
+        if let card = store.card(cardID) {
+            let isDragged = drag.cardID == cardID
+            CardView(card: card, board: board, isSelected: store.selectedCardID == cardID)
+                .equatable()
+                .background { if !floating { FrameProbe(registry: drag.frames, role: .card(cardID)) } }
+                .opacity(isDragged ? 0 : 1)
+                .frame(height: isDragged ? 0 : nil, alignment: .top)
+                .padding(.bottom, isDragged ? 0 : BoardDragController.spacing)
+                .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity),
+                                        removal: .scale(scale: 0.94).combined(with: .opacity)))
+                .onTapGesture { store.selectedCardID = cardID }
+                .gesture(
+                    DragGesture(minimumDistance: 4, coordinateSpace: .named(BoardDragController.space))
+                        .onChanged { value in
+                            if !drag.isDragging, let card = store.card(cardID) {
+                                drag.begin(card: card, sourceIndex: sourceIndex, location: value.startLocation)
+                            }
+                            drag.move(to: value.location, visibleCards: visibleCards)
+                        }
+                        .onEnded { _ in
+                            drag.end { id, columnID, index in
+                                let list = visibleCards(columnID).filter { $0.id != id }
+                                store.moveCard(id, toColumn: columnID, before: index < list.count ? list[index].id : nil,
+                                              byUser: true, dropped: true)
+                            }
+                        })
+        }
+    }
+}
+
 /// The lifted column that follows the pointer during a column drag. Its own view, so pointer moves
 /// re-render only this and not the board.
 struct FloatingColumn: View {
     var board: Board
     var column: BoardColumn
-    var cards: [Card]
+    var cardIDs: [UUID]
     var drag: BoardDragController
     var visibleCards: (UUID) -> [Card]
 
     var body: some View {
-        ColumnView(board: board, column: column, cards: cards, drag: drag, visibleCards: visibleCards,
+        ColumnView(board: board, column: column, cardIDs: cardIDs, drag: drag, visibleCards: visibleCards,
                    shownColumnIDs: [], addRequest: .constant(nil), floating: true)
             .frame(width: drag.columnStart.width, height: drag.columnStart.height)
             .scaleEffect(drag.columnSettling ? 1 : 1.025)
@@ -719,14 +733,22 @@ struct AddCardButton: View {
 
 // MARK: Card
 
-struct CardView: View {
-    @Environment(AppStore.self) private var store
+struct CardView: View, Equatable {
     @Environment(AgentMonitor.self) private var agents
     var card: Card
     var board: Board
     var floating = false
     var isSelected = false
     @State private var hovering = false
+
+    /// With `.equatable()`: a parent re-evaluating with the same card doesn't re-run the body. Of the board only what
+    /// a card renders counts (its columns, T3 project and whether it's a Linear board), so sync stamps and
+    /// the like don't redraw every card.
+    nonisolated static func == (a: CardView, b: CardView) -> Bool {
+        a.card == b.card && a.floating == b.floating && a.isSelected == b.isSelected
+            && a.board.id == b.board.id && a.board.columns == b.board.columns && a.board.t3 == b.board.t3
+            && a.board.isLinear == b.board.isLinear
+    }
 
     private var starting: Bool { agents.startingCardIDs.contains(card.id) }
     private var role: ColumnRole? { board.columns.first { $0.id == card.columnID }?.role }
@@ -803,7 +825,7 @@ struct CardView: View {
                     .help(card.autoMoveOffByMove == true ? "Auto-move off: this card was reopened out of Done, so it goes back to Done only by hand"
                                                           : "Auto-move off: this card stays where you put it")
             }
-            if let col = store.pinnedLinearColumn(card) {
+            if let col = AppStore.pinnedLinearColumn(card, board) {
                 Chip(text: "Linear: \(col.name)", tint: Theme.textFaint, symbol: "pin")
                     .help("Auto-move is off, so Clawban kept this card here. Linear has it in \(col.name). "
                           + "Move the card to set Linear, or turn auto-move back on to follow Linear.")
@@ -901,7 +923,7 @@ struct CardView: View {
         }
     }
 
-    private var autoMove: Bool { store.t3(for: card)?.autoMoveCards == true }
+    private var autoMove: Bool { AppStore.effectiveT3(card, board)?.autoMoveCards == true }
 
     private func prLine(_ summary: (text: String, anyOpen: Bool), _ a: CardAgent) -> some View {
         HStack(spacing: 6) {

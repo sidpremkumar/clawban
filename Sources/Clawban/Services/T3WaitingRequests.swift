@@ -15,13 +15,9 @@ enum T3WaitingRequests {
     static let types = ["user_input_request", "approval_request", "secret_request", "link_request"]
 
     static func waiting(threadID: String) -> Waiting? {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(T3Client.stateDBPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            return nil
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 1000)
+        guard let lease = T3Database.acquire(T3Client.stateDBPath) else { return nil }
+        defer { lease.release() }
+        let db = lease.db
         let sql = """
             SELECT payload_json FROM orchestration_v2_projection_turn_items
             WHERE thread_id = ? AND type IN ('user_input_request','approval_request','secret_request','link_request')

@@ -18,13 +18,9 @@ enum T3Failures {
     /// The thread's latest run, if it failed. Missing or unreadable database, or a run that didn't fail: nil.
     /// Never writes.
     static func latest(threadID: String, dbPath: String = T3Client.stateDBPath) -> Failure? {
-        var db: OpaquePointer?
-        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            sqlite3_close(db)
-            return nil
-        }
-        defer { sqlite3_close(db) }
-        sqlite3_busy_timeout(db, 1000)
+        guard let lease = T3Database.acquire(dbPath) else { return nil }
+        defer { lease.release() }
+        let db = lease.db
         let sql = """
             SELECT r.completed_at,
                    json_extract(e.payload_json, '$.title'),

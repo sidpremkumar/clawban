@@ -525,6 +525,11 @@ final class PullRequestCache {
         cards.flatMap { c in (c.agent?.pullRequests ?? []).map { PRItem(cardID: c.id, ref: $0, details: details($0.url)) } }
     }
 
+    /// The same, from a board summary's PR refs (what the toolbar button and stats bar read).
+    func items(for refs: [BoardSummary.PRRef]) -> [PRItem] {
+        refs.map { PRItem(cardID: $0.cardID, ref: $0.ref, details: details($0.ref.url)) }
+    }
+
     /// Puts details in without fetching (demo data, tests).
     func seed(_ list: [PRDetails]) {
         for d in list { store(d, for: d.url) }
