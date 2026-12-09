@@ -3,6 +3,8 @@ import Foundation
 /// A card agent change the board's master thread should hear about.
 enum MasterEvent: Hashable {
     case needsInput(lastMessage: String?)
+    /// The user answered the agent's question in T3; the text is their reply when it could be read.
+    case answered(String?)
     case prOpened(PullRequestRef)
     case prMerged(PullRequestRef)
     case completed(lastMessage: String?)
@@ -50,6 +52,9 @@ struct MasterNotifications {
         if new.needsInput && !old.needsInput {
             candidates.append((.needsInput(lastMessage: new.lastMessage), key("input", String(msg.hashValue))))
         }
+        if old.needsInput && !new.needsInput && new.status != .failed && new.status != .missing {
+            candidates.append((.answered(nil), key("answered", String(old.lastMessage?.hashValue ?? 0))))
+        }
         let holding = new.isBackgroundWorking
         let held = heldOpened[cardID] ?? []
         if !holding { heldOpened[cardID] = nil }
@@ -95,7 +100,11 @@ struct MasterNotifications {
     static func describe(_ event: MasterEvent) -> String {
         let quoted = { (m: String?) in m.map { " — \"\(oneLine($0, limit: 300))\"" } ?? "" }
         switch event {
-        case .needsInput(let m): return "agent needs your input" + quoted(m)
+        case .needsInput(let m):
+            return "agent needs your input" + quoted(m) + ". This is the user's to answer in T3: do not answer it or message the agent; tell the user it is waiting"
+        case .answered(let reply):
+            return "the user answered the agent's question" + (reply.map { " — \"\(oneLine($0, limit: 600))\"" } ?? "")
+                + ". The agent has it; just note it, don't repeat it to the agent"
         case .prOpened(let pr): return "agent opened PR #\(pr.number) \(pr.url)"
         case .prMerged(let pr): return "PR #\(pr.number) was merged"
         case .completed(let m): return "agent finished" + quoted(m)
@@ -139,6 +148,7 @@ struct MasterNotifications {
         for event in events {
             switch event {
             case .needsInput: out.append(("Agent needs your input", "input", nil))
+            case .answered: break
             case .failed(let m, _): out.append(("Agent failed", "fail", T3Failures.summary(m)))
             case .stopped, .prOpened: break
             case .prMerged(let pr): merged.append(pr)
@@ -164,7 +174,7 @@ struct MasterNotifications {
         text.prefix(1).lowercased() + text.dropFirst()
     }
 
-    static let replyHint = "Reply with clawban_send_to_agent, read more with clawban_read_agent."
+    static let replyHint = "Read more with clawban_read_agent; use clawban_send_to_agent only for feedback, never to answer an agent's question to the user."
 
     static func message(lines: [String]) -> String {
         lines.count == 1 ? lines[0] + " " + replyHint : (lines + [replyHint]).joined(separator: "\n")

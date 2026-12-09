@@ -43,6 +43,10 @@ final class AgentMonitor {
     }
     /// When each recently finished thread's run ended and when the user last opened it; replaced in tests.
     @ObservationIgnored var visits: @Sendable () -> [String: T3Visits.Visit] = { T3Visits.recent() }
+    /// The user's latest message in a thread (their answer to a question); replaced in tests.
+    @ObservationIgnored var lastUserReply: @Sendable (_ threadID: String) async -> String? = {
+        (try? await T3Client.conversation(threadID: $0, messages: 4))?.messages.last { $0.isUser }?.text
+    }
     /// Why the thread's latest run failed (T3's error turn item); replaced in tests.
     @ObservationIgnored var failureDetail: @Sendable (_ threadID: String) -> T3Failures.Failure? = {
         T3Failures.latest(threadID: $0)
@@ -593,8 +597,30 @@ final class AgentMonitor {
         }
         guard !events.isEmpty,
               let master = MasterNotifications.masterThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
-        masterOutbox[master, default: []] += events.map { MasterNotifications.line(for: card, $0) }
-        guard masterFlush == nil else { return }
+        var lines: [String] = []
+        for event in events {
+            if case .answered = event {
+                // The reply is read from the thread, so it reaches the master a moment later.
+                let read = lastUserReply, threadID = agent.threadID
+                Task { [weak self] in
+                    let reply = await read(threadID)
+                    self?.queueForMaster(master, MasterNotifications.line(for: card, .answered(reply)))
+                }
+            } else {
+                lines.append(MasterNotifications.line(for: card, event))
+            }
+        }
+        if !lines.isEmpty { masterOutbox[master, default: []] += lines }
+        scheduleMasterFlush()
+    }
+
+    private func queueForMaster(_ master: String, _ line: String) {
+        masterOutbox[master, default: []].append(line)
+        scheduleMasterFlush()
+    }
+
+    private func scheduleMasterFlush() {
+        guard masterFlush == nil, !masterOutbox.isEmpty else { return }
         let delay = masterBatchDelay
         masterFlush = Task { [weak self] in
             try? await Task.sleep(for: delay)

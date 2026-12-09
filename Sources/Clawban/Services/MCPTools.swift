@@ -217,14 +217,15 @@ final class ToolRouter {
             tool("clawban_board_status",
                  "Compact progress report for a board: cards per column, running agents, agents waiting on the user, "
                  + "open and merged PRs, failed agents, blocked and overdue cards. Hands-off cards (the user handles them) are listed separately without agent details. The master's main tool: follow up "
-                 + "with clawban_read_agent (an agent's status, PRs and recent messages), clawban_send_to_agent (answer "
-                 + "or steer a card's agent), clawban_settle_thread and clawban_detach_agent.",
+                 + "with clawban_read_agent (an agent's status, PRs and recent messages), clawban_send_to_agent (steer a card's "
+                 + "agent; never answer its questions to the user), clawban_settle_thread and clawban_detach_agent.",
                  ["board": boardArg], required: ["board"]),
             tool("clawban_set_master",
                  "Set (or clear) the T3 thread that coordinates a board. Without thread_id, the calling thread is used. "
                  + "The master gets short [Clawban] messages when a card's agent needs input, opens or merges a PR, "
-                 + "finishes or fails (the user can turn this off in Board Settings). Answer those with "
-                 + "clawban_send_to_agent and read more with clawban_read_agent.",
+                 + "finishes or fails (the user can turn this off in Board Settings). Follow up with "
+                 + "clawban_send_to_agent (never to answer an agent's question to the user) and read more with "
+                 + "clawban_read_agent.",
                  ["board": boardArg, "thread_id": str("T3 thread id. Omit to use the calling thread."),
                   "clear": ["type": "boolean", "description": "Remove the board's master instead."]],
                  required: ["board"]),
@@ -273,8 +274,9 @@ final class ToolRouter {
                  "Unlink a canvas from a board. The canvas itself is left alone.",
                  ["board": boardArg, "canvas": str("Canvas link or id.")], required: ["canvas"]),
             tool("clawban_send_to_agent",
-                 "Send a message to the T3 agent working on a card: answer its question, give feedback, or ask for "
-                 + "changes. Errors if the card has no agent. Refused on hands-off cards.",
+                 "Send a message to the T3 agent working on a card: give feedback or ask for changes. Never answers the "
+                 + "agent's questions to the user: refused while the agent is waiting for the user's answer (the user "
+                 + "answers in T3 themselves). Errors if the card has no agent. Refused on hands-off cards.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
                   "message": str("The message to send to the agent's thread.")],
                  required: ["card", "message"]),
@@ -1120,6 +1122,17 @@ final class ToolRouter {
         let (card, agent) = try agentCard(args, tool: "clawban_send_to_agent")
         guard let message = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty else {
             throw ToolError("Missing `message`.")
+        }
+        // A question T3 put to the user is theirs to answer. Check T3 now (the stored state can lag a few seconds).
+        var waitingOnUser = agent.needsInput
+        if let snap = try? await t3Conversation(agent.threadID, 1).snapshot {
+            waitingOnUser = waitingOnUser || snap.status == .waiting || snap.pendingRequestCount > 0
+        }
+        if waitingOnUser {
+            throw ToolError("The agent on \"\(card.title)\" is waiting for the user's answer to its question. Don't answer "
+                            + "or steer it: the user answers in T3 themselves, and Clawban tells you what they said once they "
+                            + "have. Tell the user it is waiting for them (clawban_read_agent shows the question). "
+                            + DeepLink.card(card.id).markdown)
         }
         do {
             try await t3Send(agent.threadID, message)

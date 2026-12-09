@@ -17,7 +17,7 @@ enum MasterSession {
         - `clawban_import_linear_issue` {issue, board?, column?}: add an existing Linear issue (ENG-123 or URL) as a card.
         - `clawban_import_t3_thread` {thread, board?, column?}: add a T3 thread the user started (id or link) as a hands-off card.
         - `clawban_start_agent` {card, instructions?}: start a T3 agent on a card in its own worktree.
-        - `clawban_send_to_agent` {card, message}: message the agent working on a card (answer its questions, steer it).
+        - `clawban_send_to_agent` {card, message}: message the agent working on a card (give feedback, steer it). Never to answer its questions to the user.
         - `clawban_read_agent` {card, messages?}: read the latest messages of a card's agent.
         - `clawban_detach_agent` {card}: stop tracking a card's agent (the T3 thread itself keeps running).
         - `clawban_settle_thread` {card, settled?}: settle a finished card's T3 thread (files it away as done in T3); settled: false unsettles.
@@ -50,8 +50,12 @@ enum MasterSession {
         3. Start agents for cards that are ready only when the user asks (or has told you to), and keep an eye on them \
         with `clawban_board_status`.
         4. Clawban messages you (lines starting with `[Clawban]`) when a card's agent needs input, opens a PR, has a \
-        PR merged, finishes, or fails. Respond to each: read the agent with `clawban_read_agent`, then reply to it \
-        with `clawban_send_to_agent` if you can unblock it, or report to the user what needs their decision.
+        PR merged, finishes, or fails. Respond to each: read the agent with `clawban_read_agent`, then follow up with \
+        `clawban_send_to_agent` if it needs feedback. **Never answer an agent's question to the user.** When an agent \
+        needs input, the user answers it themselves in T3: tell them it is waiting (with the card link) and stop. \
+        `clawban_send_to_agent` refuses while an agent waits on the user. Once they answer, Clawban messages you \
+        what they said: note it, update the board and canvas if it changes anything, and don't repeat it to the \
+        agent.
         5. **Hands-off cards.** The user marks some cards "hands-off" and handles them personally. Never touch them: \
         do not edit, move, start, message, read or detach their agents (those tools refuse), and Clawban sends you no \
         messages about them. `clawban_get_board` and `clawban_board_status` mark them `hands_off` without agent \

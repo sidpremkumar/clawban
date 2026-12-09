@@ -307,6 +307,15 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(d["branch"] as? String, "clawban/build")
         XCTAssertTrue(read.text.contains("clawban://card/\(card.id.uuidString)"))
 
+        // The agent is waiting on the user's question: the master can't answer it, and nothing is sent.
+        let refused = await call(r, "clawban_send_to_agent", ["card": card.id.uuidString, "message": "Use option B"])
+        XCTAssertTrue(refused.isError)
+        XCTAssertTrue(refused.text.contains("waiting for the user's answer"), refused.text)
+        XCTAssertTrue(sent.isEmpty)
+
+        // Once the user has answered and the agent runs again, feedback goes through.
+        store.setAgent(CardAgent(threadID: "t-1", status: .running, branch: "clawban/build"), for: card.id)
+        r.t3Conversation = { id, _ in (T3ThreadSnapshot(threadID: id, status: .running, pendingRequestCount: 0, pullRequests: []), []) }
         let send = await call(r, "clawban_send_to_agent", ["card": card.id.uuidString, "message": "Use option B"])
         XCTAssertFalse(send.isError, send.text)
         XCTAssertEqual(sent.first?.0, "t-1")
@@ -359,12 +368,12 @@ final class MCPToolsTests: XCTestCase {
         var a = CardAgent(threadID: "t", status: .waiting, lastMessage: "Which DB?")
         XCTAssertEqual(n.observe(cardID: card, agent: a), [], "State at launch is only the baseline")
         a.status = .running
-        XCTAssertEqual(n.observe(cardID: card, agent: a), [])
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [.answered(nil)], "The user answered the baseline question")
 
         a.status = .waiting
         XCTAssertEqual(n.observe(cardID: card, agent: a), [.needsInput(lastMessage: "Which DB?")])
         a.status = .running
-        _ = n.observe(cardID: card, agent: a)
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [], "That question's answer was already told")
         a.status = .waiting
         XCTAssertEqual(n.observe(cardID: card, agent: a), [], "The same question isn't sent twice")
         a.status = .running
@@ -374,7 +383,7 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(n.observe(cardID: card, agent: a), [.needsInput(lastMessage: "And which cache?")], "A new question is")
 
         a.status = .running
-        _ = n.observe(cardID: card, agent: a)
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [.answered(nil)], "Its answer is told too")
         let pr = PullRequestRef(number: 3, url: "https://github.com/o/r/pull/3", state: "open")
         a.status = .completed
         a.lastMessage = "Done, PR open."
@@ -410,7 +419,11 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertTrue(line.contains("agent needs your input — \"" + String(repeating: "q", count: 300) + "…\""), line)
         XCTAssertTrue(line.hasSuffix("Card: clawban://card/\(id.uuidString)."), line)
         let one = MasterNotifications.message(lines: [line])
-        XCTAssertTrue(one.hasSuffix("Reply with clawban_send_to_agent, read more with clawban_read_agent."))
+        XCTAssertTrue(one.hasSuffix(MasterNotifications.replyHint))
+        XCTAssertTrue(MasterNotifications.replyHint.contains("never to answer an agent's question"))
+        XCTAssertTrue(line.contains("This is the user's to answer in T3: do not answer it"), line)
+        let answered = MasterNotifications.line(for: card, .answered("Use Postgres"))
+        XCTAssertTrue(answered.contains("the user answered the agent's question — \"Use Postgres\""), answered)
         XCTAssertEqual(MasterNotifications.message(lines: [line, line]).split(separator: "\n").count, 3)
     }
 
