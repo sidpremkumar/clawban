@@ -25,6 +25,32 @@ enum AgentSearch {
         return .url(owner: p.owner, repo: p.repo, number: n)
     }
 
+    /// What a pasted text names: a GitHub PR link or a Linear issue (link or identifier like "PLA-1745").
+    enum PastedReference: Equatable {
+        case pullRequest(PRQuery)
+        case linear(String)
+
+        /// Only a whole, single-line paste counts, and a PR only by its URL: a bare "1745" is just a number.
+        static func parse(_ text: String) -> PastedReference? {
+            let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !t.isEmpty, t.count <= 300, !t.contains(where: \.isNewline), !t.contains(" ") else { return nil }
+            if isURL(t), case .url? = prQuery(t) { return .pullRequest(prQuery(t)!) }
+            if let id = LinearImport.parseReference(t) { return .linear(id) }
+            return nil
+        }
+    }
+
+    /// The cards with an agent that this reference points at.
+    static func agentCards(for ref: PastedReference, in cards: [Card]) -> [Card] {
+        cards.filter { card in
+            guard let agent = card.agent else { return false }
+            switch ref {
+            case .pullRequest(let q): return agent.pullRequests.contains { matches($0, q) }
+            case .linear(let id): return card.linearIssue?.identifier.caseInsensitiveCompare(id) == .orderedSame
+            }
+        }
+    }
+
     /// The query looks like a URL: only PR matching applies, not fuzzy matching.
     static func isURL(_ raw: String) -> Bool {
         let q = raw.trimmingCharacters(in: .whitespaces).lowercased()
@@ -122,10 +148,15 @@ enum AgentSearch {
 
         var scored: [(card: Card, score: Int, index: Int)] = []
         let pr = prQuery(q)
+        let linearRef: String? = { if case .linear(let id)? = PastedReference.parse(q) { return id } else { return nil } }()
         let url = isURL(q)
         let fuzzy = q.hasPrefix("#") ? String(q.dropFirst()) : q
         for (i, card) in cards.enumerated() {
             if let pr, card.agent?.pullRequests.contains(where: { matches($0, pr) }) == true {
+                scored.append((card, 2000, i))
+                continue
+            }
+            if let linearRef, card.linearIssue?.identifier.caseInsensitiveCompare(linearRef) == .orderedSame {
                 scored.append((card, 2000, i))
                 continue
             }

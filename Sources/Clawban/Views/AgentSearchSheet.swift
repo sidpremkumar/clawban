@@ -5,9 +5,12 @@ import SwiftUI
 struct AgentSearchSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    @State private var query = ""
+    @State private var query: String
     @State private var highlighted: UUID?
     @FocusState private var fieldFocused: Bool
+
+    /// `initialQuery` is a pasted link, filled in so the results show right away.
+    init(initialQuery: String = "") { _query = State(initialValue: initialQuery) }
 
     private var results: [Card] { store.searchAgents(query) }
 

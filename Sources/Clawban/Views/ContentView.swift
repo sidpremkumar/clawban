@@ -8,6 +8,8 @@ struct ContentView: View {
     @State private var showingNewBoard = false
     @State private var editingBoard: Board?
     @State private var showingAgentSearch = false
+    /// The pasted link ⌘K opens with, if it was opened by a paste.
+    @State private var searchSeed = ""
     /// Read once at launch: feeding the live width back as `ideal` would fight the user's drag.
     @State private var sidebarWidth = PanelWidth.sidebar.saved()
     @State private var sidebarSaver = SidebarWidthSaver()
@@ -42,9 +44,14 @@ struct ContentView: View {
         .sheet(item: $editingBoard) { board in
             BoardSettingsSheet(existing: board)
         }
-        .sheet(isPresented: $showingAgentSearch) {
-            AgentSearchSheet()
+        .sheet(isPresented: $showingAgentSearch, onDismiss: { searchSeed = "" }) {
+            AgentSearchSheet(initialQuery: searchSeed)
         }
+        .background { PastedLinkRouter(store: store) { text in
+            guard !showingNewBoard, editingBoard == nil, !showingAgentSearch else { return }
+            searchSeed = text
+            showingAgentSearch = true
+        } }
         .onAppear {
             Navigator.openMainWindow = { [openWindow] in openWindow(id: "main") }
             Navigator.mainWindowAppeared()
