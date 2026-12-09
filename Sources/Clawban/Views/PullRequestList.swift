@@ -119,7 +119,7 @@ struct ReviewStatusIndicators: View {
             switch status.review {
             case .approved?: Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green)
             case .changesRequested?: Image(systemName: "arrow.uturn.backward.circle.fill").foregroundStyle(Color.orange)
-            case .pending?: Image(systemName: "eye").foregroundStyle(Theme.amber)
+            case .pending?: T3Logo(size: 12)
             case nil: EmptyView()
             }
             if status.liveCount > 1 {
