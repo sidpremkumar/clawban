@@ -72,6 +72,7 @@ enum MasterSession {
         Start by calling `clawban_board_status` for this board and give the user a short summary of where things stand. \
         Do not change anything until the user asks.
         """
+        p += MasterInstructions.section(board)
         return p
     }
 

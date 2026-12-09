@@ -35,6 +35,7 @@ struct BoardSettingsSheet: View {
     @State private var imageError: String?
     @State private var loadingImage = false
     @State private var notifyMaster = true
+    @State private var masterInstructions = ""
     @State private var kind: Kind = .personal
     @State private var columns: [BoardColumn] = Board.personalColumns()
 
@@ -214,6 +215,18 @@ struct BoardSettingsSheet: View {
                  ? "A T3 thread becomes the master when it creates the board or calls clawban_set_master."
                  : "Tells the master when a card's agent needs input, opens or merges a PR, finishes, or fails.")
                 .font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Instructions for this board's master")
+                TextEditor(text: $masterInstructions)
+                    .font(.system(size: 12))
+                    .frame(minHeight: 80)
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                Text("Added to the global instructions in Settings. The master re-reads them with every status check, "
+                     + "so edits reach a running master.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -454,6 +467,7 @@ struct BoardSettingsSheet: View {
             case nil: iconMode = .symbol
             }
             notifyMaster = b.notifiesMaster
+            masterInstructions = b.masterInstructions ?? ""
             settleOnDone = b.settlesThreadsOnDone
             kind = b.isLinear ? .linear : .personal
             columns = b.columns
@@ -501,6 +515,7 @@ struct BoardSettingsSheet: View {
             b.symbol = symbol
             b.icon = chosenIcon
             b.notifyMaster = notifyMaster ? nil : false
+            b.masterInstructions = MasterInstructions.clean(masterInstructions)
             b.autoSettleOnDone = settleOnDone ? nil : false
             b.t3 = t3
             let labels = parsedPRLabels

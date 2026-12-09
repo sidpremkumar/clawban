@@ -173,6 +173,9 @@ struct Board: Codable, Identifiable, Hashable {
     var autoSettleOnDone: Bool?
     /// Vitalize canvases the board tracks its work in. Optional so older store files decode.
     var canvases: [LinkedCanvas]?
+    /// The user's standing instructions for this board's master, on top of the global ones. Optional so older
+    /// store files decode.
+    var masterInstructions: String?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
@@ -489,6 +492,33 @@ struct CardMove: Codable, Hashable {
 }
 
 /// How prompts describe a board's linked canvases to the master and to agents.
+/// The user's standing instructions for masters: global (Settings) and per board (Board Settings). The master gets them
+/// in its starting prompt and again with every `clawban_board_status`, so edits reach a running master.
+enum MasterInstructions {
+    static let globalKey = "masterInstructions"
+
+    static func clean(_ text: String?) -> String? {
+        let t = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
+
+    static func global(_ defaults: UserDefaults = .standard) -> String? { clean(defaults.string(forKey: globalKey)) }
+
+    /// Global instructions, then the board's.
+    static func text(board: Board, global: String? = MasterInstructions.global()) -> String? {
+        let parts = [("For every board", clean(global)), ("For this board", clean(board.masterInstructions))]
+            .compactMap { label, text in text.map { (label, $0) } }
+        guard !parts.isEmpty else { return nil }
+        return parts.count == 1 ? parts[0].1 : parts.map { "\($0.0):\n\($0.1)" }.joined(separator: "\n\n")
+    }
+
+    static func section(_ board: Board, global: String? = MasterInstructions.global()) -> String {
+        guard let t = text(board: board, global: global) else { return "" }
+        return "\n\n## The user's standing instructions\nFollow these on every card and event, on top of the rules above. "
+            + "They can change: `clawban_board_status` always returns the current ones.\n\n" + t
+    }
+}
+
 enum BoardCanvasPrompt {
     static let howTo = "A linked canvas is the board's living tracking page on Vitalize Studio. Read it with the "
         + "Vitalize MCP's canvas__get {id}; keep it current with canvas__publish {id, title, tsx or html} (the same id "

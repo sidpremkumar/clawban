@@ -13,6 +13,7 @@ struct SettingsView: View {
     @AppStorage("t3Model") private var t3Model = ""
     @AppStorage(PROpener.targetKey) private var prTarget = PROpener.Target.browser.rawValue
     @AppStorage(PROpener.templateKey) private var prTemplate = ""
+    @AppStorage(MasterInstructions.globalKey) private var masterInstructions = ""
     @State private var registering = false
     @State private var registerSteps: [MCPSetup.Step] = []
     @State private var t3Connection: T3Server.Connection?
@@ -68,6 +69,22 @@ struct SettingsView: View {
                 Text(prTarget == PROpener.Target.custom.rawValue
                      ? "Placeholders: {owner} {repo} {number} {url} (URL-encoded). Falls back to GitHub if nothing handles the link."
                      : "Used by Review and Open. Right-click a PR for \"Open on GitHub\".")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                TextEditor(text: $masterInstructions)
+                    .font(.system(size: 12))
+                    .frame(minHeight: 90)
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+            } header: {
+                Text("Master instructions (all boards)")
+            } footer: {
+                Text("Standing instructions every board's master follows, e.g. \"Once an agent is done and has a PR, make sure it is "
+                     + "green, my PR bot has commented and no comments are left open.\" Each board can add its own in Board Settings. "
+                     + "Masters re-read them with every status check.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

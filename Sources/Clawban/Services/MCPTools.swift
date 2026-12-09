@@ -910,6 +910,8 @@ final class ToolRouter {
             lines.append("Board canvas (the tracking page; keep it current): "
                 + b.linkedCanvases.map { "\($0.title) \($0.url.absoluteString)" }.joined(separator: ", "))
         }
+        let instructions = MasterInstructions.text(board: b)
+        if let instructions { lines.append("The user's standing instructions (follow them):\n" + instructions) }
         if let m = b.master { lines.append("Master thread: \(m.threadID)") }
         lines.append(DeepLink.board(b.id).markdown)
 
