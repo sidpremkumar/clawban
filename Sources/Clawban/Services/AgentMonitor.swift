@@ -533,7 +533,9 @@ final class AgentMonitor {
         }
         if agent.isWorking || agent.needsInput { agent.turnDismissed = nil }
         let newFailure = await recordFailure(&agent, old: old, snap: snap)
-        if agent != old { store.setAgent(agent, for: cardID) }
+        // A running thread's update time moves on every poll; that alone isn't worth rewriting the store (and
+        // redrawing everything that reads it) every few seconds.
+        if agent != old && !Self.onlyUpdateTimeDrifted(agent, old) { store.setAgent(agent, for: cardID) }
         if var c = store.card(cardID), c.titleFollowsThread == true,
            let title = Self.followedTitle(cardTitle: c.title, lastThreadTitle: old.threadTitle, threadTitle: snap.title) {
             c.title = title
@@ -548,6 +550,17 @@ final class AgentMonitor {
         transitions(card: card, old: old, new: agent)
         notifyChanges(card: store.card(cardID) ?? card, agent: agent, newFailure: newFailure)
         await retitleIfDue(cardID: cardID)
+    }
+
+    /// How far a thread's update time may move with nothing else changing before it's stored.
+    nonisolated static let updateTimeSlack: TimeInterval = 60
+
+    /// `new` differs from `old` only by a slightly later update time.
+    nonisolated static func onlyUpdateTimeDrifted(_ new: CardAgent, _ old: CardAgent) -> Bool {
+        guard let n = new.updatedAt, let o = old.updatedAt, abs(n.timeIntervalSince(o)) < updateTimeSlack else { return false }
+        var same = new
+        same.updatedAt = old.updatedAt
+        return same == old
     }
 
     /// Keep the agent's failure (T3's error and when) while its status is failed; clear it otherwise. Returns
