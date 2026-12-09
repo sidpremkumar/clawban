@@ -916,10 +916,11 @@ struct CardView: View {
             HStack(spacing: 6) {
                 ReviewButton(pullRequests: a.pullRequests)
                 Button { T3Client.open(link: a.link) } label: {
-                    Label("Open in T3", systemImage: "arrow.up.forward.app")
+                    T3Logo(size: 15)
                 }
                 .buttonStyle(CardButtonStyle(tint: failed ? Theme.red : a.needsInput || yourTurn ? Theme.amber : nil))
-                .help(failed ? "Open the thread in T3 Code to see the error and Retry" : "")
+                .help(failed ? "Open the thread in T3 Code to see the error and Retry" : "Open in T3")
+                .accessibilityLabel("Open in T3")
             }
         } else if hasProject && !isDone && !starting {
             Button { Task { await agents.startAgent(cardID: card.id) } } label: {
