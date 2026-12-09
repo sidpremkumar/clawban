@@ -31,7 +31,7 @@ final class AgentMonitor {
     }
     /// Reads a thread's state; replaced in tests.
     @ObservationIgnored var showThread: @Sendable (_ threadID: String) async throws -> T3ThreadSnapshot = {
-        try await T3Client.show(threadID: $0)
+        try await T3ThreadReader.shared.read(threadID: $0)
     }
     /// Requests the thread is blocked on that T3's count misses; replaced in tests.
     @ObservationIgnored var waitingRequests: @Sendable (_ threadID: String) -> T3WaitingRequests.Waiting? = {
@@ -390,8 +390,8 @@ final class AgentMonitor {
     @ObservationIgnored var runSignatures: @Sendable () -> [String: String] = { T3RunSignatures.latest() }
     @ObservationIgnored var isAppActive: () -> Bool = { NSApplication.shared.isActive }
     @ObservationIgnored private var lastSignature: [String: String] = [:]
-    nonisolated static let liveRefreshInterval: TimeInterval = 20
-    nonisolated static let backgroundRefreshInterval: TimeInterval = 60
+    nonisolated static let liveRefreshInterval: TimeInterval = 5
+    nonisolated static let backgroundRefreshInterval: TimeInterval = 20
 
     /// When the last refresh of each card started. In memory: after a launch every merged card is checked once.
     @ObservationIgnored private var lastRefreshAt: [UUID: Date] = [:]
@@ -411,8 +411,9 @@ final class AgentMonitor {
         let unsettledThreads = unsettledThreads
         let unsettled = settledMerged ? await Task.detached { unsettledThreads() }.value : []
         let targets = store.cardsWithAgents.filter { c in c.agent.map { shouldPoll($0, cardID: c.id, unsettled: unsettled) } ?? false }
-        // Each refresh launches T3's CLI (a whole Electron process), so a live card is only refreshed when its latest
-        // run changed in T3's database, or every `liveRefreshInterval` (longer while the app is in the background).
+        // A refresh reads T3's database (cheap); the CLI (a whole Electron process) only backs it up now and then, see
+        // `T3ThreadReader`. Live cards are refreshed when their latest run changed, or every `liveRefreshInterval`
+        // (longer while the app is in the background).
         let signatures = targets.isEmpty ? [:] : await Task.detached { [runSignatures] in runSignatures() }.value
         let interval = isAppActive() ? Self.liveRefreshInterval : Self.backgroundRefreshInterval
         for card in targets {
