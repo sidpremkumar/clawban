@@ -1,5 +1,36 @@
 import Foundation
 
+/// A board's master thread is titled `[👑 master]: <name>`, so it stands out in T3 Code.
+enum MasterTitle {
+    static let marker = "[👑 master]"
+
+    static func isMarked(_ title: String) -> Bool {
+        title.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(marker)
+    }
+
+    /// The title Clawban gives a master it starts: the mark, then the board's name.
+    static func title(board: Board) -> String { "\(marker): \(board.name)" }
+
+    /// `title` without older master styles: a leading 👑 and a leading "Clawban master:" / "master:".
+    static func legacyStripped(_ title: String) -> String {
+        var t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        while t.hasPrefix("👑") { t = String(t.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let r = t.range(of: #"^(clawban\s+)?master\s*[:\-–—]\s*"#, options: [.regularExpression, .caseInsensitive]) {
+            t = String(t[r.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return t
+    }
+
+    /// A master thread's title with the mark: `current` kept (minus any card mark such as `[🦞 …]`) when it has a
+    /// real name, else the board's name. Nil when it's already marked.
+    static func reconciled(current: String?, board: Board) -> String? {
+        let raw = current ?? ""
+        if isMarked(raw) { return nil }
+        let name = legacyStripped(ThreadTitle.stripped(raw))
+        return name.isEmpty ? title(board: board) : "\(marker): \(name)"
+    }
+}
+
 /// T3 thread titles Clawban starts are marked `[🦞 <board name>] …` so they stand out in T3 Code.
 /// Card titles never carry the mark: compare and copy thread titles through `stripped`.
 enum ThreadTitle {

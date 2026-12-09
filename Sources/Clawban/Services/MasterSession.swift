@@ -87,7 +87,7 @@ enum MasterSession {
         guard let t3 = board.t3 else {
             throw T3Error(message: "Link the board to a T3 Code project in Board Settings first.")
         }
-        let result = try await T3Client.startThread(projectID: t3.projectID, title: "[👑 master]: \(board.name)",
+        let result = try await T3Client.startThread(projectID: t3.projectID, title: MasterTitle.title(board: board),
                                                     prompt: prompt(for: board), baseBranch: nil, branch: nil)
         let master = MasterLink(threadID: result.id, link: result.link, startedAt: .now)
         store.setMaster(master, for: boardID)

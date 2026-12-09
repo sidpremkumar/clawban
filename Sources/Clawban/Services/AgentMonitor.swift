@@ -64,10 +64,17 @@ final class AgentMonitor {
         case .regenerate: try await T3Server.regenerateTitle(threadID: id)
         }
     }
+    /// A thread's current title in T3, read from its database; replaced in tests.
+    @ObservationIgnored var threadTitle: @Sendable (_ threadID: String) -> String? = { T3ThreadState.snapshot(threadID: $0)?.title }
     /// Whether Clawban can rename threads (it has a T3 token); replaced in tests.
     @ObservationIgnored var canRetitle: () -> Bool = { T3Server.hasToken }
     @ObservationIgnored var now: () -> Date = { .now }
     @ObservationIgnored private var lastRetitleAttempt: [UUID: Date] = [:]
+    @ObservationIgnored private var lastMasterTitleCheck: Date?
+    @ObservationIgnored private var masterTitleAttempts: [String: Date] = [:]
+    nonisolated static let masterTitleCheckInterval: TimeInterval = 60
+    /// A rename T3 undoes (it regenerates titles) isn't fought over more often than this.
+    nonisolated static let masterTitleRetry: TimeInterval = 10 * 60
     nonisolated private static let log = Logger(subsystem: "Clawban", category: "AgentMonitor")
 
     struct StartRequest: Equatable, Sendable {
@@ -429,9 +436,37 @@ final class AgentMonitor {
             store.applyT3Visits(await Task.detached { visits() }.value)
         }
         labeler.retryDue()
+        await reconcileMasterTitles()
         await settleDoneCards()
         if targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {
             t3Reachable = FileManager.default.fileExists(atPath: T3Client.stateDBPath)
+        }
+    }
+
+    /// Masters must be titled `[👑 master]: …` in T3. One adopted from an existing thread, or one T3 renamed, gets the
+    /// mark added, keeping its name. Checked every minute from T3's database; a rename is retried at most every
+    /// `masterTitleRetry`, and only when Clawban can rename threads.
+    func reconcileMasterTitles() async {
+        let t = now()
+        if let last = lastMasterTitleCheck, t.timeIntervalSince(last) < Self.masterTitleCheckInterval { return }
+        lastMasterTitleCheck = t
+        guard canRetitle() else { return }
+        let read = threadTitle
+        for board in store.boards {
+            guard let threadID = board.master?.threadID else { continue }
+            if let last = masterTitleAttempts[threadID], t.timeIntervalSince(last) < Self.masterTitleRetry { continue }
+            let current = await Task.detached { read(threadID) }.value
+            // No title read means T3 doesn't know the thread (yet): nothing to fix.
+            guard let current, let fixed = MasterTitle.reconciled(current: current, board: board) else {
+                masterTitleAttempts[threadID] = nil
+                continue
+            }
+            masterTitleAttempts[threadID] = t
+            do {
+                try await retitleThread(threadID, .set(fixed))
+            } catch {
+                Self.log.error("Couldn't retitle master thread \(threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
         }
     }
 
