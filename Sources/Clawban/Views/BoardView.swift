@@ -197,7 +197,7 @@ struct BoardView: View {
                     let f = active ? currentFilter : BoardFilter(boardID: id)
                     // Each canvas runs in its own view graph, so animations elsewhere (the master panel
                     // sliding) don't tick the hidden canvases' attributes every frame.
-                    IsolatedCanvasHost(content:
+                    IsolatedCanvasHost(active: active, content:
                         BoardCanvas(board: b, drag: drags.drag(for: id), panelLayout: panelLayout,
                                     search: f.search, showDone: f.showDone, isActive: active,
                                     addRequest: $addRequest,
@@ -735,7 +735,6 @@ struct CardView: View, Equatable {
     var board: Board
     var floating = false
     var isSelected = false
-    @State private var hovering = false
 
     /// With `.equatable()`: a parent re-evaluating with the same card doesn't re-run the body. Of the board only what
     /// a card renders counts (its columns, T3 project and whether it's a Linear board), so sync stamps and
@@ -765,17 +764,11 @@ struct CardView: View, Equatable {
         }
         .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            RoundedRectangle(cornerRadius: 9).fill(hovering && !floating ? Theme.cardHover : Theme.card)
-                .overlay { if failed { RoundedRectangle(cornerRadius: 9).fill(Theme.red.opacity(0.07)) } }
-        }
-        .overlay { border }
+        // Hover state lives in the chrome, so pointer moves restyle only the card's frame: the content
+        // above isn't re-evaluated, and the shadow is on the plain background shape, not on the content.
+        .modifier(CardChrome(floating: floating, failed: failed, isSelected: isSelected, special: specialBorder))
         .shimmer(starting)
         .contentShape(RoundedRectangle(cornerRadius: 9))
-        .shadow(color: .black.opacity(hovering ? 0.35 : 0.18), radius: hovering ? 8 : 2, y: hovering ? 4 : 1)
-        .offset(y: hovering && !floating ? -1 : 0)
-        .onHover { hovering = $0 }
-        .animation(Theme.snappy, value: hovering)
         // Animate only what the card shows changing, not every polled field (last message, visit times…): an
         // animated transaction re-lays out the whole canvas every frame for its duration.
         .animation(.smooth(duration: 0.35), value: card.agent.map(AgentLook.init))
@@ -783,21 +776,18 @@ struct CardView: View, Equatable {
         .contextMenu { CardMenu(card: card, board: board) }
     }
 
-    @ViewBuilder
-    private var border: some View {
+    /// The border for states that override the plain hover/selection one; nil for a plain card.
+    private var specialBorder: AnyView? {
         if failed {
-            RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.red.opacity(0.75), lineWidth: 1.5)
+            return AnyView(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.red.opacity(0.75), lineWidth: 1.5))
         } else if card.agent?.needsInput == true || yourTurn {
-            BreathingGlow(color: Theme.amber)
+            return AnyView(BreathingGlow(color: Theme.amber))
         } else if starting {
-            RunningBorder(color: Theme.indigo)
+            return AnyView(RunningBorder(color: Theme.indigo))
         } else if card.agent?.status.isActive == true {
-            RunningBorder(color: Theme.blue)
-        } else {
-            RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(isSelected ? Theme.blue : (hovering ? Theme.hairlineStrong : Theme.hairline),
-                              lineWidth: isSelected ? 1.5 : 1)
+            return AnyView(RunningBorder(color: Theme.blue))
         }
+        return nil
     }
 
     private var titleRow: some View {
@@ -833,8 +823,7 @@ struct CardView: View, Equatable {
                     Image(systemName: "arrow.up.right.square").font(.system(size: 11)).foregroundStyle(Theme.textFaint)
                 }
                 .buttonStyle(.plain)
-                .opacity(hovering ? 1 : 0.5)
-                .help("Open \(l.identifier) in Linear")
+                .opacity(0.6)
             } else if card.isLocalOnly && board.isLinear {
                 Chip(text: "Local", symbol: "icloud.slash")
                     .help("Not synced to Linear")
@@ -947,8 +936,37 @@ struct CardView: View, Equatable {
                 Label("Start", systemImage: "play.fill")
             }
             .buttonStyle(CardButtonStyle())
-            .opacity(hovering || floating ? 1 : 0.75)
         }
+    }
+}
+
+/// A card's frame: background, border and the hover lift. Owns the hover state so that moving the pointer
+/// across a board re-renders this thin layer only.
+private struct CardChrome: ViewModifier {
+    var floating: Bool
+    var failed: Bool
+    var isSelected: Bool
+    var special: AnyView?
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        let lift = hovering && !floating
+        content
+            .background {
+                RoundedRectangle(cornerRadius: 9).fill(lift ? Theme.cardHover : Theme.card)
+                    .overlay { if failed { RoundedRectangle(cornerRadius: 9).fill(Theme.red.opacity(0.07)) } }
+                    .shadow(color: .black.opacity(hovering ? 0.35 : 0.18), radius: hovering ? 8 : 2, y: hovering ? 4 : 1)
+            }
+            .overlay {
+                if let special { special } else {
+                    RoundedRectangle(cornerRadius: 9)
+                        .strokeBorder(isSelected ? Theme.blue : (hovering ? Theme.hairlineStrong : Theme.hairline),
+                                      lineWidth: isSelected ? 1.5 : 1)
+                }
+            }
+            .offset(y: lift ? -1 : 0)
+            .onHover { hovering = $0 }
+            .animation(Theme.snappy, value: hovering)
     }
 }
 

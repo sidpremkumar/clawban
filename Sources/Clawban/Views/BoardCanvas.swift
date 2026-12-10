@@ -188,15 +188,25 @@ struct BoardCanvas: View, Equatable {
 /// Hosts a board canvas in its own `NSHostingView`, i.e. its own view graph. Hidden canvases then cost
 /// nothing while the main graph animates. Environment objects don't cross the boundary: pass them in.
 struct IsolatedCanvasHost<Content: View>: NSViewRepresentable {
+    /// Whether this is the board on screen. A hidden canvas keeps what it last drew and isn't touched again
+    /// until it's shown, so polling updates elsewhere don't re-inject its environment each time.
+    var active: Bool
     var content: Content
+
+    final class Coordinator { var wasActive = false }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSHostingView<Content> {
         let host = NSHostingView(rootView: content)
         host.sizingOptions = []      // take the frame it's given; no intrinsic size constraints
+        context.coordinator.wasActive = active
         return host
     }
 
     func updateNSView(_ host: NSHostingView<Content>, context: Context) {
+        defer { context.coordinator.wasActive = active }
+        // Going hidden needs one last update (so it can cancel editing); after that, skip.
+        if !active && !context.coordinator.wasActive { return }
         host.rootView = content
     }
 }
