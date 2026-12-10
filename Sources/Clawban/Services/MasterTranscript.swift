@@ -26,6 +26,20 @@ struct TranscriptTool: Hashable {
     var input: String?
     /// Output, diff or result, shown when expanded. Capped at `MasterTranscript.outputCap`.
     var output: String?
+    /// Set when the agent drew a page in the chat (T3's `html_render`).
+    var page: TranscriptHTMLPage?
+}
+
+/// A page T3 stored for an `html_render` call: `~/.t3/userdata/attachments/<attachmentID>.html`.
+struct TranscriptHTMLPage: Hashable {
+    var attachmentID: String
+    var title: String
+    var height: Int
+
+    var url: URL? {
+        guard !attachmentID.isEmpty, attachmentID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }) else { return nil }
+        return MasterTranscript.t3AttachmentsDir.appendingPathComponent(attachmentID + ".html")
+    }
 }
 
 enum TranscriptItemStatus: String {
@@ -150,7 +164,8 @@ enum MasterTranscript {
             let raw = p["toolName"] as? String ?? title ?? "tool"
             let name = raw.split(separator: "__").last.map(String.init) ?? raw
             return make(.tool(TranscriptTool(kind: .mcp, summary: "Called " + name,
-                                             input: compactJSON(p["input"]), output: cap(toolOutput(p["output"])))))
+                                             input: compactJSON(p["input"]), output: cap(toolOutput(p["output"])),
+                                             page: name == "html_render" ? htmlPage(p["output"]) : nil)))
         case "file_search":
             let pattern = p["pattern"] as? String ?? title ?? ""
             let files = (p["results"] as? [[String: Any]] ?? []).compactMap { $0["fileName"] as? String }
@@ -253,6 +268,27 @@ enum MasterTranscript {
             if let alt { url = t3AttachmentsDir.appendingPathComponent(alt) }
         }
         return TranscriptImage(id: id, name: name, url: url, sentAsPath: false)
+    }
+
+    /// The page an `html_render` result points at. The result is `{content: "<json>", structuredContent: {htmlRender}}`.
+    static func htmlPage(_ output: Any?) -> TranscriptHTMLPage? {
+        func page(_ d: [String: Any]?) -> TranscriptHTMLPage? {
+            guard let r = d?["htmlRender"] as? [String: Any], let id = r["attachmentId"] as? String else { return nil }
+            return TranscriptHTMLPage(attachmentID: id, title: r["title"] as? String ?? "", height: (r["height"] as? Int) ?? 400)
+        }
+        func json(_ s: String) -> [String: Any]? {
+            (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any]
+        }
+        if let d = output as? [String: Any] {
+            if let hit = page(d["structuredContent"] as? [String: Any]) { return hit }
+            if let c = d["content"] as? String { return page(json(c)) }
+            if let parts = d["content"] as? [[String: Any]] {
+                for t in parts.compactMap({ $0["text"] as? String }) { if let hit = page(json(t)) { return hit } }
+            }
+            return page(d)
+        }
+        if let s = output as? String { return page(json(s)) }
+        return nil
     }
 
     private static func toolOutput(_ any: Any?) -> String? {

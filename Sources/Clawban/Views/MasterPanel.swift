@@ -514,6 +514,9 @@ struct MasterConversation: View {
                     ForEach(chat.items) { item in
                         TranscriptRow(item: item, onOpenImage: { img in preview = PreviewTarget(url: img.url, name: img.name) })
                             .equatable()
+                        if case .tool(let t) = item.kind, let page = t.page {
+                            InlineHTMLCard(page: page)
+                        }
                         if let canvasID = inline[item.id], board.boardCanvases.contains(where: { $0.id == canvasID }) {
                             InlineCanvasCard(board: board, canvasID: canvasID, openCanvas: openCanvas)
                         }

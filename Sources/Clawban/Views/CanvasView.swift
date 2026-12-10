@@ -167,3 +167,71 @@ struct CanvasWebView: NSViewRepresentable {
         }
     }
 }
+
+/// A page an agent drew in the chat with T3's `html_render`. Same sandbox as a canvas (no network, links open
+/// outside), but the page keeps its own styling and gets no board data.
+struct InlineHTMLCard: View {
+    var page: TranscriptHTMLPage
+    @State private var tall = false
+
+    var body: some View {
+        let natural = min(max(page.height, 120), 1400)
+        let height = tall ? natural : min(natural, 420)
+        VStack(spacing: 0) {
+            if !page.title.isEmpty || natural > 420 {
+                HStack(spacing: 6) {
+                    Image(systemName: "doc.richtext").font(.system(size: 10)).foregroundStyle(Theme.indigo)
+                    Text(page.title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                    Spacer()
+                    if natural > 420 {
+                        Button { withAnimation(Theme.snappy) { tall.toggle() } } label: {
+                            Image(systemName: tall ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        }
+                        .buttonStyle(.plain).foregroundStyle(Theme.textDim).help(tall ? "Shrink" : "Show all")
+                    }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+            }
+            if let url = page.url, let html = try? String(contentsOf: url, encoding: .utf8) {
+                PlainHTMLView(html: html, key: page.attachmentID).frame(height: CGFloat(height))
+            } else {
+                Text("This page is no longer available.").font(.caption).foregroundStyle(Theme.textDim).padding(12)
+            }
+        }
+        .background(Theme.column, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+struct PlainHTMLView: NSViewRepresentable {
+    var html: String
+    var key: String
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let web = WKWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = context.coordinator
+        return web
+    }
+
+    func updateNSView(_ web: WKWebView, context: Context) {
+        guard context.coordinator.loaded != key else { return }
+        context.coordinator.loaded = key
+        web.loadHTMLString(CanvasHTML.plainDocument(for: html), baseURL: nil)
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        var loaded: String?
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if action.navigationType == .linkActivated, let url = action.request.url,
+               url.scheme == "https" || url.scheme == "http" { NSWorkspace.shared.open(url) }
+            decisionHandler(action.navigationType == .other ? .allow : .cancel)
+        }
+    }
+}

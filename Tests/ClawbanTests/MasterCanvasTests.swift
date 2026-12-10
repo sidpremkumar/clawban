@@ -244,3 +244,31 @@ private extension GrafanaClient {
         return true
     }
 }
+
+final class ChatHTMLRenderTests: XCTestCase {
+    func testHTMLRenderResultPointsAtStoredPage() {
+        let out: [String: Any] = [
+            "content": "{\"htmlRender\":{\"attachmentId\":\"abc-123-html\",\"title\":\"Days\",\"height\":900}}",
+            "structuredContent": ["htmlRender": ["attachmentId": "abc-123-html", "title": "Days", "height": 900]],
+        ]
+        let page = MasterTranscript.htmlPage(out)
+        XCTAssertEqual(page?.attachmentID, "abc-123-html")
+        XCTAssertEqual(page?.title, "Days")
+        XCTAssertEqual(page?.height, 900)
+        XCTAssertEqual(page?.url?.lastPathComponent, "abc-123-html.html")
+        // Only the string form of the result, as older rows stored it.
+        XCTAssertEqual(MasterTranscript.htmlPage(out["content"])?.attachmentID, "abc-123-html")
+        XCTAssertNil(MasterTranscript.htmlPage("nothing here"))
+    }
+
+    func testAttachmentIDCannotEscapeTheFolder() {
+        XCTAssertNil(TranscriptHTMLPage(attachmentID: "../../etc/passwd", title: "", height: 100).url)
+    }
+
+    func testPlainDocumentKeepsPageStyleAndBlocksNetwork() {
+        let doc = CanvasHTML.plainDocument(for: "<html><head><style>body{color:red}</style></head><body>x</body></html>")
+        XCTAssertTrue(doc.contains("connect-src 'none'"))
+        XCTAssertTrue(doc.contains("color:red"))
+        XCTAssertFalse(doc.contains("clawban-runtime"))
+    }
+}

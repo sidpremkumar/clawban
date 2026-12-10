@@ -9,10 +9,18 @@ enum CanvasHTML {
 
     /// The full document the web view loads.
     static func document(for html: String) -> String {
-        let head = "<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
+        inject("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
             + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-            + "<style id=\"clawban-theme\">\(css)</style><script id=\"clawban-runtime\">\(runtime)</script>"
-        // Ours goes first in <head>, so the policy is in force before anything of the page's own.
+            + "<style id=\"clawban-theme\">\(css)</style><script id=\"clawban-runtime\">\(runtime)</script>", into: html)
+    }
+
+    /// A page an agent rendered in the chat (T3's `html_render`): its own styling, only the network block added.
+    static func plainDocument(for html: String) -> String {
+        inject("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">", into: html)
+    }
+
+    // Ours goes first in <head>, so the policy is in force before anything of the page's own.
+    private static func inject(_ head: String, into html: String) -> String {
         if let open = html.range(of: "<head", options: .caseInsensitive),
            let close = html[open.upperBound...].firstIndex(of: ">") {
             let at = html.index(after: close)
