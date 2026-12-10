@@ -55,6 +55,9 @@ final class AppStore {
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// Called after a local edit to a Linear-backed card, so the sync engine can push soon.
     @ObservationIgnored var onLocalLinearChange: (() -> Void)?
+    /// A card on a personal board that references a Linear issue moved to a column with this role: Linear's state
+    /// should follow. (Cards on Linear boards are pushed by the sync instead.)
+    @ObservationIgnored var onReferencedIssueMoved: ((_ issue: CardLinear, _ role: ColumnRole) -> Void)?
 
     init(fileURL: URL? = nil) {
         let url = fileURL ?? AppStore.defaultFileURL()
@@ -795,6 +798,10 @@ final class AppStore {
         let syncs = Self.syncs(live.cards[i], board(boardID))
         if syncs { live.cards[i].dirty = true }
         if let b = board(boardID) { touched(b, syncing: syncs) }
+        if !syncs, let b = board(boardID), !b.isLinear, live.cards[i].linear == nil, let ref = live.cards[i].importedFrom,
+           let role = b.columns.first(where: { $0.id == columnID })?.role {
+            onReferencedIssueMoved?(ref, role)
+        }
     }
 
     /// A sortOrder that puts a card at the top of `columnID` (cards sort ascending).

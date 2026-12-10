@@ -37,6 +37,26 @@ final class LinearSync {
         self.store = store
         self.apiKey = Keychain.get("linear-api-key")
         store.onLocalLinearChange = { [weak self] in self?.scheduleSoon() }
+        store.onReferencedIssueMoved = { [weak self] issue, role in
+            Task { [weak self] in await self?.followMove(issue: issue, role: role) }
+        }
+    }
+
+    /// A card that only references a Linear issue (personal boards, like Due Today) moved to a column: set the issue
+    /// to the matching workflow state of its team. A team without such a state, or a refusal, leaves Linear as it is.
+    func followMove(issue: CardLinear, role: ColumnRole) async {
+        guard let client else { return }
+        do {
+            let states = try await client.issueTeamStates(issueID: issue.issueID)
+            guard let state = role.linearState(in: states) else {
+                Self.log("\(issue.identifier): no Linear state for \(role.label)")
+                return
+            }
+            try await client.setIssueState(id: issue.issueID, stateID: state.id)
+            Self.log("\(issue.identifier): Linear state → \(state.name)")
+        } catch {
+            Self.log("\(issue.identifier): couldn't update Linear state: \(error.localizedDescription)")
+        }
     }
 
     var isConfigured: Bool { !(apiKey ?? "").isEmpty }

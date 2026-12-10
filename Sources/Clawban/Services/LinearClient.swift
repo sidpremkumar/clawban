@@ -307,6 +307,32 @@ struct LinearClient {
         return issue
     }
 
+    /// The workflow states of the team that owns `issueID`, in board order.
+    func issueTeamStates(issueID: String) async throws -> [LinearState] {
+        struct R: Decodable {
+            struct I: Decodable {
+                struct T: Decodable { struct C: Decodable { var nodes: [LinearState] }; var states: C }
+                var team: T
+            }
+            var issue: I
+        }
+        let q = """
+        query($id: String!) { issue(id: $id) { team { states(first: 100) { nodes { id name type position color } } } } }
+        """
+        return try await query(q, variables: ["id": issueID], as: R.self).issue.team.states.nodes
+            .sorted { $0.position < $1.position }
+    }
+
+    /// Only change the workflow state of an issue.
+    func setIssueState(id: String, stateID: String) async throws {
+        struct R: Decodable { struct P: Decodable { var success: Bool }; var issueUpdate: P }
+        let q = """
+        mutation($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success } }
+        """
+        let r = try await query(q, variables: ["id": id, "input": ["stateId": stateID]], as: R.self).issueUpdate
+        guard r.success else { throw LinearError(message: "Linear did not update the issue.") }
+    }
+
     struct ProjectResult: Decodable {
         var id: String
         var name: String

@@ -33,6 +33,27 @@ enum ColumnRole: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+extension ColumnRole {
+    /// The Linear workflow state a card in a column with this role belongs in, among a team's `states`: the first
+    /// of the matching type (for In Review, one named like a review, else the first "started" one).
+    func linearState(in states: [LinearState]) -> LinearState? {
+        func first(_ type: String) -> LinearState? { states.first { $0.type == type } }
+        switch self {
+        case .triage: return first("triage")
+        case .backlog: return first("backlog")
+        case .todo: return first("unstarted")
+        case .inProgress:
+            return states.first { $0.type == "started" && !$0.name.localizedCaseInsensitiveContains("review") }
+                ?? first("started")
+        case .review:
+            return states.first { $0.type == "started" && $0.name.localizedCaseInsensitiveContains("review") }
+                ?? first("started")
+        case .done: return first("completed")
+        case .canceled: return first("canceled")
+        }
+    }
+}
+
 struct BoardColumn: Codable, Identifiable, Hashable {
     var id: UUID = UUID()
     var name: String

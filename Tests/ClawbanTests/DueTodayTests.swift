@@ -165,3 +165,40 @@ final class SidebarDragTests: XCTestCase {
         if case .board(let id)? = SidebarDrag.parse(SidebarDrag.board(a.id)) { XCTAssertEqual(id, a.id) } else { XCTFail() }
     }
 }
+
+@MainActor
+final class LinearStateMappingTests: XCTestCase {
+    private let states = [
+        LinearState(id: "b", name: "Backlog", type: "backlog", position: 0),
+        LinearState(id: "t", name: "Todo", type: "unstarted", position: 1),
+        LinearState(id: "p", name: "In Progress", type: "started", position: 2),
+        LinearState(id: "r", name: "In Review", type: "started", position: 3),
+        LinearState(id: "d", name: "Done", type: "completed", position: 4),
+    ]
+
+    func testRolesMapToTheMatchingLinearState() {
+        XCTAssertEqual(ColumnRole.backlog.linearState(in: states)?.id, "b")
+        XCTAssertEqual(ColumnRole.todo.linearState(in: states)?.id, "t")
+        XCTAssertEqual(ColumnRole.inProgress.linearState(in: states)?.id, "p")
+        XCTAssertEqual(ColumnRole.review.linearState(in: states)?.id, "r")
+        XCTAssertEqual(ColumnRole.done.linearState(in: states)?.id, "d")
+        XCTAssertNil(ColumnRole.canceled.linearState(in: states))
+    }
+
+    func testReviewFallsBackToStartedAndMovesOfReferencedCardsAreReported() {
+        XCTAssertEqual(ColumnRole.review.linearState(in: Array(states[..<3]))?.id, "p")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("claw-map-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = AppStore(fileURL: url)
+        var moved: [(String, ColumnRole)] = []
+        store.onReferencedIssueMoved = { moved.append(($0.identifier, $1)) }
+        let board = store.addBoardQuietly(Board(name: "Personal", columns: Board.personalColumns()))
+        let todo = board.column(for: .todo)!
+        var card = store.addCard(title: "Ref", boardID: board.id, columnID: todo.id)!
+        card.importedFrom = CardLinear(issueID: "i", identifier: "PLA-1", url: "u")
+        store.updateCard(card)
+        store.moveCard(card.id, toRole: .inProgress)
+        XCTAssertEqual(moved.map { $0.0 }, ["PLA-1"])
+        XCTAssertEqual(moved.map { $0.1 }, [.inProgress])
+    }
+}
