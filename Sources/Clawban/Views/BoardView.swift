@@ -965,6 +965,8 @@ private struct CardChrome: ViewModifier {
                 }
             }
             .offset(y: lift ? -1 : 0)
+            // One shape for hover hit-testing: without it every pointer move tested each text run and chip.
+            .contentShape(RoundedRectangle(cornerRadius: 9))
             .onHover { hovering = $0 }
             .animation(Theme.snappy, value: hovering)
     }

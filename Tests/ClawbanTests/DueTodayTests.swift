@@ -202,3 +202,22 @@ final class LinearStateMappingTests: XCTestCase {
         XCTAssertEqual(moved.map { $0.1 }, [.inProgress])
     }
 }
+
+final class LinearDateParseTests: XCTestCase {
+    func testFastParseMatchesFormatter() {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        for s in ["2026-12-10T15:04:05.123Z", "2024-02-29T00:00:00.000Z", "1999-12-31T23:59:59.999Z", "2026-01-01T12:30:00.5Z"] {
+            let fast = LinearDates.fastUTC(s)
+            XCTAssertNotNil(fast, s)
+            XCTAssertEqual(fast!.timeIntervalSince1970, f.date(from: s)!.timeIntervalSince1970, accuracy: 0.0005, s)
+        }
+        XCTAssertEqual(LinearDates.fastUTC("2026-12-10T15:04:05Z"), ISO8601DateFormatter().date(from: "2026-12-10T15:04:05Z"))
+    }
+
+    func testOddFormatsFallBack() {
+        XCTAssertNil(LinearDates.fastUTC("2026-12-10T15:04:05+02:00"))
+        XCTAssertNil(LinearDates.fastUTC("garbage"))
+        XCTAssertNotNil(LinearDates.parse("2026-12-10T15:04:05+02:00"))
+    }
+}

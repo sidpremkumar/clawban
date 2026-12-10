@@ -368,7 +368,39 @@ enum LinearDates {
 
     static func parse(_ s: String?) -> Date? {
         guard let s else { return nil }
-        return fractional.date(from: s) ?? plain.date(from: s)
+        return fastUTC(s) ?? fractional.date(from: s) ?? plain.date(from: s)
+    }
+
+    /// Linear's timestamps are always `yyyy-MM-ddTHH:mm:ss(.fff)Z`. Parsed by hand: a sync parses one per
+    /// issue on the main thread, and NSISO8601DateFormatter made that a visible hitch on big boards.
+    static func fastUTC(_ s: String) -> Date? {
+        let b = Array(s.utf8)
+        guard b.count >= 20, b[4] == 45, b[7] == 45, b[10] == 84, b[13] == 58, b[16] == 58, b.last == 90 else { return nil }
+        func num(_ i: Int, _ n: Int) -> Int? {
+            var v = 0
+            for k in i..<(i + n) { let d = Int(b[k]) - 48; guard (0...9).contains(d) else { return nil }; v = v * 10 + d }
+            return v
+        }
+        guard let y = num(0, 4), let mo = num(5, 2), let d = num(8, 2), let h = num(11, 2), let mi = num(14, 2),
+              let sec = num(17, 2), (1...12).contains(mo), (1...31).contains(d), h < 24, mi < 60, sec < 61 else { return nil }
+        var frac = 0.0
+        if b.count > 20 {
+            guard b[19] == 46, b.count > 21 else { return nil }
+            var scale = 0.1
+            for k in 20..<(b.count - 1) {
+                let digit = Int(b[k]) - 48
+                guard (0...9).contains(digit) else { return nil }
+                frac += Double(digit) * scale; scale /= 10
+            }
+        } else if b[19] != 90 { return nil }
+        // Days from civil (Howard Hinnant's algorithm).
+        let yy = mo <= 2 ? y - 1 : y
+        let era = (yy >= 0 ? yy : yy - 399) / 400
+        let yoe = yy - era * 400
+        let doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146097 + doe - 719468
+        return Date(timeIntervalSince1970: Double(days * 86400 + h * 3600 + mi * 60 + sec) + frac)
     }
 
     /// Linear's TimelessDate: yyyy-MM-dd in the user's calendar.
