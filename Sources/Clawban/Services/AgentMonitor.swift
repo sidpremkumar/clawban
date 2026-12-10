@@ -103,10 +103,14 @@ final class AgentMonitor {
     }
 
     func start() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, error in
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { [weak self] granted, error in
             guard !granted else { return }
             let reason = error?.localizedDescription ?? "denied or not yet decided"
             AgentMonitor.log.notice("Notifications not allowed: \(reason, privacy: .public)")
+            // Say so where it's seen: without permission every alert is silently dropped.
+            Task { @MainActor in
+                self?.lastError = "macOS notifications are off for Clawban. Turn them on in System Settings → Notifications → Clawban."
+            }
         }
         loop?.cancel()
         loop = Task { [weak self] in
@@ -762,14 +766,34 @@ final class AgentMonitor {
     /// Posts a macOS notification. With a card, clicking it opens the card; without one (Settings' test
     /// notification) it just brings the app forward.
     static func deliverNotification(title: String, body: String, id: String, cardID: UUID?) {
+        deliverNotification(title: title, body: body, id: id, link: cardID.map { .card($0) }, urgent: false)
+    }
+
+    /// Posts a macOS notification that opens `link` when clicked. `urgent` ones (the master needs the user) are
+    /// time-sensitive, so they break through Focus. If macOS won't show the alert (permission off, or alert style
+    /// "None"), the Dock icon bounces and a sound plays so it isn't lost silently.
+    static func deliverNotification(title: String, body: String, id: String, link: DeepLink?, urgent: Bool) {
         let content = UNMutableNotificationContent()
-        if let cardID { content.userInfo = ["url": DeepLink.card(cardID).string] }
+        if let link { content.userInfo = ["url": link.string] }
         content.title = title
         content.body = body
         content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id + "-\(Date.now.timeIntervalSince1970)",
-                                                                     content: content, trigger: nil)) { error in
+        if urgent { content.interruptionLevel = .timeSensitive }
+        let center = UNUserNotificationCenter.current()
+        center.add(UNNotificationRequest(identifier: id + "-\(Date.now.timeIntervalSince1970)",
+                                         content: content, trigger: nil)) { error in
             if let error { AgentMonitor.log.error("Couldn't post notification: \(error.localizedDescription, privacy: .public)") }
+        }
+        Task {
+            let settings = await center.notificationSettings()
+            let shown = (settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional)
+                && settings.alertSetting != .disabled && settings.alertStyle != .none
+            guard !shown else { return }
+            AgentMonitor.log.notice("macOS won't show alerts for Clawban; bouncing the Dock icon instead")
+            await MainActor.run {
+                NSSound.beep()
+                NSApp.requestUserAttention(urgent ? .criticalRequest : .informationalRequest)
+            }
         }
     }
 }

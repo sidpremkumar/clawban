@@ -40,6 +40,37 @@ final class MCPToolsTests: XCTestCase {
         for t in tools { XCTAssertEqual((t["inputSchema"] as? [String: Any])?["type"] as? String, "object") }
     }
 
+    func testNotifyUserFromMasterThreadLinksToItsMasterChat() async throws {
+        let (r, store) = router()
+        var sent: [(title: String, body: String, link: DeepLink?, urgent: Bool)] = []
+        r.notifier = { title, body, _, link, urgent in sent.append((title, body, link, urgent)) }
+        let created = await call(r, "clawban_create_board", ["name": "Plans", "kind": "personal"], thread: "master-thread")
+        let info = try XCTUnwrap(created.data as? [String: Any])
+        let boardID = try XCTUnwrap(UUID(uuidString: info["id"] as? String ?? ""))
+        XCTAssertEqual(store.board(boardID)?.master?.threadID, "master-thread")
+
+        let asked = await call(r, "clawban_notify_user", ["message": "Ship the migration first?"], thread: "master-thread")
+        XCTAssertFalse(asked.isError, asked.text)
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent[0].title, "Master has a question")
+        XCTAssertEqual(sent[0].link, .master(boardID))
+        XCTAssertTrue(sent[0].urgent)
+        XCTAssertTrue(sent[0].body.contains("Plans"))
+
+        let fyi = await call(r, "clawban_notify_user", ["message": "Two PRs merged.", "kind": "update"], thread: "master-thread")
+        XCTAssertFalse(fyi.isError)
+        XCTAssertFalse(sent[1].urgent)
+    }
+
+    func testNotifyUserRejectsEmptyMessageAndBadKind() async {
+        let (r, _) = router()
+        r.notifier = { _, _, _, _, _ in XCTFail("should not notify") }
+        let empty = await call(r, "clawban_notify_user", ["message": "  "])
+        XCTAssertTrue(empty.isError)
+        let bad = await call(r, "clawban_notify_user", ["message": "hi", "kind": "shout"])
+        XCTAssertTrue(bad.isError)
+    }
+
     func testCreateAddGetStatusFlow() async throws {
         let (r, store) = router()
 

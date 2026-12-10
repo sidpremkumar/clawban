@@ -47,6 +47,10 @@ final class ToolRouter {
         try await T3Client.conversation(threadID: $0, messages: $1)
     }
     var opener: (DeepLink) -> Bool
+    /// Posts the macOS notification for `clawban_notify_user`; replaced in tests.
+    var notifier: @MainActor (_ title: String, _ body: String, _ id: String, _ link: DeepLink?, _ urgent: Bool) -> Void = {
+        AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: $3, urgent: $4)
+    }
     /// Lists every T3 project's threads; replaced in tests.
     var t3Threads: (_ projects: [T3Project]) async -> T3ThreadListing = { await T3Client.allThreads(projects: $0) }
     /// The base branch for a project's link when it isn't the board's project; replaced in tests.
@@ -80,6 +84,7 @@ final class ToolRouter {
             case "clawban_board_status": return try boardStatus(arguments)
             case "clawban_set_master": return try setMaster(arguments, context: context)
             case "clawban_open": return try open(arguments)
+            case "clawban_notify_user": return try notifyUser(arguments, context: context)
             case "clawban_delete_board": return try deleteBoard(arguments)
             case "clawban_set_board_icon": return try await setBoardIcon(arguments)
             case "clawban_set_pr_labels": return try setPRLabels(arguments)
@@ -232,6 +237,21 @@ final class ToolRouter {
             tool("clawban_open",
                  "Bring the Clawban app to the front on a board or card. Returns the deep link.",
                  ["board": boardArg, "card": cardArg]),
+            tool("clawban_notify_user",
+                 "Send the user a macOS notification so they know you need them. Use it whenever you have a question "
+                 + "for the user, want their call before replying to an agent or acting (kind `reply_to_agent` or "
+                 + "`question`), or have something they should see (kind `update`). It is how you keep the user in the "
+                 + "loop and ask for their say; don't just write it in your thread and wait. Clicking it opens the card, "
+                 + "or this board's master chat. Keep the title short and the message to one or two sentences that stand "
+                 + "on their own.",
+                 ["kind": enumStr(["question", "reply_to_agent", "update"],
+                                  "question: you need an answer from the user. reply_to_agent: you want the user's "
+                                  + "go-ahead or wording before you answer an agent. update: FYI. Default question."),
+                  "message": str("What you need or want to tell the user."),
+                  "title": str("Optional short title; defaults from the kind."),
+                  "card": cardArg,
+                  "board": boardArg],
+                 required: ["message"]),
             tool("clawban_delete_board",
                  "Delete a personal board and its cards from Clawban. Only for boards the user asked to delete. "
                  + "Linear boards can't be deleted here (the user can remove them in the app). confirm_name must "
@@ -913,6 +933,8 @@ final class ToolRouter {
         let instructions = MasterInstructions.text(board: b)
         if let instructions { lines.append("The user's standing instructions (follow them):\n" + instructions) }
         if let m = b.master { lines.append("Master thread: \(m.threadID)") }
+        lines.append("To ask the user something, or get their say before replying to an agent, call clawban_notify_user "
+            + "(they get a macOS notification), then wait for their answer.")
         lines.append(DeepLink.board(b.id).markdown)
 
         let data: [String: Any] = [
@@ -1194,6 +1216,37 @@ final class ToolRouter {
         }
         return ToolResult(text: "\(settle ? "Settled" : "Unsettled") the T3 thread for \"\(card.title)\". \(DeepLink.card(card.id).markdown)",
                           data: ["card": card.id.uuidString, "thread_id": agent.threadID, "settled": settle])
+    }
+
+    private func notifyUser(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
+        guard let message = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !message.isEmpty else { throw ToolError("Pass `message`: what the user should know or answer.") }
+        let kind = (args["kind"] as? String) ?? "question"
+        guard ["question", "reply_to_agent", "update"].contains(kind) else {
+            throw ToolError("`kind` must be question, reply_to_agent or update.")
+        }
+        var board: Board?
+        if let name = args["board"] as? String, !name.isEmpty { board = try resolveBoard(name) }
+        let card = args["card"] == nil ? nil : try resolveCard(args["card"], board: board)
+        if board == nil, let card { board = store.board(card.boardID) }
+        if board == nil, let thread = context.t3ThreadID {
+            board = store.data.boards.first { $0.master?.threadID == thread }
+        }
+        let link: DeepLink? = card.map { .card($0.id) } ?? board.map { .master($0.id) }
+        let defaultTitle: String
+        switch kind {
+        case "reply_to_agent": defaultTitle = "Master wants your call on an agent"
+        case "update": defaultTitle = "Master update"
+        default: defaultTitle = "Master has a question"
+        }
+        let given = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = given?.isEmpty == false ? given! : defaultTitle
+        let scope = [board?.name, card.map { MasterNotifications.cardLabel($0) }].compactMap { $0 }.joined(separator: " · ")
+        let body = scope.isEmpty ? message : scope + " — " + message
+        notifier(title, body, "master-\(kind)", link, kind != "update")
+        return ToolResult(text: "Notified the user. \(link?.markdown ?? "") "
+                          + (kind == "update" ? "" : "Now stop and wait for their reply in this thread; don't act on it yet."),
+                          data: ["kind": kind])
     }
 
     private func open(_ args: [String: Any]) throws -> ToolResult {

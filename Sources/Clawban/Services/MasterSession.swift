@@ -56,6 +56,11 @@ enum MasterSession {
         `clawban_send_to_agent` refuses while an agent waits on the user. Once they answer, Clawban messages you \
         what they said: note it, update the board and canvas if it changes anything, and don't repeat it to the \
         agent.
+        Keep the user in the loop: whenever you have a question for them, or want their say before you reply to an \
+        agent or take a step that is theirs to decide, call `clawban_notify_user` (kind `question` or \
+        `reply_to_agent`, with the card when there is one) so they get a macOS notification, then wait for their \
+        answer in this thread. Don't leave a question sitting unseen in your reply. Use kind `update` sparingly for \
+        things they would want to see now.
         5. **Hands-off cards.** The user marks some cards "hands-off" and handles them personally. Never touch them: \
         do not edit, move, start, message, read or detach their agents (those tools refuse), and Clawban sends you no \
         messages about them. `clawban_get_board` and `clawban_board_status` mark them `hands_off` without agent \
