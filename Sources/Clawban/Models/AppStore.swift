@@ -85,6 +85,8 @@ final class AppStore {
             if newValue { masterPanelBoards.insert(id) } else { masterPanelBoards.remove(id) }
         }
     }
+    /// The master panel shows its Canvas tab instead of the chat (not persisted).
+    var masterPanelShowsCanvas = false
     /// A one-line message for the user about something that happened in the background (e.g. a ticket that couldn't
     /// be linked after its sheet closed); shown as a dismissible banner on the board. Not persisted.
     var notice: String?
@@ -92,6 +94,8 @@ final class AppStore {
     @ObservationIgnored private let fileURL: URL
     /// Board icon images live in an `icons` folder next to the store file.
     @ObservationIgnored let iconsDirectory: URL
+    /// The master's HTML canvases live in a `canvases` folder next to the store file, one `<id>.html` each.
+    @ObservationIgnored let canvasesDirectory: URL
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// Called after a local edit to a Linear-backed card, so the sync engine can push soon.
     @ObservationIgnored var onLocalLinearChange: (() -> Void)?
@@ -103,6 +107,7 @@ final class AppStore {
         let url = fileURL ?? AppStore.defaultFileURL()
         self.fileURL = url
         self.iconsDirectory = url.deletingLastPathComponent().appendingPathComponent("icons", isDirectory: true)
+        self.canvasesDirectory = url.deletingLastPathComponent().appendingPathComponent("canvases", isDirectory: true)
         if let raw = try? Data(contentsOf: url) {
             if let decoded = try? AppStore.decoder.decode(AppData.self, from: raw) {
                 storage = decoded
@@ -126,6 +131,7 @@ final class AppStore {
     init(frozenCopyOf other: AppStore) {
         fileURL = other.fileURL
         iconsDirectory = other.iconsDirectory
+        canvasesDirectory = other.canvasesDirectory
         storage = other.storage
         selectedBoardID = other.selectedBoardID
         selectedCardID = other.selectedCardID
@@ -575,6 +581,53 @@ final class AppStore {
               live.boards[i].linkedCanvases.contains(where: { $0.id == id }) else { return }
         let list = live.boards[i].linkedCanvases.filter { $0.id != id }
         live.boards[i].canvases = list.isEmpty ? nil : list
+        save()
+    }
+
+    // MARK: Board canvases (HTML the master draws)
+
+    static let canvasHTMLLimit = 2_000_000
+
+    /// Create a canvas on the board (`id` nil), or replace one's HTML and bump its version. Returns it as stored.
+    @discardableResult
+    func publishCanvas(boardID: UUID, id: String?, title: String?, html: String,
+                       queries: [String: CanvasQuery]?) throws -> MasterCanvas {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { throw CanvasError.noBoard }
+        guard html.utf8.count <= Self.canvasHTMLLimit else { throw CanvasError.tooLarge }
+        var list = live.boards[i].boardCanvases
+        let name = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var canvas: MasterCanvas
+        let existing = id.flatMap { id in list.firstIndex { $0.id == id } }
+        if let id, existing == nil, !MasterCanvas.isValidID(id) { throw CanvasError.badID }
+        if let existing {
+            canvas = list[existing]
+            canvas.version += 1
+            canvas.updatedAt = .now
+            if !name.isEmpty { canvas.title = name }
+            canvas.queries = queries?.isEmpty == true ? nil : queries
+        } else {
+            canvas = MasterCanvas(id: id ?? MasterCanvas.newID(), title: name.isEmpty ? "Canvas" : name,
+                                 queries: queries?.isEmpty == true ? nil : queries)
+        }
+        try FileManager.default.createDirectory(at: canvasesDirectory, withIntermediateDirectories: true)
+        try Data(html.utf8).write(to: canvasesDirectory.appendingPathComponent("\(canvas.id).html"), options: .atomic)
+        if let existing { list[existing] = canvas } else { list.append(canvas) }
+        live.boards[i].localCanvases = list
+        save()
+        return canvas
+    }
+
+    func canvasHTML(id: String) -> String? {
+        guard MasterCanvas.isValidID(id) else { return nil }
+        return try? String(contentsOf: canvasesDirectory.appendingPathComponent("\(id).html"), encoding: .utf8)
+    }
+
+    func deleteCanvas(id: String, from boardID: UUID) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              live.boards[i].boardCanvases.contains(where: { $0.id == id }) else { return }
+        let list = live.boards[i].boardCanvases.filter { $0.id != id }
+        live.boards[i].localCanvases = list.isEmpty ? nil : list
+        try? FileManager.default.removeItem(at: canvasesDirectory.appendingPathComponent("\(id).html"))
         save()
     }
 
@@ -1099,5 +1152,17 @@ final class AppStore {
     func syncMutate(_ body: (inout AppData) -> Void) {
         body(&live)
         save()
+    }
+}
+
+
+enum CanvasError: LocalizedError {
+    case noBoard, tooLarge, badID
+    var errorDescription: String? {
+        switch self {
+        case .noBoard: "That board no longer exists."
+        case .tooLarge: "The canvas HTML is over 2 MB. Make it smaller (no embedded images or fonts)."
+        case .badID: "A canvas id is letters, digits and dashes only."
+        }
     }
 }

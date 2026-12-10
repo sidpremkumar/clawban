@@ -53,6 +53,8 @@ final class ToolRouter {
     var notifier: @MainActor (_ title: String, _ body: String, _ id: String, _ link: DeepLink?, _ urgent: Bool) -> Void = {
         AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: $3, urgent: $4)
     }
+    /// The Grafana connection for canvases and the `clawban_grafana_*` tools; replaced in tests.
+    var grafana: () -> GrafanaClient = { GrafanaClient.current() }
     /// Lists every T3 project's threads; replaced in tests.
     var t3Threads: (_ projects: [T3Project]) async -> T3ThreadListing = { await T3Client.allThreads(projects: $0) }
     /// The base branch for a project's link when it isn't the board's project; replaced in tests.
@@ -98,6 +100,12 @@ final class ToolRouter {
             case "clawban_read_agent": return try await readAgent(arguments)
             case "clawban_detach_agent": return try detachAgent(arguments)
             case "clawban_settle_thread": return try await settleThread(arguments)
+            case "clawban_canvas_publish": return try await canvasPublish(arguments, context: context)
+            case "clawban_canvas_get": return try canvasGet(arguments, context: context)
+            case "clawban_canvas_list": return try canvasList(arguments, context: context)
+            case "clawban_canvas_delete": return try canvasDelete(arguments, context: context)
+            case "clawban_grafana_datasources": return try await grafanaDatasources()
+            case "clawban_grafana_query": return try await grafanaQuery(arguments)
             default:
                 throw ToolError("Unknown tool \"\(name)\". Call tools/list to see the clawban_* tools.")
             }
@@ -293,6 +301,39 @@ final class ToolRouter {
                  + "security-audit, ai-generated). Each PR is labelled once, when Clawban first sees it; the labels must "
                  + "already exist in the repo (Clawban doesn't create them). An empty list turns labelling off.",
                  ["board": boardArg, "labels": labelsArg], required: ["board", "labels"]),
+            tool("clawban_canvas_publish",
+                 CanvasGuide.publishDescription,
+                 ["board": boardArg,
+                  "id": str("Update this canvas (same id: the view reloads and the version goes up). Omit to make a new one."),
+                  "title": str("A short title, shown on the canvas's tab."),
+                  "html": str("The page: a complete HTML document or just the body's markup, with inline <style> and <script>."),
+                  "data": ["type": "object",
+                           "description": "Named Grafana queries the page can run with clawban.query(name, {range}). Each: "
+                               + "{datasource: uid or name, expr: PromQL | sql: one ClickHouse SELECT, legend?: series name or {{label}} template}. "
+                               + "At most 20.",
+                           "additionalProperties": ["type": "object"]]],
+                 required: ["html"]),
+            tool("clawban_canvas_get",
+                 "Read one of the board's canvases: its title, version and the HTML it was published from, to edit and "
+                 + "publish again. Without id: the board's most recently updated canvas.",
+                 ["board": boardArg, "id": str("Canvas id.")]),
+            tool("clawban_canvas_list",
+                 "The canvases the master has drawn for a board (id, title, version, updated).",
+                 ["board": boardArg]),
+            tool("clawban_canvas_delete",
+                 "Delete one of a board's canvases (only when the user asks).",
+                 ["board": boardArg, "id": str("Canvas id.")], required: ["id"]),
+            tool("clawban_grafana_datasources",
+                 "List the Grafana datasources a canvas can query (uid, name, type). Needs Grafana set up in Clawban's "
+                 + "Settings. Only Prometheus and ClickHouse datasources are allowed.",
+                 [:]),
+            tool("clawban_grafana_query",
+                 "Run one Grafana query now and return its columns, row count and first rows, to check a query before "
+                 + "putting it in a canvas's `data`. PromQL for Prometheus (`expr`), one SELECT for ClickHouse (`sql`).",
+                 ["datasource": str("Datasource uid or name."), "expr": str("PromQL."), "sql": str("ClickHouse SELECT."),
+                  "legend": str("Series name or {{label}} template."),
+                  "range": str("Time range: 15m, 1h, 6h, 1d, 7d… Default 1h.")],
+                 required: ["datasource"]),
             tool("clawban_get_canvases",
                  "The Vitalize canvases linked to a board: its tracking pages (id, title, link). A linked canvas is the "
                  + "board's living status page: read it with Vitalize's canvas__get {id}, and keep it current with "
@@ -1143,6 +1184,140 @@ final class ToolRouter {
         return canvasResult(b, "Unlinked the canvas from \"\(b.name)\".")
     }
 
+    // MARK: Board canvases (HTML the master draws)
+
+    static func boardCanvasInfo(_ c: MasterCanvas) -> [String: Any] {
+        var d: [String: Any] = ["id": c.id, "title": c.title, "version": c.version,
+                                "updated": ISO8601DateFormatter().string(from: c.updatedAt)]
+        if let q = c.queries { d["queries"] = q.keys.sorted() }
+        return d
+    }
+
+    private func canvasOf(_ b: Board, _ id: Any?) throws -> MasterCanvas {
+        let list = (store.board(b.id) ?? b).boardCanvases
+        if let id = (id as? String)?.trimmingCharacters(in: .whitespaces), !id.isEmpty {
+            guard let c = list.first(where: { $0.id == id }) else {
+                throw ToolError("No canvas \"\(id)\" on \"\(b.name)\". Use clawban_canvas_list.")
+            }
+            return c
+        }
+        guard let c = list.max(by: { $0.updatedAt < $1.updatedAt }) else {
+            throw ToolError("\"\(b.name)\" has no canvas yet. Make one with clawban_canvas_publish.")
+        }
+        return c
+    }
+
+    private func parseQueries(_ raw: Any?) throws -> [String: CanvasQuery]? {
+        guard let raw = raw as? [String: Any], !raw.isEmpty else { return nil }
+        guard raw.count <= 20 else { throw ToolError("A canvas can declare at most 20 queries.") }
+        var out: [String: CanvasQuery] = [:]
+        for (name, v) in raw {
+            guard name.range(of: "^[A-Za-z0-9_.-]{1,40}$", options: .regularExpression) != nil else {
+                throw ToolError("Query name \"\(name)\" must be 1 to 40 letters, digits, _ . or -.")
+            }
+            guard let d = v as? [String: Any], let ds = (d["datasource"] as? String)?.trimmingCharacters(in: .whitespaces),
+                  !ds.isEmpty else { throw ToolError("Query \"\(name)\" needs a `datasource`.") }
+            let expr = d["expr"] as? String, sql = d["sql"] as? String
+            guard (expr ?? "").isEmpty != (sql ?? "").isEmpty else {
+                throw ToolError("Query \"\(name)\" needs exactly one of `expr` (PromQL) or `sql` (ClickHouse).")
+            }
+            out[name] = CanvasQuery(datasource: ds, expr: expr, sql: sql, legend: d["legend"] as? String)
+        }
+        return out
+    }
+
+    private func canvasPublish(_ args: [String: Any], context: ToolContext) async throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        guard let html = (args["html"] as? String), !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw ToolError("Pass `html`: the page to show.")
+        }
+        let queries = try parseQueries(args["data"])
+        // Run each query once over the last 15 minutes, so a typo shows up now and not as an empty chart later.
+        var warnings: [String] = []
+        if let queries {
+            let client = grafana()
+            if !client.isConfigured {
+                warnings.append("Grafana isn't set up, so these queries weren't checked and will fail in the page. "
+                                + "The user can add the URL and a token in Clawban → Settings → Grafana.")
+            } else {
+                for (name, q) in queries.sorted(by: { $0.key < $1.key }) {
+                    do {
+                        let r = try await client.run(q, range: "15m")
+                        if r.rows.isEmpty && (r.textRows ?? []).isEmpty { warnings.append("Query \"\(name)\" returned no rows.") }
+                    } catch {
+                        warnings.append("Query \"\(name)\" failed: \(error.localizedDescription)")
+                    }
+                }
+            }
+        }
+        let canvas: MasterCanvas
+        do {
+            canvas = try store.publishCanvas(boardID: b.id, id: (args["id"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                                             title: args["title"] as? String, html: html, queries: queries)
+        } catch {
+            throw ToolError(error.localizedDescription)
+        }
+        var text = "Published canvas \"\(canvas.title)\" (id \(canvas.id), version \(canvas.version)) on \"\(b.name)\". "
+            + "The user sees it in the master panel's Canvas tab and inline in this chat. Canvas id: \(canvas.id)"
+        if !warnings.isEmpty { text += "\nWarnings:\n- " + warnings.joined(separator: "\n- ") }
+        var data = Self.boardCanvasInfo(canvas)
+        data["warnings"] = warnings
+        return ToolResult(text: text, data: data)
+    }
+
+    private func canvasGet(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        let c = try canvasOf(b, args["id"])
+        let html = store.canvasHTML(id: c.id) ?? ""
+        var data = Self.boardCanvasInfo(c)
+        data["html"] = html
+        if let q = c.queries {
+            data["data"] = q.mapValues { ["datasource": $0.datasource, "expr": $0.expr as Any, "sql": $0.sql as Any,
+                                          "legend": $0.legend as Any] }
+        }
+        return ToolResult(text: "Canvas \"\(c.title)\" (id \(c.id), version \(c.version)). Its HTML:\n\n\(html)", data: data)
+    }
+
+    private func canvasList(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        let list = (store.board(b.id) ?? b).boardCanvases
+        let lines = list.map { "\($0.title) — id \($0.id), version \($0.version)" }
+        return result(list.isEmpty ? "\"\(b.name)\" has no canvas yet." : lines.joined(separator: "\n"),
+                      ["board": b.name, "canvases": list.map(Self.boardCanvasInfo)])
+    }
+
+    private func canvasDelete(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        let c = try canvasOf(b, args["id"])
+        store.deleteCanvas(id: c.id, from: b.id)
+        return result("Deleted canvas \"\(c.title)\".", ["id": c.id])
+    }
+
+    private func grafanaDatasources() async throws -> ToolResult {
+        do {
+            let list = try await grafana().datasources()
+            let lines = list.map { "\($0.name) — uid \($0.uid), \($0.type)\($0.allowed ? "" : " (not allowed in canvases)")" }
+            return result(lines.isEmpty ? "No datasources." : lines.joined(separator: "\n"),
+                          ["datasources": list.map { ["uid": $0.uid, "name": $0.name, "type": $0.type, "allowed": $0.allowed] }])
+        } catch {
+            throw ToolError(error.localizedDescription)
+        }
+    }
+
+    private func grafanaQuery(_ args: [String: Any]) async throws -> ToolResult {
+        guard let ds = (args["datasource"] as? String), !ds.isEmpty else { throw ToolError("Pass `datasource`.") }
+        let q = CanvasQuery(datasource: ds, expr: args["expr"] as? String, sql: args["sql"] as? String, legend: args["legend"] as? String)
+        do {
+            let r = try await grafana().run(q, range: args["range"] as? String ?? "1h")
+            let count = r.textRows?.count ?? r.rows.count
+            var json = r.json
+            if let rows = json["rows"] as? [Any] { json["rows"] = Array(rows.prefix(5)); json["total_rows"] = rows.count }
+            return result("\(count) row(s); columns: \(r.columns.joined(separator: ", ")).", json)
+        } catch {
+            throw ToolError(error.localizedDescription)
+        }
+    }
+
     // MARK: Card agents
 
     /// The card named by `card` (optionally within `board`) and its agent, or an error if it has none.
@@ -1320,4 +1495,28 @@ enum CardBrief {
         let hasCriteria = lower.contains("done when") || lower.contains("acceptance") || lower.contains("- [ ]")
         return text.count < 280 || !hasCriteria
     }
+}
+
+
+/// What a master needs to know to draw a canvas; the text of `clawban_canvas_publish`'s description.
+enum CanvasGuide {
+    static let publishDescription = "Draw or update a canvas: an HTML page Clawban shows inside the app (the master panel's "
+        + "Canvas tab, and inline in this chat). THE CANVAS IS HOW YOU TALK TO THE USER: put status, where things are, what "
+        + "is left and what is blocked on it, with diagrams, and keep your chat replies short. Make one canvas per board "
+        + "and update it (pass its id) instead of making new ones. Self-contained HTML only: inline <style> and <script>, "
+        + "no network and no external files; images must be data: URLs. The page is dark and already styled: use h1/h2, "
+        + "p, table, code, and the classes .card .kpi (with .v value and .l label) .grid (auto-fit columns) .row "
+        + ".badge (.green .amber .red .blue .purple) .callout (.ok .warn .bad) .bar>i .dim .mono, and CSS variables "
+        + "--bg --panel --text --dim --blue --green --amber --red --purple --cyan. "
+        + "A `clawban` object is predefined: clawban.board is the LIVE board (id, name, columns[{name,role,count,"
+        + "cards[{id,title,identifier,url,link,priority,due,labels,handsOff,agent{status,state,needsInput,working,branch,"
+        + "failure,prs[{number,url,state,title,checks,review,draft}]}}]}], counts); clawban.onBoard(fn) runs fn now and on "
+        + "every change, so render from it and the page stays current without republishing. clawban.diagram(el, {nodes:"
+        + "[{id,label,status: done|running|review|todo|blocked|warn,detail}], edges:[[from,to,label?]], direction:'LR'|'TB'}) "
+        + "draws a flow or dependency diagram. clawban.chart.line(el, queryResult, {area}), .bar(el, [{label,value}]), "
+        + ".donut(el, [{label,value}], {center}) draw SVG charts. clawban.fmt.num(n). Links to cards (clawban://card/<id>) "
+        + "and https URLs open normally. You can also write raw inline <svg> to draw anything. "
+        + "Grafana: declare named queries in `data`, then in the page `clawban.query(name, {range:'1h'})` returns a promise "
+        + "of {columns, rows, series, kind} and `clawban.live(name, {range, every}, (result, err) => …)` refreshes it. "
+        + "Check queries first with clawban_grafana_query. Updating keeps the id and bumps the version."
 }

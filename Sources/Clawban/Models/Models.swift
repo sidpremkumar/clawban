@@ -149,6 +149,33 @@ enum BoardIcon: Codable, Hashable {
 
 /// A Vitalize canvas (a page published to Studio) linked to a board: the board's tracking page. Clawban only keeps
 /// the reference; agents and the master read and update the canvas with Vitalize's `canvas__*` tools.
+/// A page the board's master writes in HTML and Clawban shows inside the app (see `CanvasHTML`). The HTML itself lives
+/// in a file next to the store (`AppStore.canvasHTML`); this is what the store file keeps.
+struct MasterCanvas: Codable, Identifiable, Hashable {
+    var id: String
+    var title: String
+    /// Bumped on every publish; a view reloads when it changes.
+    var version: Int = 1
+    var updatedAt: Date = .now
+    /// Named Grafana queries the page can run with `clawban.query(name)`. The page never sends a query itself.
+    var queries: [String: CanvasQuery]?
+
+    static func newID() -> String { String(UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "").prefix(10)) }
+    static func isValidID(_ s: String) -> Bool { !s.isEmpty && s.count <= 40 && s.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" } }
+}
+
+/// One Grafana query a canvas declared when it was published.
+struct CanvasQuery: Codable, Hashable {
+    /// A Grafana datasource uid or name.
+    var datasource: String
+    /// PromQL, for a Prometheus-style datasource.
+    var expr: String?
+    /// One SELECT, for a ClickHouse datasource (Grafana's time macros like `$__timeFilter(col)` work).
+    var sql: String?
+    /// A series' name: a fixed name, or a template over its labels like `{{namespace}}`.
+    var legend: String?
+}
+
 struct LinkedCanvas: Codable, Identifiable, Hashable {
     /// The canvas id, the last part of its Studio link.
     var id: String
@@ -202,6 +229,8 @@ struct Board: Codable, Identifiable, Hashable {
     var autoSettleOnDone: Bool?
     /// Vitalize canvases the board tracks its work in. Optional so older store files decode.
     var canvases: [LinkedCanvas]?
+    /// Pages the master draws in HTML inside Clawban. Optional so older store files decode.
+    var localCanvases: [MasterCanvas]?
     /// The user's standing instructions for this board's master, on top of the global ones. Optional so older
     /// store files decode.
     var masterInstructions: String?
@@ -215,6 +244,7 @@ struct Board: Codable, Identifiable, Hashable {
 
     var isLinear: Bool { linear != nil }
     var linkedCanvases: [LinkedCanvas] { canvases ?? [] }
+    var boardCanvases: [MasterCanvas] { localCanvases ?? [] }
     var notifiesMaster: Bool { notifyMaster ?? true }
     var agentPRLabels: [String] { prLabels ?? [] }
     /// New sessions on this Linear board get a Linear issue unless the user turned that off.

@@ -57,6 +57,8 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
             }
 
+            GrafanaSettingsSection()
+
             Section {
                 Picker("Open pull requests in", selection: $prTarget) {
                     Text("Browser").tag(PROpener.Target.browser.rawValue)

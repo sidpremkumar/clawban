@@ -209,7 +209,8 @@ struct MasterNotifications {
         + "(plan and tighten cards, start agents on well-briefed cards, steer agents, keep the canvas current) and say what "
         + "you did. When you'd be guessing, or a step is costly or irreversible, call clawban_notify_user (kind question, "
         + "with the options and the one you'd pick), then wait for their answer. Clawban itself already notifies the user "
-        + "when an agent needs their input and when a PR is green and ready for review."
+        + "when an agent needs their input and when a PR is green and ready for review. Report through your canvas "
+        + "(clawban_canvas_publish, same id): status, what's left, diagrams. Keep chat replies short."
 
     static func message(lines: [String]) -> String {
         lines.count == 1 ? lines[0] + " " + replyHint : (lines + [replyHint]).joined(separator: "\n")

@@ -9,7 +9,14 @@ struct BoardCanvasButton: View {
 
     var body: some View {
         let list = board.linkedCanvases
+        let local = board.boardCanvases
         Menu {
+            if !local.isEmpty {
+                Button { withAnimation(Theme.springy) { store.masterPanelShowsCanvas = true; store.masterPanelOpen = true } } label: {
+                    Label("Show the Master's Canvas", systemImage: "rectangle.on.rectangle.angled")
+                }
+                if !list.isEmpty { Divider() }
+            }
             ForEach(list) { c in
                 Button { NSWorkspace.shared.open(c.url) } label: { Label(c.title, systemImage: "safari") }
             }
@@ -29,9 +36,11 @@ struct BoardCanvasButton: View {
                 }
             }
         } label: {
-            Label("Canvas", systemImage: list.isEmpty ? "rectangle.on.rectangle" : "rectangle.on.rectangle.fill")
+            Label("Canvas", systemImage: list.isEmpty && local.isEmpty ? "rectangle.on.rectangle" : "rectangle.on.rectangle.fill")
         } primaryAction: {
-            if let first = list.first { NSWorkspace.shared.open(first.url) } else { link() }
+            if !local.isEmpty {
+                withAnimation(Theme.springy) { store.masterPanelShowsCanvas = true; store.masterPanelOpen = true }
+            } else if let first = list.first { NSWorkspace.shared.open(first.url) } else { link() }
         }
         .help(list.isEmpty ? "Link a Vitalize canvas to track this board"
                            : "Open the board's canvas in the browser (\(list.map(\.title).joined(separator: ", ")))")

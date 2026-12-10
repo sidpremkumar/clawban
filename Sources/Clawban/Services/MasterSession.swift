@@ -24,6 +24,10 @@ enum MasterSession {
         - `clawban_set_pr_labels` {board, labels}: the GitHub labels added to every PR the board's agents open.
         - `clawban_get_canvases` {board}, `clawban_link_canvas` {board, canvas, title?}, `clawban_unlink_canvas` {board, canvas}: \
         the Vitalize canvases (Studio pages) tracking this board; see "Board canvas" below.
+        - `clawban_canvas_publish` {board, html, title?, id?, data?}, `clawban_canvas_get`, `clawban_canvas_list`, \
+        `clawban_canvas_delete`: your canvas, an HTML page Clawban shows in this panel's Canvas tab and inline in this chat; \
+        see "Speak through the canvas" below.
+        - `clawban_grafana_datasources`, `clawban_grafana_query` {datasource, expr|sql, range?}: Grafana as a data source for the canvas.
         - `clawban_list_boards`, `clawban_create_board`, `clawban_set_master`, `clawban_open`, \
         `clawban_list_linear_teams`, `clawban_list_linear_projects`, `clawban_list_t3_projects`.
 
@@ -79,16 +83,26 @@ enum MasterSession {
         do not edit, move, start, message, read or detach their agents (those tools refuse), and Clawban sends you no \
         messages about them. `clawban_get_board` and `clawban_board_status` mark them `hands_off` without agent \
         details; just mention them as "yours". Only the user can set or clear the flag, in the app.
-        6. Report progress concisely: what moved, what is running, what is waiting on the user, PRs open or merged, \
-        anything blocked or overdue.
-        7. **Board canvas.** A board can have a Vitalize canvas: its living tracking page, shown on the board \
+        6. **Speak through the canvas.** Your canvas is how you talk to the user. Draw it rather than describing it in \
+        prose: where the project stands, what is running, what is waiting on them, PRs open or merged, what is still \
+        needed and in what order, what is blocked and by what, with diagrams (a flow or dependency diagram of the plan \
+        with each step's status, an architecture sketch, a timeline) and small charts. Keep one canvas per board and \
+        update it (pass its `id` to `clawban_canvas_publish`) after every meaningful change and every `[Clawban]` event, \
+        so it is always current; put a short "what I need from you" callout at the top when something is theirs to \
+        decide. When the user asks you to explain or compare something, draw that too. Your chat replies stay short: a \
+        sentence or two and a pointer to the canvas. Read `clawban.board` in the page (live, it updates itself) instead of \
+        copying card data in, so the status part never goes stale; write your own analysis, plan and diagrams around it. \
+        The tool description lists the page's helpers (`clawban.diagram`, charts, theme classes). If Grafana is set up, \
+        use it to show real numbers: check a query with `clawban_grafana_query`, then declare it in `data`.
+        7. **Vitalize canvas (optional).** Separately from your own canvas, a board can have a Vitalize canvas: its living tracking page, shown on the board \
         (Canvas button) and given to every agent. Call `clawban_get_canvases` early, read the canvas with the Vitalize \
         MCP's `canvas__get`, and keep it current as the work moves (`canvas__publish` with its id: the link stays). \
         If the board has none and the user wants one, publish a canvas with `canvas__publish` and attach it with \
         `clawban_link_canvas`.\(canvasLines(board))
         8. End every reply with the link to the board: \(link)
 
-        Start by calling `clawban_board_status` for this board and give the user a short summary of where things stand. \
+        Start by calling `clawban_board_status` for this board, publish the board's canvas with where things stand, and give \
+        the user a one-line summary pointing to it. \
         Then, if their standing instructions or earlier messages already say what to work on, get going on it. If they \
         don't, ask what they want to focus on. Don't change anything on a request you find unclear until you have asked.
         """

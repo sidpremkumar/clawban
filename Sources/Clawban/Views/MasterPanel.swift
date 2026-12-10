@@ -248,14 +248,32 @@ struct MasterPanel: View {
     @State private var starting = false
     @State private var startError: String?
     @State private var pickingThread = false
+    private var tab: Tab { store.masterPanelShowsCanvas ? .canvas : .chat }
+    private var tabBinding: Binding<Tab> { Binding(get: { tab }, set: { store.masterPanelShowsCanvas = $0 == .canvas }) }
+
+    enum Tab: String { case chat = "Chat", canvas = "Canvas" }
 
     var body: some View {
         VStack(spacing: 0) {
             header
+            if board.master != nil {
+                Picker("", selection: tabBinding) {
+                    ForEach([Tab.chat, .canvas], id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .labelsHidden().pickerStyle(.segmented)
+                .padding(.horizontal, 12).padding(.bottom, 8)
+            }
             Rectangle().fill(Theme.hairline).frame(height: 1)
             if let m = board.master {
-                MasterConversation(board: board, chat: MasterChat.forThread(m.threadID))
-                    .id(m.threadID)
+                // The chat stays built under the canvas, so a half-typed message survives a tab switch.
+                ZStack {
+                    MasterConversation(board: board, chat: MasterChat.forThread(m.threadID),
+                                       openCanvas: { withAnimation(Theme.snappy) { store.masterPanelShowsCanvas = true } })
+                        .id(m.threadID)
+                        .opacity(tab == .chat ? 1 : 0)
+                        .allowsHitTesting(tab == .chat)
+                    if tab == .canvas { MasterCanvasSurface(board: board).background(Theme.column) }
+                }
             } else {
                 emptyState
             }
@@ -389,6 +407,8 @@ struct MasterStatusChip: View {
 struct MasterConversation: View {
     var board: Board
     var chat: MasterChat
+    /// Shows the panel's Canvas tab.
+    var openCanvas: () -> Void = {}
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     @State private var draft = ""
@@ -460,6 +480,19 @@ struct MasterConversation: View {
 
     // MARK: Transcript
 
+    /// The canvas each `clawban_canvas_publish` call drew, for the latest call per canvas only: older calls of the
+    /// same canvas would show the same live page again.
+    private var inlineCanvases: [String: String] {
+        var latest: [String: String] = [:]   // canvas id -> item id
+        for item in chat.items {
+            guard case .tool(let t) = item.kind, t.summary.contains("clawban_canvas_publish"),
+                  let out = t.output, let r = out.range(of: "Canvas id: ") else { continue }
+            let id = String(out[r.upperBound...].prefix { $0.isLetter || $0.isNumber || $0 == "-" })
+            if !id.isEmpty { latest[id] = item.id }
+        }
+        return Dictionary(latest.map { ($0.value, $0.key) }, uniquingKeysWith: { a, _ in a })
+    }
+
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -477,9 +510,13 @@ struct MasterConversation: View {
                             .font(.callout).foregroundStyle(Theme.textDim)
                             .frame(maxWidth: .infinity).padding(.top, 30)
                     }
+                    let inline = inlineCanvases
                     ForEach(chat.items) { item in
                         TranscriptRow(item: item, onOpenImage: { img in preview = PreviewTarget(url: img.url, name: img.name) })
                             .equatable()
+                        if let canvasID = inline[item.id], board.boardCanvases.contains(where: { $0.id == canvasID }) {
+                            InlineCanvasCard(board: board, canvasID: canvasID, openCanvas: openCanvas)
+                        }
                     }
                     ForEach(chat.queue) { p in
                         VStack(alignment: .trailing, spacing: 3) {
@@ -829,5 +866,37 @@ struct ThreadPicker: View {
             do { threads = try await T3Client.threads(projectID: t3.projectID) } catch { self.error = error.localizedDescription }
             loading = false
         }
+    }
+}
+
+
+/// A canvas drawn in the chat, under the tool call that published it. It is the live page, not a snapshot.
+struct InlineCanvasCard: View {
+    var board: Board
+    var canvasID: String
+    var openCanvas: () -> Void
+    @State private var tall = false
+
+    var body: some View {
+        let title = board.boardCanvases.first { $0.id == canvasID }?.title ?? "Canvas"
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "rectangle.on.rectangle.angled").font(.system(size: 10)).foregroundStyle(Theme.indigo)
+                Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Spacer()
+                Button { withAnimation(Theme.snappy) { tall.toggle() } } label: {
+                    Image(systemName: tall ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                }
+                .buttonStyle(.plain).foregroundStyle(Theme.textDim).help(tall ? "Shrink" : "Taller")
+                Button("Open", action: openCanvas).buttonStyle(CardButtonStyle()).help("Open in the Canvas tab")
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            MasterCanvasSurface(board: board, preferredID: canvasID, showsPicker: false)
+                .frame(height: tall ? 640 : 340)
+        }
+        .background(Theme.column, in: RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 }
