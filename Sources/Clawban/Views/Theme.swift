@@ -107,6 +107,14 @@ enum Elapsed {
         if s < 3600 { return "\(s / 60)m \(s % 60)s" }
         return "\(s / 3600)h \(s % 3600 / 60)m"
     }
+
+    /// Whole minutes, for labels that tick once a minute: "<1m", "12m", "2h 5m".
+    static func minutes(_ seconds: TimeInterval) -> String {
+        let s = max(0, Int(seconds))
+        if s < 60 { return "<1m" }
+        if s < 3600 { return "\(s / 60)m" }
+        return "\(s / 3600)h \(s % 3600 / 60)m"
+    }
 }
 
 // MARK: Panels

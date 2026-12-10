@@ -58,8 +58,10 @@ struct AgentHoldLine: View {
         HStack(spacing: 6) {
             Spinner(color: Theme.blue, size: 10)
             if reason.running {
-                TimelineView(.periodic(from: .now, by: 1)) { ctx in
-                    Text("\(reason.text) · \(Elapsed.short(ctx.date.timeIntervalSince(startedAt)))").monospacedDigit()
+                // Ticks once a minute, on the minute since the start: a per-second tick re-rendered and re-laid
+                // out every card's canvas each second.
+                TimelineView(.periodic(from: startedAt, by: 60)) { ctx in
+                    Text("\(reason.text) · \(Elapsed.minutes(ctx.date.timeIntervalSince(startedAt)))").monospacedDigit()
                 }
             } else {
                 Text(verbatim: reason.text).lineLimit(1)

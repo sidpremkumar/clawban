@@ -372,11 +372,7 @@ struct BoardStatsBar: View {
         .scrollIndicators(.never)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .background(Theme.canvas)
-        // The bar sits right under the toolbar, so treat it as title bar: dragging anywhere but a
-        // button moves the window (buttons and chips keep their own clicks).
         .contentShape(Rectangle())
-        .gesture(WindowDragGesture())
-        .allowsWindowActivationEvents(true)
         .overlay(alignment: .bottom) {
             ZStack {
                 Rectangle().fill(Theme.hairline).frame(height: 1)
@@ -780,7 +776,9 @@ struct CardView: View, Equatable {
         .offset(y: hovering && !floating ? -1 : 0)
         .onHover { hovering = $0 }
         .animation(Theme.snappy, value: hovering)
-        .animation(.smooth(duration: 0.35), value: card.agent)
+        // Animate only what the card shows changing, not every polled field (last message, visit times…): an
+        // animated transaction re-lays out the whole canvas every frame for its duration.
+        .animation(.smooth(duration: 0.35), value: card.agent.map(AgentLook.init))
         .animation(.smooth(duration: 0.35), value: starting)
         .contextMenu { CardMenu(card: card, board: board) }
     }
@@ -951,6 +949,27 @@ struct CardView: View, Equatable {
             .buttonStyle(CardButtonStyle())
             .opacity(hovering || floating ? 1 : 0.75)
         }
+    }
+}
+
+/// The parts of a card's agent that change how the card looks.
+struct AgentLook: Equatable {
+    var status: AgentStatus
+    var needsInput: Bool
+    var waitingRequest: String?
+    var failed: Bool
+    var settled: Bool
+    var holding: Bool
+    var prs: [String]
+
+    init(_ a: CardAgent) {
+        status = a.status
+        needsInput = a.needsInput
+        waitingRequest = a.waitingRequest
+        failed = a.failure != nil
+        settled = a.isSettled
+        holding = a.backgroundWork != nil
+        prs = a.pullRequests.map { "\($0.number):\($0.state ?? "")" }
     }
 }
 

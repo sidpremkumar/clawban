@@ -129,10 +129,21 @@ enum DemoAutoScroll {
         guard ClawbanApp.isDemo, let i = args.firstIndex(of: "-demo-autoscroll"), i + 1 < args.count else { return }
         let mode = args[i + 1]
         var direction: [ObjectIdentifier: CGFloat] = [:]
+        // `-demo-fps-log <path>`: append how many scroll steps ran each 5 s (60 per second is smooth).
+        let logPath = args.firstIndex(of: "-demo-fps-log").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+        var ticks = 0
+        var windowStart = Date()
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(3))
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { _ in
                 MainActor.assumeIsolated {
+                    ticks += 1
+                    if let logPath, Date().timeIntervalSince(windowStart) >= 5 {
+                        let line = String(format: "%.1f\n", Double(ticks) / Date().timeIntervalSince(windowStart))
+                        if let h = FileHandle(forWritingAtPath: logPath) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+                        else { FileManager.default.createFile(atPath: logPath, contents: Data(line.utf8)) }
+                        ticks = 0; windowStart = Date()
+                    }
                     guard let root = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil })?.contentView else { return }
                     for sv in scrollViews(in: root) {
                         guard let doc = sv.documentView else { continue }
