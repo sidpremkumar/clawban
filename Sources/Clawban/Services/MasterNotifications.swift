@@ -146,7 +146,11 @@ struct MasterNotifications {
         // failures stay on the board (and go to the master).
         var out: [(title: String, id: String, detail: String?)] = []
         for event in events {
-            if case .needsInput = event { out.append(("Agent needs your input", "input", nil)) }
+            // A run status of "waiting" alone isn't enough (T3 uses it for e.g. waiting on subagents or background
+            // work): there must be an actual open request addressed to the user.
+            if case .needsInput = event, agent.pendingRequestCount > 0 || agent.waitingRequest != nil {
+                out.append(("Agent needs your input", "input", nil))
+            }
         }
         return out
     }

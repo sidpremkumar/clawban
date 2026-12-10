@@ -81,6 +81,14 @@ final class AgentNotificationTests: XCTestCase {
         thread.snap.status = .waiting
         thread.snap.lastAssistantMessage = "Which table?"
         await monitor.refresh(cardID: card.id)
+        XCTAssertEqual(rec.titles, [], "A waiting run status alone (subagents, background work) isn't a request for the user")
+
+        thread.snap.status = .running
+        await monitor.refresh(cardID: card.id)
+        monitor.waitingRequests = { _ in .init(count: 1, title: "Which schema?") }
+        thread.snap.status = .waiting
+        thread.snap.lastAssistantMessage = "Which schema?"
+        await monitor.refresh(cardID: card.id)
         XCTAssertEqual(rec.titles, ["Agent needs your input"])
         XCTAssertEqual(rec.posted.first?.body, "Fix the export")
         XCTAssertEqual(rec.posted.first?.cardID, card.id, "Clicking opens the card")
@@ -146,10 +154,12 @@ final class AgentNotificationTests: XCTestCase {
     func testHandsOffNeedsInputAndMergeNotify() async throws {
         let (_, monitor, thread, rec, card) = try setUp(handsOff: true)
         await monitor.refresh(cardID: card.id)
+        monitor.waitingRequests = { _ in .init(count: 1, title: "Which table?") }
         thread.snap.status = .waiting
         thread.snap.lastAssistantMessage = "Which table?"
         await monitor.refresh(cardID: card.id)
         XCTAssertEqual(rec.titles, ["Agent needs your input"])
+        monitor.waitingRequests = { _ in nil }
 
         thread.snap.status = .completed
         thread.snap.pullRequests = [openPR]
@@ -202,7 +212,10 @@ final class AgentNotificationTests: XCTestCase {
         XCTAssertEqual(titles([.prMerged(merged), .completed(lastMessage: nil)], done), [])
         XCTAssertEqual(titles([.completed(lastMessage: nil)], done), [])
         XCTAssertEqual(titles([.failed(message: "boom", fix: "x")], done), [])
-        XCTAssertEqual(titles([.needsInput(lastMessage: "Which table?")], done), ["Agent needs your input"])
+        var asking = done
+        asking.waitingRequest = "Which table?"
+        XCTAssertEqual(titles([.needsInput(lastMessage: "Which table?")], asking), ["Agent needs your input"])
+        XCTAssertEqual(titles([.needsInput(lastMessage: "Which table?")], done), [], "No open request: not for the user")
         XCTAssertEqual(titles([.stopped(.interrupted)], CardAgent(threadID: "t", status: .interrupted)), [])
         XCTAssertEqual(titles([.stopped(.missing)], CardAgent(threadID: "t", status: .missing)), [])
         XCTAssertEqual(titles([], done), [])
