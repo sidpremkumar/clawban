@@ -74,8 +74,17 @@ final class AppStore {
     var needingUserIDs: [UUID] = []
     var selectedBoardID: UUID?
     var selectedCardID: UUID?
-    /// Whether the board's master chat panel is open (not persisted).
-    var masterPanelOpen = false
+    /// Boards whose master chat panel is open (not persisted). Each board has its own, so opening it on one board
+    /// leaves the others closed.
+    private(set) var masterPanelBoards: Set<UUID> = []
+    /// Whether the selected board's master chat panel is open.
+    var masterPanelOpen: Bool {
+        get { selectedBoardID.map { masterPanelBoards.contains($0) } ?? false }
+        set {
+            guard let id = selectedBoardID else { return }
+            if newValue { masterPanelBoards.insert(id) } else { masterPanelBoards.remove(id) }
+        }
+    }
     /// A one-line message for the user about something that happened in the background (e.g. a ticket that couldn't
     /// be linked after its sheet closed); shown as a dismissible banner on the board. Not persisted.
     var notice: String?

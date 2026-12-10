@@ -390,7 +390,14 @@ struct MasterConversation: View {
     var board: Board
     var chat: MasterChat
     @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
     @State private var draft = ""
+    // `@` completion: cards by identifier, title, PR or branch
+    @State private var mention: CardMentions.Token?
+    @State private var mentionMatches: [CardMentions.Match] = []
+    @State private var mentionHighlight = 0
+    @State private var dismissedMentionAt: Int?
+    @State private var cursorRequest: ComposerTextView.CursorRequest?
     @State private var images: [ComposerImage] = []
     @State private var composerHeight: CGFloat = ComposerTextView.minHeight
     @State private var composerFocused = false
@@ -412,6 +419,10 @@ struct MasterConversation: View {
             RunStateBar(state: chat.runState, sending: chat.isSending, queued: chat.queue.filter(\.delivered).count)
             Rectangle().fill(Theme.hairline).frame(height: 1)
             composer
+                .overlay(alignment: .topLeading) {
+                    if mentionOpen { mentionList.alignmentGuide(.top) { $0[.bottom] + 4 } }
+                }
+                .zIndex(1)
         }
         .overlay {
             if dropTargeted {
@@ -552,12 +563,12 @@ struct MasterConversation: View {
                                      onSubmit: send,
                                      onImages: { images.append(contentsOf: $0) },
                                      onFocusChange: { composerFocused = $0 },
+                                     onCursorChange: { text, cursor in
+                                         DispatchQueue.main.async { updateMention(text: text, cursor: cursor) }
+                                     },
                                      // The text view gets Escape before any shortcut button, so close here.
-                                     onKey: { key in
-                                         guard key == .escape else { return false }
-                                         withAnimation(Theme.springy) { store.masterPanelOpen = false }
-                                         return true
-                                     })
+                                     onKey: handleKey,
+                                     cursorRequest: cursorRequest)
                         .frame(height: composerHeight)
                 }
             }
@@ -571,7 +582,7 @@ struct MasterConversation: View {
                 }
                 .buttonStyle(.plain)
                 .help("Attach images (or paste ⌘V / drag them in)")
-                Text("⏎ send · ⇧⏎ new line").font(.caption2).foregroundStyle(Theme.textFaint)
+                Text("⏎ send · ⇧⏎ new line · @ a card").font(.caption2).foregroundStyle(Theme.textFaint)
                 Spacer()
                 Button(action: send) {
                     Label("Send", systemImage: "paperplane.fill")
@@ -584,8 +595,84 @@ struct MasterConversation: View {
         .padding(10)
     }
 
+    // MARK: @ cards
+
+    private var mentionOpen: Bool {
+        guard let mention, mention.range.location != dismissedMentionAt else { return false }
+        return !mentionMatches.isEmpty
+    }
+
+    private func updateMention(text: String, cursor: Int) {
+        let token = CardMentions.token(in: text, cursor: cursor)
+        if token?.query != mention?.query || token?.range.location != mention?.range.location { mentionHighlight = 0 }
+        mention = token
+        if token == nil || token?.range.location != dismissedMentionAt { dismissedMentionAt = nil }
+        guard let token else {
+            if !mentionMatches.isEmpty { mentionMatches = [] }
+            return
+        }
+        mentionMatches = CardMentions.search(store.data.cards, query: token.query, boardID: board.id,
+                                             details: { agents.prs.details($0) })
+    }
+
+    private func handleKey(_ key: ComposerTextView.ComposerKey) -> Bool {
+        guard mentionOpen else {
+            guard key == .escape else { return false }
+            withAnimation(Theme.springy) { store.masterPanelOpen = false }
+            return true
+        }
+        switch key {
+        case .up: mentionHighlight = max(mentionHighlight - 1, 0)
+        case .down: mentionHighlight = min(mentionHighlight + 1, mentionMatches.count - 1)
+        case .submit, .tab: if mentionMatches.indices.contains(mentionHighlight) { choose(mentionMatches[mentionHighlight].card) }
+        case .escape: dismissedMentionAt = mention?.range.location
+        }
+        return true
+    }
+
+    private func choose(_ card: Card) {
+        guard let mention else { return }
+        let result = CardMentions.insert(card, into: draft, replacing: mention.range)
+        draft = result.text
+        cursorRequest = .init(location: result.cursor)
+        self.mention = nil
+        mentionMatches = []
+        focusRequest += 1
+    }
+
+    private var mentionList: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(Array(mentionMatches.enumerated()), id: \.element.id) { i, m in
+                HStack(spacing: 8) {
+                    Text(m.card.linearIssue?.identifier ?? "card")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Theme.textDim)
+                        .frame(minWidth: 52, alignment: .leading)
+                    Text(m.card.title).font(.system(size: 12.5)).foregroundStyle(Theme.text).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let d = m.detail {
+                        Text(d).font(.system(size: 10.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                    } else if m.card.boardID != board.id, let b = store.board(m.card.boardID) {
+                        Text(b.name).font(.system(size: 10.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(i == mentionHighlight ? Theme.blue.opacity(0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(Rectangle())
+                .onTapGesture { choose(m.card) }
+                .onHover { if $0 { mentionHighlight = i } }
+            }
+        }
+        .padding(4)
+        .frame(maxWidth: .infinity)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+        .shadow(color: .black.opacity(0.5), radius: 12, y: -4)
+        .padding(.horizontal, 10)
+    }
+
     private func send() {
-        guard canSend else { return }
+        guard canSend, !mentionOpen else { return }
         let text = draft, imgs = images
         draft = ""
         images = []

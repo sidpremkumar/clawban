@@ -1,0 +1,93 @@
+import AppKit
+import XCTest
+@testable import Clawban
+
+@MainActor
+final class MasterChatComposerTests: XCTestCase {
+    private let board = UUID()
+    private func card(_ title: String, ident: String? = nil, prs: [PullRequestRef] = [], branch: String? = nil,
+                      on b: UUID? = nil) -> Card {
+        var c = Card(boardID: b ?? board, columnID: UUID(), title: title,
+                     linear: ident.map { CardLinear(issueID: "i-\($0)", identifier: $0, url: "https://linear.app/x") })
+        if !prs.isEmpty || branch != nil { c.agent = CardAgent(threadID: "t-\(title)", branch: branch, pullRequests: prs) }
+        return c
+    }
+
+    func testTokenFindsTheAtWordBeforeTheCursor() {
+        XCTAssertEqual(CardMentions.token(in: "look at @PLA-1", cursor: 14)?.query, "PLA-1")
+        XCTAssertEqual(CardMentions.token(in: "look at @PLA-1", cursor: 14)?.range, NSRange(location: 8, length: 6))
+        XCTAssertEqual(CardMentions.token(in: "@fix the exp", cursor: 12)?.query, "fix the exp", "Titles have spaces")
+        XCTAssertNil(CardMentions.token(in: "mail me@example.com", cursor: 19), "An email isn't a mention")
+        XCTAssertNil(CardMentions.token(in: "hi @x\nnext line", cursor: 15), "Not across a line break")
+        XCTAssertEqual(CardMentions.token(in: "@", cursor: 1)?.query, "")
+    }
+
+    func testSearchByIdentifierTitlePRAndBranch() {
+        let pr = PullRequestRef(number: 25120, url: "https://github.com/o/r/pull/25120", state: "open")
+        let a = card("Fix the export", ident: "PLA-12", prs: [pr], branch: "sid/export-fix")
+        let b = card("Planner rewrite", ident: "PLA-99")
+        let other = card("Fix login", on: UUID())
+        let all = [b, other, a]
+        let search = { (q: String) in CardMentions.search(all, query: q, boardID: self.board, details: { _ in nil }).map(\.card.id) }
+        XCTAssertEqual(search("pla-12"), [a.id])
+        XCTAssertEqual(Set(search("PLA")), [a.id, b.id], "Same board, by identifier")
+        XCTAssertEqual(search("fix"), [a.id, other.id], "This board first")
+        XCTAssertEqual(search("export fix"), [a.id], "Words in any order")
+        XCTAssertEqual(search("#25120"), [a.id])
+        XCTAssertEqual(search("25120"), [a.id])
+        XCTAssertEqual(search("pull/25120"), [a.id])
+        XCTAssertEqual(search("export-fix"), [a.id], "Branch")
+        XCTAssertEqual(Set(search("")), [a.id, b.id])
+        XCTAssertEqual(search("nothing like it"), [])
+    }
+
+    func testSearchMatchesThePRsTitleFromGitHub() {
+        let pr = PullRequestRef(number: 7, url: "u7", state: "open")
+        let a = card("Cleanup", prs: [pr])
+        let d = PRDetails(url: "u7", number: 7, title: "Speed up the importer", state: "open", isDraft: false,
+                          review: .none, checks: .passing)
+        let hit = CardMentions.search([a], query: "importer", boardID: board, details: { $0 == "u7" ? d : nil })
+        XCTAssertEqual(hit.first?.card.id, a.id)
+        XCTAssertEqual(hit.first?.detail, "PR #7 Speed up the importer")
+    }
+
+    func testInsertWritesACardLinkTheMasterCanResolve() {
+        let c = card("Fix [the] export", ident: "PLA-12")
+        XCTAssertEqual(CardMentions.reference(for: c), "[PLA-12 Fix (the) export](clawban://card/\(c.id.uuidString))")
+        let result = CardMentions.insert(c, into: "see @pla and more", replacing: NSRange(location: 4, length: 4))
+        XCTAssertTrue(result.text.hasPrefix("see [PLA-12 Fix (the) export](clawban://card/"), result.text)
+        XCTAssertTrue(result.text.hasSuffix(") and more"), result.text)
+        XCTAssertEqual(result.cursor, ("see " + CardMentions.reference(for: c) + " " as NSString).length)
+    }
+
+    func testMasterPanelIsOpenPerBoard() {
+        let store = AppStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("p-\(UUID()).json"))
+        let one = store.addBoard(Board(name: "One", columns: Board.personalColumns()))
+        let two = store.addBoard(Board(name: "Two", columns: Board.personalColumns()))
+        store.selectedBoardID = one.id
+        store.masterPanelOpen = true
+        XCTAssertTrue(store.masterPanelOpen)
+        store.selectedBoardID = two.id
+        XCTAssertFalse(store.masterPanelOpen, "Another board's master stays closed")
+        store.selectedBoardID = one.id
+        XCTAssertTrue(store.masterPanelOpen, "And is still open when you come back")
+        store.masterPanelOpen = false
+        XCTAssertFalse(store.masterPanelOpen)
+    }
+
+    func testPastedImageDataBecomesAnAttachment() throws {
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8,
+                                                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        for type in [NSPasteboard.PasteboardType.png, .tiff] {
+            let pb = NSPasteboard(name: NSPasteboard.Name("clawban-test-\(UUID())"))
+            pb.clearContents()
+            pb.setData(type == .png ? png : try XCTUnwrap(rep.tiffRepresentation), forType: type)
+            XCTAssertTrue(MasterAttachments.canRead(pb), "\(type)")
+            let saved = MasterAttachments.save(from: pb)
+            XCTAssertEqual(saved.count, 1, "\(type)")
+            saved.forEach(MasterAttachments.discard)
+        }
+    }
+}
