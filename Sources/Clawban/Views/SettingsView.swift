@@ -4,6 +4,11 @@ struct SettingsView: View {
     @Environment(LinearSync.self) private var linear
     @Environment(AgentMonitor.self) private var agents
     @Environment(LocalAPIServer.self) private var api
+    @Environment(DueTodayAutomation.self) private var dueToday
+    @AppStorage(DueTodaySettings.autoKey) private var dueAuto = false
+    @AppStorage(DueTodaySettings.overdueKey) private var dueOverdue = false
+    @AppStorage(DueTodaySettings.masterKey) private var dueMaster = true
+    @AppStorage(DueTodaySettings.instructionsKey) private var dueInstructions = ""
     @State private var keyDraft = ""
     @State private var checking = false
     @State private var checkResult: String?
@@ -85,6 +90,35 @@ struct SettingsView: View {
                 Text("Standing instructions every board's master follows, e.g. \"Once an agent is done and has a PR, make sure it is "
                      + "green, my PR bot has commented and no comments are left open.\" Each board can add its own in Board Settings. "
                      + "Masters re-read them with every status check.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle("Build it automatically each day", isOn: $dueAuto)
+                Toggle("Include overdue tickets", isOn: $dueOverdue)
+                Toggle("Start a master on it (when instructions are set)", isOn: $dueMaster)
+                TextEditor(text: $dueInstructions)
+                    .font(.system(size: 12))
+                    .frame(minHeight: 80)
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                HStack {
+                    Button(dueToday.isRunning ? "Building…" : "Build Today's Board Now") {
+                        Task { _ = try? await dueToday.run(overdue: dueOverdue) }
+                    }
+                    .disabled(dueToday.isRunning)
+                    if let text = dueToday.lastError ?? dueToday.lastOutcome {
+                        Text(text).font(.caption)
+                            .foregroundStyle(dueToday.lastError == nil ? Color.secondary : Color.red)
+                    }
+                }
+            } header: {
+                Text("Due Today board")
+            } footer: {
+                Text("A board of the open Linear tickets assigned to you that are due today, made new each day and topped up as "
+                     + "tickets come due. The instructions tell its master how to triage and run the day. It takes the T3 project "
+                     + "of your last Due Today board (or your Misc board) so the master can start.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

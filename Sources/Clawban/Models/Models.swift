@@ -76,6 +76,14 @@ struct LinearLink: Codable, Hashable {
     var lastSyncError: String?
 }
 
+/// Marks a board built from the Linear tickets assigned to the user that are due on one day.
+struct DueTodayLink: Codable, Hashable {
+    /// "yyyy-MM-dd".
+    var day: String
+    /// Tickets due before `day` and still open are included too.
+    var includeOverdue: Bool = false
+}
+
 struct T3Link: Codable, Hashable {
     var projectID: String
     var projectTitle: String
@@ -176,6 +184,8 @@ struct Board: Codable, Identifiable, Hashable {
     /// The user's standing instructions for this board's master, on top of the global ones. Optional so older
     /// store files decode.
     var masterInstructions: String?
+    /// Set on boards made from the tickets due on a day. Optional so older store files decode.
+    var dueToday: DueTodayLink?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 

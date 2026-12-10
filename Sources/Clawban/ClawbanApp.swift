@@ -7,6 +7,7 @@ struct ClawbanApp: App {
     @State private var linear: LinearSync
     @State private var agents: AgentMonitor
     @State private var api: LocalAPIServer
+    @State private var dueToday: DueTodayAutomation
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
 
@@ -35,21 +36,26 @@ struct ClawbanApp: App {
         let agents = AgentMonitor(store: store)
         _linear = State(initialValue: linear)
         _agents = State(initialValue: agents)
-        let api = LocalAPIServer(router: ToolRouter(store: store, linear: linear, agents: agents))
+        let dueToday = DueTodayAutomation(store: store, linear: linear)
+        _dueToday = State(initialValue: dueToday)
+        let router = ToolRouter(store: store, linear: linear, agents: agents)
+        router.dueToday = dueToday
+        let api = LocalAPIServer(router: router)
         _api = State(initialValue: api)
         Navigator.store = store
         // Start at launch even if the main window isn't shown (e.g. launched in the background by the MCP bridge).
-        AppDelegate.onLaunch = { Self.startServices(linear: linear, agents: agents, api: api) }
+        AppDelegate.onLaunch = { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
     }
 
     private static var servicesStarted = false
 
     /// Sync, agent polling and the local MCP API. Safe to call more than once.
-    static func startServices(linear: LinearSync, agents: AgentMonitor, api: LocalAPIServer) {
+    static func startServices(linear: LinearSync, agents: AgentMonitor, api: LocalAPIServer, dueToday: DueTodayAutomation) {
         guard !isDemo, !isTesting, !servicesStarted else { return }
         servicesStarted = true
         linear.start()
         agents.start()
+        dueToday.start()
         api.start()
     }
 
@@ -60,9 +66,10 @@ struct ClawbanApp: App {
                 .environment(linear)
                 .environment(agents)
                 .environment(api)
+                .environment(dueToday)
                 .frame(minWidth: 900, minHeight: 560)
                 .preferredColorScheme(.dark)
-                .task { Self.startServices(linear: linear, agents: agents, api: api) }
+                .task { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.saveNow()
                     api.stop()
@@ -101,6 +108,7 @@ struct ClawbanApp: App {
                 .environment(linear)
                 .environment(agents)
                 .environment(api)
+                .environment(dueToday)
         }
 
         MenuBarExtra {

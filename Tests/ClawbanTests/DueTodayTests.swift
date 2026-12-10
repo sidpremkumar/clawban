@@ -1,0 +1,104 @@
+import XCTest
+@testable import Clawban
+
+@MainActor
+final class DueTodayTests: XCTestCase {
+    private var fileURL: URL!
+
+    override func setUp() {
+        super.setUp()
+        fileURL = FileManager.default.temporaryDirectory.appendingPathComponent("claw-due-\(UUID()).json")
+        UserDefaults.standard.removeObject(forKey: DueTodaySettings.instructionsKey)
+        UserDefaults.standard.removeObject(forKey: DueTodaySettings.masterKey)
+    }
+
+    override func tearDown() {
+        try? FileManager.default.removeItem(at: fileURL)
+        UserDefaults.standard.removeObject(forKey: DueTodaySettings.instructionsKey)
+        super.tearDown()
+    }
+
+    private func issue(_ id: String, priority: Int = 0) -> LinearIssueDetail {
+        let json = """
+        {"id":"\(id)","identifier":"ENG-\(id)","title":"Ticket \(id)","description":"d","priority":\(priority),
+         "url":"https://linear.app/x/issue/ENG-\(id)","updatedAt":"2026-12-10T10:00:00.000Z",
+         "state":{"id":"s","name":"Todo","type":"unstarted"},"team":{"id":"t","key":"ENG","name":"Eng"},
+         "dueDate":"2026-12-10"}
+        """
+        return try! JSONDecoder().decode(LinearIssueDetail.self, from: Data(json.utf8))
+    }
+
+    private func automation(_ store: AppStore, issues: [LinearIssueDetail], day: String = "2026-12-10")
+        -> (DueTodayAutomation, started: () -> [UUID]) {
+        let linear = LinearSync(store: store)
+        linear.saveKey("test-key-not-real")
+        let a = DueTodayAutomation(store: store, linear: linear)
+        a.fetch = { _, _, _ in issues }
+        a.today = { day }
+        var started: [UUID] = []
+        a.startMaster = { started.append($0) }
+        return (a, { started })
+    }
+
+    func testBuildsBoardWithCardsMostUrgentFirstThenTopsUpWithoutDuplicates() async throws {
+        let store = AppStore(fileURL: fileURL)
+        var issues = [issue("2", priority: 3), issue("1", priority: 1), issue("3", priority: 0)]
+        let (a, _) = automation(store, issues: issues)
+        let first = try await a.run()
+        XCTAssertTrue(first.created)
+        XCTAssertEqual(first.added, 3)
+        XCTAssertEqual(first.board.dueToday?.day, "2026-12-10")
+        XCTAssertNil(first.board.linear)
+        let cards = store.cards(in: first.board.id).sorted { $0.sortOrder < $1.sortOrder }
+        XCTAssertEqual(cards.map { $0.linearIssue?.identifier }, ["ENG-1", "ENG-2", "ENG-3"])
+
+        issues.append(issue("4", priority: 2))
+        a.fetch = { _, _, _ in issues }
+        let second = try await a.run()
+        XCTAssertFalse(second.created)
+        XCTAssertEqual(second.added, 1)
+        XCTAssertEqual(store.data.boards.filter { $0.dueToday != nil }.count, 1)
+        XCTAssertEqual(store.cards(in: first.board.id).count, 4)
+    }
+
+    func testNothingDueMakesNoBoard() async {
+        let store = AppStore(fileURL: fileURL)
+        let (a, _) = automation(store, issues: [])
+        do { _ = try await a.run(); XCTFail("expected an error") } catch {}
+        XCTAssertTrue(store.data.boards.filter { $0.dueToday != nil }.isEmpty)
+    }
+
+    func testMasterStartsOnlyForNewBoardWithInstructionsAndProject() async throws {
+        let store = AppStore(fileURL: fileURL)
+        var misc = Board(name: "Misc", columns: Board.personalColumns())
+        misc.t3 = T3Link(projectID: "p", projectTitle: "P", workspaceRoot: "/tmp/p")
+        store.addBoardQuietly(misc)
+        let (a, started) = automation(store, issues: [issue("1")])
+        let first = try await a.run(instructions: "Triage by urgency.")
+        XCTAssertEqual(first.board.masterInstructions, "Triage by urgency.")
+        XCTAssertEqual(first.board.t3?.projectID, "p")
+        XCTAssertEqual(started(), [first.board.id])
+        _ = try await a.run()
+        XCTAssertEqual(started().count, 1)
+    }
+
+    func testNoInstructionsMeansNoMaster() async throws {
+        let store = AppStore(fileURL: fileURL)
+        var misc = Board(name: "Misc", columns: Board.personalColumns())
+        misc.t3 = T3Link(projectID: "p", projectTitle: "P", workspaceRoot: "/tmp/p")
+        store.addBoardQuietly(misc)
+        let (a, started) = automation(store, issues: [issue("1")])
+        _ = try await a.run()
+        XCTAssertTrue(started().isEmpty)
+    }
+
+    func testNewDayMakesNewBoard() async throws {
+        let store = AppStore(fileURL: fileURL)
+        let (a, _) = automation(store, issues: [issue("1")])
+        let day1 = try await a.run()
+        a.today = { "2026-12-11" }
+        let day2 = try await a.run()
+        XCTAssertNotEqual(day1.board.id, day2.board.id)
+        XCTAssertTrue(day2.created)
+    }
+}

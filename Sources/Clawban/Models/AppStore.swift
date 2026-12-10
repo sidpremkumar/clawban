@@ -334,6 +334,41 @@ final class AppStore {
         return b
     }
 
+    /// The board built from the tickets due on `day`, if there is one.
+    func dueTodayBoard(day: String) -> Board? {
+        live.boards.first { $0.dueToday?.day == day }
+    }
+
+    /// Adds a board without selecting it (the daily board appears on its own, without taking the user's place).
+    @discardableResult
+    func addBoardQuietly(_ board: Board) -> Board {
+        var b = board
+        b.sortOrder = (live.boards.map(\.sortOrder).max() ?? -1) + 1
+        live.boards.append(b)
+        save()
+        return b
+    }
+
+    /// Adds the issues that aren't on the board yet as cards in its To Do column, most urgent first, without
+    /// selecting any. Returns the cards added.
+    @discardableResult
+    func addDueIssues(_ issues: [LinearIssueDetail], boardID: UUID) -> [Card] {
+        guard let board = board(boardID) else { return [] }
+        let have = Set(live.cards.filter { $0.boardID == boardID }.compactMap { $0.linearIssue?.issueID })
+        func rank(_ p: Int) -> Int { p == 0 ? 5 : p } // Linear: 1 urgent … 4 low, 0 none
+        let fresh = issues.filter { !have.contains($0.id) }
+            .sorted { (rank($0.priority), $0.identifier) < (rank($1.priority), $1.identifier) }
+        var added: [Card] = []
+        for issue in fresh {
+            let order = (live.cards.filter { $0.boardID == boardID }.map(\.sortOrder).max() ?? -1) + 1
+            guard let card = try? LinearImport.card(from: issue, board: board, columnID: nil, sortOrder: order) else { continue }
+            live.cards.append(card)
+            added.append(card)
+        }
+        if !added.isEmpty { save() }
+        return added
+    }
+
     func updateBoard(_ board: Board) {
         guard let i = live.boards.firstIndex(where: { $0.id == board.id }) else { return }
         let oldIcon = live.boards[i].icon

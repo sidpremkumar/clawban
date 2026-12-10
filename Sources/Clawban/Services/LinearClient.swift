@@ -201,6 +201,46 @@ struct LinearClient {
         return all
     }
 
+    /// Open issues assigned to the API key's user that are due on `day` ("yyyy-MM-dd"), or on or before it with
+    /// `includeOverdue`. Completed and canceled issues are left out.
+    func dueIssues(day: String, includeOverdue: Bool) async throws -> [LinearIssueDetail] {
+        struct R: Decodable {
+            struct C: Decodable {
+                struct P: Decodable { var hasNextPage: Bool; var endCursor: String? }
+                var nodes: [LinearIssueDetail]
+                var pageInfo: P
+            }
+            var issues: C
+        }
+        let q = """
+        query($filter: IssueFilter, $after: String) {
+          issues(first: 100, after: $after, filter: $filter) {
+            nodes {
+              id identifier title description priority url updatedAt dueDate
+              state { id name type } team { id key name } project { id } labels { nodes { name } }
+            }
+            pageInfo { hasNextPage endCursor }
+          }
+        }
+        """
+        let filter: [String: Any] = [
+            "assignee": ["isMe": ["eq": true]],
+            "dueDate": [includeOverdue ? "lte" : "eq": day],
+            "state": ["type": ["nin": ["completed", "canceled"]]],
+        ]
+        var all: [LinearIssueDetail] = []
+        var after: String?
+        for _ in 0..<5 {
+            var vars: [String: Any] = ["filter": filter]
+            if let after { vars["after"] = after }
+            let page = try await query(q, variables: vars, as: R.self).issues
+            all += page.nodes
+            guard page.pageInfo.hasNextPage, let cursor = page.pageInfo.endCursor else { break }
+            after = cursor
+        }
+        return all
+    }
+
     /// One issue by id or identifier (Linear's `issue(id:)` takes either). With `comments`, its comments too.
     func issue(idOrIdentifier: String, comments: Bool = false) async throws -> LinearIssueDetail {
         struct R: Decodable { var issue: LinearIssueDetail? }

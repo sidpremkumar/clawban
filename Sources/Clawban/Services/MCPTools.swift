@@ -47,6 +47,8 @@ final class ToolRouter {
         try await T3Client.conversation(threadID: $0, messages: $1)
     }
     var opener: (DeepLink) -> Bool
+    /// Builds the board of tickets due today; nil in tests that don't need it.
+    var dueToday: DueTodayAutomation?
     /// Posts the macOS notification for `clawban_notify_user`; replaced in tests.
     var notifier: @MainActor (_ title: String, _ body: String, _ id: String, _ link: DeepLink?, _ urgent: Bool) -> Void = {
         AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: $3, urgent: $4)
@@ -84,6 +86,7 @@ final class ToolRouter {
             case "clawban_board_status": return try boardStatus(arguments)
             case "clawban_set_master": return try setMaster(arguments, context: context)
             case "clawban_open": return try open(arguments)
+            case "clawban_create_due_today_board": return try await createDueTodayBoard(arguments)
             case "clawban_notify_user": return try notifyUser(arguments, context: context)
             case "clawban_delete_board": return try deleteBoard(arguments)
             case "clawban_set_board_icon": return try await setBoardIcon(arguments)
@@ -237,6 +240,17 @@ final class ToolRouter {
             tool("clawban_open",
                  "Bring the Clawban app to the front on a board or card. Returns the deep link.",
                  ["board": boardArg, "card": cardArg]),
+            tool("clawban_create_due_today_board",
+                 "Build today's board from the open Linear tickets assigned to the user that are due today: a personal "
+                 + "board (not tied to a Linear project) with a card per ticket, most urgent first. If today's board "
+                 + "exists, adds any newly due tickets. Optionally gives its master standing instructions (how to "
+                 + "triage and run the day) and starts the master. Needs the Linear key set in Clawban's Settings.",
+                 ["include_overdue": ["type": "boolean", "description": "Also include open tickets due before today."],
+                  "instructions": str("Standing instructions for this board's master. Defaults to the user's saved "
+                                      + "Due Today instructions."),
+                  "start_master": ["type": "boolean", "description": "Start a master on a new board (needs a linked "
+                                   + "T3 project, inherited from the last Due Today or Misc board). Default true when "
+                                   + "there are instructions."]]),
             tool("clawban_notify_user",
                  "Send the user a macOS notification so they know you need them. Use it whenever you have a question "
                  + "for the user, want their call before replying to an agent or acting (kind `reply_to_agent` or "
@@ -1216,6 +1230,23 @@ final class ToolRouter {
         }
         return ToolResult(text: "\(settle ? "Settled" : "Unsettled") the T3 thread for \"\(card.title)\". \(DeepLink.card(card.id).markdown)",
                           data: ["card": card.id.uuidString, "thread_id": agent.threadID, "settled": settle])
+    }
+
+    private func createDueTodayBoard(_ args: [String: Any]) async throws -> ToolResult {
+        guard let dueToday else { throw ToolError("Due Today isn't available here.") }
+        let outcome: DueToday.Outcome
+        do {
+            outcome = try await dueToday.run(overdue: args["include_overdue"] as? Bool,
+                                             instructions: args["instructions"] as? String,
+                                             startMasterIfNew: args["start_master"] as? Bool ?? true)
+        } catch {
+            throw ToolError(error.localizedDescription)
+        }
+        let b = outcome.board
+        let verb = outcome.created ? "Built" : "Updated"
+        var text = "\(verb) \"\(b.name)\": \(outcome.total) tickets due, \(outcome.added) added. \(DeepLink.board(b.id).markdown)"
+        if let e = dueToday.lastError { text += " Note: \(e)" }
+        return result(text, boardInfo(b))
     }
 
     private func notifyUser(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
