@@ -422,6 +422,14 @@ final class AppStore {
         setAgent(agent, for: cardID)
     }
 
+    /// Mark every card in Recently Finished as seen ("Clear All" in the sidebar). Returns how many it cleared.
+    @discardableResult
+    func markAllFinishesRead() -> Int {
+        let ids = cardsWithAgents.filter { agentGroup($0) == .recentlyFinished }.map(\.id)
+        batch { for id in ids { markFinishRead(cardID: id) } }
+        return ids.count
+    }
+
     /// T3's latest finish and visit times for each agent card; saves only when something changed.
     /// One batch: every poll diffs the cards once, not twice per changed card.
     func applyT3Visits(_ visits: [String: T3Visits.Visit]) {

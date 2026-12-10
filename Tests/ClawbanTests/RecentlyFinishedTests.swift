@@ -60,6 +60,20 @@ final class RecentlyFinishedTests: XCTestCase {
         XCTAssertTrue(store.agentCardsByGroup.isEmpty)
     }
 
+    func testClearAllMarksEveryRecentlyFinishedCardRead() throws {
+        let store = store()
+        let a = try settledCard(store, thread: "t-a"), b = try settledCard(store, thread: "t-b")
+        let finished = Date().addingTimeInterval(-300)
+        store.applyT3Visits(["t-a": .init(finishedAt: finished, visitedAt: nil),
+                             "t-b": .init(finishedAt: finished, visitedAt: nil)])
+        XCTAssertEqual(store.agentCardsByGroup.first?.cards.count, 2)
+        XCTAssertEqual(store.markAllFinishesRead(), 2)
+        XCTAssertNil(store.agentGroup(store.card(a.id)!))
+        XCTAssertNil(store.agentGroup(store.card(b.id)!))
+        XCTAssertTrue(store.agentCardsByGroup.isEmpty)
+        XCTAssertEqual(store.markAllFinishesRead(), 0)
+    }
+
     func testVisitInT3ClearsIt() throws {
         let store = store()
         let card = try settledCard(store, thread: "t-9")

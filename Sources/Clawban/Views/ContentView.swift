@@ -320,7 +320,16 @@ struct SidebarView: View {
                 Section {
                     ForEach(entry.ids, id: \.self) { AgentRow(cardID: $0) }
                 } header: {
-                    Text("\(entry.group.title) · \(entry.ids.count)")
+                    HStack {
+                        Text("\(entry.group.title) · \(entry.ids.count)")
+                        if entry.group == .recentlyFinished {
+                            Spacer()
+                            Button("Clear All") { store.markAllFinishesRead() }
+                                .buttonStyle(.plain)
+                                .foregroundStyle(Theme.textDim)
+                                .help("Mark every finished run as seen")
+                        }
+                    }
                 }
             }
         }
