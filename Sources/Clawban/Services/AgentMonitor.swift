@@ -19,6 +19,9 @@ final class AgentMonitor {
     /// Master messages waiting to be batched, per master thread id.
     @ObservationIgnored private var masterOutbox: [String: [String]] = [:]
     @ObservationIgnored private var masterFlush: Task<Void, Never>?
+    /// PRs that were already on cards when the app launched: their first fetch only records a baseline, so a PR that
+    /// was green (or red) before Clawban started isn't announced again after every launch.
+    @ObservationIgnored private var startupPRs: Set<String> = []
     @ObservationIgnored var masterBatchDelay: Duration = .seconds(5)
     /// Sends a message to a T3 thread; replaced in tests.
     @ObservationIgnored var sendToThread: @Sendable (_ threadID: String, _ message: String) async throws -> Void = {
@@ -100,6 +103,7 @@ final class AgentMonitor {
         self.prs = prs
         labeler = PRLabeler(store: store, prs: prs)
         if ClawbanApp.isDemo { prs.seed(DemoData.pullRequestDetails) }
+        prs.onDetailsChanged = { [weak self] old, new in self?.prDetailsChanged(old: old, new: new) }
     }
 
     func start() {
@@ -112,6 +116,7 @@ final class AgentMonitor {
                 self?.lastError = "macOS notifications are off for Clawban. Turn them on in System Settings → Notifications → Clawban."
             }
         }
+        startupPRs = Set(store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] })
         loop?.cancel()
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -672,6 +677,26 @@ final class AgentMonitor {
         }
         if !lines.isEmpty { masterOutbox[master, default: []] += lines }
         scheduleMasterFlush()
+    }
+
+    /// GitHub's view of a PR changed: tell the user when it turns green and ready for review, and the master when
+    /// it does or when its checks start failing. Hands-off cards keep the master out, but the user is still told.
+    func prDetailsChanged(old: PRDetails?, new: PRDetails) {
+        guard let transition = PRTransition.between(old: old, new: new, baseline: startupPRs.contains(new.url)),
+              let card = store.cardsWithAgents.first(where: { $0.agent?.pullRequests.contains { $0.url == new.url } == true }),
+              let agent = card.agent else { return }
+        let ref = agent.pullRequests.first { $0.url == new.url } ?? PullRequestRef(number: new.number, url: new.url)
+        let event: MasterEvent
+        switch transition {
+        case .ready:
+            event = .prReady(ref, title: new.title)
+            let n = MasterNotifications.readyNotification(card: card, pr: ref, title: new.title)
+            notify(title: n.title, body: n.body, id: "ready-\(card.id)", cardID: card.id)
+        case .checksFailing:
+            event = .prChecksFailing(ref, title: new.title)
+        }
+        guard let master = MasterNotifications.masterThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
+        queueForMaster(master, MasterNotifications.line(for: card, event))
     }
 
     private func queueForMaster(_ master: String, _ line: String) {

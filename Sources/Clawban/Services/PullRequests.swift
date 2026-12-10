@@ -505,6 +505,9 @@ final class PullRequestCache {
     @ObservationIgnored private let runner: GHRunner
     @ObservationIgnored private let injected: Bool
     @ObservationIgnored var clock: () -> Date = { .now }
+    /// Called with a PR's previous details (nil the first time we see it) and its new ones, whenever a fetch
+    /// changes them. Not called for `seed`.
+    @ObservationIgnored var onDetailsChanged: ((_ old: PRDetails?, _ new: PRDetails) -> Void)?
     /// Number of gh GraphQL requests made (tests, logging).
     @ObservationIgnored private(set) var requestCount = 0
     nonisolated private static let log = Logger(subsystem: "Clawban", category: "PullRequests")
@@ -535,13 +538,17 @@ final class PullRequestCache {
 
     /// Puts details in without fetching (demo data, tests).
     func seed(_ list: [PRDetails]) {
-        for d in list { store(d, for: d.url) }
+        for d in list { store(d, for: d.url, report: false) }
     }
 
-    private func store(_ d: PRDetails, for url: String) {
+    private func store(_ d: PRDetails, for url: String, report: Bool = true) {
         let b = box(url)
-        if let old = b.details, old != d { changedAt[url] = clock() }
-        if b.details != d { b.details = d }
+        let old = b.details
+        if let old, old != d { changedAt[url] = clock() }
+        if old != d {
+            b.details = d
+            if report { onDetailsChanged?(old, d) }
+        }
         fetchedAt[url] = clock()
         failedAt[url] = nil
     }

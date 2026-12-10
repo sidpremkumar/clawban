@@ -36,6 +36,15 @@ final class MasterInstructionsTests: XCTestCase {
         XCTAssertTrue(p.contains("clawban_board_status"))
     }
 
+    func testMasterPromptMakesItAMinionThatAsksWhenUnsure() {
+        let p = MasterSession.prompt(for: board(""))
+        XCTAssertTrue(p.contains("Work like the user's minion"))
+        XCTAssertTrue(p.contains("Ask when you're not sure"))
+        XCTAssertTrue(p.contains("`clawban_notify_user` with kind `question`"))
+        XCTAssertTrue(p.contains("turns green and ready for review"))
+        XCTAssertFalse(p.contains("Do not change anything until the user asks"))
+    }
+
     func testOldStoresDecodeWithoutInstructions() throws {
         let b = board("x")
         var json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(b)) as! [String: Any]

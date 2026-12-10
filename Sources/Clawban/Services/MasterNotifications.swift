@@ -11,6 +11,30 @@ enum MasterEvent: Hashable {
     case stopped(AgentStatus)
     /// The run failed: T3's error and what to do about it. Sent by the monitor once per failure, not by `observe`.
     case failed(message: String, fix: String)
+    /// A PR's checks went green and it's open and ready for someone to review. Sent from the PR cache, not by `observe`.
+    case prReady(PullRequestRef, title: String?)
+    /// A PR's checks started failing. Told to the master only. Sent from the PR cache, not by `observe`.
+    case prChecksFailing(PullRequestRef, title: String?)
+}
+
+/// What a change in a PR's GitHub details means for the card's agent and its master.
+enum PRTransition: Equatable {
+    case ready, checksFailing
+
+    /// Open (not a draft), checks passing, and nobody has asked for changes.
+    static func isReady(_ d: PRDetails) -> Bool {
+        d.state == "open" && !d.isDraft && d.checks == .passing && d.review != .changesRequested
+    }
+
+    /// `old` is nil the first time the PR is fetched. With `baseline` set that first sighting only records state
+    /// (a PR that was already green or red before Clawban started isn't news); without it, the PR is new to us
+    /// and counts as a change from "nothing".
+    static func between(old: PRDetails?, new: PRDetails, baseline: Bool) -> PRTransition? {
+        if old == nil && baseline { return nil }
+        if isReady(new) && !(old.map(isReady) ?? false) { return .ready }
+        if new.state == "open" && new.checks == .failing && old?.checks != .failing { return .checksFailing }
+        return nil
+    }
 }
 
 /// Decides which agent changes notify the master. Pure state: no I/O, so it is unit-tested directly.
@@ -97,6 +121,10 @@ struct MasterNotifications {
         return flat.count > limit ? String(flat.prefix(limit)) + "…" : flat
     }
 
+    private static func titled(_ title: String?) -> String {
+        title.flatMap { $0.isEmpty ? nil : " \"\(oneLine($0, limit: 100))\"" } ?? ""
+    }
+
     static func describe(_ event: MasterEvent) -> String {
         let quoted = { (m: String?) in m.map { " — \"\(oneLine($0, limit: 300))\"" } ?? "" }
         switch event {
@@ -109,6 +137,14 @@ struct MasterNotifications {
         case .prMerged(let pr): return "PR #\(pr.number) was merged"
         case .completed(let m): return "agent finished" + quoted(m)
         case .stopped(let s): return s == .missing ? "agent's thread is missing" : "agent stopped (\(s.rawValue))"
+        case .prReady(let pr, let title):
+            return "PR #\(pr.number)\(titled(title)) is green and ready for review: \(pr.url). Clawban has already told the "
+                + "user, so don't notify them about it again. Look it over (`clawban_read_agent`), make sure the board "
+                + "and canvas show it, and carry on with the next ready card"
+        case .prChecksFailing(let pr, let title):
+            return "PR #\(pr.number)\(titled(title)) has failing checks: \(pr.url). If its agent is still working it may "
+                + "already be on it (`clawban_read_agent`); if it has finished or stalled, send it feedback to fix the "
+                + "checks. Ask the user only if the failure is theirs to decide"
         case .failed(let m, let fix):
             let fix = fix.hasSuffix(".") ? String(fix.dropLast()) : fix
             return "agent failed — \"\(oneLine(m, limit: 600))\". Suggested fix: \(fix)"
@@ -131,6 +167,12 @@ struct MasterNotifications {
 
     static func cardLabel(_ card: Card) -> String {
         card.linearIssue.map { "\($0.identifier) \(card.title)" } ?? card.title
+    }
+
+    /// The macOS notification for a PR that just turned green and ready for review (every card, hands-off included).
+    static func readyNotification(card: Card, pr: PullRequestRef, title: String?) -> (title: String, body: String) {
+        let what = "#\(pr.number)" + (title.flatMap { $0.isEmpty ? nil : " " + oneLine($0, limit: 80) } ?? "")
+        return ("PR ready for review", cardLabel(card) + " — " + what)
     }
 
     /// The macOS notifications for one look at a card's agent (`observe`'s events), for every card: hands-off only
@@ -159,7 +201,15 @@ struct MasterNotifications {
         text.prefix(1).lowercased() + text.dropFirst()
     }
 
-    static let replyHint = "Read more with clawban_read_agent; use clawban_send_to_agent only for feedback, never to answer an agent's question to the user."
+    static let replyHint = "Read more with clawban_read_agent; use clawban_send_to_agent only for feedback, never to answer an agent's question to the user. "
+        + "Move the plan forward yourself; ask the user (clawban_notify_user) only when you're unsure."
+
+    /// How a master should work, repeated in every `clawban_board_status` so masters started before it was added follow it too.
+    static let operatingReminder = "How to work: you are the user's minion. Act on your own for clear, reversible things "
+        + "(plan and tighten cards, start agents on well-briefed cards, steer agents, keep the canvas current) and say what "
+        + "you did. When you'd be guessing, or a step is costly or irreversible, call clawban_notify_user (kind question, "
+        + "with the options and the one you'd pick), then wait for their answer. Clawban itself already notifies the user "
+        + "when an agent needs their input and when a PR is green and ready for review."
 
     static func message(lines: [String]) -> String {
         lines.count == 1 ? lines[0] + " " + replyHint : (lines + [replyHint]).joined(separator: "\n")

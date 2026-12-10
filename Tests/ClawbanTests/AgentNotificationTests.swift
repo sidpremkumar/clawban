@@ -98,6 +98,71 @@ final class AgentNotificationTests: XCTestCase {
         XCTAssertEqual(rec.titles, ["Agent needs your input"], "Once")
     }
 
+    // MARK: PR ready / failing
+
+    private func details(checks: PRChecks, draft: Bool = false, review: PRReview = .reviewRequired,
+                         state: String = "open") -> PRDetails {
+        PRDetails(url: openPR.url, number: 42, title: "Fix export", state: state, isDraft: draft, review: review, checks: checks)
+    }
+
+    func testPRTransitions() {
+        let pending = details(checks: .pending), green = details(checks: .passing), red = details(checks: .failing)
+        XCTAssertEqual(PRTransition.between(old: pending, new: green, baseline: false), .ready)
+        XCTAssertEqual(PRTransition.between(old: nil, new: green, baseline: false), .ready, "A PR new to us")
+        XCTAssertNil(PRTransition.between(old: nil, new: green, baseline: true), "Already green before launch")
+        XCTAssertNil(PRTransition.between(old: green, new: details(checks: .passing, review: .approved), baseline: false),
+                     "Still ready")
+        XCTAssertNil(PRTransition.between(old: pending, new: details(checks: .passing, draft: true), baseline: false))
+        XCTAssertNil(PRTransition.between(old: pending, new: details(checks: .passing, review: .changesRequested),
+                                          baseline: false))
+        XCTAssertNil(PRTransition.between(old: green, new: details(checks: .passing, state: "merged"), baseline: false))
+        XCTAssertEqual(PRTransition.between(old: green, new: red, baseline: false), .checksFailing)
+        XCTAssertNil(PRTransition.between(old: red, new: red, baseline: false))
+        XCTAssertEqual(PRTransition.between(old: red, new: green, baseline: false), .ready, "Fixed, green again")
+        XCTAssertNil(PRTransition.between(old: nil, new: red, baseline: true))
+    }
+
+    func testGreenPRNotifiesTheUserAndTheMaster() async throws {
+        let (store, monitor, _, rec, card) = try setUp(handsOff: false)
+        store.setAgent(CardAgent(threadID: "t-1", status: .completed, pullRequests: [openPR]), for: card.id)
+        monitor.prDetailsChanged(old: details(checks: .pending), new: details(checks: .passing))
+        XCTAssertEqual(rec.titles, ["PR ready for review"])
+        XCTAssertEqual(rec.posted.first?.body, "Fix the export — #42 Fix export")
+        XCTAssertEqual(rec.posted.first?.cardID, card.id)
+        monitor.flushMasterOutbox()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(rec.masterMessages, 1)
+        XCTAssertTrue(rec.masterTexts[0].contains("PR #42 \"Fix export\" is green and ready for review"), rec.masterTexts[0])
+        XCTAssertTrue(rec.masterTexts[0].contains("don't notify them about it again"))
+    }
+
+    func testHandsOffGreenPRNotifiesOnlyTheUser() async throws {
+        let (store, monitor, _, rec, card) = try setUp(handsOff: true)
+        store.setAgent(CardAgent(threadID: "t-1", status: .completed, pullRequests: [openPR]), for: card.id)
+        monitor.prDetailsChanged(old: details(checks: .pending), new: details(checks: .passing))
+        monitor.flushMasterOutbox()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(rec.titles, ["PR ready for review"])
+        XCTAssertEqual(rec.masterMessages, 0)
+    }
+
+    func testFailingChecksTellOnlyTheMaster() async throws {
+        let (store, monitor, _, rec, card) = try setUp(handsOff: false)
+        store.setAgent(CardAgent(threadID: "t-1", status: .completed, pullRequests: [openPR]), for: card.id)
+        monitor.prDetailsChanged(old: details(checks: .passing), new: details(checks: .failing))
+        monitor.flushMasterOutbox()
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(rec.titles, [], "Failures stay off the user's notifications")
+        XCTAssertEqual(rec.masterMessages, 1)
+        XCTAssertTrue(rec.masterTexts[0].contains("has failing checks"), rec.masterTexts[0])
+    }
+
+    func testPRNotOnAnyCardIsIgnored() async throws {
+        let (_, monitor, _, rec, _) = try setUp(handsOff: false)
+        monitor.prDetailsChanged(old: details(checks: .pending), new: details(checks: .passing))
+        XCTAssertEqual(rec.titles, [])
+    }
+
     func testHandsOffFinishNotifiesTheUserNotTheMaster() async throws {
         let (_, monitor, thread, rec, card) = try setUp(handsOff: true)
         await monitor.refresh(cardID: card.id)

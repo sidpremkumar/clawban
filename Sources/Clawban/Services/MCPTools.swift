@@ -252,12 +252,15 @@ final class ToolRouter {
                                    + "T3 project, inherited from the last Due Today or Misc board). Default true when "
                                    + "there are instructions."]]),
             tool("clawban_notify_user",
-                 "Send the user a macOS notification so they know you need them. Use it whenever you have a question "
-                 + "for the user, want their call before replying to an agent or acting (kind `reply_to_agent` or "
-                 + "`question`), or have something they should see (kind `update`). It is how you keep the user in the "
-                 + "loop and ask for their say; don't just write it in your thread and wait. Clicking it opens the card, "
-                 + "or this board's master chat. Keep the title short and the message to one or two sentences that stand "
-                 + "on their own.",
+                 "Send the user a macOS notification so they know you need them. Use it whenever you're unsure and "
+                 + "would be guessing: an unclear request, a choice between approaches, something costly or hard to "
+                 + "undo, or before replying to an agent in a way that's the user's call (kind `question` or "
+                 + "`reply_to_agent`). Put the options and the one you'd pick in the message so they can answer in a "
+                 + "word. Use kind `update` when you finish a chunk of work they asked for or get blocked. Clawban already "
+                 + "notifies them when an agent needs input and when a PR is green and ready, so don't repeat those. It is "
+                 + "how you ask; a question left only in your thread goes unseen. Clicking it opens the card, or this "
+                 + "board's master chat. Keep the title short and the message to one or two sentences that stand on "
+                 + "their own.",
                  ["kind": enumStr(["question", "reply_to_agent", "update"],
                                   "question: you need an answer from the user. reply_to_agent: you want the user's "
                                   + "go-ahead or wording before you answer an agent. update: FYI. Default question."),
@@ -947,8 +950,7 @@ final class ToolRouter {
         let instructions = MasterInstructions.text(board: b)
         if let instructions { lines.append("The user's standing instructions (follow them):\n" + instructions) }
         if let m = b.master { lines.append("Master thread: \(m.threadID)") }
-        lines.append("To ask the user something, or get their say before replying to an agent, call clawban_notify_user "
-            + "(they get a macOS notification), then wait for their answer.")
+        lines.append(MasterNotifications.operatingReminder)
         lines.append(DeepLink.board(b.id).markdown)
 
         let data: [String: Any] = [
