@@ -115,6 +115,8 @@ final class AgentNotificationTests: XCTestCase {
         XCTAssertNil(PRTransition.between(old: pending, new: details(checks: .passing, draft: true), baseline: false))
         XCTAssertNil(PRTransition.between(old: pending, new: details(checks: .passing, review: .changesRequested),
                                           baseline: false))
+        XCTAssertNil(PRTransition.between(old: pending, new: details(checks: .passing, review: .approved), baseline: false),
+                     "Already reviewed: not waiting for review")
         XCTAssertNil(PRTransition.between(old: green, new: details(checks: .passing, state: "merged"), baseline: false))
         XCTAssertEqual(PRTransition.between(old: green, new: red, baseline: false), .checksFailing)
         XCTAssertNil(PRTransition.between(old: red, new: red, baseline: false))
@@ -125,7 +127,10 @@ final class AgentNotificationTests: XCTestCase {
     func testGreenPRNotifiesTheUserAndTheMaster() async throws {
         let (store, monitor, _, rec, card) = try setUp(handsOff: false)
         store.setAgent(CardAgent(threadID: "t-1", status: .completed, pullRequests: [openPR]), for: card.id)
+        monitor.readySettle = 0
         monitor.prDetailsChanged(old: details(checks: .pending), new: details(checks: .passing))
+        monitor.prs.seed([details(checks: .passing)])
+        monitor.announceSettledReady()
         XCTAssertEqual(rec.titles, ["PR ready for review"])
         XCTAssertEqual(rec.posted.first?.body, "Fix the export — #42 Fix export")
         XCTAssertEqual(rec.posted.first?.cardID, card.id)
@@ -136,10 +141,54 @@ final class AgentNotificationTests: XCTestCase {
         XCTAssertTrue(rec.masterTexts[0].contains("don't notify them about it again"))
     }
 
+    func testGreenPRWhileTheAgentIsStillWorkingWaitsForItToStop() async throws {
+        let (store, monitor, thread, rec, card) = try setUp(handsOff: false)
+        monitor.readySettle = 0
+        store.setAgent(CardAgent(threadID: "t-1", status: .running, pullRequests: [openPR]), for: card.id)
+        monitor.prDetailsChanged(old: details(checks: .pending), new: details(checks: .passing))
+        monitor.prs.seed([details(checks: .passing)])
+        monitor.announceSettledReady()
+        XCTAssertEqual(rec.titles, [], "The agent is still working")
+        await monitor.refresh(cardID: card.id) // baseline
+        thread.snap.status = .completed
+        thread.snap.pullRequests = [openPR]
+        await monitor.refresh(cardID: card.id)
+        monitor.announceSettledReady()
+        XCTAssertEqual(rec.titles, ["PR ready for review"], "Told once it stopped")
+        monitor.announceSettledReady()
+        XCTAssertEqual(rec.titles, ["PR ready for review"], "Once")
+    }
+
+    func testGreenPRMustStayGreenBeforeItIsAnnounced() async throws {
+        // Right after a push GitHub briefly shows only the first checks, all green, before the rest register.
+        let (store, monitor, _, rec, card) = try setUp(handsOff: false)
+        let clock = Box(Date(timeIntervalSince1970: 1_000))
+        monitor.now = { clock.value }
+        store.setAgent(CardAgent(threadID: "t-1", status: .completed, pullRequests: [openPR]), for: card.id)
+        monitor.prDetailsChanged(old: details(checks: .pending), new: details(checks: .passing))
+        monitor.prs.seed([details(checks: .passing)])
+        monitor.announceSettledReady()
+        XCTAssertEqual(rec.titles, [], "Too soon")
+        clock.value += 60
+        monitor.prDetailsChanged(old: details(checks: .passing), new: details(checks: .pending))
+        monitor.prs.seed([details(checks: .pending)])
+        clock.value += 200
+        monitor.announceSettledReady()
+        XCTAssertEqual(rec.titles, [], "More checks registered: not ready")
+        monitor.prDetailsChanged(old: details(checks: .pending), new: details(checks: .passing))
+        monitor.prs.seed([details(checks: .passing)])
+        clock.value += 130
+        monitor.announceSettledReady()
+        XCTAssertEqual(rec.titles, ["PR ready for review"])
+    }
+
     func testHandsOffGreenPRNotifiesOnlyTheUser() async throws {
         let (store, monitor, _, rec, card) = try setUp(handsOff: true)
         store.setAgent(CardAgent(threadID: "t-1", status: .completed, pullRequests: [openPR]), for: card.id)
+        monitor.readySettle = 0
         monitor.prDetailsChanged(old: details(checks: .pending), new: details(checks: .passing))
+        monitor.prs.seed([details(checks: .passing)])
+        monitor.announceSettledReady()
         monitor.flushMasterOutbox()
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(rec.titles, ["PR ready for review"])

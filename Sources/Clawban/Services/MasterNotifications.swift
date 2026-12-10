@@ -21,9 +21,9 @@ enum MasterEvent: Hashable {
 enum PRTransition: Equatable {
     case ready, checksFailing
 
-    /// Open (not a draft), checks passing, and nobody has asked for changes.
+    /// Open (not a draft), checks passing, and still waiting for a review: not approved, no changes requested.
     static func isReady(_ d: PRDetails) -> Bool {
-        d.state == "open" && !d.isDraft && d.checks == .passing && d.review != .changesRequested
+        d.state == "open" && !d.isDraft && d.checks == .passing && (d.review == .reviewRequired || d.review == .none)
     }
 
     /// `old` is nil the first time the PR is fetched. With `baseline` set that first sighting only records state

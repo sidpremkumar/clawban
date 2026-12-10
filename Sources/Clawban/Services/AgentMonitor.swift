@@ -22,6 +22,11 @@ final class AgentMonitor {
     /// PRs that were already on cards when the app launched: their first fetch only records a baseline, so a PR that
     /// was green (or red) before Clawban started isn't announced again after every launch.
     @ObservationIgnored private var startupPRs: Set<String> = []
+    /// PRs that turned ready, and when. Announced once they have stayed ready for `readySettle` and their card's
+    /// agent has stopped: right after a push GitHub briefly reports only the first checks (all green) before the
+    /// rest register, and an agent that is still working may push more.
+    @ObservationIgnored private var readySince: [String: Date] = [:]
+    @ObservationIgnored var readySettle: TimeInterval = 120
     @ObservationIgnored var masterBatchDelay: Duration = .seconds(5)
     /// Sends a message to a T3 thread; replaced in tests.
     @ObservationIgnored var sendToThread: @Sendable (_ threadID: String, _ message: String) async throws -> Void = {
@@ -445,6 +450,7 @@ final class AgentMonitor {
             store.applyT3Visits(await Task.detached { visits() }.value)
         }
         labeler.retryDue()
+        announceSettledReady()
         await reconcileMasterTitles()
         await settleDoneCards()
         if targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {
@@ -682,6 +688,7 @@ final class AgentMonitor {
     /// GitHub's view of a PR changed: tell the user when it turns green and ready for review, and the master when
     /// it does or when its checks start failing. Hands-off cards keep the master out, but the user is still told.
     func prDetailsChanged(old: PRDetails?, new: PRDetails) {
+        if !PRTransition.isReady(new) { readySince[new.url] = nil }
         guard let transition = PRTransition.between(old: old, new: new, baseline: startupPRs.contains(new.url)),
               let card = store.cardsWithAgents.first(where: { $0.agent?.pullRequests.contains { $0.url == new.url } == true }),
               let agent = card.agent else { return }
@@ -689,14 +696,37 @@ final class AgentMonitor {
         let event: MasterEvent
         switch transition {
         case .ready:
-            event = .prReady(ref, title: new.title)
-            let n = MasterNotifications.readyNotification(card: card, pr: ref, title: new.title)
-            notify(title: n.title, body: n.body, id: "ready-\(card.id)", cardID: card.id)
+            if readySince[new.url] == nil { readySince[new.url] = now() }
+            return
         case .checksFailing:
             event = .prChecksFailing(ref, title: new.title)
         }
         guard let master = MasterNotifications.masterThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
         queueForMaster(master, MasterNotifications.line(for: card, event))
+    }
+
+    private func announceReady(card: Card, ref: PullRequestRef, details: PRDetails) -> MasterEvent {
+        let n = MasterNotifications.readyNotification(card: card, pr: ref, title: details.title)
+        notify(title: n.title, body: n.body, id: "ready-\(card.id)", cardID: card.id)
+        return .prReady(ref, title: details.title)
+    }
+
+    /// Announce the PRs that have stayed ready long enough, once their agent has stopped working. Run every poll.
+    func announceSettledReady() {
+        guard !readySince.isEmpty else { return }
+        let at = now()
+        for (url, since) in readySince where at.timeIntervalSince(since) >= readySettle {
+            guard let card = store.cardsWithAgents.first(where: { $0.agent?.pullRequests.contains { $0.url == url } == true }),
+                  let agent = card.agent else { readySince[url] = nil; continue }
+            guard !agent.isWorking else { continue }
+            readySince[url] = nil
+            guard let d = prs.details(url), PRTransition.isReady(d) else { continue }
+            let ref = agent.pullRequests.first { $0.url == url } ?? PullRequestRef(number: d.number, url: url)
+            let event = announceReady(card: card, ref: ref, details: d)
+            if let master = MasterNotifications.masterThread(for: card, board: store.board(card.boardID), agent: agent) {
+                queueForMaster(master, MasterNotifications.line(for: card, event))
+            }
+        }
     }
 
     private func queueForMaster(_ master: String, _ line: String) {
