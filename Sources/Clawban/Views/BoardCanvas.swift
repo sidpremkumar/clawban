@@ -198,7 +198,7 @@ struct IsolatedCanvasHost<Content: View>: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> NSHostingView<Content> {
-        let host = NSHostingView(rootView: content)
+        let host = CanvasHostingView(rootView: content)
         host.sizingOptions = []      // take the frame it's given; no intrinsic size constraints
         // A hidden host is skipped by AppKit's hit-testing and display, so pointer moves over the board don't
         // walk every kept-alive canvas's view tree.
@@ -211,10 +211,27 @@ struct IsolatedCanvasHost<Content: View>: NSViewRepresentable {
         defer { context.coordinator.wasActive = active }
         // Going hidden needs one last update (so it can cancel editing); after that, skip.
         if !active && !context.coordinator.wasActive {
-            host.isHidden = true
+            if !host.isHidden { host.isHidden = true }
             return
         }
         host.rootView = content
-        host.isHidden = !active
+        if host.isHidden == active { host.isHidden = !active }
+    }
+}
+
+/// A canvas's hosting view. AppKit asks every opaque view under the full-size title bar whether it accepts first
+/// responder each time it recomputes the window's draggable regions (every display cycle that dirties them), and
+/// SwiftUI answers by walking the whole focus graph: every card. The answer rarely changes, so reuse it briefly.
+final class CanvasHostingView<Content: View>: NSHostingView<Content> {
+    private var cachedAccepts = false
+    private var cachedAt: CFAbsoluteTime = 0
+
+    override var acceptsFirstResponder: Bool {
+        let now = CFAbsoluteTimeGetCurrent()
+        if now - cachedAt > 1 {
+            cachedAccepts = super.acceptsFirstResponder
+            cachedAt = now
+        }
+        return cachedAccepts
     }
 }
