@@ -210,6 +210,7 @@ struct BoardRow: View {
     var boardID: UUID
     @Binding var editingBoard: Board?
     @Binding var confirmDelete: Board?
+    @State private var dropTargeted = false
 
     var body: some View {
         if let board = store.board(boardID) { rowContent(board) }
@@ -242,12 +243,15 @@ struct BoardRow: View {
         }
         .badge(count)
         .tag(board.id)
-        .draggable(SidebarDrag.board(board.id))
+        .draggable(SidebarDrag.board(board.id)) { DragChip(text: board.name) }
         .dropDestination(for: String.self) { items, _ in
             guard let drag = items.compactMap(SidebarDrag.parse).first, case .board(let moving) = drag else { return false }
             store.moveBoard(moving, toSection: board.sectionID.flatMap { id in store.sections.contains { $0.id == id } ? id : nil },
                             before: board.id)
             return true
+        } isTargeted: { dropTargeted = $0 }
+        .overlay(alignment: .top) {
+            if dropTargeted { Rectangle().fill(Color.accentColor).frame(height: 2) }
         }
         .contextMenu {
             Button("Board Settings…") { editingBoard = board }
@@ -305,7 +309,7 @@ struct SidebarView: View {
                     ForEach(ids, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
                 } header: {
                     dropHeader(section.name, section: section.id)
-                        .draggable(SidebarDrag.section(section.id))
+                        .draggable(SidebarDrag.section(section.id)) { DragChip(text: section.name) }
                         .contextMenu {
                             Button("Rename Section…") { sectionName = section.name; sectionEdit = SectionEdit(sectionID: section.id) }
                             Button("Delete Section", role: .destructive) { store.deleteSection(section.id) }
@@ -366,8 +370,21 @@ struct SidebarView: View {
     /// A section header that takes dropped boards (into the section) and, for custom sections, dropped sections
     /// (reordering them before this one).
     private func dropHeader(_ title: String, section: UUID?) -> some View {
+        DropHeader(title: title, section: section)
+    }
+}
+
+private struct DropHeader: View {
+    @Environment(AppStore.self) private var store
+    let title: String
+    let section: UUID?
+    @State private var targeted = false
+
+    var body: some View {
         Text(title)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 2)
+            .background(targeted ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 4))
             .contentShape(Rectangle())
             .dropDestination(for: String.self) { items, _ in
                 guard let drag = items.compactMap(SidebarDrag.parse).first else { return false }
@@ -378,9 +395,21 @@ struct SidebarView: View {
                     store.moveSection(id, before: section)
                 }
                 return true
-            }
+            } isTargeted: { targeted = $0 }
     }
+}
 
+/// The picture that follows the pointer while dragging: the name, not the raw payload text.
+private struct DragChip: View {
+    let text: String
+    var body: some View {
+        Text(text).lineLimit(1)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+extension SidebarView {
     private var statusFooter: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
