@@ -200,6 +200,12 @@ final class AppStore {
         return list
     }
 
+    /// Every board's id, in order: tracks only membership and order, not any board's contents.
+    var allBoardIDs: [UUID] {
+        boardListSignal.track()
+        return storage.boards.sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
+    }
+
     /// The board in order, personal then linked, as ids: tracks only membership/order changes.
     func boardIDs(linked: Bool) -> [UUID] {
         boardListSignal.track()

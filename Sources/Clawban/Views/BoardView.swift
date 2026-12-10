@@ -54,6 +54,7 @@ struct BoardView: View {
     }
 
     var body: some View {
+        let _ = Perf.hit("body.BoardView")
         @Bindable var store = store
         // Canvases of recent boards stay built and hidden, so a switch is a show/hide. The toolbar, search
         // field and sheets are one set, so switching doesn't re-lay out the window's toolbar either.
@@ -65,14 +66,14 @@ struct BoardView: View {
             .background {
                 Color.clear
                     .padding(.trailing, masterInset)
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelLayout.canvas = $0 }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.canvas"); panelLayout.canvas = $0 }
             }
             .transaction(value: store.masterPanelOpen) { $0.animation = nil }
             .overlay(alignment: .trailing) {
                 if store.masterPanelOpen {
                     MasterPanelColumn(board: board, editingBoard: $editingBoard, layout: panelLayout)
                         .frame(maxHeight: .infinity)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { masterWidth = $0 }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { Perf.hit("geo.masterWidth"); masterWidth = $0 }
                         // Opaque all the way, so the board (not the window background) is what it slides over.
                         .transition(.move(edge: .trailing))
                 }
@@ -83,7 +84,7 @@ struct BoardView: View {
                 if !Task.isCancelled { canvasMakesRoom = true }
             }
         .background(Theme.canvas)
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { panelLayout.safe = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.safe"); panelLayout.safe = $0 }
         .overlay {
             // The panel uses the selected board's scroll view.
             CardPanelHost(layout: panelLayout) { [drags, panelLayout, boardID = board.id] in
@@ -107,7 +108,7 @@ struct BoardView: View {
             if prPanelOpen { prPanelOpen = false }
             addRequest = nil
         }
-        .onChange(of: store.boards.map(\.id)) { _, ids in
+        .onChange(of: store.allBoardIDs) { _, ids in
             alive.prune(keeping: Set(ids))
             drags.retain(Set(alive.ids))
         }
@@ -412,6 +413,7 @@ struct ColumnView: View {
     private var otherCount: Int { cardIDs.filter { $0 != drag.cardID }.count }
 
     var body: some View {
+        let _ = Perf.hit("body.ColumnView")
         Group {
             if column.collapsed == true { collapsed } else { expanded }
         }
@@ -612,6 +614,7 @@ struct CardRowView: View {
     var visibleCards: (UUID) -> [Card]
 
     var body: some View {
+        let _ = Perf.hit("body.CardRowView")
         if let card = store.card(cardID) {
             let isDragged = drag.cardID == cardID
             CardView(card: card, board: board, isSelected: store.selectedCardID == cardID)
@@ -755,6 +758,7 @@ struct CardView: View, Equatable {
     private var hasProject: Bool { AppStore.effectiveT3(card, board) != nil }
 
     var body: some View {
+        let _ = Perf.hit("body.CardView")
         VStack(alignment: .leading, spacing: 8) {
             titleRow
             chips

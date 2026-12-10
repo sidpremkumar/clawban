@@ -19,7 +19,7 @@ struct ContentView: View {
         NavigationSplitView {
             SidebarView(showingNewBoard: $showingNewBoard, editingBoard: $editingBoard)
                 .navigationSplitViewColumnWidth(min: PanelWidth.sidebar.min, ideal: sidebarWidth, max: PanelWidth.sidebar.max)
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sidebarSaver.resized($0) }
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { Perf.hit("geo.sidebar"); sidebarSaver.resized($0) }
         } detail: {
             if let board = store.board(store.selectedBoardID) {
                 // No `.id(board.id)`: BoardView keeps its toolbar across boards and keeps recent canvases alive.

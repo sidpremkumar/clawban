@@ -103,10 +103,11 @@ struct BoardCanvas: View, Equatable {
     }
 
     var body: some View {
+        let _ = Perf.hit("body.BoardCanvas")
         // The clear base takes whatever room the board has; the content hangs off it, so a fixed-size
         // hidden canvas never changes the size the parent sees.
         Color.clear
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { if isActive { activeSize = $0 } }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { Perf.hit("geo.activeSize"); if isActive { activeSize = $0 } }
             .overlay(alignment: .topLeading) {
                 content
                     .frame(width: isActive ? nil : activeSize?.width, height: isActive ? nil : activeSize?.height)
