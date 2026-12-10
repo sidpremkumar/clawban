@@ -142,30 +142,11 @@ struct MasterNotifications {
     /// user) and deleted threads aren't notified.
     static func userNotifications(for events: [MasterEvent], agent: CardAgent)
         -> [(title: String, id: String, detail: String?)] {
+        // Only an explicit request for the user's input interrupts them. Finished runs, merged PRs, opened PRs and
+        // failures stay on the board (and go to the master).
         var out: [(title: String, id: String, detail: String?)] = []
-        var merged: [PullRequestRef] = []
-        var completed = false
         for event in events {
-            switch event {
-            case .needsInput: out.append(("Agent needs your input", "input", nil))
-            case .answered: break
-            case .failed(let m, _): out.append(("Agent failed", "fail", T3Failures.summary(m)))
-            case .stopped, .prOpened: break
-            case .prMerged(let pr): merged.append(pr)
-            case .completed: completed = true
-            }
-        }
-        let watching = agent.isBackgroundWorking ? agent.backgroundWork.map { " · " + lowercasedFirst($0) } ?? "" : ""
-        if let pr = merged.first {
-            out.append((merged.count == 1 ? "PR #\(pr.number) merged" : "\(merged.count) PRs merged", "merged", nil))
-        } else if completed {
-            if agent.hasOpenPR {
-                out.append(("Agent opened a PR" + watching, "opened", nil))
-            } else if agent.finishedAwaitingUser {
-                out.append(("Your turn" + watching, "done", nil))
-            } else {
-                out.append(("Agent finished" + watching, "done", nil))
-            }
+            if case .needsInput = event { out.append(("Agent needs your input", "input", nil)) }
         }
         return out
     }

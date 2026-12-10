@@ -525,7 +525,7 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertNil(MasterNotifications.masterThread(for: card, board: board, agent: agent))
         let merged = MasterNotifications.userNotifications(for: [.prMerged(PullRequestRef(number: 25120, url: "u"))],
                                                            agent: agent)
-        XCTAssertEqual(merged.map(\.title), ["PR #25120 merged"])
+        XCTAssertEqual(merged.map(\.title), [], "A merge doesn't notify the user")
     }
 
     func testOldCardJSONWithoutHandsOffDecodes() throws {

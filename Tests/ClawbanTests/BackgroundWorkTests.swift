@@ -186,17 +186,16 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(role(store, card), .inProgress)
         XCTAssertEqual(store.card(card.id)?.agent?.backgroundWork, "Watching PR #25292")
         XCTAssertEqual(store.card(card.id)?.agent?.displayState, "Watching PR #25292")
-        XCTAssertEqual(fake.notifications, ["Agent opened a PR · watching PR #25292"],
-                       "Told when the run ends, mentioning the watch")
+        XCTAssertEqual(fake.notifications, [], "Finishing never notifies")
 
         // The watch ends: on to review, with nothing more to say.
         fake.background = nil
         await monitor.refresh(cardID: card.id)
         XCTAssertEqual(role(store, card), .review)
         XCTAssertEqual(store.card(card.id)?.agent?.displayState, "PR open")
-        XCTAssertEqual(fake.notifications, ["Agent opened a PR · watching PR #25292"])
+        XCTAssertEqual(fake.notifications, [])
         await monitor.refresh(cardID: card.id)
-        XCTAssertEqual(fake.notifications.count, 1, "Only once")
+        XCTAssertEqual(fake.notifications.count, 0)
     }
 
     func testPROpenedMidRunWaitsForTheRunToEnd() async throws {
@@ -213,7 +212,7 @@ final class BackgroundWorkTests: XCTestCase {
         fake.status = .completed
         await monitor.refresh(cardID: card.id)
         XCTAssertEqual(role(store, card), .review)
-        XCTAssertEqual(fake.notifications, ["Agent opened a PR"])
+        XCTAssertEqual(fake.notifications, [])
     }
 
     func testCardInReviewStaysWhenWatchingAgain() async throws {
@@ -241,14 +240,14 @@ final class BackgroundWorkTests: XCTestCase {
         fake.background = "Waiting for deploy"
         await monitor.refresh(cardID: card.id)
         XCTAssertEqual(role(store, card), .inProgress)
-        XCTAssertEqual(fake.notifications, ["PR #25292 merged"], "Told when it merges")
+        XCTAssertEqual(fake.notifications, [], "A merge doesn't notify")
 
         fake.background = nil
         await monitor.refresh(cardID: card.id)
         XCTAssertEqual(role(store, card), .done)
-        XCTAssertEqual(fake.notifications, ["PR #25292 merged"], "The background work ending is nothing new")
+        XCTAssertEqual(fake.notifications, [])
         await monitor.refresh(cardID: card.id)
-        XCTAssertEqual(fake.notifications.count, 1)
+        XCTAssertEqual(fake.notifications.count, 0)
     }
 
     // MARK: Master notifications
