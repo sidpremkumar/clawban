@@ -45,7 +45,7 @@ final class UnsettleMoveTests: XCTestCase {
         monitor.backgroundWork = { _ in nil }
         monitor.visits = { [:] }
         monitor.unsettledThreads = { [] }
-        monitor.postNotification = { _, _, _, _ in }
+        monitor.postNotification = { _, _, _, _, _ in }
         monitor.sendToThread = { _, _ in }
         monitor.settleThread = { _, _ in }
         monitor.canSettle = { false }

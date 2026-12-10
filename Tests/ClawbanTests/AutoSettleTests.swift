@@ -44,7 +44,7 @@ final class AutoSettleTests: XCTestCase {
         monitor.showThread = { id in fake.show(id) }
         monitor.waitingRequests = { _ in nil }
         monitor.backgroundWork = { _ in nil }
-        monitor.postNotification = { _, _, _, _ in }
+        monitor.postNotification = { _, _, _, _, _ in }
         monitor.sendToThread = { _, _ in }
         monitor.settleThread = { id, on in try fake.settle(id, on) }
         monitor.canSettle = { fake.connected }

@@ -154,7 +154,7 @@ final class DismissTurnTests: XCTestCase {
         let monitor = AgentMonitor(store: store)
         monitor.waitingRequests = { _ in nil }
         monitor.backgroundWork = { _ in nil }
-        monitor.postNotification = { _, _, _, _ in }
+        monitor.postNotification = { _, _, _, _, _ in }
         monitor.showThread = { id in T3ThreadSnapshot(threadID: id, status: .completed, pendingRequestCount: 0, pullRequests: []) }
         await monitor.refresh(cardID: card.id)
         XCTAssertEqual(store.card(card.id)?.agent?.turnDismissed, true, "Still idle: stays dismissed")

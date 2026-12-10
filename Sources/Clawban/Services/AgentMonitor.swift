@@ -54,8 +54,8 @@ final class AgentMonitor {
     /// Threads the user unsettled in T3; replaced in tests.
     @ObservationIgnored var unsettledThreads: @Sendable () -> Set<String> = { T3Unsettled.threadIDs() }
     /// Shows a macOS notification; replaced in tests.
-    @ObservationIgnored var postNotification: @MainActor (_ title: String, _ body: String, _ id: String, _ cardID: UUID) -> Void = {
-        AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, cardID: $3)
+    @ObservationIgnored var postNotification: @MainActor (_ title: String, _ body: String, _ id: String, _ cardID: UUID, _ t3Link: String?) -> Void = {
+        AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: .card($3), urgent: false, t3Link: $4)
     }
     /// Renames a thread or asks T3 to generate its title (over T3's WebSocket); replaced in tests.
     @ObservationIgnored var retitleThread: @Sendable (_ threadID: String, _ update: TitleUpdate) async throws -> Void = { id, update in
@@ -652,7 +652,8 @@ final class AgentMonitor {
         }
         for n in MasterNotifications.userNotifications(for: events, agent: agent) {
             let body = MasterNotifications.cardLabel(card) + (n.detail.map { " — \($0)" } ?? "")
-            notify(title: n.title, body: body, id: "\(n.id)-\(card.id)", cardID: card.id)
+            notify(title: n.title, body: body, id: "\(n.id)-\(card.id)", cardID: card.id,
+                   t3Link: n.id == "done" && agent.finishedAwaitingUser ? agent.link : nil)
         }
         guard !events.isEmpty,
               let master = MasterNotifications.masterThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
@@ -759,8 +760,9 @@ final class AgentMonitor {
         store.stopAutoMoveAfterReopen(cardID: cardID)
     }
 
-    private func notify(title: String, body: String, id: String, cardID: UUID) {
-        postNotification(title, body, id, cardID)
+    /// `t3Link`: clicking goes straight to the T3 session instead of the card (for "Your turn").
+    private func notify(title: String, body: String, id: String, cardID: UUID, t3Link: String? = nil) {
+        postNotification(title, body, id, cardID, t3Link)
     }
 
     /// Posts a macOS notification. With a card, clicking it opens the card; without one (Settings' test
@@ -772,9 +774,11 @@ final class AgentMonitor {
     /// Posts a macOS notification that opens `link` when clicked. `urgent` ones (the master needs the user) are
     /// time-sensitive, so they break through Focus. If macOS won't show the alert (permission off, or alert style
     /// "None"), the Dock icon bounces and a sound plays so it isn't lost silently.
-    static func deliverNotification(title: String, body: String, id: String, link: DeepLink?, urgent: Bool) {
+    static func deliverNotification(title: String, body: String, id: String, link: DeepLink?, urgent: Bool,
+                                    t3Link: String? = nil) {
         let content = UNMutableNotificationContent()
         if let link { content.userInfo = ["url": link.string] }
+        if let t3Link { content.userInfo["t3url"] = t3Link }
         content.title = title
         content.body = body
         content.sound = .default

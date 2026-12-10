@@ -160,7 +160,7 @@ final class BackgroundWorkTests: XCTestCase {
         monitor.showThread = { id in fake.show(id) }
         monitor.waitingRequests = { _ in nil }
         monitor.backgroundWork = { _ in fake.background }
-        monitor.postNotification = { title, _, _, _ in fake.notified(title) }
+        monitor.postNotification = { title, _, _, _, _ in fake.notified(title) }
         monitor.sendToThread = { _, _ in }
         return (store, monitor, fake, card)
     }

@@ -88,7 +88,7 @@ final class ThreadSwitchTests: XCTestCase {
         monitor.backgroundWork = { _ in nil }
         monitor.visits = { [:] }
         monitor.unsettledThreads = { [] }
-        monitor.postNotification = { _, _, _, _ in }
+        monitor.postNotification = { _, _, _, _, _ in }
         var sent: [String] = []
         monitor.sendToThread = { _, m in sent.append(m) }
         monitor.settleThread = { _, _ in XCTFail("Nothing is settled") }

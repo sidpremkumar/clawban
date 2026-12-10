@@ -138,8 +138,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Clicking a Clawban notification opens the card (or whatever `url` it carries).
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
-        let raw = response.notification.request.content.userInfo["url"] as? String
+        let info = response.notification.request.content.userInfo
+        let raw = info["url"] as? String
+        let t3 = info["t3url"] as? String
         completionHandler()
+        // "Your turn": the conversation is in T3, so go straight there.
+        if let t3 { Task { @MainActor in T3Client.open(link: t3) }; return }
         guard let raw, let url = URL(string: raw) else { return }
         Task { @MainActor in Navigator.handle(url) }
     }

@@ -42,7 +42,7 @@ final class AutoMoveTests: XCTestCase {
         monitor.showThread = { id in thread.show(id) }
         monitor.waitingRequests = { _ in nil }
         monitor.backgroundWork = { _ in nil }
-        monitor.postNotification = { _, _, _, _ in }
+        monitor.postNotification = { _, _, _, _, _ in }
         monitor.sendToThread = { _, _ in }
         monitor.settleThread = { _, _ in }
         monitor.canSettle = { false }

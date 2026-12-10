@@ -61,7 +61,7 @@ final class AgentNotificationTests: XCTestCase {
         monitor.failureDetail = { _ in nil }
         monitor.canRetitle = { false }
         monitor.masterBatchDelay = .milliseconds(1)
-        monitor.postNotification = { title, body, _, cardID in rec.posted.append((title, body, cardID)) }
+        monitor.postNotification = { title, body, _, cardID, _ in rec.posted.append((title, body, cardID)) }
         monitor.sendToThread = { _, text in await MainActor.run { rec.masterMessages += 1; rec.masterTexts.append(text) } }
         return (store, monitor, thread, rec, try XCTUnwrap(store.card(card.id)))
     }
