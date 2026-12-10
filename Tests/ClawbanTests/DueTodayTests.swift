@@ -102,3 +102,44 @@ final class DueTodayTests: XCTestCase {
         XCTAssertTrue(day2.created)
     }
 }
+
+@MainActor
+final class BoardSectionTests: XCTestCase {
+    func testSectionsGroupBoardsAndDeletingReturnsThem() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("claw-sec-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = AppStore(fileURL: url)
+        let a = store.addBoardQuietly(Board(name: "A", columns: Board.personalColumns()))
+        let b = store.addBoardQuietly(Board(name: "B", columns: Board.personalColumns()))
+        let section = store.addSection(name: "Daily")
+        store.setSection(section.id, forBoard: b.id)
+        XCTAssertTrue(store.boardIDs(linked: false).contains(a.id))
+        XCTAssertFalse(store.boardIDs(linked: false).contains(b.id))
+        XCTAssertEqual(store.boardIDs(inSection: section.id), [b.id])
+        store.renameSection(section.id, to: "Today")
+        XCTAssertEqual(store.sections.map(\.name), ["Today"])
+        store.deleteSection(section.id)
+        XCTAssertTrue(Set(store.boardIDs(linked: false)).isSuperset(of: [a.id, b.id]))
+        XCTAssertTrue(store.sections.isEmpty)
+    }
+
+    func testDueDayBoardCanBeNamedAndGivenAnotherDay() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("claw-due2-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = AppStore(fileURL: url)
+        let linear = LinearSync(store: store)
+        linear.saveKey("test-key-not-real")
+        let a = DueTodayAutomation(store: store, linear: linear)
+        let json = """
+        {"id":"9","identifier":"ENG-9","title":"T","priority":2,"url":"https://linear.app/x","updatedAt":"2026-12-12T10:00:00.000Z",
+         "state":{"id":"s","name":"Todo","type":"unstarted"},"team":{"id":"t","key":"ENG","name":"Eng"},"dueDate":"2026-12-12"}
+        """
+        let issue = try JSONDecoder().decode(LinearIssueDetail.self, from: Data(json.utf8))
+        var askedDay = ""
+        a.fetch = { _, day, _ in askedDay = day; return [issue] }
+        let out = try await a.run(day: "2026-12-12", name: "Friday push", instructions: nil, startMasterIfNew: false)
+        XCTAssertEqual(askedDay, "2026-12-12")
+        XCTAssertEqual(out.board.name, "Friday push")
+        XCTAssertEqual(out.board.dueToday?.day, "2026-12-12")
+    }
+}

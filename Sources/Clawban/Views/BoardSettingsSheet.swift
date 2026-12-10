@@ -6,13 +6,14 @@ struct BoardSettingsSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(LinearSync.self) private var linear
     @Environment(AgentMonitor.self) private var agents
+    @Environment(DueTodayAutomation.self) private var dueToday
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openSettings) private var openSettings
 
     var existing: Board?
 
     enum Kind: String, CaseIterable, Identifiable {
-        case personal = "Personal", linear = "Linear"
+        case personal = "Personal", linear = "Linear", dueDay = "Due Day"
         var id: String { rawValue }
     }
 
@@ -37,6 +38,10 @@ struct BoardSettingsSheet: View {
     @State private var notifyMaster = true
     @State private var masterInstructions = ""
     @State private var kind: Kind = .personal
+    @State private var dueDate = Date()
+    @State private var dueOverdue = false
+    @State private var dueInstructions = DueTodaySettings.instructions ?? ""
+    @State private var dueError: String?
     @State private var columns: [BoardColumn] = Board.personalColumns()
 
     @State private var teams: [LinearTeam] = []
@@ -78,18 +83,23 @@ struct BoardSettingsSheet: View {
                         .pickerStyle(.segmented)
                         Text(kind == .personal
                              ? "Lives only on this Mac. Good for chores and odds and ends."
+                             : kind == .dueDay
+                             ? "A personal board filled with the open Linear tickets assigned to you that are due on a day."
                              : "Mirrors a Linear team (optionally one project). Columns are the team's workflow states; edits sync both ways.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
 
                 if kind == .linear { linearSection }
+                if kind == .dueDay && isNew { dueDaySection }
                 t3Section
                 if showsPRLabels { prLabelsSection }
                 if !isNew { masterSection }
                 columnsSection
             }
             .formStyle(.grouped)
+            .onChange(of: kind) { _, _ in suggestDueName() }
+            .onChange(of: dueDate) { _, _ in suggestDueName() }
 
             Divider()
             HStack {
@@ -249,6 +259,33 @@ struct BoardSettingsSheet: View {
     }
 
     @ViewBuilder
+    private var dueDaySection: some View {
+        Section("Due tickets") {
+            if !linear.isConfigured {
+                HStack {
+                    Text("Add a Linear API key first.")
+                    Spacer()
+                    Button("Open Settings…") { openSettings() }
+                }
+            }
+            DatePicker("Due on", selection: $dueDate, displayedComponents: .date)
+            Toggle("Include overdue tickets", isOn: $dueOverdue)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Master instructions (optional)").font(.caption).foregroundStyle(.secondary)
+                TextEditor(text: $dueInstructions)
+                    .font(.system(size: 12))
+                    .frame(minHeight: 70)
+                    .scrollContentBackground(.hidden)
+                    .padding(4)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                Text("With instructions and a T3 project below, a master starts on the board. Leave the project off to inherit "
+                     + "the last Due Today (or Misc) board's.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let dueError { Text(dueError).font(.caption).foregroundStyle(.red) }
+        }
+    }
+
     private var linearSection: some View {
         Section("Linear") {
             if !linear.isConfigured {
@@ -449,9 +486,16 @@ struct BoardSettingsSheet: View {
 
     // MARK: Logic
 
+    /// A Due Day board's name follows its date until the user types their own.
+    private func suggestDueName() {
+        guard kind == .dueDay, isNew, name.isEmpty || name.hasPrefix("Due Today") else { return }
+        name = DueToday.boardName(day: LinearDates.day(dueDate) ?? "")
+    }
+
     private var canSave: Bool {
         guard !name.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         if kind == .linear && isNew && (teamID == nil || !linear.isConfigured) { return false }
+        if kind == .dueDay && isNew && !linear.isConfigured { return false }
         if useT3 && t3ProjectID == nil { return false }
         return true
     }
@@ -534,6 +578,26 @@ struct BoardSettingsSheet: View {
             store.updateBoard(b)
             saveImage(image, for: b.id)
             dismiss()
+            return
+        }
+
+        if kind == .dueDay {
+            dueError = nil
+            do {
+                let outcome = try await dueToday.run(day: LinearDates.day(dueDate), name: name, t3: t3, overdue: dueOverdue,
+                                                     instructions: dueInstructions)
+                var b = outcome.board
+                if outcome.created {
+                    b.symbol = symbol
+                    b.icon = chosenIcon
+                    store.updateBoard(b)
+                    saveImage(image, for: b.id)
+                }
+                store.selectedBoardID = b.id
+                dismiss()
+            } catch {
+                dueError = error.localizedDescription
+            }
             return
         }
 

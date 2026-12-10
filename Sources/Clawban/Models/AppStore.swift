@@ -169,7 +169,47 @@ final class AppStore {
     /// The board in order, personal then linked, as ids: tracks only membership/order changes.
     func boardIDs(linked: Bool) -> [UUID] {
         boardListSignal.track()
-        return storage.boards.sorted { $0.sortOrder < $1.sortOrder }.filter { $0.isLinear == linked }.map(\.id)
+        let sections = Set((storage.sections ?? []).map(\.id))
+        return storage.boards.sorted { $0.sortOrder < $1.sortOrder }
+            .filter { $0.isLinear == linked && !($0.sectionID.map(sections.contains) ?? false) }.map(\.id)
+    }
+
+    /// The user's sidebar sections, in order.
+    var sections: [BoardSection] {
+        boardListSignal.track()
+        return (storage.sections ?? []).sorted { $0.sortOrder < $1.sortOrder }
+    }
+
+    func boardIDs(inSection id: UUID) -> [UUID] {
+        boardListSignal.track()
+        return storage.boards.sorted { $0.sortOrder < $1.sortOrder }.filter { $0.sectionID == id }.map(\.id)
+    }
+
+    @discardableResult
+    func addSection(name: String) -> BoardSection {
+        let section = BoardSection(name: name, sortOrder: Double((live.sections ?? []).count))
+        live.sections = (live.sections ?? []) + [section]
+        save()
+        return section
+    }
+
+    func renameSection(_ id: UUID, to name: String) {
+        guard let i = live.sections?.firstIndex(where: { $0.id == id }) else { return }
+        live.sections?[i].name = name
+        save()
+    }
+
+    /// Deletes the section; its boards go back under Boards / Linear.
+    func deleteSection(_ id: UUID) {
+        live.sections?.removeAll { $0.id == id }
+        for i in live.boards.indices where live.boards[i].sectionID == id { live.boards[i].sectionID = nil }
+        save()
+    }
+
+    func setSection(_ sectionID: UUID?, forBoard boardID: UUID) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        live.boards[i].sectionID = sectionID
+        save()
     }
 
     func board(_ id: UUID?) -> Board? {

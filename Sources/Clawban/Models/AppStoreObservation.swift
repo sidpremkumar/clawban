@@ -182,9 +182,10 @@ extension AppStore {
             for (id, n) in newByID where oldByID[id] == nil { noteBoard(old: nil, new: n) }
         }
         func listKey(_ d: AppData) -> [BoardListEntry] {
-            d.boards.sorted { $0.sortOrder < $1.sortOrder }.map { BoardListEntry(id: $0.id, isLinear: $0.isLinear) }
+            d.boards.sorted { $0.sortOrder < $1.sortOrder }
+                .map { BoardListEntry(id: $0.id, isLinear: $0.isLinear, sectionID: $0.sectionID) }
         }
-        if listKey(old) != listKey(new) { boardListSignal.bump() }
+        if listKey(old) != listKey(new) || (old.sections ?? []) != (new.sections ?? []) { boardListSignal.bump() }
 
         let liveBoardIDs = Set(new.boards.map(\.id))
         for id in layoutDirty {
@@ -201,6 +202,7 @@ extension AppStore {
     private struct BoardListEntry: Equatable {
         let id: UUID
         let isLinear: Bool
+        let sectionID: UUID?
     }
 
     /// The sidebar's agent groups and the menu bar's waiting list, from the cards as they are now.

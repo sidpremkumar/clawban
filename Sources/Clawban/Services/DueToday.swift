@@ -93,7 +93,8 @@ final class DueTodayAutomation {
 
     /// Builds today's board, or adds newly due tickets to it. `overdue` nil uses the Settings choice.
     @discardableResult
-    func run(overdue: Bool? = nil, instructions: String? = nil, startMasterIfNew: Bool = true) async throws -> DueToday.Outcome {
+    func run(day requested: String? = nil, name: String? = nil, t3: T3Link? = nil, overdue: Bool? = nil,
+             instructions: String? = nil, startMasterIfNew: Bool = true) async throws -> DueToday.Outcome {
         guard !isRunning else { throw LinearError(message: "Already building today's board.") }
         isRunning = true
         defer { isRunning = false }
@@ -101,7 +102,7 @@ final class DueTodayAutomation {
             guard let key = linear.apiKey, !key.isEmpty else {
                 throw LinearError(message: "Add your Linear API key in Settings first.")
             }
-            let day = today()
+            let day = requested ?? today()
             let includeOverdue = overdue ?? DueTodaySettings.includeOverdue
             let issues = try await fetch(key, day, includeOverdue)
             var board = store.dueTodayBoard(day: day)
@@ -114,8 +115,10 @@ final class DueTodayAutomation {
             if board == nil {
                 let given = MasterInstructions.clean(instructions) ?? DueTodaySettings.instructions
                 let inherit = DueToday.inheritedBoard(in: store.data.boards, excludingDay: day)
-                board = store.addBoardQuietly(DueToday.newBoard(day: day, includeOverdue: includeOverdue,
-                                                                 instructions: given, inheriting: inherit))
+                var new = DueToday.newBoard(day: day, includeOverdue: includeOverdue, instructions: given, inheriting: inherit)
+                if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { new.name = name }
+                if let t3 { new.t3 = t3 }
+                board = store.addBoardQuietly(new)
             }
             guard let board else { throw LinearError(message: "Couldn't create the board.") }
             let added = store.addDueIssues(issues, boardID: board.id)

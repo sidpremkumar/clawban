@@ -186,6 +186,9 @@ struct Board: Codable, Identifiable, Hashable {
     var masterInstructions: String?
     /// Set on boards made from the tickets due on a day. Optional so older store files decode.
     var dueToday: DueTodayLink?
+    /// The sidebar section the user put this board in; nil (or a deleted section) leaves it under Boards / Linear.
+    /// Optional so older store files decode.
+    var sectionID: UUID?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
@@ -486,10 +489,19 @@ struct Card: Codable, Identifiable, Hashable {
     }
 }
 
+/// A named group of boards in the sidebar, made by the user. Boards in none sit under "Boards" or "Linear".
+struct BoardSection: Codable, Identifiable, Hashable {
+    var id: UUID = UUID()
+    var name: String
+    var sortOrder: Double = 0
+}
+
 struct AppData: Codable {
     var boards: [Board] = []
     var cards: [Card] = []
     var version: Int = 1
+    /// Optional so older store files decode.
+    var sections: [BoardSection]?
 }
 
 

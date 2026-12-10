@@ -244,6 +244,12 @@ struct BoardRow: View {
         .tag(board.id)
         .contextMenu {
             Button("Board Settings…") { editingBoard = board }
+            Menu("Move to Section") {
+                Button("Boards / Linear (default)") { store.setSection(nil, forBoard: board.id) }
+                ForEach(store.sections) { section in
+                    Button(section.name) { store.setSection(section.id, forBoard: board.id) }
+                }
+            }
             if board.isLinear {
                 Button("Sync Now") { Task { await linear.sync(boardID: board.id) } }
             }
@@ -260,6 +266,14 @@ struct SidebarView: View {
     @Binding var showingNewBoard: Bool
     @Binding var editingBoard: Board?
     @State private var confirmDelete: Board?
+    /// Naming a section: a new one (`id` nil) or a rename.
+    @State private var sectionEdit: SectionEdit?
+    @State private var sectionName = ""
+
+    struct SectionEdit: Identifiable {
+        let id = UUID()
+        var sectionID: UUID?
+    }
 
     var body: some View {
         @Bindable var store = store
@@ -274,6 +288,19 @@ struct SidebarView: View {
                 Section("Linear") {
                     ForEach(linked, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
                         .onMove { from, to in move(linked, from, to) }
+                }
+            }
+            ForEach(store.sections) { section in
+                let ids = store.boardIDs(inSection: section.id)
+                Section {
+                    ForEach(ids, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
+                        .onMove { from, to in move(ids, from, to) }
+                } header: {
+                    Text(section.name)
+                        .contextMenu {
+                            Button("Rename Section…") { sectionName = section.name; sectionEdit = SectionEdit(sectionID: section.id) }
+                            Button("Delete Section", role: .destructive) { store.deleteSection(section.id) }
+                        }
                 }
             }
             ForEach(store.agentGroups) { entry in
@@ -296,9 +323,26 @@ struct SidebarView: View {
         .safeAreaInset(edge: .bottom) { statusFooter }
         .toolbar {
             ToolbarItem {
-                Button { showingNewBoard = true } label: { Label("New Board", systemImage: "plus") }
-                    .help("New board (⇧⌘N)")
+                Menu {
+                    Button("New Board…") { showingNewBoard = true }
+                    Button("New Section…") { sectionName = ""; sectionEdit = SectionEdit(sectionID: nil) }
+                } label: { Label("New", systemImage: "plus") }
+                    .help("New board (⇧⌘N) or sidebar section")
             }
+        }
+        .alert(sectionEdit?.sectionID == nil ? "New Section" : "Rename Section", isPresented: Binding(
+            get: { sectionEdit != nil }, set: { if !$0 { sectionEdit = nil } })) {
+            TextField("Name", text: $sectionName)
+            Button(sectionEdit?.sectionID == nil ? "Create" : "Rename") {
+                let name = sectionName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty {
+                    if let id = sectionEdit?.sectionID { store.renameSection(id, to: name) } else { store.addSection(name: name) }
+                }
+                sectionEdit = nil
+            }
+            Button("Cancel", role: .cancel) { sectionEdit = nil }
+        } message: {
+            Text("Sections group boards in the sidebar. Move a board in with its right-click menu.")
         }
         .confirmationDialog("Delete “\(confirmDelete?.name ?? "")”?", isPresented: Binding(
             get: { confirmDelete != nil }, set: { if !$0 { confirmDelete = nil } }), presenting: confirmDelete) { b in
