@@ -22,10 +22,14 @@ enum DueToday {
     /// "Due Today · Thu Dec 10".
     static func boardName(day: String) -> String {
         guard let date = LinearDates.fromDay(day) else { return "Due Today" }
+        return "Due Today · " + dayFormatter.string(from: date)
+    }
+
+    private static let dayFormatter: DateFormatter = {
         let f = DateFormatter()
         f.setLocalizedDateFormatFromTemplate("EEE MMM d")
-        return "Due Today · " + f.string(from: date)
-    }
+        return f
+    }()
 
     /// A new day board: personal columns, the master instructions given, and the agent project of the most recent
     /// earlier day board (else the board named "Misc"), so a master can start without setup.

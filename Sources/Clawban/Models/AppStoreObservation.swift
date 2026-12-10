@@ -193,8 +193,15 @@ extension AppStore {
             if !liveBoardIDs.contains(id) { layoutSignals[id] = nil }
         }
 
-        for (id, summary) in summaries {
-            if let v = summaryValues(id, in: new) { summary.apply(v) }
+        if !summaries.isEmpty {
+            // Each board's cards gathered in one pass (store order), not one scan of every card per summary.
+            let boardsByID = Dictionary(new.boards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            var cardsByBoard: [UUID: [Card]] = [:]
+            for c in new.cards where !c.pendingArchive { cardsByBoard[c.boardID, default: []].append(c) }
+            for (id, summary) in summaries {
+                guard let board = boardsByID[id] else { continue }
+                summary.apply(BoardSummary.Values(board: board, cards: cardsByBoard[id] ?? []))
+            }
         }
         refreshAggregates()
     }
@@ -206,14 +213,28 @@ extension AppStore {
     }
 
     /// The sidebar's agent groups and the menu bar's waiting list, from the cards as they are now.
+    ///
+    /// The same as `agentCardsByGroup` and `cardsNeedingUser`, in one pass over the cards with each card's board
+    /// looked up once in a dictionary (those look a card's board up by a linear search, several times per card).
     func refreshAggregates() {
-        let inFlight = agentCardsInFlight
-        let groups = AgentGroup.allCases.compactMap { g -> AgentGroupEntry? in
-            let ids = inFlight.filter { agentGroup($0) == g }.map(\.id)
-            return ids.isEmpty ? nil : AgentGroupEntry(group: g, ids: ids)
+        let boardsByID = Dictionary(storage.boards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        var idsByGroup: [AgentGroup: [UUID]] = [:]
+        var failed: [UUID] = [], input: [UUID] = [], turn: [UUID] = []
+        for card in storage.cards where !card.pendingArchive {
+            guard let agent = card.agent else { continue }
+            let board = boardsByID[card.boardID]
+            let hasFailed = board?.hasFailedAgent(card) ?? false
+            let awaits = board?.awaitsUser(card) ?? false
+            if hasFailed { failed.append(card.id) } else if agent.needsInput { input.append(card.id) }
+            if awaits { turn.append(card.id) }
+            // `agentCardsInFlight`'s test, then `agentGroup`.
+            let inFlight = agent.isWorking || hasFailed || agent.needsInput || awaits
+                || isToReview(card, on: board) || agent.hasUnreadFinish()
+            if inFlight, let g = agentGroup(card, on: board) { idsByGroup[g, default: []].append(card.id) }
         }
+        let groups = AgentGroup.allCases.compactMap { g in idsByGroup[g].map { AgentGroupEntry(group: g, ids: $0) } }
         if groups != agentGroups { agentGroups = groups }
-        let waiting = cardsNeedingUser.map(\.id)
+        let waiting = failed + input + turn
         if waiting != needingUserIDs { needingUserIDs = waiting }
     }
 }

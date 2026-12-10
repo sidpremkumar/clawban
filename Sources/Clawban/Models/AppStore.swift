@@ -18,15 +18,46 @@ final class AppStore {
 
     /// Every mutation goes through here: the coarse `data` observers are notified, then the diff against the
     /// previous state bumps the narrow signals (see `publishChanges(from:)`). Reads are untracked.
+    ///
+    /// Inside `batch(_:)` a write only mutates: the state from before the batch is diffed once when it ends.
     private var live: AppData {
         get { storage }
         _modify {
-            let old = storage
-            _$observationRegistrar.willSet(self, keyPath: \.data)
-            yield &storage
-            _$observationRegistrar.didSet(self, keyPath: \.data)
-            publishChanges(from: old)
+            if batchDepth > 0 {
+                if batchStart == nil {
+                    // First write of the batch: remember the state to diff against, and tell `data` observers.
+                    batchStart = storage
+                    _$observationRegistrar.willSet(self, keyPath: \.data)
+                }
+                yield &storage
+            } else {
+                let old = storage
+                _$observationRegistrar.willSet(self, keyPath: \.data)
+                yield &storage
+                _$observationRegistrar.didSet(self, keyPath: \.data)
+                publishChanges(from: old)
+            }
         }
+    }
+
+    @ObservationIgnored private var batchDepth = 0
+    /// The state before the open batch's first write (nil: nothing written yet).
+    @ObservationIgnored private var batchStart: AppData?
+
+    /// Run several writes as one change: observers and the narrow signals are notified once, at the end of the
+    /// outermost batch, from the diff against the state before it (each `live` write otherwise diffs every card).
+    /// Nested batches join the outer one. Saving is unchanged: `save()` snapshots the data as it is when called.
+    func batch<T>(_ body: () throws -> T) rethrows -> T {
+        batchDepth += 1
+        defer {
+            batchDepth -= 1
+            if batchDepth == 0, let old = batchStart {
+                batchStart = nil
+                _$observationRegistrar.didSet(self, keyPath: \.data)
+                publishChanges(from: old)
+            }
+        }
+        return try body()
     }
 
     // Narrow change tokens (see AppStoreObservation.swift).
@@ -204,8 +235,10 @@ final class AppStore {
 
     /// Deletes the section; its boards go back under Boards / Linear.
     func deleteSection(_ id: UUID) {
-        live.sections?.removeAll { $0.id == id }
-        for i in live.boards.indices where live.boards[i].sectionID == id { live.boards[i].sectionID = nil }
+        batch {
+            live.sections?.removeAll { $0.id == id }
+            for i in live.boards.indices where live.boards[i].sectionID == id { live.boards[i].sectionID = nil }
+        }
         save()
     }
 
@@ -213,18 +246,20 @@ final class AppStore {
     /// per visible group, so only that group's order changes.
     func moveBoard(_ boardID: UUID, toSection sectionID: UUID?, before: UUID? = nil) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }), boardID != before else { return }
-        live.boards[i].sectionID = sectionID
-        let moved = live.boards[i]
-        let sections = Set((live.sections ?? []).map(\.id))
-        func group(_ b: Board) -> Bool {
-            if let sectionID { return b.sectionID == sectionID }
-            return b.isLinear == moved.isLinear && !(b.sectionID.map(sections.contains) ?? false)
-        }
-        var ids = live.boards.sorted { $0.sortOrder < $1.sortOrder }.filter { group($0) && $0.id != boardID }.map(\.id)
-        let at = before.flatMap { ids.firstIndex(of: $0) } ?? ids.count
-        ids.insert(boardID, at: at)
-        for (n, id) in ids.enumerated() {
-            if let j = live.boards.firstIndex(where: { $0.id == id }) { live.boards[j].sortOrder = Double(n) }
+        batch {
+            live.boards[i].sectionID = sectionID
+            let moved = live.boards[i]
+            let sections = Set((live.sections ?? []).map(\.id))
+            func group(_ b: Board) -> Bool {
+                if let sectionID { return b.sectionID == sectionID }
+                return b.isLinear == moved.isLinear && !(b.sectionID.map(sections.contains) ?? false)
+            }
+            var ids = live.boards.sorted { $0.sortOrder < $1.sortOrder }.filter { group($0) && $0.id != boardID }.map(\.id)
+            let at = before.flatMap { ids.firstIndex(of: $0) } ?? ids.count
+            ids.insert(boardID, at: at)
+            for (n, id) in ids.enumerated() {
+                if let j = live.boards.firstIndex(where: { $0.id == id }) { live.boards[j].sortOrder = Double(n) }
+            }
         }
         save()
     }
@@ -317,9 +352,12 @@ final class AppStore {
 
     /// The card's agent is done and has an open PR waiting on review or merge: not working, not needing input,
     /// not settled, and the card isn't in a Done/Canceled column.
-    func isToReview(_ card: Card) -> Bool {
+    func isToReview(_ card: Card) -> Bool { isToReview(card, on: board(card.boardID)) }
+
+    /// `isToReview` with the card's board already looked up.
+    func isToReview(_ card: Card, on board: Board?) -> Bool {
         guard let a = card.agent, a.hasOpenPR, !a.isWorking, !a.needsInput, !a.isSettled,
-              let board = board(card.boardID) else { return false }
+              let board else { return false }
         return !board.isClosedColumn(card.columnID)
     }
 
@@ -347,12 +385,15 @@ final class AppStore {
         }
     }
 
-    func agentGroup(_ card: Card) -> AgentGroup? {
+    func agentGroup(_ card: Card) -> AgentGroup? { agentGroup(card, on: board(card.boardID)) }
+
+    /// `agentGroup` with the card's board already looked up.
+    func agentGroup(_ card: Card, on board: Board?) -> AgentGroup? {
         guard let a = card.agent else { return nil }
-        if hasFailedAgent(card) { return .failed }
+        if board?.hasFailedAgent(card) ?? false { return .failed }
         if a.needsInput { return .needsInput }
-        if awaitsUser(card) { return .yourTurn }
-        if isToReview(card) { return .toReview }
+        if board?.awaitsUser(card) ?? false { return .yourTurn }
+        if isToReview(card, on: board) { return .toReview }
         if a.status.isActive { return .running }
         if a.isBackgroundWorking { return .background }
         if a.hasUnreadFinish() { return .recentlyFinished }
@@ -367,15 +408,20 @@ final class AppStore {
     }
 
     /// T3's latest finish and visit times for each agent card; saves only when something changed.
+    /// One batch: every poll diffs the cards once, not twice per changed card.
     func applyT3Visits(_ visits: [String: T3Visits.Visit]) {
-        var changed = false
-        for i in live.cards.indices {
-            guard let a = live.cards[i].agent, let v = visits[a.threadID] else { continue }
-            if a.lastFinishedAt != v.finishedAt || a.lastVisitedAt != v.visitedAt {
-                live.cards[i].agent?.lastFinishedAt = v.finishedAt
-                live.cards[i].agent?.lastVisitedAt = v.visitedAt
-                changed = true
+        let changed = batch { () -> Bool in
+            var changed = false
+            for i in live.cards.indices {
+                guard var a = live.cards[i].agent, let v = visits[a.threadID] else { continue }
+                if a.lastFinishedAt != v.finishedAt || a.lastVisitedAt != v.visitedAt {
+                    a.lastFinishedAt = v.finishedAt
+                    a.lastVisitedAt = v.visitedAt
+                    live.cards[i].agent = a
+                    changed = true
+                }
             }
+            return changed
         }
         if changed { save() }
     }
@@ -433,11 +479,13 @@ final class AppStore {
         let fresh = issues.filter { !have.contains($0.id) }
             .sorted { (rank($0.priority), $0.identifier) < (rank($1.priority), $1.identifier) }
         var added: [Card] = []
-        for issue in fresh {
-            let order = (live.cards.filter { $0.boardID == boardID }.map(\.sortOrder).max() ?? -1) + 1
-            guard let card = try? LinearImport.card(from: issue, board: board, columnID: nil, sortOrder: order) else { continue }
-            live.cards.append(card)
-            added.append(card)
+        batch {
+            for issue in fresh {
+                let order = (live.cards.filter { $0.boardID == boardID }.map(\.sortOrder).max() ?? -1) + 1
+                guard let card = try? LinearImport.card(from: issue, board: board, columnID: nil, sortOrder: order) else { continue }
+                live.cards.append(card)
+                added.append(card)
+            }
         }
         if !added.isEmpty { save() }
         return added
@@ -541,8 +589,10 @@ final class AppStore {
 
     func deleteBoard(_ id: UUID) {
         if let name = board(id)?.icon?.imageFileName { BoardIcons.remove(fileName: name, in: iconsDirectory) }
-        live.boards.removeAll { $0.id == id }
-        live.cards.removeAll { $0.boardID == id }
+        batch {
+            live.boards.removeAll { $0.id == id }
+            live.cards.removeAll { $0.boardID == id }
+        }
         if selectedBoardID == id { selectedBoardID = boards.first?.id }
         save()
     }
@@ -550,8 +600,10 @@ final class AppStore {
     func moveBoards(from source: IndexSet, to destination: Int) {
         var ordered = boards
         ordered.move(fromOffsets: source, toOffset: destination)
-        for (i, b) in ordered.enumerated() {
-            if let j = live.boards.firstIndex(where: { $0.id == b.id }) { live.boards[j].sortOrder = Double(i) }
+        batch {
+            for (i, b) in ordered.enumerated() {
+                if let j = live.boards.firstIndex(where: { $0.id == b.id }) { live.boards[j].sortOrder = Double(i) }
+            }
         }
         save()
     }
@@ -776,29 +828,35 @@ final class AppStore {
         guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
         let boardID = live.cards[i].boardID
         let fromColumn = live.cards[i].columnID
-        if fromColumn != columnID && !dropped {
-            live.cards[i].sortOrder = Self.topSortOrder(live.cards, boardID: boardID, columnID: columnID, excluding: cardID)
-        } else {
-            var siblings = cards(in: boardID, column: columnID).filter { $0.id != cardID }
-            let insertAt = beforeCardID.flatMap { id in siblings.firstIndex { $0.id == id } } ?? siblings.count
-            siblings.insert(live.cards[i], at: insertAt)
-            for (n, s) in siblings.enumerated() {
-                if let j = live.cards.firstIndex(where: { $0.id == s.id }) { live.cards[j].sortOrder = Double(n) }
+        let cardBoard = self.board(boardID)
+        // All writes in one batch (one diff, not one per write); the save and callbacks run after it.
+        let syncs = batch { () -> Bool in
+            if fromColumn != columnID && !dropped {
+                live.cards[i].sortOrder = Self.topSortOrder(live.cards, boardID: boardID, columnID: columnID, excluding: cardID)
+            } else {
+                var siblings = cards(in: boardID, column: columnID).filter { $0.id != cardID }
+                let insertAt = beforeCardID.flatMap { id in siblings.firstIndex { $0.id == id } } ?? siblings.count
+                siblings.insert(live.cards[i], at: insertAt)
+                for (n, s) in siblings.enumerated() {
+                    if let j = live.cards.firstIndex(where: { $0.id == s.id }) { live.cards[j].sortOrder = Double(n) }
+                }
             }
+            guard fromColumn != columnID else { return false }
+            live.cards[i].columnID = columnID
+            live.cards[i].updatedAt = .now
+            if let b = cardBoard {
+                Self.noteMove(&live.cards[i], from: fromColumn, board: b, by: by ?? (byUser ? "you" : "Clawban"))
+            }
+            // The move is pushed to Linear, so Linear will agree with the card again.
+            live.cards[i].linear?.pinnedStateID = nil
+            if byUser, let b = cardBoard { Self.stopAutoMoveIfReopened(&live.cards[i], from: fromColumn, board: b) }
+            let syncs = Self.syncs(live.cards[i], cardBoard)
+            if syncs { live.cards[i].dirty = true }
+            return syncs
         }
         guard fromColumn != columnID else { save(); return }
-        live.cards[i].columnID = columnID
-        live.cards[i].updatedAt = .now
-        if let b = board(boardID) {
-            Self.noteMove(&live.cards[i], from: fromColumn, board: b, by: by ?? (byUser ? "you" : "Clawban"))
-        }
-        // The move is pushed to Linear, so Linear will agree with the card again.
-        live.cards[i].linear?.pinnedStateID = nil
-        if byUser, let b = board(boardID) { Self.stopAutoMoveIfReopened(&live.cards[i], from: fromColumn, board: b) }
-        let syncs = Self.syncs(live.cards[i], board(boardID))
-        if syncs { live.cards[i].dirty = true }
-        if let b = board(boardID) { touched(b, syncing: syncs) }
-        if !syncs, let b = board(boardID), !b.isLinear, live.cards[i].linear == nil, let ref = live.cards[i].importedFrom,
+        if let b = cardBoard { touched(b, syncing: syncs) }
+        if !syncs, let b = cardBoard, !b.isLinear, live.cards[i].linear == nil, let ref = live.cards[i].importedFrom,
            let role = b.columns.first(where: { $0.id == columnID })?.role {
             onReferencedIssueMoved?(ref, role)
         }

@@ -1,4 +1,5 @@
 import XCTest
+import Observation
 @testable import Clawban
 
 /// The sidebar's "Recently Finished" group: runs that ended in the last 12 hours that the user hasn't opened.
@@ -79,9 +80,79 @@ final class RecentlyFinishedTests: XCTestCase {
         XCTAssertEqual(store.agentGroup(store.card(c.id)!), .needsInput)
     }
 
+    func testApplyT3VisitsUpdatesEveryCardSavesAndPublishes() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("claw-recent-saved-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = AppStore(fileURL: url)
+        let a = try settledCard(store, thread: "t-a")
+        let b = try settledCard(store, thread: "t-b")
+        let signalFired = Flag(), dataFired = Flag()
+        withObservationTracking { store.cardSignal(a.id).track() } onChange: { signalFired.on = true }
+        withObservationTracking { _ = store.data } onChange: { dataFired.on = true }
+        let finished = Date().addingTimeInterval(-300)
+        let visited = finished.addingTimeInterval(1)
+        store.applyT3Visits(["t-a": .init(finishedAt: finished, visitedAt: visited),
+                             "t-b": .init(finishedAt: finished, visitedAt: nil)])
+        XCTAssertEqual(store.card(a.id)?.agent?.lastFinishedAt, finished)
+        XCTAssertEqual(store.card(a.id)?.agent?.lastVisitedAt, visited)
+        XCTAssertEqual(store.card(b.id)?.agent?.lastFinishedAt, finished)
+        XCTAssertNil(store.card(b.id)?.agent?.lastVisitedAt)
+        XCTAssertTrue(signalFired.on, "the card's signal is bumped")
+        XCTAssertTrue(dataFired.on, "data observers are told")
+        XCTAssertEqual(store.agentGroups, [.init(group: .recentlyFinished, ids: [a.id, b.id])], "aggregates refreshed")
+
+        // Saved as written.
+        store.saveNow()
+        let reloaded = AppStore(fileURL: url)
+        let saved = try XCTUnwrap(reloaded.data.cards.first { $0.id == a.id }?.agent)
+        XCTAssertEqual(saved.lastFinishedAt?.timeIntervalSince1970 ?? 0, finished.timeIntervalSince1970, accuracy: 1)
+        XCTAssertEqual(saved.lastVisitedAt?.timeIntervalSince1970 ?? 0, visited.timeIntervalSince1970, accuracy: 1)
+
+        // Nothing new: no notification.
+        dataFired.on = false
+        withObservationTracking { _ = store.data } onChange: { dataFired.on = true }
+        store.applyT3Visits(["t-a": .init(finishedAt: finished, visitedAt: visited)])
+        XCTAssertFalse(dataFired.on)
+    }
+
+    func testBatchPublishesOnceAtTheEndOfTheOutermost() throws {
+        let store = store()
+        let card = try settledCard(store, thread: "t-1")
+        let before = store.data.cards.count
+        let fired = Flag()
+        withObservationTracking { store.cardSignal(card.id).track() } onChange: { fired.on = true }
+        let setFired = Flag()
+        withObservationTracking { store.cardSetSignal.track() } onChange: { setFired.on = true }
+        store.batch {
+            store.markFinishRead(cardID: card.id)
+            XCTAssertNotNil(store.data.cards.first { $0.id == card.id }?.agent?.finishAckedAt, "the write lands right away")
+            store.batch {
+                var a = store.data.cards.first { $0.id == card.id }!.agent!
+                a.lastFinishedAt = Date().addingTimeInterval(-60)
+                a.finishAckedAt = nil
+                store.setAgent(a, for: card.id)
+            }
+            XCTAssertFalse(fired.on, "not published while the outer batch is open")
+            XCTAssertFalse(setFired.on)
+        }
+        XCTAssertTrue(fired.on)
+        XCTAssertFalse(setFired.on, "no card added or removed")
+        XCTAssertEqual(store.data.cards.count, before)
+        XCTAssertEqual(store.agentGroups.map(\.group), [.recentlyFinished], "aggregates refreshed after the batch")
+
+        // An empty batch notifies nothing.
+        let dataFired = Flag()
+        withObservationTracking { _ = store.data } onChange: { dataFired.on = true }
+        store.batch {}
+        XCTAssertFalse(dataFired.on)
+    }
+
     func testParsesT3Timestamps() {
         XCTAssertNotNil(T3Visits.parse("2026-12-07T17:05:54.746Z"))
         XCTAssertNotNil(T3Visits.parse("2026-12-07T17:05:54Z"))
         XCTAssertNil(T3Visits.parse("nope"))
     }
 }
+
+/// Set from an observation `onChange` (a sendable closure).
+private final class Flag: @unchecked Sendable { var on = false }

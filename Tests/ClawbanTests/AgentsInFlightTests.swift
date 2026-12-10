@@ -33,6 +33,10 @@ final class AgentsInFlightTests: XCTestCase {
         XCTAssertEqual(groups.map(\.group), [.failed, .needsInput, .running, .background], "Urgent first; empty groups left out")
         XCTAssertEqual(groups.first { $0.group == .background }?.cards.map(\.id), [background.id])
         XCTAssertEqual(store.agentGroup(try XCTUnwrap(store.card(failed.id))), .failed)
+        // The published aggregates (one pass with a board dictionary) agree with the queries.
+        XCTAssertEqual(store.agentGroups.map(\.group), groups.map(\.group))
+        XCTAssertEqual(store.agentGroups.map(\.ids), groups.map { $0.cards.map(\.id) })
+        XCTAssertEqual(store.needingUserIDs, store.cardsNeedingUser.map(\.id))
 
         // Settled, or in Done/Canceled: filed away, not listed.
         var settled = CardAgent(threadID: "t-5", status: .failed)
@@ -45,6 +49,8 @@ final class AgentsInFlightTests: XCTestCase {
         XCTAssertFalse(later.contains(settledCard.id))
         XCTAssertFalse(later.contains(doneCard.id))
         XCTAssertEqual(store.cardsNeedingUser.map(\.id).first, failed.id)
+        XCTAssertEqual(store.needingUserIDs, store.cardsNeedingUser.map(\.id))
+        XCTAssertEqual(store.agentGroups.map(\.ids), store.agentCardsByGroup.map { $0.cards.map(\.id) })
     }
 
     // MARK: To Review

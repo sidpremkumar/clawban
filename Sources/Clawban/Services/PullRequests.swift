@@ -272,6 +272,9 @@ struct GHRateLimit: Equatable, Sendable {
 enum PRQuery {
     static let batchSize = 20
 
+    /// GitHub's timestamps (`resetAt`, `mergedAt`). Built once rather than per parsed PR.
+    nonisolated(unsafe) private static let iso8601 = ISO8601DateFormatter()
+
     /// Only what the app shows. The latest commit's check rollup state stands in for the full list of checks.
     static let fragment = "fragment F on PullRequest{number url title state isDraft reviewDecision additions deletions "
         + "headRefName mergedAt isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} "
@@ -341,7 +344,7 @@ enum PRQuery {
               let d = root["data"] as? [String: Any] else { return nil }
         var out = Result(details: [:], missing: [], rateLimit: nil)
         if let rl = d["rateLimit"] as? [String: Any], let remaining = rl["remaining"] as? Int,
-           let reset = (rl["resetAt"] as? String).flatMap({ ISO8601DateFormatter().date(from: $0) }) {
+           let reset = (rl["resetAt"] as? String).flatMap({ iso8601.date(from: $0) }) {
             out.rateLimit = GHRateLimit(remaining: remaining, resetAt: reset)
         }
         for (url, slot) in batch.slots.sorted(by: { $0.key < $1.key }) {
@@ -377,7 +380,7 @@ enum PRQuery {
                          review: review, checks: checks,
                          additions: o["additions"] as? Int, deletions: o["deletions"] as? Int,
                          headRefName: o["headRefName"] as? String,
-                         mergedAt: (o["mergedAt"] as? String).flatMap { ISO8601DateFormatter().date(from: $0) },
+                         mergedAt: (o["mergedAt"] as? String).flatMap { iso8601.date(from: $0) },
                          inMergeQueue: queued, queuePosition: queued ? entry?["position"] as? Int : nil,
                          autoMerge: o["autoMergeRequest"] is [String: Any])
     }

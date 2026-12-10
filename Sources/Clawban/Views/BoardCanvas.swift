@@ -199,6 +199,9 @@ struct IsolatedCanvasHost<Content: View>: NSViewRepresentable {
     func makeNSView(context: Context) -> NSHostingView<Content> {
         let host = NSHostingView(rootView: content)
         host.sizingOptions = []      // take the frame it's given; no intrinsic size constraints
+        // A hidden host is skipped by AppKit's hit-testing and display, so pointer moves over the board don't
+        // walk every kept-alive canvas's view tree.
+        host.isHidden = !active
         context.coordinator.wasActive = active
         return host
     }
@@ -206,7 +209,11 @@ struct IsolatedCanvasHost<Content: View>: NSViewRepresentable {
     func updateNSView(_ host: NSHostingView<Content>, context: Context) {
         defer { context.coordinator.wasActive = active }
         // Going hidden needs one last update (so it can cancel editing); after that, skip.
-        if !active && !context.coordinator.wasActive { return }
+        if !active && !context.coordinator.wasActive {
+            host.isHidden = true
+            return
+        }
         host.rootView = content
+        host.isHidden = !active
     }
 }
