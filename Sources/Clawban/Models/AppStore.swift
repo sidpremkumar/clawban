@@ -206,6 +206,37 @@ final class AppStore {
         save()
     }
 
+    /// Puts a board in `sectionID` (nil: under Boards / Linear) just before `before`, or last. Ordering is kept
+    /// per visible group, so only that group's order changes.
+    func moveBoard(_ boardID: UUID, toSection sectionID: UUID?, before: UUID? = nil) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }), boardID != before else { return }
+        live.boards[i].sectionID = sectionID
+        let moved = live.boards[i]
+        let sections = Set((live.sections ?? []).map(\.id))
+        func group(_ b: Board) -> Bool {
+            if let sectionID { return b.sectionID == sectionID }
+            return b.isLinear == moved.isLinear && !(b.sectionID.map(sections.contains) ?? false)
+        }
+        var ids = live.boards.sorted { $0.sortOrder < $1.sortOrder }.filter { group($0) && $0.id != boardID }.map(\.id)
+        let at = before.flatMap { ids.firstIndex(of: $0) } ?? ids.count
+        ids.insert(boardID, at: at)
+        for (n, id) in ids.enumerated() {
+            if let j = live.boards.firstIndex(where: { $0.id == id }) { live.boards[j].sortOrder = Double(n) }
+        }
+        save()
+    }
+
+    /// Moves a section just before `before`, or to the end.
+    func moveSection(_ id: UUID, before: UUID?) {
+        guard id != before, var all = live.sections?.sorted(by: { $0.sortOrder < $1.sortOrder }),
+              let from = all.firstIndex(where: { $0.id == id }) else { return }
+        let section = all.remove(at: from)
+        all.insert(section, at: before.flatMap { b in all.firstIndex { $0.id == b } } ?? all.count)
+        for n in all.indices { all[n].sortOrder = Double(n) }
+        live.sections = all
+        save()
+    }
+
     func setSection(_ sectionID: UUID?, forBoard boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
         live.boards[i].sectionID = sectionID

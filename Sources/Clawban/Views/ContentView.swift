@@ -242,6 +242,13 @@ struct BoardRow: View {
         }
         .badge(count)
         .tag(board.id)
+        .draggable(SidebarDrag.board(board.id))
+        .dropDestination(for: String.self) { items, _ in
+            guard let drag = items.compactMap(SidebarDrag.parse).first, case .board(let moving) = drag else { return false }
+            store.moveBoard(moving, toSection: board.sectionID.flatMap { id in store.sections.contains { $0.id == id } ? id : nil },
+                            before: board.id)
+            return true
+        }
         .contextMenu {
             Button("Board Settings…") { editingBoard = board }
             Menu("Move to Section") {
@@ -280,23 +287,25 @@ struct SidebarView: View {
         List(selection: $store.selectedBoardID) {
             let personal = store.boardIDs(linked: false)
             let linked = store.boardIDs(linked: true)
-            Section("Boards") {
+            Section {
                 ForEach(personal, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
-                    .onMove { from, to in move(personal, from, to) }
+            } header: {
+                dropHeader("Boards", section: nil)
             }
             if !linked.isEmpty {
-                Section("Linear") {
+                Section {
                     ForEach(linked, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
-                        .onMove { from, to in move(linked, from, to) }
+                } header: {
+                    dropHeader("Linear", section: nil)
                 }
             }
             ForEach(store.sections) { section in
                 let ids = store.boardIDs(inSection: section.id)
                 Section {
                     ForEach(ids, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
-                        .onMove { from, to in move(ids, from, to) }
                 } header: {
-                    Text(section.name)
+                    dropHeader(section.name, section: section.id)
+                        .draggable(SidebarDrag.section(section.id))
                         .contextMenu {
                             Button("Rename Section…") { sectionName = section.name; sectionEdit = SectionEdit(sectionID: section.id) }
                             Button("Delete Section", role: .destructive) { store.deleteSection(section.id) }
@@ -354,15 +363,22 @@ struct SidebarView: View {
         }
     }
 
-    private func move(_ subset: [UUID], _ from: IndexSet, _ to: Int) {
-        var ordered = subset
-        ordered.move(fromOffsets: from, toOffset: to)
-        // Sections are filtered separately, so order only has to hold within one.
-        for (i, id) in ordered.enumerated() {
-            guard var nb = store.board(id) else { continue }
-            nb.sortOrder = Double(i)
-            store.updateBoard(nb)
-        }
+    /// A section header that takes dropped boards (into the section) and, for custom sections, dropped sections
+    /// (reordering them before this one).
+    private func dropHeader(_ title: String, section: UUID?) -> some View {
+        Text(title)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .dropDestination(for: String.self) { items, _ in
+                guard let drag = items.compactMap(SidebarDrag.parse).first else { return false }
+                switch drag {
+                case .board(let id): store.moveBoard(id, toSection: section)
+                case .section(let id):
+                    guard let section else { return false }
+                    store.moveSection(id, before: section)
+                }
+                return true
+            }
     }
 
     private var statusFooter: some View {
@@ -409,5 +425,24 @@ struct SidebarView: View {
         if linear.lastError != nil { return "Linear sync error" }
         if let t = linear.lastSyncedAt { return "Linear synced \(t.formatted(.relative(presentation: .named)))" }
         return "Linear ready"
+    }
+}
+
+
+/// What a sidebar drag carries: a board or a section, as text.
+enum SidebarDrag {
+    case board(UUID), section(UUID)
+
+    static func board(_ id: UUID) -> String { "clawban-board:\(id.uuidString)" }
+    static func section(_ id: UUID) -> String { "clawban-section:\(id.uuidString)" }
+
+    static func parse(_ text: String) -> SidebarDrag? {
+        let parts = text.split(separator: ":", maxSplits: 1).map(String.init)
+        guard parts.count == 2, let id = UUID(uuidString: parts[1]) else { return nil }
+        switch parts[0] {
+        case "clawban-board": return .board(id)
+        case "clawban-section": return .section(id)
+        default: return nil
+        }
     }
 }

@@ -143,3 +143,25 @@ final class BoardSectionTests: XCTestCase {
         XCTAssertEqual(out.board.dueToday?.day, "2026-12-12")
     }
 }
+
+@MainActor
+final class SidebarDragTests: XCTestCase {
+    func testMoveBoardBetweenSectionsAndReorderSections() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("claw-drag-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = AppStore(fileURL: url)
+        let a = store.addBoardQuietly(Board(name: "A", columns: Board.personalColumns()))
+        let b = store.addBoardQuietly(Board(name: "B", columns: Board.personalColumns()))
+        let s1 = store.addSection(name: "One")
+        let s2 = store.addSection(name: "Two")
+        store.moveBoard(a.id, toSection: s1.id)
+        store.moveBoard(b.id, toSection: s1.id, before: a.id)
+        XCTAssertEqual(store.boardIDs(inSection: s1.id), [b.id, a.id])
+        store.moveBoard(a.id, toSection: nil)
+        XCTAssertEqual(store.boardIDs(inSection: s1.id), [b.id])
+        XCTAssertTrue(store.boardIDs(linked: false).contains(a.id))
+        store.moveSection(s2.id, before: s1.id)
+        XCTAssertEqual(store.sections.map(\.name), ["Two", "One"])
+        if case .board(let id)? = SidebarDrag.parse(SidebarDrag.board(a.id)) { XCTAssertEqual(id, a.id) } else { XCTFail() }
+    }
+}
