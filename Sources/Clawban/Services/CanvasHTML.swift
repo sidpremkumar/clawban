@@ -19,6 +19,14 @@ enum CanvasHTML {
         inject("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">", into: html)
     }
 
+    /// A page an agent drew for an Inbox item: the app's dark theme (its `.card`, `.grid`, `.badge` classes) and the
+    /// network block, tightened for the small tray. No runtime, no board data.
+    static func inboxDocument(for html: String) -> String {
+        inject("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
+            + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            + "<style id=\"clawban-theme\">\(css)body{padding:8px 10px 10px;max-width:none}</style>", into: html)
+    }
+
     // Ours goes first in <head>, so the policy is in force before anything of the page's own.
     private static func inject(_ head: String, into html: String) -> String {
         if let open = html.range(of: "<head", options: .caseInsensitive),

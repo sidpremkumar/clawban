@@ -142,21 +142,51 @@ enum MasterSession {
         Clawban's master panel, with a notification for decisions and actions). Send one item per decision, with \
         `kind` (`decision`, `action` or `fyi`), a one-line `summary`, the `card`, the `options` and your `pick`, so the \
         user can answer in one click. Use `fyi` only for what's really worth knowing. The user's answers arrive as \
-        `[User] Re: …` messages: act on them. The master may also pass on the user's direction as `[Master]` \
+        `[User] Re: …` (or, when the master settled it, `[Master] Re: …`) messages: act on them. The master may also pass on the user's direction as `[Master]` \
         messages: do what those ask. `clawban_notify_user` is refused for you. Don't ask what you can find out yourself \
         (read the board, the agent, the canvas, the Linear issue) or about small reversible choices: pick the sensible \
         default and carry on. Clawban itself notifies the user when an agent needs their input and when a PR is green \
         and ready for review, so don't send those either. Routine progress goes on the canvas, not in the Inbox.
+
+        \(inboxWriting)
         """
+
+    /// How the minion writes an Inbox item. Also `MasterUpdates` v5.
+    static let inboxWriting = """
+        **Draw Inbox items; they take ten seconds to read.** The user is switching in cold, and the Inbox shows a page \
+        inline. Give every item an `html` page (a fragment is fine; Clawban applies its dark theme, with `.card`, \
+        `.grid` for side-by-side cards, `.badge ok|warn|bad|blue`, `h3`, `.dim`): what it's about in one line, what \
+        happened, what you need from them, and the options as cards with your pick highlighted. At most about 120 \
+        words, large readable text, a command only if they must run it (inside a collapsed `<details>`), no network or \
+        scripts. Keep `message` to one or two plain lines and `summary` to one plain line under about 80 characters \
+        (no `[decision]` tag, no ticket recital). One decision per item, and don't send a second item for something \
+        already waiting: **read the Inbox first** with `clawban_inbox` {include_resolved: true} (what's open, and how the \
+        user answered earlier items) before you send, and again when you pick up after a pause. When an item no longer \
+        needs the user (it got settled or fixed), take it back with `clawban_inbox_resolve` {item, answer: why}. If the \
+        master could settle it from what the user has already said, still send it: the master \
+        triages the Inbox and answers what it can.
+        """
+
+    /// What the master does with new Inbox items. `MasterUpdates` v5.
+    nonisolated static func inboxTriage(inboxLink: String) -> String {
+        "Triage them now. Read an item's details with `clawban_inbox` when the summary isn't enough. Settle what you can "
+            + "yourself with `clawban_inbox_resolve` {item, answer, by: \"master\"} (omit `answer` to dismiss an FYI): FYIs, "
+            + "and decisions the user's standing instructions or what they've already told you cover, or where the "
+            + "minion's pick is a small, reversible choice. Leave for the user: anything about money, merging, "
+            + "production, deleting or other irreversible steps, a real preference you can't know, and every `action` item "
+            + "(only they can do it). Then tell the user in one or two sentences what you settled and what's still "
+            + "waiting (\(inboxLink)). Don't draw a page for what you settled; for what's left, a dead-simple `html_render` "
+            + "page, one card per item, if there are more than one."
+    }
 
     /// How a master with a minion handles the user's Inbox. Part of its item 3; `MasterUpdates` v4.
     static let masterInbox = "The minion doesn't message you: when the user may need to know, decide or do something, it "
         + "puts an item in their **Inbox** (a tray in Clawban's master panel; decisions and actions also notify them), and "
-        + "the user's answers go straight back to it. So keep your chat on what the user is discussing. During lulls "
-        + "Clawban sends you a `[Clawban] Inbox while it was quiet` digest: tell the user in one to three sentences "
-        + "what's waiting. `[Inbox]` messages are the user bringing an item to you to talk through: help them decide, "
-        + "then call `clawban_inbox_resolve` {item, answer} with their answer, and Clawban passes it to the minion. "
-        + "`clawban_inbox` {board, include_resolved?} lists the items."
+        + "the user's answers go straight back to it. So keep your chat on what the user is discussing. **You triage the "
+        + "Inbox:** when new items come in and it's quiet, Clawban sends you a `[Clawban] Inbox triage` message listing "
+        + "them. \(inboxTriage(inboxLink: "the inbox link in that message")) `[Inbox]` messages are the user bringing an "
+        + "item to you to talk through: help them decide, then call `clawban_inbox_resolve` {item, answer} with their "
+        + "answer, and Clawban passes it to the minion. `clawban_inbox` {board, include_resolved?} lists the items."
 
     private static func startLine(_ role: Role) -> String {
         switch role {

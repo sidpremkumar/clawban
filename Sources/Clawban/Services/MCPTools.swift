@@ -293,11 +293,19 @@ final class ToolRouter {
             tool("clawban_tell_master",
                  "Minion only: put an item in the user's Inbox (a tray in the board's master panel): a decision for them "
                  + "(`decision`), something they must do (`action`), or something worth knowing such as a finished chunk "
-                 + "of work or a blocker (`fyi`). One item per decision. Give a one-line `summary`, and for a decision the "
-                 + "`options` and your `pick`, so the user can answer in one click. Decisions and actions also notify the "
+                 + "of work or a blocker (`fyi`). One item per decision. Write for someone switching in cold: a plain one-line "
+                 + "`summary` (under about 80 characters, no [decision] tag, no ticket recital), a `message` of at most "
+                 + "four short lines (what happened, what you need, your pick and why; commands only if the user must "
+                 + "run them), and for a decision the `options` and your `pick`, so the user can answer in one click. Decisions and actions also notify the "
                  + "user. Their answer comes back to you as a `[User] Re: <summary> — <answer>` message; carry on with "
                  + "other work meanwhile. Skip routine progress: that goes on the canvas.",
-                 ["message": str("The full detail, markdown: context, what you found, what happens with each option."),
+                 ["message": str("A plain-text version in one or two lines (it's what the master and notifications read)."),
+                  "html": str("Preferred: the item as a small, dead-simple HTML page (or fragment) the inbox shows inline. "
+                              + "What it's about, what happened, what you need, the options as side-by-side cards with your "
+                              + "pick highlighted; at most about 120 words; self-contained (no scripts, no network, no "
+                              + "external images). The app's dark theme is applied: use <div class=\"card\">, "
+                              + "<div class=\"grid\"> for side-by-side cards, <span class=\"badge ok|warn|bad|blue\">, "
+                              + "<h3>, <p>, <code>, class=\"dim\". Commands go in a collapsed <details>."),
                   "summary": str("One line the inbox shows (about 120 characters). Defaults to the message's first sentence."),
                   "kind": enumStr(["decision", "action", "fyi"],
                                   "decision: the user picks between options. action: the user must do something. fyi: "
@@ -315,15 +323,20 @@ final class ToolRouter {
                  required: ["message"]),
             tool("clawban_inbox",
                  "A board's Inbox: what its minion brought to the user (id, kind, summary, detail, card, options, pick, "
-                 + "age). Open items by default; resolved ones too (with the answer) when include_resolved is true.",
+                 + "age). Open items by default; resolved ones too (with the answer) when include_resolved is true. Both the "
+                 + "master and the minion read it: the minion before sending an item (don't duplicate or re-ask), the master "
+                 + "to triage.",
                  ["board": boardArg,
                   "include_resolved": ["type": "boolean", "description": "Also list resolved items, newest first."]]),
             tool("clawban_inbox_resolve",
-                 "Resolve an Inbox item once the user has decided in chat: Clawban passes their answer to the minion "
+                 "Minion: withdraw one of your own items that no longer needs the user (silently; `answer` is the reason). "
+                 + "Master: resolve an Inbox item once the user has decided in chat, or when you settled it yourself: Clawban passes their answer to the minion "
                  + "(as `[User] Re: <summary> — <answer>`) and clears the item. Without answer the item is dismissed "
                  + "(the minion hears \"dismissed\" for decisions and actions).",
                  ["item": str("The item's id (ib-…)."),
-                  "answer": str("The user's answer, in their words or the option they chose.")],
+                  "answer": str("The user's answer, in their words or the option they chose; or yours when by is master."),
+                  "by": enumStr(["user", "master"], "user (default): the user decided in chat. master: you settled it "
+                                + "yourself while triaging the Inbox; the minion is told it was you, not the user.")],
                  required: ["item"]),
             tool("clawban_tell_minion",
                  "Master only: send the board's minion (the thread running the board day to day) the user's direction or "
@@ -1575,9 +1588,11 @@ final class ToolRouter {
         let options = try InboxActions.options(args["options"])
         let pick = try InboxActions.pick(args["pick"], options: options ?? [])
         let kind = try InboxActions.kind(args["kind"]) ?? .decision
-        let given = (args["summary"] as? String).map(InboxActions.flatten) ?? ""
-        let summary = InboxActions.cap(given.isEmpty ? InboxActions.summary(from: message) : given, InboxActions.summaryLimit)
-        let item = InboxItem(kind: kind, summary: summary, detail: message, cardID: card?.id, options: options, pick: pick)
+        let given = (args["summary"] as? String).map { InboxActions.stripKindTag(InboxActions.flatten($0)) } ?? ""
+        let summary = InboxActions.cap(given.isEmpty ? InboxActions.summary(from: InboxActions.stripKindTag(message)) : given,
+                                       InboxActions.summaryLimit)
+        let html = (args["html"] as? String).map { String($0.prefix(InboxActions.htmlLimit)) }
+        let item = InboxItem(kind: kind, summary: summary, detail: InboxActions.stripKindTag(message), cardID: card?.id, html: html, options: options, pick: pick)
         store.addInboxItem(item, to: b.id)
         if kind.needsUser {
             let title = kind == .decision ? "Decision needed" : "Action needed"
@@ -1635,18 +1650,22 @@ final class ToolRouter {
         guard let (b, item) = store.inboxItem(raw) else {
             throw ToolError("No inbox item \"\(raw)\". clawban_inbox lists them.")
         }
-        if let caller = context.t3ThreadID, caller == b.minion?.threadID {
-            throw ToolError("Only the user resolves inbox items (in the app, or through the master).")
-        }
         guard item.isOpen else {
             throw ToolError("\(item.id) is already resolved (\(item.resolution ?? "")).")
         }
+        // The minion can take back an item that no longer needs the user (it got settled or fixed): silently.
+        if let caller = context.t3ThreadID, caller == b.minion?.threadID {
+            let why = (args["answer"] as? String).map(InboxActions.flatten) ?? ""
+            store.resolveInboxItem(item.id, boardID: b.id, resolution: why.isEmpty ? "Withdrawn by the minion" : "Withdrawn: " + why)
+            return result("Withdrew \(item.id) from the user's inbox.", inboxInfo(store.inboxItem(item.id)?.item ?? item, board: b))
+        }
         let answer = (args["answer"] as? String).map(InboxActions.flatten) ?? ""
+        let by: InboxActions.Responder = (args["by"] as? String) == "master" ? .master : .user
         do {
             if answer.isEmpty {
-                try await InboxActions.dismiss(item, boardID: b.id, store: store, send: t3Send)
+                try await InboxActions.dismiss(item, boardID: b.id, store: store, send: t3Send, by: by)
             } else {
-                try await InboxActions.answer(item, with: answer, boardID: b.id, store: store, send: t3Send)
+                try await InboxActions.answer(item, with: answer, boardID: b.id, store: store, send: t3Send, by: by)
             }
         } catch {
             throw ToolError("Couldn't send the answer to the minion: \(error.localizedDescription). Is T3 Code running?")

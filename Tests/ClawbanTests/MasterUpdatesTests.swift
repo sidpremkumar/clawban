@@ -94,8 +94,8 @@ final class MasterUpdatesTests: XCTestCase {
         board.minion = MasterLink(threadID: "n")
         XCTAssertEqual(MasterUpdates.role(of: "m", on: board), .masterWithMinion)
         XCTAssertEqual(MasterUpdates.role(of: "n", on: board), .minion)
-        XCTAssertEqual(MasterUpdates.pending(since: nil, board: board, role: .masterWithMinion).count, 4)
-        XCTAssertEqual(MasterUpdates.pending(since: nil, board: board, role: .minion).count, 4, "v1 canvas, v2 events, v3 subtasks, v4 inbox")
+        XCTAssertEqual(MasterUpdates.pending(since: nil, board: board, role: .masterWithMinion).count, 5)
+        XCTAssertEqual(MasterUpdates.pending(since: nil, board: board, role: .minion).count, 5, "v1 canvas, v2 events, v3 subtasks, v4 inbox, v5 writing")
         XCTAssertTrue(MasterUpdates.pending(since: MasterUpdates.currentVersion, board: board, role: .master).isEmpty)
         XCTAssertNil(MasterUpdates.message(since: MasterUpdates.currentVersion, board: board, role: .master))
     }

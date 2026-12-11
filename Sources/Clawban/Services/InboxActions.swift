@@ -22,6 +22,15 @@ enum InboxActions {
         return cap(flat, summaryLimit)
     }
 
+    /// An item's drawn page is cut at this many characters.
+    static let htmlLimit = 20_000
+
+    /// Drops a leading "[decision]", "[action]" or "[fyi]" the minion put in front of a line: the icon says it already.
+    static func stripKindTag(_ text: String) -> String {
+        text.replacingOccurrences(of: #"^\s*\[(decision|action|fyi)\]:?\s*"#, with: "",
+                                  options: [.regularExpression, .caseInsensitive])
+    }
+
     /// One line, whitespace collapsed.
     static func flatten(_ text: String) -> String {
         text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
@@ -83,9 +92,16 @@ enum InboxActions {
     // MARK: Messages
 
     /// What the minion hears when the user answers (or dismisses) an item.
-    static func answerMessage(_ item: InboxItem, answer: String) -> String {
-        "[User] Re: \(item.summary) — \(answer)"
+    static func answerMessage(_ item: InboxItem, answer: String, by: Responder = .user) -> String {
+        switch by {
+        case .user: return "[User] Re: \(item.summary) — \(answer)"
+        case .master: return "[Master] Re: \(item.summary) — \(answer) (the master settled this from the user's instructions; "
+            + "the user hasn't seen it, and it is still theirs to change)"
+        }
     }
+
+    /// Who answered an inbox item.
+    enum Responder { case user, master }
 
     /// Ends the `[Inbox]` message: Clawban's note to the master, cut from the chat's view of it (`ChatNote`).
     static let discussHintMarker = "\n\n(The user brought this from their inbox"
@@ -107,17 +123,17 @@ enum InboxActions {
             + "the answer to the minion.)"
     }
 
-    /// What the master hears during a lull about items that came in: one line each, and where the details are.
+    /// What the master hears when items come in and it's quiet: one line each with its id. It settles what it can
+    /// and tells the user in a line or two about the rest.
     static func digestMessage(_ items: [InboxItem], boardID: UUID, cards: [Card]) -> String {
         let lines = items.map { item -> String in
             let card = item.linkedCardID.flatMap { id in cards.first { $0.id == id } }
-            return "- [\(item.kind.label)] \(item.summary)" + (card.map { " (\(label($0)) \(DeepLink.card($0.id).string))" } ?? "")
+            return "- \(item.id) [\(item.kind.label)] \(stripKindTag(item.summary))"
+                + (card.map { " (\(label($0)) \(DeepLink.card($0.id).string))" } ?? "")
         }
         let count = items.count == 1 ? "1 new item" : "\(items.count) new items"
-        return "[Clawban] Inbox while it was quiet: \(count) from the minion.\n" + lines.joined(separator: "\n")
-            + "\n\nShow the user what's waiting: a dead-simple page with T3's html_render tool (one card per item: the "
-            + "ticket, what it is in plain words, what they need to do), then one or two sentences saying the details and "
-            + "answers are in their inbox (\(DeepLink.inbox(boardID).string)). Don't answer the items yourself."
+        return "[Clawban] Inbox triage: \(count) from the minion.\n" + lines.joined(separator: "\n")
+            + "\n\n" + MasterSession.inboxTriage(inboxLink: DeepLink.inbox(boardID).string)
     }
 
     static func label(_ card: Card) -> String {
@@ -142,23 +158,24 @@ enum InboxActions {
     /// Sends the user's answer to the board's minion as `[User] Re: …`, then resolves the item. A send that fails throws
     /// and leaves the item open. With no minion (it was removed) the item is just resolved.
     @MainActor
-    static func answer(_ item: InboxItem, with answer: String, boardID: UUID, store: AppStore, send: Send) async throws {
+    static func answer(_ item: InboxItem, with answer: String, boardID: UUID, store: AppStore, send: Send,
+                       by: Responder = .user) async throws {
         let text = flatten(answer)
         guard !text.isEmpty else { return }
         if let minion = store.board(boardID)?.minion {
-            try await send(minion.threadID, answerMessage(item, answer: text))
+            try await send(minion.threadID, answerMessage(item, answer: text, by: by))
         }
-        store.resolveInboxItem(item.id, boardID: boardID, resolution: text)
+        store.resolveInboxItem(item.id, boardID: boardID, resolution: by == .master ? "Master: " + text : text)
     }
 
     /// Dismisses an item. The minion hears "[User] Re: <summary> — dismissed" for decisions and actions; an FYI
     /// dismisses silently.
     @MainActor
-    static func dismiss(_ item: InboxItem, boardID: UUID, store: AppStore, send: Send) async throws {
+    static func dismiss(_ item: InboxItem, boardID: UUID, store: AppStore, send: Send, by: Responder = .user) async throws {
         if item.kind.needsUser, let minion = store.board(boardID)?.minion {
-            try await send(minion.threadID, answerMessage(item, answer: "dismissed"))
+            try await send(minion.threadID, answerMessage(item, answer: "dismissed", by: by))
         }
-        store.resolveInboxItem(item.id, boardID: boardID, resolution: "Dismissed")
+        store.resolveInboxItem(item.id, boardID: boardID, resolution: by == .master ? "Master dismissed it" : "Dismissed")
     }
 
     /// Brings an item to the master as an `[Inbox]` message, to talk it through with the user. Leaves it open.
@@ -179,9 +196,9 @@ enum InboxActions {
 
     static let activeStatuses: Set<String> = ["preparing", "queued", "starting", "running", "waiting"]
     /// How long the master must have been quiet before it gets a digest.
-    static let lull: TimeInterval = 10 * 60
+    static let lull: TimeInterval = 60
     /// At most one digest per board this often.
-    static let digestSpacing: TimeInterval = 30 * 60
+    static let digestSpacing: TimeInterval = 5 * 60
 
     /// Whether the master has been quiet long enough for a digest.
     static func isLull(_ run: LatestRun, now: Date) -> Bool {

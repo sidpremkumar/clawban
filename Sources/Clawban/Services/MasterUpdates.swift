@@ -13,7 +13,7 @@ enum MasterUpdates {
         var text: String
     }
 
-    static let currentVersion = 4
+    static let currentVersion = 5
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MasterSession.drawInChat),
@@ -27,6 +27,13 @@ enum MasterUpdates {
         Entry(version: 4, applies: { _, role in role == .masterWithMinion },
               text: "**The Inbox.** " + MasterSession.masterInbox + "\n\n" + MasterSession.drawInChat),
         Entry(version: 4, applies: { _, role in role == .minion }, text: MasterSession.minionAndMaster),
+        // The master triages the Inbox itself; the minion writes shorter items.
+        Entry(version: 5, applies: { _, role in role == .masterWithMinion },
+              text: "**You triage the Inbox.** Instead of a digest to relay, Clawban now sends you a `[Clawban] Inbox "
+                  + "triage` message soon after items arrive and the chat is quiet. "
+                  + MasterSession.inboxTriage(inboxLink: "the inbox link in that message")
+                  + " Answers you settle yourself go to the minion as `[Master] Re: …`."),
+        Entry(version: 5, applies: { _, role in role == .minion }, text: MasterSession.inboxWriting),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's master nor its minion.

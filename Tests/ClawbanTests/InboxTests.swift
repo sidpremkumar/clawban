@@ -245,13 +245,15 @@ final class InboxTests: XCTestCase {
     func testInboxResolveForwardsToTheMinion() async throws {
         let (store, b, _) = makeStore()
         let (r, box) = router(store)
-        let a = item(), c = item(.action, "Rotate the key")
+        let a = item(), c = item(.action, "Rotate the key"), w = item(.decision, "Stale")
         store.addInboxItem(a, to: b.id)
         store.addInboxItem(c, to: b.id)
+        store.addInboxItem(w, to: b.id)
 
-        let refused = await r.call(name: "clawban_inbox_resolve", arguments: ["item": a.id, "answer": "x"], context: minion)
-        XCTAssertTrue(refused.isError, "The minion can't resolve its own items")
-        XCTAssertTrue(box.sent.isEmpty)
+        let withdrawn = await r.call(name: "clawban_inbox_resolve", arguments: ["item": w.id, "answer": "settled"], context: minion)
+        XCTAssertFalse(withdrawn.isError, "The minion can withdraw its own items")
+        XCTAssertEqual(store.inboxItem(w.id)?.item.resolution, "Withdrawn: settled")
+        XCTAssertTrue(box.sent.isEmpty, "Silently")
 
         let res = await r.call(name: "clawban_inbox_resolve", arguments: ["item": a.id, "answer": "SQLite"], context: master)
         XCTAssertFalse(res.isError, res.text)
@@ -360,8 +362,9 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(box.sent.count, 1)
         XCTAssertEqual(box.sent.first?.thread, "master-1")
         let text = try XCTUnwrap(box.sent.first?.text)
-        XCTAssertTrue(text.hasPrefix("[Clawban] Inbox while it was quiet: 2 new items from the minion."))
-        XCTAssertTrue(text.contains("- [Decision] Pick a DB"))
+        XCTAssertTrue(text.hasPrefix("[Clawban] Inbox triage: 2 new items from the minion."))
+        XCTAssertTrue(text.contains("[Decision] Pick a DB"))
+        XCTAssertTrue(text.contains(a.id), "The master needs the id to resolve it")
         XCTAssertTrue(text.contains(DeepLink.inbox(b.id).string))
         XCTAssertEqual(store.inboxItem(a.id)?.item.digestedAt, clock.now)
         XCTAssertEqual(store.inboxItem(c.id)?.item.digestedAt, clock.now)
@@ -400,19 +403,19 @@ final class InboxTests: XCTestCase {
         XCTAssertNil(InboxActions.latestRun(threadID: "m", dbPath: dir.appendingPathComponent("missing.sqlite").path))
     }
 
-    func testNoDigestBeforeTenQuietMinutes() async {
+    func testNoDigestBeforeAMinuteOfQuiet() async {
         let (store, monitor, b, clock, run, box) = digestSetup()
         store.addInboxItem(item(), to: b.id)
-        let ended = clock.now - 9 * 60
+        let ended = clock.now - 30
         run.run = InboxActions.LatestRun(active: false, endedAt: ended)
         await monitor.sendInboxDigests()
         XCTAssertTrue(box.sent.isEmpty)
-        clock.now = ended + InboxActions.lull
+        clock.now = ended + InboxActions.lull + AgentMonitor.digestCheckInterval + 1
         await monitor.sendInboxDigests()
         XCTAssertEqual(box.sent.count, 1)
     }
 
-    func testNotTwiceWithinThirtyMinutesAndOnlyUndigestedItems() async throws {
+    func testNotTwiceWithinTheSpacingAndOnlyUndigestedItems() async throws {
         let (store, monitor, b, clock, _, box) = digestSetup()
         let first = item(.decision, "First")
         store.addInboxItem(first, to: b.id)
@@ -421,7 +424,7 @@ final class InboxTests: XCTestCase {
 
         let second = item(.action, "Second")
         store.addInboxItem(second, to: b.id)
-        clock.now += 5 * 60
+        clock.now += 2 * 60
         await monitor.sendInboxDigests()
         XCTAssertEqual(box.sent.count, 1, "Within the spacing")
 
@@ -446,7 +449,7 @@ final class InboxTests: XCTestCase {
         await monitor.sendInboxDigests()
         XCTAssertNil(store.inboxItem(it.id)?.item.digestedAt)
         box.fail = false
-        clock.now += 5 * 60
+        clock.now += 2 * 60
         await monitor.sendInboxDigests()
         XCTAssertTrue(box.sent.isEmpty, "The failed attempt counts for the spacing")
         clock.now += InboxActions.digestSpacing
@@ -502,7 +505,7 @@ final class InboxTests: XCTestCase {
         board.master = MasterLink(threadID: "m")
         board.minion = MasterLink(threadID: "n")
         let master = MasterSession.prompt(for: board)
-        XCTAssertTrue(master.contains("Inbox while it was quiet"))
+        XCTAssertTrue(master.contains("Inbox triage"))
         XCTAssertTrue(master.contains("`clawban_inbox_resolve`"))
         XCTAssertFalse(master.contains("[Minion]` messages"), "The minion no longer messages the master")
         let minion = MasterSession.prompt(for: board, role: .minion)
@@ -533,7 +536,7 @@ final class InboxTests: XCTestCase {
     }
 
     func testV4Entries() throws {
-        XCTAssertEqual(MasterUpdates.currentVersion, 4)
+        XCTAssertEqual(MasterUpdates.currentVersion, 5)
         var board = Board(name: "B", columns: Board.personalColumns())
         board.master = MasterLink(threadID: "m")
         let solo = MasterUpdates.pending(since: 3, board: board, role: .master)
@@ -541,14 +544,14 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(solo.first?.text, MasterSession.drawInChat)
 
         board.minion = MasterLink(threadID: "n")
-        let master = MasterUpdates.pending(since: 3, board: board, role: .masterWithMinion)
+        let master = MasterUpdates.pending(since: 3, board: board, role: .masterWithMinion).filter { $0.version == 4 }
         XCTAssertEqual(master.count, 1)
         let masterText = try XCTUnwrap(master.first?.text)
-        XCTAssertTrue(masterText.contains("Inbox while it was quiet"))
+        XCTAssertTrue(masterText.contains("Inbox triage"))
         XCTAssertTrue(masterText.contains("clawban_inbox_resolve"))
         XCTAssertTrue(masterText.contains("**Draw what you tell the user.**"))
 
-        let minion = MasterUpdates.pending(since: 3, board: board, role: .minion)
+        let minion = MasterUpdates.pending(since: 3, board: board, role: .minion).filter { $0.version == 4 }
         XCTAssertEqual(minion.count, 1)
         let minionText = try XCTUnwrap(minion.first?.text)
         XCTAssertTrue(minionText.contains("You and the master"))

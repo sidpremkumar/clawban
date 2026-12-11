@@ -207,9 +207,38 @@ struct InlineHTMLCard: View {
     }
 }
 
+/// An Inbox item's page, shown inline in the tray.
+struct InboxHTMLCard: View {
+    var html: String
+    var key: String
+    @State private var tall = false
+    @State private var measured: CGFloat?
+    private static let cap: CGFloat = 340
+
+    var body: some View {
+        let natural = min(max(measured ?? 120, 60), 6000)
+        VStack(spacing: 0) {
+            PlainHTMLView(html: html, key: key, themed: true, onHeight: { measured = $0 })
+                .frame(height: tall ? natural : min(natural, Self.cap))
+            if natural > Self.cap {
+                Button { withAnimation(Theme.snappy) { tall.toggle() } } label: {
+                    Text(tall ? "Show less" : "Show all").font(.system(size: 10)).foregroundStyle(Theme.textDim)
+                        .frame(maxWidth: .infinity).padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .background(Theme.column, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+}
+
 struct PlainHTMLView: NSViewRepresentable {
     var html: String
     var key: String
+    /// Wrap with the app's theme (Inbox pages) instead of leaving the page's own styling.
+    var themed = false
     /// The page's content height after it loads.
     var onHeight: (CGFloat) -> Void = { _ in }
 
@@ -232,7 +261,7 @@ struct PlainHTMLView: NSViewRepresentable {
         context.coordinator.onHeight = onHeight
         guard context.coordinator.loaded != key else { return }
         context.coordinator.loaded = key
-        web.loadHTMLString(CanvasHTML.plainDocument(for: html), baseURL: nil)
+        web.loadHTMLString(themed ? CanvasHTML.inboxDocument(for: html) : CanvasHTML.plainDocument(for: html), baseURL: nil)
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate {

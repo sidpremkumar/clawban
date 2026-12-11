@@ -130,7 +130,7 @@ struct InboxTray: View, Equatable {
                 ForEach(recent) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "checkmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.green)
-                        Text(item.summary).lineLimit(1).foregroundStyle(Theme.textDim)
+                        Text(item.displaySummary).lineLimit(1).foregroundStyle(Theme.textDim)
                         Text(item.resolution ?? "").lineLimit(1).foregroundStyle(Theme.textFaint)
                         Spacer(minLength: 0)
                     }
@@ -158,6 +158,7 @@ private struct InboxRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             header
+            if let html = item.html, !html.isEmpty { InboxHTMLCard(html: html, key: item.id) }
             if showMessage { message }
             if !item.choices.isEmpty { options }
             replyField
@@ -212,7 +213,7 @@ private struct InboxRow: View {
                 Image(systemName: item.kind.symbol).font(.system(size: 10))
                     .foregroundStyle(item.kind.needsUser ? Theme.amber : Theme.textDim)
                     .help(item.kind.label)
-                Text(item.summary).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
+                Text(item.displaySummary).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Text(InboxActions.age(of: item, now: .now)).font(.system(size: 10)).foregroundStyle(Theme.textFaint)
@@ -234,8 +235,10 @@ private struct InboxRow: View {
     }
 
     private var hasMessage: Bool {
+        // A drawn page says it all; the plain text stays reachable but isn't offered next to it.
+        if item.html?.isEmpty == false { return false }
         let d = item.detail.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !d.isEmpty && d != item.summary
+        return !d.isEmpty && d != item.summary && d != item.displaySummary
     }
 
     private func cardChip(_ card: Card) -> some View {

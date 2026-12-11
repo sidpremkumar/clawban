@@ -40,6 +40,8 @@ struct InboxItem: Codable, Identifiable, Hashable {
     /// The minion's full message, markdown.
     var detail: String
     var cardID: UUID?
+    /// A small HTML page (or fragment) the minion drew for the item; the tray shows it inline. Preferred over `detail`.
+    var html: String?
     var options: [Option]?
     /// Index into `options` of the minion's recommendation.
     var pick: Int?
@@ -62,6 +64,9 @@ struct InboxItem: Codable, Identifiable, Hashable {
         }
         return nil
     }
+
+    /// The summary without a leading "[decision]" tag (older items have one).
+    var displaySummary: String { InboxActions.stripKindTag(summary) }
 
     var isOpen: Bool { resolvedAt == nil }
     var choices: [Option] { options ?? [] }
