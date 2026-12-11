@@ -1594,11 +1594,8 @@ final class ToolRouter {
         let html = (args["html"] as? String).map { String($0.prefix(InboxActions.htmlLimit)) }
         let item = InboxItem(kind: kind, summary: summary, detail: InboxActions.stripKindTag(message), cardID: card?.id, html: html, options: options, pick: pick)
         store.addInboxItem(item, to: b.id)
-        if kind.needsUser {
-            let title = kind == .decision ? "Decision needed" : "Action needed"
-            let scope = [b.name, card.map { MasterNotifications.cardLabel($0) }].compactMap { $0 }.joined(separator: " · ")
-            notifier(title, scope + " — " + summary, "inbox-\(item.id)", .inbox(b.id), true)
-        }
+        // No notification yet: the master triages the Inbox and settles what it can. Clawban notifies the user later,
+        // only for what is still open (`AgentMonitor.notifyUnsettledInbox`).
         return result("Added \(item.id) (\(kind.rawValue)) to the user's inbox on \"\(b.name)\". Their answer comes back as a "
                       + "[User] Re: … message; carry on with other work meanwhile.",
                       inboxInfo(item, board: b))
@@ -1698,6 +1695,13 @@ final class ToolRouter {
             try await t3Send(target.threadID, prefix + message + hint)
         } catch {
             throw ToolError("Couldn't send to thread \(target.threadID): \(error.localizedDescription). Is T3 Code running?")
+        }
+        // A master that answers an item in a plain message ("Re: ib-1a2b3c …") has settled it: clear it too, so the
+        // user isn't notified about something already handled.
+        if toMinion {
+            for id in InboxActions.settledItemIDs(in: message) where store.inboxItem(id)?.board.id == b.id {
+                store.resolveInboxItem(id, boardID: b.id, resolution: "Master: " + InboxActions.cap(InboxActions.flatten(message), 160))
+            }
         }
         return result("Sent to the \(toMinion ? "minion" : "master") of \"\(b.name)\" (thread \(target.threadID)).",
                       ["board": b.id.uuidString, "thread_id": target.threadID])

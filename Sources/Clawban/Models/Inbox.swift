@@ -52,6 +52,8 @@ struct InboxItem: Codable, Identifiable, Hashable {
     var resolution: String?
     /// When it went out in an `[Clawban] Inbox while it was quiet` digest to the master.
     var digestedAt: Date?
+    /// When the user was notified about it (decisions and actions only, and only if the master didn't settle it).
+    var notifiedAt: Date?
 
     /// The card it's about: `cardID`, else the first `clawban://card/<id>` link in the message (the minion often
     /// leaves `card` out and just links it).

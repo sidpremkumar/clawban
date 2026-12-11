@@ -791,6 +791,18 @@ final class AppStore {
         save()
     }
 
+    func markInboxNotified(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }), var items = live.boards[i].inbox else { return }
+        var changed = false
+        for j in items.indices where itemIDs.contains(items[j].id) && items[j].notifiedAt == nil {
+            items[j].notifiedAt = date
+            changed = true
+        }
+        guard changed else { return }
+        live.boards[i].inbox = items
+        save()
+    }
+
     func deleteBoard(_ id: UUID) {
         if let name = board(id)?.icon?.imageFileName { BoardIcons.remove(fileName: name, in: iconsDirectory) }
         batch {

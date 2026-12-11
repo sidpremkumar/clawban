@@ -22,6 +22,15 @@ enum InboxActions {
         return cap(flat, summaryLimit)
     }
 
+    /// The item ids a master's message answers: "Re: ib-1a2b3c".
+    static func settledItemIDs(in message: String) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: #"Re:\s*(ib-[0-9a-f]{6})"#, options: .caseInsensitive) else { return [] }
+        let range = NSRange(message.startIndex..., in: message)
+        return re.matches(in: message, range: range).compactMap { m in
+            Range(m.range(at: 1), in: message).map { String(message[$0]).lowercased() }
+        }
+    }
+
     /// An item's drawn page is cut at this many characters.
     static let htmlLimit = 20_000
 
@@ -195,6 +204,19 @@ enum InboxActions {
     }
 
     static let activeStatuses: Set<String> = ["preparing", "queued", "starting", "running", "waiting"]
+    /// How long after the master got an item for triage it still counts as unsettled and notifies the user.
+    static let triageGrace: TimeInterval = 3 * 60
+    /// An item the master never got (it's busy or T3 is down) notifies anyway after this long.
+    static let notifyAnywayAfter: TimeInterval = 10 * 60
+
+    /// Whether the user should hear about an open decision or action now: the master has had it for `triageGrace` and
+    /// didn't settle it, or it has waited `notifyAnywayAfter` unseen.
+    static func shouldNotify(_ item: InboxItem, now: Date) -> Bool {
+        guard item.isOpen, item.kind.needsUser, item.notifiedAt == nil else { return false }
+        if let digested = item.digestedAt, now.timeIntervalSince(digested) >= triageGrace { return true }
+        return now.timeIntervalSince(item.createdAt) >= notifyAnywayAfter
+    }
+
     /// How long the master must have been quiet before it gets a digest.
     static let lull: TimeInterval = 60
     /// At most one digest per board this often.

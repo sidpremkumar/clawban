@@ -78,9 +78,7 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(it.pick, 1, "Picked by label, case-insensitively")
         XCTAssertTrue(it.id.hasPrefix("ib-"))
         XCTAssertTrue(box.sent.isEmpty, "Nothing is sent to the master")
-        XCTAssertEqual(box.notified.map(\.title), ["Decision needed"])
-        XCTAssertEqual(box.notified.first?.link, .inbox(b.id))
-        XCTAssertEqual(box.notified.first?.urgent, true)
+        XCTAssertTrue(box.notified.isEmpty, "The master gets to triage first; the user is notified later if it's still open")
     }
 
     func testTellMasterPlainDerivesSummaryAndDefaultsToDecision() async throws {
@@ -98,6 +96,55 @@ final class InboxTests: XCTestCase {
         XCTAssertTrue(it.detail.contains("More here."))
     }
 
+    func testNotificationOnlyForDecisionsAndActionsStillOpenAfterTriage() {
+        let now = Date.now
+        var d = item(.decision, "D"), a = item(.action, "A"), f = item(.fyi, "F")
+        d.createdAt = now; a.createdAt = now; f.createdAt = now
+        XCTAssertFalse(InboxActions.shouldNotify(d, now: now), "Not before the master has had it")
+        d.digestedAt = now; a.digestedAt = now; f.digestedAt = now
+        XCTAssertFalse(InboxActions.shouldNotify(d, now: now + InboxActions.triageGrace - 1), "Still in its grace")
+        XCTAssertTrue(InboxActions.shouldNotify(d, now: now + InboxActions.triageGrace))
+        XCTAssertTrue(InboxActions.shouldNotify(a, now: now + InboxActions.triageGrace))
+        XCTAssertFalse(InboxActions.shouldNotify(f, now: now + 3600), "FYIs never notify")
+        d.resolvedAt = now
+        XCTAssertFalse(InboxActions.shouldNotify(d, now: now + 3600), "Settled by the master")
+        var unseen = item(.decision, "U"); unseen.createdAt = now
+        XCTAssertFalse(InboxActions.shouldNotify(unseen, now: now + InboxActions.notifyAnywayAfter - 1))
+        XCTAssertTrue(InboxActions.shouldNotify(unseen, now: now + InboxActions.notifyAnywayAfter), "The master never got it")
+        unseen.notifiedAt = now
+        XCTAssertFalse(InboxActions.shouldNotify(unseen, now: now + 3600), "Only once")
+    }
+
+    func testMasterAnsweringInAMessageSettlesTheItem() async {
+        let (store, b, _) = makeStore()
+        let (r, box) = router(store)
+        let a = item(), other = item(.decision, "Other")
+        store.addInboxItem(a, to: b.id)
+        store.addInboxItem(other, to: b.id)
+        let res = await r.call(name: "clawban_tell_minion", arguments: ["message": "Re: \(a.id) (cutover): yes, go."], context: master)
+        XCTAssertFalse(res.isError, res.text)
+        XCTAssertTrue(store.inboxItem(a.id)?.item.resolution?.hasPrefix("Master: ") ?? false)
+        XCTAssertTrue(store.inboxItem(other.id)?.item.isOpen ?? false)
+        XCTAssertEqual(box.sent.count, 1)
+    }
+
+    func testUnsettledItemsNotifyTheUserOnceAfterTriage() async {
+        let (store, monitor, b, clock, _, _) = digestSetup()
+        var posted: [String] = []
+        monitor.inboxNotifier = { title, _, id, _ in posted.append(title + ":" + id) }
+        let a = item(.decision, "Pick"), settled = item(.decision, "Done"), f = item(.fyi, "Fyi")
+        for i in [a, settled, f] { store.addInboxItem(i, to: b.id) }
+        await monitor.sendInboxDigests()
+        XCTAssertTrue(posted.isEmpty, "Just handed to the master")
+        store.resolveInboxItem(settled.id, boardID: b.id, resolution: "Master: yes")
+        clock.now += InboxActions.triageGrace + AgentMonitor.digestCheckInterval
+        await monitor.sendInboxDigests()
+        XCTAssertEqual(posted, ["Decision needed:inbox-\(a.id)"])
+        clock.now += 3600
+        await monitor.sendInboxDigests()
+        XCTAssertEqual(posted.count, 1, "Only once")
+    }
+
     func testNotificationOnlyForDecisionsAndActions() async {
         let (store, b, _) = makeStore()
         let (r, box) = router(store)
@@ -106,7 +153,7 @@ final class InboxTests: XCTestCase {
             XCTAssertFalse(res.isError, res.text)
         }
         XCTAssertEqual(store.board(b.id)?.openInbox.map(\.kind), [.decision, .action, .fyi])
-        XCTAssertEqual(box.notified.map(\.title), ["Decision needed", "Action needed"])
+        XCTAssertTrue(box.notified.isEmpty)
     }
 
     func testTellMasterRefusedForNonMinionAndBadArguments() async {

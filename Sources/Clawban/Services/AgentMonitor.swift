@@ -606,10 +606,30 @@ final class AgentMonitor {
     /// only during a lull (`InboxActions.isLull`) and at most every `InboxActions.digestSpacing` per board, failed
     /// sends included. Items are marked digested only when the send worked. Only boards with a minion that aren't
     /// completed; checked at most every minute.
+    /// Posts the notification for open decisions and actions the master had its chance at and didn't settle.
+    @ObservationIgnored var inboxNotifier: @MainActor (_ title: String, _ body: String, _ id: String, _ link: DeepLink) -> Void = {
+        AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: $3, urgent: true)
+    }
+
+    func notifyUnsettledInbox(at t: Date) {
+        for board in store.boards where !board.isCompleted {
+            let due = board.openInbox.filter { InboxActions.shouldNotify($0, now: t) }
+            guard !due.isEmpty else { continue }
+            for item in due {
+                let card = item.linkedCardID.flatMap { store.card($0) }
+                let scope = [board.name, card.map { MasterNotifications.cardLabel($0) }].compactMap { $0 }.joined(separator: " · ")
+                inboxNotifier(item.kind == .decision ? "Decision needed" : "Action needed",
+                              scope + " — " + item.displaySummary, "inbox-\(item.id)", .inbox(board.id))
+            }
+            store.markInboxNotified(Set(due.map(\.id)), boardID: board.id, at: t)
+        }
+    }
+
     func sendInboxDigests() async {
         let t = now()
         if let last = lastDigestCheck, t.timeIntervalSince(last) < Self.digestCheckInterval { return }
         lastDigestCheck = t
+        notifyUnsettledInbox(at: t)
         guard canMessageThreads(), t3Reachable != false else { return }
         let read = latestRun
         var due: [(boardID: UUID, threadID: String, itemIDs: Set<String>, message: String)] = []
