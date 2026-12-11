@@ -80,6 +80,8 @@ enum ChatLinks {
 
     @MainActor
     static func open(_ url: URL) -> OpenURLAction.Result {
+        // Card links go straight to the board; no round trip through the system.
+        if DeepLink(url: url) != nil { return Navigator.handle(url) ? .handled : .discarded }
         guard isT3(url) else { return .systemAction }
         T3Client.open(link: url.absoluteString)
         return .handled

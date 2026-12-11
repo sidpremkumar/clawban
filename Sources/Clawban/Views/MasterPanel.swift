@@ -485,6 +485,7 @@ struct MasterConversation: View {
     var body: some View {
         VStack(spacing: 0) {
             transcript
+                .modifier(ChatLinkScope(boardID: board.id))
             if let e = chat.error {
                 Label(e, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption).foregroundStyle(Theme.amber).lineLimit(3)

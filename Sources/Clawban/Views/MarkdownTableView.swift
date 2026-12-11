@@ -24,12 +24,14 @@ enum InlineMarkdown {
 /// with inline markdown inside each.
 struct MarkdownMessageText: View {
     var text: String
+    @Environment(\.chatLinkIndex) private var linkIndex
 
     static let bodySize: CGFloat = 13.5
     static let lineSpacing: CGFloat = 3
 
     var body: some View {
-        let blocks = MarkdownBlocks.parse(text)
+        let linked = linkIndex.map { ChatAutoLink.link(text, index: $0) } ?? text
+        let blocks = MarkdownBlocks.parse(linked)
         if blocks.count == 1, case .text(let s) = blocks[0] {
             RichMarkdownView(blocks: RichMarkdown.parse(s))
         } else {

@@ -173,9 +173,11 @@ struct CanvasWebView: NSViewRepresentable {
 struct InlineHTMLCard: View {
     var page: TranscriptHTMLPage
     @State private var tall = false
+    /// The page's real height once loaded (T3's `height` is for its own width).
+    @State private var measured: CGFloat?
 
     var body: some View {
-        let natural = min(max(page.height, 120), 1400)
+        let natural = Int(min(max(measured ?? CGFloat(page.height), 120), 6000))
         let height = tall ? natural : min(natural, 420)
         VStack(spacing: 0) {
             if !page.title.isEmpty || natural > 420 {
@@ -194,7 +196,7 @@ struct InlineHTMLCard: View {
                 Rectangle().fill(Theme.hairline).frame(height: 1)
             }
             if let url = page.url, let html = try? String(contentsOf: url, encoding: .utf8) {
-                PlainHTMLView(html: html, key: page.attachmentID).frame(height: CGFloat(height))
+                PlainHTMLView(html: html, key: page.attachmentID, onHeight: { measured = $0 }).frame(height: CGFloat(height))
             } else {
                 Text("This page is no longer available.").font(.caption).foregroundStyle(Theme.textDim).padding(12)
             }
@@ -208,18 +210,26 @@ struct InlineHTMLCard: View {
 struct PlainHTMLView: NSViewRepresentable {
     var html: String
     var key: String
+    /// The page's content height after it loads.
+    var onHeight: (CGFloat) -> Void = { _ in }
+
+    /// Sized by the card, never scrolled inside: the scroll wheel goes on to the chat around it.
+    final class PassthroughWebView: WKWebView {
+        override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
+    }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        let web = WKWebView(frame: .zero, configuration: config)
+        let web = PassthroughWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         return web
     }
 
     func updateNSView(_ web: WKWebView, context: Context) {
+        context.coordinator.onHeight = onHeight
         guard context.coordinator.loaded != key else { return }
         context.coordinator.loaded = key
         web.loadHTMLString(CanvasHTML.plainDocument(for: html), baseURL: nil)
@@ -227,6 +237,15 @@ struct PlainHTMLView: NSViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         var loaded: String?
+        var onHeight: (CGFloat) -> Void = { _ in }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            let js = "Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)"
+            webView.evaluateJavaScript(js) { [weak self] value, _ in
+                guard let h = (value as? NSNumber).map({ CGFloat($0.doubleValue) }), h > 0 else { return }
+                DispatchQueue.main.async { self?.onHeight(ceil(h)) }
+            }
+        }
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             if action.navigationType == .linkActivated, let url = action.request.url,
