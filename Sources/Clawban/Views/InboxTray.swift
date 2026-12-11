@@ -169,6 +169,14 @@ private struct InboxRow: View {
                         onDiscussed()
                     }
                 }
+                if let link = cardAgentLink {
+                    Button("Open agent chat") { T3Client.open(link: link) }
+                        .help("Open the card's agent thread in T3 Code")
+                }
+                if let link = store.board(boardID)?.minion?.link {
+                    Button("Open minion chat") { T3Client.open(link: link) }
+                        .help("Open the minion's thread in T3 Code")
+                }
                 Spacer(minLength: 0)
                 if busy { ProgressView().controlSize(.mini) }
             }
@@ -183,6 +191,10 @@ private struct InboxRow: View {
         .padding(8)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
+    }
+
+    private var cardAgentLink: String? {
+        item.cardID.flatMap { store.card($0) }?.agent?.link
     }
 
     private var header: some View {
