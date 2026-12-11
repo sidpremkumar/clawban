@@ -77,6 +77,14 @@ enum DueToday {
         return earlier ?? boards.first { $0.name.caseInsensitiveCompare("Misc") == .orderedSame && $0.t3 != nil }
     }
 
+    /// A ticket due on the board's day that isn't on the board.
+    struct Missing: Identifiable {
+        var issue: LinearIssueDetail
+        /// The user deleted it from the board earlier.
+        var wasRemoved: Bool
+        var id: String { issue.id }
+    }
+
     struct Outcome {
         var board: Board
         var created: Bool
@@ -123,7 +131,10 @@ final class DueTodayAutomation {
         loop = Task { [weak self] in
             try? await Task.sleep(for: .seconds(20)) // let the first Linear sync go first
             while !Task.isCancelled {
-                if DueTodaySettings.auto { _ = try? await self?.run(startMasterIfNew: true) }
+                // Today's board is topped up with new tickets whether or not it's built automatically.
+            if let self, DueTodaySettings.auto || self.store.dueTodayBoard(day: self.today()) != nil {
+                _ = try? await self.run(startMasterIfNew: true)
+            }
                 try? await Task.sleep(for: Self.interval)
             }
         }
@@ -141,9 +152,9 @@ final class DueTodayAutomation {
                 throw LinearError(message: "Add your Linear API key in Settings first.")
             }
             let day = requested ?? today()
-            let includeOverdue = overdue ?? DueTodaySettings.includeOverdue
-            let issues = try await fetch(key, day, includeOverdue)
             var board = store.dueTodayBoard(day: day)
+            let includeOverdue = overdue ?? board?.dueToday?.includeOverdue ?? DueTodaySettings.includeOverdue
+            let issues = try await fetch(key, day, includeOverdue)
             let created = board == nil
             // Nothing due and no board yet: don't make an empty one.
             if board == nil, issues.isEmpty {
@@ -182,5 +193,21 @@ final class DueTodayAutomation {
             lastError = error.localizedDescription
             throw error
         }
+    }
+
+    /// The tickets due on `boardID`'s day that aren't on it: new ones, and ones deleted from it earlier.
+    func missingTickets(boardID: UUID) async throws -> [DueToday.Missing] {
+        guard let key = linear.apiKey, !key.isEmpty else { throw LinearError(message: "Add your Linear API key in Settings first.") }
+        guard let board = store.board(boardID), let link = board.dueToday else { return [] }
+        let issues = try await fetch(key, link.day, link.includeOverdue)
+        let have = Set(store.data.cards.filter { $0.boardID == boardID && !$0.pendingArchive }.compactMap { $0.linearIssue?.issueID })
+        let removed = Set(link.dismissedIssueIDs ?? [])
+        return issues.filter { !have.contains($0.id) }.map { DueToday.Missing(issue: $0, wasRemoved: removed.contains($0.id)) }
+    }
+
+    /// Adds the chosen tickets to the board, bringing back ones that were deleted from it.
+    @discardableResult
+    func add(_ issues: [LinearIssueDetail], to boardID: UUID) -> Int {
+        store.addDueIssues(issues, boardID: boardID, includeDismissed: true).count
     }
 }

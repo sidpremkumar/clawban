@@ -103,6 +103,8 @@ struct DueTodayLink: Codable, Hashable {
     var day: String
     /// Tickets due before `day` and still open are included too.
     var includeOverdue: Bool = false
+    /// Linear issue ids of tickets the user deleted from this board: top-ups skip them, a resync can bring them back.
+    var dismissedIssueIDs: [String]? = nil
 }
 
 struct T3Link: Codable, Hashable {

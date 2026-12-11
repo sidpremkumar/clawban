@@ -501,11 +501,14 @@ final class AppStore {
     /// Adds the issues that aren't on the board yet as cards in its To Do column, most urgent first, without
     /// selecting any. Returns the cards added.
     @discardableResult
-    func addDueIssues(_ issues: [LinearIssueDetail], boardID: UUID) -> [Card] {
+    /// Tickets the user deleted from the board are skipped, unless `includeDismissed` (a resync the user chose),
+    /// which also takes them off the deleted list.
+    func addDueIssues(_ issues: [LinearIssueDetail], boardID: UUID, includeDismissed: Bool = false) -> [Card] {
         guard let board = board(boardID) else { return [] }
         let have = Set(live.cards.filter { $0.boardID == boardID }.compactMap { $0.linearIssue?.issueID })
+        let dismissed = Set(board.dueToday?.dismissedIssueIDs ?? [])
         func rank(_ p: Int) -> Int { p == 0 ? 5 : p } // Linear: 1 urgent … 4 low, 0 none
-        let fresh = issues.filter { !have.contains($0.id) }
+        let fresh = issues.filter { !have.contains($0.id) && (includeDismissed || !dismissed.contains($0.id)) }
             .sorted { (rank($0.priority), $0.identifier) < (rank($1.priority), $1.identifier) }
         var added: [Card] = []
         batch {
@@ -515,6 +518,11 @@ final class AppStore {
                 live.cards.append(card)
                 added.append(card)
             }
+        }
+        if includeDismissed, !dismissed.isEmpty, let bi = live.boards.firstIndex(where: { $0.id == boardID }) {
+            let back = Set(added.compactMap { $0.linearIssue?.issueID })
+            let rest = (live.boards[bi].dueToday?.dismissedIssueIDs ?? []).filter { !back.contains($0) }
+            live.boards[bi].dueToday?.dismissedIssueIDs = rest.isEmpty ? nil : rest
         }
         if !added.isEmpty { save() }
         return added
@@ -1006,6 +1014,12 @@ final class AppStore {
 
     func deleteCard(_ id: UUID) {
         guard let i = live.cards.firstIndex(where: { $0.id == id }) else { return }
+        // A ticket the user removes from a Due Today board stays off it when new tickets are topped up.
+        if let issueID = live.cards[i].linearIssue?.issueID,
+           let bi = live.boards.firstIndex(where: { $0.id == live.cards[i].boardID }), live.boards[bi].dueToday != nil {
+            var ids = live.boards[bi].dueToday?.dismissedIssueIDs ?? []
+            if !ids.contains(issueID) { ids.append(issueID); live.boards[bi].dueToday?.dismissedIssueIDs = ids }
+        }
         if live.cards[i].linear != nil && !live.cards[i].isLocalOnly {
             // Keep a tombstone until the sync engine archives the issue in Linear.
             live.cards[i].pendingArchive = true

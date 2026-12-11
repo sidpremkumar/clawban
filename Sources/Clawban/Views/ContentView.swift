@@ -210,8 +210,6 @@ struct BoardRow: View {
     var boardID: UUID
     @Binding var editingBoard: Board?
     @Binding var confirmDelete: Board?
-    @State private var dropTargeted = false
-
     var body: some View {
         if let board = store.board(boardID) { rowContent(board) }
     }
@@ -244,15 +242,6 @@ struct BoardRow: View {
         .badge(count)
         .tag(board.id)
         .draggable(SidebarDrag.board(board.id)) { DragChip(text: board.name) }
-        .dropDestination(for: String.self) { items, _ in
-            guard let drag = items.compactMap(SidebarDrag.parse).first, case .board(let moving) = drag else { return false }
-            store.moveBoard(moving, toSection: board.sectionID.flatMap { id in store.sections.contains { $0.id == id } ? id : nil },
-                            before: board.id)
-            return true
-        } isTargeted: { dropTargeted = $0 }
-        .overlay(alignment: .top) {
-            if dropTargeted { Rectangle().fill(Color.accentColor).frame(height: 2) }
-        }
         .contextMenu {
             Button("Board Settings…") { editingBoard = board }
             Menu("Move to Section") {
@@ -293,12 +282,14 @@ struct SidebarView: View {
             let linked = store.boardIDs(linked: true)
             Section {
                 ForEach(personal, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
+                    .dropDestination(for: String.self) { items, index in dropBoards(items, into: nil, ids: personal, at: index) }
             } header: {
                 dropHeader("Boards", section: nil)
             }
             if !linked.isEmpty {
                 Section {
                     ForEach(linked, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
+                        .dropDestination(for: String.self) { items, index in dropBoards(items, into: nil, ids: linked, at: index) }
                 } header: {
                     dropHeader("Linear", section: nil)
                 }
@@ -307,6 +298,7 @@ struct SidebarView: View {
                 let ids = store.boardIDs(inSection: section.id)
                 Section {
                     ForEach(ids, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
+                        .dropDestination(for: String.self) { items, index in dropBoards(items, into: section.id, ids: ids, at: index) }
                 } header: {
                     dropHeader(section.name, section: section.id)
                         .draggable(SidebarDrag.section(section.id)) { DragChip(text: section.name) }
@@ -376,6 +368,13 @@ struct SidebarView: View {
         }
     }
 
+    /// A board dropped between rows of a list (`ids`, in order): into that list's section, before the row at `index`.
+    /// The List draws the insertion line itself and clears it when the drag ends, however it ends.
+    private func dropBoards(_ items: [String], into section: UUID?, ids: [UUID], at index: Int) {
+        guard let drag = items.compactMap(SidebarDrag.parse).first, case .board(let moving) = drag else { return }
+        store.moveBoard(moving, toSection: section, before: index < ids.count ? ids[index] : nil)
+    }
+
     /// A section header that takes dropped boards (into the section) and, for custom sections, dropped sections
     /// (reordering them before this one).
     private func dropHeader(_ title: String, section: UUID?) -> some View {
@@ -396,6 +395,7 @@ private struct DropHeader: View {
             .background(targeted ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 4))
             .contentShape(Rectangle())
             .dropDestination(for: String.self) { items, _ in
+                targeted = false
                 guard let drag = items.compactMap(SidebarDrag.parse).first else { return false }
                 switch drag {
                 case .board(let id): store.moveBoard(id, toSection: section)

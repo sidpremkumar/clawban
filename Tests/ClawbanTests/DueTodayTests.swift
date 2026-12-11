@@ -80,6 +80,41 @@ final class DueTodayTests: XCTestCase {
         XCTAssertEqual(out.board.columns.map(\.name), ["To Do", "Doing", "Done"])
     }
 
+    func testDeletedTicketStaysOffTopUpsAndResyncBringsItBack() async throws {
+        let store = AppStore(fileURL: fileURL)
+        let issues = [issue("1"), issue("2"), issue("3")]
+        let (a, _) = automation(store, issues: issues)
+        let first = try await a.run()
+        let board = first.board
+        // The user deletes ENG-2.
+        let two = store.cards(in: board.id).first { $0.linearIssue?.identifier == "ENG-2" }!
+        store.deleteCard(two.id)
+        XCTAssertEqual(store.board(board.id)?.dueToday?.dismissedIssueIDs, ["2"])
+
+        // A top-up with the same tickets doesn't add it back.
+        let again = try await a.run()
+        XCTAssertEqual(again.added, 0)
+        XCTAssertEqual(store.cards(in: board.id).count, 2)
+
+        // A resync lists it, flagged as removed, plus a ticket that is new.
+        var more = issues
+        more.append(issue("4"))
+        a.fetch = { _, _, _ in more }
+        let missing = try await a.missingTickets(boardID: board.id)
+        XCTAssertEqual(missing.map(\.issue.identifier).sorted(), ["ENG-2", "ENG-4"])
+        XCTAssertEqual(missing.first { $0.issue.identifier == "ENG-2" }?.wasRemoved, true)
+        XCTAssertEqual(missing.first { $0.issue.identifier == "ENG-4" }?.wasRemoved, false)
+
+        // Choosing the removed one brings it back and clears the removed mark.
+        XCTAssertEqual(a.add(missing.filter(\.wasRemoved).map(\.issue), to: board.id), 1)
+        XCTAssertEqual(store.cards(in: board.id).count, 3)
+        XCTAssertNil(store.board(board.id)?.dueToday?.dismissedIssueIDs)
+
+        // A top-up adds the new ticket without asking.
+        let topUp = try await a.run()
+        XCTAssertEqual(topUp.added, 1)
+    }
+
     func testBuildsBoardWithCardsMostUrgentFirstThenTopsUpWithoutDuplicates() async throws {
         let store = AppStore(fileURL: fileURL)
         var issues = [issue("2", priority: 3), issue("1", priority: 1), issue("3", priority: 0)]

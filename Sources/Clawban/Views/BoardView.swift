@@ -27,6 +27,7 @@ struct BoardView: View {
     @State private var linkTarget: LinkTarget?
     @State private var prLabelsTarget: PRLabelsTarget?
     @State private var switchThreadTarget: PRLabelsTarget?
+    @State private var resyncOpen = false
 
     /// The room the selected canvas leaves on its trailing edge for the master panel. Before the panel was
     /// ever measured, its saved width, so the first open doesn't snap a frame late.
@@ -136,6 +137,10 @@ struct BoardView: View {
                     .disabled(!linear.isConfigured || linear.isSyncing)
                     .help("Sync with Linear (⌘R)")
                 }
+                if board.dueToday != nil {
+                    Button { resyncOpen = true } label: { Label("Resync", systemImage: "arrow.triangle.2.circlepath") }
+                        .help("Check Linear for tickets due that day that aren't on this board, including ones you deleted")
+                }
                 if board.t3 != nil || store.summary(for: board.id).hasAgentOrT3 {
                     BoardPRButton(board: board, isPresented: $prPanelOpen)
                 }
@@ -159,6 +164,7 @@ struct BoardView: View {
         .onReceive(NotificationCenter.default.publisher(for: .newTask)) { _ in quickTaskOpen = true }
         .sheet(isPresented: $quickTaskOpen) { QuickTaskSheet(boardID: board.id) }
         .sheet(isPresented: $canvasSheetOpen) { LinkCanvasSheet(boardID: board.id) }
+        .sheet(isPresented: $resyncOpen) { DueResyncSheet(boardID: board.id) }
         .sheet(item: $sessionTarget) { target in QuickTaskSheet(boardID: board.id, columnID: target.columnID) }
         // No column: the card goes to To Do (or, on a Linear board, the issue's status column).
         .onReceive(NotificationCenter.default.publisher(for: .importLinearIssue)) { _ in
