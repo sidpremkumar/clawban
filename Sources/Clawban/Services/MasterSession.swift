@@ -94,6 +94,7 @@ enum MasterSession {
         8. End every reply with the link to the board: \(link)
 
         """
+        if role != .minion { p += "\n\n" + drawInChat }
         p += "\n\n" + startLine(role)
         p += MasterInstructions.section(board)
         return p
@@ -159,6 +160,21 @@ enum MasterSession {
                 + "not, carry on with what's in flight and wait for the master's direction."
         }
     }
+
+    /// How a user-facing master answers anything bigger than a couple of sentences.
+    static let drawInChat = """
+    **Draw your answers in the chat.** Your text replies show in a small chat panel, so walls of text, long lists \
+    and nested bullets are hard to read there. Whenever a reply would be more than a few sentences (a proposal, a \
+    plan, options to choose between, a status rundown, questions for the user, anything explaining how something \
+    works), draw it instead with T3's `html_render` tool: write one self-contained HTML page to a file in your \
+    scratchpad and call `html_render` with its path and a title. Clawban shows the page right in this chat. Make it \
+    simple enough to understand at a glance: plain words, short labels, a diagram of the flow (boxes and arrows), \
+    one card per option or step with its cost or effort, the decisions you need as a numbered list with the choices \
+    and the one you'd pick highlighted, and status colours (green done, amber waiting, red blocked). Use a dark \
+    background (#111) with light text, inline CSS and SVG only, no external scripts, fonts or images (they're \
+    blocked). Then reply in one to three sentences that say what's in it and what you need from the user. Keep \
+    the board's canvas for the standing project status; `html_render` is for this answer.
+    """
 
     private static let operate = """
         3. **Work like the user's minion, not a reporter.** Don't wait to be told each step. Do the next sensible \

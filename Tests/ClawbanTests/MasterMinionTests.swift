@@ -125,4 +125,21 @@ final class MasterMinionTests: XCTestCase {
         let decoded = try JSONDecoder().decode(Board.self, from: JSONSerialization.data(withJSONObject: json))
         XCTAssertNil(decoded.minion)
     }
+
+    func testUserFacingMastersDrawLongAnswersInChat() {
+        var board = Board(name: "B", columns: Board.personalColumns())
+        XCTAssertTrue(MasterSession.prompt(for: board).contains("`html_render`"))
+        board.minion = MasterLink(threadID: "minion-1")
+        XCTAssertTrue(MasterSession.prompt(for: board).contains("`html_render`"))
+        XCTAssertFalse(MasterSession.prompt(for: board, role: .minion).contains("`html_render`"), "The minion doesn't talk to the user")
+        XCTAssertTrue(MasterNotifications.operatingReminder.contains("html_render"))
+        XCTAssertTrue(MasterNotifications.masterWithMinionReminder.contains("html_render"))
+    }
+
+    func testT3LinksInChatGoToTheApp() {
+        XCTAssertTrue(ChatLinks.isT3(URL(string: "https://app.t3.codes/thread/abc")!))
+        XCTAssertFalse(ChatLinks.isT3(URL(string: "https://github.com/x/y/pull/1")!))
+        XCTAssertFalse(ChatLinks.isT3(URL(string: "https://evilt3.codes/x")!))
+        XCTAssertFalse(ChatLinks.isT3(URL(string: "clawban://card/1")!))
+    }
 }

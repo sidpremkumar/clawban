@@ -210,7 +210,9 @@ struct MasterNotifications {
         + "you did. When you'd be guessing, or a step is costly or irreversible, call clawban_notify_user (kind question, "
         + "with the options and the one you'd pick), then wait for their answer. Clawban itself already notifies the user "
         + "when an agent needs their input and when a PR is green and ready for review. Report through your canvas "
-        + "(clawban_canvas_publish, same id): status, what's left, diagrams. Keep chat replies short."
+        + "(clawban_canvas_publish, same id): status, what's left, diagrams. Keep chat replies short. Anything longer than a few "
+        + "sentences (a proposal, options, questions, a rundown): draw it as a simple page with T3's html_render tool, "
+        + "shown in this chat, then reply in one to three sentences."
 
     /// `operatingReminder` for a minion: it runs the board and reaches the user only through the master.
     static let minionReminder = "How to work: you are this board's minion. Run it day to day on your own: handle every "
@@ -222,7 +224,9 @@ struct MasterNotifications {
     static let masterWithMinionReminder = "How to work: you talk with the user; the board's minion runs it day to day "
         + "and gets every [Clawban] event. Pass the user's direction to the minion with clawban_tell_minion. Its "
         + "[Minion] messages are what the user may need: tell them only what is theirs to know, decide or do "
-        + "(clawban_notify_user, and your canvas's \"what I need from you\"). Keep chat replies short."
+        + "(clawban_notify_user, and your canvas's \"what I need from you\"). Keep chat replies short. Anything longer than a few "
+        + "sentences (a proposal, options, questions, a rundown): draw it as a simple page with T3's html_render tool, "
+        + "shown in this chat, then reply in one to three sentences."
 
     static func reminder(board: Board, caller: String?) -> String {
         guard board.minion != nil else { return operatingReminder }

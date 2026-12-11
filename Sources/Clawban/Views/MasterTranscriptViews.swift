@@ -54,6 +54,7 @@ struct MessageBubble: View {
                     HStack(alignment: .lastTextBaseline, spacing: 4) {
                         MarkdownMessageText(text: text)
                             .tint(Theme.cyan)
+                            .environment(\.openURL, OpenURLAction { ChatLinks.open($0) })
                         if streaming { PulseDot(color: Theme.blue, size: 5) }
                     }
                     .padding(.horizontal, 10)
@@ -67,6 +68,21 @@ struct MessageBubble: View {
             if !isUser { Spacer(minLength: 40) }
         }
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+    }
+}
+
+/// Links in chat messages: T3 thread links open in the T3 Code app (not the browser); the rest go to the system.
+enum ChatLinks {
+    static func isT3(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased(), url.scheme == "https" || url.scheme == "http" else { return false }
+        return host == "t3.codes" || host.hasSuffix(".t3.codes")
+    }
+
+    @MainActor
+    static func open(_ url: URL) -> OpenURLAction.Result {
+        guard isT3(url) else { return .systemAction }
+        T3Client.open(link: url.absoluteString)
+        return .handled
     }
 }
 

@@ -6,33 +6,170 @@ enum InlineMarkdown {
         (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
             ?? AttributedString(s)
     }
+
+    /// `render`, with `code` spans set in a monospaced font a little smaller than `size` on a faint backing.
+    static func styled(_ s: String, size: CGFloat) -> AttributedString {
+        var out = render(s)
+        guard s.contains("`") else { return out }
+        for run in out.runs where run.inlinePresentationIntent?.contains(.code) == true {
+            out[run.range].swiftUI.font = .system(size: size * 0.9, design: .monospaced)
+            out[run.range].swiftUI.backgroundColor = Color.white.opacity(0.08)
+            out[run.range].swiftUI.foregroundColor = Color(red: 0.86, green: 0.80, blue: 0.98)
+        }
+        return out
+    }
 }
 
-/// Message text with GFM tables drawn as tables; everything else renders as inline markdown.
+/// Message text drawn like a chat transcript: headings, lists, code blocks, quotes, rules and GFM tables,
+/// with inline markdown inside each.
 struct MarkdownMessageText: View {
     var text: String
+
+    static let bodySize: CGFloat = 13.5
+    static let lineSpacing: CGFloat = 3
 
     var body: some View {
         let blocks = MarkdownBlocks.parse(text)
         if blocks.count == 1, case .text(let s) = blocks[0] {
-            paragraph(s)
+            RichMarkdownView(blocks: RichMarkdown.parse(s))
         } else {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                     switch block {
-                    case .text(let s): paragraph(s)
+                    case .text(let s): RichMarkdownView(blocks: RichMarkdown.parse(s))
                     case .table(let t): MarkdownTableView(table: t)
                     }
                 }
             }
         }
     }
+}
+
+/// The blocks of one run of markdown text. A lone paragraph is a single `Text`.
+struct RichMarkdownView: View {
+    var blocks: [RichBlock]
+
+    private var size: CGFloat { MarkdownMessageText.bodySize }
+
+    var body: some View {
+        if blocks.count == 1, case .paragraph(let s) = blocks[0] {
+            paragraph(s)
+        } else if blocks.isEmpty {
+            EmptyView()
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(blocks.enumerated()), id: \.offset) { i, block in
+                    view(block, first: i == 0)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func view(_ block: RichBlock, first: Bool) -> some View {
+        switch block {
+        case .paragraph(let s):
+            paragraph(s)
+        case .heading(let level, let s):
+            Text(InlineMarkdown.styled(s, size: headingSize(level)))
+                .font(.system(size: headingSize(level), weight: .semibold))
+                .foregroundStyle(level >= 4 ? Theme.text.opacity(0.85) : Theme.text)
+                .lineSpacing(2)
+                .textSelection(.enabled)
+                .padding(.top, first ? 0 : (level <= 2 ? 6 : 3))
+        case .list(let items):
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in listRow(item) }
+            }
+        case .code(let language, let code):
+            CodeBlockView(language: language, code: code)
+        case .quote(let s):
+            Text(InlineMarkdown.styled(s, size: size))
+                .font(.system(size: size))
+                .foregroundStyle(Theme.textDim)
+                .lineSpacing(MarkdownMessageText.lineSpacing)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.leading, 12)
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 1.25).fill(Theme.indigo.opacity(0.55)).frame(width: 2.5)
+                }
+        case .rule:
+            Rectangle().fill(Theme.hairlineStrong).frame(height: 1).padding(.vertical, 3)
+        }
+    }
 
     private func paragraph(_ s: String) -> some View {
-        Text(InlineMarkdown.render(s))
-            .font(.system(size: 12.5))
+        Text(InlineMarkdown.styled(s, size: size))
+            .font(.system(size: size))
             .foregroundStyle(Theme.text)
+            .lineSpacing(MarkdownMessageText.lineSpacing)
             .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func headingSize(_ level: Int) -> CGFloat {
+        switch level {
+        case 1: 17
+        case 2: 15.5
+        case 3: 14.5
+        default: size
+        }
+    }
+
+    private func listRow(_ item: RichListItem) -> some View {
+        let marker: String
+        switch item.marker {
+        case .bullet: marker = ["•", "◦", "▪"][item.level % 3]
+        case .number(let n): marker = "\(n)."
+        }
+        let numbered: Bool = { if case .number = item.marker { return true }; return false }()
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(marker)
+                .font(.system(size: size, weight: numbered ? .medium : .bold).monospacedDigit())
+                .foregroundStyle(Theme.textDim)
+                .frame(width: numbered ? 20 : 12, alignment: numbered ? .trailing : .center)
+            Text(InlineMarkdown.styled(item.text, size: size))
+                .font(.system(size: size))
+                .foregroundStyle(Theme.text)
+                .lineSpacing(MarkdownMessageText.lineSpacing)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.leading, CGFloat(item.level) * 16)
+    }
+}
+
+/// A fenced code block: monospaced, on a darker backing, scrolling sideways instead of wrapping.
+struct CodeBlockView: View {
+    var language: String?
+    var code: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let language {
+                Text(language)
+                    .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                    .foregroundStyle(Theme.textFaint)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(code.isEmpty ? " " : code)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(Theme.text.opacity(0.9))
+                    .lineSpacing(2)
+                    .textSelection(.enabled)
+                    .fixedSize()
+                    .padding(.horizontal, 10)
+                    .padding(.top, language == nil ? 8 : 4)
+                    .padding(.bottom, 8)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
     }
 }
 
@@ -64,8 +201,8 @@ struct MarkdownTableView: View {
 
     private func cell(_ s: String, row: Int, column: Int) -> some View {
         let align = table.alignments[column]
-        return Text(InlineMarkdown.render(s))
-            .font(.system(size: 12, weight: row == 0 ? .semibold : .regular))
+        return Text(InlineMarkdown.styled(s, size: 12.5))
+            .font(.system(size: 12.5, weight: row == 0 ? .semibold : .regular))
             .foregroundStyle(Theme.text)
             .multilineTextAlignment(align == .center ? .center : align == .trailing ? .trailing : .leading)
             .textSelection(.enabled)
