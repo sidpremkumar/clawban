@@ -35,6 +35,17 @@ struct PastedLinkRouter: NSViewRepresentable {
         return .search(text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    /// A click on something that isn't a text input (or sits inside one) lets go of the focused text.
+    static func clickReleasesTextFocus(hit: NSView?) -> Bool {
+        var view = hit
+        while let v = view {
+            if v is NSText || v is NSTextField { return false }
+            if let scroll = v as? NSScrollView, scroll.documentView is NSText { return false }
+            view = v.superview
+        }
+        return true
+    }
+
     @MainActor
     final class RouterView: NSView {
         var store: AppStore?
@@ -45,8 +56,13 @@ struct PastedLinkRouter: NSViewRepresentable {
             super.viewDidMoveToWindow()
             removeMonitor()
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, MainActor.assumeIsolated({ self.handle(event) }) else { return event }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
+                guard let self else { return event }
+                if event.type == .leftMouseDown {
+                    MainActor.assumeIsolated { self.releaseTextFocus(for: event) }
+                    return event
+                }
+                guard MainActor.assumeIsolated({ self.handle(event) }) else { return event }
                 return nil
             }
         }
@@ -54,6 +70,15 @@ struct PastedLinkRouter: NSViewRepresentable {
         func removeMonitor() {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
+        }
+
+        /// Clicking the board doesn't move focus off the master chat's text view (SwiftUI views don't take it), so ⌘V
+        /// would keep pasting into the chat. A click outside every text input lets go of it.
+        private func releaseTextFocus(for event: NSEvent) {
+            guard let window, event.window === window, window.firstResponder is NSText,
+                  let content = window.contentView else { return }
+            let hit = content.hitTest(content.convert(event.locationInWindow, from: nil))
+            if PastedLinkRouter.clickReleasesTextFocus(hit: hit) { window.makeFirstResponder(nil) }
         }
 
         /// True when the paste was handled here.

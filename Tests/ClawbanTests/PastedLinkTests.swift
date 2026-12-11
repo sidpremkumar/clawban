@@ -57,4 +57,17 @@ final class PastedLinkTests: XCTestCase {
         let hits = AgentSearch.results(query: "https://linear.app/v/issue/PLA-1745/x", cards: cards) { _ in nil }
         XCTAssertEqual(hits.map(\.title), ["A"])
     }
+
+    @MainActor
+    func testClickOutsideTextInputsReleasesFocus() {
+        let plain = NSView()
+        let inner = NSView(); plain.addSubview(inner)
+        XCTAssertTrue(PastedLinkRouter.clickReleasesTextFocus(hit: inner))
+        XCTAssertTrue(PastedLinkRouter.clickReleasesTextFocus(hit: nil))
+        let scroll = NSScrollView(); let tv = NSTextView(); scroll.documentView = tv
+        XCTAssertFalse(PastedLinkRouter.clickReleasesTextFocus(hit: tv))
+        XCTAssertFalse(PastedLinkRouter.clickReleasesTextFocus(hit: scroll))
+        let field = NSTextField(); let child = NSView(); field.addSubview(child)
+        XCTAssertFalse(PastedLinkRouter.clickReleasesTextFocus(hit: child))
+    }
 }
