@@ -11,8 +11,13 @@ struct TranscriptRow: View, Equatable {
     var body: some View {
         switch item.kind {
         case .message(let isUser, let text, let images, let fromAgent):
-            MessageBubble(text: text, isUser: isUser, images: images, fromClawban: fromAgent,
-                          streaming: item.streaming || item.status == .running, onOpenImage: onOpenImage)
+            if isUser, images.isEmpty, let note = ChatNote.classify(text, fromAgent: fromAgent) {
+                ChatNoteRow(note: note)
+            } else {
+                // What's left from Clawban is the user's own message, typed in the panel's composer.
+                MessageBubble(text: text, isUser: isUser, images: images,
+                              streaming: item.streaming || item.status == .running, onOpenImage: onOpenImage)
+            }
         case .reasoning(let text):
             ReasoningRow(text: text, live: item.streaming || item.status.isLive)
         case .tool(let tool):
@@ -68,6 +73,44 @@ struct MessageBubble: View {
             if !isUser { Spacer(minLength: 40) }
         }
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+    }
+}
+
+/// A note between the board's threads or from Clawban (`ChatNote`): one slim line, expanded on click.
+struct ChatNoteRow: View {
+    var note: ChatNote.Note
+    @State private var expanded = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { expanded.toggle() } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8, weight: .semibold)).frame(width: 9)
+                    Label(note.kind.label, systemImage: note.kind.symbol)
+                        .font(.system(size: 11, weight: .medium)).fixedSize()
+                    if !expanded {
+                        Text(note.summary).lineLimit(1).truncationMode(.tail).foregroundStyle(Theme.textFaint)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.textDim)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(expanded ? "Collapse" : "Show the whole message")
+            if expanded {
+                MarkdownMessageText(text: note.body)
+                    .tint(Theme.cyan)
+                    .environment(\.openURL, OpenURLAction { ChatLinks.open($0) })
+                    .padding(.leading, 15)
+                    .opacity(0.85)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(Theme.textFaint.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
     }
 }
 
