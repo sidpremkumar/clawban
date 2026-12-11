@@ -331,6 +331,46 @@ final class AgentMonitor {
         }
     }
 
+    // MARK: Complete board
+
+    /// Complete Board: marks the board completed (so its master and minion hear nothing more), then settles its
+    /// master, minion and the finished card threads `BoardCompletion.plan` picks. Returns an error message when a
+    /// thread couldn't be settled; the board stays completed either way.
+    @discardableResult
+    func completeBoard(_ boardID: UUID) async -> String? {
+        guard let board = store.board(boardID) else { return "No such board." }
+        let plan = BoardCompletion.plan(board: board, cards: store.cards(in: boardID))
+        store.setCompleted(true, boardID: boardID)
+        for thread in plan.coordinatorThreads { masterOutbox[thread] = nil }
+        var failures: [String] = []
+        for thread in plan.coordinatorThreads {
+            do { try await settleThread(thread, true) } catch { failures.append(error.localizedDescription) }
+        }
+        for cardID in plan.cardIDs {
+            if let error = await setSettled(true, cardID: cardID) { failures.append(error) }
+        }
+        return finish(failures, verb: "settle")
+    }
+
+    /// Reopen Board: clears the completed mark and unsettles the master and minion. Card threads stay as they are.
+    @discardableResult
+    func reopenBoard(_ boardID: UUID) async -> String? {
+        guard let board = store.board(boardID) else { return "No such board." }
+        store.setCompleted(false, boardID: boardID)
+        var failures: [String] = []
+        for thread in board.coordinatorThreadIDs {
+            do { try await settleThread(thread, false) } catch { failures.append(error.localizedDescription) }
+        }
+        return finish(failures, verb: "unsettle")
+    }
+
+    private func finish(_ failures: [String], verb: String) -> String? {
+        guard let first = failures.first else { return nil }
+        let message = "Couldn't \(verb) \(failures.count) thread(s): \(first)"
+        lastError = message
+        return message
+    }
+
     // MARK: Settle on Done
 
     /// Whether Clawban can settle threads (it has a T3 token); replaced in tests.
@@ -481,14 +521,14 @@ final class AgentMonitor {
 
     /// Masters must be titled `[👑 master]: …` in T3. One adopted from an existing thread, or one T3 renamed, gets the
     /// mark added, keeping its name. Checked every minute from T3's database; a rename is retried at most every
-    /// `masterTitleRetry`, and only when Clawban can rename threads.
+    /// `masterTitleRetry`, and only when Clawban can rename threads. Completed boards are left alone.
     func reconcileMasterTitles() async {
         let t = now()
         if let last = lastMasterTitleCheck, t.timeIntervalSince(last) < Self.masterTitleCheckInterval { return }
         lastMasterTitleCheck = t
         guard canRetitle() else { return }
         let read = threadTitle
-        for board in store.boards {
+        for board in store.boards where !board.isCompleted {
             guard let threadID = board.master?.threadID else { continue }
             if let last = masterTitleAttempts[threadID], t.timeIntervalSince(last) < Self.masterTitleRetry { continue }
             let current = await Task.detached { read(threadID) }.value
@@ -509,7 +549,7 @@ final class AgentMonitor {
     /// Masters and minions started before the instructions last changed get one `[Clawban]` message with what changed
     /// for their role (`MasterUpdates`); then their link records the new version, so it's never sent twice. Checked at
     /// most every minute; a failed send is retried after `instructionRetry`. A thread nothing applies to is just
-    /// marked current.
+    /// marked current. Completed boards are skipped until they're reopened.
     func sendInstructionUpdates() async {
         let t = now()
         if let last = lastInstructionCheck, t.timeIntervalSince(last) < Self.instructionCheckInterval { return }
@@ -517,7 +557,7 @@ final class AgentMonitor {
         guard canMessageThreads(), t3Reachable != false else { return }
         let current = MasterUpdates.currentVersion
         var due: [(boardID: UUID, threadID: String, message: String)] = []
-        for board in store.boards {
+        for board in store.boards where !board.isCompleted {
             for link in [board.master, board.minion].compactMap({ $0 }) where (link.instructionsVersion ?? 0) < current {
                 guard let role = MasterUpdates.role(of: link.threadID, on: board) else { continue }
                 guard let message = MasterUpdates.message(since: link.instructionsVersion, board: board, role: role) else {

@@ -247,10 +247,14 @@ struct Board: Codable, Identifiable, Hashable {
     /// The sidebar section the user put this board in; nil (or a deleted section) leaves it under Boards / Linear.
     /// Optional so older store files decode.
     var sectionID: UUID?
+    /// When the user completed the board (Complete Board); nil while it's open. Its master and minion hear nothing
+    /// while it's set. Optional so older store files decode.
+    var completedAt: Date?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
     var isLinear: Bool { linear != nil }
+    var isCompleted: Bool { completedAt != nil }
     var linkedCanvases: [LinkedCanvas] { canvases ?? [] }
     var boardCanvases: [MasterCanvas] { localCanvases ?? [] }
     var notifiesMaster: Bool { notifyMaster ?? true }
@@ -258,6 +262,8 @@ struct Board: Codable, Identifiable, Hashable {
     var eventsThreadID: String? { minion?.threadID ?? master?.threadID }
     /// True for the board's master or minion thread.
     func isCoordinator(_ threadID: String) -> Bool { master?.threadID == threadID || minion?.threadID == threadID }
+    /// The master's and minion's thread ids, master first.
+    var coordinatorThreadIDs: [String] { [master?.threadID, minion?.threadID].compactMap { $0 } }
     var agentPRLabels: [String] { prLabels ?? [] }
     /// New sessions on this Linear board get a Linear issue unless the user turned that off.
     var createsTicketsForSessions: Bool { createTicketForSessions ?? true }

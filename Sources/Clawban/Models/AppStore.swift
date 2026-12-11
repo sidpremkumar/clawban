@@ -331,6 +331,13 @@ final class AppStore {
         save()
     }
 
+    /// Marks the board completed (keeping the first completion time) or reopens it.
+    func setCompleted(_ completed: Bool, boardID: UUID) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        live.boards[i].completedAt = completed ? (live.boards[i].completedAt ?? .now) : nil
+        save()
+    }
+
     func setSection(_ sectionID: UUID?, forBoard boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
         live.boards[i].sectionID = sectionID

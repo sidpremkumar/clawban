@@ -220,9 +220,9 @@ struct MasterNotifications {
     }
 
     /// The thread to message about this card's agent: the board's minion when it has one, else its master. Nil when
-    /// there is neither, notifications are off, the agent is one of them, or the card is hands-off.
+    /// there is neither, notifications are off, the board is completed, the agent is one of them, or the card is hands-off.
     static func masterThread(for card: Card, board: Board?, agent: CardAgent) -> String? {
-        guard !card.isHandsOff, let board, board.notifiesMaster,
+        guard !card.isHandsOff, let board, board.notifiesMaster, !board.isCompleted,
               let target = board.eventsThreadID, !board.isCoordinator(agent.threadID) else { return nil }
         return target
     }

@@ -617,6 +617,7 @@ final class ToolRouter {
             if let link = m.link { md["t3_link"] = link }
             d["minion"] = md
         }
+        if b.isCompleted { d["completed"] = true }
         if !b.agentPRLabels.isEmpty { d["pr_labels"] = b.agentPRLabels }
         if !b.linkedCanvases.isEmpty { d["canvases"] = b.linkedCanvases.map(Self.canvasInfo) }
         if let e = b.prLabelError { d["pr_label_error"] = e }

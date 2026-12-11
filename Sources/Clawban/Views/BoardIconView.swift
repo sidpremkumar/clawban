@@ -1,14 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// A board's icon: its emoji, its image (GIFs animate), or else its SF Symbol.
+/// A board's icon: its emoji, its image (GIFs animate), or else its SF Symbol; a green check while it's completed.
 struct BoardIconView: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var size: CGFloat = 16
 
     var body: some View {
-        BoardIconPreview(icon: board.icon, symbol: board.symbol, size: size, directory: store.iconsDirectory)
+        BoardIconPreview(icon: BoardCompletion.sidebarIcon(for: board), symbol: board.symbol, size: size,
+                         directory: store.iconsDirectory)
     }
 }
 

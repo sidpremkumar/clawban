@@ -210,6 +210,7 @@ struct BoardRow: View {
     var boardID: UUID
     @Binding var editingBoard: Board?
     @Binding var confirmDelete: Board?
+    @Binding var confirmCompletion: Board?
     var body: some View {
         if let board = store.board(boardID) { rowContent(board) }
     }
@@ -221,7 +222,7 @@ struct BoardRow: View {
         let waiting = summary.needingUserIDs.count
         Label {
             HStack {
-                Text(board.name).lineLimit(1)
+                Text(board.name).lineLimit(1).opacity(board.isCompleted ? 0.6 : 1)
                 Spacer()
                 if board.master != nil {
                     Image(systemName: "crown.fill").font(.caption2).foregroundStyle(Theme.amber.opacity(0.85))
@@ -254,6 +255,7 @@ struct BoardRow: View {
                 Button("Sync Now") { Task { await linear.sync(boardID: board.id) } }
             }
             Divider()
+            Button(board.isCompleted ? "Reopen Board…" : "Complete Board…") { confirmCompletion = board }
             Button("Delete Board…", role: .destructive) { confirmDelete = board }
         }
     }
@@ -266,6 +268,8 @@ struct SidebarView: View {
     @Binding var showingNewBoard: Bool
     @Binding var editingBoard: Board?
     @State private var confirmDelete: Board?
+    /// The board whose Complete Board… or Reopen Board… waits for confirmation.
+    @State private var confirmCompletion: Board?
     /// Naming a section: a new one (`id` nil) or a rename.
     @State private var sectionEdit: SectionEdit?
     @State private var sectionName = ""
@@ -281,14 +285,14 @@ struct SidebarView: View {
             let personal = store.boardIDs(linked: false)
             let linked = store.boardIDs(linked: true)
             Section {
-                ForEach(personal, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
+                ForEach(personal, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion) }
                     .dropDestination(for: String.self) { items, index in dropBoards(items, into: nil, ids: personal, at: index) }
             } header: {
                 dropHeader("Boards", section: nil)
             }
             if !linked.isEmpty {
                 Section {
-                    ForEach(linked, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
+                    ForEach(linked, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion) }
                         .dropDestination(for: String.self) { items, index in dropBoards(items, into: nil, ids: linked, at: index) }
                 } header: {
                     dropHeader("Linear", section: nil)
@@ -297,7 +301,7 @@ struct SidebarView: View {
             ForEach(store.sections) { section in
                 let ids = store.boardIDs(inSection: section.id)
                 Section {
-                    ForEach(ids, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete) }
+                    ForEach(ids, id: \.self) { BoardRow(boardID: $0, editingBoard: $editingBoard, confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion) }
                         .dropDestination(for: String.self) { items, index in dropBoards(items, into: section.id, ids: ids, at: index) }
                 } header: {
                     dropHeader(section.name, section: section.id)
@@ -365,6 +369,22 @@ struct SidebarView: View {
             Text(b.isLinear
                  ? "Removes the board from Clawban. Issues in Linear are not touched."
                  : "Deletes the board and its cards. This can't be undone.")
+        }
+        .confirmationDialog(confirmCompletion.map { ($0.isCompleted ? "Reopen" : "Complete") + " “\($0.name)”?" } ?? "",
+                            isPresented: Binding(get: { confirmCompletion != nil }, set: { if !$0 { confirmCompletion = nil } }),
+                            presenting: confirmCompletion) { b in
+            if b.isCompleted {
+                Button("Reopen Board") { Task { await agents.reopenBoard(b.id) } }
+            } else {
+                Button("Complete Board") { Task { await agents.completeBoard(b.id) } }
+            }
+        } message: { b in
+            if b.isCompleted {
+                Text(b.coordinatorThreadIDs.isEmpty ? "The board shows its own icon again."
+                     : "Unsettles the master and minion so they hear the board's updates again. Card threads stay as they are.")
+            } else {
+                Text(BoardCompletion.completeMessage(BoardCompletion.plan(board: b, cards: store.cards(in: b.id))))
+            }
         }
     }
 
