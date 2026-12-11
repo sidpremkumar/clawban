@@ -85,7 +85,7 @@ final class ToolRouter {
             case "clawban_import_t3_thread": return try await importT3Thread(arguments)
             case "clawban_update_card": return try updateCard(arguments)
             case "clawban_start_agent": return try await startAgent(arguments)
-            case "clawban_board_status": return try boardStatus(arguments)
+            case "clawban_board_status": return try boardStatus(arguments, context: context)
             case "clawban_set_master": return try setMaster(arguments, context: context)
             case "clawban_open": return try open(arguments)
             case "clawban_create_due_today_board": return try await createDueTodayBoard(arguments)
@@ -106,6 +106,8 @@ final class ToolRouter {
             case "clawban_canvas_delete": return try canvasDelete(arguments, context: context)
             case "clawban_grafana_datasources": return try await grafanaDatasources()
             case "clawban_grafana_query": return try await grafanaQuery(arguments)
+            case "clawban_tell_master": return try await tellCoordinator(arguments, context: context, toMinion: false)
+            case "clawban_tell_minion": return try await tellCoordinator(arguments, context: context, toMinion: true)
             default:
                 throw ToolError("Unknown tool \"\(name)\". Call tools/list to see the clawban_* tools.")
             }
@@ -276,6 +278,19 @@ final class ToolRouter {
                   "title": str("Optional short title; defaults from the kind."),
                   "card": cardArg,
                   "board": boardArg],
+                 required: ["message"]),
+            tool("clawban_tell_master",
+                 "Minion only: send the board's master something the user may need: a question or decision for them, "
+                 + "something they must do, a finished chunk of work or a blocker worth telling them. The master decides "
+                 + "what reaches the user (you can't notify them yourself). Batch related things into one message; put "
+                 + "the options and the one you'd pick in it. Skip routine progress: that goes on the canvas.",
+                 ["message": str("What the master should know or bring to the user."), "board": boardArg],
+                 required: ["message"]),
+            tool("clawban_tell_minion",
+                 "Master only: send the board's minion (the thread running the board day to day) the user's direction or "
+                 + "an answer to its question: what to work on, priorities, a decision. It does the work and reports back "
+                 + "with [Minion] messages only when the user needs to know.",
+                 ["message": str("What the minion should do or know."), "board": boardArg],
                  required: ["message"]),
             tool("clawban_delete_board",
                  "Delete a personal board and its cards from Clawban. Only for boards the user asked to delete. "
@@ -551,6 +566,11 @@ final class ToolRouter {
             if let link = m.link { md["t3_link"] = link }
             if !b.notifiesMaster { md["notifications"] = false }
             d["master"] = md
+        }
+        if let m = b.minion {
+            var md: [String: Any] = ["thread_id": m.threadID]
+            if let link = m.link { md["t3_link"] = link }
+            d["minion"] = md
         }
         if !b.agentPRLabels.isEmpty { d["pr_labels"] = b.agentPRLabels }
         if !b.linkedCanvases.isEmpty { d["canvases"] = b.linkedCanvases.map(Self.canvasInfo) }
@@ -947,7 +967,7 @@ final class ToolRouter {
                       cardInfo(now, board: board, includeNotes: false))
     }
 
-    func boardStatus(_ args: [String: Any]) throws -> ToolResult {
+    func boardStatus(_ args: [String: Any], context: ToolContext = ToolContext()) throws -> ToolResult {
         let b = try resolveBoard(args["board"])
         let allCards = store.cards(in: b.id)
         let handsOff = allCards.filter(\.isHandsOff)
@@ -991,7 +1011,8 @@ final class ToolRouter {
         let instructions = MasterInstructions.text(board: b)
         if let instructions { lines.append("The user's standing instructions (follow them):\n" + instructions) }
         if let m = b.master { lines.append("Master thread: \(m.threadID)") }
-        lines.append(MasterNotifications.operatingReminder)
+        if let m = b.minion { lines.append("Minion thread: \(m.threadID)") }
+        lines.append(MasterNotifications.reminder(board: b, caller: context.t3ThreadID))
         lines.append(DeepLink.board(b.id).markdown)
 
         let data: [String: Any] = [
@@ -1141,7 +1162,7 @@ final class ToolRouter {
         }
         if let thread = context.t3ThreadID {
             if let card = store.data.cards.first(where: { $0.agent?.threadID == thread }), let b = store.board(card.boardID) { return b }
-            if let b = store.boards.first(where: { $0.master?.threadID == thread }) { return b }
+            if let b = store.boards.first(where: { $0.isCoordinator(thread) }) { return b }
         }
         throw ToolError("Missing `board`. Pass a board id or name (see clawban_list_boards).")
     }
@@ -1361,6 +1382,34 @@ final class ToolRouter {
                       board.map { cardInfo(now, board: $0, includeNotes: false) } ?? ["id": now.id.uuidString])
     }
 
+    /// `clawban_tell_master` (from the minion) and `clawban_tell_minion` (from the master).
+    private func tellCoordinator(_ args: [String: Any], context: ToolContext, toMinion: Bool) async throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        guard let message = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty else {
+            throw ToolError("Missing `message`.")
+        }
+        let tool = toMinion ? "clawban_tell_minion" : "clawban_tell_master"
+        guard let target = toMinion ? b.minion : b.master else {
+            throw ToolError(toMinion
+                ? "\"\(b.name)\" has no minion: you run the board yourself."
+                : "\"\(b.name)\" has no master. Tell the user with clawban_notify_user instead.")
+        }
+        if let caller = context.t3ThreadID, caller == target.threadID {
+            throw ToolError("\(tool) comes from the other thread; this is the one it goes to.")
+        }
+        let prefix = toMinion ? "[Master] " : "[Minion] "
+        let hint = toMinion
+            ? " (Do it; report back with clawban_tell_master only what the user needs to know.)"
+            : " (From the board's minion. Tell the user only what is theirs to know, decide or do; answer it with clawban_tell_minion.)"
+        do {
+            try await t3Send(target.threadID, prefix + message + hint)
+        } catch {
+            throw ToolError("Couldn't send to thread \(target.threadID): \(error.localizedDescription). Is T3 Code running?")
+        }
+        return result("Sent to the \(toMinion ? "minion" : "master") of \"\(b.name)\" (thread \(target.threadID)).",
+                      ["board": b.id.uuidString, "thread_id": target.threadID])
+    }
+
     private func readAgent(_ args: [String: Any]) async throws -> ToolResult {
         let (card, agent) = try agentCard(args, tool: "clawban_read_agent")
         let count = min(max((args["messages"] as? NSNumber)?.intValue ?? 10, 1), 50)
@@ -1438,7 +1487,11 @@ final class ToolRouter {
         let card = args["card"] == nil ? nil : try resolveCard(args["card"], board: board)
         if board == nil, let card { board = store.board(card.boardID) }
         if board == nil, let thread = context.t3ThreadID {
-            board = store.data.boards.first { $0.master?.threadID == thread }
+            board = store.data.boards.first { $0.isCoordinator(thread) }
+        }
+        if let thread = context.t3ThreadID, let b = board, b.minion?.threadID == thread {
+            throw ToolError("You're the minion: the user hears from the master, not from you. Send this to the master with "
+                            + "clawban_tell_master and it will decide what reaches the user.")
         }
         let link: DeepLink? = card.map { .card($0.id) } ?? board.map { .master($0.id) }
         let defaultTitle: String

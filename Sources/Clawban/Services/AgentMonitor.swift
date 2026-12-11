@@ -328,7 +328,7 @@ final class AgentMonitor {
     /// Failures retry every few minutes and stop after a few attempts until the next launch.
     func settleDoneCards() async {
         let boards = store.boards
-        let masters = Set(boards.compactMap { $0.master?.threadID })
+        let masters = Set(boards.flatMap { [$0.master?.threadID, $0.minion?.threadID].compactMap { $0 } })
         var connected: Bool?
         for card in store.cardsWithAgents {
             guard let agent = card.agent, let board = boards.first(where: { $0.id == card.boardID }) else { continue }

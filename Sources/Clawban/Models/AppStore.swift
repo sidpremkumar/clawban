@@ -87,6 +87,8 @@ final class AppStore {
     }
     /// The master panel shows its Canvas tab instead of the chat (not persisted).
     var masterPanelShowsCanvas = false
+    /// The master panel shows the minion's thread (when the board has one) instead of the master chat (not persisted).
+    var masterPanelShowsMinion = false
     /// A one-line message for the user about something that happened in the background (e.g. a ticket that couldn't
     /// be linked after its sheet closed); shown as a dismissible banner on the board. Not persisted.
     var notice: String?
@@ -668,6 +670,12 @@ final class AppStore {
     func setMaster(_ master: MasterLink?, for boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
         live.boards[i].master = master
+        save()
+    }
+
+    func setMinion(_ minion: MasterLink?, for boardID: UUID) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        live.boards[i].minion = minion
         save()
     }
 

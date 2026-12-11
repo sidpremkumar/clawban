@@ -248,17 +248,26 @@ struct MasterPanel: View {
     @State private var starting = false
     @State private var startError: String?
     @State private var pickingThread = false
-    private var tab: Tab { store.masterPanelShowsCanvas ? .canvas : .chat }
-    private var tabBinding: Binding<Tab> { Binding(get: { tab }, set: { store.masterPanelShowsCanvas = $0 == .canvas }) }
+    @State private var startingMinion = false
+    private var tab: Tab {
+        store.masterPanelShowsCanvas ? .canvas : store.masterPanelShowsMinion && board.minion != nil ? .minion : .chat
+    }
+    private var tabBinding: Binding<Tab> {
+        Binding(get: { tab }, set: {
+            store.masterPanelShowsCanvas = $0 == .canvas
+            store.masterPanelShowsMinion = $0 == .minion
+        })
+    }
+    private var tabs: [Tab] { board.minion == nil ? [.chat, .canvas] : [.chat, .minion, .canvas] }
 
-    enum Tab: String { case chat = "Chat", canvas = "Canvas" }
+    enum Tab: String { case chat = "Chat", minion = "Minion", canvas = "Canvas" }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             if board.master != nil {
                 Picker("", selection: tabBinding) {
-                    ForEach([Tab.chat, .canvas], id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(tabs, id: \.self) { Text($0.rawValue).tag($0) }
                 }
                 .labelsHidden().pickerStyle(.segmented)
                 .padding(.horizontal, 12).padding(.bottom, 8)
@@ -272,6 +281,14 @@ struct MasterPanel: View {
                         .id(m.threadID)
                         .opacity(tab == .chat ? 1 : 0)
                         .allowsHitTesting(tab == .chat)
+                    if let minion = board.minion {
+                        MasterConversation(board: board, chat: MasterChat.forThread(minion.threadID),
+                                           openCanvas: { withAnimation(Theme.snappy) { store.masterPanelShowsCanvas = true } },
+                                           who: "minion")
+                            .id(minion.threadID)
+                            .opacity(tab == .minion ? 1 : 0)
+                            .allowsHitTesting(tab == .minion)
+                    }
                     if tab == .canvas { MasterCanvasSurface(board: board).background(Theme.column) }
                 }
             } else {
@@ -295,6 +312,13 @@ struct MasterPanel: View {
             if let m = board.master {
                 MasterStatusChip(chat: MasterChat.forThread(m.threadID))
             }
+            if let minion = board.minion {
+                HStack(spacing: 4) {
+                    Text("🤖").font(.system(size: 10))
+                    MasterStatusChip(chat: MasterChat.forThread(minion.threadID))
+                }
+                .help("The minion runs the board day to day and gets every board event")
+            }
             Spacer()
             if let m = board.master {
                 let chat = MasterChat.forThread(m.threadID)
@@ -305,6 +329,21 @@ struct MasterPanel: View {
                     Button("Use Another Thread…") { pickingThread = true }
                     Button("Start New Master Session") { Task { await startMaster() } }
                         .disabled(board.t3 == nil)
+                    Divider()
+                    if board.minion == nil {
+                        Button("Start Minion (runs the board for the master)") { Task { await startMinion() } }
+                            .disabled(board.t3 == nil || startingMinion)
+                    } else {
+                        Button("Open Minion in T3") {
+                            let chat = MasterChat.forThread(board.minion!.threadID)
+                            T3Client.open(link: chat.snapshot?.link ?? board.minion?.link)
+                        }
+                        Button("Remove Minion") {
+                            store.setMinion(nil, for: board.id)
+                            store.masterPanelShowsMinion = false
+                        }
+                    }
+                    Divider()
                     Button("Copy Board Link") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(DeepLink.board(board.id).string, forType: .string)
@@ -370,6 +409,17 @@ struct MasterPanel: View {
         .frame(maxWidth: .infinity)
     }
 
+    private func startMinion() async {
+        startingMinion = true
+        startError = nil
+        defer { startingMinion = false }
+        do {
+            _ = try await MasterSession.startMinion(boardID: board.id, store: store)
+        } catch {
+            store.notice = "Couldn't start the minion: " + error.localizedDescription
+        }
+    }
+
     private func startMaster() async {
         starting = true
         startError = nil
@@ -409,6 +459,8 @@ struct MasterConversation: View {
     var chat: MasterChat
     /// Shows the panel's Canvas tab.
     var openCanvas: () -> Void = {}
+    /// Who the composer talks to ("master" or "minion").
+    var who = "master"
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     @State private var draft = ""
@@ -594,7 +646,7 @@ struct MasterConversation: View {
                 ZStack(alignment: .topLeading) {
                     if draft.isEmpty {
                         Text(!images.isEmpty ? "Add a message, or just send the images"
-                             : chat.isActive ? "Message the master (queued until this turn ends)…" : "Message the master…")
+                             : chat.isActive ? "Message the \(who) (queued until this turn ends)…" : "Message the \(who)…")
                             .font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
                             .padding(.leading, 4).padding(.top, 1)
                             .allowsHitTesting(false)

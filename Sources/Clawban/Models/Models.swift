@@ -214,6 +214,9 @@ struct Board: Codable, Identifiable, Hashable {
     var t3: T3Link?
     /// Optional: older store files have no `master` key.
     var master: MasterLink?
+    /// The board's minion: a second T3 thread that runs the board day to day and gets every `[Clawban]` event, so the
+    /// master only talks with the user. Optional: older store files have no `minion` key, and most boards have none.
+    var minion: MasterLink?
     /// Optional: an emoji or image shown instead of `symbol`.
     var icon: BoardIcon?
     /// Send agent updates (needs input, PRs, finished, failed) to the master thread. nil means on.
@@ -248,6 +251,10 @@ struct Board: Codable, Identifiable, Hashable {
     var linkedCanvases: [LinkedCanvas] { canvases ?? [] }
     var boardCanvases: [MasterCanvas] { localCanvases ?? [] }
     var notifiesMaster: Bool { notifyMaster ?? true }
+    /// The thread that gets the board's `[Clawban]` events: the minion when there is one, else the master.
+    var eventsThreadID: String? { minion?.threadID ?? master?.threadID }
+    /// True for the board's master or minion thread.
+    func isCoordinator(_ threadID: String) -> Bool { master?.threadID == threadID || minion?.threadID == threadID }
     var agentPRLabels: [String] { prLabels ?? [] }
     /// New sessions on this Linear board get a Linear issue unless the user turned that off.
     var createsTicketsForSessions: Bool { createTicketForSessions ?? true }

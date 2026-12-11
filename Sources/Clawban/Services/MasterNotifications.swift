@@ -157,12 +157,12 @@ struct MasterNotifications {
         return "[Clawban] \(id)\"\(oneLine(card.title, limit: 60))\": \(describe(event)). Card: \(DeepLink.card(card.id).string)."
     }
 
-    /// The master thread to message about this card's agent, or nil (no master, notifications off, the
-    /// agent is the master itself, or the card is hands-off).
+    /// The thread to message about this card's agent: the board's minion when it has one, else its master. Nil when
+    /// there is neither, notifications are off, the agent is one of them, or the card is hands-off.
     static func masterThread(for card: Card, board: Board?, agent: CardAgent) -> String? {
         guard !card.isHandsOff, let board, board.notifiesMaster,
-              let master = board.master?.threadID, master != agent.threadID else { return nil }
-        return master
+              let target = board.eventsThreadID, !board.isCoordinator(agent.threadID) else { return nil }
+        return target
     }
 
     static func cardLabel(_ card: Card) -> String {
@@ -211,6 +211,23 @@ struct MasterNotifications {
         + "with the options and the one you'd pick), then wait for their answer. Clawban itself already notifies the user "
         + "when an agent needs their input and when a PR is green and ready for review. Report through your canvas "
         + "(clawban_canvas_publish, same id): status, what's left, diagrams. Keep chat replies short."
+
+    /// `operatingReminder` for a minion: it runs the board and reaches the user only through the master.
+    static let minionReminder = "How to work: you are this board's minion. Run it day to day on your own: handle every "
+        + "[Clawban] event, plan and tighten cards, start and steer agents, keep the canvas current. You don't talk to "
+        + "the user: when they need to know, decide or do something, send it to the master with clawban_tell_master "
+        + "(batched, with the options and the one you'd pick). Do what the master's [Master] messages ask."
+
+    /// `operatingReminder` for a master that has a minion: it talks with the user and leaves the board to the minion.
+    static let masterWithMinionReminder = "How to work: you talk with the user; the board's minion runs it day to day "
+        + "and gets every [Clawban] event. Pass the user's direction to the minion with clawban_tell_minion. Its "
+        + "[Minion] messages are what the user may need: tell them only what is theirs to know, decide or do "
+        + "(clawban_notify_user, and your canvas's \"what I need from you\"). Keep chat replies short."
+
+    static func reminder(board: Board, caller: String?) -> String {
+        guard board.minion != nil else { return operatingReminder }
+        return caller != nil && caller == board.minion?.threadID ? minionReminder : masterWithMinionReminder
+    }
 
     static func message(lines: [String]) -> String {
         lines.count == 1 ? lines[0] + " " + replyHint : (lines + [replyHint]).joined(separator: "\n")

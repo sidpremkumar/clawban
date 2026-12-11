@@ -59,6 +59,7 @@ enum T3Import {
         }
         for board in data.boards {
             if let m = board.master { out[key(m.threadID)] = .master(boardID: board.id, board: board.name) }
+            if let m = board.minion { out[key(m.threadID)] = .master(boardID: board.id, board: board.name) }
         }
         return out
     }
