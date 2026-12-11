@@ -173,7 +173,7 @@ private struct InboxRow: View {
                     Button("Open agent chat") { T3Client.open(link: link) }
                         .help("Open the card's agent thread in T3 Code")
                 }
-                if let link = store.board(boardID)?.minion?.link {
+                if let link = Self.minionLink(store.board(boardID)) {
                     Button("Open minion chat") { T3Client.open(link: link) }
                         .help("Open the minion's thread in T3 Code")
                 }
@@ -191,6 +191,15 @@ private struct InboxRow: View {
         .padding(8)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
+    }
+
+    /// The minion's stored link, else its thread id on the master's link (same T3 environment).
+    static func minionLink(_ board: Board?) -> String? {
+        guard let minion = board?.minion else { return nil }
+        if let link = minion.link { return link }
+        guard let master = board?.master?.link, let slash = master.lastIndex(of: "/") else { return nil }
+        let id = minion.threadID.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? minion.threadID
+        return String(master[...slash]) + id
     }
 
     private var cardAgentLink: String? {
