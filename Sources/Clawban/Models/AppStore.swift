@@ -669,14 +669,32 @@ final class AppStore {
 
     func setMaster(_ master: MasterLink?, for boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
-        live.boards[i].master = master
+        live.boards[i].master = Self.keepingVersion(master, of: live.boards[i].master)
         save()
     }
 
     func setMinion(_ minion: MasterLink?, for boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
-        live.boards[i].minion = minion
+        live.boards[i].minion = Self.keepingVersion(minion, of: live.boards[i].minion)
         save()
+    }
+
+    /// A link rebuilt for the same thread (e.g. its T3 link refreshed) keeps the instructions version it had, so the
+    /// thread isn't sent `MasterUpdates` again.
+    static func keepingVersion(_ new: MasterLink?, of old: MasterLink?) -> MasterLink? {
+        guard var new, let old, new.threadID == old.threadID, new.instructionsVersion == nil else { return new }
+        new.instructionsVersion = old.instructionsVersion
+        return new
+    }
+
+    /// Records that the board's master or minion `threadID` has been told about instructions up to `version`.
+    /// Does nothing when the thread is no longer the board's master or minion.
+    func setInstructionsVersion(_ version: Int, threadID: String, boardID: UUID) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        var changed = false
+        if live.boards[i].master?.threadID == threadID { live.boards[i].master?.instructionsVersion = version; changed = true }
+        if live.boards[i].minion?.threadID == threadID { live.boards[i].minion?.instructionsVersion = version; changed = true }
+        if changed { save() }
     }
 
     func deleteBoard(_ id: UUID) {

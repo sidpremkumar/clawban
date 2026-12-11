@@ -81,6 +81,13 @@ final class AgentMonitor {
     @ObservationIgnored private var lastMasterTitleCheck: Date?
     @ObservationIgnored private var masterTitleAttempts: [String: Date] = [:]
     nonisolated static let masterTitleCheckInterval: TimeInterval = 60
+    /// Whether Clawban can message T3 threads now; replaced in tests.
+    @ObservationIgnored var canMessageThreads: () -> Bool = { T3Client.isInstalled && !ClawbanApp.isDemo }
+    @ObservationIgnored private var lastInstructionCheck: Date?
+    @ObservationIgnored private var instructionAttempts: [String: Date] = [:]
+    nonisolated static let instructionCheckInterval: TimeInterval = 60
+    /// After a failed send, a thread's instruction update is retried no sooner than this.
+    nonisolated static let instructionRetry: TimeInterval = 5 * 60
     /// A rename T3 undoes (it regenerates titles) isn't fought over more often than this.
     nonisolated static let masterTitleRetry: TimeInterval = 10 * 60
     nonisolated private static let log = Logger(subsystem: "Clawban", category: "AgentMonitor")
@@ -452,6 +459,7 @@ final class AgentMonitor {
         labeler.retryDue()
         announceSettledReady()
         await reconcileMasterTitles()
+        await sendInstructionUpdates()
         await settleDoneCards()
         if targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {
             t3Reachable = FileManager.default.fileExists(atPath: T3Client.stateDBPath)
@@ -482,6 +490,53 @@ final class AgentMonitor {
             } catch {
                 Self.log.error("Couldn't retitle master thread \(threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
+        }
+    }
+
+    /// Masters and minions started before the instructions last changed get one `[Clawban]` message with what changed
+    /// for their role (`MasterUpdates`); then their link records the new version, so it's never sent twice. Checked at
+    /// most every minute; a failed send is retried after `instructionRetry`. A thread nothing applies to is just
+    /// marked current.
+    func sendInstructionUpdates() async {
+        let t = now()
+        if let last = lastInstructionCheck, t.timeIntervalSince(last) < Self.instructionCheckInterval { return }
+        lastInstructionCheck = t
+        guard canMessageThreads(), t3Reachable != false else { return }
+        let current = MasterUpdates.currentVersion
+        var due: [(boardID: UUID, threadID: String, message: String)] = []
+        for board in store.boards {
+            for link in [board.master, board.minion].compactMap({ $0 }) where (link.instructionsVersion ?? 0) < current {
+                guard let role = MasterUpdates.role(of: link.threadID, on: board) else { continue }
+                guard let message = MasterUpdates.message(since: link.instructionsVersion, board: board, role: role) else {
+                    store.setInstructionsVersion(current, threadID: link.threadID, boardID: board.id)
+                    continue
+                }
+                if let last = instructionAttempts[link.threadID], t.timeIntervalSince(last) < Self.instructionRetry { continue }
+                instructionAttempts[link.threadID] = t
+                due.append((board.id, link.threadID, message))
+            }
+        }
+        guard !due.isEmpty else { return }
+        let send = sendToThread
+        let sent = await withTaskGroup(of: (Int, Bool).self) { group in
+            for (i, item) in due.enumerated() {
+                group.addTask {
+                    do {
+                        try await send(item.threadID, item.message)
+                        return (i, true)
+                    } catch {
+                        Self.log.error("Couldn't send updated instructions to \(item.threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                        return (i, false)
+                    }
+                }
+            }
+            var ok: Set<Int> = []
+            for await (i, success) in group where success { ok.insert(i) }
+            return ok
+        }
+        for i in sent.sorted() {
+            store.setInstructionsVersion(current, threadID: due[i].threadID, boardID: due[i].boardID)
+            instructionAttempts[due[i].threadID] = nil
         }
     }
 

@@ -58,7 +58,8 @@ struct ComposerTextView: NSViewRepresentable {
         tv.autoresizingMask = [.width]
         tv.textContainer?.widthTracksTextView = true
         tv.registerForDraggedTypes([.fileURL, .png, .tiff])
-        tv.string = text
+        tv.pillFont = .systemFont(ofSize: fontSize)
+        tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: tv.textColor ?? .white))
         scroll.documentView = tv
         DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
         return scroll
@@ -67,13 +68,14 @@ struct ComposerTextView: NSViewRepresentable {
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? ComposerNSTextView else { return }
-        if tv.string != text, !tv.hasMarkedText() {
-            tv.string = text
+        if !tv.hasMarkedText(), tv.markdown != text {
+            tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: tv.textColor ?? .white))
+            tv.typingAttributes = ComposerPills.baseAttributes(font: tv.pillFont, color: tv.textColor ?? .white)
             context.coordinator.recalcHeight(tv)
         }
         if let req = cursorRequest, context.coordinator.lastCursorRequest != req.id {
             context.coordinator.lastCursorRequest = req.id
-            let loc = min(max(req.location, 0), (tv.string as NSString).length)
+            let loc = ComposerPills.viewOffset(in: tv.attributedString(), plain: max(req.location, 0))
             tv.setSelectedRange(NSRange(location: loc, length: 0))
         }
         if context.coordinator.lastFocusRequest != focusRequest {
@@ -95,14 +97,28 @@ struct ComposerTextView: NSViewRepresentable {
 
         func textDidChange(_ note: Notification) {
             guard let tv = note.object as? NSTextView else { return }
-            parent.text = tv.string
+            resetTypingAttributes(tv)
+            parent.text = (tv as? ComposerNSTextView)?.markdown ?? tv.string
             recalcHeight(tv)
-            parent.onCursorChange?(tv.string, tv.selectedRange().location)
+            reportCursor(tv)
         }
 
         func textViewDidChangeSelection(_ note: Notification) {
             guard let tv = note.object as? NSTextView, !tv.hasMarkedText() else { return }
-            parent.onCursorChange?(tv.string, tv.selectedRange().location)
+            resetTypingAttributes(tv)
+            reportCursor(tv)
+        }
+
+        /// Text typed next to a pill must not inherit the attachment.
+        private func resetTypingAttributes(_ tv: NSTextView) {
+            guard let c = tv as? ComposerNSTextView else { return }
+            tv.typingAttributes = ComposerPills.baseAttributes(font: c.pillFont, color: tv.textColor ?? .white)
+        }
+
+        /// The draft is markdown, so the cursor goes out as a markdown offset too.
+        private func reportCursor(_ tv: NSTextView) {
+            let md = (tv as? ComposerNSTextView)?.markdown ?? tv.string
+            parent.onCursorChange?(md, ComposerPills.plainOffset(in: tv.attributedString(), at: tv.selectedRange().location))
         }
 
         func textDidBeginEditing(_ notification: Notification) { parent.onFocusChange(true) }
@@ -154,6 +170,18 @@ struct ComposerTextView: NSViewRepresentable {
 
 final class ComposerNSTextView: NSTextView {
     weak var coordinator: ComposerTextView.Coordinator?
+    var pillFont: NSFont = .systemFont(ofSize: 12.5)
+
+    /// What the draft is: the text with each pill written back as its markdown link.
+    var markdown: String { ComposerPills.markdown(from: attributedString()) }
+
+    /// Copy and cut carry the markdown, not an attachment.
+    override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        let sel = selectedRange()
+        guard sel.length > 0 else { return false }
+        pboard.clearContents()
+        return pboard.setString(ComposerPills.markdown(from: attributedString().attributedSubstring(from: sel)), forType: .string)
+    }
 
     override func paste(_ sender: Any?) {
         if let c = coordinator, MainActor.assumeIsolated({ c.images(from: .general) }) { return }

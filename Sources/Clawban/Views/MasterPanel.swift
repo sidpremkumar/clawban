@@ -382,8 +382,9 @@ struct MasterPanel: View {
                 Button("Board Settings…") { editingBoard = board }
                     .buttonStyle(CardButtonStyle(prominent: true))
             } else {
-                Text("Start a T3 Code thread in \(board.t3!.projectTitle) that keeps this board current: plans work into "
-                     + "cards, keeps Linear in sync, starts agents when you ask and reports progress.")
+                Text("Start two T3 Code threads in \(board.t3!.projectTitle): a master you talk to, and a minion that "
+                     + "runs the board (plans work into cards, keeps Linear in sync, starts and steers agents) and "
+                     + "brings the master only what needs you.")
                     .multilineTextAlignment(.center).font(.callout).foregroundStyle(Theme.textDim)
                 Button {
                     Task { await startMaster() }
@@ -425,7 +426,10 @@ struct MasterPanel: View {
         startError = nil
         defer { starting = false }
         do {
-            _ = try await MasterSession.start(boardID: board.id, store: store)
+            let started = try await MasterSession.startWithMinion(boardID: board.id, store: store)
+            if let e = started.minionError {
+                store.notice = "Started the master without a minion. Couldn't start the minion: " + e.localizedDescription
+            }
         } catch {
             startError = error.localizedDescription
         }

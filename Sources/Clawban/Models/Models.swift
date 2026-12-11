@@ -135,6 +135,9 @@ struct MasterLink: Codable, Hashable {
     var threadID: String
     var link: String?
     var startedAt: Date = .now
+    /// The `MasterUpdates.currentVersion` of the instructions this thread has. nil (older store files, and threads
+    /// adopted rather than started by Clawban) means version 0: it gets every change since. See `MasterUpdates`.
+    var instructionsVersion: Int? = nil
 }
 
 /// A board's custom icon. Optional on Board so older store files decode; nil falls back to `symbol`.

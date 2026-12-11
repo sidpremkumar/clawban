@@ -91,3 +91,35 @@ final class MasterChatComposerTests: XCTestCase {
         }
     }
 }
+
+@MainActor
+final class ComposerPillsTests: XCTestCase {
+    private let font = NSFont.systemFont(ofSize: 12.5)
+    private let id1 = "A09DB16F-8F55-4C9D-88A1-AA9B7951F35A"
+    private let id2 = "B09DB16F-8F55-4C9D-88A1-AA9B7951F35B"
+
+    private func attr(_ s: String) -> NSAttributedString { ComposerPills.attributed(from: s, font: font, color: .white) }
+
+    func testRoundTripWithTextAroundAndTwoMentions() {
+        let md = "regarding [PLA-1 One](clawban://card/\(id1)) and [PLA-2 Two](clawban://card/\(id2)) please"
+        let a = attr(md)
+        XCTAssertEqual(a.length, "regarding ".count + 1 + " and ".count + 1 + " please".count)
+        XCTAssertEqual(ComposerPills.markdown(from: a), md)
+    }
+
+    func testNonCardLinkStaysText() {
+        let md = "see [docs](https://example.com) and [x](clawban://board/\(id1))"
+        let a = attr(md)
+        XCTAssertEqual(a.length, (md as NSString).length)
+        XCTAssertEqual(ComposerPills.markdown(from: a), md)
+    }
+
+    func testOffsetsMapBetweenViewAndMarkdown() {
+        let link = "[PLA-1 One](clawban://card/\(id1))"
+        let md = "a \(link) b"
+        let a = attr(md)
+        XCTAssertEqual(ComposerPills.plainOffset(in: a, at: 3), 2 + (link as NSString).length)
+        XCTAssertEqual(ComposerPills.viewOffset(in: a, plain: 2 + (link as NSString).length), 3)
+        XCTAssertEqual(ComposerPills.viewOffset(in: a, plain: (md as NSString).length), a.length)
+    }
+}

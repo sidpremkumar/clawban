@@ -213,17 +213,42 @@ enum MasterSession {
         return " Linked now: " + list.map { "\($0.title) (\($0.url.absoluteString), id `\($0.id)`)" }.joined(separator: "; ") + "."
     }
 
+    /// Starts a T3 thread: project id, title, prompt. Replaced in tests.
+    typealias ThreadStarter = (_ projectID: String, _ title: String, _ prompt: String) async throws -> (id: String, link: String?)
+    static let t3Start: ThreadStarter = {
+        try await T3Client.startThread(projectID: $0, title: $1, prompt: $2, baseBranch: nil, branch: nil)
+    }
+
     /// Starts a new master thread in the board's T3 project root (no worktree) and records it on the board.
-    static func start(boardID: UUID, store: AppStore) async throws -> MasterLink {
+    static func start(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start) async throws -> MasterLink {
         guard let board = store.board(boardID) else { throw T3Error(message: "That board no longer exists.") }
         guard let t3 = board.t3 else {
             throw T3Error(message: "Link the board to a T3 Code project in Board Settings first.")
         }
-        let result = try await T3Client.startThread(projectID: t3.projectID, title: MasterTitle.title(board: board),
-                                                    prompt: prompt(for: board), baseBranch: nil, branch: nil)
-        let master = MasterLink(threadID: result.id, link: result.link, startedAt: .now)
+        let result = try await startThread(t3.projectID, MasterTitle.title(board: board), prompt(for: board))
+        let master = MasterLink(threadID: result.id, link: result.link, startedAt: .now,
+                                instructionsVersion: MasterUpdates.currentVersion)
         store.setMaster(master, for: boardID)
         return master
+    }
+
+    /// The default way to start a board's master: a minion that runs the board, then the master the user talks to (its
+    /// prompt then has the master-with-minion role). A board that already has a minion keeps it. If the minion can't
+    /// be started the master still starts alone, and `minionError` says why; if the master fails, the minion stays.
+    static func startWithMinion(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start)
+        async throws -> (master: MasterLink, minionError: Error?) {
+        guard let board = store.board(boardID) else { throw T3Error(message: "That board no longer exists.") }
+        var minionError: Error?
+        if board.minion == nil {
+            do {
+                // No handover: any master the board has now is about to be replaced by one whose prompt knows the minion.
+                _ = try await startMinion(boardID: boardID, store: store, startThread: startThread, send: { _, _ in })
+            } catch {
+                minionError = error
+            }
+        }
+        let master = try await start(boardID: boardID, store: store, startThread: startThread)
+        return (master, minionError)
     }
 
     static let minionMarker = "[🤖 minion]"
@@ -231,16 +256,16 @@ enum MasterSession {
     /// Starts the board's minion (in the board's T3 project root, like the master) and records it. From then on the
     /// board's `[Clawban]` events go to the minion. A running master is told about the split, since its starting
     /// prompt predates it.
-    static func startMinion(boardID: UUID, store: AppStore,
+    static func startMinion(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start,
                             send: (_ threadID: String, _ message: String) async throws -> Void = { try await T3Client.send(threadID: $0, message: $1) })
         async throws -> MasterLink {
         guard let board = store.board(boardID) else { throw T3Error(message: "That board no longer exists.") }
         guard let t3 = board.t3 else {
             throw T3Error(message: "Link the board to a T3 Code project in Board Settings first.")
         }
-        let result = try await T3Client.startThread(projectID: t3.projectID, title: "\(minionMarker): \(board.name)",
-                                                    prompt: prompt(for: board, role: .minion), baseBranch: nil, branch: nil)
-        let minion = MasterLink(threadID: result.id, link: result.link, startedAt: .now)
+        let result = try await startThread(t3.projectID, "\(minionMarker): \(board.name)", prompt(for: board, role: .minion))
+        let minion = MasterLink(threadID: result.id, link: result.link, startedAt: .now,
+                                instructionsVersion: MasterUpdates.currentVersion)
         store.setMinion(minion, for: boardID)
         if let master = store.board(boardID)?.master {
             try? await send(master.threadID, handover)
