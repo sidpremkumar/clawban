@@ -26,6 +26,14 @@ final class AgentMonitor {
     /// agent has stopped: right after a push GitHub briefly reports only the first checks (all green) before the
     /// rest register, and an agent that is still working may push more.
     @ObservationIgnored private var readySince: [String: Date] = [:]
+    /// Thread id → the id of the latest message the user typed into it, as last seen (`reportUserMessages`).
+    @ObservationIgnored private var seenUserMessage: [String: String] = [:]
+    /// When a thread's agent last had its question answered: that answer is told as `.answered`, not again as a message.
+    @ObservationIgnored private var answeredAt: [String: Date] = [:]
+    /// The latest message the user typed into each thread themselves; replaced in tests.
+    @ObservationIgnored var userMessages: @Sendable (_ threadIDs: [String]) -> [String: T3UserMessages.Message] = {
+        T3UserMessages.latest(threadIDs: $0)
+    }
     @ObservationIgnored var readySettle: TimeInterval = 120
     @ObservationIgnored var masterBatchDelay: Duration = .seconds(5)
     /// Sends a message to a T3 thread; replaced in tests.
@@ -278,6 +286,10 @@ final class AgentMonitor {
         do {
             try await T3Client.send(threadID: threadID, message: message)
             lastError = nil
+            if let card = store.card(cardID), let agent = card.agent,
+               let master = MasterNotifications.masterThread(for: card, board: store.board(card.boardID), agent: agent) {
+                queueForMaster(master, MasterNotifications.line(for: card, .userMessaged(message, via: "Clawban, on the card")))
+            }
             await refresh(cardID: cardID)
         } catch {
             lastError = error.localizedDescription
@@ -458,6 +470,7 @@ final class AgentMonitor {
         }
         labeler.retryDue()
         announceSettledReady()
+        await reportUserMessages()
         await reconcileMasterTitles()
         await sendInstructionUpdates()
         await settleDoneCards()
@@ -726,6 +739,7 @@ final class AgentMonitor {
         var lines: [String] = []
         for event in events {
             if case .answered = event {
+                answeredAt[agent.threadID] = now()
                 // The reply is read from the thread, so it reaches the master a moment later.
                 let read = lastUserReply, threadID = agent.threadID
                 Task { [weak self] in
@@ -744,6 +758,7 @@ final class AgentMonitor {
     /// it does or when its checks start failing. Hands-off cards keep the master out, but the user is still told.
     func prDetailsChanged(old: PRDetails?, new: PRDetails) {
         if !PRTransition.isReady(new) { readySince[new.url] = nil }
+        reportPRChanges(old: old, new: new)
         guard let transition = PRTransition.between(old: old, new: new, baseline: startupPRs.contains(new.url)),
               let card = store.cardsWithAgents.first(where: { $0.agent?.pullRequests.contains { $0.url == new.url } == true }),
               let agent = card.agent else { return }
@@ -758,6 +773,49 @@ final class AgentMonitor {
         }
         guard let master = MasterNotifications.masterThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
         queueForMaster(master, MasterNotifications.line(for: card, event))
+    }
+
+    /// Review, queue, merge and close changes GitHub reports go to the board's minion (or master) when the card's
+    /// agent isn't watching the PR; a watching agent sees them itself and its finish is told as usual. A merge is
+    /// told whether or not it watches, once, whichever of GitHub and T3 reports it first.
+    private func reportPRChanges(old: PRDetails?, new: PRDetails) {
+        let set = PRChange.between(old: old, new: new)
+        guard set.merged || !set.changes.isEmpty,
+              let card = store.cardsWithAgents.first(where: { $0.agent?.pullRequests.contains { $0.url == new.url } == true }),
+              let agent = card.agent,
+              let master = MasterNotifications.masterThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
+        let ref = agent.pullRequests.first { $0.url == new.url } ?? PullRequestRef(number: new.number, url: new.url)
+        if set.merged {
+            if masterState.claimMerged(cardID: card.id, threadID: agent.threadID, number: ref.number) {
+                queueForMaster(master, MasterNotifications.line(for: card, .prMerged(ref)))
+            }
+            return
+        }
+        guard !PRChange.isWatched(ref.number, by: agent) else { return }
+        for change in set.changes {
+            queueForMaster(master, MasterNotifications.line(for: card, .prChanged(ref, title: new.title, change)))
+        }
+    }
+
+    /// Messages the user typed to a card's agent themselves (in T3, not through the master or minion) go to the board's
+    /// minion (or master), so it isn't working blind around them. Answers to an agent's question are told as `.answered`.
+    func reportUserMessages() async {
+        var targets: [String: (card: Card, master: String)] = [:]
+        for card in store.cardsWithAgents {
+            guard let agent = card.agent,
+                  let master = MasterNotifications.masterThread(for: card, board: store.board(card.boardID), agent: agent) else { continue }
+            targets[agent.threadID] = (card, master)
+        }
+        guard !targets.isEmpty else { return }
+        let read = userMessages, ids = Array(targets.keys)
+        let latest = await Task.detached { read(ids) }.value
+        let fresh = T3UserMessages.newMessages(latest: latest, seen: &seenUserMessage)
+        let at = now()
+        for (thread, message) in fresh.sorted(by: { $0.key < $1.key }) {
+            guard let target = targets[thread] else { continue }
+            if let answered = answeredAt[thread], at.timeIntervalSince(answered) < 120 { continue }
+            queueForMaster(target.master, MasterNotifications.line(for: target.card, .userMessaged(message.text, via: "T3")))
+        }
     }
 
     private func announceReady(card: Card, ref: PullRequestRef, details: PRDetails) -> MasterEvent {

@@ -15,6 +15,40 @@ enum MasterEvent: Hashable {
     case prReady(PullRequestRef, title: String?)
     /// A PR's checks started failing. Told to the master only. Sent from the PR cache, not by `observe`.
     case prChecksFailing(PullRequestRef, title: String?)
+    /// GitHub reports a review or queue change on a PR its agent isn't watching. Sent from the PR cache.
+    case prChanged(PullRequestRef, title: String?, PRChange)
+    /// The user messaged the card's agent themselves, not through the master or minion (`via`: "T3", "Clawban").
+    case userMessaged(String, via: String)
+}
+
+/// A change on a PR that the agent's own PR watch would otherwise be the only one to see.
+enum PRChange: Hashable {
+    case approved, changesRequested, queued, closed
+
+    /// What changed between two GitHub looks at a PR. Nothing the first time a PR is seen (state that already
+    /// existed isn't news). Merges are `PRChangeSet.merged`, told through `.prMerged`.
+    static func between(old: PRDetails?, new: PRDetails) -> PRChangeSet {
+        guard let old else { return PRChangeSet() }
+        if new.state == "merged" { return PRChangeSet(merged: old.state != "merged") }
+        if new.state == "closed" { return PRChangeSet(changes: old.state == "open" ? [.closed] : []) }
+        guard new.state == "open" else { return PRChangeSet() }
+        var out: [PRChange] = []
+        if new.review == .approved && old.review != .approved { out.append(.approved) }
+        if new.review == .changesRequested && old.review != .changesRequested { out.append(.changesRequested) }
+        if new.inMergeQueue && !old.inMergeQueue { out.append(.queued) }
+        return PRChangeSet(changes: out)
+    }
+
+    /// Whether the agent's thread is watching PR `number` (T3 holds it with a PR watch, e.g. "Watching PR #12").
+    static func isWatched(_ number: Int, by agent: CardAgent) -> Bool {
+        guard let label = agent.backgroundWork, label.hasPrefix("Watching PR") else { return false }
+        return label.range(of: "#\(number)(?![0-9])", options: .regularExpression) != nil
+    }
+}
+
+struct PRChangeSet: Equatable {
+    var merged = false
+    var changes: [PRChange] = []
 }
 
 /// What a change in a PR's GitHub details means for the card's agent and its master.
@@ -54,6 +88,12 @@ struct MasterNotifications {
     /// Record a starting point without reporting anything (e.g. an agent Clawban just started).
     mutating func setBaseline(cardID: UUID, agent: CardAgent) {
         lastSeen[cardID] = agent
+    }
+
+    /// Claim reporting PR `number` merged for this card's thread, shared with `observe` so a merge that T3 and GitHub
+    /// both report is told once. Returns false when it was already told.
+    mutating func claimMerged(cardID: UUID, threadID: String, number: Int) -> Bool {
+        sent.insert("\(cardID)|\(threadID)|merged|\(number)").inserted
     }
 
     mutating func forget(cardID: UUID) {
@@ -145,6 +185,28 @@ struct MasterNotifications {
             return "PR #\(pr.number)\(titled(title)) has failing checks: \(pr.url). If its agent is still working it may "
                 + "already be on it (`clawban_read_agent`); if it has finished or stalled, send it feedback to fix the "
                 + "checks. Ask the user only if the failure is theirs to decide"
+        case .prChanged(let pr, let title, let change):
+            let name = "PR #\(pr.number)\(titled(title))"
+            switch change {
+            case .approved:
+                return "\(name) was approved: \(pr.url). Its agent isn't watching the PR, so nothing will act on this "
+                    + "unless you do: work out the next step (merge if the plan says so and it's not the user's call, "
+                    + "or bring it to the user when merging is theirs) and update the board and canvas"
+            case .changesRequested:
+                return "a reviewer requested changes on \(name): \(pr.url). Its agent isn't watching the PR: read the "
+                    + "review (`gh pr view \(pr.number) --comments`), then send the agent the feedback to address "
+                    + "(`clawban_send_to_agent`); bring it to the user only if the review needs their judgment"
+            case .queued:
+                return "\(name) entered the merge queue: \(pr.url). Just note it on the board and canvas"
+            case .closed:
+                return "\(name) was closed without merging: \(pr.url). Its agent isn't watching it. Find out whether "
+                    + "that was intended (the PR's comments, the agent); if it's unclear, bring it to the user, and "
+                    + "update the card"
+            }
+        case .userMessaged(let text, let via):
+            return "the user messaged the agent directly (in \(via), not through you) — \"\(oneLine(text, limit: 600))\". "
+                + "Take it as their direction for this card: update the card, plan and canvas so you aren't working "
+                + "against it, and don't repeat it to the agent"
         case .failed(let m, let fix):
             let fix = fix.hasSuffix(".") ? String(fix.dropLast()) : fix
             return "agent failed — \"\(oneLine(m, limit: 600))\". Suggested fix: \(fix)"

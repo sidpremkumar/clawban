@@ -121,7 +121,7 @@ enum MasterSession {
             with `clawban_read_agent`, then follow up with `clawban_send_to_agent` if it needs feedback. **Never answer an \
             agent's question to the user.** When an agent needs input, the user answers it in T3 themselves: note it on \
             the canvas and move on. `clawban_send_to_agent` refuses while an agent waits on the user. Once they answer, \
-            Clawban messages you what they said: update the board and canvas if it changes anything.
+            Clawban messages you what they said: update the board and canvas if it changes anything. \(outsideSignals)
             """
         case .masterWithMinion:
             return """
@@ -204,8 +204,15 @@ enum MasterSession {
         agent's question to the user.** When an agent needs input, the user answers it themselves in T3: tell them it \
         is waiting (with the card link) and stop. `clawban_send_to_agent` refuses while an agent waits on the user. \
         Once they answer, Clawban messages you what they said: note it, update the board and canvas if it changes \
-        anything, and don't repeat it to the agent.
+        anything, and don't repeat it to the agent. \(outsideSignals)
         """
+
+    /// What `[Clawban]` events tell beyond the agents' own runs. Part of the events paragraph; `MasterUpdates` v2.
+    static let outsideSignals = "Clawban also tells you when a PR is approved, gets changes requested, enters the merge "
+        + "queue, merges or is closed while its agent isn't watching it (nothing else will act on those: steer the agent "
+        + "with the review, move the plan on, or bring it to the user when it's theirs to do), and when the user messages "
+        + "a card's agent directly instead of through you (take it as their direction for that card: update the card, "
+        + "plan and canvas so you don't work against it, and don't repeat it to the agent)."
 
     private static func canvasLines(_ board: Board) -> String {
         let list = board.linkedCanvases
