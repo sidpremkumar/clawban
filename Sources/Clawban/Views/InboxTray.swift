@@ -203,7 +203,7 @@ private struct InboxRow: View {
     }
 
     private var cardAgentLink: String? {
-        item.cardID.flatMap { store.card($0) }?.agent?.link
+        item.linkedCardID.flatMap { store.card($0) }?.agent?.link
     }
 
     private var header: some View {
@@ -218,7 +218,7 @@ private struct InboxRow: View {
                 Text(InboxActions.age(of: item, now: .now)).font(.system(size: 10)).foregroundStyle(Theme.textFaint)
             }
             HStack(spacing: 8) {
-                if let id = item.cardID, let card = store.card(id) { cardChip(card) }
+                if let id = item.linkedCardID, let card = store.card(id) { cardChip(card) }
                 if hasMessage {
                     Button { withAnimation(Theme.snappy) { showMessage.toggle() } } label: {
                         HStack(spacing: 3) {

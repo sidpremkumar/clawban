@@ -110,7 +110,7 @@ enum InboxActions {
     /// What the master hears during a lull about items that came in: one line each, and where the details are.
     static func digestMessage(_ items: [InboxItem], boardID: UUID, cards: [Card]) -> String {
         let lines = items.map { item -> String in
-            let card = item.cardID.flatMap { id in cards.first { $0.id == id } }
+            let card = item.linkedCardID.flatMap { id in cards.first { $0.id == id } }
             return "- [\(item.kind.label)] \(item.summary)" + (card.map { " (\(label($0)) \(DeepLink.card($0.id).string))" } ?? "")
         }
         let count = items.count == 1 ? "1 new item" : "\(items.count) new items"
@@ -165,7 +165,7 @@ enum InboxActions {
     @MainActor
     static func discuss(_ item: InboxItem, boardID: UUID, store: AppStore, send: Send) async throws {
         guard let master = store.board(boardID)?.master else { throw Failure.noMaster }
-        let card = item.cardID.flatMap { store.card($0) }
+        let card = item.linkedCardID.flatMap { store.card($0) }
         try await send(master.threadID, discussMessage(item, card: card))
     }
 

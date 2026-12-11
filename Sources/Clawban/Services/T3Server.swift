@@ -74,6 +74,15 @@ enum T3Server {
         return c
     }
 
+    /// A message that steers the thread's running turn now (what "Send now" does on a queued message in T3). With no
+    /// run active, T3 just starts one. T3 picks the run to steer from `deliveryIntent`.
+    static func sendNowCommand(threadID: String, message: String, commandID: String = UUID().uuidString.lowercased(),
+                               messageID: String = UUID().uuidString.lowercased()) -> [String: Any] {
+        ["type": "message.dispatch", "commandId": commandID, "threadId": threadID, "messageId": messageID,
+         "text": message, "attachments": [Any](), "createdBy": "agent", "creationSource": "mcp",
+         "deliveryIntent": "steer", "dispatchMode": ["type": "queue_after_active"]]
+    }
+
     static func dispatchFrame(command: [String: Any], requestID: String) throws -> String {
         let frame: [String: Any] = ["_tag": "Request", "id": requestID, "tag": "orchestration.dispatchCommand",
                                     "payload": command, "headers": [Any]()]
@@ -124,6 +133,10 @@ enum T3Server {
 
     static func setSettled(_ settled: Bool, threadID: String) async throws {
         try await dispatch(settleCommand(threadID: threadID, settled: settled))
+    }
+
+    static func sendNow(threadID: String, message: String) async throws {
+        try await dispatch(sendNowCommand(threadID: threadID, message: message))
     }
 
     static func setTitle(_ title: String, threadID: String) async throws {

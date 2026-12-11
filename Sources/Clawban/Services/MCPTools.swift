@@ -43,6 +43,8 @@ final class ToolRouter {
     var t3Projects: () -> [T3Project] = { T3Client.projects() }
     /// T3 calls the agent tools make; replaced in tests.
     var t3Send: (_ threadID: String, _ message: String) async throws -> Void = { try await T3Client.send(threadID: $0, message: $1) }
+    /// Steers the thread's running turn right away instead of queueing behind it.
+    var t3SendNow: (_ threadID: String, _ message: String) async throws -> Void = { try await T3Server.sendNow(threadID: $0, message: $1) }
     var t3Conversation: (_ threadID: String, _ messages: Int) async throws -> (snapshot: T3ThreadSnapshot, messages: [T3Message]) = {
         try await T3Client.conversation(threadID: $0, messages: $1)
     }
@@ -408,7 +410,12 @@ final class ToolRouter {
                  + "agent's questions to the user: refused while the agent is waiting for the user's answer (the user "
                  + "answers in T3 themselves). Errors if the card has no agent. Refused on hands-off cards.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
-                  "message": str("The message to send to the agent's thread.")],
+                  "message": str("The message to send to the agent's thread."),
+                  "deliver": enumStr(["queue", "now"], "queue (default): the message waits for the agent's current turn "
+                                     + "to end, then becomes its next turn. now: it steers the running turn right away, like "
+                                     + "\"Send now\" in T3. Use now only when waiting would do harm: the agent is about to "
+                                     + "do something that must not happen (publish, push, merge, delete) or is heading the "
+                                     + "wrong way and every minute costs work. Otherwise queue.")],
                  required: ["card", "message"]),
             tool("clawban_read_agent",
                  "Read the T3 agent on a card: status, whether it needs input, branch, PRs, and its last messages "
@@ -1523,16 +1530,29 @@ final class ToolRouter {
                             + "have. Tell the user it is waiting for them (clawban_read_agent shows the question). "
                             + DeepLink.card(card.id).markdown)
         }
-        do {
-            try await t3Send(agent.threadID, message)
-        } catch {
-            throw ToolError("Couldn't send to thread \(agent.threadID): \(error.localizedDescription). Is T3 Code running?")
+        var how = ""
+        if (args["deliver"] as? String) == "now" {
+            do {
+                try await t3SendNow(agent.threadID, message)
+                how = " It steers the agent's current turn right away."
+            } catch {
+                try await sendQueued(agent.threadID, message)
+                how = " Couldn't send it right away (\(error.localizedDescription)), so it is queued behind the agent's current turn."
+            }
+        } else {
+            try await sendQueued(agent.threadID, message)
         }
         await agents?.refresh(cardID: card.id)
         let now = store.card(card.id) ?? card
         let board = store.board(now.boardID)
-        return result("Sent to the agent on \"\(now.title)\" (thread \(agent.threadID)). \(DeepLink.card(now.id).markdown)",
+        return result("Sent to the agent on \"\(now.title)\" (thread \(agent.threadID)).\(how) \(DeepLink.card(now.id).markdown)",
                       board.map { cardInfo(now, board: $0, includeNotes: false) } ?? ["id": now.id.uuidString])
+    }
+
+    private func sendQueued(_ threadID: String, _ message: String) async throws {
+        do { try await t3Send(threadID, message) } catch {
+            throw ToolError("Couldn't send to thread \(threadID): \(error.localizedDescription). Is T3 Code running?")
+        }
     }
 
     /// `clawban_tell_master`: the minion puts an item in the user's Inbox (the master isn't messaged). Decisions and

@@ -352,6 +352,19 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(sent.first?.0, "t-1")
         XCTAssertEqual(sent.first?.1, "Use option B")
 
+        // deliver: now steers the running turn; if T3 refuses, it falls back to the queue.
+        var steered: [String] = []
+        r.t3SendNow = { _, m in steered.append(m) }
+        let now = await call(r, "clawban_send_to_agent", ["card": card.id.uuidString, "message": "Stop, don't republish", "deliver": "now"])
+        XCTAssertFalse(now.isError, now.text)
+        XCTAssertEqual(steered, ["Stop, don't republish"])
+        XCTAssertEqual(sent.count, 1, "Not also queued")
+        r.t3SendNow = { _, _ in throw T3Error(message: "T3 isn't running.") }
+        let fallback = await call(r, "clawban_send_to_agent", ["card": card.id.uuidString, "message": "Stop again", "deliver": "now"])
+        XCTAssertFalse(fallback.isError, fallback.text)
+        XCTAssertTrue(fallback.text.contains("queued"), fallback.text)
+        XCTAssertEqual(sent.last?.1, "Stop again")
+
         let detach = await call(r, "clawban_detach_agent", ["card": card.id.uuidString])
         XCTAssertFalse(detach.isError, detach.text)
         XCTAssertNil(store.card(card.id)?.agent)

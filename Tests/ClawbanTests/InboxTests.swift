@@ -563,4 +563,14 @@ final class InboxTests: XCTestCase {
         let soloMessage = try XCTUnwrap(MasterUpdates.message(since: nil, board: soloBoard, role: .master))
         XCTAssertEqual(soloMessage.components(separatedBy: "**Draw what you tell the user.**").count, 2)
     }
+
+    func testCardIsReadFromALinkInTheMessage() {
+        let id = UUID()
+        var item = InboxItem(kind: .action, summary: "s", detail: "Merge it. Card: clawban://card/\(id.uuidString)")
+        XCTAssertEqual(item.linkedCardID, id)
+        let other = UUID()
+        item.cardID = other
+        XCTAssertEqual(item.linkedCardID, other, "An explicit card wins")
+        XCTAssertNil(InboxItem(kind: .fyi, summary: "s", detail: "no link").linkedCardID)
+    }
 }

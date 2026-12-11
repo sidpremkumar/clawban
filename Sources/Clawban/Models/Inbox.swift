@@ -51,6 +51,18 @@ struct InboxItem: Codable, Identifiable, Hashable {
     /// When it went out in an `[Clawban] Inbox while it was quiet` digest to the master.
     var digestedAt: Date?
 
+    /// The card it's about: `cardID`, else the first `clawban://card/<id>` link in the message (the minion often
+    /// leaves `card` out and just links it).
+    var linkedCardID: UUID? {
+        if let cardID { return cardID }
+        for text in [detail, summary] {
+            guard let r = text.range(of: "clawban://card/") else { continue }
+            let id = text[r.upperBound...].prefix(36)
+            if let uuid = UUID(uuidString: String(id)) { return uuid }
+        }
+        return nil
+    }
+
     var isOpen: Bool { resolvedAt == nil }
     var choices: [Option] { options ?? [] }
 

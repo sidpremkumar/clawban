@@ -2,6 +2,17 @@ import XCTest
 @testable import Clawban
 
 final class T3ServerTests: XCTestCase {
+    func testSendNowCommandSteersTheRunningTurn() {
+        let c = T3Server.sendNowCommand(threadID: "th-1", message: "Stop", commandID: "c1", messageID: "m1")
+        XCTAssertEqual(c["type"] as? String, "message.dispatch")
+        XCTAssertEqual(c["threadId"] as? String, "th-1")
+        XCTAssertEqual(c["messageId"] as? String, "m1")
+        XCTAssertEqual(c["text"] as? String, "Stop")
+        XCTAssertEqual(c["deliveryIntent"] as? String, "steer")
+        XCTAssertEqual(c["createdBy"] as? String, "agent")
+        XCTAssertNoThrow(try T3Server.dispatchFrame(command: c, requestID: "1"))
+    }
+
     func testSettleAndUnsettleCommands() {
         let settle = T3Server.settleCommand(threadID: "th-1", settled: true, commandID: "c1")
         XCTAssertEqual(settle["type"] as? String, "thread.settle")
