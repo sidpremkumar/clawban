@@ -34,10 +34,50 @@ final class DueTodayTests: XCTestCase {
         linear.saveKey("test-key-not-real")
         let a = DueTodayAutomation(store: store, linear: linear)
         a.fetch = { _, _, _ in issues }
+        a.fetchStates = { _, _ in [:] }
         a.today = { day }
         var started: [UUID] = []
         a.startMaster = { started.append($0) }
         return (a, { started })
+    }
+
+    private func state(_ id: String, _ name: String, _ type: String, _ pos: Double) -> LinearState {
+        let json = "{\"id\":\"\(id)\",\"name\":\"\(name)\",\"type\":\"\(type)\",\"position\":\(pos),\"color\":\"#123456\"}"
+        return try! JSONDecoder().decode(LinearState.self, from: Data(json.utf8))
+    }
+
+    func testNewBoardCopiesLinearStatesAndPlacesCardsByState() async throws {
+        let store = AppStore(fileURL: fileURL)
+        let json = """
+        {"id":"7","identifier":"ENG-7","title":"R","priority":0,"url":"https://linear.app/x","updatedAt":"2026-12-10T10:00:00.000Z",
+         "state":{"id":"s3","name":"In Review","type":"started"},"team":{"id":"t","key":"ENG","name":"Eng"},"dueDate":"2026-12-10"}
+        """
+        let inReview = try JSONDecoder().decode(LinearIssueDetail.self, from: Data(json.utf8))
+        let (a, _) = automation(store, issues: [issue("1"), inReview])
+        a.fetchStates = { _, ids in
+            XCTAssertEqual(ids, ["t"])
+            return ["t": [self.state("s5", "Done", "completed", 4), self.state("s1", "Todo", "unstarted", 1),
+                          self.state("s3", "In Review", "started", 3), self.state("s2", "In Progress", "started", 2),
+                          self.state("s6", "Canceled", "canceled", 5)]]
+        }
+        let out = try await a.run()
+        XCTAssertEqual(out.board.columns.map(\.name), ["Todo", "In Progress", "In Review", "Done", "Canceled"])
+        XCTAssertEqual(out.board.columns.map(\.role), [.todo, .inProgress, .review, .done, .canceled])
+        XCTAssertTrue(out.board.columns.last!.hidden)
+        func columnName(_ identifier: String) -> String? {
+            let card = store.cards(in: out.board.id).first { $0.linearIssue?.identifier == identifier }
+            return out.board.columns.first { $0.id == card?.columnID }?.name
+        }
+        XCTAssertEqual(columnName("ENG-1"), "Todo")
+        XCTAssertEqual(columnName("ENG-7"), "In Review")
+    }
+
+    func testStatesFailureKeepsPersonalColumns() async throws {
+        let store = AppStore(fileURL: fileURL)
+        let (a, _) = automation(store, issues: [issue("1")])
+        a.fetchStates = { _, _ in throw LinearError(message: "offline") }
+        let out = try await a.run()
+        XCTAssertEqual(out.board.columns.map(\.name), ["To Do", "Doing", "Done"])
     }
 
     func testBuildsBoardWithCardsMostUrgentFirstThenTopsUpWithoutDuplicates() async throws {
@@ -137,6 +177,7 @@ final class BoardSectionTests: XCTestCase {
         let issue = try JSONDecoder().decode(LinearIssueDetail.self, from: Data(json.utf8))
         var askedDay = ""
         a.fetch = { _, day, _ in askedDay = day; return [issue] }
+        a.fetchStates = { _, _ in [:] }
         let out = try await a.run(day: "2026-12-12", name: "Friday push", instructions: nil, startMasterIfNew: false)
         XCTAssertEqual(askedDay, "2026-12-12")
         XCTAssertEqual(out.board.name, "Friday push")
@@ -191,7 +232,7 @@ final class LinearStateMappingTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         let store = AppStore(fileURL: url)
         var moved: [(String, ColumnRole)] = []
-        store.onReferencedIssueMoved = { moved.append(($0.identifier, $1)) }
+        store.onReferencedIssueMoved = { issue, role, _ in moved.append((issue.identifier, role)) }
         let board = store.addBoardQuietly(Board(name: "Personal", columns: Board.personalColumns()))
         let todo = board.column(for: .todo)!
         var card = store.addCard(title: "Ref", boardID: board.id, columnID: todo.id)!

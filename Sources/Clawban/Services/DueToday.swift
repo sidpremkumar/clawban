@@ -41,6 +41,36 @@ enum DueToday {
         return b
     }
 
+    /// Columns that copy Linear's workflow states: the union of the teams' states by name, in workflow order
+    /// (triage, backlog, unstarted, started, completed, canceled, then Linear's own order). Empty when there are none,
+    /// so the caller keeps the personal columns.
+    static func columns(from teamStates: [[LinearState]]) -> [BoardColumn] {
+        let typeOrder = ["triage", "backlog", "unstarted", "started", "completed", "canceled"]
+        var seen = Set<String>()
+        var states: [LinearState] = []
+        for team in teamStates {
+            for s in team where seen.insert(s.name.lowercased()).inserted { states.append(s) }
+        }
+        states.sort {
+            let a = typeOrder.firstIndex(of: $0.type) ?? typeOrder.count
+            let b = typeOrder.firstIndex(of: $1.type) ?? typeOrder.count
+            return (a, $0.position) < (b, $1.position)
+        }
+        return states.map { s in
+            let role = ColumnRole(linearType: s.type, name: s.name)
+            return BoardColumn(name: s.name, role: role, colorHex: s.color, hidden: role == .canceled)
+        }
+    }
+
+    /// The column a ticket belongs in: the one named like its Linear state, else the first with the state's role.
+    static func column(for issue: LinearIssueDetail, in board: Board) -> UUID? {
+        if let named = board.columns.first(where: { $0.name.caseInsensitiveCompare(issue.state.name) == .orderedSame }) {
+            return named.id
+        }
+        let role = ColumnRole(linearType: issue.state.type, name: issue.state.name)
+        return board.columns.first { $0.role == role && !$0.hidden }?.id
+    }
+
     static func inheritedBoard(in boards: [Board], excludingDay day: String) -> Board? {
         let earlier = boards.filter { $0.dueToday != nil && $0.dueToday?.day != day && $0.t3 != nil }
             .max { ($0.dueToday?.day ?? "") < ($1.dueToday?.day ?? "") }
@@ -71,6 +101,10 @@ final class DueTodayAutomation {
     /// Fetches the tickets; replaced in tests.
     @ObservationIgnored var fetch: (_ key: String, _ day: String, _ overdue: Bool) async throws -> [LinearIssueDetail] = { key, day, overdue in
         try await LinearClient(apiKey: key).dueIssues(day: day, includeOverdue: overdue)
+    }
+    /// The workflow states of the teams the tickets belong to (to copy as columns); replaced in tests.
+    @ObservationIgnored var fetchStates: (_ key: String, _ teamIDs: [String]) async throws -> [String: [LinearState]] = { key, ids in
+        try await LinearClient(apiKey: key).teamStates(teamIDs: ids)
     }
     /// Starts a master on a board; replaced in tests.
     @ObservationIgnored var startMaster: ((_ boardID: UUID) async throws -> Void)?
@@ -120,6 +154,12 @@ final class DueTodayAutomation {
                 let given = MasterInstructions.clean(instructions) ?? DueTodaySettings.instructions
                 let inherit = DueToday.inheritedBoard(in: store.data.boards, excludingDay: day)
                 var new = DueToday.newBoard(day: day, includeOverdue: includeOverdue, instructions: given, inheriting: inherit)
+                // Copy Linear's states as columns so cards sit where they are in Linear and moves can follow.
+                let teamIDs = Array(Set(issues.map(\.team.id))).sorted()
+                if !teamIDs.isEmpty, let states = try? await fetchStates(key, teamIDs) {
+                    let cols = DueToday.columns(from: teamIDs.compactMap { states[$0] })
+                    if !cols.isEmpty { new.columns = cols }
+                }
                 if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { new.name = name }
                 if let t3 { new.t3 = t3 }
                 board = store.addBoardQuietly(new)

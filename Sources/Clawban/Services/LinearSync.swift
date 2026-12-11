@@ -37,18 +37,20 @@ final class LinearSync {
         self.store = store
         self.apiKey = Keychain.get("linear-api-key")
         store.onLocalLinearChange = { [weak self] in self?.scheduleSoon() }
-        store.onReferencedIssueMoved = { [weak self] issue, role in
-            Task { [weak self] in await self?.followMove(issue: issue, role: role) }
+        store.onReferencedIssueMoved = { [weak self] issue, role, name in
+            Task { [weak self] in await self?.followMove(issue: issue, role: role, columnName: name) }
         }
     }
 
     /// A card that only references a Linear issue (personal boards, like Due Today) moved to a column: set the issue
     /// to the matching workflow state of its team. A team without such a state, or a refusal, leaves Linear as it is.
-    func followMove(issue: CardLinear, role: ColumnRole) async {
+    func followMove(issue: CardLinear, role: ColumnRole, columnName: String) async {
         guard let client else { return }
         do {
             let states = try await client.issueTeamStates(issueID: issue.issueID)
-            guard let state = role.linearState(in: states) else {
+            // A state named like the column wins (the Due Today board copies the team's states); else the column's role.
+            guard let state = states.first(where: { $0.name.caseInsensitiveCompare(columnName) == .orderedSame })
+                ?? role.linearState(in: states) else {
                 Self.log("\(issue.identifier): no Linear state for \(role.label)")
                 return
             }

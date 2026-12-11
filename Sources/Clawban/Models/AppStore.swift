@@ -101,7 +101,7 @@ final class AppStore {
     @ObservationIgnored var onLocalLinearChange: (() -> Void)?
     /// A card on a personal board that references a Linear issue moved to a column with this role: Linear's state
     /// should follow. (Cards on Linear boards are pushed by the sync instead.)
-    @ObservationIgnored var onReferencedIssueMoved: ((_ issue: CardLinear, _ role: ColumnRole) -> Void)?
+    @ObservationIgnored var onReferencedIssueMoved: ((_ issue: CardLinear, _ role: ColumnRole, _ columnName: String) -> Void)?
 
     init(fileURL: URL? = nil) {
         let url = fileURL ?? AppStore.defaultFileURL()
@@ -511,7 +511,7 @@ final class AppStore {
         batch {
             for issue in fresh {
                 let order = (live.cards.filter { $0.boardID == boardID }.map(\.sortOrder).max() ?? -1) + 1
-                guard let card = try? LinearImport.card(from: issue, board: board, columnID: nil, sortOrder: order) else { continue }
+                guard let card = try? LinearImport.card(from: issue, board: board, columnID: DueToday.column(for: issue, in: board), sortOrder: order) else { continue }
                 live.cards.append(card)
                 added.append(card)
             }
@@ -933,8 +933,8 @@ final class AppStore {
         guard fromColumn != columnID else { save(); return }
         if let b = cardBoard { touched(b, syncing: syncs) }
         if !syncs, let b = cardBoard, !b.isLinear, live.cards[i].linear == nil, let ref = live.cards[i].importedFrom,
-           let role = b.columns.first(where: { $0.id == columnID })?.role {
-            onReferencedIssueMoved?(ref, role)
+           let column = b.columns.first(where: { $0.id == columnID }) {
+            onReferencedIssueMoved?(ref, column.role, column.name)
         }
     }
 

@@ -323,6 +323,22 @@ struct LinearClient {
             .sorted { $0.position < $1.position }
     }
 
+    /// The workflow states of each of the given teams, in the team's order.
+    func teamStates(teamIDs: [String]) async throws -> [String: [LinearState]] {
+        struct R: Decodable {
+            struct T: Decodable { struct C: Decodable { var nodes: [LinearState] }; var states: C }
+            var team: T
+        }
+        let q = """
+        query($id: String!) { team(id: $id) { states(first: 100) { nodes { id name type position color } } } }
+        """
+        var out: [String: [LinearState]] = [:]
+        for id in teamIDs {
+            out[id] = try await query(q, variables: ["id": id], as: R.self).team.states.nodes.sorted { $0.position < $1.position }
+        }
+        return out
+    }
+
     /// Only change the workflow state of an issue.
     func setIssueState(id: String, stateID: String) async throws {
         struct R: Decodable { struct P: Decodable { var success: Bool }; var issueUpdate: P }
