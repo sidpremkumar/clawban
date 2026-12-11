@@ -122,6 +122,7 @@ enum MasterSession {
             agent's question to the user.** When an agent needs input, the user answers it in T3 themselves: note it on \
             the canvas and move on. `clawban_send_to_agent` refuses while an agent waits on the user. Once they answer, \
             Clawban messages you what they said: update the board and canvas if it changes anything. \(outsideSignals)
+            **Subtasks.** \(subtasksGuidance)
             """
         case .masterWithMinion:
             return """
@@ -205,6 +206,7 @@ enum MasterSession {
         is waiting (with the card link) and stop. `clawban_send_to_agent` refuses while an agent waits on the user. \
         Once they answer, Clawban messages you what they said: note it, update the board and canvas if it changes \
         anything, and don't repeat it to the agent. \(outsideSignals)
+        **Subtasks.** \(subtasksGuidance)
         """
 
     /// What `[Clawban]` events tell beyond the agents' own runs. Part of the events paragraph; `MasterUpdates` v2.
@@ -213,6 +215,15 @@ enum MasterSession {
         + "with the review, move the plan on, or bring it to the user when it's theirs to do), and when the user messages "
         + "a card's agent directly instead of through you (take it as their direction for that card: update the card, "
         + "plan and canvas so you don't work against it, and don't repeat it to the agent)."
+
+    /// How parent tickets and their subtasks work. For the threads that plan and start work; `MasterUpdates` v3.
+    static let subtasksGuidance = "Cards can be subtasks of other cards (Linear sub-issues, or a parent set with "
+        + "`clawban_update_card`); `clawban_get_board` and `clawban_board_status` show each card's `parent` and a parent's "
+        + "`subtasks`. A parent ticket is the sum of its subtasks: the work happens on the subtasks, one agent each, and "
+        + "normally you never start a T3 agent on the parent (`clawban_start_agent` refuses unless you pass `parent_ok`). "
+        + "The parent's column follows its subtasks: In Progress once any subtask is started, Done when all are done "
+        + "(canceled ones don't count), and you move it, since Clawban doesn't. When new work comes up under a parent, "
+        + "plan it as subtasks (Linear sub-issues when the parent is in Linear) rather than as one big card."
 
     private static func canvasLines(_ board: Board) -> String {
         let list = board.linkedCanvases

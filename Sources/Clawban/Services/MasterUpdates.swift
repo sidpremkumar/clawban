@@ -13,7 +13,7 @@ enum MasterUpdates {
         var text: String
     }
 
-    static let currentVersion = 2
+    static let currentVersion = 3
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MasterSession.drawInChat),
@@ -21,6 +21,7 @@ enum MasterUpdates {
         Entry(version: 1, applies: { _, role in role == .masterWithMinion }, text: minionSplit),
         // Only the thread that gets the board's events hears about new ones.
         Entry(version: 2, applies: { _, role in role != .masterWithMinion }, text: "**More `[Clawban]` events.** " + MasterSession.outsideSignals),
+        Entry(version: 3, applies: { _, role in role != .masterWithMinion }, text: "**Subtasks.** " + MasterSession.subtasksGuidance),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's master nor its minion.

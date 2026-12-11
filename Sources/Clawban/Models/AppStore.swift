@@ -74,21 +74,49 @@ final class AppStore {
     var needingUserIDs: [UUID] = []
     var selectedBoardID: UUID?
     var selectedCardID: UUID?
-    /// Boards whose master chat panel is open (not persisted). Each board has its own, so opening it on one board
-    /// leaves the others closed.
-    private(set) var masterPanelBoards: Set<UUID> = []
-    /// Whether the selected board's master chat panel is open.
+    /// Each board's master panel: open or closed, its tab, its width. Boards not listed have a new board's (closed,
+    /// Chat). Saved to `panelDefaults` on every change (see `MasterPanelStates`).
+    private(set) var masterPanels: [UUID: MasterPanelState] = [:]
+    /// Where `masterPanels` is saved; nil keeps it in memory only.
+    @ObservationIgnored private let panelDefaults: UserDefaults?
+
+    /// The board's master panel state.
+    func masterPanel(for boardID: UUID) -> MasterPanelState { masterPanels[boardID] ?? MasterPanelState() }
+
+    /// Changes the board's master panel state and saves it (only when something changed).
+    func updateMasterPanel(for boardID: UUID, _ change: (inout MasterPanelState) -> Void) {
+        var state = masterPanel(for: boardID)
+        change(&state)
+        guard state != masterPanel(for: boardID) else { return }
+        masterPanels[boardID] = state
+        if let panelDefaults { MasterPanelStates.save(masterPanels, to: panelDefaults) }
+    }
+
+    /// Opens the board's master panel on `tab`.
+    func openMasterPanel(for boardID: UUID, tab: MasterPanelTab) {
+        updateMasterPanel(for: boardID) { $0.isOpen = true; $0.tab = tab }
+    }
+
+    /// The board's master panel width: the one the user dragged it to, else the width saved before widths were per
+    /// board, else the ideal. Clamped to the panel's limits (not to the window; the view does that).
+    func masterPanelWidth(for boardID: UUID) -> CGFloat {
+        if let w = masterPanel(for: boardID).width { return PanelWidth.master.clamp(CGFloat(w)) }
+        return panelDefaults.map { PanelWidth.master.saved(in: $0) } ?? PanelWidth.master.ideal
+    }
+
+    func setMasterPanelWidth(_ width: CGFloat, for boardID: UUID) {
+        let w = Double(PanelWidth.master.clamp(width).rounded())
+        updateMasterPanel(for: boardID) { $0.width = w }
+    }
+
+    /// Whether the selected board's master panel is open.
     var masterPanelOpen: Bool {
-        get { selectedBoardID.map { masterPanelBoards.contains($0) } ?? false }
+        get { selectedBoardID.map { masterPanel(for: $0).isOpen } ?? false }
         set {
             guard let id = selectedBoardID else { return }
-            if newValue { masterPanelBoards.insert(id) } else { masterPanelBoards.remove(id) }
+            updateMasterPanel(for: id) { $0.isOpen = newValue }
         }
     }
-    /// The master panel shows its Canvas tab instead of the chat (not persisted).
-    var masterPanelShowsCanvas = false
-    /// The master panel shows the minion's thread (when the board has one) instead of the master chat (not persisted).
-    var masterPanelShowsMinion = false
     /// A one-line message for the user about something that happened in the background (e.g. a ticket that couldn't
     /// be linked after its sheet closed); shown as a dismissible banner on the board. Not persisted.
     var notice: String?
@@ -105,9 +133,12 @@ final class AppStore {
     /// should follow. (Cards on Linear boards are pushed by the sync instead.)
     @ObservationIgnored var onReferencedIssueMoved: ((_ issue: CardLinear, _ role: ColumnRole, _ columnName: String) -> Void)?
 
-    init(fileURL: URL? = nil) {
+    /// `panelDefaults` is where each board's master panel state is saved; nil (the default) uses the app's defaults
+    /// for the app's own store file and keeps it in memory for any other file (tests).
+    init(fileURL: URL? = nil, panelDefaults: UserDefaults? = nil) {
         let url = fileURL ?? AppStore.defaultFileURL()
         self.fileURL = url
+        self.panelDefaults = panelDefaults ?? (fileURL == nil ? AppDefaults.current : nil)
         self.iconsDirectory = url.deletingLastPathComponent().appendingPathComponent("icons", isDirectory: true)
         self.canvasesDirectory = url.deletingLastPathComponent().appendingPathComponent("canvases", isDirectory: true)
         if let raw = try? Data(contentsOf: url) {
@@ -124,6 +155,7 @@ final class AppStore {
             storage = AppData()
         }
         if live.boards.isEmpty { seed() }
+        if let panelDefaults = self.panelDefaults { masterPanels = MasterPanelStates.load(from: panelDefaults) }
         selectedBoardID = live.boards.sorted { $0.sortOrder < $1.sortOrder }.first?.id
         refreshAggregates()
     }
@@ -134,6 +166,7 @@ final class AppStore {
         fileURL = other.fileURL
         iconsDirectory = other.iconsDirectory
         canvasesDirectory = other.canvasesDirectory
+        panelDefaults = nil
         storage = other.storage
         selectedBoardID = other.selectedBoardID
         selectedCardID = other.selectedCardID
@@ -704,6 +737,10 @@ final class AppStore {
             live.cards.removeAll { $0.boardID == id }
         }
         if selectedBoardID == id { selectedBoardID = boards.first?.id }
+        if masterPanels[id] != nil {
+            masterPanels[id] = nil
+            if let panelDefaults { MasterPanelStates.save(masterPanels, to: panelDefaults) }
+        }
         save()
     }
 

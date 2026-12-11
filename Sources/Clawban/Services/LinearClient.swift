@@ -33,6 +33,8 @@ struct LinearState: Decodable, Identifiable, Hashable {
 
 struct LinearIssue: Decodable, Identifiable {
     struct Ref: Decodable { var id: String }
+    /// The issue this one is a sub-issue of.
+    struct Parent: Decodable, Hashable { var id: String; var identifier: String }
     struct Labels: Decodable {
         struct L: Decodable { var name: String }
         var nodes: [L]
@@ -50,6 +52,8 @@ struct LinearIssue: Decodable, Identifiable {
     var state: Ref
     var project: Ref?
     var labels: Labels?
+    /// Nil for a top-level issue (and when a response leaves it out).
+    var parent: Parent?
 }
 
 /// One issue in full, for importing it as a card or using it as an agent prompt.
@@ -76,6 +80,8 @@ struct LinearIssueDetail: Decodable, Identifiable {
     var labels: LinearIssue.Labels?
     /// "2026-12-31". Optional: older fixtures and responses may leave it out.
     var dueDate: String?
+    /// The issue this one is a sub-issue of; nil for a top-level one.
+    var parent: LinearIssue.Parent?
     /// Only fetched when asked for.
     var comments: Comments?
 
@@ -179,7 +185,7 @@ struct LinearClient {
           issues(first: 100, after: $after, filter: $filter) {
             nodes {
               id identifier title description priority url updatedAt dueDate sortOrder archivedAt
-              state { id } project { id } labels { nodes { name } }
+              state { id } project { id } labels { nodes { name } } parent { id identifier }
             }
             pageInfo { hasNextPage endCursor }
           }
@@ -217,7 +223,7 @@ struct LinearClient {
           issues(first: 100, after: $after, filter: $filter) {
             nodes {
               id identifier title description priority url updatedAt dueDate
-              state { id name type } team { id key name } project { id } labels { nodes { name } }
+              state { id name type } team { id key name } project { id } labels { nodes { name } } parent { id identifier }
             }
             pageInfo { hasNextPage endCursor }
           }
@@ -248,7 +254,7 @@ struct LinearClient {
         query($id: String!, $withComments: Boolean!) {
           issue(id: $id) {
             id identifier title description priority url updatedAt dueDate
-            state { id name type } team { id key name } project { id } labels { nodes { name } }
+            state { id name type } team { id key name } project { id } labels { nodes { name } } parent { id identifier }
             comments(first: 50) @include(if: $withComments) { nodes { body createdAt user { name } } }
           }
         }

@@ -13,10 +13,9 @@ struct BoardView: View {
     @State private var addRequest: UUID?
     @State private var prPanelOpen = false
     @State private var panelLayout = CardPanelLayout()
-    /// The master panel's measured width (divider included), once it has been shown.
-    @State private var masterWidth: CGFloat?
-    /// Whether the selected canvas has made room for the open master panel (see `canvasInset`).
-    @State private var canvasMakesRoom = false
+    /// The master panel's measured width (divider included) and its board, while it is shown and, after it
+    /// closes, until it has slid out (see `masterInset`).
+    @State private var masterRoom: MasterRoom?
     @State private var quickTaskOpen = false
     @State private var canvasSheetOpen = false
     @State private var importTarget: ColumnTarget?
@@ -29,19 +28,16 @@ struct BoardView: View {
     @State private var switchThreadTarget: PRLabelsTarget?
     @State private var resyncOpen = false
 
-    /// The room the selected canvas leaves on its trailing edge for the master panel. Before the panel was
-    /// ever measured, its saved width, so the first open doesn't snap a frame late.
+    /// The room the selected canvas leaves on its trailing edge for the master panel, which sits beside the
+    /// board in it, never over it. The room never animates (that would re-lay out the board every frame): on open
+    /// the board narrows at once and the panel slides into the room; on close the panel slides out of it and the
+    /// board widens once it has gone. Before the panel is measured, the board's saved width, so the first open
+    /// doesn't snap a frame late.
     private var masterInset: CGFloat {
+        if let room = masterRoom, room.board == board.id { return room.width }
         guard store.masterPanelOpen else { return 0 }
-        return masterWidth ?? PanelWidth.master.clamp(PanelWidth.master.saved(), available: panelLayout.safe.width) + 1
+        return PanelWidth.master.clamp(store.masterPanelWidth(for: board.id), available: panelLayout.safe.width) + 1
     }
-
-    /// The selected canvas's room for the master panel. It never animates (that would re-lay out the board every
-    /// frame), so making room as the panel starts to slide in would leave an empty strip of window background
-    /// until the panel got there. Instead the panel slides in over the board and the canvas makes room once it
-    /// has landed; on close the room goes at once, under the panel that's sliding out. Either way the board
-    /// reflows once, hidden by the opaque panel.
-    private var canvasInset: CGFloat { canvasMakesRoom ? masterInset : 0 }
     /// About when `Theme.springy` (the toggle's animation) has landed.
     private static let masterSlide: Duration = .milliseconds(400)
 
@@ -59,8 +55,9 @@ struct BoardView: View {
         @Bindable var store = store
         // Canvases of recent boards stay built and hidden, so a switch is a show/hide. The toolbar, search
         // field and sheets are one set, so switching doesn't re-lay out the window's toolbar either.
-        // The master panel floats over the trailing edge and only the selected canvas makes room for it
-        // (trailing inset), so opening or closing it never changes the size the hidden canvases are offered.
+        // The master panel sits in the room the selected canvas leaves on its trailing edge (trailing inset).
+        // Only the selected canvas makes room, so opening or closing it never changes the size the hidden
+        // canvases are offered.
         canvases
             // The canvas's ScrollView stretches under the stats bar (safe-area expansion), so its own frame
             // is too big; the card panel docks to this area (minus the master panel), clipped to the safe frame.
@@ -74,15 +71,18 @@ struct BoardView: View {
                 if store.masterPanelOpen {
                     MasterPanelColumn(board: board, editingBoard: $editingBoard, layout: panelLayout)
                         .frame(maxHeight: .infinity)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { Perf.hit("geo.masterWidth"); masterWidth = $0 }
-                        // Opaque all the way, so the board (not the window background) is what it slides over.
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { [boardID = board.id] w in
+                            Perf.hit("geo.masterWidth")
+                            masterRoom = MasterRoom(board: boardID, width: w)
+                        }
                         .transition(.move(edge: .trailing))
                 }
             }
             .task(id: store.masterPanelOpen) {
-                guard store.masterPanelOpen else { canvasMakesRoom = false; return }
+                // Closed: keep the room until the panel has slid out of it.
+                guard !store.masterPanelOpen, masterRoom != nil else { return }
                 try? await Task.sleep(for: Self.masterSlide)
-                if !Task.isCancelled { canvasMakesRoom = true }
+                if !Task.isCancelled, !store.masterPanelOpen { masterRoom = nil }
             }
         .background(Theme.canvas)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.safe"); panelLayout.safe = $0 }
@@ -108,6 +108,8 @@ struct BoardView: View {
             filter = BoardFilter()
             if prPanelOpen { prPanelOpen = false }
             addRequest = nil
+            // The new board's panel (open or not) is its own; a panel sliding out on the old one doesn't hold room.
+            if masterRoom?.board != board.id { masterRoom = nil }
         }
         .onChange(of: store.allBoardIDs) { _, ids in
             alive.prune(keeping: Set(ids))
@@ -217,8 +219,8 @@ struct BoardView: View {
                             .environment(linear))
                     // Outside the hosting view, so the canvas takes its new size in the same layout pass as
                     // the panel, not whenever the hosted graph next updates.
-                    .padding(.trailing, active ? canvasInset : 0)
-                    .animation(nil, value: canvasInset)
+                    .padding(.trailing, active ? masterInset : 0)
+                    .animation(nil, value: masterInset)
                     .opacity(active ? 1 : 0)
                     .allowsHitTesting(active)
                     .accessibilityHidden(!active)
@@ -250,6 +252,12 @@ struct BoardView: View {
             Banner(text: notice, symbol: "link.badge.plus", tint: Theme.amber, onDismiss: { store.notice = nil })
         }
     }
+}
+
+/// The room a board's master panel takes beside it: the panel's measured width, divider included.
+private struct MasterRoom: Equatable {
+    var board: UUID
+    var width: CGFloat
 }
 
 struct Banner: View {
@@ -623,7 +631,8 @@ struct CardRowView: View {
         let _ = Perf.hit("body.CardRowView")
         if let card = store.card(cardID) {
             let isDragged = drag.cardID == cardID
-            CardView(card: card, board: board, isSelected: store.selectedCardID == cardID)
+            CardView(card: card, board: board, isSelected: store.selectedCardID == cardID,
+                     relations: store.summary(for: board.id).relations[cardID])
                 .equatable()
                 .background { if !floating { FrameProbe(registry: drag.frames, role: .card(cardID)) } }
                 .opacity(isDragged ? 0 : 1)
@@ -744,12 +753,14 @@ struct CardView: View, Equatable {
     var board: Board
     var floating = false
     var isSelected = false
+    /// This card's parent and subtasks, from the board's `BoardSummary.relations`; nil for a card with neither.
+    var relations: CardRelations?
 
     /// With `.equatable()`: a parent re-evaluating with the same card doesn't re-run the body. Of the board only what
     /// a card renders counts (its columns, T3 project and whether it's a Linear board), so sync stamps and
     /// the like don't redraw every card.
     nonisolated static func == (a: CardView, b: CardView) -> Bool {
-        a.card == b.card && a.floating == b.floating && a.isSelected == b.isSelected
+        a.card == b.card && a.floating == b.floating && a.isSelected == b.isSelected && a.relations == b.relations
             && a.board.id == b.board.id && a.board.columns == b.board.columns && a.board.t3 == b.board.t3
             && a.board.isLinear == b.board.isLinear
     }
@@ -767,6 +778,7 @@ struct CardView: View, Equatable {
         let _ = Perf.hit("body.CardView")
         VStack(alignment: .leading, spacing: 8) {
             titleRow
+            if let relations { HStack(spacing: 5) { SubtaskChips(relations: relations) } }
             chips
             if hasProject || card.agent != nil { StagePipeline(card: card, role: role, starting: starting, yourTurn: yourTurn) }
             statusLine

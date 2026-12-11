@@ -12,7 +12,7 @@ struct BoardCanvasButton: View {
         let local = board.boardCanvases
         Menu {
             if !local.isEmpty {
-                Button { withAnimation(Theme.springy) { store.masterPanelShowsCanvas = true; store.masterPanelOpen = true } } label: {
+                Button { withAnimation(Theme.springy) { store.openMasterPanel(for: board.id, tab: .canvas) } } label: {
                     Label("Show the Master's Canvas", systemImage: "rectangle.on.rectangle.angled")
                 }
                 if !list.isEmpty { Divider() }
@@ -39,7 +39,7 @@ struct BoardCanvasButton: View {
             Label("Canvas", systemImage: list.isEmpty && local.isEmpty ? "rectangle.on.rectangle" : "rectangle.on.rectangle.fill")
         } primaryAction: {
             if !local.isEmpty {
-                withAnimation(Theme.springy) { store.masterPanelShowsCanvas = true; store.masterPanelOpen = true }
+                withAnimation(Theme.springy) { store.openMasterPanel(for: board.id, tab: .canvas) }
             } else if let first = list.first { NSWorkspace.shared.open(first.url) } else { link() }
         }
         .help(list.isEmpty ? "Link a Vitalize canvas to track this board"

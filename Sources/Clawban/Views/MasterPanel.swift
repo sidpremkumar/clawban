@@ -191,21 +191,21 @@ struct MasterStatusLabel: View {
 }
 
 /// The master panel with its leading divider, which drags to resize it. Its own view, so a drag
-/// re-evaluates only this, not BoardView.
+/// re-evaluates only this (and the board's room for it), not the board's canvas. The width is the board's own.
 struct MasterPanelColumn: View {
+    @Environment(AppStore.self) private var store
     var board: Board
     @Binding var editingBoard: Board?
     var layout: CardPanelLayout
 
     private static let size = PanelWidth.master
-    @AppStorage(PanelWidth.master.key, store: AppDefaults.current) private var storedWidth = Double(PanelWidth.master.ideal)
-    /// The width while the divider is dragged; committed to storage when the drag ends.
+    /// The width while the divider is dragged; saved as the board's width when the drag ends.
     @State private var liveWidth: CGFloat?
     @State private var dragStartWidth: CGFloat?
 
     /// Capped by the board area (canvas plus this panel), so a width saved in a bigger window still fits.
     private var width: CGFloat {
-        liveWidth ?? Self.size.clamp(CGFloat(storedWidth), available: layout.safe.width)
+        liveWidth ?? Self.size.clamp(store.masterPanelWidth(for: board.id), available: layout.safe.width)
     }
 
     var body: some View {
@@ -234,7 +234,7 @@ struct MasterPanelColumn: View {
                                                       available: layout.safe.width)
                     }
                     .onEnded { _ in
-                        if let w = liveWidth { storedWidth = Double(w.rounded()) }
+                        if let w = liveWidth { store.setMasterPanelWidth(w, for: board.id) }
                         liveWidth = nil
                         dragStartWidth = nil
                     })
@@ -249,18 +249,21 @@ struct MasterPanel: View {
     @State private var startError: String?
     @State private var pickingThread = false
     @State private var startingMinion = false
+    /// The board's saved tab; Minion reads as Chat while the board has no minion.
     private var tab: Tab {
-        store.masterPanelShowsCanvas ? .canvas : store.masterPanelShowsMinion && board.minion != nil ? .minion : .chat
+        let saved = store.masterPanel(for: board.id).tab
+        return saved == .minion && board.minion == nil ? .chat : saved
     }
     private var tabBinding: Binding<Tab> {
-        Binding(get: { tab }, set: {
-            store.masterPanelShowsCanvas = $0 == .canvas
-            store.masterPanelShowsMinion = $0 == .minion
-        })
+        Binding(get: { tab }, set: { t in store.updateMasterPanel(for: board.id) { $0.tab = t } })
     }
     private var tabs: [Tab] { board.minion == nil ? [.chat, .canvas] : [.chat, .minion, .canvas] }
 
-    enum Tab: String { case chat = "Chat", minion = "Minion", canvas = "Canvas" }
+    typealias Tab = MasterPanelTab
+
+    private func showCanvas() {
+        withAnimation(Theme.snappy) { store.updateMasterPanel(for: board.id) { $0.tab = .canvas } }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -277,13 +280,13 @@ struct MasterPanel: View {
                 // The chat stays built under the canvas, so a half-typed message survives a tab switch.
                 ZStack {
                     MasterConversation(board: board, chat: MasterChat.forThread(m.threadID),
-                                       openCanvas: { withAnimation(Theme.snappy) { store.masterPanelShowsCanvas = true } })
+                                       openCanvas: showCanvas)
                         .id(m.threadID)
                         .opacity(tab == .chat ? 1 : 0)
                         .allowsHitTesting(tab == .chat)
                     if let minion = board.minion {
                         MasterConversation(board: board, chat: MasterChat.forThread(minion.threadID),
-                                           openCanvas: { withAnimation(Theme.snappy) { store.masterPanelShowsCanvas = true } },
+                                           openCanvas: showCanvas,
                                            who: "minion")
                             .id(minion.threadID)
                             .opacity(tab == .minion ? 1 : 0)
@@ -340,7 +343,7 @@ struct MasterPanel: View {
                         }
                         Button("Remove Minion") {
                             store.setMinion(nil, for: board.id)
-                            store.masterPanelShowsMinion = false
+                            store.updateMasterPanel(for: board.id) { if $0.tab == .minion { $0.tab = .chat } }
                         }
                     }
                     Divider()
@@ -357,7 +360,7 @@ struct MasterPanel: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
             }
-            Button { withAnimation(Theme.springy) { store.masterPanelOpen = false } } label: {
+            Button { withAnimation(Theme.springy) { store.updateMasterPanel(for: board.id) { $0.isOpen = false } } } label: {
                 Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textDim)
             }
             .buttonStyle(.plain)

@@ -84,6 +84,7 @@ enum LinearImport {
         card.priority = Priority(rawValue: issue.priority) ?? .none
         card.labels = issue.labelNames
         card.dueDate = LinearDates.fromDay(issue.dueDate)
+        card.parentIdentifier = issue.parent?.identifier
         card.sortOrder = sortOrder
         return card
     }
@@ -144,6 +145,8 @@ enum LinearImport {
         c.priority = Priority(rawValue: issue.priority) ?? .none
         c.dueDate = LinearDates.fromDay(issue.dueDate)
         c.labels = issue.labelNames
+        c.parentIdentifier = issue.parent?.identifier
+        c.parentCardID = nil
         if let column = board.columns.first(where: { $0.linearStateID == issue.state.id })?.id, column != c.columnID {
             c.sortOrder = topSortOrder(column)
             let from = c.columnID
@@ -164,6 +167,7 @@ enum LinearImport {
         var c = card
         c.importedFrom = CardLinear(issueID: issue.id, identifier: issue.identifier, url: issue.url,
                                     remoteUpdatedAt: LinearDates.parse(issue.updatedAt))
+        if let parent = issue.parent?.identifier { c.parentIdentifier = parent; c.parentCardID = nil }
         if useTicketTitle {
             c.title = issue.title
             // The thread's title would replace the ticket's.

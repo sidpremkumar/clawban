@@ -534,6 +534,12 @@ struct Card: Codable, Identifiable, Hashable {
     var autoMoveOffByMove: Bool?
     /// The card's last column change: where to, and what did it. Shown in the card panel; also in moves.log.
     var lastMove: CardMove?
+    /// The Linear identifier of the issue this card is a sub-issue of (`PLA-123`). Set by sync and import from the
+    /// issue's `parent`, so it is there even when the parent isn't on the board. Optional so older store files decode.
+    var parentIdentifier: String?
+    /// A parent card on the same board, for cards whose parent isn't a Linear issue. Set by `clawban_update_card`
+    /// (never on cards synced with Linear, whose parent comes from Linear). Optional so older store files decode.
+    var parentCardID: UUID?
 
     var isHandsOff: Bool { masterHandsOff == true }
     /// The labels this card's PRs get on `board`.

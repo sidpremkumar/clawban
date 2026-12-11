@@ -276,6 +276,12 @@ final class LinearSync {
                 let labels = issue.labels?.nodes.map(\.name) ?? []
 
                 if let i = data.cards.firstIndex(where: { $0.linear?.issueID == issue.id }) {
+                    // The parent link isn't an edit: it follows Linear even for a card with unpushed edits, and for
+                    // cards whose `updatedAt` hasn't moved since before parents were read.
+                    if data.cards[i].parentIdentifier != issue.parent?.identifier {
+                        data.cards[i].parentIdentifier = issue.parent?.identifier
+                        data.cards[i].parentCardID = nil
+                    }
                     var c = data.cards[i]
                     if c.dirty || c.pendingArchive { continue }
                     if let known = c.linear?.remoteUpdatedAt, let remoteDate, remoteDate <= known { continue }
@@ -311,7 +317,8 @@ final class LinearSync {
                         dueDate: LinearDates.fromDay(issue.dueDate), labels: labels,
                         sortOrder: issue.sortOrder ?? 0, updatedAt: remoteDate ?? .now,
                         linear: CardLinear(issueID: issue.id, identifier: issue.identifier, url: issue.url,
-                                           remoteUpdatedAt: remoteDate)))
+                                           remoteUpdatedAt: remoteDate),
+                        parentIdentifier: issue.parent?.identifier))
                 }
             }
 

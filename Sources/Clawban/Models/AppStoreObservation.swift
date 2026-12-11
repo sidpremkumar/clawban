@@ -28,6 +28,7 @@ final class BoardSummary {
         var hasAgentOrT3 = false
         var firstLinearURL: String?
         var prRefs: [PRRef] = []
+        var relations: [UUID: CardRelations] = [:]
 
         /// `cards` are the board's cards that aren't pending archive, in store order.
         init(board: Board, cards: [Card]) {
@@ -39,6 +40,10 @@ final class BoardSummary {
             hasAgentOrT3 = cards.contains { $0.agent != nil || $0.t3 != nil }
             firstLinearURL = cards.compactMap(\.linear).first?.url
             prRefs = cards.flatMap { c in (c.agent?.pullRequests ?? []).map { PRRef(cardID: c.id, ref: $0) } }
+            // Most boards have no subtasks: skip the lookup tables then.
+            if cards.contains(where: { $0.parentIdentifier != nil || $0.parentCardID != nil }) {
+                relations = Subtasks.relations(cards: cards, board: board)
+            }
         }
     }
 
@@ -56,6 +61,8 @@ final class BoardSummary {
     private(set) var firstLinearURL: String?
     /// Every PR of the board's agents, by card.
     private(set) var prRefs: [PRRef]
+    /// Parent and subtask links of the board's cards, by card id (only cards that have either).
+    private(set) var relations: [UUID: CardRelations]
 
     init(_ v: Values) {
         openCount = v.openCount
@@ -65,6 +72,7 @@ final class BoardSummary {
         hasAgentOrT3 = v.hasAgentOrT3
         firstLinearURL = v.firstLinearURL
         prRefs = v.prRefs
+        relations = v.relations
     }
 
     func apply(_ v: Values) {
@@ -75,6 +83,7 @@ final class BoardSummary {
         if hasAgentOrT3 != v.hasAgentOrT3 { hasAgentOrT3 = v.hasAgentOrT3 }
         if firstLinearURL != v.firstLinearURL { firstLinearURL = v.firstLinearURL }
         if prRefs != v.prRefs { prRefs = v.prRefs }
+        if relations != v.relations { relations = v.relations }
     }
 }
 

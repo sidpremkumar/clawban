@@ -208,8 +208,9 @@ final class ToolRouter {
                         + "app's New/Import T3 Session sheets (on unless the user turned it off)."],
                  ], required: ["thread"]),
             tool("clawban_update_card",
-                 "Edit a card: title, notes, priority, due date, labels, auto-move, or move it to another column. Only the fields "
-                 + "given change. Refused on hands-off cards (the user handles those).",
+                 "Edit a card: title, notes, priority, due date, labels, auto-move, parent, or move it to another column. Only the fields "
+                 + "given change. `parent` makes it a subtask of another card (see clawban_get_board's `parent` and `subtasks`); "
+                 + "refused for cards synced with Linear, whose parent is the issue's parent in Linear. Refused on hands-off cards (the user handles those).",
                  [
                     "card": cardArg,
                     "board": str("Optional board (id or name) to narrow the card lookup."),
@@ -222,13 +223,19 @@ final class ToolRouter {
                     "auto_move": ["type": "boolean", "description":
                         "false: the card never moves with its agent (In Progress / In Review / Done). true: it follows "
                         + "the board's \"Move cards as agents progress\" again."],
+                    "parent": str("Make this card a subtask of another card on the board: its id, Linear identifier or title. "
+                                  + "An identifier with no card on the board is remembered by name. An empty string clears the parent. "
+                                  + "Not for cards synced with Linear."),
                  ], required: ["card"]),
             tool("clawban_start_agent",
                  "Start a T3 Code agent on a card: a new thread in its own git worktree, with the card's title and notes "
                  + "as the prompt. The card then tracks the thread's status and PRs. The agent runs in the card's own T3 project "
-                 + "(set with `project`), else the board's; one of them is required. Refused on hands-off cards.",
+                 + "(set with `project`), else the board's; one of them is required. Refused on hands-off cards, and on a "
+                 + "parent card (one with subtasks on the board: work happens on the subtasks) unless `parent_ok` is true.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
                   "instructions": str("Extra instructions appended to the prompt."),
+                  "parent_ok": ["type": "boolean", "description":
+                    "true: start an agent on a card that has subtasks anyway (normally the agents run on the subtasks)."],
                   "project": str("Optional T3 project for this card (id or title, see clawban_list_t3_projects). "
                                  + "Saved on the card; overrides the board's project.")],
                  required: ["card"]),
@@ -504,7 +511,44 @@ final class ToolRouter {
         board.columns.first { $0.id == card.columnID }?.name ?? "?"
     }
 
-    func cardInfo(_ c: Card, board: Board, includeNotes: Bool = true) -> [String: Any] {
+    /// The parent and subtask links of `board`'s cards. Compute it once per call that lists many cards.
+    func relations(on board: Board) -> [UUID: CardRelations] {
+        Subtasks.relations(cards: store.data.cards, board: board)
+    }
+
+    /// Where a card sits among its parent and subtasks: `parent` and `subtasks` entries for `cardInfo`.
+    private func relationInfo(_ r: CardRelations, board: Board) -> [String: Any] {
+        var d: [String: Any] = [:]
+        if let p = r.parent {
+            var pd: [String: Any] = ["on_board": p.cardID != nil]
+            if let id = p.identifier { pd["identifier"] = id }
+            if let t = p.title { pd["title"] = t }
+            if let id = p.cardID {
+                pd["id"] = id.uuidString
+                if let card = store.card(id) { pd["column"] = columnName(card, board) }
+            }
+            d["parent"] = pd
+        }
+        if r.hasChildren {
+            let children = r.children.compactMap { store.card($0) }.map { k -> [String: Any] in
+                var kd: [String: Any] = ["id": k.id.uuidString, "title": k.title, "column": columnName(k, board)]
+                if let l = k.linearIssue { kd["identifier"] = l.identifier }
+                if k.isHandsOff { kd["hands_off"] = true } else if let a = k.agent { kd["agent_status"] = a.status.rawValue }
+                return kd
+            }
+            d["subtasks"] = [
+                "summary": r.rollup.summary, "total": r.rollup.total, "done": r.rollup.done,
+                "in_progress": r.rollup.inProgress, "canceled": r.rollup.canceled, "children": children,
+                "note": Self.parentNote,
+            ] as [String: Any]
+        }
+        return d
+    }
+
+    static let parentNote = "This card is a parent: the work happens on its subtasks and its column follows them. "
+        + "Don't start an agent on it (start them on the subtasks); the master moves it as they progress."
+
+    func cardInfo(_ c: Card, board: Board, includeNotes: Bool = true, relations: [UUID: CardRelations]? = nil) -> [String: Any] {
         var d: [String: Any] = [
             "id": c.id.uuidString, "title": c.title, "column": columnName(c, board),
             "priority": c.priority == .none ? "none" : c.priority.label.lowercased(),
@@ -539,6 +583,7 @@ final class ToolRouter {
             d["agent"] = ad
         }
         if let t = c.t3 { d["t3_project"] = t.projectTitle }
+        if let r = (relations ?? self.relations(on: board))[c.id] { d.merge(relationInfo(r, board: board)) { a, _ in a } }
         return d
     }
 
@@ -608,9 +653,10 @@ final class ToolRouter {
     private func getBoard(_ args: [String: Any]) throws -> ToolResult {
         let b = try resolveBoard(args["board"])
         var info = boardInfo(b)
+        let relations = relations(on: b)
         info["columns"] = b.columns.filter { !$0.hidden }.map { col -> [String: Any] in
             ["name": col.name, "role": col.role.rawValue,
-             "cards": store.cards(in: b.id, column: col.id).map { cardInfo($0, board: b) }]
+             "cards": store.cards(in: b.id, column: col.id).map { cardInfo($0, board: b, relations: relations) }]
         }
         return result("Board \"\(b.name)\". \(DeepLink.board(b.id).markdown)", info)
     }
@@ -892,7 +938,8 @@ final class ToolRouter {
             linear?.scheduleSoon()
             summary += "\nThey will appear in Linear as issues within a few seconds (identifiers show up in clawban_get_board after the sync)."
         }
-        return result(summary, ["board": board.name, "cards": added.map { cardInfo($0, board: board, includeNotes: false) }])
+        let relations = relations(on: board)
+        return result(summary, ["board": board.name, "cards": added.map { cardInfo($0, board: board, includeNotes: false, relations: relations) }])
     }
 
     static let handsOffNote = "The user handles this card themselves; the master must not act on it."
@@ -918,6 +965,7 @@ final class ToolRouter {
         if let due = try Self.parseDue(args["due_date"]), due != card.dueDate { card.dueDate = due; changed.append("due date") }
         if let labels = args["labels"] as? [String], labels != card.labels { card.labels = labels; changed.append("labels") }
         let target = args["column"] != nil ? try resolveColumn(args["column"], board: board) : nil
+        if let raw = args["parent"] as? String, try setParent(raw, on: &card, board: board) { changed.append("parent") }
         if !changed.isEmpty { store.updateCard(card) }
         if let on = args["auto_move"] as? Bool, on != card.movesWithAgent {
             store.setAutoMove(on, cardID: card.id)
@@ -933,6 +981,39 @@ final class ToolRouter {
         return result(summary + " \(DeepLink.card(now.id).markdown)", cardInfo(now, board: board))
     }
 
+    /// Sets or (with "") clears `card`'s parent from `raw` (card id, Linear identifier or title). Returns whether it changed.
+    /// An identifier no card on the board has is kept by name only.
+    private func setParent(_ raw: String, on card: inout Card, board: Board) throws -> Bool {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if card.linear != nil || AppStore.syncs(card, board) {
+            throw ToolError("\"\(card.title)\" syncs with Linear, so its parent is the issue's parent in Linear: change it there. "
+                            + "`parent` is for local cards.")
+        }
+        var cardID: UUID?
+        var identifier: String?
+        if !value.isEmpty {
+            var found: Card?
+            do { found = try resolveCard(value, board: board) } catch where Self.looksLikeIdentifier(value) {}
+            if let parent = found {
+                if parent.id == card.id || Subtasks.wouldLoop(child: card.id, parent: parent.id, relations: relations(on: board)) {
+                    throw ToolError("\"\(parent.title)\" can't be the parent of \"\(card.title)\": it would be under itself.")
+                }
+                cardID = parent.id
+            } else {
+                identifier = value.uppercased()
+            }
+        }
+        guard card.parentCardID != cardID || card.parentIdentifier != identifier else { return false }
+        card.parentCardID = cardID
+        card.parentIdentifier = identifier
+        return true
+    }
+
+    /// "PLA-123": letters, a dash, digits.
+    static func looksLikeIdentifier(_ s: String) -> Bool {
+        s.range(of: #"^[A-Za-z][A-Za-z0-9]*-[0-9]+$"#, options: .regularExpression) != nil
+    }
+
     private func startAgent(_ args: [String: Any]) async throws -> ToolResult {
         let scope = try (args["board"] as? String).map { try resolveBoard($0) }
         var card = try resolveCard(args["card"], board: scope)
@@ -945,6 +1026,13 @@ final class ToolRouter {
         if agents?.startingCardIDs.contains(card.id) == true {
             throw ToolError("An agent is already starting on \"\(card.title)\". Don't start another: wait for it, "
                             + "then check it with clawban_read_agent.")
+        }
+        if args["parent_ok"] as? Bool != true, let r = relations(on: board)[card.id], r.hasChildren {
+            let kids = r.children.compactMap { store.card($0) }.map { $0.linearIssue?.identifier ?? "\"\($0.title)\"" }
+            let shown = kids.prefix(6).joined(separator: ", ") + (kids.count > 6 ? ", and \(kids.count - 6) more" : "")
+            let name = card.linearIssue?.identifier ?? "\"\(card.title)\""
+            throw ToolError("\(name) is a parent of \(shown): start agents on the subtasks; pass `parent_ok: true` to start one "
+                            + "on the parent anyway. \(DeepLink.card(card.id).markdown)")
         }
         if let raw = Self.nonEmpty(args["project"]) {
             card.t3 = T3Link.link(for: try resolveT3Project(raw), board: board.t3)
@@ -974,7 +1062,11 @@ final class ToolRouter {
         let cards = allCards.filter { !$0.isHandsOff }
         let doneIDs = Set(b.columns.filter { $0.role == .done || $0.role == .canceled }.map(\.id))
         let today = Calendar.current.startOfDay(for: .now)
-        let label = { (c: Card) in (c.linearIssue.map { "\($0.identifier) " } ?? "") + c.title }
+        let relations = relations(on: b)
+        let label = { (c: Card) in
+            (c.linearIssue.map { "\($0.identifier) " } ?? "") + c.title
+                + (relations[c.id]?.parent.map { " (subtask of \($0.label))" } ?? "")
+        }
 
         let counts = b.columns.filter { !$0.hidden }.map { col in (col.name, allCards.filter { $0.columnID == col.id }.count) }
         let running = cards.filter { $0.agent?.status.isActive == true && $0.agent?.needsInput != true }
@@ -1001,6 +1093,14 @@ final class ToolRouter {
         section("Merged PRs", mergedPRs.map { "#\($0.1.number) (\(label($0.0)))" })
         section("Blocked", blocked.map(label))
         section("Overdue", overdue.map { "\(label($0)) (due \(LinearDates.day($0.dueDate) ?? ""))" })
+        let parents = cards.filter { relations[$0.id]?.hasChildren == true }
+        section("Subtasks (the work happens on the subtasks; the parent's column follows them)", parents.map { p in
+            let r = relations[p.id] ?? CardRelations()
+            var line = "\(label(p)) [\(columnName(p, b))] — \(r.rollup.summary)"
+            if r.rollup.inProgress > 0 { line += ", \(r.rollup.inProgress) in progress" }
+            if r.rollup.canceled > 0 { line += ", \(r.rollup.canceled) canceled" }
+            return line + Self.parentColumnHint(r.rollup, parent: p, board: b)
+        })
         section("Hands-off (the user handles these; do not act on them)", handsOff.map { "\(label($0)) [\(columnName($0, b))] \(DeepLink.card($0.id).string)" })
         if running.isEmpty && waiting.isEmpty && failed.isEmpty { lines.append("No agents running.") }
         if let e = b.linear?.lastSyncError { lines.append("Linear sync error: \(e)") }
@@ -1022,9 +1122,25 @@ final class ToolRouter {
             "failed": failed.map(\.id.uuidString), "open_prs": openPRs.count, "merged_prs": mergedPRs.count,
             "blocked": blocked.map(\.id.uuidString), "overdue": overdue.map(\.id.uuidString),
             "hands_off": handsOff.map(\.id.uuidString), "hands_off_note": Self.handsOffNote,
+            "subtasks": parents.map { p -> [String: Any] in
+                let r = relations[p.id] ?? CardRelations()
+                return ["card": p.id.uuidString, "summary": r.rollup.summary, "total": r.rollup.total, "done": r.rollup.done,
+                        "in_progress": r.rollup.inProgress, "canceled": r.rollup.canceled,
+                        "children": r.children.map(\.uuidString)]
+            },
             "canvases": b.linkedCanvases.map(Self.canvasInfo),
         ]
         return ToolResult(text: lines.joined(separator: "\n"), data: data)
+    }
+
+    /// " — move it to Done" and the like, when a parent's column doesn't match its subtasks. Empty when it does.
+    static func parentColumnHint(_ rollup: SubtaskRollup, parent: Card, board: Board) -> String {
+        let role = board.columns.first { $0.id == parent.columnID }?.role
+        if rollup.isComplete, role != .done, role != .canceled { return " — all subtasks are done: move it to Done" }
+        if rollup.isStarted, !rollup.isComplete, let role, [.triage, .backlog, .todo].contains(role) {
+            return " — subtasks are underway: move it to In Progress"
+        }
+        return ""
     }
 
     private func setMaster(_ args: [String: Any], context: ToolContext) throws -> ToolResult {

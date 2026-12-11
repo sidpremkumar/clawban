@@ -156,7 +156,7 @@ struct BoardCanvas: View, Equatable {
             .background { closeCardTarget }
 
             if let id = drag.cardID, let card = store.card(id) {
-                CardView(card: card, board: board, floating: true)
+                CardView(card: card, board: board, floating: true, relations: store.summary(for: board.id).relations[id])
                     .frame(width: drag.cardSize.width)
                     .scaleEffect(drag.settling ? 1 : 1.045)
                     .rotationEffect(.degrees(drag.settling ? 0 : 2.4))
