@@ -13,7 +13,7 @@ enum MasterUpdates {
         var text: String
     }
 
-    static let currentVersion = 3
+    static let currentVersion = 4
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MasterSession.drawInChat),
@@ -22,6 +22,11 @@ enum MasterUpdates {
         // Only the thread that gets the board's events hears about new ones.
         Entry(version: 2, applies: { _, role in role != .masterWithMinion }, text: "**More `[Clawban]` events.** " + MasterSession.outsideSignals),
         Entry(version: 3, applies: { _, role in role != .masterWithMinion }, text: "**Subtasks.** " + MasterSession.subtasksGuidance),
+        // The Inbox replaces [Minion] messages; masters draw what they tell the user.
+        Entry(version: 4, applies: { _, role in role == .master }, text: MasterSession.drawInChat),
+        Entry(version: 4, applies: { _, role in role == .masterWithMinion },
+              text: "**The Inbox.** " + MasterSession.masterInbox + "\n\n" + MasterSession.drawInChat),
+        Entry(version: 4, applies: { _, role in role == .minion }, text: MasterSession.minionAndMaster),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's master nor its minion.
@@ -38,7 +43,9 @@ enum MasterUpdates {
 
     /// The one message for a thread at `version`, or nil when nothing applies to it (it's then just marked current).
     static func message(since version: Int?, board: Board, role: MasterSession.Role) -> String? {
-        let items = pending(since: version, board: board, role: role)
+        let all = pending(since: version, board: board, role: role)
+        // An entry a later one repeats (v1's drawing rule, rewritten in v4) is sent once, in its newer place.
+        let items = all.enumerated().filter { i, e in !all[(i + 1)...].contains { $0.text.contains(e.text) } }.map(\.element)
         guard !items.isEmpty else { return nil }
         let who = role == .minion ? "minion" : "master"
         let list = items.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n\n")

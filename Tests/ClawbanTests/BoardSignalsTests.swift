@@ -201,6 +201,7 @@ final class BoardSignalsTests: XCTestCase {
         XCTAssertTrue(MasterSession.prompt(for: board, role: .master).contains(MasterSession.outsideSignals))
         XCTAssertFalse(MasterSession.prompt(for: board, role: .masterWithMinion).contains(MasterSession.outsideSignals))
         XCTAssertTrue(MasterUpdates.message(since: 1, board: board, role: .minion)?.contains("More `[Clawban]` events") == true)
-        XCTAssertNil(MasterUpdates.message(since: 1, board: board, role: .masterWithMinion), "It doesn't get the events")
+        XCTAssertFalse(MasterUpdates.message(since: 1, board: board, role: .masterWithMinion)?.contains("More `[Clawban]` events") ?? false,
+                       "It doesn't get the events")
     }
 }

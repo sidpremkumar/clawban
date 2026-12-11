@@ -1,0 +1,42 @@
+import XCTest
+@testable import Clawban
+
+final class InboxTrayTests: XCTestCase {
+    private func item(_ kind: InboxItem.Kind, age: TimeInterval = 0, resolved: Bool = false) -> InboxItem {
+        InboxItem(kind: kind, summary: "s", detail: "d", createdAt: Date(timeIntervalSince1970: 1000 - age),
+                  resolvedAt: resolved ? Date(timeIntervalSince1970: 1000 - age) : nil)
+    }
+
+    func testSplitCountsNeedYouAndFYI() {
+        let items = [item(.decision), item(.action), item(.fyi), item(.decision, resolved: true)]
+        let s = InboxTray.split(items)
+        XCTAssertEqual(s.needYou, 2)
+        XCTAssertEqual(s.fyi, 1)
+    }
+
+    func testCountsText() {
+        XCTAssertNil(InboxTray.countsText([]))
+        XCTAssertNil(InboxTray.countsText([item(.fyi, resolved: true)]))
+        XCTAssertEqual(InboxTray.countsText([item(.decision)]), "1 need you")
+        XCTAssertEqual(InboxTray.countsText([item(.fyi)]), "1 fyi")
+        XCTAssertEqual(InboxTray.countsText([item(.decision), item(.action), item(.fyi)]), "2 need you · 1 fyi")
+    }
+
+    func testSortedNewestFirstAndOpenOnly() {
+        let old = item(.fyi, age: 100), new = item(.action, age: 1), done = item(.decision, resolved: true)
+        XCTAssertEqual(InboxTray.sorted([old, done, new]).map(\.id), [new.id, old.id])
+    }
+
+    func testVisibility() {
+        XCTAssertFalse(InboxTray.isVisible(hasMinion: false, itemCount: 0))
+        XCTAssertTrue(InboxTray.isVisible(hasMinion: true, itemCount: 0))
+        XCTAssertTrue(InboxTray.isVisible(hasMinion: false, itemCount: 1))
+    }
+
+    func testRecentResolvedLimitsAndOrders() {
+        let items = (0..<15).map { item(.fyi, age: Double($0), resolved: true) } + [item(.fyi)]
+        let r = InboxTray.recentResolved(items, limit: 10)
+        XCTAssertEqual(r.count, 10)
+        XCTAssertEqual(r.first?.id, items[0].id)
+    }
+}

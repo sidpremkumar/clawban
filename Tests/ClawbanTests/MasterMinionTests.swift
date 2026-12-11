@@ -46,12 +46,12 @@ final class MasterMinionTests: XCTestCase {
     }
 
     func testMinionTellsMasterAndMasterTellsMinion() async {
-        let (r, _, _, sent) = setup()
+        let (r, store, b, sent) = setup()
         let up = await r.call(name: "clawban_tell_master", arguments: ["message": "Need a prod login for PLA-1"],
                               context: ToolContext(t3ThreadID: "minion-1"))
         XCTAssertFalse(up.isError, up.text)
-        XCTAssertEqual(sent.items.last?.0, "master-1")
-        XCTAssertTrue(sent.items.last?.1.hasPrefix("[Minion] Need a prod login") == true)
+        XCTAssertTrue(sent.items.isEmpty, "The master isn't messaged: it goes to the inbox")
+        XCTAssertEqual(store.board(b.id)?.openInbox.first?.summary, "Need a prod login for PLA-1")
 
         let down = await r.call(name: "clawban_tell_minion", arguments: ["message": "Focus on PLA-2 first"],
                                 context: ToolContext(t3ThreadID: "master-1"))

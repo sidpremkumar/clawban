@@ -1,10 +1,12 @@
 import AppKit
 import Foundation
 
-/// `clawban://board/<id>`, `clawban://board/<id>/master` and `clawban://card/<id>`.
+/// `clawban://board/<id>`, `clawban://board/<id>/master`, `clawban://board/<id>/inbox` and `clawban://card/<id>`.
 enum DeepLink: Equatable {
     case board(UUID)
     case master(UUID)
+    /// The board's master panel with its inbox tray open.
+    case inbox(UUID)
     case card(UUID)
 
     static let scheme = "clawban"
@@ -16,7 +18,12 @@ enum DeepLink: Equatable {
         if let host = url.host, !host.isEmpty { parts.insert(host, at: 0) }
         guard parts.count >= 2, let id = UUID(uuidString: parts[1]) else { return nil }
         switch parts[0].lowercased() {
-        case "board": self = parts.count >= 3 && parts[2].lowercased() == "master" ? .master(id) : .board(id)
+        case "board":
+            switch parts.count >= 3 ? parts[2].lowercased() : "" {
+            case "master": self = .master(id)
+            case "inbox": self = .inbox(id)
+            default: self = .board(id)
+            }
         case "card": self = .card(id)
         default: return nil
         }
@@ -26,6 +33,7 @@ enum DeepLink: Equatable {
         switch self {
         case .board(let id): URL(string: "clawban://board/\(id.uuidString)")!
         case .master(let id): URL(string: "clawban://board/\(id.uuidString)/master")!
+        case .inbox(let id): URL(string: "clawban://board/\(id.uuidString)/inbox")!
         case .card(let id): URL(string: "clawban://card/\(id.uuidString)")!
         }
     }
@@ -76,6 +84,12 @@ enum Navigator {
             store.selectedBoardID = id
             store.selectedCardID = nil
             store.masterPanelOpen = true
+        case .inbox(let id):
+            guard store.board(id) != nil else { return false }
+            store.selectedBoardID = id
+            store.selectedCardID = nil
+            store.openMasterPanel(for: id, tab: .chat)
+            store.inboxExpandRequest = id
         case .card(let id):
             guard let card = store.card(id) else { return false }
             store.selectedBoardID = card.boardID

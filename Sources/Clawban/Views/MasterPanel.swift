@@ -484,6 +484,7 @@ struct MasterConversation: View {
     @State private var pinnedToBottom = true
     @State private var preview: PreviewTarget?
     @State private var dropTargeted = false
+    @State private var panelHeight: CGFloat = 600
 
     var body: some View {
         VStack(spacing: 0) {
@@ -497,6 +498,11 @@ struct MasterConversation: View {
                     .background(Theme.amber.opacity(0.08))
             }
             RunStateBar(state: chat.runState, sending: chat.isSending, queued: chat.queue.filter(\.delivered).count)
+            if who == "master", InboxTray.isVisible(hasMinion: board.minion != nil, itemCount: board.inbox?.count ?? 0) {
+                InboxTray(boardID: board.id, open: board.openInbox, resolved: board.resolvedInbox,
+                          maxHeight: panelHeight * 0.45)
+                    .equatable()
+            }
             Rectangle().fill(Theme.hairline).frame(height: 1)
             composer
                 .overlay(alignment: .topLeading) {
@@ -516,6 +522,7 @@ struct MasterConversation: View {
         .onDrop(of: [.image, .fileURL], isTargeted: $dropTargeted) { providers in
             handleDrop(providers)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
         .sheet(item: $preview) { p in ImagePreviewSheet(url: p.url, name: p.name) }
         // Transcript: fast while a run is active, slow when idle.
         .task(id: chat.threadID) {

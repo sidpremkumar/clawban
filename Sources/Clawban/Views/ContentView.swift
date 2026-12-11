@@ -232,6 +232,13 @@ struct BoardRow: View {
                     Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
                         .help(board.linear?.lastSyncError ?? "")
                 }
+                if board.openInboxCount > 0 {
+                    Text("\(board.openInboxCount)")
+                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(.black)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(Theme.amber, in: Capsule())
+                        .help("\(board.openInboxCount) inbox item(s) from the minion")
+                }
                 if waiting > 0 {
                     Image(systemName: "questionmark.bubble.fill").foregroundStyle(.orange)
                         .help("\(waiting) card(s) need you: an agent needs input or finished without a PR")

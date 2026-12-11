@@ -272,23 +272,27 @@ struct MasterNotifications {
         + "you did. When you'd be guessing, or a step is costly or irreversible, call clawban_notify_user (kind question, "
         + "with the options and the one you'd pick), then wait for their answer. Clawban itself already notifies the user "
         + "when an agent needs their input and when a PR is green and ready for review. Report through your canvas "
-        + "(clawban_canvas_publish, same id): status, what's left, diagrams. Keep chat replies short. Anything longer than a few "
-        + "sentences (a proposal, options, questions, a rundown): draw it as a simple page with T3's html_render tool, "
-        + "shown in this chat, then reply in one to three sentences."
+        + "(clawban_canvas_publish, same id): status, what's left, diagrams. Keep chat replies short. "
+        + "When you tell the user anything from an agent or a [Clawban] event, or about a ticket or a decision, "
+        + "first draw a dead-simple page with T3's html_render tool (what it's about, what happened, what you need from them: "
+        + "options as cards, your pick highlighted; about 120 words), shown in this chat, then reply in one or two sentences."
 
-    /// `operatingReminder` for a minion: it runs the board and reaches the user only through the master.
+    /// `operatingReminder` for a minion: it runs the board and reaches the user through their Inbox.
     static let minionReminder = "How to work: you are this board's minion. Run it day to day on your own: handle every "
         + "[Clawban] event, plan and tighten cards, start and steer agents, keep the canvas current. You don't talk to "
-        + "the user: when they need to know, decide or do something, send it to the master with clawban_tell_master "
-        + "(batched, with the options and the one you'd pick). Do what the master's [Master] messages ask."
+        + "the user: when they need to know, decide or do something, put it in their Inbox with clawban_tell_master, one "
+        + "item per decision (kind, a one-line summary, card, options and your pick; fyi only when really worth knowing). "
+        + "Their answers arrive as [User] Re: … messages: act on them, and on the master's [Master] messages."
 
     /// `operatingReminder` for a master that has a minion: it talks with the user and leaves the board to the minion.
     static let masterWithMinionReminder = "How to work: you talk with the user; the board's minion runs it day to day "
-        + "and gets every [Clawban] event. Pass the user's direction to the minion with clawban_tell_minion. Its "
-        + "[Minion] messages are what the user may need: tell them only what is theirs to know, decide or do "
-        + "(clawban_notify_user, and your canvas's \"what I need from you\"). Keep chat replies short. Anything longer than a few "
-        + "sentences (a proposal, options, questions, a rundown): draw it as a simple page with T3's html_render tool, "
-        + "shown in this chat, then reply in one to three sentences."
+        + "and gets every [Clawban] event. Pass the user's direction to the minion with clawban_tell_minion. The minion "
+        + "puts what the user needs into their Inbox, so keep your chat on what the user is discussing. For a [Clawban] "
+        + "Inbox digest, tell the user briefly what's waiting; for an [Inbox] message, help them decide, then "
+        + "clawban_inbox_resolve with their answer (clawban_inbox lists items). Keep chat replies short. "
+        + "When you tell the user anything from an agent, the minion, the Inbox or Clawban, or about a ticket or a decision, "
+        + "first draw a dead-simple page with T3's html_render tool (what it's about, what happened, what you need from them: "
+        + "options as cards, your pick highlighted; about 120 words), shown in this chat, then reply in one or two sentences."
 
     static func reminder(board: Board, caller: String?) -> String {
         guard board.minion != nil else { return operatingReminder }

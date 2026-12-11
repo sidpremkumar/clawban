@@ -250,6 +250,9 @@ struct Board: Codable, Identifiable, Hashable {
     /// When the user completed the board (Complete Board); nil while it's open. Its master and minion hear nothing
     /// while it's set. Optional so older store files decode.
     var completedAt: Date?
+    /// What the minion brought to the user (`clawban_tell_master`): open items and the last resolved ones. Optional
+    /// so older store files decode.
+    var inbox: [InboxItem]?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 

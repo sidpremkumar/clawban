@@ -96,6 +96,14 @@ final class AgentMonitor {
     nonisolated static let instructionCheckInterval: TimeInterval = 60
     /// After a failed send, a thread's instruction update is retried no sooner than this.
     nonisolated static let instructionRetry: TimeInterval = 5 * 60
+    /// A master thread's latest run, for the inbox digest's lull; replaced in tests.
+    @ObservationIgnored var latestRun: @Sendable (_ threadID: String) -> InboxActions.LatestRun? = {
+        InboxActions.latestRun(threadID: $0)
+    }
+    @ObservationIgnored private var lastDigestCheck: Date?
+    /// When each board's master last got (or was sent and failed to get) an inbox digest.
+    @ObservationIgnored private var digestAttempts: [UUID: Date] = [:]
+    nonisolated static let digestCheckInterval: TimeInterval = 60
     /// A rename T3 undoes (it regenerates titles) isn't fought over more often than this.
     nonisolated static let masterTitleRetry: TimeInterval = 10 * 60
     nonisolated private static let log = Logger(subsystem: "Clawban", category: "AgentMonitor")
@@ -513,6 +521,7 @@ final class AgentMonitor {
         await reportUserMessages()
         await reconcileMasterTitles()
         await sendInstructionUpdates()
+        await sendInboxDigests()
         await settleDoneCards()
         if targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {
             t3Reachable = FileManager.default.fileExists(atPath: T3Client.stateDBPath)
@@ -590,6 +599,50 @@ final class AgentMonitor {
         for i in sent.sorted() {
             store.setInstructionsVersion(current, threadID: due[i].threadID, boardID: due[i].boardID)
             instructionAttempts[due[i].threadID] = nil
+        }
+    }
+
+    /// A board's master hears about inbox items it hasn't yet in one `[Clawban] Inbox while it was quiet` message, sent
+    /// only during a lull (`InboxActions.isLull`) and at most every `InboxActions.digestSpacing` per board, failed
+    /// sends included. Items are marked digested only when the send worked. Only boards with a minion that aren't
+    /// completed; checked at most every minute.
+    func sendInboxDigests() async {
+        let t = now()
+        if let last = lastDigestCheck, t.timeIntervalSince(last) < Self.digestCheckInterval { return }
+        lastDigestCheck = t
+        guard canMessageThreads(), t3Reachable != false else { return }
+        let read = latestRun
+        var due: [(boardID: UUID, threadID: String, itemIDs: Set<String>, message: String)] = []
+        for board in store.boards where !board.isCompleted && board.minion != nil {
+            guard let master = board.master?.threadID else { continue }
+            let items = board.openInbox.filter { $0.digestedAt == nil }
+            guard !items.isEmpty else { continue }
+            if let last = digestAttempts[board.id], t.timeIntervalSince(last) < InboxActions.digestSpacing { continue }
+            guard let run = await Task.detached(operation: { read(master) }).value, InboxActions.isLull(run, now: t) else { continue }
+            digestAttempts[board.id] = t
+            let message = InboxActions.digestMessage(items, boardID: board.id, cards: store.cards(in: board.id))
+            due.append((board.id, master, Set(items.map(\.id)), message))
+        }
+        guard !due.isEmpty else { return }
+        let send = sendToThread
+        let sent = await withTaskGroup(of: (Int, Bool).self) { group in
+            for (i, item) in due.enumerated() {
+                group.addTask {
+                    do {
+                        try await send(item.threadID, item.message)
+                        return (i, true)
+                    } catch {
+                        Self.log.error("Couldn't send the inbox digest to \(item.threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                        return (i, false)
+                    }
+                }
+            }
+            var ok: Set<Int> = []
+            for await (i, success) in group where success { ok.insert(i) }
+            return ok
+        }
+        for i in sent.sorted() {
+            store.markInboxDigested(due[i].itemIDs, boardID: due[i].boardID, at: now())
         }
     }
 

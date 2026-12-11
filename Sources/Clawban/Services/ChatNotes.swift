@@ -1,17 +1,19 @@
 import Foundation
 
 /// Messages Clawban puts into a master's or minion's chat that aren't the user talking: the other thread's
-/// `[Minion]` / `[Master]` notes, `[Clawban]` events and updates, and the starting instructions. The chat shows them
+/// `[Minion]` / `[Master]` notes, `[Clawban]` events and updates, `[Inbox]` items the user brought to discuss, and the
+/// starting instructions. The chat shows them
 /// as one slim collapsed row instead of a user bubble, so the conversation with the user stays readable.
 enum ChatNote {
     enum Kind: Equatable {
-        case minion, master, clawban, instructions
+        case minion, master, clawban, inbox, instructions
 
         var label: String {
             switch self {
             case .minion: return "Minion"
             case .master: return "Master"
             case .clawban: return "Clawban"
+            case .inbox: return "Inbox"
             case .instructions: return "Starting instructions"
             }
         }
@@ -21,6 +23,7 @@ enum ChatNote {
             case .minion: return "cpu"
             case .master: return "crown"
             case .clawban: return "bolt.horizontal.circle"
+            case .inbox: return "tray"
             case .instructions: return "doc.text"
             }
         }
@@ -38,6 +41,7 @@ enum ChatNote {
     static let hints = [
         " (From the board's minion. Tell the user only what is theirs to know, decide or do; answer it with clawban_tell_minion.)",
         " (Do it; report back with clawban_tell_master only what the user needs to know.)",
+        " (Do it; put only what the user needs in their inbox with clawban_tell_master.)",
     ]
 
     /// The note for a message, or nil for a message the user typed (in T3, or in Clawban's composer: those reach T3
@@ -45,10 +49,11 @@ enum ChatNote {
     static func classify(_ text: String, fromAgent: Bool) -> Note? {
         guard fromAgent else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefixes: [(String, Kind)] = [("[Minion]", .minion), ("[Master]", .master), ("[Clawban]", .clawban)]
+        let prefixes: [(String, Kind)] = [("[Minion]", .minion), ("[Master]", .master), ("[Clawban]", .clawban), ("[Inbox]", .inbox)]
         for (prefix, kind) in prefixes where trimmed.hasPrefix(prefix) {
             var body = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
             for hint in hints where body.hasSuffix(hint) { body = String(body.dropLast(hint.count)) }
+            if kind == .inbox, let r = body.range(of: InboxActions.discussHintMarker) { body = String(body[..<r.lowerBound]) }
             return Note(kind: kind, body: body, summary: summary(body))
         }
         if trimmed.hasPrefix("You are the **master**") || trimmed.hasPrefix("You are the **minion**") {

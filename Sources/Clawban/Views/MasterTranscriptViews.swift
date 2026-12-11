@@ -125,9 +125,20 @@ enum ChatLinks {
     static func open(_ url: URL) -> OpenURLAction.Result {
         // Card links go straight to the board; no round trip through the system.
         if DeepLink(url: url) != nil { return Navigator.handle(url) ? .handled : .discarded }
-        guard isT3(url) else { return .systemAction }
+        return openExternal(url) ? .handled : .systemAction
+    }
+
+    /// GitHub PR links follow the user's PR opener setting (e.g. Donzo Code); T3 links open the T3 app. Returns
+    /// false for anything else, which the caller hands to the system.
+    @MainActor @discardableResult
+    static func openExternal(_ url: URL) -> Bool {
+        if PROpener.parse(url.absoluteString) != nil {
+            PROpener.open(url.absoluteString)
+            return true
+        }
+        guard isT3(url) else { return false }
         T3Client.open(link: url.absoluteString)
-        return .handled
+        return true
     }
 }
 

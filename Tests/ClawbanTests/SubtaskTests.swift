@@ -403,16 +403,15 @@ final class SubtaskTests: XCTestCase {
 
     func testMasterUpdateV3CarriesSubtasksGuidance() {
         var board = Board(name: "B", columns: Board.personalColumns())
-        XCTAssertEqual(MasterUpdates.currentVersion, 3)
+        XCTAssertGreaterThanOrEqual(MasterUpdates.currentVersion, 3)
         for role in [MasterSession.Role.master, .minion] {
-            let pending = MasterUpdates.pending(since: 2, board: board, role: role)
+            let pending = MasterUpdates.pending(since: 2, board: board, role: role).filter { $0.version == 3 }
             XCTAssertEqual(pending.count, 1)
-            XCTAssertEqual(pending.first?.version, 3)
             XCTAssertEqual(pending.first?.text, "**Subtasks.** " + MasterSession.subtasksGuidance)
             XCTAssertTrue(MasterUpdates.message(since: 2, board: board, role: role)?.contains("parent ticket is the sum of its subtasks") ?? false)
         }
         board.minion = MasterLink(threadID: "n")
-        XCTAssertTrue(MasterUpdates.pending(since: 2, board: board, role: .masterWithMinion).isEmpty)
-        XCTAssertNil(MasterUpdates.message(since: 2, board: board, role: .masterWithMinion))
+        XCTAssertTrue(MasterUpdates.pending(since: 2, board: board, role: .masterWithMinion).filter { $0.version == 3 }.isEmpty)
+        XCTAssertFalse(MasterUpdates.message(since: 2, board: board, role: .masterWithMinion)?.contains("parent ticket is the sum") ?? false)
     }
 }

@@ -1,0 +1,69 @@
+import Foundation
+
+/// Something a board's minion brought to the user with `clawban_tell_master`: a decision, an action or an FYI.
+/// Open items wait in the master panel's inbox tray until the user answers or dismisses them.
+struct InboxItem: Codable, Identifiable, Hashable {
+    enum Kind: String, Codable, CaseIterable {
+        case decision, action, fyi
+
+        var label: String {
+            switch self {
+            case .decision: return "Decision"
+            case .action: return "Action"
+            case .fyi: return "FYI"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .decision: return "arrow.triangle.branch"
+            case .action: return "hand.point.right.fill"
+            case .fyi: return "info.circle"
+            }
+        }
+
+        /// Decisions and actions need the user; an FYI doesn't.
+        var needsUser: Bool { self != .fyi }
+    }
+
+    /// One answer the user can pick with a click.
+    struct Option: Codable, Hashable {
+        var label: String
+        var detail: String?
+    }
+
+    /// A short id the master can pass to `clawban_inbox_resolve`.
+    var id: String = InboxItem.newID()
+    var kind: Kind
+    /// One line.
+    var summary: String
+    /// The minion's full message, markdown.
+    var detail: String
+    var cardID: UUID?
+    var options: [Option]?
+    /// Index into `options` of the minion's recommendation.
+    var pick: Int?
+    var createdAt: Date = .now
+    /// Set once the user answered or dismissed it.
+    var resolvedAt: Date?
+    /// What happened: the answer, or "Dismissed".
+    var resolution: String?
+    /// When it went out in an `[Clawban] Inbox while it was quiet` digest to the master.
+    var digestedAt: Date?
+
+    var isOpen: Bool { resolvedAt == nil }
+    var choices: [Option] { options ?? [] }
+
+    static func newID() -> String { "ib-" + String(UUID().uuidString.lowercased().prefix(6)) }
+}
+
+extension Board {
+    /// Open inbox items, oldest first.
+    var openInbox: [InboxItem] { (inbox ?? []).filter(\.isOpen) }
+    /// Resolved inbox items, newest first.
+    var resolvedInbox: [InboxItem] {
+        (inbox ?? []).filter { !$0.isOpen }.sorted { ($0.resolvedAt ?? .distantPast) > ($1.resolvedAt ?? .distantPast) }
+    }
+    /// The sidebar's badge: open items, read from the board value the row already has.
+    var openInboxCount: Int { inbox?.reduce(0) { $0 + ($1.isOpen ? 1 : 0) } ?? 0 }
+}

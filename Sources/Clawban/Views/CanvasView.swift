@@ -47,7 +47,7 @@ struct MasterCanvasSurface: View {
     private func open(_ link: String) {
         guard let url = URL(string: link) else { return }
         if let deep = DeepLink(url: url) { Navigator.open(deep, store: store) } else if url.scheme == "https" || url.scheme == "http" {
-            NSWorkspace.shared.open(url)
+            if !ChatLinks.openExternal(url) { NSWorkspace.shared.open(url) }
         }
     }
 }
@@ -249,7 +249,9 @@ struct PlainHTMLView: NSViewRepresentable {
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             if action.navigationType == .linkActivated, let url = action.request.url,
-               url.scheme == "https" || url.scheme == "http" { NSWorkspace.shared.open(url) }
+               url.scheme == "https" || url.scheme == "http" {
+                DispatchQueue.main.async { if !ChatLinks.openExternal(url) { NSWorkspace.shared.open(url) } }
+            }
             decisionHandler(action.navigationType == .other ? .allow : .cancel)
         }
     }

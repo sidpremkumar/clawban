@@ -106,7 +106,9 @@ final class ToolRouter {
             case "clawban_canvas_delete": return try canvasDelete(arguments, context: context)
             case "clawban_grafana_datasources": return try await grafanaDatasources()
             case "clawban_grafana_query": return try await grafanaQuery(arguments)
-            case "clawban_tell_master": return try await tellCoordinator(arguments, context: context, toMinion: false)
+            case "clawban_tell_master": return try tellMaster(arguments, context: context)
+            case "clawban_inbox": return try inbox(arguments, context: context)
+            case "clawban_inbox_resolve": return try await inboxResolve(arguments, context: context)
             case "clawban_tell_minion": return try await tellCoordinator(arguments, context: context, toMinion: true)
             default:
                 throw ToolError("Unknown tool \"\(name)\". Call tools/list to see the clawban_* tools.")
@@ -287,12 +289,40 @@ final class ToolRouter {
                   "board": boardArg],
                  required: ["message"]),
             tool("clawban_tell_master",
-                 "Minion only: send the board's master something the user may need: a question or decision for them, "
-                 + "something they must do, a finished chunk of work or a blocker worth telling them. The master decides "
-                 + "what reaches the user (you can't notify them yourself). Batch related things into one message; put "
-                 + "the options and the one you'd pick in it. Skip routine progress: that goes on the canvas.",
-                 ["message": str("What the master should know or bring to the user."), "board": boardArg],
+                 "Minion only: put an item in the user's Inbox (a tray in the board's master panel): a decision for them "
+                 + "(`decision`), something they must do (`action`), or something worth knowing such as a finished chunk "
+                 + "of work or a blocker (`fyi`). One item per decision. Give a one-line `summary`, and for a decision the "
+                 + "`options` and your `pick`, so the user can answer in one click. Decisions and actions also notify the "
+                 + "user. Their answer comes back to you as a `[User] Re: <summary> — <answer>` message; carry on with "
+                 + "other work meanwhile. Skip routine progress: that goes on the canvas.",
+                 ["message": str("The full detail, markdown: context, what you found, what happens with each option."),
+                  "summary": str("One line the inbox shows (about 120 characters). Defaults to the message's first sentence."),
+                  "kind": enumStr(["decision", "action", "fyi"],
+                                  "decision: the user picks between options. action: the user must do something. fyi: "
+                                  + "worth knowing, nothing to answer. Default decision."),
+                  "card": cardArg,
+                  "options": ["type": "array",
+                              "items": ["type": "object",
+                                        "properties": ["label": ["type": "string", "description": "A short answer the user can click."],
+                                                       "detail": ["type": "string", "description": "What it means, in a sentence."]],
+                                        "required": ["label"]],
+                              "description": "For a decision: the choices, at most about five."],
+                  "pick": ["type": ["integer", "string"],
+                           "description": "The option you'd pick: its 0-based index or its label."],
+                  "board": boardArg],
                  required: ["message"]),
+            tool("clawban_inbox",
+                 "A board's Inbox: what its minion brought to the user (id, kind, summary, detail, card, options, pick, "
+                 + "age). Open items by default; resolved ones too (with the answer) when include_resolved is true.",
+                 ["board": boardArg,
+                  "include_resolved": ["type": "boolean", "description": "Also list resolved items, newest first."]]),
+            tool("clawban_inbox_resolve",
+                 "Resolve an Inbox item once the user has decided in chat: Clawban passes their answer to the minion "
+                 + "(as `[User] Re: <summary> — <answer>`) and clears the item. Without answer the item is dismissed "
+                 + "(the minion hears \"dismissed\" for decisions and actions).",
+                 ["item": str("The item's id (ib-…)."),
+                  "answer": str("The user's answer, in their words or the option they chose.")],
+                 required: ["item"]),
             tool("clawban_tell_minion",
                  "Master only: send the board's minion (the thread running the board day to day) the user's direction or "
                  + "an answer to its question: what to work on, priorities, a decision. It does the work and reports back "
@@ -428,7 +458,7 @@ final class ToolRouter {
         }
         if let url = URL(string: raw), let link = DeepLink(url: url) {
             switch link {
-            case .board(let id), .master(let id): if let b = store.board(id) { return b }
+            case .board(let id), .master(let id), .inbox(let id): if let b = store.board(id) { return b }
             case .card(let id): if let c = store.card(id), let b = store.board(c.boardID) { return b }
             }
         }
@@ -659,6 +689,7 @@ final class ToolRouter {
             ["name": col.name, "role": col.role.rawValue,
              "cards": store.cards(in: b.id, column: col.id).map { cardInfo($0, board: b, relations: relations) }]
         }
+        info["inbox"] = b.openInbox.map { inboxInfo($0, board: b) }
         return result("Board \"\(b.name)\". \(DeepLink.board(b.id).markdown)", info)
     }
 
@@ -1102,6 +1133,10 @@ final class ToolRouter {
             if r.rollup.canceled > 0 { line += ", \(r.rollup.canceled) canceled" }
             return line + Self.parentColumnHint(r.rollup, parent: p, board: b)
         })
+        section("Inbox (waiting on the user)", b.openInbox.map { item in
+            "\(item.id) [\(item.kind.rawValue)] \(item.summary)"
+                + (item.cardID.flatMap { store.card($0) }.map { " (\(label($0)))" } ?? "") + " — \(InboxActions.age(of: item, now: .now)) old"
+        })
         section("Hands-off (the user handles these; do not act on them)", handsOff.map { "\(label($0)) [\(columnName($0, b))] \(DeepLink.card($0.id).string)" })
         if running.isEmpty && waiting.isEmpty && failed.isEmpty { lines.append("No agents running.") }
         if let e = b.linear?.lastSyncError { lines.append("Linear sync error: \(e)") }
@@ -1130,6 +1165,7 @@ final class ToolRouter {
                         "children": r.children.map(\.uuidString)]
             },
             "canvases": b.linkedCanvases.map(Self.canvasInfo),
+            "inbox": b.openInbox.map { inboxInfo($0, board: b, includeDetail: false) },
         ]
         return ToolResult(text: lines.joined(separator: "\n"), data: data)
     }
@@ -1499,7 +1535,108 @@ final class ToolRouter {
                       board.map { cardInfo(now, board: $0, includeNotes: false) } ?? ["id": now.id.uuidString])
     }
 
-    /// `clawban_tell_master` (from the minion) and `clawban_tell_minion` (from the master).
+    /// `clawban_tell_master`: the minion puts an item in the user's Inbox (the master isn't messaged). Decisions and
+    /// actions also post a notification that opens the inbox.
+    private func tellMaster(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        guard let message = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty else {
+            throw ToolError("Missing `message`.")
+        }
+        guard b.master != nil else {
+            throw ToolError("\"\(b.name)\" has no master. Tell the user with clawban_notify_user instead.")
+        }
+        guard let minion = b.minion else {
+            throw ToolError("\"\(b.name)\" has no minion: clawban_tell_master is for a board's minion.")
+        }
+        guard context.t3ThreadID == minion.threadID else {
+            throw ToolError("clawban_tell_master is for the board's minion; the master talks with the user directly.")
+        }
+        let card = args["card"] == nil || args["card"] is NSNull ? nil : try resolveCard(args["card"], board: b)
+        let options = try InboxActions.options(args["options"])
+        let pick = try InboxActions.pick(args["pick"], options: options ?? [])
+        let kind = try InboxActions.kind(args["kind"]) ?? .decision
+        let given = (args["summary"] as? String).map(InboxActions.flatten) ?? ""
+        let summary = InboxActions.cap(given.isEmpty ? InboxActions.summary(from: message) : given, InboxActions.summaryLimit)
+        let item = InboxItem(kind: kind, summary: summary, detail: message, cardID: card?.id, options: options, pick: pick)
+        store.addInboxItem(item, to: b.id)
+        if kind.needsUser {
+            let title = kind == .decision ? "Decision needed" : "Action needed"
+            let scope = [b.name, card.map { MasterNotifications.cardLabel($0) }].compactMap { $0 }.joined(separator: " · ")
+            notifier(title, scope + " — " + summary, "inbox-\(item.id)", .inbox(b.id), true)
+        }
+        return result("Added \(item.id) (\(kind.rawValue)) to the user's inbox on \"\(b.name)\". Their answer comes back as a "
+                      + "[User] Re: … message; carry on with other work meanwhile.",
+                      inboxInfo(item, board: b))
+    }
+
+    /// An inbox item for the tools. `includeDetail` false leaves out the full message and the options.
+    func inboxInfo(_ item: InboxItem, board: Board, includeDetail: Bool = true) -> [String: Any] {
+        var d: [String: Any] = ["id": item.id, "kind": item.kind.rawValue, "summary": item.summary,
+                                "age": InboxActions.age(of: item, now: .now),
+                                "created_at": ISO8601DateFormatter().string(from: item.createdAt)]
+        if let id = item.cardID {
+            var c: [String: Any] = ["id": id.uuidString, "link": DeepLink.card(id).string]
+            if let card = store.card(id) { c["title"] = MasterNotifications.cardLabel(card) }
+            d["card"] = c
+        }
+        if includeDetail {
+            d["detail"] = item.detail
+            if !item.choices.isEmpty {
+                d["options"] = item.choices.map { o -> [String: Any] in
+                    var od: [String: Any] = ["label": o.label]
+                    if let detail = o.detail { od["detail"] = detail }
+                    return od
+                }
+            }
+            if let pick = item.pick { d["pick"] = pick }
+        }
+        if let r = item.resolvedAt { d["resolved_at"] = ISO8601DateFormatter().string(from: r) }
+        if let a = item.resolution { d["answer"] = a }
+        return d
+    }
+
+    private func inbox(_ args: [String: Any], context: ToolContext) throws -> ToolResult {
+        let b = try callerBoard(args, context: context)
+        let open = b.openInbox.map { inboxInfo($0, board: b) }
+        var data: [String: Any] = ["board": b.name, "open": open, "link": DeepLink.inbox(b.id).string]
+        var text = "\(open.count) open item(s) in \"\(b.name)\"'s inbox."
+        if (args["include_resolved"] as? Bool) == true {
+            let resolved = b.resolvedInbox.map { inboxInfo($0, board: b) }
+            data["resolved"] = resolved
+            text += " \(resolved.count) resolved."
+        }
+        return result(text + " \(DeepLink.inbox(b.id).markdown)", data)
+    }
+
+    private func inboxResolve(_ args: [String: Any], context: ToolContext) async throws -> ToolResult {
+        guard let raw = (args["item"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            throw ToolError("Missing `item`: the inbox item's id (ib-…), from clawban_inbox.")
+        }
+        guard let (b, item) = store.inboxItem(raw) else {
+            throw ToolError("No inbox item \"\(raw)\". clawban_inbox lists them.")
+        }
+        if let caller = context.t3ThreadID, caller == b.minion?.threadID {
+            throw ToolError("Only the user resolves inbox items (in the app, or through the master).")
+        }
+        guard item.isOpen else {
+            throw ToolError("\(item.id) is already resolved (\(item.resolution ?? "")).")
+        }
+        let answer = (args["answer"] as? String).map(InboxActions.flatten) ?? ""
+        do {
+            if answer.isEmpty {
+                try await InboxActions.dismiss(item, boardID: b.id, store: store, send: t3Send)
+            } else {
+                try await InboxActions.answer(item, with: answer, boardID: b.id, store: store, send: t3Send)
+            }
+        } catch {
+            throw ToolError("Couldn't send the answer to the minion: \(error.localizedDescription). Is T3 Code running?")
+        }
+        let resolved = store.inboxItem(item.id)?.item ?? item
+        return result(answer.isEmpty ? "Dismissed \(item.id)." : "Resolved \(item.id); the minion has the answer.",
+                      inboxInfo(resolved, board: b))
+    }
+
+    /// `clawban_tell_minion` (from the master).
     private func tellCoordinator(_ args: [String: Any], context: ToolContext, toMinion: Bool) async throws -> ToolResult {
         let b = try callerBoard(args, context: context)
         guard let message = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty else {
@@ -1516,7 +1653,7 @@ final class ToolRouter {
         }
         let prefix = toMinion ? "[Master] " : "[Minion] "
         let hint = toMinion
-            ? " (Do it; report back with clawban_tell_master only what the user needs to know.)"
+            ? " (Do it; put only what the user needs in their inbox with clawban_tell_master.)"
             : " (From the board's minion. Tell the user only what is theirs to know, decide or do; answer it with clawban_tell_minion.)"
         do {
             try await t3Send(target.threadID, prefix + message + hint)
@@ -1607,8 +1744,8 @@ final class ToolRouter {
             board = store.data.boards.first { $0.isCoordinator(thread) }
         }
         if let thread = context.t3ThreadID, let b = board, b.minion?.threadID == thread {
-            throw ToolError("You're the minion: the user hears from the master, not from you. Send this to the master with "
-                            + "clawban_tell_master and it will decide what reaches the user.")
+            throw ToolError("You're the minion: you don't notify the user yourself. Put it in their Inbox with "
+                            + "clawban_tell_master (decisions and actions notify them).")
         }
         let link: DeepLink? = card.map { .card($0.id) } ?? board.map { .master($0.id) }
         let defaultTitle: String

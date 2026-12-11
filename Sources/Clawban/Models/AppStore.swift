@@ -120,6 +120,8 @@ final class AppStore {
     /// A one-line message for the user about something that happened in the background (e.g. a ticket that couldn't
     /// be linked after its sheet closed); shown as a dismissible banner on the board. Not persisted.
     var notice: String?
+    /// A board whose inbox tray should open (set by `clawban://board/<id>/inbox`); the tray clears it once it has.
+    var inboxExpandRequest: UUID?
 
     @ObservationIgnored private let fileURL: URL
     /// Board icon images live in an `icons` folder next to the store file.
@@ -735,6 +737,58 @@ final class AppStore {
         if live.boards[i].master?.threadID == threadID { live.boards[i].master?.instructionsVersion = version; changed = true }
         if live.boards[i].minion?.threadID == threadID { live.boards[i].minion?.instructionsVersion = version; changed = true }
         if changed { save() }
+    }
+
+    // MARK: Inbox
+
+    /// Resolved inbox items a board keeps; older ones are dropped.
+    static let resolvedInboxLimit = 50
+
+    /// Adds an item to the board's inbox.
+    func addInboxItem(_ item: InboxItem, to boardID: UUID) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        live.boards[i].inbox = (live.boards[i].inbox ?? []) + [item]
+        save()
+    }
+
+    /// The inbox item with this id, and its board.
+    func inboxItem(_ itemID: String) -> (board: Board, item: InboxItem)? {
+        let id = itemID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        for b in storage.boards {
+            if let item = b.inbox?.first(where: { $0.id == id }) { return (b, item) }
+        }
+        return nil
+    }
+
+    /// Resolves an open item with what happened (the answer, or "Dismissed"), keeping at most
+    /// `resolvedInboxLimit` resolved items on the board (the oldest go). Does nothing for a resolved or missing item.
+    func resolveInboxItem(_ itemID: String, boardID: UUID, resolution: String, at date: Date = .now) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              var items = live.boards[i].inbox,
+              let j = items.firstIndex(where: { $0.id == itemID && $0.isOpen }) else { return }
+        items[j].resolvedAt = date
+        items[j].resolution = resolution
+        let resolved = items.filter { !$0.isOpen }
+        if resolved.count > Self.resolvedInboxLimit {
+            let dropped = Set(resolved.sorted { ($0.resolvedAt ?? .distantPast) < ($1.resolvedAt ?? .distantPast) }
+                .prefix(resolved.count - Self.resolvedInboxLimit).map(\.id))
+            items.removeAll { dropped.contains($0.id) }
+        }
+        live.boards[i].inbox = items
+        save()
+    }
+
+    /// Records that these items went out in a digest to the master.
+    func markInboxDigested(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }), var items = live.boards[i].inbox else { return }
+        var changed = false
+        for j in items.indices where itemIDs.contains(items[j].id) && items[j].digestedAt == nil {
+            items[j].digestedAt = date
+            changed = true
+        }
+        guard changed else { return }
+        live.boards[i].inbox = items
+        save()
     }
 
     func deleteBoard(_ id: UUID) {
