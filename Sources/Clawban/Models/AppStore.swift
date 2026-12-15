@@ -128,6 +128,8 @@ final class AppStore {
     @ObservationIgnored let iconsDirectory: URL
     /// The mate's HTML canvases live in a `canvases` folder next to the store file, one `<id>.html` each.
     @ObservationIgnored let canvasesDirectory: URL
+    /// Where `clawban_show_board` writes its pages, one file per board.
+    var boardPagesDirectory: URL { fileURL.deletingLastPathComponent().appendingPathComponent("board-pages", isDirectory: true) }
     @ObservationIgnored private var saveTask: Task<Void, Never>?
     /// Called after a local edit to a Linear-backed card, so the sync engine can push soon.
     @ObservationIgnored var onLocalLinearChange: (() -> Void)?
@@ -1286,7 +1288,7 @@ final class AppStore {
     /// choice); then it's local-only. Throws if the thread is a board's mate or already on a card.
     @discardableResult
     func importT3Thread(_ thread: T3ThreadSummary, t3: T3Link, boardID: UUID, columnID: UUID? = nil,
-                        createLinearIssue: Bool? = nil) throws -> Card {
+                        createLinearIssue: Bool? = nil, handsOff: Bool = true) throws -> Card {
         guard let b = board(boardID) else { throw T3Error(message: "That board no longer exists.") }
         switch T3Import.claims(live)[T3Import.key(thread.id)] {
         case .mate(_, let name):
@@ -1304,7 +1306,7 @@ final class AppStore {
         }
         card.t3 = t3
         card.agent = T3Import.agent(for: thread)
-        card.mateHandsOff = true
+        card.mateHandsOff = handsOff ? true : nil
         card.titleFollowsThread = true
         updateCard(card)
         selectedCardID = card.id
