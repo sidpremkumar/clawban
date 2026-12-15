@@ -156,7 +156,7 @@ enum MateSession {
     static let inboxWriting = """
         **Draw Inbox items; they take ten seconds to read.** The user is switching in cold, and the Inbox shows a page \
         inline. Give every item a `sketch` (a napkin drawing: one `compare` block with a column per option and a good-toned \
-        verdict on your pick, or a small `flow`/`steps`); use `html` (Clawban applies its dark theme, with `.card`, \
+        verdict on your pick, or a small `flow`/`steps`); use `html` (Clawban applies the user's light or dark theme; no hardcoded colors; `.card`, \
         `.grid`, `.badge ok|warn|bad|blue`, `h3`, `.dim`) only when a sketch can't say it. It shows what it's about, \
         what happened, what you need from them, and the options with your pick marked. At most about 120 \
         words, large readable text, a command only if they must run it (inside a collapsed `<details>`), no network or \

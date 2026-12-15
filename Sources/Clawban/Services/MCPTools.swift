@@ -330,7 +330,7 @@ final class ToolRouter {
                   "html": str("Fallback when a sketch can't say it: the item as a small, dead-simple HTML page (or fragment) the inbox shows inline. "
                               + "What it's about, what happened, what you need, the options as side-by-side cards with your "
                               + "pick highlighted; at most about 120 words; self-contained (no scripts, no network, no "
-                              + "external images). The app's dark theme is applied: use <div class=\"card\">, "
+                              + "external images). The user's theme (light or dark) is applied, so never hardcode text or background colors: use <div class=\"card\">, "
                               + "<div class=\"grid\"> for side-by-side cards, <span class=\"badge ok|warn|bad|blue\">, "
                               + "<h3>, <p>, <code>, class=\"dim\". Commands go in a collapsed <details>."),
                   "summary": str("One line the inbox shows (about 120 characters). Defaults to the message's first sentence."),
@@ -1954,7 +1954,9 @@ enum CanvasGuide {
         + "Canvas tab, and inline in this chat). THE CANVAS IS HOW YOU TALK TO THE USER: put status, where things are, what "
         + "is left and what is blocked on it, with diagrams, and keep your chat replies short. Make one canvas per board "
         + "and update it (pass its id) instead of making new ones. Self-contained HTML only: inline <style> and <script>, "
-        + "no network and no external files; images must be data: URLs. The page is dark and already styled: use h1/h2, "
+        + "no network and no external files; images must be data: URLs. The page follows the user's theme, light or "
+        + "dark, and is already styled: never hardcode text or background colors (no white or near-white text, no dark "
+        + "panels); use the CSS variables below. Use h1/h2, "
         + "p, table, code, and the classes .card .kpi (with .v value and .l label) .grid (auto-fit columns) .row "
         + ".badge (.green .amber .red .blue .purple) .callout (.ok .warn .bad) .bar>i .dim .mono, and CSS variables "
         + "--bg --panel --text --dim --blue --green --amber --red --purple --cyan. "
