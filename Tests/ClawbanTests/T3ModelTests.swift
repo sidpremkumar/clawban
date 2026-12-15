@@ -83,6 +83,12 @@ final class T3ModelTests: XCTestCase {
         XCTAssertTrue(T3Models.load(caches: dir.appendingPathComponent("none"), settings: settings).isEmpty)
     }
 
+    func testProviderLabelAddsTheIDOnlyWhenNamesClash() {
+        let a = T3Provider(id: "claudeAgent", name: "Claude", models: []), b = T3Provider(id: "work", name: "Claude", models: [])
+        XCTAssertEqual(T3Models.label(of: a, in: [a]), "Claude")
+        XCTAssertEqual(T3Models.label(of: b, in: [a, b]), "Claude (work)")
+    }
+
     func testResolveModel() throws {
         let a = try XCTUnwrap(T3Models.provider(snapshotJSON: snapshot("a"), hidden: ["a": ["old-1"]]))
         let b = try XCTUnwrap(T3Models.provider(snapshotJSON: snapshot("b")))

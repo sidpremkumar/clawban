@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// A menu of the models T3 Code offers, grouped by provider. nil is "not set": `unset` says what happens then.
+/// A menu of the models T3 Code offers, grouped by provider. Each names its provider, so the closed menu does too.
+/// nil is "not set": `unset` says what happens then.
 struct T3ModelPicker: View {
     var title: String
     var unset: String
@@ -17,9 +18,9 @@ struct T3ModelPicker: View {
             ForEach(providers) { p in
                 let shown = p.models.filter { !$0.hidden || selection == T3ModelChoice(provider: p.id, model: $0.slug) }
                 if !shown.isEmpty {
-                    Section(p.name) {
+                    Section {
                         ForEach(shown) { m in
-                            Text(m.name).tag(Optional(T3ModelChoice(provider: p.id, model: m.slug)))
+                            Text("\(m.name) · \(T3Models.label(of: p, in: providers))").tag(Optional(T3ModelChoice(provider: p.id, model: m.slug)))
                         }
                     }
                 }

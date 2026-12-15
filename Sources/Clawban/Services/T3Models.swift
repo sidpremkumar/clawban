@@ -115,6 +115,11 @@ enum T3Models {
         providers.first { $0.id == choice.provider }?.models.first { $0.slug == choice.model }?.name
     }
 
+    /// The provider's name, with its instance id when another provider has the same name.
+    static func label(of provider: T3Provider, in providers: [T3Provider]) -> String {
+        providers.filter { $0.name == provider.name }.count > 1 ? "\(provider.name) (\(provider.id))" : provider.name
+    }
+
     /// Finds the model an agent asked for by slug, name or alias, optionally narrowed to a provider (id or name,
     /// also as `provider/model`). Throws with the available models when there's no match or more than one.
     static func resolve(model: String, provider: String?, in providers: [T3Provider]) throws -> T3ModelChoice {

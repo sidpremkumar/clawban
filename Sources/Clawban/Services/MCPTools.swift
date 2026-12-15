@@ -1141,7 +1141,7 @@ final class ToolRouter {
         guard let now = store.card(card.id), let agent = now.agent, agent.threadID != before else {
             throw ToolError("Couldn't start the agent: \(agents.lastError ?? "unknown error"). Is T3 Code running?")
         }
-        return result("Started an agent on \"\(now.title)\" (thread \(agent.threadID)\(model.map { ", model \($0.model)" } ?? "")). "
+        return result("Started an agent on \"\(now.title)\" (thread \(agent.threadID)\(model.map { ", model \($0.stored)" } ?? "")). "
                       + DeepLink.card(now.id).markdown,
                       cardInfo(now, board: board, includeNotes: false))
     }
