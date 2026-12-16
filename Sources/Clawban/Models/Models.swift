@@ -404,6 +404,17 @@ enum Priority: Int, Codable, CaseIterable, Identifiable {
     var rank: Int { self == .none ? 5 : rawValue }
 }
 
+/// Who a Linear issue is assigned to, as of the last time Clawban read the issue.
+struct CardAssignee: Codable, Hashable {
+    /// Linear's display name.
+    var name: String
+    /// The issue is assigned to the signed-in Linear user.
+    var isYou: Bool
+    /// Linear's avatar image for them; nil when they have none (initials are shown instead). Optional so older
+    /// store files decode.
+    var avatarURL: String?
+}
+
 struct CardLinear: Codable, Hashable {
     var issueID: String
     var identifier: String
@@ -413,6 +424,9 @@ struct CardLinear: Codable, Hashable {
     /// Linear's workflow state when it differs from the card's column because the card is pinned (auto-move
     /// off): sync left the card where the user put it. Nil when they agree.
     var pinnedStateID: String?
+    /// The issue's assignee; nil when unassigned or not yet read. Refreshed on every sync pull, even for a card
+    /// with unpushed edits. Optional so older store files decode.
+    var assignee: CardAssignee?
 }
 
 /// Thread status values from T3 Code.

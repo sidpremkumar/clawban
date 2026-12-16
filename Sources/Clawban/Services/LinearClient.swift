@@ -63,6 +63,25 @@ struct LinearIssue: Decodable, Identifiable {
     var labels: Labels?
     /// Nil for a top-level issue (and when a response leaves it out).
     var parent: Parent?
+    /// Nil when unassigned (and when a response leaves it out).
+    var assignee: Assignee?
+}
+
+extension LinearIssue {
+    /// Who the issue is assigned to. `isMe` is Linear's flag for the signed-in user.
+    struct Assignee: Decodable, Hashable {
+        var name: String
+        var isMe: Bool?
+        var avatarUrl: String?
+    }
+}
+
+extension CardAssignee {
+    /// The card's copy of an issue's assignee; nil when the issue is unassigned.
+    init?(_ assignee: LinearIssue.Assignee?) {
+        guard let assignee, !assignee.name.isEmpty else { return nil }
+        self.init(name: assignee.name, isYou: assignee.isMe == true, avatarURL: assignee.avatarUrl)
+    }
 }
 
 /// One issue in full, for importing it as a card or using it as an agent prompt.
@@ -93,6 +112,8 @@ struct LinearIssueDetail: Decodable, Identifiable {
     var parent: LinearIssue.Parent?
     /// Only fetched when asked for.
     var comments: Comments?
+    /// Nil when unassigned.
+    var assignee: LinearIssue.Assignee?
 
     var labelNames: [String] { labels?.nodes.map(\.name) ?? [] }
 }
@@ -262,7 +283,7 @@ struct LinearClient {
           issues(first: 100, after: $after, filter: $filter) {
             nodes {
               id identifier title description priority url updatedAt dueDate sortOrder archivedAt
-              state { id } project { id } labels { nodes { name } } parent { id identifier }
+              state { id } project { id } labels { nodes { name } } parent { id identifier } assignee { name isMe avatarUrl }
             }
             pageInfo { hasNextPage endCursor }
           }
@@ -301,7 +322,7 @@ struct LinearClient {
           issues(first: 100, after: $after, filter: $filter) {
             nodes {
               id identifier title description priority url updatedAt dueDate
-              state { id name type } team { id key name } project { id } labels { nodes { name } } parent { id identifier }
+              state { id name type } team { id key name } project { id } labels { nodes { name } } parent { id identifier } assignee { name isMe avatarUrl }
             }
             pageInfo { hasNextPage endCursor }
           }
@@ -333,7 +354,7 @@ struct LinearClient {
         query($id: String!, $withComments: Boolean!) {
           issue(id: $id) {
             id identifier title description priority url updatedAt dueDate
-            state { id name type } team { id key name } project { id } labels { nodes { name } } parent { id identifier }
+            state { id name type } team { id key name } project { id } labels { nodes { name } } parent { id identifier } assignee { name isMe avatarUrl }
             comments(first: 50) @include(if: $withComments) { nodes { body createdAt user { name } } }
           }
         }
