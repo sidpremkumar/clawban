@@ -168,23 +168,18 @@ struct AgentRow: View {
                 let yourTurn = store.awaitsUser(card)
                 HStack(spacing: 7) {
                     if card.agent?.isWorking == true {
-                        Spinner(color: card.agent?.tint(awaitingUser: yourTurn) ?? Theme.sidebarMuted, size: 10, lineWidth: 1.5)
+                        Spinner(color: Theme.sidebarMuted, size: 10, lineWidth: 1.5)
                             .frame(width: 15)
                     } else {
                         Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
-                            .font(.system(size: 12))
-                            .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? Theme.sidebarMuted)
+                            .uiFont(size: 12)
+                            .foregroundStyle(store.needsUser(card) ? (store.hasFailedAgent(card) ? Theme.red : Theme.amber) : Theme.sidebarMuted)
                             .frame(width: 15)
                     }
                     Text(card.title)
-                        .font(.system(size: 12.5))
+                        .uiFont(size: 12.5)
                         .foregroundStyle(Theme.sidebarText)
                         .lineLimit(1)
-                    if store.agentGroup(card) == .recentlyFinished {
-                        Spacer(minLength: 2)
-                        Circle().fill(Theme.accent).frame(width: 6, height: 6)
-                            .help("Finished since you last opened it in T3")
-                    }
                     if let status = reviewStatus(card) {
                         Spacer(minLength: 2)
                         ReviewStatusIndicators(status: status)
@@ -285,57 +280,48 @@ struct BoardRow: View {
         if let board = store.board(boardID) { rowContent(board) }
     }
 
-    /// The icon, name and badges; only the icon and a text field while renaming.
+    /// The icon, name and badges; only badges that ask something of the user get a color or an icon.
+    /// Just the board icon and a text field while renaming.
     private func rowLabel(_ board: Board) -> some View {
         let summary = store.summary(for: board.id)
         let count = summary.openCount
         let waiting = summary.needingUserIDs.count
         return HStack(spacing: 7) {
             BoardIconView(board: board, size: 15)
-                .foregroundStyle(isSelected ? Theme.accent : Theme.sidebarMuted)
+                .foregroundStyle(isSelected ? Theme.sidebarText : Theme.sidebarMuted)
                 .frame(width: 16)
             if renaming {
                 InlineNameField(placeholder: "Board name", name: board.name) { name in
                     renaming = false
                     if let name { store.renameBoard(board.id, to: name) }
                 }
-                .font(.system(size: 13))
+                .uiFont(size: 13)
                 .foregroundStyle(Theme.sidebarText)
                 .padding(.vertical, -3)  // Same row height as the plain name.
                 .padding(.leading, -5)
             } else {
                 Text(board.name)
-                    .font(.system(size: 13, weight: isSelected ? .semibold : .regular))
+                    .uiFont(size: 13, weight: isSelected ? .semibold : .regular)
                     .foregroundStyle(Theme.sidebarText)
                     .lineLimit(1)
                     .opacity(board.isCompleted ? 0.6 : 1)
                 Spacer(minLength: 4)
-                if board.mate != nil {
-                    Image(systemName: "sailboat.fill").font(.caption2).foregroundStyle(Theme.amber.opacity(0.85))
-                        .help("This board has a mate T3 thread")
-                }
                 if board.linear?.lastSyncError != nil {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.caption2).foregroundStyle(Theme.amber)
+                    Image(systemName: "exclamationmark.triangle.fill").uiFont(.caption2).foregroundStyle(Theme.amber)
                         .help(board.linear?.lastSyncError ?? "")
                 }
-                if board.openInboxCount > 0 {
-                    Text("\(board.openInboxCount)")
-                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(.black)
-                        .padding(.horizontal, 5).padding(.vertical, 1)
+                // One number says the board needs you, wherever it comes from; otherwise the open cards, in gray.
+                let needs = board.inboxNeedsUserCount + waiting
+                if needs > 0 {
+                    Text("\(needs)")
+                        .uiFont(size: 10.5, weight: .bold).foregroundStyle(Theme.onColor(Theme.amber))
+                        .padding(.horizontal, 6).padding(.vertical, 1)
                         .background(Theme.amber, in: Capsule())
-                        .help("\(board.openInboxCount) inbox item(s) from the minion")
-                }
-                if waiting > 0 {
-                    Image(systemName: "questionmark.bubble.fill").font(.caption2).foregroundStyle(.orange)
-                        .help("\(waiting) card(s) need you: an agent needs input or finished without a PR")
-                }
-                if count > 0 {
+                        .help("\(needs) waiting for you on this board: cards and inbox items")
+                } else if count > 0 {
                     Text("\(count)")
-                        .font(.system(size: 11, weight: .medium, design: .rounded))
-                        .foregroundStyle(isSelected ? Theme.sidebarText.opacity(0.88) : Theme.sidebarMuted)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Theme.ink.opacity(isSelected ? 0.12 : 0.06), in: Capsule())
+                        .uiFont(size: 11).monospacedDigit()
+                        .foregroundStyle(Theme.sidebarMuted)
                         .opacity(hovering ? 0 : 1)  // The rename pencil takes its place.
                 }
             }
@@ -345,8 +331,6 @@ struct BoardRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(isSelected ? Theme.sidebarRowSelected : (hovering ? Theme.sidebarRowHover : .clear),
                     in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7)
-            .strokeBorder(isSelected ? Theme.accent.opacity(0.32) : .clear, lineWidth: 0.75))
         .overlay(alignment: .top) {
             if dropTargeted {
                 Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 4)
@@ -363,6 +347,12 @@ struct BoardRow: View {
             } else {
                 Button { store.selectedBoardID = board.id } label: { rowLabel(board) }
                     .buttonStyle(.plain)
+                    // Open the board on press, like Finder's sidebar: a Button fires on release, and a click that
+                    // moved a pixel became a drag and never opened the board. A passive mouse-down listener, not a
+                    // SwiftUI DragGesture: a gesture here takes the drag away from `.draggable` and boards can't move.
+                    .background(MouseDownInside {
+                        if store.selectedBoardID != board.id { store.selectedBoardID = board.id }
+                    })
                     .draggable(SidebarDrag.board(board.id)) { DragChip(text: board.name) }
                     .overlay(alignment: .trailing) {
                         if hovering {
@@ -546,13 +536,13 @@ struct SidebarView: View {
         ForEach(store.agentGroups) { entry in
             HStack {
                 Text("\(entry.group.title) · \(entry.ids.count)")
-                    .font(.system(size: 11, weight: .semibold))
+                    .uiFont(size: 11, weight: .semibold)
                     .foregroundStyle(Theme.sidebarMuted)
                 Spacer()
                 if entry.group == .recentlyFinished {
                     Button("Clear All") { store.markAllFinishesRead() }
                         .buttonStyle(.plain)
-                        .font(.system(size: 11))
+                        .uiFont(size: 11)
                         .foregroundStyle(Theme.sidebarMuted)
                         .help("Mark every finished run as seen")
                 }
@@ -623,9 +613,9 @@ private struct FoldHeader: View {
             withAnimation(Theme.springy) { collapsed.toggle() }
         } label: {
             HStack(spacing: 5) {
-                Text(title).font(.system(size: 11, weight: .semibold)).lineLimit(1)
+                Text(title).uiFont(size: 11, weight: .semibold).lineLimit(1)
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 8, weight: .bold))
+                    .uiFont(size: 8, weight: .bold)
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
                 Spacer(minLength: 0)
             }
@@ -648,7 +638,7 @@ private struct DropHeader: View {
 
     var body: some View {
         Text(title)
-            .font(.system(size: 11, weight: .semibold))
+            .uiFont(size: 11, weight: .semibold)
             .foregroundStyle(Theme.sidebarMuted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
@@ -718,6 +708,42 @@ private struct WindowThemeBridge: NSViewRepresentable {
 }
 
 /// What a sidebar drag carries: a board or a section, as text.
+/// Calls `action` on a plain left mouse-down inside this view, then lets the click carry on untouched, so the
+/// view's buttons, `.draggable` and context menu work as before. Control-click (a context menu) is left alone.
+struct MouseDownInside: NSViewRepresentable {
+    var action: () -> Void
+
+    func makeNSView(context: Context) -> Probe { Probe() }
+    func updateNSView(_ view: Probe, context: Context) { view.action = action }
+    static func dismantleNSView(_ view: Probe, coordinator: ()) { view.stop() }
+
+    final class Probe: NSView {
+        var action: () -> Void = {}
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                MainActor.assumeIsolated {
+                    guard let self, event.window === self.window, !event.modifierFlags.contains(.control),
+                          self.bounds.contains(self.convert(event.locationInWindow, from: nil)) else { return }
+                    self.action()
+                }
+                return event
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+    }
+}
+
 enum SidebarDrag {
     case board(UUID), section(UUID)
 
@@ -748,18 +774,18 @@ struct SuggestedMateRow: View {
         HStack(spacing: 4) {
             Button(action: open) {
                 HStack(spacing: 7) {
-                    Image(systemName: "sailboat").font(.system(size: 12)).foregroundStyle(Theme.sidebarMuted).frame(width: 16)
-                    Text(project.name).font(.system(size: 13)).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
+                    Image(systemName: "sailboat").uiFont(size: 12).foregroundStyle(Theme.sidebarMuted).frame(width: 16)
+                    Text(project.name).uiFont(size: 13).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(project.teams.nodes.map(\.key).joined(separator: ", "))
-                        .font(.caption).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
+                        .uiFont(.caption).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Make a board for \(project.name) and start its mate")
             Button { suggested.dismiss(project.id) } label: {
-                Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.sidebarMuted)
+                Image(systemName: "xmark").uiFont(size: 9, weight: .bold).foregroundStyle(Theme.sidebarMuted)
             }
             .buttonStyle(.plain)
             .help("Don't suggest this project")

@@ -294,6 +294,10 @@ struct Board: Codable, Identifiable, Hashable {
     var models: BoardModels?
     /// PRs the mate or minion asked Clawban to watch (`clawban_watch_pr`). Optional so older store files decode.
     var watchedPRs: [PRWatch]?
+    /// Goals the mate plans with the user and builds as cards (docs/missions.md).
+    var missions: [Mission]?
+    /// The mission the mate is working on: one is live per board.
+    var liveMissionID: UUID?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
@@ -301,7 +305,7 @@ struct Board: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case id, name, symbol, columns, linear, t3, minion, icon, prLabels, prLabelError, lastTaskProjectID
         case createTicketForSessions, autoSettleOnDone, canvases, localCanvases, dueToday, sectionID, completedAt
-        case inbox, models, watchedPRs, createdAt, sortOrder
+        case inbox, models, watchedPRs, missions, liveMissionID, createdAt, sortOrder
         case mate = "master", notifyMate = "notifyMaster", mateInstructions = "masterInstructions"
     }
 
@@ -310,6 +314,7 @@ struct Board: Codable, Identifiable, Hashable {
     var linkedCanvases: [LinkedCanvas] { canvases ?? [] }
     var boardCanvases: [MateCanvas] { localCanvases ?? [] }
     var prWatches: [PRWatch] { watchedPRs ?? [] }
+    var allMissions: [Mission] { missions ?? [] }
     var notifiesMate: Bool { notifyMate ?? true }
     /// The thread that gets the board's `[Clawban]` events: the minion when there is one, else the mate.
     var eventsThreadID: String? { minion?.threadID ?? mate?.threadID }
@@ -352,7 +357,7 @@ struct Board: Codable, Identifiable, Hashable {
         hasFailedAgent(card) || card.agent?.needsInput == true || awaitsUser(card)
     }
 
-    /// Cards that wait on the user, failed then needs-input first (the stats bar's "Needs you" jumps to the first).
+    /// Cards that wait on the user, failed then needs-input first (the next bar names the first).
     func cardsNeedingUser(_ cards: [Card]) -> [Card] {
         let failed = cards.filter { hasFailedAgent($0) }
         let input = cards.filter { $0.agent?.needsInput == true && !hasFailedAgent($0) }
@@ -427,6 +432,18 @@ struct CardLinear: Codable, Hashable {
     /// The issue's assignee; nil when unassigned or not yet read. Refreshed on every sync pull, even for a card
     /// with unpushed edits. Optional so older store files decode.
     var assignee: CardAssignee?
+    /// The issue's project milestone the last time we saw or wrote it (missions mirrored to milestones,
+    /// docs/missions.md). Optional so older store files decode.
+    var milestoneID: String?
+}
+
+/// A card moved to a Linear board whose issue still has to follow: the next push sends the board's team and project
+/// with the update. Remembers where the card came from, so a move Linear refuses can be undone.
+struct CardRehome: Codable, Hashable {
+    var fromBoardID: UUID
+    var fromColumnID: UUID
+    /// The issue changes team and the new board has no project: the old project (another team's) goes.
+    var clearProject: Bool
 }
 
 /// Thread status values from T3 Code.
@@ -615,12 +632,18 @@ struct Card: Codable, Identifiable, Hashable {
     /// A parent card on the same board, for cards whose parent isn't a Linear issue. Set by `clawban_update_card`
     /// (never on cards synced with Linear, whose parent comes from Linear). Optional so older store files decode.
     var parentCardID: UUID?
+    /// The mission this card is part of; a card belongs to at most one.
+    var missionID: UUID?
+    /// Set when the card moved to another Linear board with its issue: the issue follows on the next push.
+    /// Optional so older store files decode.
+    var rehome: CardRehome?
 
     /// The mate used to be called the master: store files keep the old key.
     enum CodingKeys: String, CodingKey {
         case id, boardID, columnID, title, notes, priority, dueDate, labels, sortOrder, createdAt, updatedAt, linear
         case importedFrom, agent, t3, dirty, pendingArchive, labelledPRs, prLabels, prLabelOverride, pastThreadIDs
-        case titleFollowsThread, localOnly, autoMove, autoMoveOffByMove, lastMove, parentIdentifier, parentCardID
+        case titleFollowsThread, localOnly, autoMove, autoMoveOffByMove, lastMove, parentIdentifier, parentCardID, missionID
+        case rehome
         case mateHandsOff = "masterHandsOff"
     }
 

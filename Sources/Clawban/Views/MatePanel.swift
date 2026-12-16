@@ -163,9 +163,10 @@ final class MateChat {
     /// Sends a message. While the agent is busy T3 queues it as the next turn, so it is listed as queued, not dropped.
     /// Returns false when T3 refused it, so the caller can put the text back in the composer.
     @discardableResult
-    func send(_ text: String, images: [ComposerImage]) async -> Bool {
-        let message = MateAttachments.messageText(text, images: images)
-        guard !message.isEmpty else { return false }
+    func send(_ text: String, images: [ComposerImage], note: String = "") async -> Bool {
+        let typed = MateAttachments.messageText(text, images: images)
+        guard !typed.isEmpty else { return false }
+        let message = typed + note
         let entry = PendingSend(text: text.trimmingCharacters(in: .whitespacesAndNewlines), images: images,
                                 afterOrdinal: queue.first?.afterOrdinal ?? items.last?.ordinal ?? -1)
         queue.append(entry)
@@ -194,6 +195,19 @@ final class MateChat {
             try? await Task.sleep(for: .milliseconds(250))
         }
         return true
+    }
+}
+
+extension AppStore {
+    /// Picking a mission's tab (or its row in the full view) makes it the board's live one and tells the mate, so it
+    /// saves where the old one stands and reads the new one. The board's general chat (nil) changes nothing for the
+    /// mate. A board filter follows the pick (the Board chat clears it).
+    func switchMission(_ id: UUID?, board: Board, chat: MateChat) {
+        updateMatePanel(for: board.id) { $0.select(missionID: id) }
+        guard let id, id != board.liveMissionID, let m = board.allMissions.first(where: { $0.id == id }) else { return }
+        let old = board.allMissions.first { $0.id == board.liveMissionID }
+        setLiveMission(id, boardID: board.id)
+        Task { _ = await chat.send(Missions.focusMessage(m, from: old), images: []) }
     }
 }
 
@@ -257,6 +271,9 @@ struct MatePanelColumn: View {
     /// The width while the divider is dragged; saved as the board's width when the drag ends.
     @State private var liveWidth: CGFloat?
     @State private var dragStartWidth: CGFloat?
+    /// Tracks the resize cursor so it is pushed and popped exactly once, hover or drag.
+    @State private var hovering = false
+    @State private var cursorPushed = false
 
     /// Capped by the board area (canvas plus this panel), so a width saved in a bigger window still fits.
     private var width: CGFloat {
@@ -282,15 +299,23 @@ struct MatePanelColumn: View {
     /// A hit area a few points wider than the 1-pt divider, straddling it.
     private var resizeHandle: some View {
         Color.clear
-            .frame(width: 7)
+            .frame(width: 9)
             .contentShape(Rectangle())
-            .offset(x: -3)
-            .pointerStyle(.frameResize(position: .leading))
+            .offset(x: -4)
+            .onHover { inside in
+                hovering = inside
+                syncCursor()
+            }
+            .onDisappear {
+                hovering = false
+                dragStartWidth = nil
+                syncCursor()
+            }
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { value in
                         let start = dragStartWidth ?? width
-                        if dragStartWidth == nil { dragStartWidth = start }
+                        if dragStartWidth == nil { dragStartWidth = start; syncCursor() }
                         liveWidth = Self.size.dragged(from: start, translation: value.translation.width,
                                                       available: layout.safe.width)
                     }
@@ -298,7 +323,15 @@ struct MatePanelColumn: View {
                         if let w = liveWidth { store.setMatePanelWidth(w, for: board.id) }
                         liveWidth = nil
                         dragStartWidth = nil
+                        syncCursor()
                     })
+    }
+
+    /// The left-right resize cursor shows while the pointer is over the divider or a drag is under way.
+    private func syncCursor() {
+        let want = hovering || dragStartWidth != nil
+        if want && !cursorPushed { NSCursor.resizeLeftRight.push(); cursorPushed = true }
+        else if !want && cursorPushed { NSCursor.pop(); cursorPushed = false }
     }
 }
 
@@ -322,6 +355,14 @@ struct MatePanel: View {
 
     typealias Tab = MatePanelTab
 
+    /// The mission the chat is on: the one the user picked, while it is still open.
+    private var selectedMission: Mission? {
+        guard let id = store.matePanel(for: board.id).missionID else { return nil }
+        return board.allMissions.first { $0.id == id && $0.isOpen && $0.phase != .proposed }
+    }
+
+    private func switchMission(_ id: UUID?, chat: MateChat) { store.switchMission(id, board: board, chat: chat) }
+
     private func showCanvas() {
         withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.tab = .canvas } }
     }
@@ -343,8 +384,10 @@ struct MatePanel: View {
                 // Draft text/images live on `MateChat`, so half-typed messages still survive tab switches.
                 switch tab {
                 case .chat:
-                    MateConversation(board: board, chat: MateChat.forThread(m.threadID),
-                                     openCanvas: showCanvas)
+                    let chat = MateChat.forThread(m.threadID)
+                    MissionTabs(board: board, selected: selectedMission?.id, select: { switchMission($0, chat: chat) })
+                    MissionTray(board: board, mission: selectedMission) { text in Task { _ = await chat.send(text, images: []) } }
+                    MateConversation(board: board, chat: chat, openCanvas: showCanvas)
                         .id(m.threadID)
                 case .minion:
                     if let minion = board.minion {
@@ -374,20 +417,29 @@ struct MatePanel: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sailboat.fill").foregroundStyle(Theme.amber)
-            Text("Mate").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+            Image(systemName: "sailboat.fill").foregroundStyle(Theme.textDim)
+            Text("Mate").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
             if let m = board.mate {
                 MateStatusChip(chat: MateChat.forThread(m.threadID))
             }
             if let minion = board.minion {
                 HStack(spacing: 4) {
-                    Text("🤖").font(.system(size: 10))
+                    Text("🤖").uiFont(size: 10)
                     MateStatusChip(chat: MateChat.forThread(minion.threadID))
                 }
                 .help("The minion runs the board day to day and gets every board event")
             }
             Spacer()
             if let m = board.mate {
+                Button {
+                    withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.fullView = true } }
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").uiFont(size: 11, weight: .semibold)
+                        .foregroundStyle(Theme.textDim)
+                }
+                .buttonStyle(.plain)
+                .help("Full view: the mate takes the window, with every mission listed (Esc returns to the board)")
+                .accessibilityLabel("Full view")
                 let chat = MateChat.forThread(m.threadID)
                 Button("Open in T3") { T3Client.open(link: chat.snapshot?.link ?? m.link) }
                     .buttonStyle(CardButtonStyle())
@@ -425,7 +477,7 @@ struct MatePanel: View {
                 .fixedSize()
             }
             Button { withAnimation(Theme.springy) { store.updateMatePanel(for: board.id) { $0.isOpen = false } } } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.textDim)
+                Image(systemName: "xmark").uiFont(size: 10, weight: .bold).foregroundStyle(Theme.textDim)
             }
             .buttonStyle(.plain)
             .help("Close")
@@ -440,19 +492,19 @@ struct MatePanel: View {
     private var emptyState: some View {
         VStack(spacing: 14) {
             Spacer()
-            Image(systemName: "sailboat").font(.system(size: 30)).foregroundStyle(Theme.amber.opacity(0.8))
-            Text("No mate for this board").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+            Image(systemName: "sailboat").uiFont(size: 30).foregroundStyle(Theme.amber.opacity(0.8))
+            Text("No mate for this board").uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
             if board.t3 == nil {
                 Text("A mate is a T3 Code thread that plans and coordinates this board through Clawban's MCP tools. "
                      + "Link the board to a T3 Code project first.")
-                    .multilineTextAlignment(.center).font(.callout).foregroundStyle(Theme.textDim)
+                    .multilineTextAlignment(.center).uiFont(.callout).foregroundStyle(Theme.textDim)
                 Button("Board Settings…") { editingBoard = board }
                     .buttonStyle(CardButtonStyle(prominent: true))
             } else {
                 Text("Start two T3 Code threads in \(board.t3!.projectTitle): a mate you talk to, and a minion that "
                      + "runs the board (plans work into cards, keeps Linear in sync, starts and steers agents) and "
                      + "brings the mate only what needs you.")
-                    .multilineTextAlignment(.center).font(.callout).foregroundStyle(Theme.textDim)
+                    .multilineTextAlignment(.center).uiFont(.callout).foregroundStyle(Theme.textDim)
                 Button {
                     Task { await startMate() }
                 } label: {
@@ -469,7 +521,7 @@ struct MatePanel: View {
             }
             if let startError {
                 Label(startError, systemImage: "exclamationmark.octagon.fill")
-                    .font(.caption).foregroundStyle(Theme.red).multilineTextAlignment(.center)
+                    .uiFont(.caption).foregroundStyle(Theme.red).multilineTextAlignment(.center)
             }
             Spacer()
         }
@@ -515,11 +567,11 @@ struct MateStatusChip: View {
                 Spinner(color: Theme.blue, size: 9)
                 Text(chat.isSending ? "sending" : "working").foregroundStyle(Theme.blue)
             } else if let s = chat.status {
-                Circle().fill(s.isFinishedBadly ? Theme.red : Theme.green.opacity(0.8)).frame(width: 6, height: 6)
+                if s.isFinishedBadly { Circle().fill(Theme.red).frame(width: 6, height: 6) }
                 Text(s == .unknown ? "…" : s.rawValue.replacingOccurrences(of: "_", with: " ")).foregroundStyle(Theme.textDim)
             }
         }
-        .font(.system(size: 11, weight: .medium))
+        .uiFont(size: 11, weight: .medium)
     }
 }
 
@@ -527,7 +579,7 @@ struct MateStatusChip: View {
 
 /// Keeps a mate or minion thread's transcript and header status chip updated while the panel is open,
 /// independent of which tab is currently mounted.
-private struct MateThreadPolling: ViewModifier {
+struct MateThreadPolling: ViewModifier {
     @Environment(AppStore.self) private var store
     var boardID: UUID
     var threadID: String?
@@ -613,6 +665,8 @@ struct MateConversation: View {
     @State private var mentionMatches: [CardMentions.Match] = []
     @State private var mentionHighlight = 0
     @State private var dismissedMentionAt: Int?
+    /// The composer's last cursor (markdown offset): where a ⌘-clicked card goes.
+    @State private var lastCursor: Int?
     @State private var cursorRequest: ComposerTextView.CursorRequest?
     @State private var composerHeight: CGFloat = ComposerTextView.minHeight
     @State private var composerFocused = false
@@ -638,7 +692,7 @@ struct MateConversation: View {
                 .modifier(ChatLinkScope(boardID: board.id))
             if let e = chat.error {
                 Label(e, systemImage: "exclamationmark.triangle.fill")
-                    .font(.caption).foregroundStyle(Theme.amber).lineLimit(3)
+                    .uiFont(.caption).foregroundStyle(Theme.amber).lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(Theme.amber.opacity(0.08))
@@ -684,6 +738,7 @@ struct MateConversation: View {
         .onDisappear {
             scrollCoalescer.cancel()
         }
+        .onChange(of: store.mateMentionRequest, initial: true) { _, request in insertClickedCard(request) }
     }
 
     // MARK: Transcript
@@ -728,7 +783,7 @@ struct MateConversation: View {
                     } else if chat.items.isEmpty && chat.queue.isEmpty {
                         Text(chat.snapshot?.status == .missing ? "T3 can't find this thread any more."
                              : "No messages yet.")
-                            .font(.callout).foregroundStyle(Theme.textDim)
+                            .uiFont(.callout).foregroundStyle(Theme.textDim)
                             .frame(maxWidth: .infinity).padding(.top, 30)
                     }
                     let items = chat.items
@@ -738,7 +793,7 @@ struct MateConversation: View {
                     if hidden > 0 {
                         Button { showEarlier(proxy) } label: {
                             Label("Show earlier messages (\(hidden) hidden)", systemImage: "chevron.up")
-                                .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.textDim)
+                                .uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textDim)
                                 .frame(maxWidth: .infinity).padding(.vertical, 5)
                                 .contentShape(Rectangle())
                         }
@@ -766,11 +821,11 @@ struct MateConversation: View {
                                 HStack(spacing: 6) {
                                     Label(chat.needsInput ? "Queued, waits until you've answered the \(who)"
                                           : "Queued, sends when the agent finishes this turn", systemImage: "clock")
-                                        .font(.caption2).foregroundStyle(Theme.textFaint)
+                                        .uiFont(.caption2).foregroundStyle(Theme.textFaint)
                                     Button {
                                         Task { await chat.cancelQueued(p) }
                                     } label: {
-                                        Label("Remove", systemImage: "xmark.circle").font(.caption2)
+                                        Label("Remove", systemImage: "xmark.circle").uiFont(.caption2)
                                     }
                                     .buttonStyle(.plain).foregroundStyle(Theme.textDim)
                                     .help("Take this message back before the \(who) gets to it")
@@ -814,7 +869,7 @@ struct MateConversation: View {
                         setPinned(true)
                         withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
                     } label: {
-                        Image(systemName: "arrow.down").font(.system(size: 11, weight: .bold))
+                        Image(systemName: "arrow.down").uiFont(size: 11, weight: .bold)
                             .foregroundStyle(Theme.text)
                             .frame(width: 26, height: 26)
                             .background(Theme.cardHover, in: Circle())
@@ -874,7 +929,7 @@ struct MateConversation: View {
                         Text(!chat.draftImages.isEmpty ? "Add a message, or just send the images"
                              : chat.needsInput ? "Message the \(who) (waits until you've answered)…"
                              : chat.isActive ? "Message the \(who) (queued until this turn ends)…" : "Message the \(who)…")
-                            .font(.system(size: 12.5)).foregroundStyle(Theme.textFaint)
+                            .uiFont(size: 12.5).foregroundStyle(Theme.textFaint)
                             .padding(.leading, 4).padding(.top, 1)
                             .allowsHitTesting(false)
                     }
@@ -883,6 +938,7 @@ struct MateConversation: View {
                                      onImages: { chat.draftImages.append(contentsOf: $0) },
                                      onFocusChange: { composerFocused = $0 },
                                      onCursorChange: { text, cursor in
+                                         lastCursor = cursor
                                          DispatchQueue.main.async { updateMention(text: text, cursor: cursor) }
                                      },
                                      // The text view gets Escape before any shortcut button, so close here.
@@ -901,9 +957,9 @@ struct MateConversation: View {
                 }
                 .buttonStyle(.plain)
                 .help("Attach images (or paste ⌘V / drag them in)")
-                Text("⏎ send · ⇧⏎ new line · @ a card").font(.caption2).foregroundStyle(Theme.textFaint)
+                Text("⏎ send · ⇧⏎ new line · @ a card").uiFont(.caption2).foregroundStyle(Theme.textFaint)
                 Button(action: copyDebug) {
-                    Image(systemName: copiedDebug ? "checkmark" : "ladybug").font(.system(size: 9))
+                    Image(systemName: copiedDebug ? "checkmark" : "ladybug").uiFont(size: 9)
                         .foregroundStyle(copiedDebug ? Theme.green : Theme.textFaint)
                 }
                 .buttonStyle(.plain)
@@ -948,7 +1004,12 @@ struct MateConversation: View {
     private func handleKey(_ key: ComposerTextView.ComposerKey) -> Bool {
         guard mentionOpen else {
             guard key == .escape else { return false }
-            withAnimation(Theme.springy) { store.matePanelOpen = false }
+            // In the full view Esc goes back to the board and leaves the docked panel as it was.
+            if store.matePanel(for: board.id).fullView {
+                withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.fullView = false } }
+            } else {
+                withAnimation(Theme.springy) { store.matePanelOpen = false }
+            }
             return true
         }
         switch key {
@@ -958,6 +1019,19 @@ struct MateConversation: View {
         case .escape: dismissedMentionAt = mention?.range.location
         }
         return true
+    }
+
+    /// A card ⌘-clicked on the board: mention it where the cursor was.
+    private func insertClickedCard(_ request: MateMentionRequest?) {
+        guard let request, let card = store.card(request.cardID) else { return }
+        store.mateMentionRequest = nil
+        let result = CardMentions.insert(card, into: chat.draft, at: lastCursor)
+        chat.draft = result.text
+        lastCursor = result.cursor
+        cursorRequest = .init(location: result.cursor)
+        mention = nil
+        mentionMatches = []
+        focusRequest += 1
     }
 
     private func choose(_ card: Card) {
@@ -975,22 +1049,22 @@ struct MateConversation: View {
             ForEach(Array(mentionMatches.enumerated()), id: \.element.id) { i, m in
                 HStack(spacing: 8) {
                     Text(m.card.linearIssue?.identifier ?? "card")
-                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .uiFont(size: 11, weight: .medium, design: .monospaced)
                         .foregroundStyle(Theme.textDim)
                         .frame(minWidth: 52, alignment: .leading)
-                    Text(m.card.title).font(.system(size: 12.5)).foregroundStyle(Theme.text).lineLimit(1)
+                    Text(m.card.title).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
                     Spacer(minLength: 0)
                     if let col = m.column {
-                        let tint = col.colorHex.flatMap { Color(hex: $0) } ?? Theme.textDim
+                        let tint = Theme.accent(for: col)
                         Text(col.name)
-                            .font(.system(size: 10, weight: .semibold)).foregroundStyle(tint).lineLimit(1)
+                            .uiFont(size: 10, weight: .semibold).foregroundStyle(tint).lineLimit(1)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(tint.opacity(0.16), in: Capsule())
                     }
                     if let d = m.detail {
-                        Text(d).font(.system(size: 10.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                        Text(d).uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
                     } else if m.card.boardID != board.id, let b = store.board(m.card.boardID) {
-                        Text(b.name).font(.system(size: 10.5)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                        Text(b.name).uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
                     }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
@@ -1013,9 +1087,17 @@ struct MateConversation: View {
         chat.draft = ""
         chat.draftImages = []
         setPinned(true)
+        // Inbox items the mate hasn't heard about ride along, so it sees them now, not after a quiet minute.
+        let boardID = board.id
+        let pending = who == "mate" && board.minion != nil && board.mate?.threadID == chat.threadID
+            ? (store.board(boardID)?.openInbox ?? []).filter { $0.digestedAt == nil } : []
+        let note = InboxActions.busyNote(pending, boardID: boardID, cards: store.cards(in: boardID))
         Task {
             // If T3 refuses it, put the words back so nothing typed is lost.
-            if await chat.send(text, images: imgs) == false, chat.draft.isEmpty, chat.draftImages.isEmpty {
+            let ok = await chat.send(text, images: imgs, note: note)
+            if ok, !pending.isEmpty {
+                store.markInboxDigested(Set(pending.map(\.id)), boardID: boardID)
+            } else if !ok, chat.draft.isEmpty, chat.draftImages.isEmpty {
                 chat.draft = text
                 chat.draftImages = imgs
             }
@@ -1105,7 +1187,7 @@ struct RunStateBar: View {
     private func row(_ icon: some View, _ text: String, _ color: Color) -> some View {
         HStack(spacing: 6) {
             icon
-            Text(text).font(.system(size: 11, weight: .medium)).foregroundStyle(color).lineLimit(2)
+            Text(text).uiFont(size: 11, weight: .medium).foregroundStyle(color).lineLimit(2)
             Spacer()
         }
         .padding(.horizontal, 12).padding(.vertical, 5)
@@ -1149,10 +1231,10 @@ struct ThreadPicker: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(t.title).lineLimit(1)
                                     Text(t.updatedAt.map { $0.formatted(.relative(presentation: .named)) } ?? "")
-                                        .font(.caption).foregroundStyle(.secondary)
+                                        .uiFont(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Text(t.status.rawValue).font(.caption).foregroundStyle(t.status.isActive ? .blue : .secondary)
+                                Text(t.status.rawValue).uiFont(.caption).foregroundStyle(t.status.isActive ? .blue : .secondary)
                             }
                             .contentShape(Rectangle())
                         }
@@ -1192,8 +1274,8 @@ struct InlineCanvasCard: View {
         let title = board.boardCanvases.first { $0.id == canvasID }?.title ?? "Canvas"
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: "rectangle.on.rectangle.angled").font(.system(size: 10)).foregroundStyle(Theme.indigo)
-                Text(title).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 10).foregroundStyle(Theme.indigo)
+                Text(title).uiFont(size: 11.5, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer()
                 Button { withAnimation(Theme.snappy) { tall.toggle() } } label: {
                     Image(systemName: tall ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")

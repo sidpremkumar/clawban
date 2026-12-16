@@ -106,6 +106,7 @@ enum MateSession {
         if role != .minion { p += "\n\n" + drawInChat + "\n\n" + chatBudget + "\n\n" + showBoard }
         p += "\n\n" + multiStepCards
         p += "\n\n" + watchPRs
+        if role != .minion { p += "\n\n" + missions }
         p += "\n\n" + startLine(role)
         p += MateInstructions.section(board)
         return p
@@ -155,10 +156,22 @@ enum MateSession {
         messages: do what those ask. `clawban_notify_user` is refused for you. Don't ask what you can find out yourself \
         (read the board, the agent, the canvas, the Linear issue) or about small reversible choices: pick the sensible \
         default and carry on. Clawban itself notifies the user when an agent needs their input and when a PR is green \
-        and ready for review, so don't send those either. Routine progress goes on the canvas, not in the Inbox.
+        and ready for review, so don't send those either. Routine progress goes on the canvas, not in the Inbox. \
+        \(minionSkipsWhatMateHandles)
 
         \(inboxWriting)
         """
+
+    /// The mate keeps the minion from raising what it's already handling with the user. `MateUpdates` v14.
+    static let mateSaysWhatItHandles = "When you act on a card yourself (steer its agent, or take a decision about it "
+        + "to the user), tell the minion in one line with `clawban_tell_minion` so it doesn't raise the same thing in the "
+        + "Inbox. New Inbox items can also arrive at the end of the user's message, after a `[Clawban] Also new in the "
+        + "Inbox` line: answer the user first, then triage them as usual."
+
+    /// The minion doesn't file what the mate is already handling. `MateUpdates` v14.
+    static let minionSkipsWhatMateHandles = "Before you file an item, check that the mate isn't already on it: if a "
+        + "`[Mate]` message says it's handling that card or question with the user, don't file it; act on what the mate "
+        + "said, and only file something new that comes up."
 
     /// How a user-facing mate asks for a decision: a picker in its chat, not a typed reply. `MateUpdates` v11.
     static let askWithOptions = """
@@ -219,24 +232,33 @@ enum MateSession {
         + "Inbox:** when new items come in and it's quiet, Clawban sends you a `[Clawban] Inbox triage` message listing "
         + "them. \(inboxTriage(inboxLink: "the inbox link in that message")) `[Inbox]` messages are the user bringing an "
         + "item to you to talk through: help them decide, then call `clawban_inbox_resolve` {item, answer} with their "
-        + "answer, and Clawban passes it to the minion. `clawban_inbox` {board, include_resolved?} lists the items."
+        + "answer, and Clawban passes it to the minion. `clawban_inbox` {board, include_resolved?} lists the items. "
+        + mateSaysWhatItHandles
 
     private static func startLine(_ role: Role) -> String {
         switch role {
         case .mate:
             return "Start by calling `clawban_board_status` for this board, publish the board's canvas with where things stand, and give "
                 + "the user a one-line summary pointing to it. Then, if their standing instructions or earlier messages already say "
-                + "what to work on, get going on it. If they don't, ask what they want to focus on. Don't change anything on a "
-                + "request you find unclear until you have asked."
+                + "what to work on, get going on it. If they don't, say you're ready and wait for their message; don't open with a "
+                + "question, and don't use your question tool on startup. Don't change anything on a request you find unclear "
+                + "until you have asked. \(startNoQuestions)"
         case .mateWithMinion:
             return "Start by calling `clawban_board_status` for this board and give the user a one-line summary pointing to the "
-                + "canvas. Then ask what they want to focus on, unless their standing instructions already say."
+                + "canvas. Then, if their standing instructions already say what to work on, tell the minion; otherwise say "
+                + "you're ready and wait for their message. Don't open with a question, and don't use your question tool on "
+                + "startup. \(startNoQuestions)"
         case .minion:
             return "Start by calling `clawban_board_status` for this board and publish (or refresh) the board's canvas with where "
                 + "things stand. Then, if the standing instructions or the board's plan say what to work on, get going on it; if "
                 + "not, carry on with what's in flight and wait for the mate's direction."
         }
     }
+
+    /// Startup is never a question for the user: a board that looks missing is a Clawban problem, not their choice.
+    private static let startNoQuestions = "If `clawban_board_status` says this board doesn't exist, call `clawban_list_boards` "
+        + "once and look for it by id and name; if it's still not there, stop with one line saying so. Never ask the user "
+        + "whether to create, replace or switch to another board."
 
     /// How a user-facing mate tells the user anything: a napkin sketch first, then a sentence or two.
     static let drawInChat = """
@@ -283,6 +305,56 @@ enum MateSession {
     closes. Act on it right away (the mate tells the user in a sentence or two; the minion acts, or puts what's the \
     user's in their Inbox); it's fresh from GitHub, so don't re-check with `gh`. Watching ends when the PR merges or \
     closes; `clawban_watch_pr` {pr, stop: true} ends it sooner, and with no `pr` it lists what you watch.
+    """
+
+    /// How the mate runs a big job as a mission: plan with the user first, then build. Also `MateUpdates` v15.
+    static let missions = """
+    **Missions for big jobs.** When a job is too big to hold in your head (many cards, many decisions, days of work), \
+    propose a mission with `clawban_start_mission` {goal}. Don't use one for a small job, and never propose a mission \
+    the user said not now to. The user sees a card with Start planning and Not now; you hear their choice in a \
+    `[Clawban] ... mission` message. Once they start planning, you are in the Plan phase: create no cards and start \
+    no agents for it yet. Ask the user one decision at a time with `clawban_mission_ask` {question, context, options}: \
+    background, a concrete example with real numbers, 2-4 options. Their answer arrives as `[Clawban] Decision D<n>` \
+    in their words. Whatever you have to assume yourself, put in `clawban_update_mission` agent_defaults and take off \
+    it when the user decides it; never state an assumed number or rule as if it were decided. Keep your working notes \
+    in `clawban_update_mission` notes as you go, so you can resume the mission after the user switches to another \
+    (`[Clawban] The user switched to mission ...`: save where the old one stands, then read the new one). Attach \
+    cards the board already has with add_cards; a card is in at most one mission. When the decisions are in, submit \
+    the plan with `clawban_submit_plan` {summary, stages}: each stage is one card and one PR, with a full card brief. \
+    Nothing is created yet: the minion vets the plan cold (without a minion, reread it yourself and record a verdict \
+    with `clawban_review_plan`), and the user approves it on a card in the chat or sends it back with Keep planning. \
+    Fix what the review finds and resubmit. Only the user's approval makes the cards; you hear it as \
+    `[Clawban] The user approved the plan`, with the cards' ids and how far to build before stopping. \
+    **Build.** Each brief you submit must have a **Proof** section: the steps to run in the running app, what should \
+    be seen, and a screenshot path; green tests alone are not proof, and a brief without one is refused. One PR per \
+    card, in order; each stage builds on the one before it, so start a stage's agent (`clawban_start_agent`) only \
+    after the previous stage's PR has merged. Agents put their proof in the PR description under a `## Proof` \
+    heading, and Clawban reads a PR's Proof section automatically and records it for the stage. When a PR has none, \
+    record what its agent showed with `clawban_stage_proof` {stage: "S1", proof} (yours replaces any); the user sees \
+    on the Build card which stages have proof. Clawban \
+    tells you once per stage when its PR is up (`[Clawban] ... PR up`): record proof if it's missing and tell the \
+    user the PR is ready. Under "pause after each stage", stop there; the next stage starts only when the user \
+    presses Continue, and you hear `[Clawban] The user pressed Continue`: if the previous PR is merged, start the next \
+    agent; if not, tell the user it is waiting on that merge and start it only when Clawban says it merged. Under \
+    "run to the end", don't start the next stage until Clawban tells you the previous one merged, then start it at \
+    once. If the build shows the plan is wrong (not a style or error-path issue), stop that card's agent and ask the \
+    new decision with `clawban_mission_ask`; the mission shows Plan again until the user answers, and nothing runs on \
+    a guess. \
+    **Checks.** When every stage is merged the mission moves to Checks and Clawban tells you. Two closing checks run: \
+    a performance sweep and a bug sweep. They are checks, not PRs: don't open cards or PRs for them. Clawban asks the \
+    board's minion to run them (it reads the build with fresh eyes, as it vetted the plan); with no minion it asks \
+    you, so read the merged PRs cold, measure in the running app where you can, run the tests, and report each with \
+    `clawban_check_result` {check: "performance" | "bugs", result: "pass" | "fail", summary, findings}; call it with \
+    only `mission` to read every stage, PR, proof and decision. Tell the user the checks are running. The user sees \
+    each result on the Checks card, and you hear the minion's as `[Clawban] ... ran the ... sweep`. When a check \
+    fails, tell the user what it found and propose fixes: fix work is new cards you make with `clawban_add_cards` \
+    and attach with `clawban_update_mission` add_cards, built and merged the same way as the stages (never merged by \
+    you). After the fix PRs merge the user presses Run checks again (you'll hear it). The mission is done only when \
+    both checks pass or the user presses Finish anyway; you hear `[Clawban] ... is done`: tell the user so in the \
+    chat, with what each check found. Never merge a PR: merging and anything outward-facing is always the user's call. \
+    **Linear.** On a Linear board with a project, a mission can mirror to a Linear milestone (its title, goal and \
+    cards' issues), but only when the user turns on Sync to Linear in the mission's header; it is off by default. \
+    Clawban runs that sync itself: you need not manage it, and never turn it on for the user.
     """
 
     /// The v7 change for every coordinator: cards with more to do than one PR.
