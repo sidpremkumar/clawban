@@ -23,6 +23,9 @@ enum ClawGeometry {
         return p
     }
 
+    /// How far each tip is from the middle, in box units.
+    static func tipOffset(open: CGFloat) -> CGFloat { arms(open: open).currentPoint.x - box / 2 }
+
     /// Both arms, shoulder to elbow to tip; stroked. Each turns around its shoulder.
     static func arms(open: CGFloat) -> CGPath {
         let p = CGMutablePath()
@@ -57,12 +60,30 @@ private struct ClawArms: Shape {
 
 // MARK: Carrying a card
 
-/// The claw that carries a dragged card: closes on the card's top edge as it lifts, opens as it lands.
-struct CarryingClaw: View {
+extension EnvironmentValues {
+    /// How hard the claw grips the card this view is in: 0 let go, 1 held. Nil for a card no claw carries.
+    @Entry var clawGrip: CGFloat?
+}
+
+/// Hangs a card from the claw: it closes on the card's top edge as it lifts, denting it, and opens as it lands.
+struct CarriedByClaw: ViewModifier {
     /// The card is springing into its place: let go.
     var releasing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var closed = false
+
+    func body(content: Content) -> some View {
+        let held = !releasing && (closed || reduceMotion)
+        content
+            .environment(\.clawGrip, held ? 1 : 0)
+            .overlay(alignment: .top) { CarryingClaw(open: held ? CarryingClaw.holding : 1).opacity(releasing ? 0 : 1) }
+            .onAppear { withAnimation(.spring(response: 0.28, dampingFraction: 0.62)) { closed = true } }
+    }
+}
+
+/// The big claw with its cable, placed so the tips reach over the top edge of the card it overlays.
+struct CarryingClaw: View {
+    var open: CGFloat
 
     static let size: CGFloat = 46
     /// How far the box reaches over the card's edge; the tips end about 6 pt above its bottom.
@@ -74,8 +95,12 @@ struct CarryingClaw: View {
         UnitPoint(x: 0.5, y: (grip - size - cable) / max(cardHeight, 1))
     }
 
+    /// How open the claw stays around a card: the card keeps the fingers from closing.
+    static let holding: CGFloat = 0.35
+    /// Where the fingers press, left and right of the card's middle.
+    static let fingerOffset: CGFloat = ClawGeometry.tipOffset(open: holding) * size / ClawGeometry.box
+
     var body: some View {
-        let open: CGFloat = releasing || !(closed || reduceMotion) ? 1 : 0
         VStack(spacing: 0) {
             LinearGradient(colors: [Theme.accent.opacity(0), Theme.accent], startPoint: .top, endPoint: .bottom)
                 .frame(width: Self.size / ClawGeometry.box * 2.2, height: Self.cable)
@@ -89,12 +114,61 @@ struct CarryingClaw: View {
             .frame(width: Self.size, height: Self.size)
         }
         .compositingGroup()
-        .shadow(color: .black.opacity(Theme.shadowOpacity(0.35)), radius: 4, y: 2)
-        .opacity(releasing ? 0 : 1)
+        .shadow(color: .black.opacity(Theme.shadowOpacity(0.3)), radius: 2, y: 1)
         .offset(y: Self.grip - Self.size - Self.cable)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-        .onAppear { withAnimation(.spring(response: 0.28, dampingFraction: 0.62)) { closed = true } }
+    }
+}
+
+/// A card's outline with its top edge pushed in under each of the claw's fingers.
+struct DentedCardShape: Shape {
+    static let depth: CGFloat = 8
+    /// How wide each dent spreads (a bell curve's sigma).
+    private static let spread: CGFloat = 4.8
+
+    var cornerRadius: CGFloat = 9
+    var grip: CGFloat
+    var animatableData: CGFloat {
+        get { grip }
+        set { grip = newValue }
+    }
+
+    /// How far the edge is pushed in, `x` from the card's middle.
+    static func dent(at x: CGFloat, grip: CGFloat) -> CGFloat {
+        func bell(_ d: CGFloat) -> CGFloat { exp(-d * d / (2 * spread * spread)) }
+        return depth * max(grip, 0) * (bell(x - CarryingClaw.fingerOffset) + bell(x + CarryingClaw.fingerOffset))
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let card = RoundedRectangle(cornerRadius: cornerRadius).path(in: rect)
+        guard grip > 0.01 else { return card }
+        let reach = CarryingClaw.fingerOffset + Self.spread * 4
+        var bite = Path()
+        bite.move(to: CGPoint(x: rect.midX - reach, y: rect.minY - 2))
+        for x in stride(from: -reach, through: reach, by: 0.5) {
+            bite.addLine(to: CGPoint(x: rect.midX + x, y: rect.minY + Self.dent(at: x, grip: grip)))
+        }
+        bite.addLine(to: CGPoint(x: rect.midX + reach, y: rect.minY - 2))
+        bite.closeSubpath()
+        return card.subtracting(bite)
+    }
+}
+
+/// The shade on a card where the fingers press it in. Goes behind the card's text.
+struct DentShade: View {
+    var grip: CGFloat
+
+    var body: some View {
+        let shape = DentedCardShape(grip: grip)
+        shape.stroke(.black.opacity(Theme.shadowOpacity(0.6) * min(max(grip, 0), 1)), lineWidth: 9).blur(radius: 3)
+            .mask(alignment: .top) {
+                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.3),
+                                       .init(color: .black, location: 0.7), .init(color: .clear, location: 1)],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: 76, height: 28)
+            }
+            .clipShape(shape)
     }
 }
 

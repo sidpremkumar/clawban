@@ -46,4 +46,20 @@ final class ClawTests: XCTestCase {
         let x = 900 * 29.0 / 60
         XCTAssertEqual(swing.moved(to: x, at: 2), 0, accuracy: 0.001)
     }
+
+    /// The card gives way right under the closed fingers, and only there.
+    func testDentsSitUnderTheFingers() {
+        let finger = CarryingClaw.fingerOffset
+        XCTAssertEqual(DentedCardShape.dent(at: finger, grip: 1), DentedCardShape.depth, accuracy: 0.1)
+        XCTAssertEqual(DentedCardShape.dent(at: -finger, grip: 1), DentedCardShape.depth, accuracy: 0.1)
+        XCTAssertLessThan(DentedCardShape.dent(at: 0, grip: 1), DentedCardShape.depth / 3)
+
+        let rect = CGRect(x: 0, y: 0, width: 276, height: 70)
+        let held = DentedCardShape(grip: 1).path(in: rect), free = DentedCardShape(grip: 0).path(in: rect)
+        let pressed = CGPoint(x: rect.midX + finger, y: 4)
+        XCTAssertFalse(held.contains(pressed))
+        XCTAssertTrue(free.contains(pressed))
+        XCTAssertTrue(held.contains(CGPoint(x: 60, y: 2)))
+        XCTAssertEqual(held.boundingRect.width, rect.width, accuracy: 0.5)
+    }
 }

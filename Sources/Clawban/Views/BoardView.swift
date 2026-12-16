@@ -725,10 +725,8 @@ struct CardView: View, Equatable {
     private var need: NeedsYou? { NeedsYou.of(card, on: board) }
 
     /// Only a card that waits on the user has a colored border; nil for the plain one.
-    private var specialBorder: AnyView? {
-        guard let need else { return nil }
-        return AnyView(RoundedRectangle(cornerRadius: 9)
-            .strokeBorder((need.failed ? Theme.red : Theme.amber).opacity(0.8), lineWidth: 1.5))
+    private var specialBorder: Color? {
+        need.map { ($0.failed ? Theme.red : Theme.amber).opacity(0.8) }
     }
 
     private var titleRow: some View {
@@ -898,22 +896,27 @@ private struct StartButton: View {
 private struct CardChrome: ViewModifier {
     var floating: Bool
     var isSelected: Bool
-    var special: AnyView?
+    var special: Color?
     @State private var hovering = false
+    @Environment(\.clawGrip) private var grip
 
     func body(content: Content) -> some View {
         let lift = hovering && !floating
+        let border = special ?? (isSelected ? Theme.accent : hovering ? Theme.hairlineStrong : Theme.cardBorder)
+        let lineWidth = special != nil || isSelected ? 1.5 : 1
         content
             .environment(\.rowHovered, lift)
             .background {
-                RoundedRectangle(cornerRadius: 9).fill(lift ? Theme.cardHover : Theme.card)
+                DentedCardShape(grip: grip ?? 0).fill(lift ? Theme.cardHover : Theme.card)
                     .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.42 : 0.24)), radius: hovering ? 9 : 3.5, y: hovering ? 4 : 1.5)
+                if let grip { DentShade(grip: grip) }
             }
             .overlay {
-                if let special { special } else {
-                    RoundedRectangle(cornerRadius: 9)
-                        .strokeBorder(isSelected ? Theme.accent : (hovering ? Theme.hairlineStrong : Theme.cardBorder),
-                                      lineWidth: isSelected ? 1.5 : 1)
+                if let grip {
+                    // Twice the width, clipped to the outline: a border that stays inside and follows the dents.
+                    DentedCardShape(grip: grip).stroke(border, lineWidth: lineWidth * 2).clipShape(DentedCardShape(grip: grip))
+                } else {
+                    RoundedRectangle(cornerRadius: 9).strokeBorder(border, lineWidth: lineWidth)
                 }
             }
             .offset(y: lift ? -1 : 0)
