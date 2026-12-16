@@ -547,24 +547,31 @@ final class MCPToolsTests: XCTestCase {
     func testMateNotificationsBaselineAndDedupe() {
         var n = MateNotifications()
         let card = UUID()
-        var a = CardAgent(threadID: "t", status: .waiting, lastMessage: "Which DB?")
+        var a = CardAgent(threadID: "t", status: .waiting, pendingRequestCount: 1, lastMessage: "Which DB?")
         XCTAssertEqual(n.observe(cardID: card, agent: a), [], "State at launch is only the baseline")
         a.status = .running
+        a.pendingRequestCount = 0
         XCTAssertEqual(n.observe(cardID: card, agent: a), [.answered(nil)], "The user answered the baseline question")
 
         a.status = .waiting
+        a.pendingRequestCount = 1
         XCTAssertEqual(n.observe(cardID: card, agent: a), [.needsInput(lastMessage: "Which DB?")])
         a.status = .running
+        a.pendingRequestCount = 0
         XCTAssertEqual(n.observe(cardID: card, agent: a), [], "That question's answer was already told")
         a.status = .waiting
+        a.pendingRequestCount = 1
         XCTAssertEqual(n.observe(cardID: card, agent: a), [], "The same question isn't sent twice")
         a.status = .running
+        a.pendingRequestCount = 0
         _ = n.observe(cardID: card, agent: a)
         a.status = .waiting
+        a.pendingRequestCount = 1
         a.lastMessage = "And which cache?"
         XCTAssertEqual(n.observe(cardID: card, agent: a), [.needsInput(lastMessage: "And which cache?")], "A new question is")
 
         a.status = .running
+        a.pendingRequestCount = 0
         XCTAssertEqual(n.observe(cardID: card, agent: a), [.answered(nil)], "Its answer is told too")
         let pr = PullRequestRef(number: 3, url: "https://github.com/o/r/pull/3", state: "open")
         a.status = .completed
@@ -583,6 +590,7 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(n.observe(cardID: card, agent: a), [], "A merge is reported once")
 
         a.status = .running
+        a.pendingRequestCount = 0
         _ = n.observe(cardID: card, agent: a)
         a.status = .failed
         XCTAssertEqual(n.observe(cardID: card, agent: a), [], "Failures are told by the monitor, with T3's error")
@@ -590,6 +598,67 @@ final class MCPToolsTests: XCTestCase {
         // A new thread on the card starts a new baseline.
         let fresh = CardAgent(threadID: "t2", status: .waiting)
         XCTAssertEqual(n.observe(cardID: card, agent: fresh), [])
+    }
+
+    /// T3 marks a run "waiting" while it waits on CI or subagents. With no request for the user that's a status
+    /// update, not a question: the mate isn't told "agent needs your input" (it used to relay every one to the user).
+    func testT3WaitingWithoutRequestIsNotAQuestion() {
+        var n = MateNotifications()
+        let card = UUID()
+        var a = CardAgent(threadID: "t", status: .running)
+        _ = n.observe(cardID: card, agent: a)
+        a.status = .waiting
+        a.lastMessage = "I fixed the rounds-bot finding; waiting for CI to re-run."
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [], "Waiting on CI is not a question")
+        a.status = .running
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [], "Nor is resuming an answer")
+        a.status = .waiting
+        _ = n.observe(cardID: card, agent: a)
+
+        a.pendingRequestCount = 1
+        a.waitingRequest = "Which scope?"
+        a.lastMessage = "Which scope should I take?"
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [.needsInput(lastMessage: "Which scope should I take?")],
+                       "A real request while already waiting is told")
+        a.pendingRequestCount = 0
+        a.waitingRequest = nil
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [.answered(nil)])
+
+        a.status = .completed
+        a.lastMessage = "All green."
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [.completed(lastMessage: "All green.")],
+                       "A run that ends straight from waiting on work is still told as finished")
+    }
+
+    func testRexWaitingIsStillAQuestion() {
+        var n = MateNotifications()
+        let card = UUID()
+        var a = CardAgent(threadID: "t", status: .running)
+        a.runtime = .rex
+        _ = n.observe(cardID: card, agent: a)
+        a.status = .waiting
+        a.lastMessage = "Allow npm install?"
+        XCTAssertEqual(n.observe(cardID: card, agent: a), [.needsInput(lastMessage: "Allow npm install?")])
+    }
+
+    func testReadyForReviewIsAnnouncedOncePerPR() {
+        var r = ReadyAnnouncements()
+        let url = "https://github.com/o/r/pull/9"
+        var d = PRDetails(url: url, number: 9, title: "Fix", state: "open", isDraft: false, review: .reviewRequired,
+                          checks: .passing)
+        r.saw(d)
+        XCTAssertTrue(r.claim(url))
+        d.checks = .pending
+        r.saw(d)
+        d.checks = .passing
+        r.saw(d)
+        XCTAssertFalse(r.claim(url), "Checks re-running after a push is the same news")
+        d.checks = .failing
+        r.saw(d)
+        XCTAssertFalse(r.claim(url), "Failing checks alone don't re-arm it")
+        d.review = .changesRequested
+        r.saw(d)
+        XCTAssertTrue(r.claim(url), "Ready again after a reviewer asked for changes is news")
     }
 
     func testMateNotificationMessageFormat() {

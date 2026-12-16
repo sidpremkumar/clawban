@@ -617,6 +617,14 @@ struct CardAgent: Codable, Hashable {
     /// Running, or waiting on background work: not done yet, so not ready for review.
     var isWorking: Bool { status.isActive || isBackgroundWorking }
     var needsInput: Bool { status == .waiting || pendingRequestCount > 0 || waitingRequest != nil }
+    /// The agent has an open request addressed to the user (a question, an approval, a secret, a link). Narrower than
+    /// `needsInput`: T3 also marks a run "waiting" while it waits on CI, subagents or its own background work, and the
+    /// agent's last message then is a status update ("now waiting for CI"), not a question. Rex's waiting is a request.
+    var awaitsUser: Bool {
+        effectiveRuntime == .rex ? needsInput : (pendingRequestCount > 0 || waitingRequest != nil)
+    }
+    /// T3 holds a live run "waiting" with no request for the user: it's still working, only paused on something.
+    var isWaitingOnWork: Bool { effectiveRuntime != .rex && status == .waiting && !awaitsUser }
     var hasMergedPR: Bool { pullRequests.contains { $0.state == "merged" } }
     var hasOpenPR: Bool { pullRequests.contains { $0.state == "open" } }
     var openPRCount: Int { pullRequests.filter { $0.state == "open" }.count }

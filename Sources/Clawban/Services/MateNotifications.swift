@@ -123,7 +123,9 @@ struct MateNotifications {
         let key = { (kind: String, detail: String) in "\(cardID)|\(new.threadID)|\(kind)|\(detail)" }
         let msg = new.lastMessage ?? ""
 
-        if new.needsInput && !old.needsInput {
+        // Only a real request is a question for the user: T3's "waiting" alone (on CI, subagents, background work) is
+        // a status update, and pinging the mate with it as "agent needs your input" had it relay every one.
+        if new.awaitsUser && !old.awaitsUser {
             let dedupDetail: String
             if new.effectiveRuntime == .rex {
                 dedupDetail = "\(msg)|\(new.waitingRequest ?? "")|\(new.updatedAt?.timeIntervalSince1970 ?? 0)"
@@ -132,7 +134,7 @@ struct MateNotifications {
             }
             candidates.append((.needsInput(lastMessage: new.lastMessage), key("input", dedupDetail)))
         }
-        if old.needsInput && !new.needsInput && new.status != .failed && new.status != .missing {
+        if old.awaitsUser && !new.awaitsUser && new.status != .failed && new.status != .missing {
             candidates.append((.answered(nil), key("answered", String(old.lastMessage?.hashValue ?? 0))))
         }
         let holding = new.isBackgroundWorking
@@ -154,9 +156,10 @@ struct MateNotifications {
         if new.status.isFinishedBadly && !old.status.isFinishedBadly && new.status != .failed {
             // Including e.g. running → missing between polls without passing through an inactive state we saw.
             candidates.append((.stopped(new.status), key("stopped-\(new.status.rawValue)", String(msg.hashValue))))
-        } else if old.status.isActive && !new.status.isActive && !new.needsInput
+        } else if (old.status.isActive || old.isWaitingOnWork) && !new.status.isActive && !new.awaitsUser
                     && (new.status == .completed || new.status == .idle) {
-            // The run ended (T3 may still hold the thread for background work; that ending isn't news).
+            // The run ended (T3 may still hold the thread for background work; that ending isn't news). A run that
+            // paused "waiting" on CI or subagents was still live, so its ending is told too.
             candidates.append((.completed(lastMessage: new.lastMessage), key("completed", String(msg.hashValue))))
         }
 
@@ -358,5 +361,20 @@ struct MateNotifications {
 
     static func message(lines: [String]) -> String {
         lines.count == 1 ? lines[0] + " " + replyHint : (lines + [replyHint]).joined(separator: "\n")
+    }
+}
+
+/// The PRs already announced as green and ready for review. An agent pushing a fix re-runs the checks (passing →
+/// pending → passing), which used to announce the same PR again each time; it's the same news, so it's told once.
+/// A reviewer requesting changes, or the PR closing, re-arms it: ready again after that is news.
+struct ReadyAnnouncements {
+    private(set) var told: Set<String> = []
+
+    /// True the first time `url` is announced; false when it already was.
+    mutating func claim(_ url: String) -> Bool { told.insert(url).inserted }
+
+    /// Feed every look at a PR.
+    mutating func saw(_ d: PRDetails) {
+        if d.review == .changesRequested || d.state != "open" { told.remove(d.url) }
     }
 }
