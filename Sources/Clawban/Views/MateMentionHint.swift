@@ -1,10 +1,14 @@
 import AppKit
 import SwiftUI
 
-/// A card ⌘-clicked on the board, for the open mate chat to mention at its cursor.
+/// A card or mission ⌘-clicked, for the open mate chat to mention at its cursor.
 struct MateMentionRequest: Equatable {
     var id = UUID()
-    var cardID: UUID
+    var cardID: UUID?
+    var missionID: UUID?
+
+    init(cardID: UUID) { self.cardID = cardID }
+    init(missionID: UUID) { self.missionID = missionID }
 }
 
 /// Whether ⌘ is held, app-wide. One monitor for the whole board; only a hovered card reads it.
@@ -56,22 +60,46 @@ struct MateMentionHint: ViewModifier {
 }
 
 extension Navigator {
-    /// ⌘-click on a card link (in the chat, a canvas or the inbox) with the mate panel open: mention the card in the
-    /// composer instead of opening it. Returns true when it did.
+    /// ⌘-click on a card or mission link (in the chat, a canvas or the inbox) with the mate panel open: mention it in
+    /// the composer instead of opening it. Returns true when it did.
     @discardableResult
     static func mentionIfCommandHeld(_ url: URL, store: AppStore? = nil) -> Bool {
         guard let store = store ?? Self.store, store.matePanelOpen,
-              NSEvent.modifierFlags.contains(.command),
-              case .card(let id)? = DeepLink(url: url), let card = store.card(id) else { return false }
-        mention(card.id, boardID: card.boardID, store: store)
+              NSEvent.modifierFlags.contains(.command), let link = DeepLink(url: url) else { return false }
+        switch link {
+        case .card(let id):
+            guard let card = store.card(id) else { return false }
+            mention(card.id, boardID: card.boardID, store: store)
+        case .mission(let id):
+            guard let board = store.board(containingMission: id) else { return false }
+            mention(missionID: id, boardID: board.id, store: store)
+        default: return false
+        }
         return true
     }
 
     /// Asks the open chat to mention the card at its cursor; the Canvas tab has no composer, so it shows the chat.
     static func mention(_ cardID: UUID, boardID: UUID, store: AppStore) {
+        showChat(boardID: boardID, store: store)
+        store.mateMentionRequest = MateMentionRequest(cardID: cardID)
+    }
+
+    /// The same for a mission (a ⌘-clicked mission tab or link). Missions belong to one board's mate.
+    static func mention(missionID: UUID, boardID: UUID, store: AppStore) {
+        showChat(boardID: boardID, store: store)
+        store.mateMentionRequest = MateMentionRequest(missionID: missionID)
+    }
+
+    private static func showChat(boardID: UUID, store: AppStore) {
         if store.matePanel(for: boardID).tab == .canvas {
             store.updateMatePanel(for: boardID) { $0.tab = .chat }
         }
-        store.mateMentionRequest = MateMentionRequest(cardID: cardID)
+    }
+}
+
+extension AppStore {
+    /// The board a mission belongs to. Reads every board, so call it from an action, not from a view body.
+    func board(containingMission id: UUID) -> Board? {
+        data.boards.first { $0.allMissions.contains { $0.id == id } }
     }
 }

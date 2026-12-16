@@ -993,6 +993,7 @@ final class ToolRouter {
             switch link {
             case .board(let id), .mate(let id), .inbox(let id): if let b = store.board(id) { return b }
             case .card(let id): if let c = store.card(id), let b = store.board(c.boardID) { return b }
+            case .mission(let id): if let b = store.board(containingMission: id) { return b }
             }
         }
         if let id = UUID(uuidString: raw), let b = store.board(id) { return b }
@@ -3001,7 +3002,7 @@ final class ToolRouter {
 
     static func missionInfo(_ m: Mission, stageStatuses: [StageStatus]? = nil, prs: [PullRequestRef?]? = nil) -> [String: Any] {
         var d: [String: Any] = ["id": m.id.uuidString, "title": m.title, "goal": m.goal, "phase": m.phase.rawValue,
-                                "autonomy": m.autonomy.rawValue]
+                                "autonomy": m.autonomy.rawValue, "link": DeepLink.mission(m.id).string]
         if let milestone = m.milestone { d["milestone"] = milestone }
         if let notes = m.notes { d["notes"] = notes }
         if let canvas = m.canvasID { d["canvas"] = canvas }

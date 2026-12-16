@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 17
+    static let currentVersion = 18
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -70,6 +70,8 @@ enum MateUpdates {
                   + "it to the mate, who asks the user and passes their answer on. Don't file it in the Inbox."),
         // Missions keep their plan on a linked canvas; the chat panel is a compact, foldable list.
         Entry(version: 17, applies: { _, role in role != .minion }, text: MateSession.missionCanvas),
+        // The user can mention a mission in the chat (@ or ⌘-click): a clawban://mission/<id> link.
+        Entry(version: 18, applies: { _, role in role != .minion }, text: MateSession.missionMentions),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's mate nor its minion.

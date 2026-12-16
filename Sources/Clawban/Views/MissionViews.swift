@@ -15,12 +15,12 @@ struct MissionTabs: View {
         if !missions.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    chip("Board", color: nil, badge: nil, isSelected: selected == nil) { select(nil) }
+                    chip("Board", color: nil, badge: nil, isSelected: selected == nil, mission: nil) { select(nil) }
                     ForEach(missions) { m in
                         let p = Missions.progress(of: m, cards: store.cards(in: board.id), board: board)
                         chip(m.title, color: m.questions.isEmpty ? Theme.green : Theme.amber,
                              badge: m.questions.isEmpty ? (p.total > 0 ? "\(p.done)/\(p.total)" : nil) : "asks",
-                             isSelected: selected == m.id) { select(m.id) }
+                             isSelected: selected == m.id, mission: m.id) { select(m.id) }
                     }
                 }
                 .padding(.horizontal, 12).padding(.vertical, 6)
@@ -29,8 +29,16 @@ struct MissionTabs: View {
         }
     }
 
-    private func chip(_ title: String, color: Color?, badge: String?, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    /// ⌘-click on a mission's tab mentions it in the chat instead of switching to it.
+    private func chip(_ title: String, color: Color?, badge: String?, isSelected: Bool, mission: UUID?,
+                      action: @escaping () -> Void) -> some View {
+        Button {
+            if let mission, NSEvent.modifierFlags.contains(.command) {
+                Navigator.mention(missionID: mission, boardID: board.id, store: store)
+            } else {
+                action()
+            }
+        } label: {
             HStack(spacing: 5) {
                 if let color { Circle().fill(color).frame(width: 6, height: 6) }
                 Text(title).lineLimit(1)
@@ -45,6 +53,7 @@ struct MissionTabs: View {
             .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Theme.cardHover : Color.clear))
         }
         .buttonStyle(.plain)
+        .help(mission == nil ? "" : "⌘-click to mention this mission in the chat")
     }
 }
 
