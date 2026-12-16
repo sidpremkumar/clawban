@@ -334,6 +334,93 @@ final class AgentNotificationTests: XCTestCase {
         XCTAssertNil(store.card(card.id)?.agent?.waitingKind, "Cleared once answered")
     }
 
+    // MARK: Nudger
+
+    /// PLA-1825: the agent finished with a plan and questions, the minion misread the event, and the card sat as
+    /// "Your turn" with nothing in the Inbox. The nudger raises it again after 10 minutes, then every 2 hours, three
+    /// times at most, and stops once the Inbox has it.
+    func testNudgerRaisesAYourTurnCardUntilTheInboxHasIt() async throws {
+        let (store, monitor, _, rec, card) = try setUp(handsOff: false, status: .completed)
+        let finished = Date(timeIntervalSince1970: 1_000_000)
+        let clock = Box(finished)
+        monitor.now = { clock.value }
+        monitor.canMessageThreads = { true }
+        store.setAgent(CardAgent(threadID: "t-1", status: .completed, lastFinishedAt: finished), for: card.id)
+        let nudge = { (at: TimeInterval) in
+            clock.value = finished + at
+            monitor.sendNudges()
+            monitor.flushMateOutbox()
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        await nudge(5 * 60)
+        XCTAssertEqual(rec.mateMessages, 0, "Not before 10 minutes: the finish event had its chance")
+        await nudge(11 * 60)
+        XCTAssertEqual(rec.mateMessages, 1)
+        let text = try XCTUnwrap(rec.mateTexts.last)
+        XCTAssertTrue(text.contains("still waiting on the user"), text)
+        XCTAssertTrue(text.contains("finished 11m ago"), text)
+        XCTAssertTrue(text.contains(DeepLink.card(card.id).string), text)
+        XCTAssertEqual(store.card(card.id)?.agent?.nudge?.count, 1, "Kept on the agent, so a relaunch doesn't start over")
+
+        await nudge(60 * 60)
+        XCTAssertEqual(rec.mateMessages, 1, "Not again within 2 hours")
+        await nudge(11 * 60 + 2 * 3600)
+        XCTAssertEqual(rec.mateMessages, 2)
+        XCTAssertTrue(rec.mateTexts.last?.contains("reminder 2 of 3") == true)
+
+        // The minion brings it to the user: the nudges stop.
+        var board = try XCTUnwrap(store.board(card.boardID))
+        board.inbox = [InboxItem(kind: .decision, summary: "PLA-1825 plan: 3 questions", detail: "", cardID: card.id,
+                                 createdAt: finished + 3 * 3600)]
+        store.updateBoard(board)
+        await nudge(11 * 60 + 5 * 3600)
+        XCTAssertEqual(rec.mateMessages, 2)
+    }
+
+    func testNudgerStopsAtThreeAndStartsOverOnANewFinish() throws {
+        var board = Board(name: "B", columns: Board.projectColumns())
+        board.mate = MateLink(threadID: "mate-1")
+        let finished = Date(timeIntervalSince1970: 1_000_000)
+        var card = Card(boardID: board.id, columnID: try XCTUnwrap(board.column(for: .inProgress)).id, title: "C")
+        card.agent = CardAgent(threadID: "t", status: .completed, lastFinishedAt: finished)
+        card.agent?.nudge = Nudger.State(since: finished, count: 3, lastAt: finished + 3600)
+        XCTAssertNil(Nudger.due(card, on: board, now: finished + 24 * 3600), "Three is the most per wait")
+        card.agent?.lastFinishedAt = finished + 20 * 3600
+        XCTAssertEqual(Nudger.due(card, on: board, now: finished + 24 * 3600)?.state.count, 1, "A new finish is a new wait")
+        XCTAssertNil(Nudger.due(card, on: board, now: finished + 20 * 3600 + 4 * 24 * 3600), "Waits over 3 days are left")
+
+        card.agent?.status = .running
+        XCTAssertNil(Nudger.due(card, on: board, now: finished + 24 * 3600), "A running agent isn't waiting")
+        card.agent?.status = .completed
+        card.mateHandsOff = true
+        XCTAssertNil(Nudger.due(card, on: board, now: finished + 24 * 3600), "Hands-off cards are the user's")
+        card.mateHandsOff = nil
+        board.completedAt = finished
+        XCTAssertNil(Nudger.due(card, on: board, now: finished + 24 * 3600), "Completed boards are left alone")
+    }
+
+    func testNudgerRaisesFailedAgents() throws {
+        let board = Board(name: "B", columns: Board.projectColumns())
+        let failed = Date(timeIntervalSince1970: 1_000_000)
+        var card = Card(boardID: board.id, columnID: try XCTUnwrap(board.column(for: .inProgress)).id, title: "C")
+        card.agent = CardAgent(threadID: "t", status: .failed, failedAt: failed)
+        let due = try XCTUnwrap(Nudger.due(card, on: board, now: failed + 15 * 60))
+        XCTAssertEqual(due.reason, .failed)
+        let line = Nudger.line(for: card, reason: due.reason, state: due.state, hasMinion: false, now: failed + 15 * 60)
+        XCTAssertTrue(line.contains("agent failed 15m ago"), line)
+        XCTAssertTrue(line.contains("`clawban_notify_user`"), "No minion: the mate tells the user itself")
+    }
+
+    /// A finished agent is idle: the event says so and has the mate read it rather than go on the cut quote.
+    func testFinishedEventSaysTheAgentIsIdleAndToReadIt() {
+        let text = MateNotifications.describe(.completed(lastMessage: "I'm checking one detail before writing the plan."))
+        XCTAssertTrue(text.hasPrefix("agent finished — \"I'm checking one detail before writing the plan.\""))
+        XCTAssertTrue(text.contains("doing nothing until someone messages it"))
+        XCTAssertTrue(text.contains("`clawban_read_agent`"))
+        XCTAssertTrue(text.contains("questions for the user"))
+    }
+
     func testOneNotificationPerFinish() {
         let merged = PullRequestRef(number: 7, url: "u7", state: "merged")
         let done = CardAgent(threadID: "t", status: .completed, pullRequests: [merged])

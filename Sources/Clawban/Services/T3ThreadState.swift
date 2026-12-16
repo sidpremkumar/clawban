@@ -126,6 +126,9 @@ enum T3ThreadState {
 
 /// Reads thread state for the monitor: the database first, the CLI when the database can't answer, and the CLI now and
 /// then anyway to catch the database layout drifting (a disagreement is logged and the CLI's answer is used).
+/// The database read has no message text, so the CLI is also read whenever the status changes: the events sent on a
+/// change (finished, needs input) quote the agent's last message, which must be the one it ended on, not one from an
+/// earlier read.
 final class T3ThreadReader: @unchecked Sendable {
     static let shared = T3ThreadReader()
     static let crossCheckInterval: TimeInterval = 5 * 60
@@ -133,6 +136,7 @@ final class T3ThreadReader: @unchecked Sendable {
 
     private let lock = NSLock()
     private var lastCLI: [String: Date] = [:]
+    private var lastStatus: [String: AgentStatus] = [:]
     private(set) var dbReads = 0
     private(set) var cliReads = 0
     private(set) var disagreements = 0
@@ -141,7 +145,10 @@ final class T3ThreadReader: @unchecked Sendable {
               database: (String) -> T3ThreadSnapshot? = { T3ThreadState.snapshot(threadID: $0) },
               cli: (String) async throws -> T3ThreadSnapshot = { try await T3Client.show(threadID: $0) }) async throws -> T3ThreadSnapshot {
         let db = database(threadID)
-        let due = lock.withLock { lastCLI[threadID].map { now.timeIntervalSince($0) >= Self.crossCheckInterval } ?? true }
+        let due = lock.withLock {
+            (lastCLI[threadID].map { now.timeIntervalSince($0) >= Self.crossCheckInterval } ?? true)
+                || (db != nil && lastStatus[threadID] != db?.status)
+        }
         if let db, !due {
             lock.withLock { dbReads += 1 }
             return db
@@ -149,6 +156,8 @@ final class T3ThreadReader: @unchecked Sendable {
         let truth = try await cli(threadID)
         lock.withLock {
             lastCLI[threadID] = now
+            // The database's status, so a lasting disagreement doesn't send every poll to the CLI.
+            lastStatus[threadID] = db?.status ?? truth.status
             cliReads += 1
         }
         if let db, !T3ThreadState.agree(db, truth) {

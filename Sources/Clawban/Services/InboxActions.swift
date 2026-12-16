@@ -168,7 +168,12 @@ enum InboxActions {
 
     /// "5m", "3h", "2d".
     static func age(of item: InboxItem, now: Date) -> String {
-        let s = max(0, now.timeIntervalSince(item.createdAt))
+        duration(now.timeIntervalSince(item.createdAt))
+    }
+
+    /// "5m", "3h", "2d".
+    static func duration(_ seconds: TimeInterval) -> String {
+        let s = max(0, seconds)
         if s < 3600 { return "\(Int(s / 60))m" }
         if s < 86_400 { return "\(Int(s / 3600))h" }
         return "\(Int(s / 86_400))d"

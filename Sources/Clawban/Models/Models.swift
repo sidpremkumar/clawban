@@ -589,6 +589,8 @@ struct CardAgent: Codable, Hashable {
     var rex: RexAgentRef? = nil
 
     var effectiveRuntime: AgentRuntimeKind { runtime ?? (rex != nil ? .rex : .t3) }
+    /// What the nudger sent the minion about the current wait on the user (`Nudger`). Optional so older files decode.
+    var nudge: Nudger.State?
 
     var isSettled: Bool { settled == true }
     /// The agent's run failed and the user hasn't filed it away (settled).

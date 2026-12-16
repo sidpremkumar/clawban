@@ -144,6 +144,37 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(store.card(b.id)?.priority, .urgent)
     }
 
+    /// The same issue lands on a new "Due today" board each day: the identifier finds the card on the live board.
+    func testLinearIdentifierPrefersTheLiveBoardsCard() async throws {
+        let (r, store) = router()
+        let linear = CardLinear(issueID: "i-1825", identifier: "PLA-1825", url: "https://linear.app/x/issue/PLA-1825/x")
+        var old = store.addBoard(Board(name: "Due Fri", columns: Board.projectColumns()))
+        var oldCard = try XCTUnwrap(store.addCard(title: "Evals", boardID: old.id, columnID: try XCTUnwrap(old.column(for: .todo)).id))
+        oldCard.linear = linear
+        store.updateCard(oldCard)
+        old.completedAt = .now
+        store.updateBoard(old)
+        let today = store.addBoard(Board(name: "Due Wed", columns: Board.projectColumns()))
+        var newCard = try XCTUnwrap(store.addCard(title: "Evals", boardID: today.id, columnID: try XCTUnwrap(today.column(for: .todo)).id))
+        newCard.linear = linear
+        store.updateCard(newCard)
+        XCTAssertEqual(try r.resolveCard("PLA-1825").id, newCard.id)
+        XCTAssertEqual(try r.resolveCard("PLA-1825", board: store.board(old.id)).id, oldCard.id, "A named board still wins")
+    }
+
+    /// "Your turn" cards show in the status report, with whether the Inbox has them.
+    func testBoardStatusListsYourTurnCards() async throws {
+        let (r, store) = router()
+        let board = store.addBoard(Board(name: "Turns", columns: Board.projectColumns()))
+        let card = try XCTUnwrap(store.addCard(title: "Evals plan", boardID: board.id,
+                                               columnID: try XCTUnwrap(board.column(for: .inProgress)).id))
+        store.setAgent(CardAgent(threadID: "t-1", status: .completed, lastFinishedAt: .now), for: card.id)
+        let status = await call(r, "clawban_board_status", ["board": "Turns"])
+        XCTAssertTrue(status.text.contains("Your turn"), status.text)
+        XCTAssertTrue(status.text.contains("(not in the Inbox)"), status.text)
+        XCTAssertEqual((status.data as? [String: Any])?["your_turn"] as? [String], [card.id.uuidString])
+    }
+
     func testCardLookupByGitHubURL() async throws {
         let (r, store) = router()
         let board = store.addBoard(Board(name: "GH", columns: Board.projectColumns()))

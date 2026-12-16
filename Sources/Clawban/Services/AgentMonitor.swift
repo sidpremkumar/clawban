@@ -986,6 +986,7 @@ final class AgentMonitor {
         await reconcileMateTitles()
         await sendInstructionUpdates()
         await sendInboxDigests()
+        sendNudges()
         await settleDoneCards()
         if t3Targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {
             t3Reachable = FileManager.default.fileExists(atPath: T3Client.stateDBPath)
@@ -1170,6 +1171,28 @@ final class AgentMonitor {
                 } catch {
                     Self.log.error("Deferred/blocked Rex inbox digest for board \(item.boardID, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 }
+            }
+        }
+    }
+
+    @ObservationIgnored private var lastNudgeCheck: Date?
+
+    /// Raise cards that still wait on the user with nothing in the Inbox about them with the board's minion (or mate)
+    /// again (`Nudger`). Checked at most every `Nudger.checkInterval`; each nudge is recorded on the card's agent.
+    func sendNudges() {
+        let t = now()
+        if let last = lastNudgeCheck, t.timeIntervalSince(last) < Nudger.checkInterval { return }
+        lastNudgeCheck = t
+        guard canMessageThreads(), t3Reachable != false else { return }
+        for board in store.boards where !board.isCompleted {
+            for card in store.cards(in: board.id) {
+                guard var agent = card.agent,
+                      let mate = MateNotifications.mateThread(for: card, board: board, agent: agent),
+                      let due = Nudger.due(card, on: board, now: t) else { continue }
+                queueForMate(mate, Nudger.line(for: card, reason: due.reason, state: due.state,
+                                               hasMinion: board.minion != nil, now: t))
+                agent.nudge = due.state
+                store.setAgent(agent, for: card.id)
             }
         }
     }
