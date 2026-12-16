@@ -47,7 +47,7 @@ struct NextBar: View {
                 if inbox > 0 {
                     Button("\(inbox) in the inbox") {
                         store.inboxExpandRequest = board.id
-                        withAnimation(Theme.springy) { store.matePanelOpen = true }
+                        withAnimation(Theme.springy) { store.updateMatePanel(for: board.id) { $0.isOpen = true; $0.agentCardID = nil } }
                     }
                     .buttonStyle(.plain)
                     .fontWeight(.medium)

@@ -100,6 +100,27 @@ final class LinearSync {
         return LinearClient(apiKey: apiKey)
     }
 
+    /// Uppercased keys of the teams in Linear, so the chat can tell a ticket (`FRN-8786`) from `UTF-8`. Kept between
+    /// launches; a new team is picked up on the next one.
+    private(set) var teamKeys: Set<String> = Set(UserDefaults.standard.stringArray(forKey: LinearSync.teamKeysKey) ?? [])
+    private static let teamKeysKey = "linearTeamKeys"
+    @ObservationIgnored private var teamKeysLoaded = false
+
+    /// Reads the team keys from Linear, once per launch (again after a failure).
+    func loadTeamKeys() async {
+        guard !teamKeysLoaded, !ClawbanApp.isTesting, let client else { return }
+        teamKeysLoaded = true
+        do {
+            let keys = Set(try await client.teams().map { $0.key.uppercased() })
+            if keys != teamKeys {
+                teamKeys = keys
+                UserDefaults.standard.set(keys.sorted(), forKey: Self.teamKeysKey)
+            }
+        } catch {
+            teamKeysLoaded = false
+        }
+    }
+
     func start() {
         timer?.cancel()
         timer = Task { [weak self] in

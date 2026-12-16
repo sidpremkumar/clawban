@@ -38,8 +38,7 @@ struct AgentSearchSheet: View {
             .panelField(focused: fieldFocused)
             list(results, current: current)
             HStack(spacing: 8) {
-                let openName = current?.agent?.effectiveRuntime == .rex ? "Rex" : "T3 Code"
-                Text("↩ open in \(openName) · ⌘↩ show on board · esc close")
+                Text("↩ open chat · ⌘↩ show on board · esc close")
                     .uiFont(size: 11).foregroundStyle(Theme.textFaint)
                 Spacer()
                 Button("Close") { dismiss() }
@@ -49,10 +48,14 @@ struct AgentSearchSheet: View {
                     .buttonStyle(CardButtonStyle())
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(current == nil)
-                Button { if let current { openThread(current) } } label: {
-                    Label(AgentOpener.openLabel(for: current?.agent?.effectiveRuntime ?? .t3),
-                          systemImage: "arrow.up.forward.app")
+                AgentOpenIconButton(runtime: current?.agent?.effectiveRuntime ?? .t3) {
+                    guard let current else { return }
+                    let store = store
+                    Task { @MainActor in _ = await AgentOpener.open(card: current, store: store) }
+                    dismiss()
                 }
+                .disabled(current == nil)
+                Button { if let current { openThread(current) } } label: { Label("Open Chat", systemImage: "bubble.left.fill") }
                 .buttonStyle(CardButtonStyle(prominent: true))
                 .disabled(current == nil)
             }
@@ -125,9 +128,11 @@ struct AgentSearchSheet: View {
         highlighted = results[min(max(i + by, 0), results.count - 1)].id
     }
 
-    /// Like the sidebar: open the agent via AgentOpener (T3 or Rex), or show the card when it cannot open directly.
+    /// Like the sidebar: the agent's chat in the mate panel, else in T3 or Rex, else the card.
     private func openThread(_ card: Card) {
-        if let agent = card.agent, AgentOpener.canOpen(agent: agent) {
+        if store.openAgentChat(cardID: card.id) {
+            dismiss()
+        } else if let agent = card.agent, AgentOpener.canOpen(agent: agent) {
             let store = store
             Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
             dismiss()

@@ -99,7 +99,7 @@ enum Navigator {
             guard store.board(id) != nil else { return false }
             store.selectedBoardID = id
             store.selectedCardID = nil
-            store.matePanelOpen = true
+            store.updateMatePanel(for: id) { $0.isOpen = true; $0.agentCardID = nil }
         case .inbox(let id):
             guard store.board(id) != nil else { return false }
             store.selectedBoardID = id

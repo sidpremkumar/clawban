@@ -4,6 +4,8 @@ import SwiftUI
 /// Staged boards for `-demo` runs: every card state the board can show.
 @MainActor
 enum DemoData {
+    static let mateThreadID = "demo-mate"
+
     static func load(into store: AppStore) {
         var project = Board(name: "Trailhead", symbol: "leaf", columns: Board.projectColumns())
         project.t3 = T3Link(projectID: "demo", projectTitle: "trailhead", workspaceRoot: "~/code/trailhead", baseBranch: "main")
@@ -77,7 +79,19 @@ enum DemoData {
         if args.contains("-demo-missions") || args.contains("-demo-missions-linear") {
             addMissions(to: store, boardID: project.id)
         }
+        if args.contains("-demo-chat") {
+            // The mate panel on a staged board chat, without missions. Add `-demo-full` for the full view.
+            store.setMate(MateLink(threadID: mateThreadID), for: project.id)
+            store.updateMatePanel(for: project.id) {
+                $0.isOpen = true; $0.tab = .chat; $0.fullView = args.contains("-demo-full")
+            }
+        }
         store.selectedBoardID = project.id
+        if let i = args.firstIndex(of: "-demo-chat-agent"), args.indices.contains(i + 1),
+           let id = store.data.cards.first(where: { $0.linear?.identifier == args[i + 1] })?.id {
+            // `-demo -demo-chat -demo-chat-agent TRL-14`: the panel on that card's agent chat.
+            store.openAgentChat(cardID: id)
+        }
         if ClawbanApp.isDemoBig { addBigBoards(to: store) }
     }
 
@@ -232,7 +246,7 @@ enum DemoData {
     /// `-demo-missions-linear` (implies `-demo-missions` and the Build mission) makes Trailhead a Linear board with a
     /// project and the Build mission synced to a milestone.
     static func addMissions(to store: AppStore, boardID: UUID) {
-        store.setMate(MateLink(threadID: "demo-mate"), for: boardID)
+        store.setMate(MateLink(threadID: mateThreadID), for: boardID)
         var offline = Mission(title: "Offline mode", goal: "Saved trails work offline")
         offline.phase = .planning
         offline.milestone = "Offline mode"
@@ -291,6 +305,93 @@ enum DemoData {
             $0.filterMissionID = args.contains("-demo-filter") ? open : nil
             $0.fullView = args.contains("-demo-full")
         }
+    }
+
+    /// The mate's staged chat (`-demo-chat`, `-demo-missions`): what a real one is made of, so the transcript can be worked on without
+    /// T3. Messages with ticket and PR mentions (on the board and not), Clawban's triage notes, thinking and tool calls.
+    static func mateTranscript(boardID: UUID) -> [TranscriptItem] {
+        var items: [TranscriptItem] = []
+        func add(_ kind: TranscriptItem.Kind, _ status: TranscriptItemStatus = .completed) {
+            items.append(TranscriptItem(id: "demo-\(items.count)", ordinal: items.count, status: status, streaming: false,
+                                        updatedAt: "", kind: kind))
+        }
+        func user(_ text: String) { add(.message(isUser: true, text: text, images: [], fromAgent: false)) }
+        func note(_ text: String) { add(.message(isUser: true, text: text, images: [], fromAgent: true)) }
+        func mate(_ text: String) { add(.message(isUser: false, text: text, images: [], fromAgent: false)) }
+        func think(_ text: String) { add(.reasoning(text: text)) }
+        func tool(_ kind: TranscriptTool.Kind, _ summary: String, input: String? = nil, output: String? = nil,
+                  _ status: TranscriptItemStatus = .completed) {
+            add(.tool(TranscriptTool(kind: kind, summary: summary, input: input, output: output)), status)
+        }
+        let inbox = DeepLink.inbox(boardID).string
+        let open = "[Open in Clawban](\(inbox))"
+
+        user("What's left before we can ship trail search?")
+        think("Check the board and the open PRs for the search card.")
+        tool(.mcp, "Called clawban_board_status", input: "{\"board\":\"Trailhead\"}", output: "12 cards, 2 in progress")
+        tool(.mcp, "Called clawban_read_agent", input: "{\"card\":\"TRL-15\"}", output: "All checks pass on #36.")
+        tool(.command, "Ran `gh pr checks 34`", input: "gh pr checks 34", output: "ios-tests  fail  4m12s", .failed)
+        mate("""
+            Two things, both on TRL-15:
+
+            - **PR #36** (saved queries) is green and waiting on your review.
+            - demo/trailhead#34 fails `ios-tests`. The agent is on it.
+
+            TRL-42 can wait: it only changes the empty state, and it isn't on this board yet.
+            """)
+        note("[Clawban] Inbox triage: 1 new item from the minion.\n- ib-66382a [Decision] TRL-42 draft fix #41: mark it ready?")
+        think("The fix posts to Linear, so it's the user's call.")
+        tool(.mcp, "Called clawban_inbox", input: "{\"board\":\"Trailhead\"}", output: "ib-66382a [Decision] TRL-42")
+        mate("""
+            I left TRL-42 open for you because it posts to Linear. It's a real bug: with the Day/Night setting on, the \
+            filter (`TrailFilterShift.tsx`) still shows the old tabs. The fix is small: use `useTimeFilterSetup` the same way \
+            the planner does. Answer in the [inbox](\(inbox)).
+
+            \(open)
+            """)
+        note("[Clawban] Inbox triage: 1 new item from the minion.\n- ib-71b03c [Decision] TRL-4 #31: ready for review?")
+        tool(.mcp, "Called clawban_inbox", input: "{\"board\":\"Trailhead\"}", output: "ib-71b03c [Decision] TRL-4")
+        think("It touched AGENTS.md, which is outside the brief.")
+        mate("""
+            I left the TRL-4 fix (PR #31) for you: mark it ready, or keep it a draft while you review? One thing to check: the \
+            agent went past the brief and added a rule to the root AGENTS.md. Details are in \
+            https://linear.app/demo/issue/TRL-4/trail-page-with-an-elevation-chart and https://github.com/demo/trailhead/pull/31.
+
+            \(open)
+            """)
+        return items
+    }
+
+    /// A demo card's agent chat, ending on whatever the card shows (at work, done, failed, or waiting on the user).
+    static func agentTranscript(_ card: Card) -> [TranscriptItem] {
+        guard let agent = card.agent, let board = Navigator.store?.board(card.boardID) else { return [] }
+        var items: [TranscriptItem] = []
+        func add(_ kind: TranscriptItem.Kind, _ status: TranscriptItemStatus = .completed, id: String? = nil) {
+            items.append(TranscriptItem(id: id ?? "\(agent.threadID)-\(items.count)", ordinal: items.count, status: status,
+                                        streaming: false, updatedAt: "", kind: kind))
+        }
+        func tool(_ kind: TranscriptTool.Kind, _ summary: String, _ status: TranscriptItemStatus = .completed) {
+            add(.tool(TranscriptTool(kind: kind, summary: summary, input: summary, output: "ok")), status)
+        }
+        add(.message(isUser: true, text: AgentMonitor.prompt(for: card, board: board, extra: ""), images: [], fromAgent: true))
+        add(.reasoning(text: "Find where trips are stored first."))
+        tool(.search, "Searched `TripStore`")
+        tool(.edit, "Edited `TripStore.swift`")
+        tool(.command, "Ran `swift test`")
+        add(.message(isUser: false, text: "The store side is in and its tests pass. Next is the screen.", images: [], fromAgent: false))
+        if agent.needsInput {
+            if let r = DemoRequests.requests(threadID: agent.threadID)?.first {
+                add(.request(text: r.title, pending: r), .waiting, id: r.id)
+            }
+        } else if agent.status == .running {
+            tool(.command, "Ran `xcodebuild -scheme Trailhead build`", .running)
+        } else if agent.status == .failed {
+            add(.notice(text: agent.failure ?? "The run failed.", isError: true))
+        } else {
+            let prs = agent.pullRequests.map { "#\($0.number)" }.joined(separator: ", ")
+            add(.message(isUser: false, text: "Done. \(prs.isEmpty ? "" : "PR \(prs) is up for review.")", images: [], fromAgent: false))
+        }
+        return items
     }
 
     /// A mission in Build on Trailhead with its three cards: S1 merged (proof taken from its PR's `## Proof` section, see

@@ -204,15 +204,17 @@ struct AgentRow: View {
         if let card = store.card(cardID) { rowContent(card) }
     }
 
-    /// Click opens the thread in T3 Code; the board view is one right-click away. A To Review row's click opens its
-    /// PR in Linear instead (several: a popover to pick one), with a trailing button for the thread, a sibling of
-    /// the row's button so its click doesn't open the PR.
+    /// Click opens the agent's chat in the mate panel; the board view is one right-click away. A To Review row's click
+    /// opens its PR in Linear instead (several: a popover to pick one). The trailing icon (on hover; always on To Review
+    /// rows) opens the thread in T3 or Rex, a sibling of the row's button so its click doesn't do both.
     private func rowContent(_ card: Card) -> some View {
         let prs = reviewablePRs(card)
         return HStack(spacing: 4) {
             Button {
                 switch prs.count {
-                case 0: Self.open(card, store: store)
+                case 0:
+                    // The chat opens here, in the mate panel; the icon beside it goes to T3 or Rex.
+                    if !withAnimation(Theme.springy, { store.openAgentChat(cardID: card.id) }) { Self.open(card, store: store) }
                 case 1: PROpener.openInLinear(prs[0].url)
                 default: picking.toggle()
                 }
@@ -246,11 +248,8 @@ struct AgentRow: View {
             .popover(isPresented: $picking, arrowEdge: .bottom) {
                 PRReviewPicker(pullRequests: prs, openPR: PROpener.openInLinear) { picking = false }.environment(agents)
             }
-            if !prs.isEmpty, card.agent?.link != nil {
-                Button { Self.open(card, store: store) } label: { T3Logo(size: 14) }
-                    .buttonStyle(CompactIconButtonStyle())
-                    .help("Open the agent session in T3 Code")
-                    .accessibilityLabel("Open the agent session in T3 Code")
+            if let agent = card.agent, AgentOpener.canOpen(agent: agent), !prs.isEmpty || hovering {
+                AgentOpenIconButton(runtime: agent.effectiveRuntime) { Self.open(card, store: store) }
             }
         }
         .padding(.horizontal, 8)
@@ -262,10 +261,13 @@ struct AgentRow: View {
                 Button("Open PR in Linear") { PROpener.openInLinear(prs[0].url) }
                 Button("Open PR on GitHub") { PROpener.openOnGitHub(prs[0].url) }
             }
-            if let agent = card.agent, AgentOpener.canOpen(agent: agent) {
-                Button(agent.effectiveRuntime == .rex ? "Open in Rex" : "Open in T3 Code") {
-                    Self.open(card, store: store)
+            if card.agent?.canChat == true {
+                Button("Open Chat", systemImage: "bubble.left") {
+                    withAnimation(Theme.springy) { _ = store.openAgentChat(cardID: card.id) }
                 }
+            }
+            if let agent = card.agent, AgentOpener.canOpen(agent: agent) {
+                Button { Self.open(card, store: store) } label: { AgentOpenMenuLabel(runtime: agent.effectiveRuntime) }
             }
             Button("Show on Board in Clawban") {
                 store.selectedBoardID = card.boardID
@@ -302,11 +304,12 @@ struct AgentRow: View {
         let runtimeName = card.agent?.effectiveRuntime == .rex ? "Rex" : "T3 Code"
         let action = prs.count == 1 ? "Open the PR in Linear"
             : prs.count > 1 ? "Choose which of \(prs.count) open PRs to open in Linear"
+            : card.agent?.canChat == true ? "Open the agent's chat (right-click for more)"
             : !canOpen ? "Show on the board"
             : "Open in \(runtimeName) (right-click to show it on the board)"
         if let status = reviewStatus(card) { return "\(status.text)\n\(action)" }
         if store.hasFailedAgent(card) {
-            return "\(card.agent?.failure ?? T3Failures.genericMessage)\n\(action) to Retry there"
+            return "\(card.agent?.failure ?? T3Failures.genericMessage)\n\(action)"
         }
         guard let bg = card.agent?.backgroundWork, card.agent?.isBackgroundWorking == true else { return action }
         return "\(card.agent?.effectiveRuntime == .rex ? "Rex" : "T3"): Waiting · \(AgentHold.t3Wording(bg))\n\(action)"

@@ -175,20 +175,33 @@ struct CardDetailView: View {
         let isRex = a.effectiveRuntime == .rex
         let rexPaneGone = isRex && (a.status == .missing || a.isSettled)
         HStack(spacing: 8) {
-            if !rexPaneGone {
+            if a.canChat {
+                Button {
+                    withAnimation(Theme.springy) { _ = store.openAgentChat(cardID: card.id) }
+                } label: {
+                    Label("Open chat", systemImage: "bubble.left.fill").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(CardButtonStyle(prominent: true))
+                .keyboardShortcut(.defaultAction)
+                .help("Open the agent's chat in the mate panel (Return)")
+                AgentOpenIconButton(runtime: a.effectiveRuntime) {
+                    let store = store
+                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+                    close()
+                }
+                .disabled(!AgentOpener.canOpen(agent: a))
+            } else if !rexPaneGone {
                 Button {
                     let store = store
                     Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
                     close()
                 } label: {
-                    Label(isRex ? "Open in Rex" : "Open agent chat",
-                          systemImage: isRex ? "terminal.fill" : "bubble.left.and.text.bubble.right.fill")
+                    AgentOpenLabel(runtime: a.effectiveRuntime)
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(CardButtonStyle(prominent: true))
                 .keyboardShortcut(.defaultAction)
                 .help(isRex ? "Focus this card's pane in Rex (Return)" : "Open this card's thread in T3 Code (Return)")
-                .accessibilityLabel(isRex ? "Open in Rex" : "Open agent chat")
             } else {
                 Spacer(minLength: 0)
             }
@@ -225,11 +238,11 @@ struct CardDetailView: View {
                     .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.amber)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                Button("Open in Rex") {
+                Button {
                     let store = store
                     Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
                     close()
-                }
+                } label: { AgentOpenLabel(runtime: .rex) }
                 .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
                 .accessibilityLabel("Open waiting agent in Rex")
             }

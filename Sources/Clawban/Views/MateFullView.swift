@@ -30,20 +30,24 @@ struct MateFullView: View {
                 }
                 .frame(width: 250)
                 Rectangle().fill(Theme.hairlineStrong).frame(width: 1)
-                VStack(spacing: 0) {
-                    header(chat: chat, mate: m)
-                    Rectangle().fill(Theme.hairline).frame(height: 1)
-                    MissionTray(board: board, mission: selectedMission, inFullView: true) { text in
-                        Task { _ = await chat.send(text, images: []) }
-                    }
-                    .frame(maxWidth: Self.readableWidth)
-                    .frame(maxWidth: .infinity)
-                    MateConversation(board: board, chat: chat, openCanvas: openCanvas)
-                        .id(m.threadID)
+                if let card = store.agentChatCard(for: board.id), let agent = card.agent {
+                    AgentChatPane(board: board, card: card, agent: agent).background(Theme.column)
+                } else {
+                    VStack(spacing: 0) {
+                        header(chat: chat, mate: m)
+                        Rectangle().fill(Theme.hairline).frame(height: 1)
+                        MissionTray(board: board, mission: selectedMission, inFullView: true) { text in
+                            Task { _ = await chat.send(text, images: []) }
+                        }
                         .frame(maxWidth: Self.readableWidth)
                         .frame(maxWidth: .infinity)
+                        MateConversation(board: board, chat: chat, openCanvas: openCanvas)
+                            .id(m.threadID)
+                            .frame(maxWidth: Self.readableWidth)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .background(Theme.column)
                 }
-                .background(Theme.column)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -57,13 +61,10 @@ struct MateFullView: View {
                 .lineLimit(1)
             MateStatusChip(chat: chat)
             Spacer()
-            Button(AgentOpener.openLabel(for: mate.effectiveRuntime)) {
+            AgentOpenIconButton(runtime: mate.effectiveRuntime) {
                 let fallback = chat.snapshot?.link
                 Task { @MainActor in _ = await AgentOpener.open(mate: mate, fallbackLink: fallback, store: store) }
             }
-            .buttonStyle(CardButtonStyle())
-            .lineLimit(1)
-            .fixedSize()
             .disabled(!AgentOpener.canOpen(mate: mate, fallbackLink: chat.snapshot?.link))
             Button(action: close) {
                 Image(systemName: "arrow.down.right.and.arrow.up.left").uiFont(size: 11, weight: .semibold)
@@ -98,6 +99,7 @@ private struct MateThreadList: View {
         let open = board.allMissions.filter { $0.isOpen && $0.phase != .proposed }
         let done = board.allMissions.filter { $0.phase == .done }.sorted { $0.updatedAt > $1.updatedAt }.prefix(5)
         let cards = open.isEmpty ? [] : store.cards(in: board.id)
+        let agentCard = store.agentChatCard(for: board.id)?.id
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "sailboat.fill").foregroundStyle(Theme.amber)
@@ -107,7 +109,7 @@ private struct MateThreadList: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     section("Board")
-                    row(title: "Board chat", color: Theme.textFaint, detail: nil, badge: nil, isSelected: selected == nil) {
+                    row(title: "Board chat", color: Theme.textFaint, detail: nil, badge: nil, isSelected: selected == nil && agentCard == nil) {
                         select(nil)
                     }
                     section("Missions").padding(.top, 10)
@@ -122,7 +124,18 @@ private struct MateThreadList: View {
                         row(title: m.title, color: asks || m.phase == .approve ? Theme.amber : Theme.green,
                             detail: m.shownPhase.label + (p.total > 0 ? "  ·  \(p.done)/\(p.total)" : ""),
                             badge: asks ? "asks" : m.phase == .approve ? "approve" : nil,
-                            isSelected: selected == m.id) { select(m.id) }
+                            isSelected: selected == m.id && agentCard == nil) { select(m.id) }
+                    }
+                    ForEach(store.agentChats(for: board.id), id: \.group) { entry in
+                        section(entry.group.title).padding(.top, 10)
+                        ForEach(entry.ids, id: \.self) { id in
+                            if let card = store.card(id), let agent = card.agent, agent.canChat {
+                                row(title: card.title, color: agent.tint(awaitingUser: board.awaitsUser(card)),
+                                    detail: card.linearIssue?.identifier, badge: nil, isSelected: agentCard == id) {
+                                    store.openAgentChat(cardID: id)
+                                }
+                            }
+                        }
                     }
                     if !done.isEmpty {
                         section("Recently done").padding(.top, 10)
