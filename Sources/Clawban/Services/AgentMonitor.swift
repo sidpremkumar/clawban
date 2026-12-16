@@ -9,13 +9,18 @@ import UserNotifications
 @Observable
 final class AgentMonitor {
     private(set) var t3Reachable: Bool?
+    /// Whether Clawban can talk to Rex; stays nil while Rex is disabled and no Rex boards/cards exist.
+    private(set) var rexReachable: Bool?
     /// Whether Clawban can change threads (settle, rename, answer). Apart from `t3Reachable`, which only says the CLI
     /// can read them. nil until first checked.
     private(set) var t3Control: T3Server.Connection?
     private(set) var lastError: String?
     private(set) var startingCardIDs: Set<UUID> = []
 
+    @ObservationIgnored let runtimes: RuntimeRegistry
     @ObservationIgnored private let store: AppStore
+    @ObservationIgnored private var inFlightRefresh: [UUID: (token: UUID, task: Task<Void, Never>)] = [:]
+    @ObservationIgnored private var refreshGeneration: [UUID: UInt64] = [:]
     @ObservationIgnored private var loop: Task<Void, Never>?
     @ObservationIgnored private var controlLoop: Task<Void, Never>?
     @ObservationIgnored private var lastSlowPoll: [UUID: Date] = [:]
@@ -84,6 +89,14 @@ final class AgentMonitor {
     @ObservationIgnored var postNotification: @MainActor (_ title: String, _ body: String, _ id: String, _ cardID: UUID, _ t3Link: String?) -> Void = {
         AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: .card($3), urgent: false, t3Link: $4)
     }
+    /// Shows a macOS notification for a Rex card needing input, attaching `rexSession`/`rexBlock` to `userInfo`.
+    @ObservationIgnored var postRexNotification: @MainActor (_ title: String, _ body: String, _ id: String, _ cardID: UUID, _ rexSession: String, _ rexBlock: String) -> Void = {
+        AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: .card($3), urgent: false,
+                                         rexSession: $4, rexBlock: $5)
+    }
+    /// Last GitHub PR discovery run per repo root (30 s per-repo throttle for Rex boards).
+    @ObservationIgnored private var lastRexPRDiscovery: [String: Date] = [:]
+    nonisolated static let rexPRDiscoveryInterval: TimeInterval = 30
     /// Renames a thread or asks T3 to generate its title (over T3's WebSocket); replaced in tests.
     @ObservationIgnored var retitleThread: @Sendable (_ threadID: String, _ update: TitleUpdate) async throws -> Void = { id, update in
         switch update {
@@ -138,13 +151,71 @@ final class AgentMonitor {
     /// Adds GitHub labels (the card's own, else the board's) to new agent PRs.
     let labeler: PRLabeler
 
-    init(store: AppStore) {
+    init(store: AppStore, runtimes: RuntimeRegistry = RuntimeRegistry()) {
         self.store = store
+        self.runtimes = runtimes
         let prs = PullRequestCache()
         self.prs = prs
         labeler = PRLabeler(store: store, prs: prs)
         if ClawbanApp.isDemo { prs.seed(DemoData.pullRequestDetails) }
         prs.onDetailsChanged = { [weak self] old, new in self?.prDetailsChanged(old: old, new: new) }
+    }
+
+    @discardableResult
+    func bumpRefreshGeneration(for cardID: UUID) -> UInt64 {
+        let next = (refreshGeneration[cardID] ?? 0) &+ 1
+        refreshGeneration[cardID] = next
+        return next
+    }
+
+    func currentRefreshGeneration(for cardID: UUID) -> UInt64 {
+        refreshGeneration[cardID] ?? 0
+    }
+
+    /// Apply a Rex `child_exited` event immediately, bumping `refreshGeneration` and making `.completed`/`.failed` sticky.
+    func applyRexTerminalEvent(cardID: UUID, blockID: String, exitCode: Int32, failure: String? = nil) {
+        guard let card = store.card(cardID), var agent = card.agent,
+              agent.effectiveRuntime == .rex, !agent.isSettled,
+              agent.rex?.blockID == nil || agent.rex?.blockID == blockID else { return }
+        bumpRefreshGeneration(for: cardID)
+        let old = agent
+        if exitCode == 0 {
+            agent.status = .completed
+            agent.pendingRequestCount = 0
+            agent.waitingRequest = nil
+            agent.waitingKind = nil
+            agent.backgroundWork = nil
+            agent.failure = nil
+            agent.failedAt = nil
+            if old.status != .completed { agent.lastFinishedAt = now() }
+        } else {
+            agent.status = .failed
+            agent.pendingRequestCount = 0
+            agent.waitingRequest = nil
+            agent.waitingKind = nil
+            agent.backgroundWork = nil
+            agent.failure = failure ?? "Rex agent exited with status \(exitCode)."
+            agent.failedAt = now()
+        }
+        store.setAgent(agent, for: cardID)
+        transitions(card: card, old: old, new: agent)
+        notifyChanges(card: store.card(cardID) ?? card, agent: agent, newFailure: exitCode != 0 && old.status != .failed)
+    }
+
+    /// Apply a Rex `block-close` event: terminal states stay sticky across post-exit auto-close;
+    /// only non-terminal live states (`isActive` or `.waiting`) transition to `.missing` while preserving `CardAgent`.
+    func applyRexBlockClosed(cardID: UUID, blockID: String) {
+        guard var agent = store.card(cardID)?.agent,
+              agent.effectiveRuntime == .rex, !agent.isSettled,
+              agent.rex?.blockID == nil || agent.rex?.blockID == blockID else { return }
+        bumpRefreshGeneration(for: cardID)
+        guard agent.status.isActive || agent.status == .waiting else { return }
+        agent.status = .missing
+        agent.pendingRequestCount = 0
+        agent.waitingRequest = nil
+        agent.waitingKind = nil
+        agent.backgroundWork = nil
+        store.setAgent(agent, for: cardID)
     }
 
     func start() {
@@ -158,6 +229,7 @@ final class AgentMonitor {
             }
         }
         startupPRs = Set(store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] })
+        syncRexEventStreamState()
         loop?.cancel()
         loop = Task { [weak self] in
             while !Task.isCancelled {
@@ -273,11 +345,22 @@ final class AgentMonitor {
     }
 
     static func prompt(for card: Card, board: Board, extra: String) -> String {
-        // A New T3 Session that starts with a skill or command goes as typed, so Claude Code expands `/name args`.
+        // Gate `/` slash-command passthrough strictly on `card.allowSlashPassthrough == true`
+        // (set only by local QuickTaskSheet creation and cleared on any MCP `notes` edit).
         let notes = card.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        if card.titleFollowsThread == true, notes.hasPrefix("/") {
+        if card.allowSlashPassthrough == true, notes.hasPrefix("/") {
             let more = extra.trimmingCharacters(in: .whitespacesAndNewlines)
             return more.isEmpty ? notes : notes + "\n\n" + more
+        }
+        let isRex = card.effectiveRuntime == .rex || board.effectiveRuntime == .rex
+        if isRex {
+            let nonce = PromptFraming.randomNonce()
+            var p = PromptFraming.instruction(nonce: nonce) + "\n\n"
+            p += "# " + PromptFraming.wrap(card.title, nonce: nonce) + "\n\n"
+            if let l = card.linearIssue { p += "Linear issue: \(l.identifier) (\(l.url))\n\n" }
+            if !card.notes.isEmpty { p += PromptFraming.wrap(card.notes, nonce: nonce) + "\n\n" }
+            if !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p += extra + "\n\n" }
+            return p + BoardCanvasPrompt.section(board) + promptFooter(identifier: card.linearIssue?.identifier)
         }
         var p = "# \(card.title)\n\n"
         if let l = card.linearIssue { p += "Linear issue: \(l.identifier) (\(l.url))\n\n" }
@@ -294,6 +377,29 @@ final class AgentMonitor {
     /// An agent prompt built from a freshly fetched Linear ticket: its title, link, description, latest comments,
     /// then any extra instructions and the standard footer.
     static func ticketPrompt(_ issue: LinearIssueDetail, extra: String, board: Board? = nil) -> String {
+        let isRex = board?.effectiveRuntime == .rex
+        if isRex {
+            let nonce = PromptFraming.randomNonce()
+            var p = PromptFraming.instruction(nonce: nonce) + "\n\n"
+            p += "# \(issue.identifier) " + PromptFraming.wrap(issue.title, nonce: nonce) + "\n\n\(issue.url)\n\n"
+            let description = (issue.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !description.isEmpty { p += PromptFraming.wrap(description, nonce: nonce) + "\n\n" }
+            let comments = (issue.comments?.nodes ?? [])
+                .filter { !$0.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                .sorted { $0.createdAt < $1.createdAt }
+                .suffix(ticketPromptComments)
+            if !comments.isEmpty {
+                p += "## Comments\n\n"
+                for c in comments {
+                    let date = LinearDates.parse(c.createdAt) != nil ? String(c.createdAt.prefix(10)) : nil
+                    let byline = [c.user?.name, date].compactMap { $0 }.joined(separator: ", ")
+                    p += (byline.isEmpty ? "" : "**\(byline)**:\n")
+                        + PromptFraming.wrap(c.body.trimmingCharacters(in: .whitespacesAndNewlines), nonce: nonce) + "\n\n"
+                }
+            }
+            if !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p += extra + "\n\n" }
+            return p + BoardCanvasPrompt.section(board) + promptFooter(identifier: issue.identifier)
+        }
         var p = "# \(issue.identifier) \(issue.title)\n\n\(issue.url)\n\n"
         let description = (issue.description ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         if !description.isEmpty { p += description + "\n\n" }
@@ -339,8 +445,12 @@ final class AgentMonitor {
     /// Why a new agent can't start on the card now, or nil: its agent is still running, waiting or needs input,
     /// or a start is already in flight. A second thread would compete for the same branch.
     func startRefusal(cardID: UUID) -> String? {
-        if startingCardIDs.contains(cardID) { return "This card's agent is already starting; open it in T3 once it's up." }
-        if store.card(cardID)?.agent?.isLive == true { return "This card's agent is already running; open it in T3." }
+        let card = store.card(cardID)
+        let board = card.flatMap { store.board($0.boardID) }
+        let isRex = (card?.effectiveRuntime ?? board?.effectiveRuntime) == .rex
+        let target = isRex ? "Rex" : "T3"
+        if startingCardIDs.contains(cardID) { return "This card's agent is already starting; open it in \(target) once it's up." }
+        if card?.agent?.isLive == true { return "This card's agent is already running; open it in \(target)." }
         return nil
     }
 
@@ -361,15 +471,67 @@ final class AgentMonitor {
     /// (see `lastError`).
     @discardableResult
     func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool? = nil,
-                    promptOverride: String? = nil, model: T3ModelChoice? = nil) async -> String? {
+                    promptOverride: String? = nil, model: T3ModelChoice? = nil,
+                    rexCLI: RexCLIProvider? = nil, rexModel: String? = nil) async -> String? {
         if let refusal = startRefusal(cardID: cardID) {
             lastError = refusal
             return refusal
         }
-        guard let card = store.card(cardID), let board = store.board(card.boardID),
-              let t3 = AppStore.effectiveT3(card, board) else { return nil }
+        guard let card = store.card(cardID), let board = store.board(card.boardID) else { return nil }
+        let targetRuntime = card.effectiveRuntime ?? board.effectiveRuntime
+        if targetRuntime == .rex, let rexWorkspace = AppStore.effectiveRex(card, board) {
+            guard let runtime = runtimes.runtime(for: .rex) else {
+                let message = "Rex runtime is not enabled."
+                lastError = message
+                return message
+            }
+            startingCardIDs.insert(cardID)
+            defer { startingCardIDs.remove(cardID) }
+            bumpRefreshGeneration(for: cardID)
+            let worktree = (useWorktree ?? rexWorkspace.usesWorktrees) && isGitRepo(rexWorkspace.repoPath)
+            let req = AgentStartRequest(
+                cardID: cardID,
+                boardID: board.id,
+                boardName: board.name,
+                title: card.title,
+                prompt: promptOverride ?? Self.prompt(for: card, board: board, extra: extraInstructions),
+                baseBranch: worktree ? rexWorkspace.baseBranch : nil,
+                branch: worktree ? Self.branchName(for: card) : nil,
+                useWorktree: worktree,
+                rexWorkspace: rexWorkspace,
+                rexCLI: rexCLI ?? rexWorkspace.models?.agent?.cli,
+                rexModel: rexModel ?? rexWorkspace.models?.agent?.model,
+                allowSlashPassthrough: card.allowSlashPassthrough == true
+            )
+            let previousRex = card.agent?.effectiveRuntime == .rex ? card.agent?.rex : nil
+            let previousPRs = card.agent?.pullRequests ?? []
+            do {
+                let result = try await runtime.start(req)
+                if let previousRex, let rexRT = runtime as? RexRuntime {
+                    rexRT.tokenStore.revokeToken(agentID: previousRex.agentID)
+                    CLIModelCatalog.deletePromptFile(agentID: previousRex.agentID, promptsDirectory: rexRT.promptsDirectory)
+                    rexRT.telemetry.deleteStateFiles(agentID: previousRex.agentID)
+                    rexRT.telemetry.clearRecordedExit(for: previousRex.blockID)
+                }
+                var agent = CardAgent(threadID: result.threadID, link: result.link, status: .starting,
+                                      branch: result.branch, worktreePath: result.worktreePath,
+                                      pullRequests: previousPRs, runtime: .rex, rex: result.rex)
+                agent.startedAt = now()
+                store.setAgent(agent, for: cardID)
+                mateState.setBaseline(cardID: cardID, agent: agent)
+                lastError = nil
+                if rexWorkspace.autoMoveCards { advance(cardID, to: .inProgress, why: "its agent started") }
+                await refresh(cardID: cardID)
+            } catch {
+                lastError = error.localizedDescription
+            }
+            return nil
+        }
+
+        guard let t3 = AppStore.effectiveT3(card, board) else { return nil }
         startingCardIDs.insert(cardID)
         defer { startingCardIDs.remove(cardID) }
+        bumpRefreshGeneration(for: cardID)
         let follows = card.titleFollowsThread == true
         let generate = follows && canRetitle()
         let base = follows ? card.title : (card.linearIssue.map { "\($0.identifier) " } ?? "") + card.title
@@ -408,9 +570,39 @@ final class AgentMonitor {
     }
 
     func send(cardID: UUID, message: String) async {
-        guard let threadID = store.card(cardID)?.agent?.threadID else { return }
+        guard let initialAgent = store.card(cardID)?.agent else { return }
+        bumpRefreshGeneration(for: cardID)
+        if initialAgent.effectiveRuntime == .rex {
+            guard let runtime = runtimes.runtime(for: .rex) else {
+                lastError = "Rex runtime is not enabled."
+                return
+            }
+            do {
+                try await runtime.send(to: initialAgent, message: message, automated: false)
+                bumpRefreshGeneration(for: cardID)
+                if var updated = store.card(cardID)?.agent, updated.threadID == initialAgent.threadID {
+                    updated.status = .running
+                    updated.pendingRequestCount = 0
+                    updated.waitingRequest = nil
+                    updated.waitingKind = nil
+                    updated.turnDismissed = nil
+                    updated.updatedAt = now()
+                    store.setAgent(updated, for: cardID)
+                }
+                lastError = nil
+                if let card = store.card(cardID), let agent = card.agent,
+                   let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) {
+                    queueForMate(mate, MateNotifications.line(for: card, .userMessaged(message, via: "Clawban, on the card")))
+                }
+            } catch {
+                lastError = error.localizedDescription
+            }
+            return
+        }
+        let threadID = initialAgent.threadID
         do {
             try await T3Client.send(threadID: threadID, message: message)
+            bumpRefreshGeneration(for: cardID)
             lastError = nil
             if let card = store.card(cardID), let agent = card.agent,
                let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) {
@@ -433,9 +625,67 @@ final class AgentMonitor {
     /// Settle (file away as done) or unsettle the card's T3 thread. Returns an error message, or nil on success.
     /// Unsettling a settled thread moves the card back to In Progress (like an unsettle in T3); `why` is the move's
     /// reason. When the user asks, Clawban connects to T3 first if it isn't; for an agent (`byUser` false) it doesn't.
+    /// Active Rex runtime when enabled, nil when Rex is disabled (`D1`).
+    var rexRuntime: RexRuntime? {
+        runtimes.runtime(for: .rex) as? RexRuntime
+    }
+
+    /// Read-only (`--autostart=false`) Rex reachability probe for `IntegrationsFooter` so Rex status resolves
+    /// even when there are 0 active Rex cards. Strict D1 no-op when Rex is disabled.
+    func refreshRexReachability() async {
+        guard !ClawbanApp.isDemo, !ClawbanApp.isTesting, let rexRT = rexRuntime else {
+            if !RuntimeRegistry.rexEnabled() { rexReachable = nil }
+            return
+        }
+        do {
+            _ = try await rexRT.rexClient.listSessions()
+            if rexReachable == false { lastError = nil }
+            rexReachable = true
+        } catch {
+            rexReachable = false
+        }
+    }
+
     @discardableResult
-    func setSettled(_ settled: Bool, cardID: UUID, why: String = "you unsettled its thread", byUser: Bool = true) async -> String? {
+    func setSettled(_ settled: Bool, cardID: UUID, why: String = "you unsettled its thread", byUser: Bool = true,
+                    removeWorktree: Bool = false, keepForks: Bool = false) async -> String? {
         guard let old = store.card(cardID)?.agent else { return "This card has no agent thread." }
+        bumpRefreshGeneration(for: cardID)
+        if old.effectiveRuntime == .rex {
+            if !settled {
+                let message = "Rex panes cannot be unsettled; start or re-attach a pane instead."
+                lastError = message
+                return message
+            }
+            guard let runtime = runtimes.runtime(for: .rex) else {
+                let message = "Rex runtime is not enabled."
+                lastError = message
+                return message
+            }
+            let threadID = old.threadID
+            let approveCloveSteps: Bool = {
+                guard let card = store.card(cardID), let board = store.board(card.boardID) else { return false }
+                return AppStore.effectiveRex(card, board)?.approvesCloveSteps ?? false
+            }()
+            do {
+                if let rexRT = runtime as? RexRuntime {
+                    try await rexRT.settle(agent: old, settled: true, removeWorktree: removeWorktree,
+                                           keepForks: keepForks, approveCloveSteps: approveCloveSteps)
+                } else {
+                    try await runtime.settle(agent: old, settled: true, removeWorktree: removeWorktree)
+                }
+                bumpRefreshGeneration(for: cardID)
+                if var agent = store.card(cardID)?.agent, agent.threadID == threadID {
+                    agent.settled = true
+                    store.setAgent(agent, for: cardID)
+                }
+                lastError = nil
+                return nil
+            } catch {
+                lastError = error.localizedDescription
+                return error.localizedDescription
+            }
+        }
         if byUser, let error = await connectIfNeeded() {
             lastError = error
             return error
@@ -445,6 +695,7 @@ final class AgentMonitor {
         defer { if !settled { unsettlingCardIDs.remove(cardID) } }
         do {
             try await settleThread(threadID, settled)
+            bumpRefreshGeneration(for: cardID)
             // Finished cards are polled rarely (merged-PR cards never), so record it here.
             if var agent = store.card(cardID)?.agent, agent.threadID == threadID {
                 agent.settled = settled ? true : nil
@@ -472,11 +723,13 @@ final class AgentMonitor {
         let plan = BoardCompletion.plan(board: board, cards: store.cards(in: boardID))
         store.setCompleted(true, boardID: boardID)
         for thread in plan.coordinatorThreads { mateOutbox[thread] = nil }
-        if !plan.coordinatorThreads.isEmpty || !plan.cardIDs.isEmpty, let error = await connectIfNeeded() {
+        let t3Coordinators = [board.mate, board.minion].compactMap { $0 }.filter { $0.effectiveRuntime == .t3 }.map(\.threadID)
+        let hasT3Cards = plan.cardIDs.contains { store.card($0)?.agent?.effectiveRuntime == .t3 }
+        if (!t3Coordinators.isEmpty || hasT3Cards), let error = await connectIfNeeded() {
             return finish([error], verb: "settle", count: plan.coordinatorThreads.count + plan.cardIDs.count)
         }
         var failures: [String] = []
-        for thread in plan.coordinatorThreads {
+        for thread in t3Coordinators {
             do { try await settleThread(thread, true) } catch { failures.append(error.localizedDescription) }
         }
         for cardID in plan.cardIDs {
@@ -490,11 +743,12 @@ final class AgentMonitor {
     func reopenBoard(_ boardID: UUID) async -> String? {
         guard let board = store.board(boardID) else { return "No such board." }
         store.setCompleted(false, boardID: boardID)
-        if !board.coordinatorThreadIDs.isEmpty, let error = await connectIfNeeded() {
-            return finish([error], verb: "unsettle", count: board.coordinatorThreadIDs.count)
+        let t3Coordinators = [board.mate, board.minion].compactMap { $0 }.filter { $0.effectiveRuntime == .t3 }.map(\.threadID)
+        if !t3Coordinators.isEmpty, let error = await connectIfNeeded() {
+            return finish([error], verb: "unsettle", count: t3Coordinators.count)
         }
         var failures: [String] = []
-        for thread in board.coordinatorThreadIDs {
+        for thread in t3Coordinators {
             do { try await settleThread(thread, false) } catch { failures.append(error.localizedDescription) }
         }
         return finish(failures, verb: "unsettle")
@@ -547,6 +801,29 @@ final class AgentMonitor {
             }
             // Nothing left on the agent: not running, no background work, not waiting on the user.
             guard !agent.isWorking, !agent.needsInput, agent.status != .missing else { continue }
+            if agent.effectiveRuntime == .rex {
+                // Never silently auto-settle multi-pane Rex windows (REQ-10).
+                if (agent.rex?.paneCount ?? 1) > 1 { continue }
+                guard let runtime = runtimes.runtime(for: .rex) else { continue }
+                if let a = autoSettleAttempts[card.id],
+                   a.count >= Self.autoSettleMaxAttempts || now().timeIntervalSince(a.last) < Self.autoSettleRetryInterval { continue }
+                let attempt = (autoSettleAttempts[card.id]?.count ?? 0) + 1
+                autoSettleAttempts[card.id] = (attempt, now())
+                do {
+                    let removeWorktree = AppStore.effectiveRex(card, board)?.autoRemovesCleanWorktree == true
+                    try await runtime.settle(agent: agent, settled: true, removeWorktree: removeWorktree)
+                    autoSettleAttempts[card.id] = nil
+                    bumpRefreshGeneration(for: card.id)
+                    guard var latest = store.card(card.id)?.agent, latest.threadID == agent.threadID else { continue }
+                    latest.settled = true
+                    latest.doneSettleHandled = true
+                    store.setAgent(latest, for: card.id)
+                } catch {
+                    let last = attempt >= Self.autoSettleMaxAttempts ? "; giving up until next launch" : ""
+                    Self.log.error("Couldn't settle Rex pane \(agent.threadID, privacy: .public) (attempt \(attempt)\(last, privacy: .public)): \(error.localizedDescription, privacy: .public)")
+                }
+                continue
+            }
             if connected == nil { connected = canSettle() }
             guard connected == true else { continue }
             if let a = autoSettleAttempts[card.id],
@@ -572,6 +849,7 @@ final class AgentMonitor {
     func switchThread(cardID: UUID, to thread: T3ThreadSummary) async {
         guard let card = store.card(cardID), card.agent.map({ T3Import.key($0.threadID) }) != T3Import.key(thread.id)
         else { return }
+        bumpRefreshGeneration(for: cardID)
         let agent = ThreadSwitch.agent(switchingTo: thread, from: card.agent)
         store.setAgent(agent, for: cardID)
         mateState.setBaseline(cardID: cardID, agent: agent)
@@ -580,20 +858,26 @@ final class AgentMonitor {
     }
 
     func detach(cardID: UUID) {
+        bumpRefreshGeneration(for: cardID)
+        if let agent = store.card(cardID)?.agent, agent.effectiveRuntime == .rex,
+           let rexRT = runtimes.runtime(for: .rex) as? RexRuntime {
+            rexRT.detachCleanup(agent: agent)
+        }
         store.setAgent(nil, for: cardID)
         mateState.forget(cardID: cardID)
     }
 
     // MARK: Polling
 
-    private func shouldPoll(_ agent: CardAgent, cardID: UUID, unsettled: Set<String>) -> Bool {
+    func shouldPoll(_ agent: CardAgent, cardID: UUID, unsettled: Set<String>) -> Bool {
+        if agent.effectiveRuntime == .rex && agent.isSettled { return false }
         if agent.status.isActive || agent.needsInput || agent.isBackgroundWorking || agent.hasFailed
             || agent.status == .unknown { return true }
         if agent.status == .missing { return false }
         // Merged cards: a settled thread only when T3 shows it unsettled; otherwise now and then, in case the
         // thread ran again and opened another PR.
         if agent.allPRsDone {
-            if agent.isSettled { return unsettled.contains(agent.threadID) }
+            if agent.isSettled { return agent.effectiveRuntime == .t3 && unsettled.contains(agent.threadID) }
             return Self.recheckMerged(lastRefresh: lastRefreshAt[cardID], finishedAt: agent.lastFinishedAt, now: now())
         }
         // Finished threads: check now and then for a PR being opened or merged, or a follow-up run.
@@ -622,18 +906,55 @@ final class AgentMonitor {
         return now.timeIntervalSince(lastRefresh) >= mergedRecheckInterval
     }
 
+    /// Lazily starts or stops the Tier 2 `rex events` stream as `rexEnabled` toggles at runtime,
+    /// ensuring zero background spawns when Rex is off (D1) and immediate activation without restart when enabled.
+    func syncRexEventStreamState() {
+        guard !ClawbanApp.isTesting, !ClawbanApp.isDemo else { return }
+        if let rexRT = runtimes.runtime(for: .rex) as? RexRuntime {
+            if !rexRT.telemetry.isEventStreamRunning {
+                rexRT.telemetry.pruneStaleStateFiles()
+                rexRT.telemetry.startEventStream(
+                    onEvent: { [weak self] event in
+                        Task { @MainActor [weak self] in
+                            self?.handleRexStreamEvent(event)
+                        }
+                    },
+                    onReconcile: { [weak self] in
+                        Task { @MainActor [weak self] in
+                            await self?.pollOnce()
+                        }
+                    }
+                )
+            }
+        } else if let rawRex = runtimes.registeredRuntimeIgnoringGate(for: .rex) as? RexRuntime,
+                  rawRex.telemetry.isEventStreamRunning {
+            rawRex.telemetry.stopEventStream()
+        }
+    }
+
+    func stopRexEventStream() {
+        if let rawRex = runtimes.registeredRuntimeIgnoringGate(for: .rex) as? RexRuntime {
+            rawRex.telemetry.stopEventStream()
+        }
+    }
+
     func pollOnce() async {
         HangWatchdog.mark("AgentMonitor.pollOnce")
-        let settledMerged = store.cardsWithAgents.contains { $0.agent.map { $0.isSettled && $0.allPRsDone } ?? false }
+        syncRexEventStreamState()
+        let allWithAgents = store.cardsWithAgents
+        let t3Cards = allWithAgents.filter { $0.agent?.effectiveRuntime == .t3 }
+        let rexCards = allWithAgents.filter { $0.agent?.effectiveRuntime == .rex }
+
+        let settledMerged = t3Cards.contains { $0.agent.map { $0.isSettled && $0.allPRsDone } ?? false }
         let unsettledThreads = unsettledThreads
         let unsettled = settledMerged ? await Task.detached { unsettledThreads() }.value : []
-        let targets = store.cardsWithAgents.filter { c in c.agent.map { shouldPoll($0, cardID: c.id, unsettled: unsettled) } ?? false }
+        let t3Targets = t3Cards.filter { c in c.agent.map { shouldPoll($0, cardID: c.id, unsettled: unsettled) } ?? false }
         // A refresh reads T3's database (cheap); the CLI (a whole Electron process) only backs it up now and then, see
         // `T3ThreadReader`. Live cards are refreshed when their latest run changed, or every `liveRefreshInterval`
         // (longer while the app is in the background).
-        let signatures = targets.isEmpty ? [:] : await Task.detached { [runSignatures] in runSignatures() }.value
+        let signatures = t3Targets.isEmpty ? [:] : await Task.detached { [runSignatures] in runSignatures() }.value
         let interval = isAppActive() ? Self.liveRefreshInterval : Self.backgroundRefreshInterval
-        for card in targets {
+        for card in t3Targets {
             guard let threadID = card.agent?.threadID else { continue }
             let signature = signatures[threadID]
             guard T3RunSignatures.needsRefresh(lastRefresh: lastRefreshAt[card.id], now: now(), signature: signature,
@@ -641,10 +962,22 @@ final class AgentMonitor {
             lastSignature[threadID] = signature
             await refresh(cardID: card.id)
         }
-        if !store.cardsWithAgents.isEmpty {
+        if !t3Cards.isEmpty {
             let visits = visits
             store.applyT3Visits(await Task.detached { visits() }.value)
         }
+
+        // Rex cards poll independently in bounded parallel chunks and commit inside `store.batch` without touching T3 SQLite.
+        let rexTargets = rexCards.filter { c in
+            guard let agent = c.agent, shouldPoll(agent, cardID: c.id, unsettled: []) else { return false }
+            guard let last = lastRefreshAt[c.id] else { return true }
+            return now().timeIntervalSince(last) >= interval
+        }
+        if !rexTargets.isEmpty {
+            await pollRexTargets(rexTargets)
+            await discoverRexPRsIfDue(for: rexCards)
+        }
+
         labeler.retryDue()
         announceSettledReady()
         await deliverWatchedPRs()
@@ -654,7 +987,7 @@ final class AgentMonitor {
         await sendInstructionUpdates()
         await sendInboxDigests()
         await settleDoneCards()
-        if targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {
+        if t3Targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {
             t3Reachable = FileManager.default.fileExists(atPath: T3Client.stateDBPath)
         }
     }
@@ -669,7 +1002,8 @@ final class AgentMonitor {
         guard canRetitle() else { return }
         let read = threadTitle
         for board in store.boards where !board.isCompleted {
-            guard let threadID = board.mate?.threadID else { continue }
+            guard let mate = board.mate, mate.effectiveRuntime == .t3 else { continue }
+            let threadID = mate.threadID
             if let last = mateTitleAttempts[threadID], t.timeIntervalSince(last) < Self.mateTitleRetry { continue }
             let current = await Task.detached { read(threadID) }.value
             // No title read means T3 doesn't know the thread (yet): nothing to fix.
@@ -698,7 +1032,7 @@ final class AgentMonitor {
         let current = MateUpdates.currentVersion
         var due: [(boardID: UUID, threadID: String, message: String)] = []
         for board in store.boards where !board.isCompleted {
-            for link in [board.mate, board.minion].compactMap({ $0 }) where (link.instructionsVersion ?? 0) < current {
+            for link in [board.mate, board.minion].compactMap({ $0 }) where link.effectiveRuntime == .t3 && (link.instructionsVersion ?? 0) < current {
                 guard let role = MateUpdates.role(of: link.threadID, on: board) else { continue }
                 guard let message = MateUpdates.message(since: link.instructionsVersion, board: board, role: role) else {
                     store.setInstructionsVersion(current, threadID: link.threadID, boardID: board.id)
@@ -759,44 +1093,84 @@ final class AgentMonitor {
         }
     }
 
+    /// Handles a Tier 2 `rex --autostart=false events --all --json` stream event immediately on the MainActor.
+    func handleRexStreamEvent(_ event: RexTelemetry.StreamEvent) {
+        switch event {
+        case .childExited(_, let blockID, let exitCode):
+            for card in store.cardsWithAgents where card.agent?.rex?.blockID == blockID {
+                applyRexTerminalEvent(cardID: card.id, blockID: blockID, exitCode: exitCode)
+            }
+        case .blockClosed(_, let blockID):
+            for card in store.cardsWithAgents where card.agent?.rex?.blockID == blockID {
+                applyRexBlockClosed(cardID: card.id, blockID: blockID)
+            }
+        }
+    }
+
     func sendInboxDigests() async {
         let t = now()
         if let last = lastDigestCheck, t.timeIntervalSince(last) < Self.digestCheckInterval { return }
         lastDigestCheck = t
         notifyUnsettledInbox(at: t)
-        guard canMessageThreads(), t3Reachable != false else { return }
         let read = latestRun
-        var due: [(boardID: UUID, threadID: String, itemIDs: Set<String>, message: String)] = []
+        let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime
+        var dueT3: [(boardID: UUID, threadID: String, itemIDs: Set<String>, message: String)] = []
+        var dueRex: [(boardID: UUID, mate: MateLink, itemIDs: Set<String>, message: String)] = []
         for board in store.boards where !board.isCompleted && board.minion != nil {
-            guard let mate = board.mate?.threadID else { continue }
+            guard let mateLink = board.mate else { continue }
             let items = board.openInbox.filter { $0.digestedAt == nil }
             guard !items.isEmpty else { continue }
             if let last = digestAttempts[board.id], t.timeIntervalSince(last) < InboxActions.digestSpacing { continue }
-            guard let run = await Task.detached(operation: { read(mate) }).value, InboxActions.isLull(run, now: t) else { continue }
-            digestAttempts[board.id] = t
-            let message = InboxActions.digestMessage(items, boardID: board.id, cards: store.cards(in: board.id))
-            due.append((board.id, mate, Set(items.map(\.id)), message))
+
+            if mateLink.effectiveRuntime == .rex {
+                guard let rexRuntime, let run = rexRuntime.telemetry.latestRun(for: mateLink),
+                      InboxActions.isLull(run, now: t) else { continue }
+                digestAttempts[board.id] = t
+                let message = InboxActions.digestMessage(items, boardID: board.id, cards: store.cards(in: board.id))
+                dueRex.append((board.id, mateLink, Set(items.map(\.id)), message))
+            } else {
+                guard canMessageThreads(), t3Reachable != false else { continue }
+                let mate = mateLink.threadID
+                guard let run = await Task.detached(operation: { read(mate) }).value,
+                      InboxActions.isLull(run, now: t) else { continue }
+                digestAttempts[board.id] = t
+                let message = InboxActions.digestMessage(items, boardID: board.id, cards: store.cards(in: board.id))
+                dueT3.append((board.id, mate, Set(items.map(\.id)), message))
+            }
         }
-        guard !due.isEmpty else { return }
-        let send = sendToThread
-        let sent = await withTaskGroup(of: (Int, Bool).self) { group in
-            for (i, item) in due.enumerated() {
-                group.addTask {
-                    do {
-                        try await send(item.threadID, item.message)
-                        return (i, true)
-                    } catch {
-                        Self.log.error("Couldn't send the inbox digest to \(item.threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                        return (i, false)
+        if !dueT3.isEmpty {
+            let send = sendToThread
+            let sent = await withTaskGroup(of: (Int, Bool).self) { group in
+                for (i, item) in dueT3.enumerated() {
+                    group.addTask {
+                        do {
+                            try await send(item.threadID, item.message)
+                            return (i, true)
+                        } catch {
+                            Self.log.error("Couldn't send the inbox digest to \(item.threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                            return (i, false)
+                        }
                     }
                 }
+                var ok: Set<Int> = []
+                for await (i, success) in group where success { ok.insert(i) }
+                return ok
             }
-            var ok: Set<Int> = []
-            for await (i, success) in group where success { ok.insert(i) }
-            return ok
+            for i in sent.sorted() {
+                store.markInboxDigested(dueT3[i].itemIDs, boardID: dueT3[i].boardID, at: now())
+            }
         }
-        for i in sent.sorted() {
-            store.markInboxDigested(due[i].itemIDs, boardID: due[i].boardID, at: now())
+        if !dueRex.isEmpty, let rexRuntime {
+            for item in dueRex {
+                let nonce = PromptFraming.randomNonce()
+                let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(item.message, nonce: nonce)
+                do {
+                    try await rexRuntime.sendToCoordinator(item.mate, message: framed, automated: true)
+                    store.markInboxDigested(item.itemIDs, boardID: item.boardID, at: now())
+                } catch {
+                    Self.log.error("Deferred/blocked Rex inbox digest for board \(item.boardID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                }
+            }
         }
     }
 
@@ -824,9 +1198,38 @@ final class AgentMonitor {
     func refresh(cardID: UUID) async {
         // `-demo` cards have made-up threads: asking T3 about them would find them missing and drop the agents.
         guard !ClawbanApp.isDemo else { return }
+        // Single-flight serialization per card (TLC invariant `SingleFlightMutex`).
+        while let existing = inFlightRefresh[cardID] {
+            await existing.task.value
+        }
+        guard let initialCard = store.card(cardID), let initialOld = initialCard.agent else { return }
+        // Settled Rex cards never poll or regress (TLC invariant `NoRegressSettled`).
+        if initialOld.effectiveRuntime == .rex && initialOld.isSettled { return }
+
+        let gen = bumpRefreshGeneration(for: cardID)
+        let token = UUID()
+        let task = Task { @MainActor [self] in
+            defer {
+                if self.inFlightRefresh[cardID]?.token == token {
+                    self.inFlightRefresh[cardID] = nil
+                }
+            }
+            await self.performRefresh(cardID: cardID, expectedGeneration: gen)
+        }
+        inFlightRefresh[cardID] = (token, task)
+        await task.value
+    }
+
+    private func performRefresh(cardID: UUID, expectedGeneration: UInt64) async {
         guard let card = store.card(cardID), let old = card.agent else { return }
         HangWatchdog.mark("AgentMonitor.refresh(card)")
         lastRefreshAt[cardID] = now()
+
+        if old.effectiveRuntime == .rex {
+            await performRexRefresh(card: card, old: old, expectedGeneration: expectedGeneration)
+            return
+        }
+
         let snap: T3ThreadSnapshot
         do {
             snap = try await showThread(old.threadID)
@@ -836,6 +1239,7 @@ final class AgentMonitor {
             lastError = error.localizedDescription
             return
         }
+        guard refreshGeneration[cardID] == expectedGeneration else { return }
         // The thread was deleted in T3: drop the stale link instead of failing on it every poll.
         if snap.status == .missing {
             if store.card(cardID)?.agent?.threadID == old.threadID { store.setAgent(nil, for: cardID) }
@@ -847,6 +1251,7 @@ final class AgentMonitor {
         agent.pendingRequestCount = snap.pendingRequestCount
         let waitingRequests = waitingRequests
         let waiting = await Task.detached { waitingRequests(old.threadID) }.value
+        guard refreshGeneration[cardID] == expectedGeneration else { return }
         agent.waitingRequest = (waiting?.count ?? 0) > 0 ? (waiting?.title ?? "Needs your input") : nil
         agent.waitingKind = agent.waitingRequest == nil ? nil : waiting?.kind
         // T3 only holds a thread for background work once its run has ended.
@@ -855,6 +1260,7 @@ final class AgentMonitor {
         } else {
             let backgroundWork = backgroundWork
             agent.backgroundWork = await Task.detached { backgroundWork(old.threadID) }.value
+            guard refreshGeneration[cardID] == expectedGeneration else { return }
         }
         agent.link = snap.link ?? agent.link
         agent.branch = snap.branch ?? agent.branch
@@ -873,6 +1279,7 @@ final class AgentMonitor {
         }
         if agent.isWorking || agent.needsInput { agent.turnDismissed = nil }
         let newFailure = await recordFailure(&agent, old: old, snap: snap)
+        guard refreshGeneration[cardID] == expectedGeneration else { return }
         // A running thread's update time moves on every poll; that alone isn't worth rewriting the store (and
         // redrawing everything that reads it) every few seconds.
         if agent != old && !Self.onlyUpdateTimeDrifted(agent, old) { store.setAgent(agent, for: cardID) }
@@ -890,6 +1297,245 @@ final class AgentMonitor {
         transitions(card: card, old: old, new: agent)
         notifyChanges(card: store.card(cardID) ?? card, agent: agent, newFailure: newFailure)
         await retitleIfDue(cardID: cardID)
+    }
+
+    private func pollRexTargets(_ targets: [Card]) async {
+        guard let runtime = runtimes.runtime(for: .rex) else { return }
+        for chunk in ActivationRefresh.chunks(targets) {
+            var eligible: [(card: Card, old: CardAgent, gen: UInt64, token: UUID)] = []
+            for card in chunk {
+                if inFlightRefresh[card.id] != nil { continue }
+                guard let current = store.card(card.id), let old = current.agent,
+                      old.effectiveRuntime == .rex, !old.isSettled else { continue }
+                lastRefreshAt[card.id] = now()
+                let gen = bumpRefreshGeneration(for: card.id)
+                let token = UUID()
+                eligible.append((current, old, gen, token))
+            }
+            guard !eligible.isEmpty else { continue }
+            // Register a shared batch task in `inFlightRefresh` for every eligible card so concurrent
+            // `ActivationRefresh` / `refresh(cardID:)` calls serialize strictly (`SingleFlightMutex`).
+            let batchTask = Task { @MainActor [self] in
+                defer {
+                    for item in eligible where self.inFlightRefresh[item.card.id]?.token == item.token {
+                        self.inFlightRefresh[item.card.id] = nil
+                    }
+                }
+                let fetched: [(card: Card, old: CardAgent, gen: UInt64, result: Result<AgentSnapshot, Error>)] =
+                    await withTaskGroup(of: (Card, CardAgent, UInt64, Result<AgentSnapshot, Error>).self) { group in
+                        for item in eligible {
+                            group.addTask {
+                                do {
+                                    let snap = try await runtime.snapshot(for: item.old)
+                                    return (item.card, item.old, item.gen, .success(snap))
+                                } catch {
+                                    return (item.card, item.old, item.gen, .failure(error))
+                                }
+                            }
+                        }
+                        var results: [(Card, CardAgent, UInt64, Result<AgentSnapshot, Error>)] = []
+                        for await r in group { results.append(r) }
+                        return results
+                    }
+                var postActions: [(card: Card, old: CardAgent, agent: CardAgent, newPRs: [String], newFailure: Bool)] = []
+                store.batch {
+                    for item in fetched {
+                        switch item.result {
+                        case .failure(let error):
+                            rexReachable = false
+                            lastError = error.localizedDescription
+                        case .success(let snap):
+                            if rexReachable == false { lastError = nil }
+                            rexReachable = true
+                            if let outcome = commitRexSnapshot(card: item.card, old: item.old, snap: snap,
+                                                               expectedGeneration: item.gen) {
+                                postActions.append(outcome)
+                            }
+                        }
+                    }
+                }
+                for action in postActions {
+                    if !action.newPRs.isEmpty {
+                        let prs = prs
+                        let urls = action.newPRs
+                        Task { await prs.refresh(urls, force: true) }
+                        labeler.labelNew(cardID: action.card.id, urls: urls)
+                    }
+                    transitions(card: action.card, old: action.old, new: action.agent)
+                    notifyChanges(card: store.card(action.card.id) ?? action.card, agent: action.agent,
+                                  newFailure: action.newFailure)
+                }
+            }
+            for item in eligible {
+                inFlightRefresh[item.card.id] = (item.token, batchTask)
+            }
+            await batchTask.value
+        }
+    }
+
+    private func commitRexSnapshot(
+        card: Card,
+        old: CardAgent,
+        snap: AgentSnapshot,
+        expectedGeneration: UInt64
+    ) -> (card: Card, old: CardAgent, agent: CardAgent, newPRs: [String], newFailure: Bool)? {
+        guard refreshGeneration[card.id] == expectedGeneration else { return nil }
+        guard var agent = store.card(card.id)?.agent, agent.threadID == old.threadID else { return nil }
+        if agent.isSettled { return nil }
+
+        let sameBlock = (snap.rex?.blockID == nil) || (snap.rex?.blockID == agent.rex?.blockID)
+        let hasRecordedExit: Bool = {
+            guard let blockID = agent.rex?.blockID,
+                  let rexRT = runtimes.runtime(for: .rex) as? RexRuntime else { return false }
+            return rexRT.telemetry.recordedExit(for: blockID) != nil
+        }()
+        // Allow live in-process multi-turn transitions (Turn 1 Stop -> Turn 2 running/waiting) ONLY when the CLI process
+        // has NOT exited and the new hook snapshot is strictly newer than `lastFinishedAt`.
+        let isLiveNextTurn: Bool = !hasRecordedExit
+            && agent.status == .completed
+            && (snap.status == .running || snap.status == .waiting)
+            && snap.updatedAt.flatMap { snapAt in agent.lastFinishedAt.map { snapAt > $0 } } == true
+
+        // Ignore a pre-send stale `.completed` hook snapshot while optimistically `.running` after `send(cardID:message:)`.
+        let isStalePreSendCompleted: Bool = sameBlock && !hasRecordedExit
+            && agent.status == .running && snap.status == .completed
+            && snap.updatedAt.flatMap { snapAt in agent.updatedAt.map { snapAt <= $0 } } == true
+
+        let keepSticky: Bool = sameBlock && !isLiveNextTurn && (
+            (agent.status == .failed && snap.status != .failed)
+                || (agent.status == .completed && snap.status != .completed && snap.status != .failed)
+                || isStalePreSendCompleted
+        )
+        var newFailure = false
+
+        if keepSticky {
+            // TLC sticky terminal invariants: post-exit auto-close or stale pre-crash hook files (including prior-turn
+            // `.completed` or `.idle` over `.failed`) never clobber sticky terminal states on the same block.
+        } else if snap.status == .missing {
+            // Manual pane close on a non-terminal Rex agent preserves `CardAgent` (branch, worktreePath, pullRequests, rex).
+            agent.status = .missing
+            agent.pendingRequestCount = 0
+            agent.waitingRequest = nil
+            agent.waitingKind = nil
+            agent.backgroundWork = nil
+        } else {
+            agent.status = snap.status
+            agent.pendingRequestCount = snap.pendingRequestCount
+            agent.waitingRequest = snap.waitingRequest
+            agent.waitingKind = snap.waitingKind
+            agent.backgroundWork = snap.status.isActive ? nil : snap.backgroundWork
+            if snap.status == .completed && old.status != .completed {
+                agent.lastFinishedAt = snap.lastFinishedAt ?? now()
+            }
+            if snap.status == .failed {
+                let rawFailure = snap.failure ?? agent.failure ?? "Rex agent failed."
+                agent.failure = SecretRedactor.shared.redact(rawFailure)
+                agent.failedAt = snap.failedAt ?? old.failedAt ?? snap.updatedAt ?? now()
+                newFailure = old.status != .failed || (old.failure == nil && agent.failure != nil)
+                    || agent.failedAt != old.failedAt
+            } else {
+                agent.failure = nil
+                agent.failedAt = nil
+            }
+        }
+
+        agent.link = snap.link ?? agent.link
+        agent.branch = snap.branch ?? agent.branch
+        agent.worktreePath = snap.worktreePath ?? agent.worktreePath
+        // Optional `pullRequests`: nil means the status probe did not query GitHub, so preserve existing PRs.
+        if let snapPRs = snap.pullRequests {
+            agent.pullRequests = snapPRs
+        }
+        agent.lastMessage = snap.lastAssistantMessage.map { SecretRedactor.shared.redact($0) } ?? agent.lastMessage
+        agent.updatedAt = snap.updatedAt ?? agent.updatedAt
+        if let settled = snap.settled { agent.settled = settled ? true : nil }
+        if let rex = snap.rex { agent.rex = rex }
+        if agent.isWorking || agent.needsInput { agent.turnDismissed = nil }
+
+        if agent != old && !Self.onlyUpdateTimeDrifted(agent, old) {
+            store.setAgent(agent, for: card.id)
+        }
+        let newPRs = agent.pullRequests.filter { !old.pullRequests.contains($0) }.map(\.url)
+        return (card, old, agent, newPRs, newFailure)
+    }
+
+    /// Batched per-repo GraphQL PR discovery for Rex cards (at most once per 30 s per repo; skipped when Rex is off).
+    private func discoverRexPRsIfDue(for rexCards: [Card]) async {
+        guard !ClawbanApp.isTesting, !ClawbanApp.isDemo, !rexCards.isEmpty,
+              runtimes.runtime(for: .rex) != nil else { return }
+        let t = now()
+        var branchesByRepo: [String: [(cardID: UUID, branch: String)]] = [:]
+        for card in rexCards {
+            guard let agent = card.agent, !agent.isSettled,
+                  let branch = agent.branch, !branch.isEmpty,
+                  let board = store.board(card.boardID),
+                  let repoPath = AppStore.effectiveRex(card, board)?.repoPath else { continue }
+            branchesByRepo[repoPath, default: []].append((card.id, branch))
+        }
+        for (repoPath, items) in branchesByRepo {
+            if let last = lastRexPRDiscovery[repoPath], t.timeIntervalSince(last) < Self.rexPRDiscoveryInterval {
+                continue
+            }
+            lastRexPRDiscovery[repoPath] = t
+            let branches = Array(Set(items.map(\.branch))).sorted()
+            guard let slug = await GitHubPRDiscovery.originSlug(repoRoot: repoPath),
+                  let discovered = await GitHubPRDiscovery.discover(
+                repo: slug,
+                branches: branches,
+                cache: prs
+            ), !discovered.isEmpty else { continue }
+            applyDiscoveredRexPRs(discovered, items: items)
+        }
+    }
+
+    /// Merges newly discovered GitHub PRs onto matching Rex cards, triggering PR refresh, labelling, and transitions.
+    func applyDiscoveredRexPRs(_ discovered: [String: [PullRequestRef]], items: [(cardID: UUID, branch: String)]) {
+        var newlyFound: [(card: Card, old: CardAgent, agent: CardAgent, urls: [String])] = []
+        store.batch {
+            for item in items {
+                guard let found = discovered[item.branch], !found.isEmpty,
+                      let card = store.card(item.cardID), let old = card.agent,
+                      old.effectiveRuntime == .rex else { continue }
+                let existing = Set(old.pullRequests.map(\.url))
+                let added = found.filter { !existing.contains($0.url) }
+                guard !added.isEmpty else { continue }
+                var updated = old
+                updated.pullRequests.append(contentsOf: added)
+                store.setAgent(updated, for: item.cardID)
+                newlyFound.append((card, old, updated, added.map(\.url)))
+            }
+        }
+        for item in newlyFound {
+            let prs = prs
+            Task { await prs.refresh(item.urls, force: true) }
+            labeler.labelNew(cardID: item.card.id, urls: item.urls)
+            transitions(card: item.card, old: item.old, new: item.agent)
+            notifyChanges(card: store.card(item.card.id) ?? item.card, agent: item.agent)
+        }
+    }
+
+    private func performRexRefresh(card: Card, old: CardAgent, expectedGeneration: UInt64) async {
+        guard let runtime = runtimes.runtime(for: .rex) else { return }
+        let snap: AgentSnapshot
+        do {
+            snap = try await runtime.snapshot(for: old)
+            if rexReachable == false { lastError = nil }
+            rexReachable = true
+        } catch {
+            rexReachable = false
+            lastError = error.localizedDescription
+            return
+        }
+        guard let outcome = commitRexSnapshot(card: card, old: old, snap: snap,
+                                              expectedGeneration: expectedGeneration) else { return }
+        if !outcome.newPRs.isEmpty {
+            let prs = prs
+            Task { await prs.refresh(outcome.newPRs, force: true) }
+            labeler.labelNew(cardID: card.id, urls: outcome.newPRs)
+        }
+        transitions(card: outcome.card, old: outcome.old, new: outcome.agent)
+        notifyChanges(card: store.card(card.id) ?? outcome.card, agent: outcome.agent,
+                      newFailure: outcome.newFailure)
     }
 
     /// How far a thread's update time may move with nothing else changing before it's stored.
@@ -982,8 +1628,12 @@ final class AgentMonitor {
         }
         for n in MateNotifications.userNotifications(for: events, agent: agent) {
             let body = MateNotifications.cardLabel(card) + (n.detail.map { " — \($0)" } ?? "")
-            notify(title: n.title, body: body, id: "\(n.id)-\(card.id)", cardID: card.id,
-                   t3Link: n.id == "done" && agent.finishedAwaitingUser ? agent.link : nil)
+            if agent.effectiveRuntime == .rex, n.id == "input", let rex = agent.rex {
+                postRexNotification(n.title, body, "\(n.id)-\(card.id)", card.id, rex.sessionID, rex.blockID)
+            } else {
+                notify(title: n.title, body: body, id: "\(n.id)-\(card.id)", cardID: card.id,
+                       t3Link: n.id == "done" && agent.finishedAwaitingUser ? agent.link : nil)
+            }
         }
         guard !events.isEmpty,
               let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
@@ -991,11 +1641,15 @@ final class AgentMonitor {
         for event in events {
             if case .answered = event {
                 answeredAt[agent.threadID] = now()
-                // The reply is read from the thread, so it reaches the mate a moment later.
-                let read = lastUserReply, threadID = agent.threadID
-                Task { [weak self] in
-                    let reply = await read(threadID)
-                    self?.queueForMate(mate, MateNotifications.line(for: card, .answered(reply)))
+                if agent.effectiveRuntime == .t3 {
+                    // The reply is read from the thread, so it reaches the mate a moment later.
+                    let read = lastUserReply, threadID = agent.threadID
+                    Task { [weak self] in
+                        let reply = await read(threadID)
+                        self?.queueForMate(mate, MateNotifications.line(for: card, .answered(reply)))
+                    }
+                } else {
+                    lines.append(MateNotifications.line(for: card, .answered(nil)))
                 }
             } else if case .prMerged(let pr) = event, isWatched(pr.url, by: mate) {
                 continue
@@ -1011,13 +1665,15 @@ final class AgentMonitor {
         scheduleMateFlush()
     }
 
-    /// GitHub's view of a PR changed: tell the user when it turns green and ready for review, and the mate when
-    /// it does or when its checks start failing. Hands-off cards keep the mate out, but the user is still told.
+    /// GitHub's view of a PR changed: sync authoritative PR state back onto Rex `CardAgent.pullRequests`,
+    /// tell the user when it turns green and ready for review, and the mate when it does or when its checks start failing.
+    /// Hands-off cards keep the mate out, but the user is still told.
     func prDetailsChanged(old: PRDetails?, new: PRDetails) {
         HangWatchdog.mark("AgentMonitor.prDetailsChanged")
         prChangedAt[new.url] = now()
         if !PRTransition.isReady(new) { readySince[new.url] = nil }
         reportPRChanges(old: old, new: new)
+        syncRexPRState(from: new)
         guard let transition = PRTransition.between(old: old, new: new, baseline: startupPRs.contains(new.url)),
               let card = store.cardWithPR(new.url),
               let agent = card.agent else { return }
@@ -1033,6 +1689,28 @@ final class AgentMonitor {
         guard let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent),
               !isWatched(new.url, by: mate) else { return }
         queueForMate(mate, MateNotifications.line(for: card, event))
+    }
+
+    /// Syncs authoritative GitHub `PRDetails.state` (`open`/`merged`/`closed`) onto Rex `CardAgent.pullRequests`
+    /// so `allPRsDone` and auto-move to Done fire immediately on PR merge (REQ-9). T3 cards are untouched (D1).
+    private func syncRexPRState(from details: PRDetails) {
+        let normalized = details.state.lowercased()
+        guard normalized == "open" || normalized == "merged" || normalized == "closed" else { return }
+        for card in store.cardsWithAgents {
+            guard var agent = card.agent, agent.effectiveRuntime == .rex else { continue }
+            var changed = false
+            for idx in agent.pullRequests.indices where agent.pullRequests[idx].url == details.url {
+                if agent.pullRequests[idx].state?.lowercased() != normalized {
+                    agent.pullRequests[idx].state = normalized
+                    changed = true
+                }
+            }
+            guard changed else { continue }
+            let old = card.agent!
+            store.setAgent(agent, for: card.id)
+            transitions(card: card, old: old, new: agent)
+            notifyChanges(card: store.card(card.id) ?? card, agent: agent)
+        }
     }
 
     /// Whether `thread` watches this PR itself (`clawban_watch_pr`): then it hears about it from the watch, not twice.
@@ -1068,7 +1746,7 @@ final class AgentMonitor {
     func reportUserMessages() async {
         var targets: [String: (card: Card, mate: String)] = [:]
         for card in store.cardsWithAgents {
-            guard let agent = card.agent,
+            guard let agent = card.agent, agent.effectiveRuntime == .t3,
                   let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) else { continue }
             targets[agent.threadID] = (card, mate)
         }
@@ -1139,8 +1817,9 @@ final class AgentMonitor {
                     continue
                 }
                 let toMate = board.mate?.threadID == watch.threadID
+                let isRexWatcher = rexCoordinator(for: watch.threadID) != nil
                 var lull = true
-                if toMate {
+                if toMate && !isRexWatcher {
                     if let cached = lullCache[watch.threadID] { lull = cached } else {
                         let thread = watch.threadID
                         let run = await Task.detached { read(thread) }.value
@@ -1153,20 +1832,41 @@ final class AgentMonitor {
                                                          PRWatches.line(watch, title: d.title, changes: changes, now: snap)))
             }
         }
-        guard !due.isEmpty, canMessageThreads() else { return }
+        guard !due.isEmpty else { return }
         let send = sendToThread
+        let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime
         for (thread, items) in due.sorted(by: { $0.key < $1.key }) {
             let keys = items.map { thread + "|" + $0.watch.url }
             watchSending.formUnion(keys)
             let toMate = store.boards.contains { $0.mate?.threadID == thread }
             let message = PRWatches.message(lines: items.map(\.line), toMate: toMate, anyFinal: items.contains { $0.snapshot.isFinal })
             let ok: Bool
-            do {
-                try await send(thread, message)
-                ok = true
-            } catch {
-                Self.log.error("Couldn't tell \(thread, privacy: .public) about watched PRs: \(error.localizedDescription, privacy: .public)")
-                ok = false
+            if let rexLink = rexCoordinator(for: thread) {
+                if let rexRuntime {
+                    let nonce = PromptFraming.randomNonce()
+                    let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(message, nonce: nonce)
+                    do {
+                        try await rexRuntime.sendToCoordinator(rexLink, message: framed, automated: true)
+                        ok = true
+                    } catch {
+                        Self.log.error("Deferred/blocked Rex watched-PR update for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                        ok = false
+                    }
+                } else {
+                    ok = false
+                }
+            } else {
+                guard canMessageThreads() else {
+                    watchSending.subtract(keys)
+                    continue
+                }
+                do {
+                    try await send(thread, message)
+                    ok = true
+                } catch {
+                    Self.log.error("Couldn't tell \(thread, privacy: .public) about watched PRs: \(error.localizedDescription, privacy: .public)")
+                    ok = false
+                }
             }
             watchSending.subtract(keys)
             for (item, key) in zip(items, keys) {
@@ -1262,19 +1962,44 @@ final class AgentMonitor {
         }
     }
 
+    /// Resolves a board's Rex coordinator (`MateLink`) for a given `threadID`, if any.
+    private func rexCoordinator(for threadID: String) -> MateLink? {
+        for board in store.boards {
+            if let m = board.mate, m.threadID == threadID, m.effectiveRuntime == .rex { return m }
+            if let m = board.minion, m.threadID == threadID, m.effectiveRuntime == .rex { return m }
+        }
+        return nil
+    }
+
     /// Send what's queued, one message per mate thread. Sends run on their own so polling never waits on them.
+    /// Rex coordinator sends route through `RexRuntime.sendToCoordinator(..., automated: true)` which fails closed
+    /// unless a present, fresh Tier 1 hook confirms `state != .waiting` (and `.completed` on `agy`).
     func flushMateOutbox() {
         mateFlush = nil
         let outbox = mateOutbox
         mateOutbox = [:]
         let send = sendToThread
+        let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime
         for (thread, lines) in outbox where !lines.isEmpty {
             let message = MateNotifications.message(lines: lines)
-            Task.detached {
-                do {
-                    try await send(thread, message)
-                } catch {
-                    Self.log.error("Couldn't notify mate thread \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            if let rexLink = rexCoordinator(for: thread) {
+                guard let rexRuntime else { continue }
+                let nonce = PromptFraming.randomNonce()
+                let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(message, nonce: nonce)
+                Task.detached {
+                    do {
+                        try await rexRuntime.sendToCoordinator(rexLink, message: framed, automated: true)
+                    } catch {
+                        Self.log.error("Deferred/blocked Rex mate update for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    }
+                }
+            } else {
+                Task.detached {
+                    do {
+                        try await send(thread, message)
+                    } catch {
+                        Self.log.error("Couldn't notify mate thread \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    }
                 }
             }
         }
@@ -1282,7 +2007,7 @@ final class AgentMonitor {
 
     /// Auto-move as the agent progresses. (Notifications are `notifyChanges`.)
     private func transitions(card: Card, old: CardAgent, new: CardAgent) {
-        guard store.t3(for: card)?.autoMoveCards == true else { return }
+        guard store.effectiveAutoMoveCards(for: card) else { return }
         if new.status.isActive, !old.status.isActive { advance(card.id, to: .inProgress, why: "its agent started running") }
         if old.isSettled, !new.isSettled, !unsettlingCardIDs.contains(card.id) {
             reopen(card.id, why: "its thread was unsettled in T3")
@@ -1299,8 +2024,7 @@ final class AgentMonitor {
             advance(card.id, to: .review, why: "its agent opened a PR")
         } else if released, new.pullRequests.isEmpty, !new.needsInput,
                   new.status == .completed || new.status == .idle,
-                  (store.t3(for: card)?.movesToReviewOnFinish == true
-                   || store.board(card.boardID)?.t3?.movesToReviewOnFinish == true) {
+                  store.effectiveMovesToReviewOnFinish(for: card) {
             advance(card.id, to: .review, why: "its agent finished")
         }
     }
@@ -1350,18 +2074,37 @@ final class AgentMonitor {
         deliverNotification(title: title, body: body, id: id, link: cardID.map { .card($0) }, urgent: false)
     }
 
-    /// Posts a macOS notification that opens `link` when clicked. `urgent` ones (the mate needs the user) are
-    /// time-sensitive, so they break through Focus. If macOS won't show the alert (permission off, or alert style
-    /// "None"), the Dock icon bounces and a sound plays so it isn't lost silently.
-    static func deliverNotification(title: String, body: String, id: String, link: DeepLink?, urgent: Bool,
-                                    t3Link: String? = nil) {
+    /// Builds the `UNMutableNotificationContent` (pure helper for unit tests verifying `userInfo`).
+    static func notificationContent(
+        title: String,
+        body: String,
+        link: DeepLink?,
+        urgent: Bool,
+        t3Link: String? = nil,
+        rexSession: String? = nil,
+        rexBlock: String? = nil
+    ) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         if let link { content.userInfo = ["url": link.string] }
         if let t3Link { content.userInfo["t3url"] = t3Link }
+        if let rexSession, let rexBlock {
+            content.userInfo["rexSession"] = rexSession
+            content.userInfo["rexBlock"] = rexBlock
+        }
         content.title = title
         content.body = body
         content.sound = .default
         if urgent { content.interruptionLevel = .timeSensitive }
+        return content
+    }
+
+    /// Posts a macOS notification that opens `link` when clicked. `urgent` ones (the mate needs the user) are
+    /// time-sensitive, so they break through Focus. If macOS won't show the alert (permission off, or alert style
+    /// "None"), the Dock icon bounces and a sound plays so it isn't lost silently.
+    static func deliverNotification(title: String, body: String, id: String, link: DeepLink?, urgent: Bool,
+                                    t3Link: String? = nil, rexSession: String? = nil, rexBlock: String? = nil) {
+        let content = notificationContent(title: title, body: body, link: link, urgent: urgent,
+                                          t3Link: t3Link, rexSession: rexSession, rexBlock: rexBlock)
         let center = UNUserNotificationCenter.current()
         center.add(UNNotificationRequest(identifier: id + "-\(Date.now.timeIntervalSince1970)",
                                          content: content, trigger: nil)) { error in

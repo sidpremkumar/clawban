@@ -6,6 +6,7 @@ import SwiftUI
 /// (`MatePanelState.fullView`); Esc or the button goes back to the board.
 struct MateFullView: View {
     @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
     var board: Board
 
     /// How wide the tray and the transcript may get, so lines stay readable in a wide window.
@@ -22,7 +23,8 @@ struct MateFullView: View {
     var body: some View {
         HStack(spacing: 0) {
             if let m = board.mate {
-                let chat = MateChat.forThread(m.threadID)
+                let chat = MateChat.forAgent(m.threadID, runtime: m.effectiveRuntime, rex: m.rex,
+                                             workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
                 MateThreadList(board: board, selected: selectedMission?.id, close: close) {
                     store.switchMission($0, board: board, chat: chat)
                 }
@@ -46,7 +48,7 @@ struct MateFullView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.canvas)
-        .modifier(MateThreadPolling(boardID: board.id, threadID: board.mate?.threadID, updateMateLink: true))
+        .modifier(MateThreadPolling(boardID: board.id, mateLink: board.mate, workspaceRoot: board.rex?.repoPath, updateMateLink: true))
     }
 
     private func header(chat: MateChat, mate: MateLink) -> some View {
@@ -55,9 +57,14 @@ struct MateFullView: View {
                 .lineLimit(1)
             MateStatusChip(chat: chat)
             Spacer()
-            Button("Open in T3") { T3Client.open(link: chat.snapshot?.link ?? mate.link) }
-                .buttonStyle(CardButtonStyle())
-                .disabled((chat.snapshot?.link ?? mate.link) == nil)
+            Button(AgentOpener.openLabel(for: mate.effectiveRuntime)) {
+                let fallback = chat.snapshot?.link
+                Task { @MainActor in _ = await AgentOpener.open(mate: mate, fallbackLink: fallback, store: store) }
+            }
+            .buttonStyle(CardButtonStyle())
+            .lineLimit(1)
+            .fixedSize()
+            .disabled(!AgentOpener.canOpen(mate: mate, fallbackLink: chat.snapshot?.link))
             Button(action: close) {
                 Image(systemName: "arrow.down.right.and.arrow.up.left").uiFont(size: 11, weight: .semibold)
                     .foregroundStyle(Theme.textDim)

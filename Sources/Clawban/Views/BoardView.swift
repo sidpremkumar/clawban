@@ -24,6 +24,7 @@ struct BoardView: View {
     @State private var sessionTarget: ColumnTarget?
     /// "Import T3 Session…": a thread the user started in T3 Code, as a card (in that column, or by its state).
     @State private var t3ImportTarget: ColumnTarget?
+    @State private var forceT3ImportTarget: ColumnTarget?
     @State private var linkTarget: LinkTarget?
     @State private var prLabelsTarget: PRLabelsTarget?
     @State private var switchThreadTarget: PRLabelsTarget?
@@ -154,7 +155,16 @@ struct BoardView: View {
         .onReceive(NotificationCenter.default.publisher(for: .importT3Session)) { _ in
             t3ImportTarget = ColumnTarget(columnID: nil)
         }
-        .sheet(item: $t3ImportTarget) { target in T3ImportSheet(boardID: board.id, columnID: target.columnID) }
+        .sheet(item: $t3ImportTarget) { target in
+            if RuntimeRegistry.interactiveRuntime(for: board) == .rex {
+                RexImportSheet(boardID: board.id, columnID: target.columnID)
+            } else {
+                T3ImportSheet(boardID: board.id, columnID: target.columnID)
+            }
+        }
+        .sheet(item: $forceT3ImportTarget) { target in
+            T3ImportSheet(boardID: board.id, columnID: target.columnID)
+        }
         // A card's "Link Linear Ticket…" (context menu): only this board's cards.
         .onReceive(NotificationCenter.default.publisher(for: .linkLinearIssue)) { note in
             guard let id = note.object as? UUID, store.card(id)?.boardID == board.id else { return }
@@ -204,22 +214,29 @@ struct BoardView: View {
 
     /// The main action: a click starts a session, the arrow has the other ways to add a card.
     private var newMenu: some View {
-        Menu {
-            Button("New T3 Session…") { quickTaskOpen = true }
+        let isRexBoard = RuntimeRegistry.interactiveRuntime(for: board) == .rex
+        let showMixedImport = isRexBoard && T3Client.isInstalled && !board.hasAgentWorkspace
+        return Menu {
+            Button(isRexBoard ? "New Rex Session…" : "New T3 Session…") { quickTaskOpen = true }
             Button("New Card") { NotificationCenter.default.post(name: .newCard, object: nil) }
             Divider()
-            Button("Import T3 Session…") { t3ImportTarget = ColumnTarget(columnID: nil) }
+            Button(isRexBoard ? "Import Rex Session…" : "Import T3 Session…") { t3ImportTarget = ColumnTarget(columnID: nil) }
+            if showMixedImport {
+                Button("Import T3 Session…") { forceT3ImportTarget = ColumnTarget(columnID: nil) }
+            }
             Button("Import Linear Issue…") { importTarget = ColumnTarget(columnID: nil) }
         } label: {
             Label("New Session", systemImage: "plus").labelStyle(.titleAndIcon)
         } primaryAction: {
             quickTaskOpen = true
         }
-        .help("New T3 Session: start a coding agent on its own card, or make a new board (⌘N)")
+        .help(isRexBoard
+              ? "New Rex Session: start a coding agent in Rex on its own card, or make a new board (⌘N)"
+              : "New T3 Session: start a coding agent on its own card, or make a new board (⌘N)")
     }
 
     /// The pull request button shows once the board can have agent PRs.
-    private var showsPRButton: Bool { board.t3 != nil || store.summary(for: board.id).hasAgentOrT3 }
+    private var showsPRButton: Bool { board.hasAgentWorkspace || store.summary(for: board.id).hasAgentOrT3 }
 
     /// The selected board's canvas on top of the kept-alive ones.
     private var canvases: some View {
@@ -237,7 +254,8 @@ struct BoardView: View {
                                     addRequest: $addRequest,
                                     onImport: { importTarget = ColumnTarget(columnID: $0) },
                                     onNewSession: { sessionTarget = ColumnTarget(columnID: $0) },
-                                    onImportSession: { t3ImportTarget = ColumnTarget(columnID: $0) })
+                                    onImportSession: { t3ImportTarget = ColumnTarget(columnID: $0) },
+                                    onImportT3Session: { forceT3ImportTarget = ColumnTarget(columnID: $0) })
                             .equatable()
                             .environment(store)
                             .environment(agents)
@@ -274,10 +292,38 @@ struct BoardView: View {
             Banner(text: err.contains("Linear refused") ? err : "Linear sync failed: \(err)", symbol: "exclamationmark.triangle.fill", tint: Theme.amber)
         }
         if let err = agents.lastError {
-            Banner(text: "T3 Code: \(err)", symbol: "exclamationmark.octagon.fill", tint: Theme.red)
+            let mentionsT3 = err.localizedCaseInsensitiveContains("t3") || err.localizedCaseInsensitiveContains("thread")
+            let isRexErr = !mentionsT3 && (board.rex != nil || err.localizedCaseInsensitiveContains("rex"))
+            let offersRexLaunch = isRexErr && (agents.rexReachable == false
+                                               || err.localizedCaseInsensitiveContains("not running")
+                                               || err.localizedCaseInsensitiveContains("remote control")
+                                               || err.localizedCaseInsensitiveContains("not reachable")
+                                               || err.localizedCaseInsensitiveContains("connect")
+                                               || err.localizedCaseInsensitiveContains("daemon"))
+            Banner(
+                text: isRexErr ? "Rex: \(err)" : "T3 Code: \(err)",
+                symbol: "exclamationmark.octagon.fill",
+                tint: Theme.red,
+                actionTitle: offersRexLaunch ? (err.localizedCaseInsensitiveContains("remote control") ? "Enable Remote Control" : "Start Rex") : nil,
+                onAction: offersRexLaunch ? { Self.openRexApp() } : nil
+            )
         }
         if let notice = store.notice {
-            Banner(text: notice, symbol: "link.badge.plus", tint: Theme.amber, onDismiss: { store.notice = nil })
+            let isRemoteControl = notice.localizedCaseInsensitiveContains("remote control")
+            Banner(
+                text: notice,
+                symbol: isRemoteControl ? "exclamationmark.triangle.fill" : "link.badge.plus",
+                tint: Theme.amber,
+                actionTitle: isRemoteControl ? "Open Rex" : nil,
+                onAction: isRemoteControl ? { Self.openRexApp() } : nil,
+                onDismiss: { store.notice = nil }
+            )
+        }
+    }
+
+    private static func openRexApp() {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: RexClient.rexAppBundleID) {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         }
     }
 }
@@ -292,6 +338,8 @@ struct Banner: View {
     var text: String
     var symbol: String
     var tint: Color
+    var actionTitle: String? = nil
+    var onAction: (() -> Void)? = nil
     /// When set, the banner shows a close button.
     var onDismiss: (() -> Void)? = nil
     var body: some View {
@@ -301,6 +349,11 @@ struct Banner: View {
                 .foregroundStyle(tint)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if let actionTitle, let onAction {
+                Button(actionTitle, action: onAction)
+                    .buttonStyle(CardButtonStyle(tint: tint, prominent: true))
+                    .fixedSize()
+            }
             if let onDismiss {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark").uiFont(size: 10, weight: .semibold).foregroundStyle(tint)
@@ -371,6 +424,7 @@ struct ColumnView: View {
     var onImport: (UUID) -> Void = { _ in }
     var onNewSession: (UUID) -> Void = { _ in }
     var onImportSession: (UUID) -> Void = { _ in }
+    var onImportT3Session: (UUID) -> Void = { _ in }
 
     @State private var adding = false
     @State private var newTitle = ""
@@ -464,13 +518,23 @@ struct ColumnView: View {
             if !board.isLinear, renaming == nil {
                 HoverPencil(help: "Rename column") { renaming = store }
             }
-            HeaderIconButton(symbol: "plus", help: "New or imported T3 session, card, or Linear import") {
-                MenuChoice.popUp([
-                    MenuChoice(title: "New T3 Session…") { onNewSession(column.id) },
-                    MenuChoice(title: "Import T3 Session…") { onImportSession(column.id) },
+            let isRexBoard = RuntimeRegistry.interactiveRuntime(for: board) == .rex
+            let showMixedImport = isRexBoard && T3Client.isInstalled && !board.hasAgentWorkspace
+            HeaderIconButton(symbol: "plus",
+                             help: isRexBoard ? "New or imported Rex session, card, or Linear import"
+                                              : "New or imported T3 session, card, or Linear import") {
+                var choices = [
+                    MenuChoice(title: isRexBoard ? "New Rex Session…" : "New T3 Session…") { onNewSession(column.id) },
+                    MenuChoice(title: isRexBoard ? "Import Rex Session…" : "Import T3 Session…") { onImportSession(column.id) },
+                ]
+                if showMixedImport {
+                    choices.append(MenuChoice(title: "Import T3 Session…") { onImportT3Session(column.id) })
+                }
+                choices.append(contentsOf: [
                     MenuChoice(title: "New Card") { adding = true },
                     MenuChoice(title: "Import from Linear…") { onImport(column.id) },
                 ])
+                MenuChoice.popUp(choices)
             }
             HeaderIconButton(symbol: "arrow.right.and.line.vertical.and.arrow.left", help: "Collapse column") { setCollapsed(true) }
         }
@@ -772,7 +836,7 @@ struct CardView: View, Equatable {
     nonisolated static func == (a: CardView, b: CardView) -> Bool {
         a.card == b.card && a.floating == b.floating && a.isSelected == b.isSelected && a.relations == b.relations
             && a.board.id == b.board.id && a.board.columns == b.board.columns && a.board.t3 == b.board.t3
-            && a.board.isLinear == b.board.isLinear
+            && a.board.rex == b.board.rex && a.board.isLinear == b.board.isLinear
     }
 
     private var starting: Bool { agents.startingCardIDs.contains(card.id) }
@@ -782,7 +846,7 @@ struct CardView: View, Equatable {
     private var yourTurn: Bool { board.awaitsUser(card) }
     /// The agent's run failed (not settled, not in Done/Canceled): shown in red until it's retried in T3.
     private var failed: Bool { board.hasFailedAgent(card) }
-    private var hasProject: Bool { AppStore.effectiveT3(card, board) != nil }
+    private var hasProject: Bool { AppStore.effectiveWorkspaceRoot(card, board) != nil }
 
     var body: some View {
         let _ = Perf.hit("body.CardView")
@@ -879,7 +943,8 @@ struct CardView: View, Equatable {
         if starting {
             HStack(spacing: 6) {
                 AgentClaw(color: Theme.working)
-                Text("Starting agent in T3…")
+                Text((card.effectiveRuntime ?? board.effectiveRuntime) == .rex
+                     ? "Starting agent in Rex…" : "Starting agent in T3…")
             }
             .uiFont(size: 12)
             .foregroundStyle(Theme.working)
@@ -915,7 +980,9 @@ struct CardView: View, Equatable {
                 if !a.pullRequests.isEmpty { CardPRLine(card: card) }
             }
         } else if a.status.isFinishedBadly {
-            Text(a.status == .missing ? "Thread missing in T3" : "Agent stopped (\(a.status.rawValue))")
+            Text(a.status == .missing
+                 ? (a.effectiveRuntime == .rex ? "Pane missing in Rex" : "Thread missing in T3")
+                 : "Agent stopped (\(a.status.rawValue))")
         } else if PRLogic.statusSummary(a.pullRequests) != nil {
             CardPRLine(card: card)
         } else {
@@ -923,7 +990,7 @@ struct CardView: View, Equatable {
         }
     }
 
-    private var autoMove: Bool { AppStore.effectiveT3(card, board)?.autoMoveCards == true }
+    private var autoMove: Bool { CardDetailView.boardAllowsAutoMove(card: card, board: board) }
 
     static func answerHelp(_ kind: T3RequestKind?) -> String {
         switch kind {
@@ -935,22 +1002,40 @@ struct CardView: View, Equatable {
     }
 
     private func actions(_ a: CardAgent) -> some View {
-        HStack(spacing: 4) {
-            if a.waitingRequest != nil {
+        let isRex = a.effectiveRuntime == .rex
+        let hasAnswerButton = isRex ? a.needsInput : (a.waitingRequest != nil)
+        return HStack(spacing: 4) {
+            if isRex && a.needsInput {
+                Button("Answer") {
+                    let store = store
+                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+                }
+                .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                .help("Open this waiting agent in Rex")
+            } else if !isRex && a.waitingRequest != nil {
                 // Opens the card's popover, which holds the request's form.
                 Button("Answer") { store.selectedCardID = card.id }
                     .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
                     .help(Self.answerHelp(a.waitingKind))
             }
             ReviewButton(pullRequests: a.pullRequests)
-            // One look for every card: the T3 icon. On a card that waits on the user with nothing to answer here, the
-            // next step is in the thread, so the icon isn't dimmed.
-            let inThread = need != nil && a.waitingRequest == nil
-            Button { T3Client.open(link: a.link) } label: { T3Logo(size: 14).grayscale(inThread ? 0 : 1).opacity(inThread ? 1 : 0.7) }
-                .buttonStyle(CompactIconButtonStyle())
-                .help(inThread ? (failed ? "Open the thread in T3 Code to see the error and Retry" : "Open the thread in T3 Code")
-                               : "Open in T3")
-                .accessibilityLabel("Open in T3")
+            // One look for every card: the runtime icon. On a card that waits on the user with nothing to answer here, the
+            // next step is in the thread/pane, so the icon isn't dimmed.
+            let inThread = need != nil && !hasAnswerButton
+            Button {
+                let store = store
+                Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+            } label: {
+                AgentRuntimeLogo(runtime: a.effectiveRuntime, size: 14)
+                    .grayscale(inThread ? 0 : 1)
+                    .opacity(inThread ? 1 : 0.7)
+            }
+            .buttonStyle(CompactIconButtonStyle())
+            .help(isRex
+                  ? (inThread ? (failed ? "Open the pane in Rex to see the error" : "Open the pane in Rex") : "Open in Rex")
+                  : (inThread ? (failed ? "Open the thread in T3 Code to see the error and Retry" : "Open the thread in T3 Code")
+                              : "Open in T3"))
+            .accessibilityLabel(isRex ? "Open in Rex" : "Open in T3")
         }
         .fixedSize()
     }
@@ -1172,27 +1257,41 @@ struct CardMenu: View {
             Toggle(isOn: Binding(get: { card.movesWithAgent }, set: { store.setAutoMove($0, cardID: card.id) })) {
                 Label("Auto-move with agent", systemImage: "arrow.right.circle")
             }
-            .disabled(AppStore.effectiveT3(card, board)?.autoMoveCards != true)
+            .disabled(!CardDetailView.boardAllowsAutoMove(card: card, board: board))
         }
-        if AppStore.effectiveT3(card, board) != nil || card.agent != nil {
+        if AppStore.effectiveWorkspaceRoot(card, board) != nil || card.agent != nil {
             if let a = card.agent {
-                Button("Open Thread in T3 Code") { T3Client.open(link: a.link) }
-                Button("Switch Thread…", systemImage: "arrow.triangle.swap") {
-                    NotificationCenter.default.post(name: .switchCardThread, object: card.id)
+                let isRex = a.effectiveRuntime == .rex
+                Button(isRex ? "Open Pane in Rex" : "Open Thread in T3 Code") {
+                    let store = store
+                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+                }
+                if !isRex {
+                    Button("Switch Thread…", systemImage: "arrow.triangle.swap") {
+                        NotificationCenter.default.post(name: .switchCardThread, object: card.id)
+                    }
                 }
                 if store.awaitsUser(card) {
                     Button("Dismiss \u{201C}Your Turn\u{201D}", systemImage: "bell.slash") { store.setTurnDismissed(true, cardID: card.id) }
                 } else if a.turnDismissed == true {
                     Button("Restore \u{201C}Your Turn\u{201D}", systemImage: "bell") { store.setTurnDismissed(false, cardID: card.id) }
                 }
-                if a.isSettled {
+                if isRex {
+                    if !a.isSettled {
+                        Button("Settle Pane") { Task { await agents.setSettled(true, cardID: card.id) } }
+                            .disabled(a.status.isActive)
+                    }
+                } else if a.isSettled {
                     Button("Unsettle Thread") { Task { await agents.setSettled(false, cardID: card.id) } }
                 } else {
                     Button("Settle Thread") { Task { await agents.setSettled(true, cardID: card.id) } }
                         .disabled(a.status.isActive)
                 }
             } else {
-                Button("Start Agent in T3 Code") { Task { await agents.startAgent(cardID: card.id) } }
+                let startRex = card.rex != nil || (card.t3 == nil && board.rex != nil)
+                Button(startRex ? "Start Agent in Rex" : "Start Agent in T3 Code") {
+                    Task { await agents.startAgent(cardID: card.id) }
+                }
             }
             Button("PR Labels…", systemImage: "tag") {
                 NotificationCenter.default.post(name: .editCardPRLabels, object: card.id)

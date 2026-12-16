@@ -9,10 +9,12 @@ struct ClawbanApp: App {
     @State private var api: LocalAPIServer
     @State private var dueToday: DueTodayAutomation
     @State private var themes = ThemeStore.shared
+    @AppStorage(RuntimeRegistry.rexEnabledKey) private var rexEnabled = false
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
 
-    static let isDemo = ProcessInfo.processInfo.arguments.contains("-demo")
+    static let isDemoRex = ProcessInfo.processInfo.arguments.contains("-demo-rex")
+    static let isDemo = ProcessInfo.processInfo.arguments.contains("-demo") || isDemoRex
     /// `-demo -demo-big`: demo data plus four boards of ~60 cards, for profiling scrolling.
     static let isDemoBig = isDemo && ProcessInfo.processInfo.arguments.contains("-demo-big")
     /// Unit tests run inside the app (TEST_HOST); don't start the network server or sync there.
@@ -26,7 +28,14 @@ struct ClawbanApp: App {
             HangWatchdog.mark("launch: loading the store")
         }
         let store: AppStore
-        if Self.isDemo {
+        if Self.isDemoRex {
+            // Standalone Rex UI demo without touching real store.json, UserDefaults, Linear, T3, or Rex daemon:
+            // `open Clawban.app --args -demo-rex`.
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("clawban-demo-rex.json")
+            try? FileManager.default.removeItem(at: url)
+            store = AppStore(fileURL: url)
+            DemoData.loadRex(into: store)
+        } else if Self.isDemo {
             // UI work without touching real data, Linear or T3: `open Clawban.app --args -demo`.
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("clawban-demo.json")
             try? FileManager.default.removeItem(at: url)
@@ -42,15 +51,28 @@ struct ClawbanApp: App {
         }
         _store = State(initialValue: store)
         let linear = LinearSync(store: store)
-        let agents = AgentMonitor(store: store)
+        let tokenStore: ScopedTokenStore = Self.isDemo || Self.isTesting
+            ? ScopedTokenStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("clawban-demo-tokens", isDirectory: true))
+            : ScopedTokenStore()
+        let rexRuntime = RexRuntime(tokenStore: tokenStore)
+        let runtimes = RuntimeRegistry(runtimes: [T3Runtime(), rexRuntime], rexEnabledChecker: {
+            Self.isDemoRex || RuntimeRegistry.rexEnabled()
+        })
+        let agents = AgentMonitor(store: store, runtimes: runtimes)
         _linear = State(initialValue: linear)
         _agents = State(initialValue: agents)
         let dueToday = DueTodayAutomation(store: store, linear: linear)
         _dueToday = State(initialValue: dueToday)
         let router = ToolRouter(store: store, linear: linear, agents: agents)
         router.dueToday = dueToday
-        let api = LocalAPIServer(router: router)
+        let api = LocalAPIServer(router: router, tokenStore: tokenStore)
         _api = State(initialValue: api)
+        AgentOpener.rexFocusHandler = { sessionID, blockID in
+            if Self.isDemoRex { return nil }
+            guard RuntimeRegistry.rexEnabled() else { return "Rex runtime is not enabled." }
+            return await rexRuntime.rexClient.focus(sessionID: sessionID, blockID: blockID)
+        }
+        MateSession.defaultRexRuntime = { [weak agents] in agents?.rexRuntime }
         Navigator.store = store
         // Start at launch even if the main window isn't shown (e.g. launched in the background by the MCP bridge).
         AppDelegate.onLaunch = { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
@@ -86,6 +108,7 @@ struct ClawbanApp: App {
                 .task { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
                     store.saveNow()
+                    agents.stopRexEventStream()
                     api.stop()
                 }
         }
@@ -106,9 +129,9 @@ struct ClawbanApp: App {
             CommandGroup(after: .newItem) {
                 Button("New Board…") { NotificationCenter.default.post(name: .newBoard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
-                Button("New T3 Session or Board…") { NotificationCenter.default.post(name: .newTask, object: nil) }
+                Button((Self.isDemoRex || rexEnabled) ? "New Agent Session or Board…" : "New T3 Session or Board…") { NotificationCenter.default.post(name: .newTask, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command])
-                Button("Import T3 Session…") { NotificationCenter.default.post(name: .importT3Session, object: nil) }
+                Button((Self.isDemoRex || rexEnabled) ? "Import Agent Session…" : "Import T3 Session…") { NotificationCenter.default.post(name: .importT3Session, object: nil) }
                     .keyboardShortcut("t", modifiers: [.command, .shift])
                 Button("New Card") { NotificationCenter.default.post(name: .newCard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .option])
@@ -195,9 +218,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let info = response.notification.request.content.userInfo
         let raw = info["url"] as? String
         let t3 = info["t3url"] as? String
+        let rexSession = info["rexSession"] as? String
+        let rexBlock = info["rexBlock"] as? String
         completionHandler()
+        // Rex input notifications jump straight to the waiting Rex pane.
+        if let rexSession, let rexBlock {
+            Task { @MainActor in
+                if let warning = await AgentOpener.openRex(sessionID: rexSession, blockID: rexBlock), !warning.isEmpty {
+                    Navigator.store?.notice = warning
+                }
+            }
+            return
+        }
         // "Your turn": the conversation is in T3, so go straight there.
-        if let t3 { Task { @MainActor in T3Client.open(link: t3) }; return }
+        if let t3 { Task { @MainActor in AgentOpener.openT3Link(t3) }; return }
         guard let raw, let url = URL(string: raw) else { return }
         Task { @MainActor in Navigator.handle(url) }
     }

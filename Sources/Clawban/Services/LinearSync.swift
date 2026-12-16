@@ -505,7 +505,11 @@ final class LinearSync {
                     }
                     if let known = c.linear?.remoteUpdatedAt, let remoteDate, remoteDate <= known { continue }
                     c.title = issue.title
-                    c.notes = issue.description ?? ""
+                    let newNotes = issue.description ?? ""
+                    if newNotes != c.notes {
+                        c.notes = newNotes
+                        c.allowSlashPassthrough = nil
+                    }
                     c.priority = Priority(rawValue: issue.priority) ?? .none
                     c.dueDate = LinearDates.fromDay(issue.dueDate)
                     c.labels = labels

@@ -40,6 +40,7 @@ struct QuickTaskSheet: View {
     @Environment(AgentMonitor.self) private var agents
     @Environment(LinearSync.self) private var linear
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(RuntimeRegistry.rexEnabledKey) private var rexEnabled = false
     var boardID: UUID
     /// The column the card goes in; nil means In Progress.
     var columnID: UUID? = nil
@@ -54,8 +55,14 @@ struct QuickTaskSheet: View {
     @State private var composerFocused = false
     @State private var focusRequest = 0
     @State private var cursorRequest: ComposerTextView.CursorRequest?
+    @State private var selectedRuntime: AgentRuntimeKind = .t3
     @State private var projects: [T3Project] = []
     @State private var link: T3Link?
+    @State private var localRepos: [LocalRepo] = []
+    @State private var rexLink: RexWorkspaceLink?
+    @State private var rexCLI: RexCLIProvider = .claude
+    @State private var rexModel = ""
+    @State private var rexRepoError: String?
     @State private var useWorktree = true
     @State private var handsOff = true
     /// "Create Linear ticket" as changed in this sheet; nil shows the board's remembered choice.
@@ -87,8 +94,21 @@ struct QuickTaskSheet: View {
     /// Link the new card to `linkableRef` once its agent starts (Linear configured, box checked).
     private var linking: Bool { linkableRef != nil && linkTicket && linear.isConfigured }
 
+    private var effectiveWorkspaceRoot: String? {
+        selectedRuntime == .rex ? rexLink?.repoPath : link?.workspaceRoot
+    }
+
+    private var effectiveBaseBranch: String {
+        selectedRuntime == .rex ? (rexLink?.baseBranch ?? "main") : (link?.baseBranch ?? "main")
+    }
+
     private var canStart: Bool {
-        link != nil && !AppStore.quickTaskTitle(prompt).isEmpty
+        guard !AppStore.quickTaskTitle(prompt).isEmpty else { return false }
+        if selectedRuntime == .rex {
+            guard rexLink != nil else { return false }
+            return BoardSettingsLogic.isValidOptionalModelSlug(rexModel)
+        }
+        return link != nil
     }
 
     /// The skills the `/word` being typed matches. Kept as state: the body and the key handler read it
@@ -112,7 +132,10 @@ struct QuickTaskSheet: View {
             // A column's "New T3 Session…" is only ever about that column.
             if columnID == nil {
                 Picker("New", selection: $item) {
-                    ForEach(NewItem.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(NewItem.allCases) { choice in
+                        Text(choice == .session ? (selectedRuntime == .rex ? "Rex Session" : "T3 Session") : choice.rawValue)
+                            .tag(choice)
+                    }
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
@@ -127,16 +150,46 @@ struct QuickTaskSheet: View {
         // The board form keeps the system sheet background, as in New Board.
         .background(item == .session ? Theme.column : Color.clear)
         .task {
-            projects = await Task.detached { T3Client.projects() }.value
-            guard let board = store.board(boardID),
-                  let id = AppStore.quickTaskProjectID(board: board, projects: projects),
-                  let p = projects.first(where: { $0.id == id }) else { return }
-            pick(p)
+            let board = store.board(boardID)
+            selectedRuntime = RuntimeRegistry.interactiveRuntime(for: board)
+            localRepos = await Task.detached { LocalRepoDefaults.load() }.value
+            if let r = board?.rex {
+                rexLink = r
+                useWorktree = r.usesWorktrees
+                rexCLI = r.models?.agent?.cli ?? CLIModelCatalog.defaultCLI(for: .card)
+                rexModel = r.models?.agent?.model ?? ""
+            } else {
+                rexCLI = CLIModelCatalog.defaultCLI(for: .card)
+                if let lastPath = board?.lastTaskProjectID, let match = localRepos.first(where: { $0.repoPath == lastPath }) {
+                    pickRexRepo(match)
+                } else if let first = localRepos.first {
+                    pickRexRepo(first)
+                }
+            }
+            if T3Client.isInstalled && board?.rex == nil {
+                projects = await Task.detached { T3Client.projects() }.value
+                if let board,
+                   let id = AppStore.quickTaskProjectID(board: board, projects: projects),
+                   let p = projects.first(where: { $0.id == id }) {
+                    pick(p)
+                }
+            }
         }
-        .task(id: link?.workspaceRoot) {
-            let root = link?.workspaceRoot
+        .onChange(of: selectedRuntime) { _, rt in
+            if rt == .rex {
+                useWorktree = rexLink?.usesWorktrees ?? true
+            } else {
+                if projects.isEmpty && T3Client.isInstalled {
+                    Task { projects = await Task.detached { T3Client.projects() }.value }
+                }
+                useWorktree = link?.usesWorktrees ?? true
+            }
+        }
+        .task(id: "\(selectedRuntime.rawValue)|\(effectiveWorkspaceRoot ?? "")") {
+            let rt = selectedRuntime
+            let root = effectiveWorkspaceRoot
             skills = await Task.detached {
-                T3Skills.discover(configDir: T3Skills.configDir(), workspaceRoot: root)
+                SkillCatalog.discover(for: rt, workspaceRoot: root)
             }.value
             highlighted = 0
             refreshMatches()
@@ -173,15 +226,31 @@ struct QuickTaskSheet: View {
     private var sessionForm: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top, spacing: 8) {
-                SheetHeader(title: "New T3 Session", systemImage: "bolt.fill",
-                            subtitle: "Start a coding agent in T3 Code. Say what you want done, and it works in its own "
-                                + "branch and gets a card on this board.")
+                SheetHeader(
+                    title: selectedRuntime == .rex ? "New Rex Session" : "New T3 Session",
+                    systemImage: "bolt.fill",
+                    subtitle: selectedRuntime == .rex
+                        ? "Start a coding agent in Rex. Say what you want done, and it works in its own "
+                            + "worktree and gets a card on this board."
+                        : "Start a coding agent in T3 Code. Say what you want done, and it works in its own "
+                            + "branch and gets a card on this board."
+                )
                 Spacer()
-                if let board = store.board(boardID) {
+                if selectedRuntime == .t3, let board = store.board(boardID) {
                     Text(ThreadTitle.prefix(board: board.name).trimmingCharacters(in: .whitespaces))
                         .uiFont(size: 11).foregroundStyle(Theme.textFaint)
                         .help("New threads are titled with the board so they stand out in T3 Code")
                 }
+            }
+            if rexEnabled && T3Client.isInstalled && store.board(boardID)?.hasAgentWorkspace != true {
+                Picker("Runtime", selection: $selectedRuntime) {
+                    Text("T3 Code").tag(AgentRuntimeKind.t3)
+                    Text("Rex").tag(AgentRuntimeKind.rex)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 200)
+                .accessibilityLabel("Session runtime")
             }
             composer
                 .overlay(alignment: .topLeading) {
@@ -194,19 +263,23 @@ struct QuickTaskSheet: View {
             if !visibleSuggestions.isEmpty {
                 suggestionBanner
             }
-            HStack(spacing: 8) {
-                Text("Project").uiFont(size: 12).foregroundStyle(Theme.textDim)
-                T3ProjectPicker(selected: link, projects: { projects }) { pick($0) }
-                Spacer()
-                Text(skills.isEmpty ? "" : "/ for \(skills.count) skills & commands")
-                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
+            if selectedRuntime == .rex {
+                rexControls
+            } else {
+                HStack(spacing: 8) {
+                    Text("Project").uiFont(size: 12).foregroundStyle(Theme.textDim)
+                    T3ProjectPicker(selected: link, projects: { projects }) { pick($0) }
+                    Spacer()
+                    Text(skills.isEmpty ? "" : "/ for \(skills.count) skills & commands")
+                        .uiFont(size: 11).foregroundStyle(Theme.textFaint)
+                }
+                if projects.isEmpty {
+                    Text(T3Client.isInstalled ? "No T3 Code projects found. Add the repo in T3 Code first."
+                                              : "T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
+                        .uiFont(size: 11.5).foregroundStyle(Theme.amber)
+                }
             }
-            if projects.isEmpty {
-                Text(T3Client.isInstalled ? "No T3 Code projects found. Add the repo in T3 Code first."
-                                          : "T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
-                    .uiFont(size: 11.5).foregroundStyle(Theme.amber)
-            }
-            Toggle("Work in a new worktree off \(link?.baseBranch ?? "main")", isOn: $useWorktree)
+            Toggle("Work in a new worktree off \(effectiveBaseBranch)", isOn: $useWorktree)
                 .toggleStyle(.checkbox)
                 .uiFont(size: 12)
             Toggle("Mate hands-off — the board's mate leaves this card alone", isOn: $handsOff)
@@ -225,7 +298,9 @@ struct QuickTaskSheet: View {
             }
             labelsRow
             HStack {
-                Text("⏎ start · ⇧⏎ new line · / skills. The card takes the thread's title.")
+                Text(selectedRuntime == .rex
+                     ? "⏎ start · ⇧⏎ new line · / skills."
+                     : "⏎ start · ⇧⏎ new line · / skills. The card takes the thread's title.")
                     .uiFont(size: 11).foregroundStyle(Theme.textFaint)
                 Spacer()
                 Button("Cancel") { dismiss() }
@@ -326,7 +401,7 @@ struct QuickTaskSheet: View {
             .frame(width: 524, height: min(CGFloat(matches.count) * 26 + 8, 232))
             .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
-            .shadow(color: .black.opacity(0.5), radius: 12, y: 6)
+            .shadow(color: .black.opacity(Theme.shadowOpacity(0.5)), radius: 12, y: 6)
             .onChange(of: highlighted) { _, i in
                 if matches.indices.contains(i) { proxy.scrollTo(matches[i].id) }
             }
@@ -398,13 +473,14 @@ struct QuickTaskSheet: View {
             }
             .layoutPriority(-1)
             Spacer(minLength: 4)
-            if let link = card.agent?.link {
-                Button("Open in T3") {
-                    T3Client.open(link: link)
+            if let agent = card.agent, AgentOpener.canOpen(agent: agent) {
+                Button(AgentOpener.openLabel(for: agent.effectiveRuntime)) {
+                    let store = store
+                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
                     dismiss()
                 }
                 .buttonStyle(CardButtonStyle(prominent: kind == .ticket))
-                .help("Open this session in T3 Code instead of starting a new one")
+                .help("Open this session in \(agent.effectiveRuntime == .rex ? "Rex" : "T3 Code") instead of starting a new one")
             }
             Button("Show Card") {
                 store.selectedBoardID = card.boardID
@@ -469,8 +545,126 @@ struct QuickTaskSheet: View {
             }
             .buttonStyle(.plain)
             if showLabels {
-                PRLabelsField(boardLabels: boardLabels, repoRoot: link?.workspaceRoot, initial: labelOverride) { labelOverride = $0 }
+                PRLabelsField(boardLabels: boardLabels, repoRoot: effectiveWorkspaceRoot, initial: labelOverride) { labelOverride = $0 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var rexControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Repo").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                Menu {
+                    if localRepos.isEmpty {
+                        Text("No registered local repositories")
+                    } else {
+                        ForEach(localRepos) { repo in
+                            Button("\(repo.title) — \(T3ProjectPicker.abbreviate(repo.repoPath))") {
+                                pickRexRepo(repo)
+                            }
+                        }
+                    }
+                    Divider()
+                    Button("Choose folder…", action: chooseRexFolder)
+                } label: {
+                    HStack(spacing: 6) {
+                        RexLogo(size: 13)
+                        Text(rexLink?.repoTitle ?? "Choose a repo…")
+                            .foregroundStyle(rexLink == nil ? Theme.amber : Theme.text)
+                        MenuChevron()
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                .fixedSize()
+                .accessibilityLabel("Rex repository")
+                .accessibilityValue(rexLink?.repoTitle ?? "None")
+
+                Button("Choose folder…", action: chooseRexFolder)
+                    .buttonStyle(CardButtonStyle())
+                    .accessibilityLabel("Choose local git folder")
+
+                Spacer()
+                Text(skills.isEmpty ? "" : "/ for \(skills.count) skills & commands")
+                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
+            }
+            if let rexRepoError {
+                Text(rexRepoError).font(.system(size: 11)).foregroundStyle(Theme.red)
+            }
+            HStack(spacing: 8) {
+                Text("CLI").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                Picker("CLI", selection: $rexCLI) {
+                    ForEach(RexCLIProvider.allCases) { cli in
+                        Text(cli.displayName).tag(cli)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 150)
+                .accessibilityLabel("Rex CLI provider")
+                TextField("Model slug (optional)", text: $rexModel)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12, design: .monospaced))
+                    .padding(.horizontal, 7).padding(.vertical, 4)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+                    .accessibilityLabel("Optional Rex model slug")
+            }
+            if !BoardSettingsLogic.isValidOptionalModelSlug(rexModel) {
+                Text("Invalid model slug. Allowed: letters, digits, ., _, :, /, - (max 80 chars).")
+                    .font(.system(size: 11)).foregroundStyle(Theme.red)
+            }
+        }
+    }
+
+    private func pickRexRepo(_ repo: LocalRepo) {
+        let boardRex = store.board(boardID)?.rex
+        rexLink = RexWorkspaceLink(
+            repoPath: repo.repoPath,
+            repoTitle: repo.title,
+            baseBranch: repo.defaultBranch,
+            autoMoveCards: boardRex?.autoMoveCards ?? true,
+            moveToReviewOnFinish: boardRex?.moveToReviewOnFinish,
+            projectFolder: nil,
+            useClove: boardRex?.useClove ?? repo.isCloveInitialized,
+            approveCloveSteps: boardRex?.approveCloveSteps,
+            autoRemoveCleanWorktree: boardRex?.autoRemoveCleanWorktree,
+            sessionName: boardRex?.sessionName,
+            models: boardRex?.models
+        )
+        useWorktree = rexLink?.usesWorktrees ?? true
+    }
+
+    private func chooseRexFolder() {
+        rexRepoError = nil
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.prompt = "Choose Repository"
+        guard panel.runModal() == .OK, let url = panel.url else {
+            focusRequest += 1
+            return
+        }
+        let path = url.path
+        Task {
+            let cloveRepos = await LocalRepoDefaults.cloveInitializedRepos()
+            let result: Result<LocalRepo, Error> = await Task.detached {
+                Result { try LocalRepoDefaults.register(folderPath: path, cloveRepos: cloveRepos) }
+            }.value
+            switch result {
+            case .success(let repo):
+                localRepos = LocalRepoDefaults.load()
+                pickRexRepo(repo)
+            case .failure(let err):
+                rexRepoError = err.localizedDescription
+            }
+            // Return keyboard focus to the prompt composer right after NSOpenPanel closes.
+            focusRequest += 1
         }
     }
 
@@ -481,17 +675,32 @@ struct QuickTaskSheet: View {
 
     private func pick(_ project: T3Project) {
         link = T3Link.link(for: project, board: store.board(boardID)?.t3)
-        useWorktree = link?.usesWorktrees ?? true
+        if selectedRuntime == .t3 {
+            useWorktree = link?.usesWorktrees ?? true
+        }
     }
 
     private func start() {
-        guard canStart, !listOpen, let link else { return }
+        guard canStart, !listOpen else { return }
         let text = MateAttachments.messageText(prompt, images: images)
         // Linking to an existing ticket replaces creating a new one (and leaves the remembered choice alone).
         let ref = linking ? linkableRef : nil
         let ticket = ref == nil ? createTicket.wrappedValue : false
-        guard let card = store.addQuickTask(prompt: text, boardID: boardID, t3: link, handsOff: handsOff,
-                                            columnID: columnID, createLinearIssue: ticket) else { return }
+        let card: Card?
+        if selectedRuntime == .rex {
+            guard var rex = rexLink else { return }
+            let trimmedModel = rexModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            var models = rex.models ?? BoardRexModels()
+            models.agent = RexCLIChoice(cli: rexCLI, model: trimmedModel.isEmpty ? nil : trimmedModel)
+            rex.models = models
+            card = store.addQuickTask(prompt: text, boardID: boardID, rex: rex, handsOff: handsOff,
+                                      columnID: columnID, createLinearIssue: ticket)
+        } else {
+            guard let link else { return }
+            card = store.addQuickTask(prompt: text, boardID: boardID, t3: link, handsOff: handsOff,
+                                      columnID: columnID, createLinearIssue: ticket)
+        }
+        guard let card else { return }
         if ref == nil { store.setCreateTicketForSessions(ticket, for: boardID) }
         started = true
         if let labelOverride { store.setPRLabelOverride(labelOverride, cardID: card.id) }

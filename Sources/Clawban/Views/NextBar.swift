@@ -79,7 +79,7 @@ struct NextBar: View {
             }
         }
         .animation(Theme.springy, value: waiting)
-        .modifier(MateStatusPolling(threadID: board.mate?.threadID))
+        .modifier(MateStatusPolling(mateLink: board.mate, workspaceRoot: board.rex?.repoPath))
     }
 
     private func next(_ card: Card, _ need: NeedsYou) -> some View {
@@ -121,6 +121,9 @@ struct NextBar: View {
             if let t = board.t3 {
                 Text("\(t.projectTitle) (\(t.baseBranch))")
                     .help(t.autoMoveCards ? "Cards move on their own as their agents work" : "Cards stay where you put them")
+            } else if let r = board.rex {
+                Text("\(r.repoTitle) (\(r.baseBranch))")
+                    .help(r.autoMoveCards ? "Cards move on their own as their agents work" : "Cards stay where you put them")
             }
             if let l = board.linear {
                 if l.lastSyncError != nil {

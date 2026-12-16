@@ -1205,7 +1205,11 @@ final class AppStore {
             throw LinearError(message: "Board \"\(to.name)\" has no columns yet.")
         }
         var c = card
-        if c.t3 == nil, c.agent != nil, let old = from.t3, old.projectID != to.t3?.projectID { c.t3 = old }
+        if c.agent?.effectiveRuntime == .rex {
+            if c.rex == nil, let old = from.rex, old.repoPath != to.rex?.repoPath { c.rex = old }
+        } else if c.t3 == nil, c.agent != nil, let old = from.t3, old.projectID != to.t3?.projectID {
+            c.t3 = old
+        }
         c.sortOrder = topSortOrder(cards, boardID: to.id, columnID: column, excluding: card.id)
         c.boardID = to.id
         c.columnID = column
@@ -1480,6 +1484,52 @@ final class AppStore {
 
     func t3(for card: Card) -> T3Link? { Self.effectiveT3(card, board(card.boardID)) }
 
+    /// The Rex workspace a card's agent runs in: the card's own, else the board's.
+    nonisolated static func effectiveRex(_ card: Card, _ board: Board?) -> RexWorkspaceLink? { card.rex ?? board?.rex }
+
+    func rex(for card: Card) -> RexWorkspaceLink? { Self.effectiveRex(card, board(card.boardID)) }
+
+    /// The git/workspace root for a card across both T3 and Rex runtimes.
+    nonisolated static func effectiveWorkspaceRoot(_ card: Card, _ board: Board?) -> String? {
+        let runtime = card.agent?.effectiveRuntime ?? card.effectiveRuntime ?? board?.effectiveRuntime ?? .t3
+        switch runtime {
+        case .rex:
+            return effectiveRex(card, board)?.repoPath ?? effectiveT3(card, board)?.workspaceRoot
+        case .t3:
+            return effectiveT3(card, board)?.workspaceRoot ?? effectiveRex(card, board)?.repoPath
+        }
+    }
+
+    func effectiveWorkspaceRoot(for card: Card) -> String? { Self.effectiveWorkspaceRoot(card, board(card.boardID)) }
+
+    /// Whether auto-move with agent progress is enabled for this card's active workspace (T3 or Rex).
+    nonisolated static func effectiveAutoMoveCards(_ card: Card, _ board: Board?) -> Bool {
+        let runtime = card.agent?.effectiveRuntime ?? card.effectiveRuntime ?? board?.effectiveRuntime ?? .t3
+        switch runtime {
+        case .rex: return effectiveRex(card, board)?.autoMoveCards ?? false
+        case .t3: return effectiveT3(card, board)?.autoMoveCards ?? false
+        }
+    }
+
+    func effectiveAutoMoveCards(for card: Card) -> Bool { Self.effectiveAutoMoveCards(card, board(card.boardID)) }
+
+    /// Whether clean finish without a PR moves the card to In Review (T3 or Rex).
+    nonisolated static func effectiveMovesToReviewOnFinish(_ card: Card, _ board: Board?) -> Bool {
+        let runtime = card.agent?.effectiveRuntime ?? card.effectiveRuntime ?? board?.effectiveRuntime ?? .t3
+        switch runtime {
+        case .rex:
+            return effectiveRex(card, board)?.movesToReviewOnFinish == true
+                || board?.rex?.movesToReviewOnFinish == true
+        case .t3:
+            return effectiveT3(card, board)?.movesToReviewOnFinish == true
+                || board?.t3?.movesToReviewOnFinish == true
+        }
+    }
+
+    func effectiveMovesToReviewOnFinish(for card: Card) -> Bool {
+        Self.effectiveMovesToReviewOnFinish(card, board(card.boardID))
+    }
+
     /// A quick task's card title: the prompt's first non-empty line, cut to `limit` characters.
     nonisolated static func quickTaskTitle(_ prompt: String, limit: Int = 80) -> String {
         let lines = prompt.split(whereSeparator: \.isNewline)
@@ -1506,18 +1556,132 @@ final class AppStore {
     @discardableResult
     func addQuickTask(prompt: String, boardID: UUID, t3: T3Link, handsOff: Bool, columnID: UUID? = nil,
                       createLinearIssue: Bool? = nil) -> Card? {
+        let trimmedNotes = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let b = board(boardID),
               let column = b.columns.first(where: { $0.id == columnID })
                 ?? b.column(for: .inProgress) ?? b.column(for: .todo) ?? b.columns.first,
               var card = addCard(title: Self.quickTaskTitle(prompt), boardID: boardID, columnID: column.id,
-                                 notes: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+                                 notes: trimmedNotes,
                                  localOnly: !(createLinearIssue ?? b.createsTicketsForSessions)) else { return nil }
         card.t3 = t3
         card.mateHandsOff = handsOff ? true : nil
         card.titleFollowsThread = true
+        if trimmedNotes.hasPrefix("/") { card.allowSlashPassthrough = true }
         updateCard(card)
         if let i = live.boards.firstIndex(where: { $0.id == boardID }) { live.boards[i].lastTaskProjectID = t3.projectID }
         save()
+        return card
+    }
+
+    /// Add a one-off Rex agent card for `prompt`. Always sets `allowSlashPassthrough = true` on local creation
+    /// so user-typed `/` skills pass through to the launched CLI.
+    @discardableResult
+    func addQuickTask(prompt: String, boardID: UUID, rex: RexWorkspaceLink, handsOff: Bool, columnID: UUID? = nil,
+                      createLinearIssue: Bool? = nil) -> Card? {
+        let trimmedNotes = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let b = board(boardID),
+              let column = b.columns.first(where: { $0.id == columnID })
+                ?? b.column(for: .inProgress) ?? b.column(for: .todo) ?? b.columns.first,
+              var card = addCard(title: Self.quickTaskTitle(prompt), boardID: boardID, columnID: column.id,
+                                 notes: trimmedNotes,
+                                 localOnly: !(createLinearIssue ?? b.createsTicketsForSessions)) else { return nil }
+        card.rex = rex
+        card.mateHandsOff = handsOff ? true : nil
+        card.allowSlashPassthrough = true
+        updateCard(card)
+        if let i = live.boards.firstIndex(where: { $0.id == boardID }) { live.boards[i].lastTaskProjectID = rex.repoPath }
+        save()
+        return card
+    }
+
+    /// Imports an active Rex session/pane as a hands-off card. When `boardID` is nil (e.g. 0-board onboarding),
+    /// creates or reuses a `"Rex Sessions"` personal board automatically.
+    @discardableResult
+    func importRexSession(
+        sessionID: String,
+        windowID: String,
+        blockID: String,
+        title: String,
+        repoPath: String?,
+        cli: RexCLIProvider = .claude,
+        boardID: UUID? = nil,
+        columnID: UUID? = nil,
+        createLinearIssue: Bool? = nil
+    ) throws -> Card {
+        guard RexClient.isValidSessionID(sessionID) else {
+            throw RexClient.ClientError.invalidRexID(sessionID)
+        }
+        guard RexClient.isValidWindowID(windowID) else {
+            throw RexClient.ClientError.invalidRexID(windowID)
+        }
+        guard RexClient.isValidBlockID(blockID) else {
+            throw RexClient.ClientError.invalidRexID(blockID)
+        }
+        let normalizedRepoPath: String?
+        if let rawRepo = repoPath?.trimmingCharacters(in: .whitespacesAndNewlines), !rawRepo.isEmpty {
+            guard RexClient.isSafeAbsolutePath(rawRepo) else {
+                throw T3Error(message: "Repository path must be a valid absolute path.")
+            }
+            normalizedRepoPath = rawRepo
+        } else {
+            normalizedRepoPath = nil
+        }
+
+        // Deduplicate by (sessionID, blockID) across existing cards and board coordinators.
+        if let existing = live.cards.first(where: { $0.agent?.rex?.sessionID == sessionID && $0.agent?.rex?.blockID == blockID }) {
+            let bName = board(existing.boardID)?.name ?? "a board"
+            throw T3Error(message: "That Rex pane is already on \"\(bName)\" (card \"\(existing.title)\").")
+        }
+        if let mateBoard = live.boards.first(where: {
+            ($0.mate?.rex?.sessionID == sessionID && $0.mate?.rex?.blockID == blockID)
+                || ($0.minion?.rex?.sessionID == sessionID && $0.minion?.rex?.blockID == blockID)
+        }) {
+            throw T3Error(message: "That Rex pane is already the mate/minion of \"\(mateBoard.name)\".")
+        }
+
+        let targetBoard: Board
+        if let boardID, let existingBoard = board(boardID) {
+            targetBoard = existingBoard
+        } else if let existingRexBoard = live.boards.first(where: { $0.name == "Rex Sessions" && !$0.isLinear }) {
+            targetBoard = existingRexBoard
+        } else {
+            let created = addBoard(Board(name: "Rex Sessions", symbol: "terminal", columns: Board.personalColumns()))
+            targetBoard = created
+        }
+
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cardTitle = cleanTitle.isEmpty ? "Rex session \(blockID)" : cleanTitle
+        guard let column = targetBoard.columns.first(where: { $0.id == columnID })
+                ?? targetBoard.column(for: .inProgress) ?? targetBoard.column(for: .todo) ?? targetBoard.columns.first,
+              var card = addCard(title: cardTitle, boardID: targetBoard.id, columnID: column.id,
+                                 localOnly: !(createLinearIssue ?? targetBoard.createsTicketsForSessions)) else {
+            throw T3Error(message: "Board \"\(targetBoard.name)\" has no columns yet.")
+        }
+
+        if let normalizedRepoPath {
+            let repoTitle = URL(fileURLWithPath: normalizedRepoPath).lastPathComponent
+            card.rex = RexWorkspaceLink(repoPath: normalizedRepoPath, repoTitle: repoTitle)
+        }
+        let agentID = "cb_\(SecureFileIO.randomHex(byteCount: 16))"
+        card.agent = CardAgent(
+            threadID: "rex:\(blockID)",
+            status: .running,
+            worktreePath: normalizedRepoPath,
+            runtime: .rex,
+            rex: RexAgentRef(
+                agentID: agentID,
+                sessionID: sessionID,
+                windowID: windowID,
+                blockID: blockID,
+                cli: cli,
+                model: nil,
+                worktreeKind: .none
+            )
+        )
+        card.mateHandsOff = true
+        updateCard(card)
+        selectedBoardID = targetBoard.id
+        selectedCardID = card.id
         return card
     }
 

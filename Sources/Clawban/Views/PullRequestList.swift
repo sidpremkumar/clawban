@@ -94,6 +94,7 @@ struct QueueChip: View {
 /// many PRs are open. The full wording is in `status.text` (the row's hover text).
 struct ReviewStatusIndicators: View {
     var status: PRLogic.ReviewStatus
+    var runtime: AgentRuntimeKind = .t3
 
     var body: some View {
         HStack(spacing: 3) {

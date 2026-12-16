@@ -124,7 +124,13 @@ struct MateNotifications {
         let msg = new.lastMessage ?? ""
 
         if new.needsInput && !old.needsInput {
-            candidates.append((.needsInput(lastMessage: new.lastMessage), key("input", String(msg.hashValue))))
+            let dedupDetail: String
+            if new.effectiveRuntime == .rex {
+                dedupDetail = "\(msg)|\(new.waitingRequest ?? "")|\(new.updatedAt?.timeIntervalSince1970 ?? 0)"
+            } else {
+                dedupDetail = String(msg.hashValue)
+            }
+            candidates.append((.needsInput(lastMessage: new.lastMessage), key("input", dedupDetail)))
         }
         if old.needsInput && !new.needsInput && new.status != .failed && new.status != .missing {
             candidates.append((.answered(nil), key("answered", String(old.lastMessage?.hashValue ?? 0))))
@@ -175,10 +181,13 @@ struct MateNotifications {
         title.flatMap { $0.isEmpty ? nil : " \"\(oneLine($0, limit: 100))\"" } ?? ""
     }
 
-    static func describe(_ event: MateEvent) -> String {
+    static func describe(_ event: MateEvent, runtime: AgentRuntimeKind = .t3) -> String {
         let quoted = { (m: String?) in m.map { " — \"\(oneLine($0, limit: 300))\"" } ?? "" }
         switch event {
         case .needsInput(let m):
+            if runtime == .rex {
+                return "agent needs your input" + quoted(m) + ". This is the user's to answer in Rex: do not answer it or message the agent; tell the user it is waiting"
+            }
             return "agent needs your input" + quoted(m) + ". If it asked the user a question, ask them it here with your "
                 + "question tool (`clawban_read_agent` shows the exact questions and options), then pass on exactly what they "
                 + "answer with `clawban_answer_agent`; never answer it yourself, and don't send them to T3. An approval or a "
@@ -233,7 +242,8 @@ struct MateNotifications {
     /// One line per card event, e.g. `[Clawban] PLA-1 "Title": agent needs your input — "…". Card: clawban://card/<id>.`
     static func line(for card: Card, _ event: MateEvent) -> String {
         let id = card.linearIssue.map { "\($0.identifier) " } ?? ""
-        return "[Clawban] \(id)\"\(oneLine(card.title, limit: 60))\": \(describe(event)). Card: \(DeepLink.card(card.id).string)."
+        let runtime = card.agent?.effectiveRuntime ?? .t3
+        return "[Clawban] \(id)\"\(oneLine(card.title, limit: 60))\": \(describe(event, runtime: runtime)). Card: \(DeepLink.card(card.id).string)."
     }
 
     /// The thread to message about this card's agent: the board's minion when it has one, else its mate. Nil when
@@ -267,10 +277,18 @@ struct MateNotifications {
         // failures stay on the board (and go to the mate).
         var out: [(title: String, id: String, detail: String?)] = []
         for event in events {
-            // A run status of "waiting" alone isn't enough (T3 uses it for e.g. waiting on subagents or background
-            // work): there must be an actual open request addressed to the user.
-            if case .needsInput = event, agent.pendingRequestCount > 0 || agent.waitingRequest != nil {
-                out.append((inputTitle(agent.waitingKind), "input", agent.waitingRequest.map { oneLine($0, limit: 120) }))
+            if agent.effectiveRuntime == .rex {
+                // Rex Tier 1 hooks set `status == .waiting` explicitly on permission/input requests (even without T3's
+                // pendingRequestCount), so fire macOS "Agent needs your input" directly.
+                if case .needsInput = event, agent.status == .waiting {
+                    out.append((inputTitle(agent.waitingKind), "input", agent.waitingRequest.map { oneLine($0, limit: 120) }))
+                }
+            } else {
+                // A run status of "waiting" alone isn't enough (T3 uses it for e.g. waiting on subagents or background
+                // work): there must be an actual open request addressed to the user.
+                if case .needsInput = event, agent.pendingRequestCount > 0 || agent.waitingRequest != nil {
+                    out.append((inputTitle(agent.waitingKind), "input", agent.waitingRequest.map { oneLine($0, limit: 120) }))
+                }
             }
         }
         return out
