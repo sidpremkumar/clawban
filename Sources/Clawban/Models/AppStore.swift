@@ -130,6 +130,7 @@ final class AppStore {
     func updateMatePanel(for boardID: UUID, _ change: (inout MatePanelState) -> Void) {
         var state = matePanel(for: boardID)
         change(&state)
+        if !state.isOpen, !state.fullView { state.agentCardID = nil }   // the Mate button opens the mate again
         guard state != matePanel(for: boardID) else { return }
         matePanels[boardID] = state
         if let panelDefaults { MatePanelStates.save(matePanels, to: panelDefaults) }
@@ -137,7 +138,7 @@ final class AppStore {
 
     /// Opens the board's mate panel on `tab`.
     func openMatePanel(for boardID: UUID, tab: MatePanelTab) {
-        updateMatePanel(for: boardID) { $0.isOpen = true; $0.tab = tab }
+        updateMatePanel(for: boardID) { $0.isOpen = true; $0.tab = tab; $0.agentCardID = nil }
     }
 
     /// The board's mate panel width: the one the user dragged it to, else the width saved before widths were per

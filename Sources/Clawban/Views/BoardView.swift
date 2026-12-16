@@ -1019,23 +1019,13 @@ struct CardView: View, Equatable {
                     .help(Self.answerHelp(a.waitingKind))
             }
             ReviewButton(pullRequests: a.pullRequests)
-            // One look for every card: the runtime icon. On a card that waits on the user with nothing to answer here, the
-            // next step is in the thread/pane, so the icon isn't dimmed.
-            let inThread = need != nil && !hasAnswerButton
-            Button {
+            if a.canChat { AgentChatIconButton(cardID: card.id) }
+            AgentOpenIconButton(runtime: a.effectiveRuntime,
+                                help: failed && !hasAnswerButton
+                                    ? (isRex ? "Open in Rex to see the error" : "Open in T3 to see the error and Retry") : nil) {
                 let store = store
                 Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
-            } label: {
-                AgentRuntimeLogo(runtime: a.effectiveRuntime, size: 14)
-                    .grayscale(inThread ? 0 : 1)
-                    .opacity(inThread ? 1 : 0.7)
             }
-            .buttonStyle(CompactIconButtonStyle())
-            .help(isRex
-                  ? (inThread ? (failed ? "Open the pane in Rex to see the error" : "Open the pane in Rex") : "Open in Rex")
-                  : (inThread ? (failed ? "Open the thread in T3 Code to see the error and Retry" : "Open the thread in T3 Code")
-                              : "Open in T3"))
-            .accessibilityLabel(isRex ? "Open in Rex" : "Open in T3")
         }
         .fixedSize()
     }
@@ -1262,10 +1252,15 @@ struct CardMenu: View {
         if AppStore.effectiveWorkspaceRoot(card, board) != nil || card.agent != nil {
             if let a = card.agent {
                 let isRex = a.effectiveRuntime == .rex
-                Button(isRex ? "Open Pane in Rex" : "Open Thread in T3 Code") {
+                if a.canChat {
+                    Button("Open Chat", systemImage: "bubble.left") {
+                        withAnimation(Theme.springy) { _ = store.openAgentChat(cardID: card.id) }
+                    }
+                }
+                Button {
                     let store = store
                     Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
-                }
+                } label: { AgentOpenMenuLabel(runtime: a.effectiveRuntime) }
                 if !isRex {
                     Button("Switch Thread…", systemImage: "arrow.triangle.swap") {
                         NotificationCenter.default.post(name: .switchCardThread, object: card.id)

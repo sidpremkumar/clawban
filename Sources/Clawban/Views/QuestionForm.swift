@@ -64,7 +64,8 @@ struct QuestionForm: View {
             }
             HStack(spacing: 8) {
                 if let openInT3 {
-                    Button("Answer in T3", action: openInT3).buttonStyle(CardButtonStyle())
+                    Button(action: openInT3) { AgentOpenLabel(runtime: .t3, text: "Answer in T3") }
+                        .buttonStyle(CardButtonStyle())
                 }
                 if let writeMessage {
                     Button("Write a message instead", action: writeMessage)

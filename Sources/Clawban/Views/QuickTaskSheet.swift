@@ -474,11 +474,11 @@ struct QuickTaskSheet: View {
             .layoutPriority(-1)
             Spacer(minLength: 4)
             if let agent = card.agent, AgentOpener.canOpen(agent: agent) {
-                Button(AgentOpener.openLabel(for: agent.effectiveRuntime)) {
+                Button {
                     let store = store
                     Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
                     dismiss()
-                }
+                } label: { AgentOpenLabel(runtime: agent.effectiveRuntime) }
                 .buttonStyle(CardButtonStyle(prominent: kind == .ticket))
                 .help("Open this session in \(agent.effectiveRuntime == .rex ? "Rex" : "T3 Code") instead of starting a new one")
             }

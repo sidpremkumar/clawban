@@ -27,7 +27,10 @@ struct RequestForm: View {
                 HStack {
                     Text("This one can only be answered in T3.").uiFont(size: 11).foregroundStyle(Theme.textDim)
                     Spacer(minLength: 4)
-                    if let openInT3 { Button("Answer in T3", action: openInT3).buttonStyle(CardButtonStyle(tint: Theme.amber)) }
+                    if let openInT3 {
+                        Button(action: openInT3) { AgentOpenLabel(runtime: .t3, text: "Answer in T3") }
+                            .buttonStyle(CardButtonStyle(tint: Theme.amber))
+                    }
                 }
             }
             .padding(10)
@@ -98,7 +101,9 @@ struct ApprovalForm: View {
             }
             if let error { FormError(text: error) }
             HStack(spacing: 8) {
-                if let openInT3 { Button("Open in T3", action: openInT3).buttonStyle(CardButtonStyle()) }
+                if let openInT3 {
+                    Button(action: openInT3) { AgentOpenLabel(runtime: .t3) }.buttonStyle(CardButtonStyle())
+                }
                 if let writeMessage {
                     Button("Write a message instead", action: writeMessage)
                         .buttonStyle(.plain).uiFont(size: 10.5).foregroundStyle(Theme.textDim)
@@ -181,7 +186,9 @@ struct SecretForm: View {
                 .uiFont(size: 10).foregroundStyle(Theme.textFaint)
             if let error { FormError(text: error) }
             HStack(spacing: 8) {
-                if let openInT3 { Button("Open in T3", action: openInT3).buttonStyle(CardButtonStyle()) }
+                if let openInT3 {
+                    Button(action: openInT3) { AgentOpenLabel(runtime: .t3) }.buttonStyle(CardButtonStyle())
+                }
                 Spacer(minLength: 4)
                 Button { submit(save: false) } label: {
                     HStack(spacing: 5) {

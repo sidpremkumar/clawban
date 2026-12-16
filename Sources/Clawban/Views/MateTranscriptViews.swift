@@ -36,43 +36,156 @@ struct TranscriptRow: View, Equatable {
     }
 }
 
+/// A message. The user's is a bubble on the right; the agent's is plain text across the chat, since it is what the
+/// chat is mostly made of and what the user reads.
 struct MessageBubble: View {
     var text: String
     var isUser: Bool
     var images: [TranscriptImage] = []
-    var fromClawban = false
     var streaming = false
     var onOpenImage: (TranscriptImage) -> Void = { _ in }
+    @Environment(\.chatLinkIndex) private var linkIndex
+    @State private var showsAll = false
+
+    /// The start of a long message the user "sent" (an agent's brief, a pasted log), or nil when it is short enough.
+    static func excerpt(_ text: String, lines: Int = 12, characters: Int = 900) -> String? {
+        let all = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard all.count > lines + 4 || text.count > characters + 300 else { return nil }
+        var head = String(all.prefix(lines).joined(separator: "\n").prefix(characters))
+        // Cut inside a fenced block: close it.
+        if head.components(separatedBy: "```").count % 2 == 0 { head += "\n```" }
+        return head.trimmingCharacters(in: .whitespacesAndNewlines) + " …"
+    }
 
     var body: some View {
-        HStack {
-            if isUser { Spacer(minLength: 40) }
-            VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
-                if fromClawban {
-                    Label("Clawban", systemImage: "bolt.horizontal.circle")
-                        .uiFont(size: 10, weight: .medium).foregroundStyle(Theme.textFaint)
-                }
-                if !images.isEmpty {
-                    ImageStrip(images: images, alignTrailing: isUser, onOpen: onOpenImage)
-                }
-                if !text.isEmpty || streaming {
-                    HStack(alignment: .lastTextBaseline, spacing: 4) {
-                        MarkdownMessageText(text: text)
-                            .tint(Theme.accent)
-                            .environment(\.openURL, OpenURLAction { ChatLinks.open($0) })
-                        if streaming { PulseDot(color: Theme.accent, size: 5) }
+        if isUser {
+            let excerpt = Self.excerpt(text)
+            HStack {
+                Spacer(minLength: 40)
+                VStack(alignment: .trailing, spacing: 6) {
+                    strip
+                    if !text.isEmpty || streaming {
+                        VStack(alignment: .leading, spacing: 8) {
+                            message(showsAll ? text : excerpt ?? text)
+                            if excerpt != nil {
+                                Button(showsAll ? "Show less" : "Show all") { showsAll.toggle() }
+                                    .buttonStyle(.plain).uiFont(size: 11.5, weight: .medium).foregroundStyle(Theme.accent)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Theme.accent.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(isUser ? Theme.accent.opacity(fromClawban ? 0.12 : 0.22) : Theme.card,
-                                in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(RoundedRectangle(cornerRadius: 10)
-                        .strokeBorder(isUser ? Theme.accent.opacity(0.38) : Theme.hairline, lineWidth: 0.75))
                 }
             }
-            if !isUser { Spacer(minLength: 40) }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        } else {
+            let parts = ChatFooterLink.split(text, boardID: linkIndex?.boardID)
+            VStack(alignment: .leading, spacing: 8) {
+                strip
+                if !text.isEmpty || streaming { message(parts.body) }
+                if let link = parts.link {
+                    Button(link.label) { _ = ChatLinks.open(link.url) }
+                        .buttonStyle(CardButtonStyle())
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+    }
+
+    @ViewBuilder private var strip: some View {
+        if !images.isEmpty { ImageStrip(images: images, alignTrailing: isUser, onOpen: onOpenImage) }
+    }
+
+    private func message(_ body: String) -> some View {
+        HStack(alignment: .lastTextBaseline, spacing: 4) {
+            MarkdownMessageText(text: body)
+                .tint(Theme.accent)
+                .environment(\.openURL, OpenURLAction { ChatLinks.open($0) })
+            if streaming { PulseDot(color: Theme.accent, size: 5) }
+        }
+    }
+}
+
+/// A folding line in the transcript: every kind of work looks the same, quiet, with no box.
+private struct FoldLine<Content: View>: View {
+    var expanded: Bool
+    var canExpand = true
+    var toggle: () -> Void
+    @ViewBuilder var content: Content
+    @State private var hovering = false
+
+    var body: some View {
+        Button { if canExpand { withAnimation(Theme.snappy) { toggle() } } } label: {
+            HStack(spacing: 6) {
+                content
+                if canExpand {
+                    Image(systemName: "chevron.right").uiFont(size: 8, weight: .semibold)
+                        .rotationEffect(.degrees(expanded ? 90 : 0))
+                        .opacity(hovering || expanded ? 1 : 0.5)
+                }
+                Spacer(minLength: 0)
+            }
+            .uiFont(size: 11.5)
+            .foregroundStyle(hovering && canExpand ? Theme.text : Theme.textDim)
+            .padding(.vertical, 2)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
+/// What an unfolded line shows: indented along a thin rail.
+private struct FoldRail: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .padding(.leading, 14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                Rectangle().fill(Theme.hairlineStrong).frame(width: 1).padding(.leading, 5)
+            }
+    }
+}
+
+/// The work between two messages, folded into one line; unfolds into its steps.
+struct ActivityRow: View, Equatable {
+    var items: [TranscriptItem]
+    @State private var expanded = false
+
+    static func == (a: ActivityRow, b: ActivityRow) -> Bool { a.items == b.items }
+
+    var body: some View {
+        // One step is its own line: folding it again would only add a click.
+        if items.count == 1, let only = items.first {
+            TranscriptRow(item: only, onOpenImage: { _ in }).equatable()
+        } else {
+            folded
+        }
+    }
+
+    private var folded: some View {
+        let summary = ActivitySummary(items)
+        return VStack(alignment: .leading, spacing: 6) {
+            FoldLine(expanded: expanded, toggle: { expanded.toggle() }) {
+                if summary.live { Spinner(color: Theme.blue, size: 9) }
+                if summary.fromClawban { Image(systemName: ChatNote.Kind.clawban.symbol).uiFont(size: 10) }
+                Text(InlineMarkdown.plain(summary.text)).lineLimit(1).truncationMode(.tail)
+                if let detail = summary.detail {
+                    Text("· " + detail).foregroundStyle(Theme.textFaint).fixedSize()
+                }
+                if summary.failed > 0 {
+                    Text("· \(summary.failed) failed").foregroundStyle(Theme.red.opacity(0.85)).fixedSize()
+                }
+            }
+            .help(expanded ? "Hide the steps" : "Show the steps")
+            if expanded {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(items) { TranscriptRow(item: $0, onOpenImage: { _ in }).equatable() }
+                }
+                .modifier(FoldRail())
+            }
+        }
     }
 }
 
@@ -83,34 +196,22 @@ struct ChatNoteRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { expanded.toggle() } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .uiFont(size: 8, weight: .semibold).frame(width: 9)
-                    Label(note.kind.label, systemImage: note.kind.symbol)
-                        .uiFont(size: 11, weight: .medium).fixedSize()
-                    if !expanded {
-                        Text(note.summary).lineLimit(1).truncationMode(.tail).foregroundStyle(Theme.textFaint)
-                    }
-                    Spacer(minLength: 0)
+            FoldLine(expanded: expanded, toggle: { expanded.toggle() }) {
+                Image(systemName: note.kind.symbol).uiFont(size: 10).frame(width: 14)
+                Text(note.kind.label).fontWeight(.medium).fixedSize()
+                if !expanded {
+                    Text(note.summary).lineLimit(1).truncationMode(.tail).foregroundStyle(Theme.textFaint)
                 }
-                .uiFont(size: 11)
-                .foregroundStyle(Theme.textDim)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
             .help(expanded ? "Collapse" : "Show the whole message")
             if expanded {
                 MarkdownMessageText(text: note.body)
-                    .tint(Theme.cyan)
+                    .tint(Theme.accent)
                     .environment(\.openURL, OpenURLAction { ChatLinks.open($0) })
-                    .padding(.leading, 15)
                     .opacity(0.85)
+                    .modifier(FoldRail())
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(Theme.textFaint.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
     }
 }
 
@@ -123,13 +224,13 @@ enum ChatLinks {
 
     @MainActor
     static func open(_ url: URL) -> OpenURLAction.Result {
-        // ⌘-click on a card link adds it to the chat; a plain click goes straight to the board.
+        // ⌘-click on a card, issue or PR link adds its card to the chat; a plain click opens what it names.
         if Navigator.mentionIfCommandHeld(url) { return .handled }
         if DeepLink(url: url) != nil { return Navigator.handle(url) ? .handled : .discarded }
         return openExternal(url) ? .handled : .systemAction
     }
 
-    /// GitHub PR links follow the user's PR opener setting (e.g. Donzo Code); T3 links open the T3 app. Returns
+    /// GitHub PR and Linear issue links follow the user's opener settings (e.g. Donzo); T3 links open the T3 app. Returns
     /// false for anything else, which the caller hands to the system.
     @MainActor @discardableResult
     static func openExternal(_ url: URL) -> Bool {
@@ -192,28 +293,17 @@ struct ReasoningRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button { withAnimation(Theme.snappy) { expanded.toggle() } } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "chevron.right").uiFont(size: 8, weight: .bold)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                    Image(systemName: "brain").uiFont(size: 10)
-                    Text(live ? "Thinking…" : "Thought").uiFont(size: 11, weight: .medium)
-                    if live { Spinner(color: Theme.purple, size: 8) }
-                }
-                .foregroundStyle(Theme.purple.opacity(0.85))
-                .contentShape(Rectangle())
+            FoldLine(expanded: expanded, canExpand: !text.isEmpty, toggle: { expanded.toggle() }) {
+                Image(systemName: "brain").uiFont(size: 10).frame(width: 14)
+                Text(live ? "Thinking…" : "Thought")
+                if live { Spinner(color: Theme.blue, size: 8) }
             }
-            .buttonStyle(.plain)
-            .shimmer(live && !expanded, cornerRadius: 4)
             if expanded && !text.isEmpty {
                 Text(text)
                     .uiFont(size: 11.5)
                     .foregroundStyle(Theme.textDim)
                     .textSelection(.enabled)
-                    .padding(.leading, 14)
-                    .overlay(alignment: .leading) {
-                        Rectangle().fill(Theme.purple.opacity(0.3)).frame(width: 1.5).padding(.leading, 4)
-                    }
+                    .modifier(FoldRail())
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -245,23 +335,11 @@ struct ToolRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Button { if hasDetail { withAnimation(Theme.snappy) { expanded.toggle() } } } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right").uiFont(size: 8, weight: .bold)
-                        .rotationEffect(.degrees(expanded ? 90 : 0))
-                        .opacity(hasDetail ? 1 : 0)
-                    Image(systemName: icon).uiFont(size: 10).frame(width: 12)
-                    Text(summary).uiFont(size: 11.5).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 4)
-                    statusMark
-                }
-                .foregroundStyle(status.isBad ? Theme.red.opacity(0.9) : Theme.textDim)
-                .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(Theme.card.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
-                .contentShape(Rectangle())
+            FoldLine(expanded: expanded, canExpand: hasDetail, toggle: { expanded.toggle() }) {
+                Image(systemName: icon).uiFont(size: 10).frame(width: 14)
+                Text(summary).lineLimit(1).truncationMode(.middle)
+                statusMark
             }
-            .buttonStyle(.plain)
             if expanded {
                 VStack(alignment: .leading, spacing: 6) {
                     if let input = tool.input, !input.isEmpty, tool.kind != .edit || tool.output == nil {
@@ -269,7 +347,7 @@ struct ToolRow: View {
                     }
                     if let output = tool.output { detail(output, dim: true) }
                 }
-                .padding(.leading, 18)
+                .modifier(FoldRail())
             }
         }
     }
@@ -280,7 +358,7 @@ struct ToolRow: View {
         case .waiting: PulseDot(color: Theme.amber, size: 6)
         case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.red).uiFont(size: 10)
         case .interrupted, .cancelled: Image(systemName: "stop.circle").foregroundStyle(Theme.textFaint).uiFont(size: 10)
-        default: Image(systemName: "checkmark").foregroundStyle(Theme.green.opacity(0.7)).uiFont(size: 9, weight: .bold)
+        default: EmptyView()   // done is the normal case; only what isn't gets a mark
         }
     }
 
@@ -294,6 +372,7 @@ struct ToolRow: View {
                 .padding(7)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .defaultScrollAnchor(.topLeading, for: .alignment)
         .frame(maxHeight: 220)
         .fixedSize(horizontal: false, vertical: true)
         .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 6))

@@ -20,7 +20,7 @@ struct RexLogo: View {
         return nil
     }()
 
-    private static func sizedIcon(_ size: CGFloat) -> NSImage? {
+    static func sizedIcon(_ size: CGFloat) -> NSImage? {
         guard let base = Self.icon, let copy = base.copy() as? NSImage else { return nil }
         copy.size = NSSize(width: size, height: size)
         return copy
@@ -45,5 +45,56 @@ struct AgentRuntimeLogo: View {
         case .rex: RexLogo(size: size)
         case .t3: T3Logo(size: size)
         }
+    }
+}
+
+/// The label of every button that leaves for the agent's app: its icon, then what opens.
+struct AgentOpenLabel: View {
+    var runtime: AgentRuntimeKind
+    /// "Open in T3" / "Open in Rex" when nil.
+    var text: String?
+
+    var body: some View {
+        HStack(spacing: 5) {
+            AgentRuntimeLogo(runtime: runtime, size: 14)
+            Text(text ?? AgentOpener.openLabel(for: runtime))
+        }
+        .lineLimit(1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(text ?? AgentOpener.openLabel(for: runtime))
+    }
+}
+
+/// The same for a menu item.
+struct AgentOpenMenuLabel: View {
+    var runtime: AgentRuntimeKind
+    var text: String?
+
+    var body: some View {
+        Label {
+            Text(text ?? AgentOpener.openLabel(for: runtime))
+        } icon: {
+            if let icon = runtime == .rex ? RexLogo.sizedIcon(16) : T3Logo.image(16) {
+                Image(nsImage: icon)
+            } else {
+                Image(systemName: runtime == .rex ? "terminal" : "arrow.up.forward.app")
+            }
+        }
+    }
+}
+
+/// The icon alone, for headers and rows where the app's icon says it: looks the same in the sidebar, on cards and in
+/// the mate panel.
+struct AgentOpenIconButton: View {
+    var runtime: AgentRuntimeKind
+    var help: String?
+    var action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+
+    var body: some View {
+        Button(action: action) { AgentRuntimeLogo(runtime: runtime, size: 14).opacity(isEnabled ? 1 : 0.35) }
+            .buttonStyle(CompactIconButtonStyle())
+            .help(help ?? AgentOpener.openLabel(for: runtime))
+            .accessibilityLabel(help ?? AgentOpener.openLabel(for: runtime))
     }
 }

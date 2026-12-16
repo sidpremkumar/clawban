@@ -579,21 +579,8 @@ final class AgentMonitor {
             }
             do {
                 try await runtime.send(to: initialAgent, message: message, automated: false)
-                bumpRefreshGeneration(for: cardID)
-                if var updated = store.card(cardID)?.agent, updated.threadID == initialAgent.threadID {
-                    updated.status = .running
-                    updated.pendingRequestCount = 0
-                    updated.waitingRequest = nil
-                    updated.waitingKind = nil
-                    updated.turnDismissed = nil
-                    updated.updatedAt = now()
-                    store.setAgent(updated, for: cardID)
-                }
                 lastError = nil
-                if let card = store.card(cardID), let agent = card.agent,
-                   let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) {
-                    queueForMate(mate, MateNotifications.line(for: card, .userMessaged(message, via: "Clawban, on the card")))
-                }
+                await userMessaged(cardID: cardID, message: message)
             } catch {
                 lastError = error.localizedDescription
             }
@@ -602,16 +589,33 @@ final class AgentMonitor {
         let threadID = initialAgent.threadID
         do {
             try await T3Client.send(threadID: threadID, message: message)
-            bumpRefreshGeneration(for: cardID)
             lastError = nil
-            if let card = store.card(cardID), let agent = card.agent,
-               let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) {
-                queueForMate(mate, MateNotifications.line(for: card, .userMessaged(message, via: "Clawban, on the card")))
-            }
-            await refresh(cardID: cardID)
+            await userMessaged(cardID: cardID, message: message)
         } catch {
             lastError = error.localizedDescription
         }
+    }
+
+    /// The user sent the card's agent a message from Clawban: the card shows it at work again, and the mate hears about
+    /// it (T3 records what Clawban sends as an agent's, so `T3UserMessages` doesn't report it).
+    func userMessaged(cardID: UUID, message: String) async {
+        guard let agent = store.card(cardID)?.agent else { return }
+        bumpRefreshGeneration(for: cardID)
+        if agent.effectiveRuntime == .rex {
+            var updated = agent
+            updated.status = .running
+            updated.pendingRequestCount = 0
+            updated.waitingRequest = nil
+            updated.waitingKind = nil
+            updated.turnDismissed = nil
+            updated.updatedAt = now()
+            store.setAgent(updated, for: cardID)
+        }
+        if let card = store.card(cardID), let agent = card.agent,
+           let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) {
+            queueForMate(mate, MateNotifications.line(for: card, .userMessaged(message, via: "Clawban")))
+        }
+        if agent.effectiveRuntime == .t3 { await refresh(cardID: cardID) }
     }
 
     /// Settles or unsettles the card's T3 thread; replaced in tests.

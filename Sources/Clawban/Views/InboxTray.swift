@@ -246,18 +246,16 @@ private struct InboxRow: View {
                         onDiscussed()
                     }
                 }
-                if let card = linkedAgentCard, let agent = card.agent, AgentOpener.canOpen(agent: agent) {
-                    Button(agent.effectiveRuntime == .rex ? "Open in Rex" : "Open agent chat") {
-                        Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
-                    }
-                    .help(agent.effectiveRuntime == .rex ? "Open the card's agent pane in Rex" : "Open the card's agent thread in T3 Code")
+                if let card = linkedAgentCard, card.agent?.canChat == true {
+                    Button { store.openAgentChat(cardID: card.id) } label: { Label("Open agent chat", systemImage: "bubble.left") }
+                        .help("Show the card's agent chat here")
                 }
                 if let board = store.board(boardID), let minion = board.minion,
                    AgentOpener.canOpen(mate: minion, fallbackLink: Self.minionLink(board)) {
-                    Button(minion.effectiveRuntime == .rex ? "Open minion in Rex" : "Open minion chat") {
+                    Button {
                         let fallback = Self.minionLink(board)
                         Task { @MainActor in _ = await AgentOpener.open(mate: minion, fallbackLink: fallback, store: store) }
-                    }
+                    } label: { AgentOpenLabel(runtime: minion.effectiveRuntime, text: "Open minion") }
                     .help(minion.effectiveRuntime == .rex ? "Open the minion's pane in Rex" : "Open the minion's thread in T3 Code")
                 }
                 Spacer(minLength: 0)
@@ -433,14 +431,14 @@ private struct WaitingAgentRow: View {
                 }
                 Spacer(minLength: 4)
                 if agent.runtime == .rex {
-                    Button("Open in Rex") {
+                    Button {
                         guard let rex = agent.rex else { return }
                         Task { @MainActor in
                             if let warning = await AgentOpener.openRex(sessionID: rex.sessionID, blockID: rex.blockID), !warning.isEmpty {
                                 store.notice = warning
                             }
                         }
-                    }
+                    } label: { AgentOpenLabel(runtime: .rex) }
                     .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
                     .disabled(agent.rex == nil)
                     .accessibilityLabel("Open waiting agent in Rex")

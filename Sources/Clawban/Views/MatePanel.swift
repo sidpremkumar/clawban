@@ -162,6 +162,9 @@ final class MateChat {
         return runState == .waitingForInput || snapshot.map { $0.status == .waiting || $0.pendingRequestCount > 0 } ?? false
     }
 
+    /// `-demo` threads are made up: their chats are staged (`DemoData`) instead of read from T3.
+    private var isStagedDemo: Bool { ClawbanApp.isDemo && runtime == .t3 }
+
     /// Refreshes the thread's (or Rex pane's) state. Also loads the transcript the first time.
     func refresh() async {
         guard !refreshing else { return }
@@ -172,6 +175,7 @@ final class MateChat {
             if !loaded { await pollTranscript() }
             return
         }
+        if isStagedDemo { return }
         do {
             let r = try await T3Client.conversation(threadID: threadID, messages: usingCLIFallback ? 30 : 0)
             snapshot = r.snapshot
@@ -238,6 +242,20 @@ final class MateChat {
                     lastRexSourceItems = updated
                 }
                 applyRexTranscript(sourceItems: lastRexSourceItems)
+            }
+            loaded = true
+            return
+        }
+        if isStagedDemo {
+            let store = Navigator.store
+            if let boardID = store?.data.boards.first(where: { $0.mate?.threadID == threadID })?.id {
+                if !loaded { load(DemoData.mateTranscript(boardID: boardID)) }
+            } else if let card = store?.data.cards.first(where: { $0.agent?.threadID == threadID }) {
+                let staged = DemoData.agentTranscript(card)
+                if staged != items || !loaded { load(staged) }
+                let run = card.agent?.status == .running ? "running" : "completed"
+                let state = MateTranscript.runState(latestRunStatus: run, items: staged)
+                if state != runState { runState = state }
             }
             loaded = true
             return
@@ -645,7 +663,24 @@ struct MatePanel: View {
                           workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
     }
 
+    private func close() {
+        withAnimation(Theme.springy) { store.updateMatePanel(for: board.id) { $0.isOpen = false } }
+    }
+
     var body: some View {
+        Group {
+            if let card = store.agentChatCard(for: board.id), let agent = card.agent {
+                AgentChatPane(board: board, card: card, agent: agent, close: close)
+            } else {
+                matePane
+            }
+        }
+        .background(Theme.column)
+        .modifier(MateThreadPolling(boardID: board.id, mateLink: board.mate, workspaceRoot: board.rex?.repoPath, updateMateLink: true))
+        .modifier(MateThreadPolling(boardID: board.id, mateLink: board.minion, workspaceRoot: board.rex?.repoPath, updateMateLink: false))
+    }
+
+    private var matePane: some View {
         VStack(spacing: 0) {
             header
             if board.mate != nil {
@@ -682,9 +717,6 @@ struct MatePanel: View {
                 emptyState
             }
         }
-        .background(Theme.column)
-        .modifier(MateThreadPolling(boardID: board.id, mateLink: board.mate, workspaceRoot: board.rex?.repoPath, updateMateLink: true))
-        .modifier(MateThreadPolling(boardID: board.id, mateLink: board.minion, workspaceRoot: board.rex?.repoPath, updateMateLink: false))
         .sheet(isPresented: $pickingThread) {
             if board.rex != nil || board.mate?.effectiveRuntime == .rex {
                 RexMatePicker(board: board) { link in
@@ -706,7 +738,7 @@ struct MatePanel: View {
     private var header: some View {
         HStack(spacing: 8) {
             Image(systemName: "sailboat.fill").foregroundStyle(Theme.textDim)
-            Text("Mate").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
+            ChatSwitcher(board: board, title: "Mate")
             if let m = board.mate {
                 MateStatusChip(chat: chat(for: m))
             }
@@ -729,13 +761,10 @@ struct MatePanel: View {
                 .help("Full view: the mate takes the window, with every mission listed (Esc returns to the board)")
                 .accessibilityLabel("Full view")
                 let c = chat(for: m)
-                Button(AgentOpener.openLabel(for: m.effectiveRuntime)) {
+                AgentOpenIconButton(runtime: m.effectiveRuntime) {
                     let fallback = c.snapshot?.link
                     Task { @MainActor in _ = await AgentOpener.open(mate: m, fallbackLink: fallback, store: store) }
                 }
-                .buttonStyle(CardButtonStyle())
-                .lineLimit(1)
-                .fixedSize()
                 .disabled(!AgentOpener.canOpen(mate: m, fallbackLink: c.snapshot?.link))
                 Menu {
                     Button((board.rex != nil || m.effectiveRuntime == .rex) ? "Use Another Rex Pane…" : "Use Another Thread…") {
@@ -748,10 +777,13 @@ struct MatePanel: View {
                         Button("Start Minion (runs the board for the mate)") { Task { await startMinion() } }
                             .disabled(!board.hasAgentWorkspace || startingMinion)
                     } else if let minion = board.minion {
-                        Button(minion.effectiveRuntime == .rex ? "Open Minion in Rex" : "Open Minion in T3") {
+                        Button {
                             let mc = chat(for: minion)
                             let fallback = mc.snapshot?.link
                             Task { @MainActor in _ = await AgentOpener.open(mate: minion, fallbackLink: fallback, store: store) }
+                        } label: {
+                            AgentOpenMenuLabel(runtime: minion.effectiveRuntime,
+                                               text: minion.effectiveRuntime == .rex ? "Open Minion in Rex" : "Open Minion in T3")
                         }
                         Button("Remove Minion") {
                             if minion.effectiveRuntime == .rex {
@@ -780,7 +812,7 @@ struct MatePanel: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
             }
-            Button { withAnimation(Theme.springy) { store.updateMatePanel(for: board.id) { $0.isOpen = false } } } label: {
+            Button(action: close) {
                 Image(systemName: "xmark").uiFont(size: 10, weight: .bold).foregroundStyle(Theme.textDim)
             }
             .buttonStyle(.plain)
@@ -987,8 +1019,10 @@ struct MateConversation: View {
     var chat: MateChat
     /// Shows the panel's Canvas tab.
     var openCanvas: () -> Void = {}
-    /// Who the composer talks to ("mate" or "minion").
+    /// Who the composer talks to ("mate", "minion" or "agent").
     var who = "mate"
+    /// The card whose agent this chat is with, when it isn't the mate or minion.
+    var agentCard: Card?
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     @State private var copiedDebug = false
@@ -1002,6 +1036,7 @@ struct MateConversation: View {
     @State private var cursorRequest: ComposerTextView.CursorRequest?
     @State private var composerHeight: CGFloat = ComposerTextView.minHeight
     @State private var composerFocused = false
+    @State private var composerHovered = false
     @State private var focusRequest = 0
     @State private var pinnedToBottom = true
     @State private var window = TranscriptWindow()
@@ -1011,7 +1046,7 @@ struct MateConversation: View {
     @State private var panelHeight: CGFloat = 600
 
     private var targetMate: MateLink? {
-        who == "minion" ? board.minion : board.mate
+        agentCard.map { $0.agent?.chatLink } ?? (who == "minion" ? board.minion : board.mate)
     }
 
     private var threadLink: String? {
@@ -1044,15 +1079,20 @@ struct MateConversation: View {
             if form == nil {
                 RunStateBar(state: chat.runState, sending: chat.isSending, queued: chat.runtime == .rex ? 0 : chat.queue.filter(\.delivered).count,
                             answerLabel: pending != nil ? "Answer" : (chat.runtime == .rex ? "Open in Rex" : "Answer in T3"),
+                            answerRuntime: pending != nil ? nil : chat.runtime,
                             onAnswer: pending != nil ? { chat.setAsideRequestID = nil } : openInRuntime)
             }
             if who == "mate" {
                 BoardInboxTray(board: board, maxHeight: ChatDockHeights.tray(panel: panelHeight, hasForm: form != nil))
+                    .modifier(ChatLinkScope(boardID: board.id))
             }
             Rectangle().fill(Theme.hairline).frame(height: 1)
             if let form {
                 RequestForm(request: form, who: who, maxHeight: ChatDockHeights.form(panel: panelHeight),
-                            send: { try await chat.respond(form, $0) }, openInT3: openInRuntime,
+                            send: {
+                                try await chat.respond(form, $0)
+                                if let id = agentCard?.id { Task { await agents.refresh(cardID: id) } }
+                            }, openInT3: openInRuntime,
                             writeMessage: { chat.setAsideRequestID = form.id; focusRequest += 1 })
                     .id(form.id)
             } else {
@@ -1100,8 +1140,19 @@ struct MateConversation: View {
     private func showEarlier(_ proxy: ScrollViewProxy) {
         setPinned(false)
         guard let first = window.showEarlier(in: chat.items) else { return }
-        scrollCoalescer.schedule { proxy.scrollTo(first, anchor: .top) }
+        // The item may be folded into a block with earlier ones now: scroll to the block.
+        let items = chat.items
+        let block = blocks(items).first { $0.contains(first) }?.id ?? first
+        scrollCoalescer.schedule { proxy.scrollTo(block, anchor: .top) }
     }
+
+    /// The items shown, with the work between messages folded. Items that draw a canvas stay on their own.
+    private func blocks(_ items: [TranscriptItem]) -> [TranscriptBlock] {
+        let inline = MateTranscript.inlineCanvases(items).filter { shows(canvas: $0.value) }
+        return TranscriptBlock.group(items[window.start(in: items)...], standalone: Set(inline.keys))
+    }
+
+    private func shows(canvas id: String) -> Bool { board.boardCanvases.contains { $0.id == id } }
 
     private func scheduleScrollToBottom(_ proxy: ScrollViewProxy) {
         scrollCoalescer.schedule {
@@ -1115,7 +1166,7 @@ struct MateConversation: View {
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 14) {
                     if !chat.loaded {
                         ForEach(0..<3, id: \.self) { i in
                             RoundedRectangle(cornerRadius: 10).fill(Theme.card)
@@ -1143,15 +1194,20 @@ struct MateConversation: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    ForEach(items[hidden...]) { item in
-                        VStack(alignment: .leading, spacing: 8) {
-                            TranscriptRow(item: item, onOpenImage: { img in preview = PreviewTarget(url: img.url, name: img.name) })
-                                .equatable()
-                            if case .tool(let t) = item.kind, let page = t.page {
-                                InlineHTMLCard(page: page)
-                            }
-                            if let canvasID = inline[item.id], board.boardCanvases.contains(where: { $0.id == canvasID }) {
-                                InlineCanvasCard(board: board, canvasID: canvasID, openCanvas: openCanvas)
+                    ForEach(blocks(items)) { block in
+                        switch block {
+                        case .activity(let steps):
+                            ActivityRow(items: steps).equatable()
+                        case .item(let item):
+                            VStack(alignment: .leading, spacing: 8) {
+                                TranscriptRow(item: item, onOpenImage: { img in preview = PreviewTarget(url: img.url, name: img.name) })
+                                    .equatable()
+                                if case .tool(let t) = item.kind, let page = t.page {
+                                    InlineHTMLCard(page: page)
+                                }
+                                if let canvasID = inline[item.id], shows(canvas: canvasID) {
+                                    InlineCanvasCard(board: board, canvasID: canvasID, openCanvas: openCanvas)
+                                }
                             }
                         }
                     }
@@ -1179,7 +1235,7 @@ struct MateConversation: View {
                         .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
-                .padding(12)
+                .padding(.horizontal, 14).padding(.vertical, 12)
                 // On the padded stack, so scrolling to its bottom edge reaches the real end of the content.
                 .id("bottom")
             }
@@ -1269,7 +1325,7 @@ struct MateConversation: View {
 
     private var composer: some View {
         @Bindable var chat = chat
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 8) {
                 if !chat.draftImages.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -1286,7 +1342,7 @@ struct MateConversation: View {
                     if chat.draft.isEmpty {
                         Text(!chat.draftImages.isEmpty ? "Add a message, or just send the images"
                              : chat.needsInput ? "Message the \(who) (waits until you've answered)…"
-                             : (chat.isActive && chat.runtime != .rex) ? "Message the \(who) (queued until this turn ends)…" : "Message the \(who)…")
+                             : (chat.isActive && chat.runtime != .rex) ? "Message the \(who) (queued until this turn ends)…" : "Message the \(who), @ for a card…")
                             .uiFont(size: 12.5).foregroundStyle(Theme.textFaint)
                             .padding(.leading, 4).padding(.top, 1)
                             .allowsHitTesting(false)
@@ -1305,32 +1361,42 @@ struct MateConversation: View {
                         .frame(height: composerHeight)
                 }
             }
-            .padding(8)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(composerFocused && !chat.isActive ? Theme.accent.opacity(0.55) : Theme.hairlineStrong, lineWidth: 0.75))
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Button(action: pickImages) {
-                    Image(systemName: "paperclip").foregroundStyle(Theme.textDim)
+                    Image(systemName: "paperclip").uiFont(size: 12.5).foregroundStyle(Theme.textDim)
                 }
                 .buttonStyle(.plain)
                 .help("Attach images (or paste ⌘V / drag them in)")
-                Text("⏎ send · ⇧⏎ new line · @ a card").uiFont(.caption2).foregroundStyle(Theme.textFaint)
+                .accessibilityLabel("Attach images")
                 Button(action: copyDebug) {
-                    Image(systemName: copiedDebug ? "checkmark" : "ladybug").uiFont(size: 9)
+                    Image(systemName: copiedDebug ? "checkmark" : "ladybug").uiFont(size: 10)
                         .foregroundStyle(copiedDebug ? Theme.green : Theme.textFaint)
                 }
                 .buttonStyle(.plain)
                 .help("Copy debug info (inbox state, digests, recent chat) to paste into a bug report")
+                .accessibilityLabel("Copy debug info")
+                .opacity(agentCard == nil && (composerHovered || copiedDebug) ? 1 : 0)   // the report is about the mate
+                .disabled(agentCard != nil)
                 Spacer()
                 Button(action: send) {
-                    Label("Send", systemImage: "paperplane.fill")
+                    Image(systemName: "arrow.up").uiFont(size: 11.5, weight: .bold)
+                        .foregroundStyle(canSend ? Theme.accentForeground : Theme.textFaint)
+                        .frame(width: 24, height: 24)
+                        .background(canSend ? Theme.accent : Theme.ink.opacity(0.08), in: Circle())
+                        .contentShape(Circle())
                 }
-                .buttonStyle(CardButtonStyle(prominent: true))
+                .buttonStyle(.plain)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!canSend)
+                .help("Send (⏎). ⇧⏎ starts a new line.")
+                .accessibilityLabel("Send")
             }
         }
+        .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 8)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12)
+            .strokeBorder(composerFocused && !chat.isActive ? Theme.accent.opacity(0.55) : Theme.hairlineStrong, lineWidth: 0.75))
+        .onHover { composerHovered = $0 }
         .padding(10)
     }
 
@@ -1503,6 +1569,9 @@ struct MateConversation: View {
         Task {
             // If T3 refuses it, put the words back so nothing typed is lost.
             let ok = await chat.send(text, images: imgs, note: note)
+            if ok, let id = agentCard?.id {
+                await agents.userMessaged(cardID: id, message: MateAttachments.messageText(text, images: imgs))
+            }
             if ok, !pending.isEmpty {
                 store.markInboxDigested(Set(pending.map(\.id)), boardID: boardID)
             } else if !ok, chat.draft.isEmpty, chat.draftImages.isEmpty {
@@ -1560,6 +1629,8 @@ struct RunStateBar: View {
     var queued = 0
     /// The button shown while the agent waits for the user.
     var answerLabel = "Answer in T3"
+    /// The app that button opens, when it leaves Clawban.
+    var answerRuntime: AgentRuntimeKind?
     var onAnswer: (() -> Void)?
 
     var body: some View {
@@ -1574,7 +1645,9 @@ struct RunStateBar: View {
                     HStack(spacing: 0) {
                         row(PulseDot(color: Theme.amber, size: 6), "Waiting for your answer", Theme.amber)
                         if let onAnswer {
-                            Button(answerLabel, action: onAnswer)
+                            Button(action: onAnswer) {
+                                if let answerRuntime { AgentOpenLabel(runtime: answerRuntime, text: answerLabel) } else { Text(answerLabel) }
+                            }
                                 .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
                                 .padding(.trailing, 12).padding(.vertical, 4)
                         }

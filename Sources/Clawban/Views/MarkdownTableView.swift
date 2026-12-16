@@ -7,6 +7,9 @@ enum InlineMarkdown {
             ?? AttributedString(s)
     }
 
+    /// `s` without its markdown marks, for one-line labels.
+    static func plain(_ s: String) -> String { String(render(s).characters) }
+
     /// `render`, with `code` spans set in a monospaced font a little smaller than `size` on a faint backing.
     @MainActor
     static func styled(_ s: String, size: CGFloat) -> AttributedString {

@@ -32,7 +32,7 @@ final class CommandKey {
     }
 }
 
-/// Holding ⌘ over a card while the mate panel is open fades in "Click to add to the mate chat".
+/// Holding ⌘ over a card while the mate panel is open fades in "Click to add to the chat".
 struct MateMentionHint: ViewModifier {
     var active: Bool
     @State private var hovering = false
@@ -47,7 +47,7 @@ struct MateMentionHint: ViewModifier {
                     ZStack {
                         RoundedRectangle(cornerRadius: 9).fill(Theme.card.opacity(0.88))
                         RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.accent.opacity(0.7), lineWidth: 1.5)
-                        Label("Click to add to the mate chat", systemImage: "at")
+                        Label("Click to add to the chat", systemImage: "at")
                             .uiFont(size: 12.5, weight: .semibold)
                             .foregroundStyle(Theme.accent)
                     }
@@ -60,12 +60,17 @@ struct MateMentionHint: ViewModifier {
 }
 
 extension Navigator {
-    /// ⌘-click on a card or mission link (in the chat, a canvas or the inbox) with the mate panel open: mention it in
+    /// ⌘-click on a card, mission, Linear issue or PR link (in the chat, a canvas or the inbox) with the mate panel open: mention it in
     /// the composer instead of opening it. Returns true when it did.
     @discardableResult
     static func mentionIfCommandHeld(_ url: URL, store: AppStore? = nil) -> Bool {
         guard let store = store ?? Self.store, store.matePanelOpen,
-              NSEvent.modifierFlags.contains(.command), let link = DeepLink(url: url) else { return false }
+              NSEvent.modifierFlags.contains(.command) else { return false }
+        guard let link = DeepLink(url: url) else {
+            guard let card = card(for: url, store: store) else { return false }
+            mention(card.id, boardID: card.boardID, store: store)
+            return true
+        }
         switch link {
         case .card(let id):
             guard let card = store.card(id) else { return false }
@@ -76,6 +81,17 @@ extension Navigator {
         default: return false
         }
         return true
+    }
+
+    /// The card a Linear issue or GitHub PR link is about: the chat links straight to those.
+    static func card(for url: URL, store: AppStore) -> Card? {
+        if let issue = LinearOpener.identifier(fromURL: url.absoluteString) {
+            let matches = store.data.cards.filter {
+                !$0.pendingArchive && $0.linearIssue?.identifier.caseInsensitiveCompare(issue) == .orderedSame
+            }
+            return matches.first { $0.boardID == store.selectedBoardID } ?? matches.first
+        }
+        return PROpener.parse(url.absoluteString) == nil ? nil : store.cardWithPR(url.absoluteString)
     }
 
     /// Asks the open chat to mention the card at its cursor; the Canvas tab has no composer, so it shows the chat.

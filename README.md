@@ -99,6 +99,7 @@ xcodebuild -project Clawban.xcodeproj -scheme Clawban test \
   -derivedDataPath build/DerivedData \
   CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
 open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo      # staged T3 demo board
+open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo -demo-chat  # … with a staged mate chat
 open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo-rex  # staged Rex demo board
 ```
 

@@ -16,6 +16,13 @@ struct T3Logo: View {
         return nil
     }()
 
+    /// Sized itself, since menus ignore a view's frame and draw the image at its own size.
+    @MainActor static func image(_ size: CGFloat) -> NSImage? {
+        guard let copy = icon?.copy() as? NSImage else { return nil }
+        copy.size = NSSize(width: size, height: size)
+        return copy
+    }
+
     var body: some View {
         if let icon = Self.icon {
             Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size)
