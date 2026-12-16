@@ -1,0 +1,178 @@
+import SwiftUI
+import AppKit
+
+// The claw from the app icon, as one flat mark. It means "something has hold of this card": the user, while they drag
+// it, or an agent, while it works. Keep it to that; it isn't decoration.
+
+/// The claw's lines in a 24 × 24 box, y down. `open` is 0 for closed on something, 1 for wide open.
+enum ClawGeometry {
+    static let box: CGFloat = 24
+    /// How thick the arms are drawn, in box units.
+    static let lineWidth: CGFloat = 2.6
+
+    static func transform(in rect: CGRect) -> CGAffineTransform {
+        let s = min(rect.width, rect.height) / box
+        return CGAffineTransform(translationX: rect.midX - box / 2 * s, y: rect.midY - box / 2 * s).scaledBy(x: s, y: s)
+    }
+
+    /// The cable's end and the head the arms hang from; filled.
+    static func head() -> CGPath {
+        let p = CGMutablePath()
+        p.addRect(CGRect(x: 10.9, y: 0, width: 2.2, height: 4))
+        p.addRoundedRect(in: CGRect(x: 7.5, y: 3, width: 9, height: 6.4), cornerWidth: 2.6, cornerHeight: 2.6)
+        return p
+    }
+
+    /// Both arms, shoulder to elbow to tip; stroked. Each turns around its shoulder.
+    static func arms(open: CGFloat) -> CGPath {
+        let p = CGMutablePath()
+        for side: CGFloat in [-1, 1] {
+            let shoulder = CGPoint(x: 12 + side * 3, y: 9)
+            let angle = -side * open * 0.42
+            func turned(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                let dx = side * x, dy = y
+                return CGPoint(x: shoulder.x + dx * cos(angle) - dy * sin(angle),
+                               y: shoulder.y + dx * sin(angle) + dy * cos(angle))
+            }
+            p.move(to: shoulder)
+            p.addLine(to: turned(4.2, 4.6))
+            p.addLine(to: turned(0.6, 12))
+        }
+        return p
+    }
+}
+
+private struct ClawHead: Shape {
+    func path(in rect: CGRect) -> Path { Path(ClawGeometry.head()).applying(ClawGeometry.transform(in: rect)) }
+}
+
+private struct ClawArms: Shape {
+    var open: CGFloat
+    var animatableData: CGFloat {
+        get { open }
+        set { open = newValue }
+    }
+    func path(in rect: CGRect) -> Path { Path(ClawGeometry.arms(open: open)).applying(ClawGeometry.transform(in: rect)) }
+}
+
+// MARK: Carrying a card
+
+/// The claw that carries a dragged card: closes on the card's top edge as it lifts, opens as it lands.
+struct CarryingClaw: View {
+    /// The card is springing into its place: let go.
+    var releasing: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var closed = false
+
+    static let size: CGFloat = 46
+    /// How far the box reaches over the card's edge; the tips end about 6 pt above its bottom.
+    static let grip: CGFloat = 14
+    private static let cable: CGFloat = 34
+
+    /// The top of the cable, in the card's unit space: what the card swings from.
+    static func pivot(cardHeight: CGFloat) -> UnitPoint {
+        UnitPoint(x: 0.5, y: (grip - size - cable) / max(cardHeight, 1))
+    }
+
+    var body: some View {
+        let open: CGFloat = releasing || !(closed || reduceMotion) ? 1 : 0
+        VStack(spacing: 0) {
+            LinearGradient(colors: [Theme.accent.opacity(0), Theme.accent], startPoint: .top, endPoint: .bottom)
+                .frame(width: Self.size / ClawGeometry.box * 2.2, height: Self.cable)
+            ZStack {
+                ClawArms(open: open)
+                    .stroke(style: StrokeStyle(lineWidth: ClawGeometry.lineWidth * Self.size / ClawGeometry.box,
+                                               lineCap: .round, lineJoin: .round))
+                ClawHead()
+            }
+            .foregroundStyle(Theme.accent)
+            .frame(width: Self.size, height: Self.size)
+        }
+        .compositingGroup()
+        .shadow(color: .black.opacity(Theme.shadowOpacity(0.35)), radius: 4, y: 2)
+        .opacity(releasing ? 0 : 1)
+        .offset(y: Self.grip - Self.size - Self.cable)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear { withAnimation(.spring(response: 0.28, dampingFraction: 0.62)) { closed = true } }
+    }
+}
+
+// MARK: An agent has the card
+
+/// A small claw on a card an agent has. It works (opens and closes) while the agent runs and just holds on while the
+/// agent waits for something. Core Animation, like the other looping effects, so it costs the main thread nothing.
+struct AgentClaw: NSViewRepresentable {
+    var working = true
+    var color: Color = Theme.textDim
+    var size: CGFloat = 14
+
+    func makeNSView(context: Context) -> AgentClawView { AgentClawView(frame: .zero) }
+
+    func updateNSView(_ view: AgentClawView, context: Context) {
+        view.configure(color: NSColor(color).cgColor, working: working)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: AgentClawView, context: Context) -> CGSize? {
+        CGSize(width: size, height: size)
+    }
+}
+
+final class AgentClawView: EffectView {
+    private let head = CAShapeLayer()
+    private let arms = CAShapeLayer()
+    private var working = false
+
+    override var isFlipped: Bool { true }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        arms.fillColor = nil
+        arms.lineCap = .round
+        arms.lineJoin = .round
+        layer?.addSublayer(arms)
+        layer?.addSublayer(head)
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func configure(color: CGColor, working: Bool) {
+        head.fillColor = color
+        arms.strokeColor = color
+        guard self.working != working else { return }
+        self.working = working
+        restart()
+    }
+
+    private func path(open: CGFloat) -> CGPath? {
+        var t = ClawGeometry.transform(in: bounds)
+        return ClawGeometry.arms(open: open).copy(using: &t)
+    }
+
+    override func layoutEffect() {
+        var t = ClawGeometry.transform(in: bounds)
+        head.path = ClawGeometry.head().copy(using: &t)
+        arms.path = path(open: 0)
+        arms.lineWidth = ClawGeometry.lineWidth * min(bounds.width, bounds.height) / ClawGeometry.box
+        restart()  // The loop holds paths in the old size.
+    }
+
+    private func restart() {
+        arms.removeAnimation(forKey: "grab")
+        startAnimations()
+    }
+
+    override func startAnimations() {
+        guard working, bounds.width > 0, arms.animation(forKey: "grab") == nil,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let a = CABasicAnimation(keyPath: "path")
+        a.fromValue = path(open: 0)
+        a.toValue = path(open: 1)
+        a.duration = 0.75
+        a.autoreverses = true
+        a.repeatCount = .infinity
+        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        arms.add(a, forKey: "grab")
+    }
+}
