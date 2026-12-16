@@ -598,7 +598,7 @@ final class ToolRouter {
                  required: ["card"]),
             tool("clawban_board_status",
                  "Compact progress report for a board: cards per column, running agents, agents waiting on the user, "
-                 + "open and merged PRs, failed agents, blocked and overdue cards. Hands-off cards (the user handles them) are listed separately without agent details. The mate's main tool: follow up "
+                 + "\"your turn\" cards (the agent finished and handed the work back), open and merged PRs, failed agents, blocked and overdue cards. Hands-off cards (the user handles them) are listed separately without agent details. The mate's main tool: follow up "
                  + "with clawban_read_agent (an agent's status, PRs, recent messages and questions to the user), "
                  + "clawban_send_to_agent (steer a card's agent), clawban_answer_agent (pass on the user's answer to an "
                  + "agent's question), clawban_settle_thread and clawban_detach_agent.",
@@ -1023,7 +1023,12 @@ final class ToolRouter {
         let pool = store.data.cards.filter { !$0.pendingArchive && (board == nil || $0.boardID == board!.id) }
         if let url = URL(string: raw), case .card(let id)? = DeepLink(url: url), let c = pool.first(where: { $0.id == id }) { return c }
         if let id = UUID(uuidString: raw), let c = pool.first(where: { $0.id == id }) { return c }
-        if let c = pool.first(where: { $0.linearIssue?.identifier.caseInsensitiveCompare(raw) == .orderedSame }) { return c }
+        // The same issue can be on several boards (a new "Due today" board each day): prefer a live board, then the newest card.
+        let issue = pool.filter { $0.linearIssue?.identifier.caseInsensitiveCompare(raw) == .orderedSame }
+        if let c = issue.max(by: { a, b in
+            let live = { (c: Card) in self.store.board(c.boardID).map { !$0.isCompleted } ?? false }
+            return (live(a) ? 1 : 0, a.createdAt) < (live(b) ? 1 : 0, b.createdAt)
+        }) { return c }
         if let ref = GitHubRef.parse(raw) {
             let found = pool.filter { ref.matches($0) }
             if found.count == 1 { return found[0] }
@@ -2180,6 +2185,7 @@ final class ToolRouter {
         let counts = b.columns.filter { !$0.hidden }.map { col in (col.name, allCards.filter { $0.columnID == col.id }.count) }
         let running = cards.filter { $0.agent?.status.isActive == true && $0.agent?.needsInput != true }
         let waiting = cards.filter { $0.agent?.needsInput == true }
+        let yourTurn = cards.filter { b.awaitsUser($0) }
         let failed = cards.filter { $0.agent?.status.isFinishedBadly == true }
         let prs = cards.flatMap { c in (c.agent?.pullRequests ?? []).map { (c, $0) } }
         let openPRs = prs.filter { $0.1.state == "open" }
@@ -2195,6 +2201,12 @@ final class ToolRouter {
         }
         section("Running agents", running.map { "\(label($0)) [\(columnName($0, b))]" })
         section("Waiting on the user", waiting.map { "\(label($0)) — \($0.agent?.link ?? "")" })
+        section("Your turn (the agent finished and handed the work back; it is idle until someone messages it)", yourTurn.map { c in
+            let covered = b.openInbox.contains { $0.linkedCardID == c.id }
+            return "\(label(c)) [\(columnName(c, b))]" + (covered ? " (in the Inbox)" : " (not in the Inbox)")
+                + (c.agent?.lastFinishedAt.map { ", finished \(InboxActions.duration(Date.now.timeIntervalSince($0))) ago" } ?? "")
+                + " \(DeepLink.card(c.id).string)"
+        })
         section("Agents that stopped badly", failed.map { c in
             "\(label(c)): \(c.agent?.status.rawValue ?? "")" + (c.agent?.failure.map { " — \(MateNotifications.oneLine($0, limit: 200))" } ?? "")
         })
@@ -2215,7 +2227,7 @@ final class ToolRouter {
                 + (item.cardID.flatMap { store.card($0) }.map { " (\(label($0)))" } ?? "") + " — \(InboxActions.age(of: item, now: .now)) old"
         })
         section("Hands-off (the user handles these; do not act on them)", handsOff.map { "\(label($0)) [\(columnName($0, b))] \(DeepLink.card($0.id).string)" })
-        if running.isEmpty && waiting.isEmpty && failed.isEmpty { lines.append("No agents running.") }
+        if running.isEmpty && waiting.isEmpty && yourTurn.isEmpty && failed.isEmpty { lines.append("No agents running.") }
         if let e = b.linear?.lastSyncError { lines.append("Linear sync error: \(e)") }
         if !b.linkedCanvases.isEmpty {
             lines.append("Board canvas (the tracking page; keep it current): "
@@ -2232,6 +2244,7 @@ final class ToolRouter {
             "board": b.name,
             "counts": Dictionary(counts, uniquingKeysWith: { a, _ in a }),
             "running": running.map(\.id.uuidString), "waiting": waiting.map(\.id.uuidString),
+            "your_turn": yourTurn.map(\.id.uuidString),
             "failed": failed.map(\.id.uuidString), "open_prs": openPRs.count, "merged_prs": mergedPRs.count,
             "blocked": blocked.map(\.id.uuidString), "overdue": overdue.map(\.id.uuidString),
             "hands_off": handsOff.map(\.id.uuidString), "hands_off_note": Self.handsOffNote,

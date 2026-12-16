@@ -65,6 +65,43 @@ final class T3ThreadStateTests: XCTestCase {
         XCTAssertEqual(reader.disagreements, 0)
     }
 
+    /// The database has no message text: a run that just ended must be read from the CLI, or the "agent finished" event
+    /// quotes whatever the agent said at the last CLI read (PLA-1825: "I'm checking one detail before writing the plan"
+    /// instead of the plan).
+    func testReaderReadsTheCLIWhenTheStatusChanges() async throws {
+        let reader = T3ThreadReader()
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        var status = AgentStatus.running
+        var cliCalls = 0
+        let cli: (String) async throws -> T3ThreadSnapshot = { _ in
+            cliCalls += 1
+            var s = self.snap(status)
+            s.lastAssistantMessage = status == .running ? "Checking one detail first." : "Here's the plan."
+            return s
+        }
+        let db: (String) -> T3ThreadSnapshot? = { _ in self.snap(status) }
+        _ = try await reader.read(threadID: "t", now: t0, database: db, cli: cli)
+        _ = try await reader.read(threadID: "t", now: t0 + 10, database: db, cli: cli)
+        XCTAssertEqual(cliCalls, 1, "Same status: the database")
+        status = .completed
+        let ended = try await reader.read(threadID: "t", now: t0 + 20, database: db, cli: cli)
+        XCTAssertEqual(cliCalls, 2, "The run ended: the CLI, for the message it ended on")
+        XCTAssertEqual(ended.lastAssistantMessage, "Here's the plan.")
+        _ = try await reader.read(threadID: "t", now: t0 + 30, database: db, cli: cli)
+        XCTAssertEqual(cliCalls, 2, "Still completed: back to the database")
+    }
+
+    func testALastingDisagreementDoesNotReadTheCLIEveryPoll() async throws {
+        let reader = T3ThreadReader()
+        let t0 = Date(timeIntervalSince1970: 1_000_000)
+        var cliCalls = 0
+        let cli: (String) async throws -> T3ThreadSnapshot = { _ in cliCalls += 1; return self.snap(.running) }
+        let db: (String) -> T3ThreadSnapshot? = { _ in self.snap(.completed) }
+        _ = try await reader.read(threadID: "t", now: t0, database: db, cli: cli)
+        _ = try await reader.read(threadID: "t", now: t0 + 10, database: db, cli: cli)
+        XCTAssertEqual(cliCalls, 1)
+    }
+
     func testReaderFallsBackToTheCLIAndTrustsItOnDisagreement() async throws {
         let reader = T3ThreadReader()
         let t0 = Date(timeIntervalSince1970: 1_000_000)

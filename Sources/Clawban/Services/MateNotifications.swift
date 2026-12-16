@@ -197,7 +197,12 @@ struct MateNotifications {
                 + ". The agent has it; just note it, don't repeat it to the agent"
         case .prOpened(let pr): return "agent opened PR #\(pr.number) \(pr.url)"
         case .prMerged(let pr): return "PR #\(pr.number) was merged"
-        case .completed(let m): return "agent finished" + quoted(m)
+        case .completed(let m):
+            let last = m.map { " — \"\(oneLine($0, limit: 1500))\"" } ?? ""
+            return "agent finished" + last + ". Its run has ended, so it is doing nothing until someone messages it. "
+                + "Read it (`clawban_read_agent`) before deciding: the quote may be cut. If it ends with a plan, a proposal or "
+                + "questions for the user, it is waiting on them: bring it to them. If it stopped partway, saying what it "
+                + "would do next, send it on with `clawban_send_to_agent`. Otherwise move the plan on"
         case .stopped(let s): return s == .missing ? "agent's thread is missing" : "agent stopped (\(s.rawValue))"
         case .prReady(let pr, let title):
             return "PR #\(pr.number)\(titled(title)) is green and ready for review: \(pr.url). Clawban has already told the "
@@ -241,9 +246,12 @@ struct MateNotifications {
 
     /// One line per card event, e.g. `[Clawban] PLA-1 "Title": agent needs your input — "…". Card: clawban://card/<id>.`
     static func line(for card: Card, _ event: MateEvent) -> String {
+        line(for: card, text: describe(event, runtime: card.agent?.effectiveRuntime ?? .t3))
+    }
+
+    static func line(for card: Card, text: String) -> String {
         let id = card.linearIssue.map { "\($0.identifier) " } ?? ""
-        let runtime = card.agent?.effectiveRuntime ?? .t3
-        return "[Clawban] \(id)\"\(oneLine(card.title, limit: 60))\": \(describe(event, runtime: runtime)). Card: \(DeepLink.card(card.id).string)."
+        return "[Clawban] \(id)\"\(oneLine(card.title, limit: 60))\": \(text). Card: \(DeepLink.card(card.id).string)."
     }
 
     /// The thread to message about this card's agent: the board's minion when it has one, else its mate. Nil when
