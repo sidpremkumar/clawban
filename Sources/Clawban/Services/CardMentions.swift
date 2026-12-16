@@ -97,6 +97,11 @@ enum CardMentions {
     /// `text` with the card's reference put at `cursor` (⌘-click on a card), spaced from the words around it, and the
     /// cursor after it. A cursor past the end (or none) appends.
     static func insert(_ card: Card, into text: String, at cursor: Int?) -> (text: String, cursor: Int) {
+        insert(reference: reference(for: card), into: text, at: cursor)
+    }
+
+    /// The same for any reference (a card's or a mission's).
+    static func insert(reference: String, into text: String, at cursor: Int?) -> (text: String, cursor: Int) {
         let ns = text as NSString
         let at = min(max(cursor ?? ns.length, 0), ns.length)
         func isSpace(_ i: Int) -> Bool {
@@ -105,18 +110,54 @@ enum CardMentions {
         }
         let before = at > 0 && !isSpace(at - 1) ? " " : ""
         let after = at < ns.length && isSpace(at) ? "" : " "
-        let insertion = before + reference(for: card) + after
+        let insertion = before + reference + after
         let result = ns.replacingCharacters(in: NSRange(location: at, length: 0), with: insertion)
         return (result, at + (insertion as NSString).length)
     }
 
     /// `text` with the `@query` at `range` replaced by the reference and a space, and the cursor after it.
     static func insert(_ card: Card, into text: String, replacing range: NSRange) -> (text: String, cursor: Int) {
+        insert(reference: reference(for: card), into: text, replacing: range)
+    }
+
+    /// The same for any reference (a card's or a mission's).
+    static func insert(reference: String, into text: String, replacing range: NSRange) -> (text: String, cursor: Int) {
         let ns = text as NSString
-        let insertion = reference(for: card) + " "
+        let insertion = reference + " "
         var end = range.location + range.length
         if end < ns.length, ns.character(at: end) == UInt16(UInt8(ascii: " ")) { end += 1 }
         let result = ns.replacingCharacters(in: NSRange(location: range.location, length: end - range.location), with: insertion)
         return (result, range.location + (insertion as NSString).length)
+    }
+}
+
+/// `@` completion for missions: the open missions of the board, ranked by how the query matches their title or goal.
+/// The reference is a markdown link to `clawban://mission/<id>`; the mate reads the id and passes it to
+/// `clawban_update_mission` and the other mission tools.
+enum MissionMentions {
+    /// Open missions matching `query` (all of them for an empty one), best match first, then in board order.
+    static func search(_ missions: [Mission], query: String, limit: Int = 3) -> [Mission] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let words = q.split(separator: " ").map(String.init)
+        var scored: [(mission: Mission, score: Int, order: Int)] = []
+        for (order, m) in missions.enumerated() where m.isOpen {
+            let title = m.title.lowercased()
+            let score: Int
+            if q.isEmpty { score = 0 }
+            else if title.hasPrefix(q) { score = 1 }
+            else if words.allSatisfy({ title.contains($0) }) { score = 2 }
+            else if words.allSatisfy({ m.goal.lowercased().contains($0) }) { score = 3 }
+            else if "mission".hasPrefix(q) { score = 4 }
+            else { continue }
+            scored.append((m, score, order))
+        }
+        return scored.sorted { ($0.score, $0.order) < ($1.score, $1.order) }.prefix(limit).map(\.mission)
+    }
+
+    /// What goes in the message, e.g. `[Mission: Offline mode](clawban://mission/<id>)`.
+    static func reference(for mission: Mission) -> String {
+        let label = "Mission: " + MateNotifications.oneLine(mission.title, limit: 60)
+        let safe = label.replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
+        return "[\(safe)](\(DeepLink.mission(mission.id).string))"
     }
 }

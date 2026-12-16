@@ -110,7 +110,7 @@ enum MateSession {
         if role != .minion { p += "\n\n" + drawInChat + "\n\n" + chatBudget + "\n\n" + showBoard }
         p += "\n\n" + multiStepCards
         p += "\n\n" + watchPRs
-        if role != .minion { p += "\n\n" + missions + "\n\n" + missionCanvas + "\n\n" + relayAgentQuestions }
+        if role != .minion { p += "\n\n" + missions + "\n\n" + missionCanvas + "\n\n" + missionMentions + "\n\n" + relayAgentQuestions }
         p += "\n\n" + startLine(role)
         p += MateInstructions.section(board)
         return p
@@ -334,6 +334,14 @@ enum MateSession {
         the plan is submitted, and stages open and merge: the goal in one line, a diagram of the stages and how they \
         connect, the decisions so far, what's assumed, and where it stands. Reuse its id (`canvas` in the mission's \
         info) so it updates in place. Keep chat replies short and point to the canvas for the whole plan.
+        """
+
+    static let missionMentions = """
+        **Mentioned missions.** The user can @-mention a mission, or ⌘-click its tab, which puts a link like \
+        `[Mission: Offline mode](clawban://mission/<id>)` in their message. That mission is what they mean: pass the \
+        id as `mission` to `clawban_update_mission` and the other mission tools, and read it first if you aren't on it. \
+        A mention doesn't switch missions by itself. When you point the user at a mission, link it the same way \
+        (`clawban://mission/<id>`, the `link` in the mission's info) and the app opens it.
         """
 
     static let missions = """

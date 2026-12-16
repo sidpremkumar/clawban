@@ -994,7 +994,7 @@ struct MateConversation: View {
     @State private var copiedDebug = false
     // `@` completion: cards by identifier, title, PR or branch
     @State private var mention: CardMentions.Token?
-    @State private var mentionMatches: [CardMentions.Match] = []
+    @State private var mentionMatches: [MentionRow] = []
     @State private var mentionHighlight = 0
     @State private var dismissedMentionAt: Int?
     /// The composer's last cursor (markdown offset): where a ⌘-clicked card goes.
@@ -1350,13 +1350,35 @@ struct MateConversation: View {
             if !mentionMatches.isEmpty { mentionMatches = [] }
             return
         }
-        mentionMatches = CardMentions.search(store.data.cards, query: token.query, boardID: board.id,
-                                             details: { agents.prs.details($0) },
-                                             column: { card in
-                                                 guard let b = store.board(card.boardID),
-                                                       let i = b.columns.firstIndex(where: { $0.id == card.columnID }) else { return nil }
-                                                 return (i, b.columns[i])
-                                             })
+        let missions = MissionMentions.search(board.allMissions, query: token.query).map(MentionRow.mission)
+        let cards = CardMentions.search(store.data.cards, query: token.query, boardID: board.id,
+                                        details: { agents.prs.details($0) },
+                                        column: { card in
+                                            guard let b = store.board(card.boardID),
+                                                  let i = b.columns.firstIndex(where: { $0.id == card.columnID }) else { return nil }
+                                            return (i, b.columns[i])
+                                        }).map(MentionRow.card)
+        mentionMatches = missions + cards
+    }
+
+    /// One line of the `@` picker: a mission of this board, or a card.
+    enum MentionRow: Identifiable {
+        case mission(Mission)
+        case card(CardMentions.Match)
+
+        var id: UUID {
+            switch self {
+            case .mission(let m): m.id
+            case .card(let m): m.card.id
+            }
+        }
+
+        var reference: String {
+            switch self {
+            case .mission(let m): MissionMentions.reference(for: m)
+            case .card(let m): CardMentions.reference(for: m.card)
+            }
+        }
     }
 
     private func handleKey(_ key: ComposerTextView.ComposerKey) -> Bool {
@@ -1373,17 +1395,25 @@ struct MateConversation: View {
         switch key {
         case .up: mentionHighlight = max(mentionHighlight - 1, 0)
         case .down: mentionHighlight = min(mentionHighlight + 1, mentionMatches.count - 1)
-        case .submit, .tab: if mentionMatches.indices.contains(mentionHighlight) { choose(mentionMatches[mentionHighlight].card) }
+        case .submit, .tab: if mentionMatches.indices.contains(mentionHighlight) { choose(mentionMatches[mentionHighlight]) }
         case .escape: dismissedMentionAt = mention?.range.location
         }
         return true
     }
 
-    /// A card ⌘-clicked on the board: mention it where the cursor was.
+    /// A card or mission ⌘-clicked: mention it where the cursor was.
     private func insertClickedCard(_ request: MateMentionRequest?) {
-        guard let request, let card = store.card(request.cardID) else { return }
+        guard let request else { return }
+        let reference: String
+        if let id = request.cardID, let card = store.card(id) {
+            reference = CardMentions.reference(for: card)
+        } else if let id = request.missionID, let mission = board.allMissions.first(where: { $0.id == id }) {
+            reference = MissionMentions.reference(for: mission)
+        } else {
+            return
+        }
         store.mateMentionRequest = nil
-        let result = CardMentions.insert(card, into: chat.draft, at: lastCursor)
+        let result = CardMentions.insert(reference: reference, into: chat.draft, at: lastCursor)
         chat.draft = result.text
         lastCursor = result.cursor
         cursorRequest = .init(location: result.cursor)
@@ -1392,9 +1422,9 @@ struct MateConversation: View {
         focusRequest += 1
     }
 
-    private func choose(_ card: Card) {
+    private func choose(_ row: MentionRow) {
         guard let mention else { return }
-        let result = CardMentions.insert(card, into: chat.draft, replacing: mention.range)
+        let result = CardMentions.insert(reference: row.reference, into: chat.draft, replacing: mention.range)
         chat.draft = result.text
         cursorRequest = .init(location: result.cursor)
         self.mention = nil
@@ -1404,31 +1434,17 @@ struct MateConversation: View {
 
     private var mentionList: some View {
         VStack(alignment: .leading, spacing: 1) {
-            ForEach(Array(mentionMatches.enumerated()), id: \.element.id) { i, m in
+            ForEach(Array(mentionMatches.enumerated()), id: \.element.id) { i, row in
                 HStack(spacing: 8) {
-                    Text(m.card.linearIssue?.identifier ?? "card")
-                        .uiFont(size: 11, weight: .medium, design: .monospaced)
-                        .foregroundStyle(Theme.textDim)
-                        .frame(minWidth: 52, alignment: .leading)
-                    Text(m.card.title).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
-                    Spacer(minLength: 0)
-                    if let col = m.column {
-                        let tint = Theme.accent(for: col)
-                        Text(col.name)
-                            .uiFont(size: 10, weight: .semibold).foregroundStyle(tint).lineLimit(1)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(tint.opacity(0.16), in: Capsule())
-                    }
-                    if let d = m.detail {
-                        Text(d).uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
-                    } else if m.card.boardID != board.id, let b = store.board(m.card.boardID) {
-                        Text(b.name).uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
+                    switch row {
+                    case .mission(let mission): missionRow(mission)
+                    case .card(let m): cardRow(m)
                     }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(i == mentionHighlight ? Theme.accent.opacity(0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
                 .contentShape(Rectangle())
-                .onTapGesture { choose(m.card) }
+                .onTapGesture { choose(row) }
                 .onHover { if $0 { mentionHighlight = i } }
             }
         }
@@ -1437,6 +1453,40 @@ struct MateConversation: View {
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
         .padding(.horizontal, 10)
+    }
+
+    @ViewBuilder private func missionRow(_ mission: Mission) -> some View {
+        Text("mission")
+            .uiFont(size: 11, weight: .medium, design: .monospaced)
+            .foregroundStyle(Theme.accent)
+            .frame(minWidth: 52, alignment: .leading)
+        Text(mission.title).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
+        Spacer(minLength: 0)
+        Text(mission.phase.label)
+            .uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.textDim).lineLimit(1)
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(Theme.textDim.opacity(0.16), in: Capsule())
+    }
+
+    @ViewBuilder private func cardRow(_ m: CardMentions.Match) -> some View {
+        Text(m.card.linearIssue?.identifier ?? "card")
+            .uiFont(size: 11, weight: .medium, design: .monospaced)
+            .foregroundStyle(Theme.textDim)
+            .frame(minWidth: 52, alignment: .leading)
+        Text(m.card.title).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
+        Spacer(minLength: 0)
+        if let col = m.column {
+            let tint = Theme.accent(for: col)
+            Text(col.name)
+                .uiFont(size: 10, weight: .semibold).foregroundStyle(tint).lineLimit(1)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(tint.opacity(0.16), in: Capsule())
+        }
+        if let d = m.detail {
+            Text(d).uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
+        } else if m.card.boardID != board.id, let b = store.board(m.card.boardID) {
+            Text(b.name).uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
+        }
     }
 
     private func send() {
