@@ -156,20 +156,16 @@ final class MateTranscriptLayoutTests: XCTestCase {
         (s.documentView?.frame.height ?? 0) - s.contentView.bounds.maxY
     }
 
-    /// Scrolls the way a trackpad does: wheel events to the scroll view. Moving its clip view directly isn't seen by
-    /// SwiftUI's scroll geometry on every macOS, so the transcript would never unpin.
+    /// Moves the clip view inside a live scroll, as a trackpad does. The live-scroll notifications matter: without
+    /// them SwiftUI can put its own offset back on the next content change. Synthetic wheel events don't work, since
+    /// they're dropped when the window isn't visible (a locked Mac).
     private func scroll(_ s: NSScrollView, to y: CGFloat) {
-        for _ in 0..<200 {
-            let left = s.contentView.bounds.minY - y   // > 0: up
-            guard abs(left) > 0.5 else { break }
-            let before = s.contentView.bounds.minY
-            let step = left > 0 ? min(left, 400) : max(left, -400)
-            let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(step.rounded()),
-                             wheel2: 0, wheel3: 0)!
-            if let e = NSEvent(cgEvent: cg) { s.scrollWheel(with: e) }
-            spin(0.02)
-            if s.contentView.bounds.minY == before { break }   // clamped at an edge
-        }
+        let center = NotificationCenter.default
+        center.post(name: NSScrollView.willStartLiveScrollNotification, object: s)
+        s.contentView.scroll(to: NSPoint(x: 0, y: y))
+        s.reflectScrolledClipView(s.contentView)
+        center.post(name: NSScrollView.didLiveScrollNotification, object: s)
+        center.post(name: NSScrollView.didEndLiveScrollNotification, object: s)
         spin(0.2)
     }
 
