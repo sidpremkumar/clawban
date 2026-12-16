@@ -280,6 +280,30 @@ final class ComposerNSTextView: NSTextView {
         pasteAsPlainText(sender)
     }
 
+    /// A plain-text NSTextView only reads string types, so with just an image on the clipboard (a screenshot, an
+    /// image copied from a browser, a file copied in Finder) Edit ▸ Paste is greyed out and ⌘V does nothing.
+    override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {
+        super.readablePasteboardTypes + [.png, .tiff, .fileURL]
+    }
+
+    /// ⌘V with an image on the clipboard attaches it, without waiting on the menu's validation.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if window?.firstResponder === self,
+           event.type == .keyDown,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+           event.charactersIgnoringModifiers?.lowercased() == "v",
+           let c = coordinator, MateAttachments.canRead(.general),
+           MainActor.assumeIsolated({ c.images(from: .general) }) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        if item.action == #selector(NSText.paste(_:)), MateAttachments.canRead(.general) { return true }
+        return super.validateUserInterfaceItem(item)
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         MateAttachments.canRead(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
     }
