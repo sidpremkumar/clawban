@@ -33,6 +33,8 @@ struct NextBar: View {
     var board: Board
     /// Reveals (if hidden by Show Done / filter / full view) and selects a card clicked in a count popover.
     var onSelectCard: ((Card) -> Void)? = nil
+    /// Shows a card that waits on the user: reveals it, scrolls the board to it and pulses it. Falls back to selecting.
+    var onJumpToCard: ((Card) -> Void)? = nil
 
     var body: some View {
         let summary = store.summary(for: board.id)
@@ -85,7 +87,7 @@ struct NextBar: View {
 
     private func next(_ card: Card, _ need: NeedsYou) -> some View {
         HStack(spacing: 10) {
-            Button { store.selectedCardID = card.id } label: {
+            Button { jump(to: card) } label: {
                 Text(card.agent?.waitingRequest != nil && !need.failed ? "Answer" : "Show")
             }
             .buttonStyle(CardButtonStyle(tint: need.failed ? Theme.red : Theme.amber, prominent: true))
@@ -97,11 +99,15 @@ struct NextBar: View {
         .help(need.detail ?? need.headline)
     }
 
+    private func jump(to card: Card) {
+        if let onJumpToCard { onJumpToCard(card) } else { store.selectedCardID = card.id }
+    }
+
     private func more(_ ids: [UUID]) -> some View {
         Menu {
             ForEach(ids, id: \.self) { id in
                 if let card = store.card(id), let need = NeedsYou.of(card, on: board) {
-                    Button("\(card.title): \(need.headline)") { store.selectedCardID = id }
+                    Button("\(card.title): \(need.headline)") { jump(to: card) }
                 }
             }
         } label: {
