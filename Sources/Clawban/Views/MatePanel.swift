@@ -720,7 +720,12 @@ struct MatePanel: View {
     private var tabBinding: Binding<Tab> {
         Binding(get: { tab }, set: { t in store.updateMatePanel(for: board.id) { $0.tab = t } })
     }
-    private var tabs: [Tab] { board.minion == nil ? [.chat, .canvas] : [.chat, .minion, .canvas] }
+    private var tabs: [Tab] { board.minion == nil ? [.chat, .inbox, .canvas] : [.chat, .minion, .inbox, .canvas] }
+
+    /// The tab's name; Inbox carries how many items and agents wait on the user.
+    private func tabLabel(_ t: Tab, needs: Int) -> String {
+        t == .inbox && needs > 0 ? "Inbox · \(needs)" : t.rawValue
+    }
 
     typealias Tab = MatePanelTab
 
@@ -766,8 +771,9 @@ struct MatePanel: View {
         VStack(spacing: 0) {
             header
             if board.mate != nil {
+                let needs = board.inboxNeedsUserCount + WaitingAgent.on(store.cards(in: board.id)).count
                 Picker("", selection: tabBinding) {
-                    ForEach(tabs, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(tabs, id: \.self) { Text(tabLabel($0, needs: needs)).tag($0) }
                 }
                 .labelsHidden().pickerStyle(.segmented)
                 .padding(.horizontal, 12).padding(.bottom, 8)
@@ -791,6 +797,10 @@ struct MatePanel: View {
                                          who: "minion")
                             .id(minion.threadID)
                     }
+                case .inbox:
+                    InboxPage(board: board, showChat: {
+                        withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.tab = .chat } }
+                    })
                 case .canvas:
                     let opened = store.matePanel(for: board.id).canvasID
                     MateCanvasSurface(board: board, preferredID: opened).id(opened ?? "").background(Theme.column)

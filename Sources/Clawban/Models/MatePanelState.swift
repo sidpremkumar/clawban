@@ -2,7 +2,7 @@ import Foundation
 
 /// The mate panel's tabs.
 enum MatePanelTab: String, Codable, CaseIterable {
-    case chat = "Chat", minion = "Minion", canvas = "Canvas"
+    case chat = "Chat", minion = "Minion", inbox = "Inbox", canvas = "Canvas"
 }
 
 /// How a board's mate panel was left: open or closed, which tab, how wide. Each board has its own.

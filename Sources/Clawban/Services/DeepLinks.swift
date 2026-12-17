@@ -104,8 +104,7 @@ enum Navigator {
             guard store.board(id) != nil else { return false }
             store.selectedBoardID = id
             store.selectedCardID = nil
-            store.openMatePanel(for: id, tab: .chat)
-            store.inboxExpandRequest = id
+            store.openMatePanel(for: id, tab: .inbox)
         case .card(let id):
             guard let card = store.card(id) else { return false }
             store.selectedBoardID = card.boardID

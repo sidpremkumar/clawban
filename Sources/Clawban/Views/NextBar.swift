@@ -46,13 +46,12 @@ struct NextBar: View {
                 }
                 if inbox > 0 {
                     Button("\(inbox) in the inbox") {
-                        store.inboxExpandRequest = board.id
-                        withAnimation(Theme.springy) { store.updateMatePanel(for: board.id) { $0.isOpen = true; $0.agentCardID = nil } }
+                        withAnimation(Theme.springy) { store.openMatePanel(for: board.id, tab: .inbox) }
                     }
                     .buttonStyle(.plain)
                     .fontWeight(.medium)
                     .foregroundStyle(Theme.text)
-                    .help("Decisions and actions the minion brought you. Opens them in the mate panel.")
+                    .help("Decisions and actions the minion brought you. Opens the mate panel's Inbox tab.")
                 }
                 if waiting.isEmpty && inbox == 0 {
                     Text("Nothing needs you").foregroundStyle(Theme.text)
