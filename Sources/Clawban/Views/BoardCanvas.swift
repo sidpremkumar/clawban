@@ -113,15 +113,16 @@ struct BoardCanvas: View, Equatable {
         return visibleCards(columnID).map(\.id)
     }
 
-    /// Changes when a notification lands on this board (or the board comes on screen with one), so the scroll runs once.
+    /// Changes when a notification lands on this board or a card is spotlighted on it (or the board comes on screen
+    /// with one), so the scroll runs once.
     private var landingScrollKey: Date? {
-        guard isActive, let landing = store.landing, landing.boardID == board.id, landing.cardID != nil else { return nil }
-        return landing.at
+        guard isActive, let pointed = store.pointedCard, pointed.boardID == board.id else { return nil }
+        return pointed.at
     }
 
-    /// The column holding the card the landing points at, if it's shown.
+    /// The column holding the card the landing or spotlight points at, if it's shown.
     private var landingColumnID: UUID? {
-        guard let id = store.landing?.cardID, let card = store.card(id), card.boardID == board.id,
+        guard let id = store.pointedCard?.cardID, let card = store.card(id), card.boardID == board.id,
               visibleColumns.contains(where: { $0.id == card.columnID }) else { return nil }
         return card.columnID
     }
@@ -187,7 +188,7 @@ struct BoardCanvas: View, Equatable {
             }
             .scrollIndicators(.automatic)
             .background { closeCardTarget }
-            // A clicked notification's card: bring its column into view (the column then brings the card).
+            // A clicked notification's (or spotlighted) card: bring its column into view (the column then brings the card).
             .task(id: landingScrollKey) {
                 guard let column = landingColumnID else { return }
                 try? await Task.sleep(for: LandingScroll.settle)

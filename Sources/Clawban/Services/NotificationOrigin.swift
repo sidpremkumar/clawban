@@ -157,6 +157,22 @@ struct NotificationLanding: Equatable {
     }
 }
 
+/// A card the board should scroll to and pulse: a clicked notification's card, or one the user picked from the
+/// "needs you" bar (a spotlight, which shows no notification bar).
+struct CardSpotlight: Equatable {
+    var cardID: UUID
+    var boardID: UUID
+    var at: Date = .now
+
+    /// The card to point at: the landing's or the spotlight's, whichever came last.
+    static func target(landing: NotificationLanding?, spotlight: CardSpotlight?) -> CardSpotlight? {
+        let fromLanding = landing.flatMap { l in l.cardID.map { CardSpotlight(cardID: $0, boardID: l.boardID, at: l.at) } }
+        guard let spotlight else { return fromLanding }
+        guard let fromLanding else { return spotlight }
+        return fromLanding.at > spotlight.at ? fromLanding : spotlight
+    }
+}
+
 extension DeepLink {
     /// The board the link's target is on.
     @MainActor

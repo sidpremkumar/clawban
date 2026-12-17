@@ -99,7 +99,7 @@ struct BoardView: View {
                 // One bar per board: switching boards swaps it instead of animating the old bar into the new
                 // one. Its `.animation(value: waiting)` and numeric-text transitions otherwise ran on every
                 // switch, rendering text frames on the main thread (about half of a board switch's cost).
-                NextBar(board: board, onSelectCard: revealAndSelect).id(board.id)
+                NextBar(board: board, onSelectCard: revealAndSelect, onJumpToCard: jumpTo).id(board.id)
                 banners
             }
         }
@@ -116,6 +116,7 @@ struct BoardView: View {
             if mateRoom?.board != board.id { mateRoom = nil }
             // A notification's bar belongs to the board it opened.
             if let landing = store.landing, landing.boardID != board.id { store.landing = nil }
+            if let spot = store.spotlight, spot.boardID != board.id { store.spotlight = nil }
         }
         .onChange(of: store.allBoardIDs) { _, ids in
             alive.prune(keeping: Set(ids))
@@ -337,6 +338,13 @@ struct BoardView: View {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: RexClient.rexAppBundleID) {
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         }
+    }
+
+    /// A "needs you" item in the bar: reveal and select the card, then scroll the board to it and pulse it, as a
+    /// notification click does but without its bar.
+    private func jumpTo(_ card: Card) {
+        revealAndSelect(card)
+        store.spotlight = CardSpotlight(cardID: card.id, boardID: board.id)
     }
 
     /// Makes sure `card` is visible on the canvas (turning on Show Done or clearing filters/full view that hide it)
@@ -584,11 +592,11 @@ struct ColumnView: View {
 
     @Environment(\.canvasActive) private var canvasActive
 
-    /// Changes when a notification lands on a card of this column, so the scroll runs once.
-    private var landingScrollKey: Date? { landingCardID == nil ? nil : store.landing?.at }
+    /// Changes when a notification lands on, or the bar spotlights, a card of this column, so the scroll runs once.
+    private var landingScrollKey: Date? { landingCardID == nil ? nil : store.pointedCard?.at }
 
     private var landingCardID: UUID? {
-        guard canvasActive, !floating, let id = store.landing?.cardID, cardIDs.contains(id) else { return nil }
+        guard canvasActive, !floating, let id = store.pointedCard?.cardID, cardIDs.contains(id) else { return nil }
         return id
     }
 
@@ -848,11 +856,11 @@ struct CardRowView: View {
     var sourceIndex: Int
     var visibleCards: (UUID) -> [Card]
 
-    /// When a clicked notification about this card opened the board (only for the first few seconds).
+    /// When a clicked notification (or the "needs you" bar) pointed at this card (only for the first few seconds).
     private var arrival: Date? {
-        guard !floating, let landing = store.landing, landing.cardID == cardID,
-              landing.at.timeIntervalSinceNow > -ArrivalRing.lifetime else { return nil }
-        return landing.at
+        guard !floating, let pointed = store.pointedCard, pointed.cardID == cardID,
+              pointed.at.timeIntervalSinceNow > -ArrivalRing.lifetime else { return nil }
+        return pointed.at
     }
 
     var body: some View {

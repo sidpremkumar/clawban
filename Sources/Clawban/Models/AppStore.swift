@@ -169,6 +169,10 @@ final class AppStore {
     /// The user just clicked a notification: the board shows what it was and who asked, and points at its card.
     /// Not persisted.
     var landing: NotificationLanding?
+    /// A card picked from the "needs you" bar: the board scrolls to it and pulses it, without a bar. Not persisted.
+    var spotlight: CardSpotlight?
+    /// The card the board scrolls to and pulses: the landing's or the spotlight's, whichever is newer.
+    var pointedCard: CardSpotlight? { CardSpotlight.target(landing: landing, spotlight: spotlight) }
     /// A card ⌘-clicked on the board while the mate panel is open: the open chat puts a mention of it at its cursor,
     /// then clears this. Not persisted.
     var mateMentionRequest: MateMentionRequest?
