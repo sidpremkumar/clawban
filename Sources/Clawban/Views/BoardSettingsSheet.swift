@@ -820,7 +820,8 @@ struct BoardSettingsSheet: View {
         if kind == .personal {
             Section {
                 ForEach($columns) { $col in
-                    HStack {
+                    HStack(spacing: 8) {
+                        columnColorButton(for: $col)
                         TextField("Name", text: $col.name).labelsHidden()
                         Picker("Role", selection: $col.role) {
                             ForEach(ColumnRole.allCases) { Text($0.label).tag($0) }
@@ -833,21 +834,21 @@ struct BoardSettingsSheet: View {
                     }
                 }
                 .onMove { columns.move(fromOffsets: $0, toOffset: $1) }
-                Button { columns.append(BoardColumn(name: "New column", role: .todo, colorHex: "#8E8E93")) } label: {
+                Button { columns.append(BoardColumn(name: "New column", role: .todo)) } label: {
                     Label("Add Column", systemImage: "plus")
                 }
             } header: {
                 Text("Columns")
             } footer: {
-                Text("The role tells agents which column means In Progress, In Review and Done.")
+                Text("The role tells agents which column means In Progress, In Review and Done. Click a column's color block to customize it.")
                     .uiFont(.caption).foregroundStyle(.secondary)
             }
         } else if !columns.isEmpty {
             Section {
                 ForEach($columns) { $col in
-                    Toggle(isOn: Binding(get: { !col.hidden }, set: { col.hidden = !$0 })) {
-                        HStack {
-                            ColumnBlock(column: col)
+                    HStack(spacing: 8) {
+                        columnColorButton(for: $col)
+                        Toggle(isOn: Binding(get: { !col.hidden }, set: { col.hidden = !$0 })) {
                             Text(col.name)
                         }
                     }
@@ -856,9 +857,36 @@ struct BoardSettingsSheet: View {
             } header: {
                 Text("Columns (from Linear)")
             } footer: {
-                Text("Drag to reorder. The order is kept on this Mac only; Linear's workflow order doesn't change.")
+                Text("Drag to reorder. Click a column's color block to customize it locally; order and custom colors are kept on this Mac only.")
                     .uiFont(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func columnColorButton(for col: Binding<BoardColumn>) -> some View {
+        let c = col.wrappedValue
+        let hasLinearColor = ThemeStore.shared.syncLinearStatusColors && c.syncedColorHex != nil
+        let subtitle: String? = {
+            if c.customColorHex != nil {
+                if let synced = c.syncedColorHex, ThemeStore.shared.syncLinearStatusColors {
+                    return "Custom (Linear: \(synced))"
+                }
+                return "Custom color"
+            }
+            if let synced = c.syncedColorHex, ThemeStore.shared.syncLinearStatusColors {
+                return "Synced from Linear (\(synced))"
+            }
+            return "Default \(c.role.label) color"
+        }()
+        return StatusColorPickerButton(
+            title: c.name.isEmpty ? c.role.label : c.name,
+            resolvedColor: Theme.accent(for: c),
+            customHex: c.customColorHex,
+            fallbackColor: Theme.defaultAccent(for: c),
+            resetLabel: hasLinearColor ? "Reset to Linear color" : "Reset to default",
+            subtitle: subtitle
+        ) { hex in
+            col.wrappedValue.customColorHex = HexColor.normalize(hex)
         }
     }
 

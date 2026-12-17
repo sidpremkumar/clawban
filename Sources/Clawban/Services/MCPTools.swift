@@ -415,7 +415,7 @@ final class ToolRouter {
             case "clawban_get_canvases": return try getCanvases(arguments, context: context, caller: caller)
             case "clawban_link_canvas": return try linkCanvas(arguments, context: context, caller: caller)
             case "clawban_unlink_canvas": return try unlinkCanvas(arguments, context: context, caller: caller)
-            case "clawban_send_to_agent": return try await sendToAgent(arguments, caller: caller)
+            case "clawban_send_to_agent": return try await sendToAgent(arguments, context: context, caller: caller)
             case "clawban_read_agent": return try await readAgent(arguments, caller: caller)
             case "clawban_answer_agent": return try await answerAgent(arguments, context: context, caller: caller)
             case "clawban_detach_agent": return try detachAgent(arguments, caller: caller)
@@ -687,14 +687,18 @@ final class ToolRouter {
                  "Send the user a macOS notification so they know you need them. Use it whenever you're unsure and "
                  + "would be guessing: an unclear request, a choice between approaches, something costly or hard to "
                  + "undo, or before replying to an agent in a way that's the user's call (kind `question` or "
-                 + "`reply_to_agent`). Keep the message to the question itself, then ask it with your built-in question "
-                 + "tool (`AskUserQuestion`, or `request_user_input` on Codex): Clawban shows its options in the mate "
-                 + "chat as a picker, with a field for the user's own answer. Without that tool, put the options and "
-                 + "the one you'd pick in the message so they can answer in a word. Use kind `update` when you finish a chunk of work they asked for or get blocked. Clawban already "
-                 + "notifies them when an agent needs input and when a PR is green and ready, so don't repeat those. It is "
-                 + "how you ask; a question left only in your thread goes unseen. Clicking it opens the card, or this "
-                 + "board's mate chat. Keep the title short and the message to one or two sentences that stand on "
-                 + "their own.",
+                 + "`reply_to_agent`). Keep the notification `message` to one or two sentences naming what it's about "
+                 + "and the question, so the banner stands on its own. In chat, before opening your built-in question "
+                 + "tool (`AskUserQuestion`, or `request_user_input` on Codex), post a short brief so the user "
+                 + "switching in cold can decide without opening the card, agent or PR (what it's about with a link, "
+                 + "what happened and what was checked, what's at stake for each option including cost/risk/reversibility, "
+                 + "your pick and why, and what's waiting; check the card, agent or Inbox item first if anything is "
+                 + "missing), then keep the picker short (Clawban shows its options in the mate chat, with a field for "
+                 + "the user's own answer). Without that tool, post the brief in chat and put the question, options and "
+                 + "your pick in the notification. Use kind `update` when you finish a chunk of work they asked for or "
+                 + "get blocked. Clawban already notifies them when an agent needs input and when a PR is green and "
+                 + "ready, so don't repeat those. It is how you ask; a question left only in your thread goes unseen. "
+                 + "Clicking it opens the card, or this board's mate chat. Keep the title short.",
                  ["kind": enumStr(["question", "reply_to_agent", "update"],
                                   "question: you need an answer from the user. reply_to_agent: you want the user's "
                                   + "go-ahead or wording before you answer an agent. update: FYI. Default question."),
@@ -2882,7 +2886,7 @@ final class ToolRouter {
 
     static let agentMessageLimit = 2000
 
-    private func sendToAgent(_ args: [String: Any], caller: ResolvedCaller) async throws -> ToolResult {
+    private func sendToAgent(_ args: [String: Any], context: ToolContext = ToolContext(), caller: ResolvedCaller) async throws -> ToolResult {
         let (card, agent) = try agentCard(args, tool: "clawban_send_to_agent", caller: caller)
         guard let message = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty else {
             throw ToolError("Missing `message`.")
@@ -2910,6 +2914,7 @@ final class ToolRouter {
             } catch {
                 throw ToolError("Couldn't send to Rex pane \(agent.threadID): \(error.localizedDescription)")
             }
+            noteAsked(card, context: context, caller: caller)
             await agents?.refresh(cardID: card.id)
             let now = store.card(card.id) ?? card
             let board = store.board(now.boardID)
@@ -2949,11 +2954,20 @@ final class ToolRouter {
         } else {
             try await sendQueued(agent.threadID, message)
         }
+        noteAsked(card, context: context, caller: caller)
         await agents?.refresh(cardID: card.id)
         let now = store.card(card.id) ?? card
         let board = store.board(now.boardID)
         return result("Sent to the agent on \"\(now.title)\" (thread \(agent.threadID)).\(how) \(DeepLink.card(now.id).markdown)",
                       board.map { cardInfo(now, board: $0, includeNotes: false) } ?? ["id": now.id.uuidString])
+    }
+
+    /// A message the board's mate (or another coordinator) sent an agent: its answer comes back to that thread.
+    private func noteAsked(_ card: Card, context: ToolContext, caller: ResolvedCaller) {
+        guard let board = store.board(card.boardID) else { return }
+        let asker = context.t3ThreadID ?? (caller.role == .mate && caller.boardID == board.id ? board.mate?.threadID : nil)
+        guard let asker, board.isCoordinator(asker) else { return }
+        agents?.noteAsked(cardID: card.id, by: asker)
     }
 
     private func sendQueued(_ threadID: String, _ message: String) async throws {
@@ -3061,7 +3075,8 @@ final class ToolRouter {
                 throw ToolError("The minion can only withdraw its own inbox items (omit `by` and `hold`).")
             }
             let why = (args["answer"] as? String).map(InboxActions.flatten) ?? ""
-            store.resolveInboxItem(item.id, boardID: b.id, resolution: why.isEmpty ? "Withdrawn by the minion" : "Withdrawn: " + why)
+            store.resolveInboxItem(item.id, boardID: b.id, resolution: why.isEmpty ? "Withdrawn by the minion" : "Withdrawn: " + why,
+                                   withdrawnByMinion: true)
             return result("Withdrew \(item.id) from the user's inbox.", inboxInfo(store.inboxItem(item.id)?.item ?? item, board: b))
         }
         if (args["hold"] as? Bool) == true {

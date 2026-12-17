@@ -140,6 +140,45 @@ final class MateMinionTests: XCTestCase {
         XCTAssertTrue(MateNotifications.minionReminder.contains("never your built-in question tool"))
     }
 
+    func testMatesBriefTheUserBeforeEveryDecisionQuestion() throws {
+        var board = Board(name: "B", columns: Board.personalColumns())
+        let solo = MateSession.prompt(for: board)
+        XCTAssertTrue(solo.contains(MateSession.decisionBrief))
+
+        board.minion = MateLink(threadID: "minion-1")
+        let mate = MateSession.prompt(for: board)
+        XCTAssertTrue(mate.contains(MateSession.decisionBrief))
+        XCTAssertTrue(mate.contains("short decision brief first"), "Applies to Inbox triage and [Inbox] discussions")
+
+        let minion = MateSession.prompt(for: board, role: .minion)
+        XCTAssertFalse(minion.contains(MateSession.decisionBrief))
+
+        for phrase in ["switching in cold", "what it's about", "what happened", "what's at stake",
+                       "your pick and why", "what's waiting", "clawban_read_agent", "clawban_inbox",
+                       "Inbox item from the minion"] {
+            XCTAssertTrue(MateSession.decisionBrief.contains(phrase), "Missing \"\(phrase)\"")
+        }
+
+        for reminder in [MateNotifications.operatingReminder, MateNotifications.mateWithMinionReminder] {
+            for phrase in ["switching in cold", "what it's about with a link", "what happened",
+                           "what's at stake", "your pick and why", "what's waiting"] {
+                XCTAssertTrue(reminder.contains(phrase), "Reminder missing \"\(phrase)\"")
+            }
+        }
+
+        let notifyTool = try XCTUnwrap(ToolRouter.tools.first { ($0["name"] as? String) == "clawban_notify_user" })
+        let notifyDesc = try XCTUnwrap(notifyTool["description"] as? String)
+        XCTAssertFalse(notifyDesc.contains("Keep the message to the question itself"))
+        XCTAssertTrue(notifyDesc.contains("post a short brief"))
+        XCTAssertTrue(notifyDesc.contains("what's at stake"))
+        XCTAssertTrue(notifyDesc.contains("what's waiting"))
+
+        let inboxItem = InboxItem(kind: .decision, summary: "Pick a DB", detail: "Postgres or SQLite?")
+        let discuss = InboxActions.discussMessage(inboxItem, card: nil)
+        XCTAssertTrue(discuss.contains("short decision brief first"))
+        XCTAssertTrue(MateSession.inboxTriage(inboxLink: "clawban://inbox/1").contains("short decision brief first"))
+    }
+
     func testMatesAskTheUserAnAgentsQuestionAndTheMinionLeavesItToThem() {
         var board = Board(name: "B", columns: Board.personalColumns())
         let solo = MateSession.prompt(for: board)
@@ -149,7 +188,7 @@ final class MateMinionTests: XCTestCase {
         board.minion = MateLink(threadID: "minion-1")
         let mate = MateSession.prompt(for: board)
         XCTAssertTrue(mate.contains(MateSession.relayAgentQuestions))
-        XCTAssertTrue(mate.contains("The one `[Clawban]` event you do get"))
+        XCTAssertTrue(mate.contains("The `[Clawban]` events you do get are a card's agent asking"))
         let minion = MateSession.prompt(for: board, role: .minion)
         XCTAssertFalse(minion.contains(MateSession.relayAgentQuestions))
         XCTAssertTrue(minion.contains("Clawban sends it to the mate"))

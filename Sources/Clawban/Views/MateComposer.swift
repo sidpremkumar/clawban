@@ -19,6 +19,8 @@ struct ComposerTextView: NSViewRepresentable {
     var onKey: ((ComposerKey) -> Bool)? = nil
     /// Put the cursor here when the request's id changes (after setting `text`).
     var cursorRequest: CursorRequest? = nil
+    /// Called when an attachable drag enters or leaves the text view, so an outer drop highlight stays steady.
+    var onDragTargeted: ((Bool) -> Void)? = nil
 
     static let minHeight: CGFloat = 20
     static let maxHeight: CGFloat = 140
@@ -212,6 +214,10 @@ struct ComposerTextView: NSViewRepresentable {
             parent.onImages(imgs)
             return true
         }
+
+        func setDragTargeted(_ targeted: Bool) {
+            parent.onDragTargeted?(targeted)
+        }
     }
 }
 
@@ -305,14 +311,29 @@ final class ComposerNSTextView: NSTextView {
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-        MateAttachments.canRead(sender.draggingPasteboard) ? .copy : super.draggingEntered(sender)
+        if MateAttachments.canRead(sender.draggingPasteboard) {
+            if let c = coordinator { MainActor.assumeIsolated { c.setDragTargeted(true) } }
+            return .copy
+        }
+        return super.draggingEntered(sender)
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         MateAttachments.canRead(sender.draggingPasteboard) ? .copy : super.draggingUpdated(sender)
     }
 
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        if let c = coordinator { MainActor.assumeIsolated { c.setDragTargeted(false) } }
+        super.draggingExited(sender)
+    }
+
+    override func draggingEnded(_ sender: NSDraggingInfo) {
+        if let c = coordinator { MainActor.assumeIsolated { c.setDragTargeted(false) } }
+        super.draggingEnded(sender)
+    }
+
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        if let c = coordinator { MainActor.assumeIsolated { c.setDragTargeted(false) } }
         if let c = coordinator, MainActor.assumeIsolated({ c.images(from: sender.draggingPasteboard) }) { return true }
         return super.performDragOperation(sender)
     }
@@ -337,7 +358,7 @@ struct ComposerThumbnail: View {
                     // Any other file: its Finder icon, with the name under it.
                     VStack(spacing: 2) {
                         Image(nsImage: NSWorkspace.shared.icon(forFile: image.url.path)).resizable().frame(width: 28, height: 28)
-                        Text(image.url.lastPathComponent).uiFont(size: 8).lineLimit(1).truncationMode(.middle)
+                        Text(MateAttachments.displayName(for: image.url)).uiFont(size: 8).lineLimit(1).truncationMode(.middle)
                             .foregroundStyle(Theme.textDim).padding(.horizontal, 3)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -347,6 +368,7 @@ struct ComposerThumbnail: View {
             .clipShape(RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
             .onTapGesture(perform: onOpen)
+            .help(MateAttachments.displayName(for: image.url))
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill")
                     .uiFont(size: 14)

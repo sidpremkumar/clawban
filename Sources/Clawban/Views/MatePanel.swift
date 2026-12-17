@@ -1149,6 +1149,7 @@ struct MateConversation: View {
     @State private var scrollCoalescer = ScrollToBottomCoalescer()
     @State private var preview: PreviewTarget?
     @State private var dropTargeted = false
+    @State private var textDropTargeted = false
     @State private var panelHeight: CGFloat = 600
 
     private var targetMate: MateLink? {
@@ -1215,7 +1216,7 @@ struct MateConversation: View {
             skills = await Task.detached { SkillCatalog.discover(for: runtime, workspaceRoot: root) }.value
         }
         .overlay {
-            if dropTargeted {
+            if dropTargeted || textDropTargeted {
                 RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6]))
                     .background(Theme.accent.opacity(0.06))
                     .overlay(Label("Drop files to attach", systemImage: "paperclip").foregroundStyle(Theme.accent))
@@ -1223,7 +1224,7 @@ struct MateConversation: View {
                     .allowsHitTesting(false)
             }
         }
-        .onDrop(of: [.image, .fileURL], isTargeted: $dropTargeted) { providers in
+        .onDrop(of: MateAttachments.dropContentTypes, isTargeted: $dropTargeted) { providers in
             handleDrop(providers)
         }
         // Measure the height the panel gives, not what the content takes: the docked parts are sized from it, so
@@ -1469,7 +1470,8 @@ struct MateConversation: View {
                                      },
                                      // The text view gets Escape before any shortcut button, so close here.
                                      onKey: handleKey,
-                                     cursorRequest: cursorRequest)
+                                     cursorRequest: cursorRequest,
+                                     onDragTargeted: { textDropTargeted = $0 })
                         .frame(height: composerHeight)
                 }
             }
@@ -1804,37 +1806,13 @@ struct MateConversation: View {
     }
 
     private func pickFiles() {
-        let panel = NSOpenPanel()
-        panel.allowsMultipleSelection = true
-        panel.canChooseDirectories = false
-        panel.prompt = "Attach"
-        guard panel.runModal() == .OK else { return }
-        chat.draftImages += panel.urls.compactMap(MateAttachments.copy(file:))
+        guard let picked = MateAttachments.pickFiles() else { return }
+        chat.draftImages += picked
         focusRequest += 1
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        var handled = false
-        for p in providers {
-            if p.canLoadObject(ofClass: URL.self) {
-                handled = true
-                _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url, let img = MateAttachments.copy(file: url) else { return }
-                    Task { @MainActor in
-                        chat.draftImages.append(img)
-                    }
-                }
-            } else if p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
-                handled = true
-                p.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                    guard let data, let ns = NSImage(data: data) else { return }
-                    Task { @MainActor in
-                        if let img = MateAttachments.save(image: ns) { chat.draftImages.append(img) }
-                    }
-                }
-            }
-        }
-        return handled
+        MateAttachments.loadDropped(providers) { chat.draftImages.append($0) }
     }
 }
 

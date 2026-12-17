@@ -54,16 +54,41 @@ extension ColumnRole {
     }
 }
 
+/// Normalizes CSS-style hex color strings (`#RGB` or `#RRGGBB`, with or without `#`) into canonical `#RRGGBB`.
+enum HexColor {
+    static func normalize(_ raw: String?) -> String? {
+        guard var s = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty else { return nil }
+        if s.hasPrefix("#") { s.removeFirst() }
+        if s.count == 3 {
+            s = s.map { "\($0)\($0)" }.joined()
+        }
+        guard s.count == 6, UInt32(s, radix: 16) != nil else { return nil }
+        return "#" + s.uppercased()
+    }
+}
+
 struct BoardColumn: Codable, Identifiable, Hashable {
     var id: UUID = UUID()
     var name: String
     var role: ColumnRole
     /// Set on Linear boards: the workflow state this column mirrors.
     var linearStateID: String?
+    /// Hex color synced from Linear's workflow state, when available.
     var colorHex: String?
     var hidden: Bool = false
     /// Shown as a narrow strip. Optional so older store files still decode.
     var collapsed: Bool?
+    /// User-chosen hex color override for this column. Optional so older store files still decode.
+    var customColorHex: String? = nil
+    /// True when `colorHex` came from Linear on a board without a single `linearStateID` per column
+    /// (such as a Due Today board spanning multiple teams). Optional so older store files still decode.
+    var colorFromLinear: Bool? = nil
+
+    /// The Linear-synced hex color when this column mirrors a Linear workflow state and Linear sent one.
+    var syncedColorHex: String? {
+        guard linearStateID != nil || colorFromLinear == true else { return nil }
+        return HexColor.normalize(colorHex)
+    }
 }
 
 /// Column reordering among the columns on screen. Columns off screen (hidden, or Done/Canceled with
@@ -501,19 +526,19 @@ struct Board: Codable, Identifiable, Hashable {
 
     static func personalColumns() -> [BoardColumn] {
         [
-            BoardColumn(name: "To Do", role: .todo, colorHex: "#8E8E93"),
-            BoardColumn(name: "Doing", role: .inProgress, colorHex: "#F2C94C"),
-            BoardColumn(name: "Done", role: .done, colorHex: "#5E6AD2"),
+            BoardColumn(name: "To Do", role: .todo),
+            BoardColumn(name: "Doing", role: .inProgress),
+            BoardColumn(name: "Done", role: .done),
         ]
     }
 
     static func projectColumns() -> [BoardColumn] {
         [
-            BoardColumn(name: "Backlog", role: .backlog, colorHex: "#BEC2C8"),
-            BoardColumn(name: "To Do", role: .todo, colorHex: "#8E8E93"),
-            BoardColumn(name: "In Progress", role: .inProgress, colorHex: "#F2C94C"),
-            BoardColumn(name: "In Review", role: .review, colorHex: "#26B5CE"),
-            BoardColumn(name: "Done", role: .done, colorHex: "#5E6AD2"),
+            BoardColumn(name: "Backlog", role: .backlog),
+            BoardColumn(name: "To Do", role: .todo),
+            BoardColumn(name: "In Progress", role: .inProgress),
+            BoardColumn(name: "In Review", role: .review),
+            BoardColumn(name: "Done", role: .done),
         ]
     }
 }

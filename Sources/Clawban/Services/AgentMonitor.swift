@@ -47,6 +47,11 @@ final class AgentMonitor {
     @ObservationIgnored private var seenUserMessage: [String: String] = [:]
     /// When a thread's agent last had its question answered: that answer is told as `.answered`, not again as a message.
     @ObservationIgnored private var answeredAt: [String: Date] = [:]
+    /// Agent thread → the coordinator thread that messaged it and is waiting on its answer, when that agent's events
+    /// go to another thread (`noteAsked`). Told once, when the run that follows ends.
+    @ObservationIgnored private(set) var awaitingReply: [String: (asker: String, at: Date)] = [:]
+    /// How long an asker waits on an agent's answer before the wait is forgotten.
+    static let replyWait: TimeInterval = 12 * 3600
     /// Mission build notes being sent right now, so a slow send isn't repeated by the next poll.
     @ObservationIgnored private var missionNotesSending: Set<String> = []
     /// The latest message the user typed into each thread themselves; replaced in tests.
@@ -237,6 +242,7 @@ final class AgentMonitor {
                 self?.lastError = "macOS notifications are off for Clawban. Turn them on in System Settings → Notifications → Clawban."
             }
         }
+        Task { [weak self] in await self?.restartCoordinatorSessionsForNewBuild() }
         startupPRs = Set(store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] })
         syncRexEventStreamState()
         loop?.cancel()
@@ -630,6 +636,46 @@ final class AgentMonitor {
     /// Settles or unsettles the card's T3 thread; replaced in tests.
     @ObservationIgnored var settleThread: @Sendable (_ threadID: String, _ settled: Bool) async throws -> Void = {
         try await T3Server.setSettled($1, threadID: $0)
+    }
+
+    /// Restarts a T3 thread's agent session; replaced in tests.
+    @ObservationIgnored var restartThread: @Sendable (_ threadID: String) async throws -> Int = {
+        try await T3Server.restartSession(threadID: $0)
+    }
+
+    static let restartedBuildKey = "mcpSessionsRestartedForBuild"
+
+    /// This build's number (`CFBundleVersion`).
+    nonisolated static var currentBuild: String {
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+    }
+
+    /// Ends the agent sessions of every open board's T3 mate and minion so their next message starts a fresh
+    /// session. Running sessions keep the MCP tool list they loaded at startup, so after an update that adds or
+    /// changes tools they would still see the old ones. Returns how many threads were restarted.
+    @discardableResult
+    func restartCoordinatorSessions() async -> Int {
+        let threads = store.boards.filter { $0.completedAt == nil }
+            .flatMap { [$0.mate, $0.minion].compactMap { $0 } }
+            .filter { $0.effectiveRuntime == .t3 }
+            .map(\.threadID)
+        var restarted = 0
+        for thread in Set(threads) {
+            do { if try await restartThread(thread) > 0 { restarted += 1 } } catch {
+                AgentMonitor.log.notice("Couldn't restart session for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        return restarted
+    }
+
+    /// After an update, restarts mates and minions once for this build, as soon as T3 is reachable.
+    func restartCoordinatorSessionsForNewBuild(defaults: UserDefaults = .standard) async {
+        let build = Self.currentBuild
+        guard defaults.string(forKey: Self.restartedBuildKey) != build else { return }
+        for _ in 0..<24 where !canSettle() { try? await Task.sleep(for: .seconds(5)) }
+        guard canSettle() else { return }
+        await restartCoordinatorSessions()
+        defaults.set(build, forKey: Self.restartedBuildKey)
     }
 
     /// Cards Clawban is unsettling right now: `setSettled` moves them, so the poll doesn't.
@@ -1143,23 +1189,24 @@ final class AgentMonitor {
         for board in store.boards where !board.isCompleted && board.minion != nil {
             guard let mateLink = board.mate else { continue }
             let items = board.openInbox.filter { $0.digestedAt == nil }
-            guard !items.isEmpty else { continue }
+            let withdrawn = board.unheardWithdrawals
+            guard !items.isEmpty || !withdrawn.isEmpty else { continue }
             if let last = digestAttempts[board.id], t.timeIntervalSince(last) < InboxActions.digestSpacing { continue }
 
             if mateLink.effectiveRuntime == .rex {
                 guard let rexRuntime, let run = rexRuntime.telemetry.latestRun(for: mateLink),
                       InboxActions.isLull(run, now: t) else { continue }
                 digestAttempts[board.id] = t
-                let message = InboxActions.digestMessage(items, boardID: board.id, cards: store.cards(in: board.id))
-                dueRex.append((board.id, mateLink, Set(items.map(\.id)), message))
+                let message = InboxActions.digestMessage(items, withdrawn: withdrawn, boardID: board.id, cards: store.cards(in: board.id))
+                dueRex.append((board.id, mateLink, Set((items + withdrawn).map(\.id)), message))
             } else {
                 guard canMessageThreads(), t3Reachable != false else { continue }
                 let mate = mateLink.threadID
                 guard let run = await Task.detached(operation: { read(mate) }).value,
                       InboxActions.isLull(run, now: t) else { continue }
                 digestAttempts[board.id] = t
-                let message = InboxActions.digestMessage(items, boardID: board.id, cards: store.cards(in: board.id))
-                dueT3.append((board.id, mate, Set(items.map(\.id)), message))
+                let message = InboxActions.digestMessage(items, withdrawn: withdrawn, boardID: board.id, cards: store.cards(in: board.id))
+                dueT3.append((board.id, mate, Set((items + withdrawn).map(\.id)), message))
             }
         }
         if !dueT3.isEmpty {
@@ -1683,6 +1730,7 @@ final class AgentMonitor {
         }
         guard !events.isEmpty,
               let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
+        let asker = takeAsker(for: agent.threadID, events: events, eventsThread: mate)
         var lines: [String] = []
         for event in events {
             if case .answered = event {
@@ -1704,6 +1752,14 @@ final class AgentMonitor {
                 // The agent's question goes to the thread that talks with the user (the mate, not the minion): it
                 // asks the user and passes their answer on.
                 mateOutbox[talker, default: []].append(MateNotifications.line(for: card, event))
+            } else if let asker = asker, let reply = MateNotifications.replyForAsker(event) {
+                // The mate asked this agent something: its answer goes back to the mate, which promised it to the
+                // user. The minion still hears it, told the mate has it.
+                mateOutbox[asker, default: []].append(MateNotifications.line(for: card, text: reply))
+                var note = ""
+                if case .completed = event { note = MateNotifications.askerHasTheReply }
+                lines.append(MateNotifications.line(for: card, text: MateNotifications.describe(event, runtime: agent.effectiveRuntime) + note))
+                prEvents.add(at: now(), threadID: mate, event: event)
             } else {
                 lines.append(MateNotifications.line(for: card, event))
                 prEvents.add(at: now(), threadID: mate, event: event)
@@ -1711,6 +1767,24 @@ final class AgentMonitor {
         }
         if !lines.isEmpty { mateOutbox[mate, default: []] += lines }
         scheduleMateFlush()
+    }
+
+    /// `clawban_send_to_agent` from a coordinator thread (`asker`): when the card's events go to another thread (the
+    /// minion, or a mission's mate), the asker is told how the run that follows ends, so the answer to what it asked
+    /// on the user's behalf comes back to it rather than stopping at the minion.
+    func noteAsked(cardID: UUID, by asker: String) {
+        guard let card = store.card(cardID), let agent = card.agent,
+              let events = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent),
+              events != asker else { return }
+        awaitingReply[agent.threadID] = (asker, now())
+    }
+
+    /// The thread waiting on this agent's answer, when one of `events` ends the run it waits on. The wait ends with it.
+    private func takeAsker(for agentThread: String, events: [MateEvent], eventsThread: String) -> String? {
+        guard let wait = awaitingReply[agentThread], events.contains(where: MateNotifications.endsWaitForReply) else { return nil }
+        awaitingReply[agentThread] = nil
+        guard now().timeIntervalSince(wait.at) < Self.replyWait, wait.asker != eventsThread else { return nil }
+        return wait.asker
     }
 
     /// GitHub's view of a PR changed: sync authoritative PR state back onto Rex `CardAgent.pullRequests`,

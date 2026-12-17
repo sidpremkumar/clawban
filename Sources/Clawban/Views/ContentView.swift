@@ -205,8 +205,9 @@ struct AgentRow: View {
     }
 
     /// Click opens the agent's chat in the mate panel; the board view is one right-click away. A To Review row's click
-    /// opens its PR in Linear instead (several: a popover to pick one). The trailing icon (on hover; always on To Review
-    /// rows) opens the thread in T3 or Rex, a sibling of the row's button so its click doesn't do both.
+    /// opens its PR in Linear instead (several: a popover to pick one), and its trailing chat button opens the agent's
+    /// chat on its board (falling back to T3/Rex if it can't chat). Other rows show a T3/Rex icon on hover. The
+    /// trailing button is a sibling of the row's button so its click doesn't do both.
     private func rowContent(_ card: Card) -> some View {
         let prs = reviewablePRs(card)
         return HStack(spacing: 4) {
@@ -248,8 +249,13 @@ struct AgentRow: View {
             .popover(isPresented: $picking, arrowEdge: .bottom) {
                 PRReviewPicker(pullRequests: prs, openPR: PROpener.openInLinear) { picking = false }.environment(agents)
             }
-            if let agent = card.agent, AgentOpener.canOpen(agent: agent), !prs.isEmpty || hovering {
-                AgentOpenIconButton(runtime: agent.effectiveRuntime) { Self.open(card, store: store) }
+            switch Self.trailingAction(agent: card.agent, hasReviewablePRs: !prs.isEmpty, hovering: hovering) {
+            case .chat:
+                AgentChatIconButton(cardID: card.id)
+            case .openApp(let runtime):
+                AgentOpenIconButton(runtime: runtime) { Self.open(card, store: store) }
+            case nil:
+                EmptyView()
             }
         }
         .padding(.horizontal, 8)
@@ -278,6 +284,23 @@ struct AgentRow: View {
                 Button("Mark as Read") { store.markFinishRead(cardID: card.id) }
             }
         }
+    }
+
+    /// What the trailing icon button on a sidebar agent row does.
+    enum TrailingAction: Equatable {
+        case chat
+        case openApp(AgentRuntimeKind)
+    }
+
+    static func trailingAction(agent: CardAgent?, hasReviewablePRs: Bool, hovering: Bool) -> TrailingAction? {
+        guard let agent else { return nil }
+        if hasReviewablePRs {
+            if agent.canChat { return .chat }
+            if AgentOpener.canOpen(agent: agent) { return .openApp(agent.effectiveRuntime) }
+            return nil
+        }
+        guard hovering, AgentOpener.canOpen(agent: agent) else { return nil }
+        return .openApp(agent.effectiveRuntime)
     }
 
     /// Open the agent via AgentOpener (T3 or Rex), or show its card when it has no open target.

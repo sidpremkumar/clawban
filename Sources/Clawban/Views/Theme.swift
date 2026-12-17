@@ -64,22 +64,59 @@ enum Theme {
         isDark ? Color(.sRGB, red: 1, green: 0.86, blue: 0.5) : Color(.sRGB, red: 0.87, green: 0.62, blue: 0.10)
     }
 
-    /// A column's color. Never amber, orange or red: those mean "you're needed". Work in progress has the claw's color.
-    @MainActor static func roleColor(_ role: ColumnRole) -> Color {
+    /// Built-in theme color for a status role. Never amber, orange or red: those mean "you're needed". Work in progress has the claw's color.
+    @MainActor static func defaultRoleColor(_ role: ColumnRole, palette: ThemePalette) -> Color {
         switch role {
-        case .triage: cyan
-        case .backlog: ink.opacity(0.35)
-        case .todo: ink.opacity(0.55)
-        case .inProgress: working
-        case .review: blue
-        case .done: green
-        case .canceled: ink.opacity(0.3)
+        case .triage: palette.cyan
+        case .backlog: palette.ink.opacity(0.35)
+        case .todo: palette.ink.opacity(0.55)
+        case .inProgress: palette.purple
+        case .review: palette.blue
+        case .done: palette.green
+        case .canceled: palette.ink.opacity(0.3)
         }
     }
 
+    @MainActor static func defaultRoleColor(_ role: ColumnRole) -> Color {
+        defaultRoleColor(role, palette: palette)
+    }
+
+    /// A status role's color: the user's global custom color from Settings → Appearance, else the theme default.
+    @MainActor static func roleColor(_ role: ColumnRole, store: ThemeStore) -> Color {
+        if let hex = store.customRoleColorHex(for: role), let color = Color(hex: hex) {
+            return color
+        }
+        return defaultRoleColor(role, palette: store.palette)
+    }
+
+    @MainActor static func roleColor(_ role: ColumnRole) -> Color {
+        roleColor(role, store: .shared)
+    }
+
+    /// The color a column falls back to when it has no per-column custom override: Linear's workflow state color
+    /// (when available and Linear color sync is enabled), else its status role color.
+    @MainActor static func defaultAccent(for column: BoardColumn, store: ThemeStore) -> Color {
+        if store.syncLinearStatusColors, let synced = Color(hex: column.syncedColorHex) {
+            return synced
+        }
+        return roleColor(column.role, store: store)
+    }
+
+    @MainActor static func defaultAccent(for column: BoardColumn) -> Color {
+        defaultAccent(for: column, store: .shared)
+    }
+
+    /// A column's resolved color: per-column custom override -> synced Linear state color (when available & enabled) ->
+    /// global custom role color -> theme default role color.
+    @MainActor static func accent(for column: BoardColumn, store: ThemeStore) -> Color {
+        if let custom = Color(hex: column.customColorHex) {
+            return custom
+        }
+        return defaultAccent(for: column, store: store)
+    }
+
     @MainActor static func accent(for column: BoardColumn) -> Color {
-        // Linear boards too: a team's own state colors can be amber or red, which mean "you're needed" here.
-        roleColor(column.role)
+        accent(for: column, store: .shared)
     }
 
     static let springy = Animation.spring(response: 0.32, dampingFraction: 0.78)
@@ -94,6 +131,7 @@ struct ColumnBlock: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: 3.5).fill(Theme.accent(for: column).gradient)
+            .overlay(RoundedRectangle(cornerRadius: 3.5).strokeBorder(Theme.hairlineStrong.opacity(0.6), lineWidth: 0.5))
             .frame(width: 11, height: 11)
             .accessibilityHidden(true)
     }

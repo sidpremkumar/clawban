@@ -1,7 +1,8 @@
 # Everything runs on Sid's Mac (self-hosted runner clawban-build-mac, ~/actions-runner-clawban, a LaunchAgent so it
 # can use the login keychain's Apple Development identity), never on GitHub-hosted runners.
 # Every PR from a branch of this repo and every push to main: build and test.
-# Push to main (after the tests pass): publish a Sparkle release. Installed copies pick it up within 30 min.
+# Push to main (after the tests pass): publish a Sparkle beta (copies opted in to beta updates get it within 30 min),
+# and if a PR labelled "release" was merged, promote the newest beta to a release that every copy gets.
 # PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac.
 # See docs/releasing.md.
 name: CI
@@ -13,7 +14,11 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: 'Release even if nothing the app is built from changed'
+        description: 'Publish a beta even if nothing the app is built from changed'
+        type: boolean
+        default: false
+      promote:
+        description: 'Release the newest beta to everyone'
         type: boolean
         default: false
 
@@ -82,6 +87,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
+      # ci-promote-plan.sh looks for merged PRs labelled "release".
+      pull-requests: read
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -97,13 +104,24 @@ jobs:
         id: plan
         env:
           FORCE: ${{ inputs.force }}
+          PROMOTE: ${{ inputs.promote }}
         run: |
           if [ "$FORCE" = "true" ]; then plan=release; else plan=$(./scripts/ci-release-plan.sh -v); fi
+          if [ "$PROMOTE" = "true" ]; then promote=promote; else promote=$(./scripts/ci-promote-plan.sh -v); fi
           echo "plan=$plan" >> "$GITHUB_OUTPUT"
-          echo "### Release plan: \`$plan\` ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
+          echo "promote=$promote" >> "$GITHUB_OUTPUT"
+          echo "### Beta: \`$plan\`, release: \`$promote\` ($(git rev-parse --short HEAD))" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Publish
+      - name: Publish beta
         if: steps.plan.outputs.plan == 'release'
         run: |
           ./scripts/publish-update.sh
-          gh release view --json tagName,url --jq '"Published [\(.tagName)](\(.url))"' >> "$GITHUB_STEP_SUMMARY"
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=5" \
+            --jq '[.[] | select(.tag_name | startswith("v"))][0] | "Published beta [\(.tag_name)](\(.html_url))"' >> "$GITHUB_STEP_SUMMARY"
+
+      # After the beta, so a labelled PR that changed the app releases its own build.
+      - name: Release to everyone
+        if: steps.plan.outputs.promote == 'promote'
+        run: |
+          ./scripts/promote-release.sh
+          gh release view --json tagName,url --jq '"Released [\(.tagName)](\(.url)) to everyone"' >> "$GITHUB_STEP_SUMMARY"

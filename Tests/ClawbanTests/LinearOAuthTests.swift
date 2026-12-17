@@ -41,9 +41,11 @@ final class FakeOAuthProtocol: URLProtocol {
                 ["uuid": "uuid-p4", "name": "Hidden team", "status": ["type": "started"], "teams": [["id": "other"]]],
             ], "hasNextPage": false], false)
         case "list_issue_statuses":
-            // Server order isn't board order.
-            return ([["id": "s-done", "type": "completed", "name": "Done"], ["id": "s-prog", "type": "started", "name": "In Progress"],
-                     ["id": "s-back", "type": "backlog", "name": "Backlog"], ["id": "s-triage", "type": "triage", "name": "Triage"]], false)
+            // Server order isn't board order; color is optional and parsed when present.
+            return ([["id": "s-done", "type": "completed", "name": "Done"],
+                     ["id": "s-prog", "type": "started", "name": "In Progress", "color": "#f2c94c"],
+                     ["id": "s-back", "type": "backlog", "name": "Backlog"],
+                     ["id": "s-triage", "type": "triage", "name": "Triage"]], false)
         case "list_issues":
             return (["issues": [
                 ["id": "ENG-2", "uuid": "uuid-2", "title": "Child", "description": "d", "priority": ["value": 2, "name": "High"],
@@ -188,6 +190,7 @@ final class LinearOAuthTests: XCTestCase {
         let states = try await signedIn().states(teamID: FakeOAuthProtocol.teamID)
         XCTAssertEqual(states.map(\.name), ["Triage", "Backlog", "In Progress", "Done"])
         XCTAssertEqual(states.map(\.position), [0, 1, 2, 3])
+        XCTAssertEqual(states.map(\.color), [nil, nil, "#F2C94C", nil])
     }
 
     func testIssuesAreMappedAndLimitedToTheTeam() async throws {

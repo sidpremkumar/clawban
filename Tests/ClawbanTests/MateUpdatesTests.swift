@@ -90,12 +90,12 @@ final class MateUpdatesTests: XCTestCase {
         board.mate = MateLink(threadID: "m")
         XCTAssertEqual(MateUpdates.role(of: "m", on: board), .mate)
         XCTAssertNil(MateUpdates.role(of: "x", on: board))
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mate).count, 20, "v1 draw + canvas, v2 events, v3 subtasks, v4 draw, v6 sketch, v7 multi-step, v8 rename, v9 chat budget, v10 themed canvases + canvas organizing, v11 ask with options, v12 show the board, v13 watch PRs, v15 missions, v16 agent questions, v17 mission canvas, v18 mission mentions, v19 canvas pictures, v20 mission mates")
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mate).count, 22, "v1 draw + canvas, v2 events, v3 subtasks, v4 draw, v6 sketch, v7 multi-step, v8 rename, v9 chat budget, v10 themed canvases + canvas organizing, v11 ask with options, v12 show the board, v13 watch PRs, v15 missions, v16 agent questions, v17 mission canvas, v18 mission mentions, v19 canvas pictures, v20 mission mates, v21 answers to the mate's questions, v22 decision brief")
         board.minion = MateLink(threadID: "n")
         XCTAssertEqual(MateUpdates.role(of: "m", on: board), .mateWithMinion)
         XCTAssertEqual(MateUpdates.role(of: "n", on: board), .minion)
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mateWithMinion).count, 21, "… plus v14 inbox sooner, no doubles, v15 missions, v16 agent questions, v17 mission canvas, v18 mission mentions, v19 canvas pictures, v20 mission mates")
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .minion).count, 15, "v16 agent questions go to the mate, v14 no doubles, v1 canvas, v2 events, v3 subtasks, v4 inbox, v5 writing, v6 sketch, v7 multi-step, v8 rename, v10 themed canvases + canvas organizing, v11 no question tool, v13 watch PRs, v19 canvas pictures")
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mateWithMinion).count, 23, "… plus v14 inbox sooner, no doubles, v15 missions, v16 agent questions, v17 mission canvas, v18 mission mentions, v19 canvas pictures, v20 mission mates, v21 answers to the mate's questions, v22 decision brief")
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .minion).count, 16, "v16 agent questions go to the mate, v14 no doubles, v1 canvas, v2 events, v3 subtasks, v4 inbox, v5 writing, v6 sketch, v7 multi-step, v8 rename, v10 themed canvases + canvas organizing, v11 no question tool, v13 watch PRs, v19 canvas pictures, v21 the mate's own questions")
         XCTAssertTrue(MateUpdates.pending(since: MateUpdates.currentVersion, board: board, role: .mate).isEmpty)
         XCTAssertNil(MateUpdates.message(since: MateUpdates.currentVersion, board: board, role: .mate))
     }
@@ -113,6 +113,25 @@ final class MateUpdatesTests: XCTestCase {
         let minion = MateUpdates.message(since: 10, board: board, role: .minion) ?? ""
         XCTAssertTrue(minion.contains("No question tool"))
         XCTAssertFalse(minion.contains("Ask with options to pick from"), "Nobody reads the minion's thread")
+    }
+
+    func testVersion22TeachesMatesToBriefBeforeDecisionQuestions() {
+        XCTAssertGreaterThanOrEqual(MateUpdates.currentVersion, 22)
+        var board = Board(name: "B", columns: Board.personalColumns())
+        board.mate = MateLink(threadID: "m")
+        let solo = MateUpdates.message(since: 21, board: board, role: .mate) ?? ""
+        XCTAssertTrue(solo.contains(MateSession.decisionBrief))
+        XCTAssertTrue(solo.contains("switching in cold"))
+        XCTAssertTrue(solo.contains("clawban_read_agent"))
+        XCTAssertTrue(solo.contains("clawban_inbox"))
+
+        board.minion = MateLink(threadID: "n")
+        let withMinion = MateUpdates.message(since: 21, board: board, role: .mateWithMinion) ?? ""
+        XCTAssertTrue(withMinion.contains(MateSession.decisionBrief))
+        XCTAssertTrue(withMinion.contains("Inbox item from the minion"))
+
+        XCTAssertNil(MateUpdates.message(since: 21, board: board, role: .minion), "Minions use the Inbox, not chat pickers")
+        XCTAssertNil(MateUpdates.message(since: 21, board: board, role: .missionMate(UUID())))
     }
 
     func testFailedSendKeepsTheVersionAndRetriesLater() async {
