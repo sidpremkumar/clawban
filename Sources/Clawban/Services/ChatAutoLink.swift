@@ -304,7 +304,7 @@ enum ChatFooterLink {
         if body.range(of: link.string, options: .caseInsensitive) != nil { return (body, nil) }
         switch link {
         case .board(let id), .mate(let id): return (body, id == boardID ? nil : link)
-        case .inbox, .card, .mission: return (body, link)
+        case .inbox, .card, .agentChat, .mission: return (body, link)
         }
     }
 }

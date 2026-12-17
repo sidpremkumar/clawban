@@ -43,8 +43,8 @@ final class MCPToolsTests: XCTestCase {
 
     func testNotifyUserFromMateThreadLinksToItsMateChat() async throws {
         let (r, store) = router()
-        var sent: [(title: String, body: String, link: DeepLink?, urgent: Bool)] = []
-        r.notifier = { title, body, _, link, urgent in sent.append((title, body, link, urgent)) }
+        var sent: [(title: String, body: String, link: DeepLink?, urgent: Bool, origin: NotificationOrigin?)] = []
+        r.notifier = { title, body, _, link, urgent, origin in sent.append((title, body, link, urgent, origin)) }
         let created = await call(r, "clawban_create_board", ["name": "Plans", "kind": "personal"], thread: "mate-thread")
         let info = try XCTUnwrap(created.data as? [String: Any])
         let boardID = try XCTUnwrap(UUID(uuidString: info["id"] as? String ?? ""))
@@ -56,7 +56,8 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(sent[0].title, "Mate has a question")
         XCTAssertEqual(sent[0].link, .mate(boardID))
         XCTAssertTrue(sent[0].urgent)
-        XCTAssertTrue(sent[0].body.contains("Plans"))
+        XCTAssertEqual(sent[0].body, "Ship the migration first?", "The board is in the subtitle, not the body")
+        XCTAssertEqual(sent[0].origin?.subtitle, "Plans › ⛵ Mate")
         XCTAssertTrue(asked.text.contains("AskUserQuestion"), "A question goes on to the picker")
 
         let fyi = await call(r, "clawban_notify_user", ["message": "Two PRs merged.", "kind": "update"], thread: "mate-thread")
@@ -67,7 +68,7 @@ final class MCPToolsTests: XCTestCase {
 
     func testNotifyUserRejectsEmptyMessageAndBadKind() async {
         let (r, _) = router()
-        r.notifier = { _, _, _, _, _ in XCTFail("should not notify") }
+        r.notifier = { _, _, _, _, _, _ in XCTFail("should not notify") }
         let empty = await call(r, "clawban_notify_user", ["message": "  "])
         XCTAssertTrue(empty.isError)
         let bad = await call(r, "clawban_notify_user", ["message": "hi", "kind": "shout"])

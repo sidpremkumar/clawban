@@ -99,8 +99,9 @@ final class ToolRouter {
     /// Builds the board of tickets due today; nil in tests that don't need it.
     var dueToday: DueTodayAutomation?
     /// Posts the macOS notification for `clawban_notify_user`; replaced in tests.
-    var notifier: @MainActor (_ title: String, _ body: String, _ id: String, _ link: DeepLink?, _ urgent: Bool) -> Void = {
-        AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: $3, urgent: $4)
+    var notifier: @MainActor (_ title: String, _ body: String, _ id: String, _ link: DeepLink?, _ urgent: Bool,
+                              _ origin: NotificationOrigin?) -> Void = {
+        AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: $3, urgent: $4, origin: $5)
     }
     /// The Grafana connection for canvases and the `clawban_grafana_*` tools; replaced in tests.
     var grafana: () -> GrafanaClient = { GrafanaClient.current() }
@@ -698,7 +699,8 @@ final class ToolRouter {
                  + "your pick in the notification. Use kind `update` when you finish a chunk of work they asked for or "
                  + "get blocked. Clawban already notifies them when an agent needs input and when a PR is green and "
                  + "ready, so don't repeat those. It is how you ask; a question left only in your thread goes unseen. "
-                 + "Clicking it opens the card, or this board's mate chat. Keep the title short.",
+                 + "Clicking a question opens your own chat (where its picker is); an update opens the card you pass, "
+                 + "else your chat. Keep the title short.",
                  ["kind": enumStr(["question", "reply_to_agent", "update"],
                                   "question: you need an answer from the user. reply_to_agent: you want the user's "
                                   + "go-ahead or wording before you answer an agent. update: FYI. Default question."),
@@ -1079,7 +1081,7 @@ final class ToolRouter {
         if let url = URL(string: raw), let link = DeepLink(url: url) {
             switch link {
             case .board(let id), .mate(let id), .inbox(let id): if let b = store.board(id) { return b }
-            case .card(let id): if let c = store.card(id), let b = store.board(c.boardID) { return b }
+            case .card(let id), .agentChat(let id): if let c = store.card(id), let b = store.board(c.boardID) { return b }
             case .mission(let id): if let b = store.board(containingMission: id) { return b }
             }
         }
@@ -4022,18 +4024,32 @@ final class ToolRouter {
             throw ToolError("You're the minion: you don't notify the user yourself. Put it in their Inbox with "
                             + "clawban_tell_mate (decisions and actions notify them).")
         }
-        let link: DeepLink? = card.map { .card($0.id) } ?? board.map { .mate($0.id) }
+        // A mission's own mate asks in the mission's chat; the board's mate in the board's chat.
+        let mission: Mission? = {
+            guard let b = board else { return nil }
+            if let id = caller.missionID, let m = b.allMissions.first(where: { $0.id == id }) { return m }
+            return context.t3ThreadID.flatMap { b.mission(withMateThread: $0) }
+        }()
+        let chat: DeepLink? = mission.map { .mission($0.id) } ?? board.map { .mate($0.id) }
+        // The answer to a question is given in that chat (its picker is there), so that's where the click goes. An
+        // update about a card opens the card.
+        let link: DeepLink? = kind == "update" ? (card.map { .card($0.id) } ?? chat) : (chat ?? card.map { .card($0.id) })
+        var origin: NotificationOrigin? = board.map { b in mission.map { .mission($0, on: b) } ?? .mate(b) }
+        origin?.cardID = card?.id
+        let who = mission == nil ? "Mate" : "Mission mate"
         let defaultTitle: String
         switch kind {
-        case "reply_to_agent": defaultTitle = "Mate wants your call on an agent"
-        case "update": defaultTitle = "Mate update"
-        default: defaultTitle = "Mate has a question"
+        case "reply_to_agent": defaultTitle = "\(who) wants your call on an agent"
+        case "update": defaultTitle = "\(who) update"
+        default: defaultTitle = "\(who) has a question"
         }
         let given = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = given?.isEmpty == false ? given! : defaultTitle
-        let scope = [board?.name, card.map { MateNotifications.cardLabel($0) }].compactMap { $0 }.joined(separator: " · ")
-        let body = scope.isEmpty ? message : scope + " — " + message
-        notifier(title, body, "mate-\(kind)", link, kind != "update")
+        // The subtitle names the board and who asks; the body names the card it's about.
+        let scope = card.map { MateNotifications.cardLabel($0) }
+            ?? (origin == nil ? board?.name : nil)
+        let body = scope.map { $0 + " — " + message } ?? message
+        notifier(title, body, "mate-\(kind)", link, kind != "update", origin)
         return ToolResult(text: "Notified the user. \(link?.markdown ?? "") "
                           + (kind == "update" ? "" : "Now ask it with your question tool (AskUserQuestion) so they can pick an answer, "
                              + "or else stop and wait for their reply in this thread; don't act on it yet."),

@@ -81,7 +81,7 @@ extension Navigator {
             return true
         }
         switch link {
-        case .card(let id):
+        case .card(let id), .agentChat(let id):
             guard let card = store.card(id) else { return false }
             mention(card.id, boardID: card.boardID, store: store)
         case .mission(let id):

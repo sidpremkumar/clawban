@@ -737,3 +737,25 @@ enum DemoHang {
         }
     }
 }
+
+/// `-demo -demo-landing`, a check for notification landings: after launch, posts a "your turn" notification for a
+/// demo card whose agent finished (subtitle and grouping show in Notification Center), then lands on it as a click
+/// would (the agent chat opens, the bar names it, the card pulses). Demo-only.
+@MainActor
+enum DemoLanding {
+    static func startIfRequested(store: AppStore) {
+        guard ClawbanApp.isDemo, ProcessInfo.processInfo.arguments.contains("-demo-landing") else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            guard let card = store.cardsWithAgents.first(where: { $0.agent?.canChat == true && !$0.pendingArchive }),
+                  let board = store.board(card.boardID) else { return }
+            let origin = NotificationOrigin.card(card, on: board)
+            AgentMonitor.deliverNotification(title: "Agent finished, your turn", body: MateNotifications.cardLabel(card),
+                                             id: "demo-landing", link: .card(card.id), urgent: false,
+                                             t3Link: card.agent?.link, origin: origin)
+            try? await Task.sleep(for: .seconds(2))
+            Navigator.land(NotificationTap(link: .card(card.id), t3Link: card.agent?.link ?? "t3://demo",
+                                           origin: origin, title: "Agent finished, your turn"))
+        }
+    }
+}

@@ -114,6 +114,8 @@ struct BoardView: View {
             addRequest = nil
             // The new board's panel (open or not) is its own; a panel sliding out on the old one doesn't hold room.
             if mateRoom?.board != board.id { mateRoom = nil }
+            // A notification's bar belongs to the board it opened.
+            if let landing = store.landing, landing.boardID != board.id { store.landing = nil }
         }
         .onChange(of: store.allBoardIDs) { _, ids in
             alive.prune(keeping: Set(ids))
@@ -289,6 +291,13 @@ struct BoardView: View {
 
     @ViewBuilder
     private var banners: some View {
+        // Just arrived from a notification: what it was and who asked, until dismissed or the board changes.
+        if let landing = store.landing, landing.boardID == board.id {
+            Banner(text: landing.text, symbol: "bell.badge.fill", tint: Theme.accent,
+                   actionTitle: landing.t3Link == nil ? nil : "Open in T3",
+                   onAction: landing.t3Link.map { link in { AgentOpener.openT3Link(link) } },
+                   onDismiss: { store.landing = nil })
+        }
         if board.isLinear && !linear.isConfigured {
             Banner(text: "Connect Linear in Settings (⌘,) to sync this board.", symbol: "key.fill", tint: Theme.amber)
         } else if let err = board.linear?.lastSyncError {
@@ -377,6 +386,32 @@ struct BoardView: View {
 private struct MateRoom: Equatable {
     var board: UUID
     var width: CGFloat
+}
+
+/// The ring around the card a clicked notification is about: it pulses a few times, then fades away.
+struct ArrivalRing: View {
+    static let lifetime: TimeInterval = 6
+    var at: Date
+    @State private var bright = false
+    @State private var gone = false
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 11)
+            .stroke(Theme.accent, lineWidth: 2.5)
+            .padding(-3)
+            .opacity(gone ? 0 : (bright ? 1 : 0.3))
+            .allowsHitTesting(false)
+            .task(id: at) {
+                gone = false
+                for _ in 0..<3 {
+                    withAnimation(.easeInOut(duration: 0.35)) { bright = true }
+                    try? await Task.sleep(for: .milliseconds(450))
+                    withAnimation(.easeInOut(duration: 0.35)) { bright = false }
+                    try? await Task.sleep(for: .milliseconds(450))
+                }
+                withAnimation(.easeOut(duration: 0.8)) { gone = true }
+            }
+    }
 }
 
 struct Banner: View {
@@ -794,6 +829,13 @@ struct CardRowView: View {
     var sourceIndex: Int
     var visibleCards: (UUID) -> [Card]
 
+    /// When a clicked notification about this card opened the board (only for the first few seconds).
+    private var arrival: Date? {
+        guard !floating, let landing = store.landing, landing.cardID == cardID,
+              landing.at.timeIntervalSinceNow > -ArrivalRing.lifetime else { return nil }
+        return landing.at
+    }
+
     var body: some View {
         let _ = Perf.hit("body.CardRowView")
         if let card = store.card(cardID) {
@@ -805,6 +847,7 @@ struct CardRowView: View {
                 .background { if !floating { FrameProbe(registry: drag.frames, role: .card(cardID)) } }
                 .opacity(isDragged || isCarried ? 0 : 1)
                 .overlay { if isCarried { LandingOutline(color: Theme.accent) } }
+                .overlay { if let at = arrival { ArrivalRing(at: at) } }
                 .frame(height: isDragged ? 0 : nil, alignment: .top)
                 .padding(.bottom, isDragged ? 0 : BoardDragController.spacing)
                 .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity),

@@ -25,7 +25,7 @@ final class MateMinionTests: XCTestCase {
         r.opener = { _ in true }
         let sent = Box()
         r.t3Send = { sent.items.append(($0, $1)) }
-        r.notifier = { title, _, _, _, _ in sent.notified.append(title) }
+        r.notifier = { title, _, _, _, _, _ in sent.notified.append(title) }
         return (r, store, store.board(board.id)!, sent)
     }
 
