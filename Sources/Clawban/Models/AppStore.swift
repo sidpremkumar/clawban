@@ -11,6 +11,8 @@ final class AppStore {
     /// re-evaluates that card's views and not everything that reads the store. Reading `data` itself is the
     /// coarse dependency (any change), for rarely shown sheets and for services (where nothing is tracked).
     @ObservationIgnored var storage: AppData
+    /// Keys in the store file this build can't read, put back on every save (see `UnknownStoreFields`).
+    @ObservationIgnored private var unknownFields = UnknownStoreFields()
     var data: AppData {
         access(keyPath: \.data)
         return storage
@@ -197,6 +199,9 @@ final class AppStore {
         if let raw = try? Data(contentsOf: url) {
             if let decoded = try? AppStore.decoder.decode(AppData.self, from: raw) {
                 storage = decoded
+                if let known = try? AppStore.encoder.encode(decoded) {
+                    unknownFields = UnknownStoreFields(raw: raw, known: known)
+                }
             } else {
                 // Never overwrite data we couldn't read: keep a copy next to it.
                 let backup = url.deletingPathExtension()
@@ -284,11 +289,12 @@ final class AppStore {
             guard !Task.isCancelled, let self else { return }
             let snapshot = self.storage
             let url = self.fileURL
+            let unknown = self.unknownFields
             let previous = self.writeTask
             self.writeTask = Task.detached(priority: .utility) {
                 await previous?.value
                 if let raw = try? AppStore.encoder.encode(snapshot) {
-                    try? raw.write(to: url, options: .atomic)
+                    try? unknown.merged(into: raw).write(to: url, options: .atomic)
                 }
             }
         }
@@ -298,7 +304,7 @@ final class AppStore {
     func saveNow() {
         saveTask?.cancel()
         if let raw = try? AppStore.encoder.encode(live) {
-            try? raw.write(to: fileURL, options: .atomic)
+            try? unknownFields.merged(into: raw).write(to: fileURL, options: .atomic)
         }
     }
 
