@@ -6,6 +6,12 @@ import UserNotifications
 struct GettingStartedView: View {
     var onNewBoard: () -> Void = {}
 
+    /// The step to open on; the tour starts at the first.
+    init(initialStep: Int = 0, onNewBoard: @escaping () -> Void = {}) {
+        self.onNewBoard = onNewBoard
+        _index = State(initialValue: initialStep)
+    }
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -498,6 +504,25 @@ private struct SetupScene: View {
         case .notifications: "bell.fill"
         case .updates: "arrow.triangle.2.circlepath"
         default: "checkmark"
+        }
+    }
+}
+
+/// Settings → Getting Started: the tour is shown once by itself; this is how to see it again.
+struct GettingStartedSettingsSection: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Section {
+            Button("Show Getting Started…") {
+                openWindow(id: "main")
+                GettingStarted.request()
+            }
+        } header: {
+            Text("Getting Started")
+        } footer: {
+            Text("The tour explains boards, the mate, the minion and missions. It only opens by itself the first time.")
+                .uiFont(.caption).foregroundStyle(.secondary)
         }
     }
 }

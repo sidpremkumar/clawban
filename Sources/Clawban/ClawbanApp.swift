@@ -138,7 +138,7 @@ struct ClawbanApp: App {
             CommandGroup(replacing: .help) {
                 Button("Getting Started") {
                     openWindow(id: "main")
-                    NotificationCenter.default.post(name: .showGettingStarted, object: nil)
+                    GettingStarted.request()
                 }
             }
             CommandGroup(after: .newItem) {

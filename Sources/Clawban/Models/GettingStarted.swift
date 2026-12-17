@@ -130,6 +130,15 @@ enum GettingStarted {
     /// Set once the tour has been opened or skipped, so it only greets you the first time.
     static let seenKey = "gettingStarted.seen"
 
+    /// Someone asked for the tour (Help, Settings) while the main window may not exist yet. The window takes it when it
+    /// appears; one that's already open hears the notification.
+    @MainActor static var requested = false
+
+    @MainActor static func request() {
+        requested = true
+        NotificationCenter.default.post(name: .showGettingStarted, object: nil)
+    }
+
     enum Launch: Equatable {
         case show
         /// Not a first run (the user already has boards): don't greet them, and remember that.
