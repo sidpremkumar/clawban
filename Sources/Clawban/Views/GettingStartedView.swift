@@ -139,8 +139,11 @@ private struct TourAction: View {
                 if testingKey { ProgressView().controlSize(.small) }
             }
             if let error { Text(error).uiFont(.caption).foregroundStyle(.red) }
-            Link("Get a key from Linear", destination: URL(string: "https://linear.app/settings/account/security")!)
-                .uiFont(.caption)
+            Button("Get a key from Linear") {
+                LinearOpener.open(url: "https://linear.app/settings/account/security")
+            }
+            .buttonStyle(.link)
+            .uiFont(.caption)
         }
     }
 

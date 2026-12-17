@@ -50,6 +50,7 @@ final class PRReviewButtonTests: XCTestCase {
         XCTAssertEqual(PRLogic.reviewLabel(1), "Review")
         XCTAssertEqual(PRLogic.reviewLabel(3), "Review 3")
         XCTAssertEqual(PRLogic.reviewHelp([ref(12)], target: .browser), "Review PR #12 in the browser")
+        XCTAssertEqual(PRLogic.reviewHelp([ref(12)], target: .linearApp), "Review PR #12 in Linear")
         XCTAssertEqual(PRLogic.reviewHelp([ref(12345)], target: .donzoCode), "Review PR #12345 in Donzo Code")
         XCTAssertEqual(PRLogic.reviewHelp([ref(1), ref(2)], target: .browser), "Choose which of 2 open PRs to review")
     }
