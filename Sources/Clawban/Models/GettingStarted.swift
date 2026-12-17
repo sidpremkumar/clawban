@@ -128,7 +128,8 @@ enum TourStep: String, CaseIterable, Identifiable {
 /// When the tour opens by itself.
 enum GettingStarted {
     /// Set once the tour has been opened or skipped, so it only greets you the first time.
-    static let seenKey = "gettingStarted.seen"
+    /// Versioned so people who updated from the build that quietly marked the old key as seen get the tour once too.
+    static let seenKey = "gettingStarted.seen.v2"
 
     /// Someone asked for the tour (Help, Settings) while the main window may not exist yet. The window takes it when it
     /// appears; one that's already open hears the notification.
@@ -139,17 +140,8 @@ enum GettingStarted {
         NotificationCenter.default.post(name: .showGettingStarted, object: nil)
     }
 
-    enum Launch: Equatable {
-        case show
-        /// Not a first run (the user already has boards): don't greet them, and remember that.
-        case markSeen
-        case nothing
-    }
-
-    /// A fresh install with no boards gets the tour. Someone updating from an older build already has boards and
-    /// doesn't; it's in Help for them.
-    static func launch(seen: Bool, boardCount: Int, isDemo: Bool, isTesting: Bool) -> Launch {
-        guard !seen, !isDemo, !isTesting else { return .nothing }
-        return boardCount == 0 ? .show : .markSeen
+    /// Greet everyone once, on their first launch of this version (fresh installs and updates alike), never again after.
+    static func shouldShow(seen: Bool, isDemo: Bool, isTesting: Bool) -> Bool {
+        !seen && !isDemo && !isTesting
     }
 }
