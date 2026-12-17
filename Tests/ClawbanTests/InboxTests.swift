@@ -447,6 +447,53 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(store.inboxItem(c.id)?.item.digestedAt, clock.now)
     }
 
+    func testMinionWithdrawingAnItemTheMateKnowsIsToldToTheMate() async throws {
+        let (store, monitor, b, clock, _, box) = digestSetup()
+        let a = item(.action, "Merge PR 1"), unseen = item(.action, "Merge PR 2")
+        store.addInboxItem(a, to: b.id)
+        await monitor.sendInboxDigests()
+        XCTAssertEqual(box.sent.count, 1)
+        // The mate heard about `a`; `unseen` is added and withdrawn before any digest.
+        store.addInboxItem(unseen, to: b.id)
+        store.resolveInboxItem(unseen.id, boardID: b.id, resolution: "Withdrawn: merged", withdrawnByMinion: true)
+        store.resolveInboxItem(a.id, boardID: b.id, resolution: "Withdrawn: Sid approved and queued it", withdrawnByMinion: true)
+        XCTAssertNil(store.inboxItem(unseen.id)?.item.withdrawnUnheardAt, "The mate never heard of it, so nothing to correct")
+        XCTAssertNotNil(store.inboxItem(a.id)?.item.withdrawnUnheardAt)
+        clock.now += 61
+        await monitor.sendInboxDigests()
+        XCTAssertEqual(box.sent.count, 2)
+        let text = try XCTUnwrap(box.sent.last?.text)
+        XCTAssertTrue(text.hasPrefix("[Clawban] Inbox update: the minion withdrew an item"))
+        XCTAssertTrue(text.contains(a.id))
+        XCTAssertTrue(text.contains("Sid approved and queued it"))
+        XCTAssertFalse(text.contains("Triage them now"), "A withdrawal asks the mate to do nothing")
+        XCTAssertFalse(text.contains(unseen.id))
+        XCTAssertNil(store.inboxItem(a.id)?.item.withdrawnUnheardAt)
+        clock.now += 61
+        await monitor.sendInboxDigests()
+        XCTAssertEqual(box.sent.count, 2, "Told once")
+    }
+
+    func testWithdrawalAndNewItemsShareOneDigestAndMateResolutionsAreNotAnnounced() async throws {
+        let (store, monitor, b, clock, _, box) = digestSetup()
+        let a = item(.decision, "Old"), mateSettled = item(.fyi, "Settled by the mate")
+        store.addInboxItem(a, to: b.id)
+        store.addInboxItem(mateSettled, to: b.id)
+        await monitor.sendInboxDigests()
+        store.resolveInboxItem(mateSettled.id, boardID: b.id, resolution: "Mate dismissed it")
+        store.resolveInboxItem(a.id, boardID: b.id, resolution: "Withdrawn: moot", withdrawnByMinion: true)
+        let fresh = item(.fyi, "Fresh")
+        store.addInboxItem(fresh, to: b.id)
+        clock.now += 61
+        await monitor.sendInboxDigests()
+        XCTAssertEqual(box.sent.count, 2)
+        let text = try XCTUnwrap(box.sent.last?.text)
+        XCTAssertTrue(text.contains("Inbox triage: 1 new item"))
+        XCTAssertTrue(text.contains("Inbox update: the minion withdrew an item"))
+        XCTAssertTrue(text.contains(fresh.id) && text.contains(a.id))
+        XCTAssertFalse(text.contains(mateSettled.id))
+    }
+
     func testNoDigestWhileTheMateIsActiveOrWaiting() async {
         let (store, monitor, b, clock, run, box) = digestSetup()
         store.addInboxItem(item(), to: b.id)

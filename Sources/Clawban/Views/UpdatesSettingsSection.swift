@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Settings → Updates: the version, whether Clawban checks GitHub releases by itself, a button to check now, and
-/// "Restart to Update" when a downloaded update is waiting.
+/// Settings → Updates: the version, whether Clawban checks GitHub releases by itself, the beta opt-in, a button to
+/// check now, and "Restart to Update" when a downloaded update is waiting.
 struct UpdatesSettingsSection: View {
     @State private var updates = UpdateController.shared
 
@@ -11,6 +11,11 @@ struct UpdatesSettingsSection: View {
             if updates.enabled {
                 Toggle("Check for updates automatically", isOn: Binding(get: { updates.automaticChecks },
                                                                         set: { updates.automaticChecks = $0 }))
+                Toggle("Beta updates", isOn: Binding(get: { updates.betaUpdates }, set: { updates.betaUpdates = $0 }))
+                Text(updates.betaUpdates
+                     ? "You get every build as soon as it's merged. Turning this off keeps this build until a release passes it."
+                     : "You get releases. Turn on to get every build as soon as it's merged, before it's released.")
+                    .uiFont(.caption).foregroundStyle(.secondary)
                 Button("Check for Updates…") { updates.checkForUpdates() }.disabled(!updates.enabled)
                 if let version = updates.waitingVersion {
                     LabeledContent("Clawban \(version) is downloaded") {

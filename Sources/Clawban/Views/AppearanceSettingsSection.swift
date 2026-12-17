@@ -5,6 +5,7 @@ struct AppearanceSettingsSection: View {
     @Environment(ThemeStore.self) private var themes
     @AppStorage(Theme.statusColorsKey) private var statusColors = false
     @AppStorage(Theme.loudWorkingKey) private var loudWorking = false
+    @State private var showStatusColors = false
 
     private struct Option: Identifiable {
         var id: String
@@ -74,6 +75,53 @@ struct AppearanceSettingsSection: View {
 
             Toggle("Color columns and cards by status", isOn: $statusColors)
                 .help("Tints each column and its cards in the column's color: Backlog, To Do, In Progress and so on.")
+
+            Toggle("Sync status colors from Linear", isOn: $themes.syncLinearStatusColors)
+                .help("Uses each workflow state's color from Linear when available. Columns you customize keep their own color.")
+
+            DisclosureGroup(isExpanded: $showStatusColors) {
+                ForEach(ColumnRole.allCases) { role in
+                    HStack {
+                        Text(role.label)
+                        Spacer()
+                        if let hex = themes.customRoleColorHex(for: role) {
+                            Text(hex)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        }
+                        StatusColorPickerButton(
+                            title: role.label,
+                            resolvedColor: Theme.roleColor(role),
+                            customHex: themes.customRoleColorHex(for: role),
+                            fallbackColor: Theme.defaultRoleColor(role),
+                            resetLabel: "Reset to theme default",
+                            subtitle: themes.customRoleColorHex(for: role) != nil ? "Custom default" : "Theme default"
+                        ) { hex in
+                            themes.setCustomRoleColor(hex, for: role)
+                        }
+                    }
+                }
+                if themes.hasCustomRoleColors {
+                    HStack {
+                        Spacer()
+                        Button("Reset All to Theme Defaults") { themes.resetCustomRoleColors() }
+                            .controlSize(.small)
+                    }
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("Default status colors")
+                    Spacer()
+                    HStack(spacing: 4) {
+                        ForEach(ColumnRole.allCases) { role in
+                            RoundedRectangle(cornerRadius: 2.5)
+                                .fill(Theme.roleColor(role).gradient)
+                                .overlay(RoundedRectangle(cornerRadius: 2.5).strokeBorder(Theme.hairlineStrong.opacity(0.5), lineWidth: 0.5))
+                                .frame(width: 9, height: 9)
+                        }
+                    }
+                }
+            }
 
             Toggle("Animated border while an agent is working", isOn: $loudWorking)
                 .help("A light circles the border of a card an agent is working on.")

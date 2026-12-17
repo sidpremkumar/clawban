@@ -131,6 +131,9 @@ struct AgentChatPane: View {
             }
             ChatSwitcher(board: board, title: card.title)
             Spacer(minLength: 4)
+            if !agent.pullRequests.isEmpty {
+                AgentChatPRButton(card: card, pullRequests: agent.pullRequests)
+            }
             AgentPill(agent: agent, awaitingUser: board.awaitsUser(card)).fixedSize()
             if close != nil {   // the full view covers the board
                 Button { store.selectedCardID = card.id } label: { Image(systemName: "rectangle.on.rectangle") }
@@ -168,5 +171,65 @@ struct AgentChatIconButton: View {
         .buttonStyle(CompactIconButtonStyle())
         .help("Open the agent's chat here")
         .accessibilityLabel("Open the agent's chat")
+    }
+}
+
+/// Compact linkable PR button in `AgentChatPane`'s header: opens a single PR directly, or opens `CardPRPopover` for several.
+private struct AgentChatPRButton: View {
+    @Environment(AgentMonitor.self) private var agents
+    var card: Card
+    var pullRequests: [PullRequestRef]
+    @State private var showing = false
+    @State private var hovering = false
+
+    var body: some View {
+        let prs = CardPRListLogic.deduplicated(pullRequests)
+        let single = prs.count == 1 ? prs[0] : nil
+        let singleDetails = single.flatMap { agents.prs.box($0.url).details }
+        let agg = PRLogic.aggregate(prs.map { ($0, agents.prs.box($0.url).details) })
+
+        Button {
+            if let single {
+                PRActions.open(single.url)
+            } else {
+                showing.toggle()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if let single {
+                    PRStateIcon(state: PRLogic.state(single, singleDetails), size: 9.5)
+                    Text(verbatim: PRLogic.numberLabel(single.number))
+                        .uiFont(size: 10.5, weight: .semibold, design: .monospaced)
+                    Image(systemName: "arrow.up.right")
+                        .uiFont(size: 8.5, weight: .semibold)
+                } else {
+                    PRAggregateIcon(aggregate: agg, size: 9.5)
+                    Text(verbatim: "\(prs.count) PRs")
+                        .uiFont(size: 10.5, weight: .semibold)
+                    Image(systemName: "chevron.down")
+                        .uiFont(size: 8, weight: .semibold)
+                }
+            }
+            .foregroundStyle(hovering ? Theme.accent : Theme.textDim)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2.5)
+            .background(Theme.ink.opacity(hovering ? 0.09 : 0.05), in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.hairline, lineWidth: 0.5))
+            .fixedSize()
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .onHover { hovering = $0 }
+        .help(single.map { "Open PR \(PRLogic.numberLabel($0.number))\n\($0.url)" } ?? "Browse all \(prs.count) pull requests")
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            CardPRPopover(card: card).environment(agents)
+        }
+        .contextMenu {
+            if let single {
+                PRRowContextMenu(ref: single)
+            } else {
+                Button("Browse \(prs.count) Pull Requests…") { showing = true }
+            }
+        }
     }
 }

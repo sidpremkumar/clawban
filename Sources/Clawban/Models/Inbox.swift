@@ -61,6 +61,9 @@ struct InboxItem: Codable, Identifiable, Hashable {
     /// to the mate of the card's mission. The thread that heard them is asked to resolve it; meanwhile the user's
     /// notification waits (`InboxActions.shouldNotify`).
     var userSpokeAt: Date?
+    /// Set when the minion withdrew an item the mate had already heard about (or was holding), until the mate is told
+    /// in a digest. Nil for every other item, so older resolved items are never re-announced.
+    var withdrawnUnheardAt: Date?
 
     /// The card it's about: `cardID`, else the first `clawban://card/<id>` link in the message (the minion often
     /// leaves `card` out and just links it).
@@ -90,6 +93,8 @@ struct InboxItem: Codable, Identifiable, Hashable {
 extension Board {
     /// Open inbox items, oldest first.
     var openInbox: [InboxItem] { (inbox ?? []).filter(\.isOpen) }
+    /// Items the minion withdrew after the mate had heard about them, that the mate hasn't been told were withdrawn.
+    var unheardWithdrawals: [InboxItem] { (inbox ?? []).filter { !$0.isOpen && $0.withdrawnUnheardAt != nil } }
     /// Resolved inbox items, newest first.
     var resolvedInbox: [InboxItem] {
         (inbox ?? []).filter { !$0.isOpen }.sorted { ($0.resolvedAt ?? .distantPast) > ($1.resolvedAt ?? .distantPast) }

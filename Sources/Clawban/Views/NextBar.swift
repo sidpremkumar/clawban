@@ -31,6 +31,8 @@ struct NextBar: View {
     @Environment(AgentMonitor.self) private var agents
     @Environment(ThemeStore.self) private var themes
     var board: Board
+    /// Reveals (if hidden by Show Done / filter / full view) and selects a card clicked in a count popover.
+    var onSelectCard: ((Card) -> Void)? = nil
 
     var body: some View {
         let summary = store.summary(for: board.id)
@@ -56,7 +58,7 @@ struct NextBar: View {
                 if waiting.isEmpty && inbox == 0 {
                     Text("Nothing needs you").foregroundStyle(Theme.text)
                 }
-                MissionFilterChip(board: board)
+                MissionFilterChip(board: board, onSelectCard: onSelectCard)
                 context(running: running, open: summary.openCount)
             }
             // Every item keeps its natural width on one line; when the window is too narrow the
@@ -115,8 +117,7 @@ struct NextBar: View {
     @ViewBuilder
     private func context(running: Int, open: Int) -> some View {
         Group {
-            Text(running == 0 ? "\(open) open" : "\(running) working, \(open) open")
-                .contentTransition(.numericText())
+            NextBarCounts(board: board, running: running, open: open, onSelectCard: onSelectCard)
             if let t = board.t3 {
                 Text("\(t.projectTitle) (\(t.baseBranch))")
                     .help(t.autoMoveCards ? "Cards move on their own as their agents work" : "Cards stay where you put them")
@@ -140,5 +141,61 @@ struct NextBar: View {
         }
         .uiFont(size: 12)
         .foregroundStyle(Theme.textFaint)
+    }
+}
+
+/// Clickable "1 working, 3 open" (or "3 open") counts in `NextBar`. Each count opens `BoardCardRefsPopover`
+/// anchored right under it, pre-filtered to those cards, without reading `store.cards` while closed.
+private struct NextBarCounts: View {
+    @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
+    @Environment(ThemeStore.self) private var themes
+    var board: Board
+    var running: Int
+    var open: Int
+    var onSelectCard: ((Card) -> Void)? = nil
+    @State private var activePopover: BoardCardRefFilter?
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if running > 0 {
+                countButton(
+                    "\(running) working",
+                    filter: .working,
+                    help: running == 1 ? "Show the working card" : "Show the \(running) working cards"
+                )
+                Text(", ").foregroundStyle(Theme.textFaint)
+            }
+            countButton(
+                "\(open) open",
+                filter: .open,
+                help: open == 0 ? "Show cards on this board"
+                    : open == 1 ? "Show the open card" : "Show the \(open) open cards"
+            )
+        }
+        .onChange(of: board.id) { activePopover = nil }
+        .onChange(of: running) { _, now in
+            if now == 0, activePopover == .working { activePopover = nil }
+        }
+    }
+
+    private func countButton(_ text: String, filter: BoardCardRefFilter, help: String) -> some View {
+        CountRefButton(text: text, help: help, isActive: activePopover == filter) {
+            activePopover = activePopover == filter ? nil : filter
+        }
+        .popover(
+            isPresented: Binding(
+                get: { activePopover == filter },
+                set: { if !$0, activePopover == filter { activePopover = nil } }
+            ),
+            arrowEdge: .bottom
+        ) {
+            BoardCardRefsPopover(board: board, initialFilter: filter, onSelectCard: onSelectCard) {
+                activePopover = nil
+            }
+            .environment(store)
+            .environment(agents)
+            .environment(themes)
+        }
     }
 }

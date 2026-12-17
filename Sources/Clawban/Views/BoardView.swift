@@ -96,7 +96,7 @@ struct BoardView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.safe"); panelLayout.safe = $0 }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                NextBar(board: board)
+                NextBar(board: board, onSelectCard: revealAndSelect)
                 banners
             }
         }
@@ -326,6 +326,48 @@ struct BoardView: View {
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         }
     }
+
+    /// Makes sure `card` is visible on the canvas (turning on Show Done or clearing filters/full view that hide it)
+    /// and selects it so its detail popover opens.
+    private func revealAndSelect(_ card: Card) {
+        var f = currentFilter
+        var changed = false
+        if board.isClosedColumn(card.columnID), !f.showDone {
+            f.showDone = true
+            changed = true
+        }
+        let q = f.search.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty,
+           !card.title.localizedCaseInsensitiveContains(q),
+           !card.notes.localizedCaseInsensitiveContains(q),
+           !(card.linearIssue?.identifier.localizedCaseInsensitiveContains(q) ?? false),
+           !card.labels.contains(where: { $0.localizedCaseInsensitiveContains(q) }) {
+            f.search = ""
+            changed = true
+        }
+        if changed { filter = f }
+
+        let panel = store.matePanel(for: board.id)
+        let leavingFull = panel.fullView
+        let clearingMission = panel.filterMissionID != nil && card.missionID != panel.filterMissionID
+        if leavingFull || clearingMission {
+            store.updateMatePanel(for: board.id) { state in
+                if leavingFull { state.fullView = false }
+                if clearingMission { state.filterMissionID = nil }
+            }
+            changed = true
+        }
+
+        if changed {
+            let id = card.id
+            Task { @MainActor in
+                await Task.yield()
+                store.selectedCardID = id
+            }
+        } else {
+            store.selectedCardID = card.id
+        }
+    }
 }
 
 /// The room a board's mate panel takes beside it: the panel's measured width, divider included.
@@ -371,11 +413,17 @@ struct Banner: View {
 
 // MARK: Mission filter
 
-/// "Mission: <title> · N cards ✕" while the board shows only one mission's cards; ✕ shows them all again. Its own
-/// view, reading only the board's layout, so the next bar doesn't re-evaluate for it.
+/// "Mission: <title> · N cards, M done ✕" while the board shows only one mission's cards; ✕ shows them all again.
+/// Its own view, reading only the board's layout, so the next bar doesn't re-evaluate for it.
 struct MissionFilterChip: View {
+    private enum PopoverTrigger { case cards, done }
+
     @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
+    @Environment(ThemeStore.self) private var themes
     var board: Board
+    var onSelectCard: ((Card) -> Void)? = nil
+    @State private var activePopover: PopoverTrigger?
 
     var body: some View {
         let state = store.matePanel(for: board.id)
@@ -384,11 +432,30 @@ struct MissionFilterChip: View {
             let counts = board.columns.map { ($0.id, store.cardIDs(in: board.id, column: $0.id, mission: m.id).count) }
             let total = counts.reduce(0) { $0 + $1.1 }
             let finished = counts.filter { done.contains($0.0) }.reduce(0) { $0 + $1.1 }
-            HStack(spacing: 6) {
+            let cardsFilter: BoardCardRefFilter = (total > 0 && finished == total) ? .done : .open
+            HStack(spacing: 4) {
                 Image(systemName: "line.3.horizontal.decrease.circle.fill")
                 Text("Mission: \(m.title)").fontWeight(.semibold)
-                Text("· \(total) card\(total == 1 ? "" : "s")" + (finished > 0 ? ", \(finished) done" : ""))
+                Text("·")
+                missionCountButton(
+                    "\(total) card\(total == 1 ? "" : "s")",
+                    trigger: .cards,
+                    initialFilter: cardsFilter,
+                    missionID: m.id,
+                    help: "Show this mission's cards"
+                )
+                if finished > 0 {
+                    Text(",")
+                    missionCountButton(
+                        "\(finished) done",
+                        trigger: .done,
+                        initialFilter: .done,
+                        missionID: m.id,
+                        help: "Show this mission's done cards"
+                    )
+                }
                 Button {
+                    activePopover = nil
                     store.updateMatePanel(for: board.id) { $0.filterMissionID = nil }
                 } label: {
                     Image(systemName: "xmark").uiFont(size: 9, weight: .bold)
@@ -398,9 +465,37 @@ struct MissionFilterChip: View {
                 .accessibilityLabel("Clear mission filter")
             }
             .foregroundStyle(Theme.green)
-            .padding(.horizontal, 8).padding(.vertical, 3)
+            .padding(.horizontal, 8).padding(.vertical, 2)
             .background(RoundedRectangle(cornerRadius: 6).fill(Theme.green.opacity(0.12)))
             .help("The board shows only this mission's cards")
+            .onChange(of: board.id) { activePopover = nil }
+        }
+    }
+
+    private func missionCountButton(
+        _ text: String,
+        trigger: PopoverTrigger,
+        initialFilter: BoardCardRefFilter,
+        missionID: UUID,
+        help: String
+    ) -> some View {
+        CountRefButton(text: text, help: help, isActive: activePopover == trigger,
+                       tint: Theme.green, hoverTint: Theme.green) {
+            activePopover = activePopover == trigger ? nil : trigger
+        }
+        .popover(
+            isPresented: Binding(
+                get: { activePopover == trigger },
+                set: { if !$0, activePopover == trigger { activePopover = nil } }
+            ),
+            arrowEdge: .bottom
+        ) {
+            BoardCardRefsPopover(board: board, initialFilter: initialFilter, missionID: missionID, onSelectCard: onSelectCard) {
+                activePopover = nil
+            }
+            .environment(store)
+            .environment(agents)
+            .environment(themes)
         }
     }
 }
@@ -430,6 +525,7 @@ struct ColumnView: View {
     @State private var newTitle = ""
     /// Non-nil while the column's name is edited: the store to save to (see `CardTitle.editing`).
     @State private var renaming: AppStore?
+    @State private var editingColor = false
     @FocusState private var fieldFocused: Bool
 
     private var isTarget: Bool { drag.isDragging && drag.targetColumn == column.id }
@@ -445,7 +541,7 @@ struct ColumnView: View {
             if req == column.id { adding = true; addRequest = nil }
         }
         // A hidden canvas can't keep a text field focused.
-        .background(CancelWhenInactive { adding = false; newTitle = "" })
+        .background(CancelWhenInactive { adding = false; newTitle = ""; editingColor = false })
     }
 
     private var expanded: some View {
@@ -499,7 +595,20 @@ struct ColumnView: View {
 
     private var header: some View {
         HStack(spacing: 7) {
-            HeaderBlock(column: column, flights: drag.flights)
+            Button { editingColor.toggle() } label: {
+                HeaderBlock(column: column, flights: drag.flights)
+                    .padding(2)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(-2)
+            .help("Change column color")
+            .accessibilityLabel("Change \(column.name) color")
+            .popover(isPresented: $editingColor, arrowEdge: .bottom) {
+                ColumnColorPopover(column: column) { hex in
+                    store.setColumnColor(column.id, boardID: board.id, hex: hex)
+                }
+            }
             if let target = renaming {
                 InlineNameField(placeholder: "Column name", name: column.name) { name in
                     renaming = nil
@@ -564,6 +673,8 @@ struct ColumnView: View {
 
     @ViewBuilder
     private var columnMenu: some View {
+        Button("Change Color…", systemImage: "paintpalette") { editingColor = true }
+        Divider()
         Button("Move Left", systemImage: "arrow.left") { move(by: -1) }
             .disabled(!store.canMoveColumn(boardID: board.id, columnID: column.id, by: -1, among: Set(shownColumnIDs)))
         Button("Move Right", systemImage: "arrow.right") { move(by: 1) }
@@ -586,6 +697,11 @@ struct ColumnView: View {
         VStack(spacing: 10) {
             HeaderIconButton(symbol: "arrow.left.and.line.vertical.and.arrow.right", help: "Expand column") { setCollapsed(false) }
             HeaderBlock(column: column, flights: drag.flights)
+                .popover(isPresented: $editingColor, arrowEdge: .trailing) {
+                    ColumnColorPopover(column: column) { hex in
+                        store.setColumnColor(column.id, boardID: board.id, hex: hex)
+                    }
+                }
             Text("\(cardIDs.count)").uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.textDim)
             Text(column.name)
                 .uiFont(size: 13, weight: .semibold)
@@ -906,7 +1022,36 @@ struct CardView: View, Equatable {
                         .help("Unassigned in Linear")
                 }
             }
-            if let l = card.linearIssue, URL(string: l.url) != nil {
+            if let prs = card.agent.map({ CardPRListLogic.deduplicated($0.pullRequests) }), !prs.isEmpty {
+            if prs.count == 1, let pr = prs.first {
+                Button("Open PR \(PRLogic.numberLabel(pr.number))", systemImage: "arrow.triangle.pull") {
+                    PRActions.open(pr.url)
+                }
+                Button("Open PR \(PRLogic.numberLabel(pr.number)) on GitHub") {
+                    PRActions.openOnGitHub(pr.url)
+                }
+                Button("Copy PR \(PRLogic.numberLabel(pr.number)) Link") {
+                    PRActions.copy(pr.url)
+                }
+            } else {
+                let items = prs.map { PRItem(cardID: card.id, ref: $0, details: agents.prs.details($0.url)) }
+                let sorted = PRLogic.sorted(items)
+                Menu {
+                    ForEach(sorted.prefix(CardPRListLogic.contextMenuLimit)) { item in
+                        Button(PRLogic.menuTitle(item.ref, title: item.details?.title)) {
+                            PRActions.open(item.ref.url)
+                        }
+                    }
+                    if sorted.count > CardPRListLogic.contextMenuLimit {
+                        Divider()
+                        Text("…and \(sorted.count - CardPRListLogic.contextMenuLimit) more — open card to search")
+                    }
+                } label: {
+                    Label("Pull Requests (\(prs.count))", systemImage: "arrow.triangle.pull")
+                }
+            }
+        }
+        if let l = card.linearIssue, URL(string: l.url) != nil {
                 Button { LinearOpener.open(url: l.url, identifier: l.identifier) } label: {
                     Image(systemName: "arrow.up.right.square").uiFont(size: 11).foregroundStyle(Theme.textFaint)
                 }
@@ -964,13 +1109,16 @@ struct CardView: View, Equatable {
     @ViewBuilder
     private func status(_ a: CardAgent) -> some View {
         if let need {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(need.headline).fontWeight(.semibold).foregroundStyle(Theme.text)
-                if let detail = need.detail { Text(detail).lineLimit(2) }
+            VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(need.headline).fontWeight(.semibold).foregroundStyle(Theme.text)
+                    if let detail = need.detail { Text(detail).lineLimit(2) }
+                }
+                .help(need.failed
+                      ? (a.failure ?? T3Failures.genericMessage) + "\n\n" + T3Failures.suggestedFix(a.failure, branch: a.branch)
+                      : yourTurn ? YourTurn.help : need.detail ?? need.headline)
+                if !a.pullRequests.isEmpty { CardPRLine(card: card) }
             }
-            .help(need.failed
-                  ? (a.failure ?? T3Failures.genericMessage) + "\n\n" + T3Failures.suggestedFix(a.failure, branch: a.branch)
-                  : yourTurn ? YourTurn.help : need.detail ?? need.headline)
         } else if let hold = AgentHold.reason(a, column: board.columns.first { $0.id == card.columnID }?.name,
                                               nextColumn: AgentHold.nextColumn(a, board: board, autoMove: autoMove && card.movesWithAgent)) {
             // Still working (running, or T3 holds the thread, e.g. watching its PR): say why the card
@@ -980,10 +1128,13 @@ struct CardView: View, Equatable {
                 if !a.pullRequests.isEmpty { CardPRLine(card: card) }
             }
         } else if a.status.isFinishedBadly {
-            Text(a.status == .missing
-                 ? (a.effectiveRuntime == .rex ? "Pane missing in Rex" : "Thread missing in T3")
-                 : "Agent stopped (\(a.status.rawValue))")
-        } else if PRLogic.statusSummary(a.pullRequests) != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(a.status == .missing
+                     ? (a.effectiveRuntime == .rex ? "Pane missing in Rex" : "Thread missing in T3")
+                     : "Agent stopped (\(a.status.rawValue))")
+                if !a.pullRequests.isEmpty { CardPRLine(card: card) }
+            }
+        } else if !a.pullRequests.isEmpty {
             CardPRLine(card: card)
         } else {
             Text("Agent finished\(a.updatedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "")")
@@ -1141,23 +1292,76 @@ struct AgentLook: Equatable {
     }
 }
 
-/// "PR #31 open, approved": the card's pull requests in words. Click for the list.
+/// "PR #31 open, approved" or "12 PRs open, 188 merged": directly linkable on the card.
+/// One PR opens on click; multiple PRs open the searchable, filterable `CardPRPopover`.
 struct CardPRLine: View {
     @Environment(AgentMonitor.self) private var agents
     var card: Card
     @State private var showing = false
+    @State private var hovering = false
 
     var body: some View {
-        let prs = card.agent?.pullRequests ?? []
-        let text = PRLogic.cardLine(prs.map { ($0, agents.prs.box($0.url).details) })
-        Button { showing.toggle() } label: {
-            Text(verbatim: text).lineLimit(2).multilineTextAlignment(.leading).contentShape(Rectangle())
+        let prs = CardPRListLogic.deduplicated(card.agent?.pullRequests ?? [])
+        let pairs = prs.map { ($0, agents.prs.box($0.url).details) }
+        let text = PRLogic.cardLine(pairs)
+        let single = prs.count == 1 ? prs[0] : nil
+        let singleDetails = single.flatMap { agents.prs.box($0.url).details }
+        let agg = PRLogic.aggregate(pairs)
+
+        Button {
+            if let single {
+                PRActions.open(single.url)
+            } else if !prs.isEmpty {
+                showing.toggle()
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 4) {
+                if let single {
+                    PRStateIcon(state: PRLogic.state(single, singleDetails), size: 10)
+                } else {
+                    PRAggregateIcon(aggregate: agg, size: 10)
+                }
+                Text(verbatim: text)
+                    .underline(hovering)
+                    .foregroundStyle(hovering ? Theme.accent : Theme.textDim)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Image(systemName: single != nil ? "arrow.up.right" : "chevron.down")
+                    .uiFont(size: single != nil ? 9 : 8, weight: .semibold)
+                    .foregroundStyle(hovering ? Theme.accent : Theme.textFaint)
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(prs.count > 1 ? "Show the \(prs.count) pull requests" : "Show the pull request")
+        .pointerStyle(.link)
+        .onHover { hovering = $0 }
+        .help(helpText(single: single, details: singleDetails, count: prs.count))
+        .accessibilityLabel(text)
+        .accessibilityHint(single != nil ? "Opens pull request" : "Shows all \(prs.count) pull requests")
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             CardPRPopover(card: card).environment(agents)
         }
+        .contextMenu {
+            if let single {
+                PRRowContextMenu(ref: single)
+                Divider()
+                Button("Show PR Details…") { showing = true }
+            } else if !prs.isEmpty {
+                Button("Browse \(prs.count) Pull Requests…") { showing = true }
+            }
+        }
+    }
+
+    private func helpText(single: PullRequestRef?, details: PRDetails?, count: Int) -> String {
+        guard let single else { return "Browse all \(count) pull requests" }
+        var lines: [String] = []
+        if let title = details?.title, !title.isEmpty {
+            lines.append("\(PRLogic.numberLabel(single.number)) \(title)")
+        } else {
+            lines.append("Open PR \(PRLogic.numberLabel(single.number))")
+        }
+        lines.append(single.url)
+        return lines.joined(separator: "\n")
     }
 }
 
@@ -1298,6 +1502,35 @@ struct CardMenu: View {
         if card.canLinkLinearIssue {
             Button("Link Linear Ticket…", systemImage: "link") {
                 NotificationCenter.default.post(name: .linkLinearIssue, object: card.id)
+            }
+        }
+        if let prs = card.agent.map({ CardPRListLogic.deduplicated($0.pullRequests) }), !prs.isEmpty {
+            if prs.count == 1, let pr = prs.first {
+                Button("Open PR \(PRLogic.numberLabel(pr.number))", systemImage: "arrow.triangle.pull") {
+                    PRActions.open(pr.url)
+                }
+                Button("Open PR \(PRLogic.numberLabel(pr.number)) on GitHub") {
+                    PRActions.openOnGitHub(pr.url)
+                }
+                Button("Copy PR \(PRLogic.numberLabel(pr.number)) Link") {
+                    PRActions.copy(pr.url)
+                }
+            } else {
+                let items = prs.map { PRItem(cardID: card.id, ref: $0, details: agents.prs.details($0.url)) }
+                let sorted = PRLogic.sorted(items)
+                Menu {
+                    ForEach(sorted.prefix(CardPRListLogic.contextMenuLimit)) { item in
+                        Button(PRLogic.menuTitle(item.ref, title: item.details?.title)) {
+                            PRActions.open(item.ref.url)
+                        }
+                    }
+                    if sorted.count > CardPRListLogic.contextMenuLimit {
+                        Divider()
+                        Text("…and \(sorted.count - CardPRListLogic.contextMenuLimit) more — open card to search")
+                    }
+                } label: {
+                    Label("Pull Requests (\(prs.count))", systemImage: "arrow.triangle.pull")
+                }
             }
         }
         if let l = card.linearIssue, URL(string: l.url) != nil {

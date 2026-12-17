@@ -184,7 +184,15 @@ enum PRLogic {
 
     /// The card's line about its PRs: how many, then what gh says that matters, e.g. "3 PRs open, 1 merged, 1 failing".
     static func cardLine(_ prs: [(PullRequestRef, PRDetails?)]) -> String {
-        guard let summary = statusSummary(prs.map(\.0)) else { return prs.count == 1 ? "PR" : "\(prs.count) PRs" }
+        guard let summary = statusSummary(prs.map(\.0)) else {
+            let closed = prs.filter { state($0.0, $0.1) == .closed }
+            if prs.count == 1 {
+                let label = numberLabel(prs[0].0.number)
+                return closed.count == 1 ? "Closed · PR \(label)" : "PR \(label)"
+            }
+            if !closed.isEmpty && closed.count == prs.count { return "\(closed.count) PRs closed" }
+            return "\(prs.count) PRs"
+        }
         guard summary.anyOpen else { return summary.text }
         let merged = prs.filter { $0.0.state == "merged" }.count
         let open = prs.filter { $0.0.state == "open" }.count
@@ -207,6 +215,13 @@ enum PRLogic {
         let parts = (URL(string: url)?.pathComponents ?? []).filter { $0 != "/" }
         guard parts.count >= 4, parts[2] == "pull", let n = Int(parts[3]) else { return nil }
         return (parts[0], parts[1], n)
+    }
+
+    /// "owner/repo" from `ref.repository` or its GitHub URL.
+    static func repo(_ ref: PullRequestRef) -> String {
+        if let r = ref.repository, !r.isEmpty { return r }
+        let parts = (URL(string: ref.url)?.pathComponents ?? []).filter { $0 != "/" }
+        return parts.count >= 2 ? "\(parts[0])/\(parts[1])" : ref.url
     }
 
     /// What a card shows for its PRs' approval and queue state, e.g. "Approved", "In merge queue #2".
@@ -364,6 +379,152 @@ enum PRLogic {
     /// Open (including drafts) PRs, for badges.
     static func openCount(_ items: [PRItem]) -> Int {
         items.filter { let s = state($0.ref, $0.details); return s == .open || s == .draft }.count
+    }
+}
+
+// MARK: Card PR list logic
+
+/// Filter buckets for a single card's PR list (handles 1 to hundreds of PRs cleanly).
+enum CardPRFilter: String, CaseIterable, Identifiable, Sendable {
+    case all = "All"
+    case open = "Open"
+    case failing = "Failing"
+    case merged = "Merged"
+    case closed = "Closed"
+
+    var id: String { rawValue }
+}
+
+/// Counts for a card's PRs computed in a single pass.
+struct CardPRCounts: Equatable, Sendable {
+    var total: Int = 0
+    /// Live PRs (open, draft, or unknown state).
+    var open: Int = 0
+    var failing: Int = 0
+    var merged: Int = 0
+    var closed: Int = 0
+
+    func count(for filter: CardPRFilter) -> Int {
+        switch filter {
+        case .all: total
+        case .open: open
+        case .failing: failing
+        case .merged: merged
+        case .closed: closed
+        }
+    }
+
+    /// Filter chips that actually narrow the list: `All` plus any non-empty subset smaller than `total`.
+    /// Empty when every PR falls into the same bucket (e.g. all merged).
+    var availableFilters: [CardPRFilter] {
+        guard total > 1 else { return [] }
+        var subsets: [CardPRFilter] = []
+        if open > 0 && open < total { subsets.append(.open) }
+        if failing > 0 && failing < total { subsets.append(.failing) }
+        if merged > 0 && merged < total { subsets.append(.merged) }
+        if closed > 0 && closed < total { subsets.append(.closed) }
+        return subsets.isEmpty ? [] : [.all] + subsets
+    }
+
+    /// Concise header summary, e.g. "12 open · 2 failing · 186 merged".
+    var summary: String {
+        var parts: [String] = []
+        if open > 0 { parts.append("\(open) open") }
+        if failing > 0 { parts.append("\(failing) failing") }
+        if merged > 0 { parts.append("\(merged) merged") }
+        if closed > 0 { parts.append("\(closed) closed") }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Pure filtering, searching, counting, and refresh ordering for a card's PR list.
+enum CardPRListLogic {
+    /// Lists above this size show search/filter controls and scroll lazily inside a bounded height.
+    static let compactLimit = 5
+    /// Above this size, opening the list skips `force: true` so cached PRs aren't pointlessly refetched.
+    static let forceRefreshLimit = 20
+    /// Cap for one-click "Open all" in the Review picker so a huge card never explodes the browser.
+    static let openAllLimit = 10
+    /// Cap for inline PR items in a card's right-click context menu.
+    static let contextMenuLimit = 15
+
+    static func counts(_ items: [PRItem]) -> CardPRCounts {
+        var c = CardPRCounts(total: items.count)
+        for item in items {
+            let s = PRLogic.state(item.ref, item.details)
+            if s.isLive {
+                c.open += 1
+                if item.details?.checks == .failing { c.failing += 1 }
+            } else if s == .merged {
+                c.merged += 1
+            } else if s == .closed {
+                c.closed += 1
+            }
+        }
+        return c
+    }
+
+    static func matches(_ item: PRItem, filter: CardPRFilter) -> Bool {
+        let s = PRLogic.state(item.ref, item.details)
+        switch filter {
+        case .all: return true
+        case .open: return s.isLive
+        case .failing: return s.isLive && item.details?.checks == .failing
+        case .merged: return s == .merged
+        case .closed: return s == .closed
+        }
+    }
+
+    /// Whitespace-separated AND search across `#number`, number, title, repo, branch, and URL.
+    static func matchesQuery(_ item: PRItem, query: String) -> Bool {
+        let tokens = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isWhitespace)
+            .map { $0.lowercased() }
+        guard !tokens.isEmpty else { return true }
+        let num = String(item.ref.number)
+        let hashNum = "#" + num
+        let title = item.details?.title.lowercased() ?? ""
+        let repo = PRLogic.repo(item.ref).lowercased()
+        let branch = item.details?.headRefName?.lowercased() ?? ""
+        let url = item.ref.url.lowercased()
+        return tokens.allSatisfy { tok in
+            let bare = tok.hasPrefix("#") ? String(tok.dropFirst()) : tok
+            if !bare.isEmpty, bare.allSatisfy(\.isNumber), num.contains(bare) { return true }
+            return hashNum.contains(tok) || title.contains(tok) || repo.contains(tok) || branch.contains(tok) || url.contains(tok)
+        }
+    }
+
+    /// Filters, searches, and sorts (most urgent first, then highest PR number).
+    static func visible(_ items: [PRItem], filter: CardPRFilter, query: String) -> [PRItem] {
+        let filtered = items.filter { matches($0, filter: filter) && matchesQuery($0, query: query) }
+        return PRLogic.sorted(filtered)
+    }
+
+    /// Orders PR URLs for GitHub refresh so live (open/draft/unknown) PRs refresh ahead of historical merged/closed ones.
+    static func refreshOrder(_ prs: [PullRequestRef], details: (String) -> PRDetails?) -> [String] {
+        var live: [String] = []
+        var rest: [String] = []
+        live.reserveCapacity(prs.count)
+        for pr in prs {
+            if PRLogic.state(pr, details(pr.url)).isLive {
+                live.append(pr.url)
+            } else {
+                rest.append(pr.url)
+            }
+        }
+        return live + rest
+    }
+
+    /// Deduplicates PR references by URL, preserving first-seen order.
+    static func deduplicated(_ prs: [PullRequestRef]) -> [PullRequestRef] {
+        var seen = Set<String>()
+        return prs.filter { seen.insert($0.url).inserted }
+    }
+
+    /// Whether the list spans more than one GitHub repository.
+    static func hasMultipleRepos(_ prs: [PullRequestRef]) -> Bool {
+        guard let first = prs.first.map(PRLogic.repo) else { return false }
+        return prs.dropFirst().contains { PRLogic.repo($0) != first }
     }
 }
 

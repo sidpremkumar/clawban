@@ -23,19 +23,23 @@ struct CardDetailView: View {
     @State private var rexRepoError: String?
     @State private var localRepos: [LocalRepo] = []
     @State private var startRuntimeOverride: AgentRuntimeKind? = nil
+    @State private var prListExpanded = false
 
     static let width: CGFloat = 340
+    static let expandedWidth: CGFloat = 480
 
     var body: some View {
         if let card = store.card(cardID), let board = store.board(card.boardID) {
+            let expanded = prListExpanded && (card.agent?.pullRequests.count ?? 0) > CardPRListLogic.compactLimit
             VStack(alignment: .leading, spacing: 9) {
                 header(card, board)
-                if let a = card.agent { agentBlock(card, a, board) } else { startBlock(card, board) }
+                if let a = card.agent { agentBlock(card, a, board, expanded: expanded) } else { startBlock(card, board) }
                 chips(card, board)
                 notesBlock(card)
             }
             .padding(12)
-            .frame(width: Self.width)
+            .frame(width: expanded ? Self.expandedWidth : Self.width)
+            .animation(Theme.snappy, value: expanded)
             .onAppear { localRepos = LocalRepoDefaults.load() }
         } else {
             Color.clear.frame(width: 1, height: 1)
@@ -170,7 +174,7 @@ struct CardDetailView: View {
     // MARK: Agent
 
     @ViewBuilder
-    private func agentBlock(_ card: Card, _ a: CardAgent, _ board: Board) -> some View {
+    private func agentBlock(_ card: Card, _ a: CardAgent, _ board: Board, expanded: Bool) -> some View {
         let yourTurn = board.awaitsUser(card)
         let isRex = a.effectiveRuntime == .rex
         let rexPaneGone = isRex && (a.status == .missing || a.isSettled)
@@ -285,7 +289,14 @@ struct CardDetailView: View {
                 }
             }
         }
-        if !a.pullRequests.isEmpty { PullRequestList(pullRequests: a.pullRequests) }
+        if !a.pullRequests.isEmpty {
+            PullRequestList(
+                pullRequests: a.pullRequests,
+                style: expanded ? .wide : .compact,
+                isExpanded: expanded,
+                onToggleExpand: { withAnimation(Theme.snappy) { prListExpanded.toggle() } }
+            )
+        }
         if let msg = a.lastMessage, !msg.isEmpty {
             Button { replyExpanded.toggle() } label: {
                 Text(String(msg.prefix(600)))

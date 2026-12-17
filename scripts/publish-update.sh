@@ -1,11 +1,16 @@
 #!/bin/bash
-# Build a Clawban release, sign it for Sparkle and publish it as a GitHub release that installed copies update from.
+# Build a Clawban beta, sign it for Sparkle and publish it as a GitHub prerelease that beta copies update from.
 #
 #   scripts/publish-update.sh --dry-run   build, sign and write the appcast into dist/; upload nothing
-#   scripts/publish-update.sh             the same, then create the GitHub release (zip + appcast.xml)
+#   scripts/publish-update.sh             the same, then create the prerelease (zip + appcast.xml) and point the
+#                                         beta feed at it
 #
-# Installed release builds check https://github.com/<repo>/releases/latest/download/appcast.xml every 30 min, so the
-# newest release's appcast.xml is the feed. Local builds (scripts/install.sh) never self-update.
+# Two feeds (docs/releasing.md):
+#   beta    https://github.com/<repo>/releases/download/beta-feed/appcast.xml, a copy of the newest build's appcast on
+#           the rolling "beta-feed" release. Copies opted in to beta updates read it. This script updates it.
+#   stable  https://github.com/<repo>/releases/latest/download/appcast.xml. Prereleases are never GitHub's "latest",
+#           so stable copies don't see a build until scripts/promote-release.sh makes it a full release.
+# Every copy checks every 30 min. Local builds (scripts/install.sh) never self-update.
 #
 # Normally run by CI on every push to main (docs/releasing.md); run it by hand only when the runner is down.
 #
@@ -67,9 +72,11 @@ else
 fi
 case "$ATTRS" in *edSignature*) ;; *) die "Sparkle signing gave no signature" ;; esac
 
-# Notes: the commits since the last release (its commit rides in the release body as "Built from `sha`").
+# Notes: the commits since the last build, beta or release (its commit rides in the release body as "Built from `sha`").
 LAST=""
-[ "$DRY_RUN" = 1 ] || LAST=$(gh release view --repo "$REPO" --json body --jq .body 2>/dev/null | sed -n 's/.*Built from `\([0-9a-f]*\)`.*/\1/p' | head -1 || true)
+[ "$DRY_RUN" = 1 ] || LAST=$(gh api "repos/$REPO/releases?per_page=30" 2>/dev/null \
+  --jq '[.[] | select(.draft | not) | select(.tag_name | startswith("v"))][0].body // ""' \
+  | sed -n 's/.*Built from `\([0-9a-f]*\)`.*/\1/p' | head -1 || true)
 RANGE="HEAD~1..HEAD"
 [ -n "$LAST" ] && git merge-base --is-ancestor "$LAST" HEAD 2>/dev/null && RANGE="$LAST..HEAD"
 NOTES=${CLAWBAN_RELEASE_NOTES:-$(git log -n 25 --no-merges --pretty='- %s' "$RANGE")}
@@ -101,7 +108,18 @@ echo "$DIST/$ZIP ($(du -h "$DIST/$ZIP" | cut -f1)), $DIST/appcast.xml"
 
 if [ "$DRY_RUN" = 1 ]; then say "Dry run: nothing uploaded"; exit 0; fi
 if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then die "tag $TAG already exists on origin"; fi
-say "Creating the GitHub release $TAG"
+say "Creating the GitHub prerelease $TAG"
 gh release create "$TAG" "$DIST/$ZIP" "$DIST/appcast.xml" --repo "$REPO" --target "$(git rev-parse HEAD)" \
+  --prerelease --latest=false \
   --title "$APP $VERSION" --notes "$(printf '%s\n\nBuilt from `%s`.' "$NOTES" "$SHA")"
-say "Published $TAG. Installed copies pick it up within 30 min."
+
+# The beta feed: a rolling prerelease whose appcast.xml is always the newest build's.
+FEED_TAG=beta-feed
+if ! gh release view "$FEED_TAG" --repo "$REPO" >/dev/null 2>&1; then
+  say "Creating the $FEED_TAG release"
+  gh release create "$FEED_TAG" --repo "$REPO" --target "$(git rev-parse HEAD)" --prerelease --latest=false \
+    --title "Clawban beta feed" \
+    --notes "The appcast that copies opted in to beta updates read. publish-update.sh replaces it with every build. Don't delete it."
+fi
+gh release upload "$FEED_TAG" "$DIST/appcast.xml" --repo "$REPO" --clobber
+say "Published beta $TAG. Beta copies pick it up within 30 min; scripts/promote-release.sh releases it to everyone."
