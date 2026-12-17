@@ -317,26 +317,35 @@ enum InboxActions {
 
     // MARK: Lulls
 
-    /// A thread's latest run: still going (a `waiting` run counts) and, if not, when it ended (nil: never ran, or no time).
+    /// A thread's latest run: still going (a `queued` or `waiting` run counts), when it ended (nil: never ran, or no
+    /// time), and whether it finished cleanly (`completed`, not failed/cancelled/interrupted).
     struct LatestRun: Equatable, Sendable {
         var active: Bool
         var endedAt: Date?
+        var completed: Bool = true
     }
 
     static let activeStatuses: Set<String> = ["preparing", "queued", "starting", "running", "waiting"]
-    /// How long after the mate got an item for triage it still counts as unsettled and notifies the user.
-    static let triageGrace: TimeInterval = 3 * 60
-    /// An item the mate never got (it's busy or T3 is down) notifies anyway after this long.
+    /// How long after the user spoke elsewhere (`userSpokeAt`) or on a board without a mate before an open item notifies.
     static let notifyAnywayAfter: TimeInterval = 10 * 60
 
-    /// Whether the user should hear about an open decision or action now: the mate has had it for `triageGrace` and
-    /// didn't settle it, or it has waited `notifyAnywayAfter` unseen. Never within `notifyAnywayAfter` of the user
-    /// saying something elsewhere that may answer it.
-    static func shouldNotify(_ item: InboxItem, now: Date) -> Bool {
+    /// Whether the mate has finished a clean run after receiving `item` (`digestedAt`) and stayed quiet for `lull`
+    /// so a queued follow-up turn isn't about to start.
+    static func hasMateReviewed(_ item: InboxItem, mateRun: LatestRun?, now: Date) -> Bool {
+        guard item.isOpen, !item.isHeld, let digested = item.digestedAt else { return false }
+        guard let run = mateRun, !run.active, run.completed, let endedAt = run.endedAt else { return false }
+        return endedAt >= digested && now.timeIntervalSince(endedAt) >= lull
+    }
+
+    /// Whether the user should hear about an open decision or action now.
+    /// On a board with mate triage (`hasMate == true`), never notifies until the mate has finished reviewing it
+    /// (`reviewedAt != nil`). Without mate triage (`hasMate == false`), falls back to `notifyAnywayAfter`.
+    /// Never within `notifyAnywayAfter` of the user saying something elsewhere that may answer it (`userSpokeAt`).
+    static func shouldNotify(_ item: InboxItem, now: Date, hasMate: Bool = true) -> Bool {
         guard item.isOpen, !item.isHeld, item.kind.needsUser, item.notifiedAt == nil else { return false }
         // The user just said something that may answer it elsewhere: give the thread that heard them time to clear it.
         if let spoke = item.userSpokeAt, now.timeIntervalSince(spoke) < notifyAnywayAfter { return false }
-        if let digested = item.digestedAt, now.timeIntervalSince(digested) >= triageGrace { return true }
+        if hasMate { return item.reviewedAt != nil }
         return now.timeIntervalSince(item.createdAt) >= notifyAnywayAfter
     }
 
@@ -358,7 +367,9 @@ enum InboxActions {
         defer { lease.release() }
         let sql = """
             SELECT r.status, r.completed_at,
-                   (SELECT MAX(completed_at) FROM orchestration_v2_projection_runs WHERE thread_id = ?1)
+                   (SELECT MAX(completed_at) FROM orchestration_v2_projection_runs WHERE thread_id = ?1),
+                   EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id = ?1
+                          AND status IN ('preparing', 'queued', 'starting', 'running', 'waiting'))
             FROM orchestration_v2_projection_runs r WHERE r.thread_id = ?1 ORDER BY r.ordinal DESC LIMIT 1
             """
         var stmt: OpaquePointer?
@@ -370,8 +381,11 @@ enum InboxActions {
         case SQLITE_ROW:
             func text(_ i: Int32) -> String? { sqlite3_column_text(stmt, i).map { String(cString: $0) } }
             guard let status = text(0) else { return nil }
-            let active = activeStatuses.contains(status)
-            return LatestRun(active: active, endedAt: active ? nil : (text(1) ?? text(2)).flatMap(T3Visits.parse))
+            let hasActive = sqlite3_column_int(stmt, 3) != 0
+            let active = hasActive || activeStatuses.contains(status)
+            let completed = !active && status == "completed"
+            return LatestRun(active: active, endedAt: active ? nil : (text(1) ?? text(2)).flatMap(T3Visits.parse),
+                             completed: completed)
         default: return nil
         }
     }

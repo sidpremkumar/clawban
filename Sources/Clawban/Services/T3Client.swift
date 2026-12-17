@@ -25,6 +25,8 @@ struct T3ThreadSnapshot {
     /// T3's "settled" flag: the user filed the thread away as done. Nil when T3 doesn't say.
     var settled: Bool? = nil
     var title: String? = nil
+    /// The thread's active model and option selections, when reported by T3.
+    var modelSelection: T3ThreadModelSelection? = nil
 }
 
 struct T3Message: Hashable {
@@ -261,6 +263,16 @@ struct T3Client {
             return T3Message(role: role, runID: m["runId"] as? String, text: text)
         }
         let lastAssistant = messages.last { $0.role == "assistant" }?.text
+        let modelSelection: T3ThreadModelSelection? = {
+            if let explicit = T3Models.parseThreadModelSelection(t["modelSelection"] as? [String: Any]) {
+                return explicit
+            }
+            if let provider = t["providerInstanceId"] as? String, !provider.isEmpty,
+               let model = t["model"] as? String, !model.isEmpty {
+                return T3ThreadModelSelection(provider: provider, model: model)
+            }
+            return nil
+        }()
         let snap = T3ThreadSnapshot(
             threadID: threadID,
             link: t["link"] as? String,
@@ -272,7 +284,8 @@ struct T3Client {
             lastAssistantMessage: lastAssistant,
             updatedAt: LinearDates.parse(t["updatedAt"] as? String),
             settled: t["settled"] as? Bool,
-            title: t["title"] as? String)
+            title: t["title"] as? String,
+            modelSelection: modelSelection)
         return (snap, messages)
     }
 

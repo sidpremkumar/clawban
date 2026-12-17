@@ -178,7 +178,34 @@ enum T3ThreadState {
             lastAssistantMessage: nil,
             updatedAt: (payload["updatedAt"] as? String).flatMap(T3Visits.parse),
             settled: (payload["settledOverride"] as? String) == "settled",
-            title: payload["title"] as? String)
+            title: payload["title"] as? String,
+            modelSelection: T3Models.parseThreadModelSelection(payload["modelSelection"] as? [String: Any]))
+    }
+
+    /// The thread's current model selection and any provider-reported model metadata, read straight from T3's state DB.
+    struct ThreadModelState: Equatable, Sendable {
+        var selection: T3ThreadModelSelection
+        var reported: T3ThreadModelSelection? = nil
+    }
+
+    private static let modelSelectionSQL = """
+        SELECT json_extract(t.payload_json, '$.modelSelection'),
+               json_extract(pt.payload_json, '$.nativeMetadata.modelSelection')
+        FROM orchestration_v2_projection_threads t
+        LEFT JOIN orchestration_v2_projection_provider_threads pt
+          ON pt.provider_thread_id = t.active_provider_thread_id
+        WHERE t.thread_id = ?1 AND t.deleted_at IS NULL
+        """
+
+    static func modelSelection(threadID: String, dbPath: String = T3Client.stateDBPath) -> ThreadModelState? {
+        guard let lease = T3Database.acquire(dbPath) else { return nil }
+        defer { lease.release() }
+        guard let row = rows(lease, modelSelectionSQL, threadID)?.first,
+              let selection = T3Models.parseThreadModelSelection(json: row[0]) else {
+            return nil
+        }
+        let reported = row.count > 1 ? T3Models.parseThreadModelSelection(json: row[1]) : nil
+        return ThreadModelState(selection: selection, reported: reported)
     }
 
     /// Whether two reads of the same thread agree on everything the monitor uses.

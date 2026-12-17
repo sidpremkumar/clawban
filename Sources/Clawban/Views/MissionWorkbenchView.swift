@@ -1,0 +1,742 @@
+import SwiftUI
+import AppKit
+
+/// Full-view split studio for a single Mission (Blueprint canvas on the left, focused Decision Deck + collapsible
+/// mission mate chat on the right, and an overhead gantry claw that delivers locked decisions & approvals to the
+/// Mate Bay).
+struct MissionWorkbenchView: View {
+    @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var board: Board
+    var boardMate: MateLink
+    var mission: Mission
+    @Binding var sidebarVisible: Bool
+    var close: () -> Void
+
+    @State private var dispatcher = MissionClawDispatcher()
+    @State private var railWidth: CGFloat = 410
+    @State private var liveRailWidth: CGFloat?
+    @State private var dragStartRailWidth: CGFloat?
+    /// Nil follows the smart default (collapsed while a decision/approval awaits you; open otherwise).
+    @State private var userChatExpanded: Bool?
+    @State private var activeQuestionID: UUID?
+    @State private var keyMonitor: Any?
+
+    private var route: MissionMates.ChatRoute { MissionMates.chatRoute(for: mission) }
+    private var shownLink: MateLink { route.missionMate ?? boardMate }
+
+    private var chat: MateChat {
+        MateChat.forAgent(shownLink.threadID, runtime: shownLink.effectiveRuntime, rex: shownLink.rex,
+                          workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
+    }
+
+    private var boardChat: MateChat {
+        MateChat.forAgent(boardMate.threadID, runtime: boardMate.effectiveRuntime, rex: boardMate.rex,
+                          workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
+    }
+
+    private var activeQuestion: MissionQuestion? {
+        if let id = activeQuestionID, let match = mission.questions.first(where: { $0.id == id }) {
+            return match
+        }
+        return mission.questions.first
+    }
+
+    private var hasFocusedCard: Bool {
+        !mission.questions.isEmpty || mission.phase == .approve
+    }
+
+    private var chatExpanded: Bool {
+        userChatExpanded ?? !hasFocusedCard
+    }
+
+    private func sendToMission(_ text: String) {
+        let boardID = board.id, missionID = mission.id, store = store, boardChat = boardChat
+        Task {
+            await MissionMates.send(text, missionID: missionID, boardID: boardID, store: store) { fallbackText in
+                Task { _ = await boardChat.send(fallbackText, images: []) }
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            WorkbenchHeader(board: board, mission: mission, mateLink: shownLink, chat: chat,
+                            note: route.note, dispatcher: dispatcher,
+                            sidebarVisible: $sidebarVisible, close: close)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            GeometryReader { geo in
+                let clampedRail = clampRail(liveRailWidth ?? railWidth, totalWidth: geo.size.width)
+                HStack(spacing: 0) {
+                    MissionBlueprintPane(board: board, mission: mission, send: sendToMission)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    WorkbenchDivider(currentWidth: clampedRail, totalWidth: geo.size.width,
+                                     liveWidth: $liveRailWidth, dragStartWidth: $dragStartRailWidth) { finalWidth in
+                        railWidth = finalWidth
+                    }
+                    actionRail(height: geo.size.height)
+                        .frame(width: clampedRail, height: geo.size.height)
+                }
+            }
+        }
+        .background(Theme.column)
+        .coordinateSpace(name: MissionClawSpace.name)
+        .overlay { MissionClawOverlay(dispatcher: dispatcher) }
+        .modifier(MateThreadPolling(boardID: board.id, mateLink: route.missionMate,
+                                    workspaceRoot: board.rex?.repoPath, updateMateLink: false))
+        .onChange(of: mission.id) { _, _ in
+            dispatcher.cancel()
+            dispatcher.optionCenters = [:]
+            activeQuestionID = nil
+            userChatExpanded = nil
+        }
+        .onAppear { installNumberKeyShortcuts() }
+        .onDisappear {
+            removeNumberKeyShortcuts()
+            dispatcher.cancel()
+        }
+    }
+
+    private func clampRail(_ proposed: CGFloat, totalWidth: CGFloat) -> CGFloat {
+        let maxRail = max(330, min(560, totalWidth * 0.48))
+        return min(max(proposed, 330), maxRail)
+    }
+
+    @ViewBuilder
+    private func actionRail(height: CGFloat) -> some View {
+        let drawerMaxHeight = hasFocusedCard ? max(height * 0.44, 210) : max(height * 0.68, 260)
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if let q = activeQuestion {
+                        if mission.questions.count > 1 {
+                            questionSwitcher
+                        }
+                        DecisionCard(board: board, mission: mission, question: q,
+                                     queueBadge: mission.questions.count > 1
+                                         ? "\(questionPosition(of: q)) of \(mission.questions.count)" : nil,
+                                     clawSpaceName: MissionClawSpace.name,
+                                     onOptionCenter: { idx, pt in dispatcher.optionCenters[idx] = pt },
+                                     onDispatch: { crate, source in
+                                         dispatcher.dispatch(crate, from: source, reduceMotion: reduceMotion)
+                                     },
+                                     send: sendToMission)
+                        if !q.options.isEmpty {
+                            Text("Press 1–\(min(q.options.count, 4)) to lock an option, or expand chat below to ask the mate first.")
+                                .uiFont(size: 10.5)
+                                .foregroundStyle(Theme.textFaint)
+                                .padding(.horizontal, 2)
+                        }
+                    } else if mission.phase == .approve {
+                        ApproveCard(board: board, mission: mission, hidesPlanLink: true,
+                                    clawSpaceName: MissionClawSpace.name,
+                                    onDispatch: { crate, source in
+                                        dispatcher.dispatch(crate, from: source, reduceMotion: reduceMotion)
+                                    },
+                                    send: sendToMission)
+                    } else if mission.phase == .build {
+                        BuildCard(board: board, mission: mission, send: sendToMission)
+                    } else if mission.phase == .checks {
+                        ChecksCard(board: board, mission: mission, send: sendToMission)
+                    } else {
+                        MissionCaughtUpCard(mission: mission, chat: chat, hasCanvas: missionCanvas != nil,
+                                            requestCanvas: { sendToMission(Missions.canvasRequest(mission)) })
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+
+            // Collapsible Mission Mate Chat Drawer
+            VStack(spacing: 0) {
+                chatDrawerHeader
+                if chatExpanded {
+                    Rectangle().fill(Theme.hairline).frame(height: 1)
+                    MateConversation(board: board, chat: chat, openCanvas: {},
+                                     who: route.missionMate == nil ? "mate" : "mission mate",
+                                     mateLink: route.missionMate,
+                                     compactCanvases: true)
+                        .id(shownLink.threadID)
+                        .frame(height: drawerMaxHeight)
+                }
+            }
+            .background(Theme.column)
+        }
+        .background(Theme.column)
+    }
+
+    private var missionCanvas: MateCanvas? {
+        mission.canvasID.flatMap { id in board.boardCanvases.first { $0.id == id } }
+    }
+
+    private func questionPosition(of q: MissionQuestion) -> Int {
+        (mission.questions.firstIndex(where: { $0.id == q.id }) ?? 0) + 1
+    }
+
+    private var questionSwitcher: some View {
+        HStack(spacing: 5) {
+            Text("Queued decisions").uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.textFaint)
+            ForEach(Array(mission.questions.enumerated()), id: \.element.id) { idx, q in
+                let selected = activeQuestion?.id == q.id
+                Button {
+                    withAnimation(Theme.snappy) { activeQuestionID = q.id }
+                } label: {
+                    Text("D\(mission.nextDecisionNumber + idx)")
+                        .uiFont(size: 10, weight: .bold, design: .monospaced)
+                        .foregroundStyle(selected ? Theme.amber : Theme.textDim)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: 4.5)
+                            .fill(selected ? Theme.amber.opacity(0.18) : Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: 4.5)
+                            .strokeBorder(selected ? Theme.amber.opacity(0.65) : Theme.hairline, lineWidth: 0.75))
+                }
+                .buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var chatDrawerHeader: some View {
+        Button {
+            withAnimation(Theme.snappy) { userChatExpanded = !chatExpanded }
+        } label: {
+            HStack(spacing: 7) {
+                Image(systemName: "bubble.left.and.text.bubble.right")
+                    .uiFont(size: 10.5)
+                    .foregroundStyle(Theme.textDim)
+                Text(route.missionMate == nil ? "Board mate chat" : "Mission mate chat")
+                    .uiFont(size: 11.5, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                if let preview = latestChatSummary {
+                    Text("·  \(preview)")
+                        .uiFont(size: 11)
+                        .foregroundStyle(Theme.textFaint)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 4)
+                HStack(spacing: 3) {
+                    Text(chatExpanded ? "Hide" : "Expand")
+                        .uiFont(size: 10.5, weight: .medium)
+                    Image(systemName: chatExpanded ? "chevron.down" : "chevron.up")
+                        .font(.system(size: 8.5, weight: .bold))
+                }
+                .foregroundStyle(Theme.textDim)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(Theme.card.opacity(0.5))
+    }
+
+    private var latestChatSummary: String? {
+        for item in chat.items.reversed() {
+            if case .message(_, let text, _, _) = item.kind {
+                let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                if !clean.isEmpty { return clean }
+            }
+        }
+        return nil
+    }
+
+    // MARK: 1–4 Keyboard shortcuts for active decision options
+
+    private func installNumberKeyShortcuts() {
+        removeNumberKeyShortcuts()
+        let store = store
+        let boardID = board.id
+        let dispatcher = dispatcher
+        let boardChat = boardChat
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [self] event in
+            let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            guard mods.isEmpty,
+                  event.window?.isKeyWindow == true,
+                  event.window?.attachedSheet == nil,
+                  !(event.window?.firstResponder is NSTextView),
+                  !(event.window?.firstResponder is NSTextField),
+                  let chars = event.charactersIgnoringModifiers,
+                  chars.count == 1,
+                  let digit = Int(chars),
+                  (1...4).contains(digit)
+            else { return event }
+
+            // Read live mission state from store so switching missions or answering D1 -> D2 never uses stale data.
+            guard let liveBoard = store.board(boardID),
+                  let selectedID = store.matePanel(for: boardID).missionID,
+                  let liveMission = liveBoard.allMissions.first(where: { $0.id == selectedID }),
+                  let q = (activeQuestionID.flatMap { id in liveMission.questions.first { $0.id == id } } ?? liveMission.questions.first),
+                  q.options.indices.contains(digit - 1)
+            else { return event }
+
+            let chosen = q.options[digit - 1]
+            let tag = "D\(liveMission.nextDecisionNumber)"
+            let crate = MissionCrate(tag: tag, summary: MissionClawPlan.summary(from: chosen), kind: .decision)
+            var made: MissionDecision?
+            var updated = liveMission
+            store.updateMissions(boardID: boardID) { list in
+                guard let i = list.firstIndex(where: { $0.id == liveMission.id }) else { return }
+                made = list[i].answer(q.id, with: chosen)
+                updated = list[i]
+            }
+            if let made {
+                let source = dispatcher.optionCenters[digit - 1]
+                    ?? CGPoint(x: max(dispatcher.mateBayCenter.x, 520), y: 260)
+                dispatcher.dispatch(crate, from: source, reduceMotion: reduceMotion)
+                let message = Missions.answerMessage(updated, made)
+                Task {
+                    await MissionMates.send(message, missionID: liveMission.id, boardID: boardID, store: store) { fallbackText in
+                        Task { _ = await boardChat.send(fallbackText, images: []) }
+                    }
+                }
+            }
+            return nil
+        }
+    }
+
+    private func removeNumberKeyShortcuts() {
+        if let monitor = keyMonitor {
+            NSEvent.removeMonitor(monitor)
+            keyMonitor = nil
+        }
+    }
+}
+
+// MARK: Header
+
+private struct WorkbenchHeader: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var mission: Mission
+    var mateLink: MateLink
+    var chat: MateChat
+    var note: String?
+    var dispatcher: MissionClawDispatcher
+    @Binding var sidebarVisible: Bool
+    var close: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Button {
+                withAnimation(Theme.snappy) { sidebarVisible.toggle() }
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .uiFont(size: 12, weight: .medium)
+                    .foregroundStyle(sidebarVisible ? Theme.text : Theme.textDim)
+                    .padding(5)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(sidebarVisible ? Theme.cardHover : .clear))
+            }
+            .buttonStyle(.plain)
+            .help(sidebarVisible ? "Hide missions sidebar" : "Show missions sidebar")
+
+            Text(mission.title)
+                .uiFont(size: 13, weight: .semibold)
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(1)
+
+            PhaseStepper(current: mission.shownPhase)
+
+            if let note {
+                Text(note)
+                    .uiFont(size: 10.5, weight: .medium)
+                    .foregroundStyle(Theme.textFaint)
+                    .fixedSize()
+            }
+
+            Spacer(minLength: 8)
+
+            MateBayPill(chat: chat, mission: mission, dispatcher: dispatcher)
+
+            ShowOnBoardToggle(board: board, mission: mission, inFullView: true, compact: true)
+
+            AgentOpenIconButton(runtime: mateLink.effectiveRuntime) {
+                let fallback = chat.snapshot?.link
+                Task { @MainActor in _ = await AgentOpener.open(mate: mateLink, fallbackLink: fallback, store: store) }
+            }
+            .disabled(!AgentOpener.canOpen(mate: mateLink, fallbackLink: chat.snapshot?.link))
+
+            Button(action: close) {
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.down.right.and.arrow.up.left").uiFont(size: 10, weight: .semibold)
+                    Text("Board").uiFont(size: 11, weight: .medium)
+                }
+                .foregroundStyle(Theme.textDim)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.cardHover))
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(sidebarVisible ? nil : KeyboardShortcut(.escape, modifiers: []))
+            .help("Back to the board (Esc)")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+    }
+}
+
+private struct PhaseStepper: View {
+    var current: MissionPhase
+
+    private var currentIndex: Int {
+        MissionPhase.steps.firstIndex(of: current) ?? (current == .done ? MissionPhase.steps.count : 0)
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(MissionPhase.steps.enumerated()), id: \.element) { idx, step in
+                let isDone = idx < currentIndex
+                let isActive = idx == currentIndex
+                HStack(spacing: 3) {
+                    if isDone {
+                        Image(systemName: "checkmark").font(.system(size: 8, weight: .bold))
+                    }
+                    Text(step.label)
+                }
+                .uiFont(size: 10, weight: isActive ? .semibold : .medium)
+                .foregroundStyle(isActive ? Theme.accentForeground : (isDone ? Theme.green : Theme.textFaint))
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 4.5)
+                    .fill(isActive ? Theme.accent : (isDone ? Theme.green.opacity(0.12) : .clear)))
+                if idx < MissionPhase.steps.count - 1 {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 7, weight: .semibold))
+                        .foregroundStyle(Theme.textFaint.opacity(0.55))
+                }
+            }
+        }
+        .fixedSize()
+    }
+}
+
+// MARK: Left Blueprint Pane
+
+private struct MissionBlueprintPane: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var mission: Mission
+    var send: (String) -> Void
+    @State private var inspectedDecision: MissionDecision?
+    @State private var showAssumptions = false
+    @State private var showMissionInfo = false
+
+    private var canvas: MateCanvas? {
+        mission.canvasID.flatMap { id in board.boardCanvases.first { $0.id == id } }
+    }
+
+    private var progressLabel: String {
+        let cards = store.cards(in: board.id)
+        let p = Missions.progress(of: mission, cards: cards, board: board)
+        if p.total > 0 { return "\(p.done)/\(p.total) cards" }
+        let decided = mission.decisions.count
+        let total = decided + mission.questions.count
+        if total > 0 { return "\(decided)/\(total) decided" }
+        return mission.shownPhase.label
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            blueprintStrip
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            if let canvas {
+                MateCanvasSurface(board: board, preferredID: canvas.id, showsPicker: false)
+                    .id(canvas.id)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                blueprintFallback
+            }
+        }
+        .background(Theme.canvas)
+    }
+
+    private var blueprintStrip: some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach(mission.decisions) { d in
+                        decisionPill(d)
+                    }
+                    ForEach(Array(mission.questions.enumerated()), id: \.element.id) { idx, q in
+                        HStack(spacing: 3) {
+                            Circle().fill(Theme.amber).frame(width: 5, height: 5)
+                            Text("D\(mission.nextDecisionNumber + idx)")
+                        }
+                        .uiFont(size: 10, weight: .bold, design: .monospaced)
+                        .foregroundStyle(Theme.amber)
+                        .padding(.horizontal, 6).padding(.vertical, 2.5)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.12)))
+                        .overlay(RoundedRectangle(cornerRadius: 5)
+                            .strokeBorder(Theme.amber.opacity(0.7), style: StrokeStyle(lineWidth: 0.9, dash: [3, 2])))
+                        .help("Waiting on you: \(q.question)")
+                    }
+                    if mission.decisions.isEmpty && mission.questions.isEmpty {
+                        Text("No decisions locked yet")
+                            .uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                    }
+                    if !mission.agentDefaults.isEmpty {
+                        Button { showAssumptions.toggle() } label: {
+                            Text("\(mission.agentDefaults.count) assumed")
+                                .uiFont(size: 10, weight: .medium)
+                                .foregroundStyle(Theme.textDim)
+                                .padding(.horizontal, 6).padding(.vertical, 2.5)
+                                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.cardHover))
+                        }
+                        .buttonStyle(.plain)
+                        .popover(isPresented: $showAssumptions, arrowEdge: .bottom) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("ASSUMED BY MATE · NOT YET DECIDED")
+                                    .uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
+                                ForEach(mission.agentDefaults, id: \.self) { item in
+                                    Text("•  \(item)").uiFont(size: 11.5).foregroundStyle(Theme.text)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(12)
+                            .frame(width: 320, alignment: .leading)
+                        }
+                    }
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            Text(progressLabel)
+                .uiFont(size: 10.5, weight: .medium, design: .monospaced)
+                .foregroundStyle(Theme.textDim)
+                .fixedSize()
+
+            Button { showMissionInfo.toggle() } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .uiFont(size: 11, weight: .medium)
+                    .foregroundStyle(Theme.textDim)
+                    .padding(4)
+                    .background(RoundedRectangle(cornerRadius: 5).fill(Theme.cardHover))
+            }
+            .buttonStyle(.plain)
+            .help("Mission goal, autonomy, Linear sync, and blueprint refresh")
+            .popover(isPresented: $showMissionInfo, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("MISSION DETAILS").uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
+                    Text(mission.goal).uiFont(size: 12).foregroundStyle(Theme.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(mission.autonomy.label + (mission.milestone.map { "  ·  \($0)" } ?? "") + "  ·  merging stays your call")
+                        .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                    MissionLinearRow(board: board, mission: mission)
+                    Divider()
+                    Button {
+                        showMissionInfo = false
+                        send(Missions.canvasRequest(mission))
+                    } label: {
+                        Label(canvas == nil ? "Ask mate to draw blueprint canvas" : "Ask mate to refresh blueprint",
+                              systemImage: "arrow.triangle.2.circlepath")
+                            .uiFont(size: 11.5, weight: .medium)
+                    }
+                    .buttonStyle(CardButtonStyle())
+                }
+                .padding(12)
+                .frame(width: 340, alignment: .leading)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(Theme.column.opacity(0.65))
+    }
+
+    private func decisionPill(_ d: MissionDecision) -> some View {
+        Button {
+            inspectedDecision = d
+        } label: {
+            HStack(spacing: 3) {
+                Text(d.tag)
+                Image(systemName: "checkmark").font(.system(size: 8, weight: .bold))
+            }
+            .uiFont(size: 10, weight: .bold, design: .monospaced)
+            .foregroundStyle(Theme.green)
+            .padding(.horizontal, 6).padding(.vertical, 2.5)
+            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.green.opacity(0.13)))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.green.opacity(0.35), lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .help("\(d.tag): \(d.answer)")
+        .popover(isPresented: Binding(
+            get: { inspectedDecision?.id == d.id },
+            set: { if !$0 { inspectedDecision = nil } }
+        ), arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(d.tag)  ·  LOCKED DECISION")
+                    .uiFont(size: 9.5, weight: .bold, design: .monospaced).foregroundStyle(Theme.green)
+                Text(d.question).uiFont(size: 11.5, weight: .medium).foregroundStyle(Theme.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(d.answer).uiFont(size: 12.5, weight: .semibold).foregroundStyle(Theme.text)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(12)
+            .frame(width: 340, alignment: .leading)
+        }
+    }
+
+    /// Clean structured overview when the mission doesn't have an HTML canvas yet.
+    private var blueprintFallback: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("GOAL").uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
+                    Text(mission.goal).uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
+                        .textSelection(.enabled)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 0.75))
+
+                if !mission.decisions.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("LOCKED DECISIONS").uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
+                        ForEach(mission.decisions) { d in
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(d.tag).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.green)
+                                    Text(d.question).uiFont(size: 11).foregroundStyle(Theme.textDim).lineLimit(1)
+                                }
+                                Text(d.answer).uiFont(size: 12.5, weight: .medium).foregroundStyle(Theme.text)
+                                    .textSelection(.enabled)
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
+                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                        }
+                    }
+                }
+
+                if !mission.stages.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("STAGES").uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
+                        ForEach(Array(mission.stages.enumerated()), id: \.element.id) { idx, st in
+                            HStack(spacing: 8) {
+                                Text(Mission.stageTag(idx)).uiFont(size: 10, weight: .bold, design: .monospaced)
+                                    .foregroundStyle(Theme.accent).frame(width: 24, alignment: .leading)
+                                Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
+                        }
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("No visual blueprint canvas yet")
+                        .uiFont(size: 12.5, weight: .semibold).foregroundStyle(Theme.text)
+                    Text("Ask the mission mate to publish a live HTML diagram of the system boundary, decisions, and stages here.")
+                        .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                    Button {
+                        send(Missions.canvasRequest(mission))
+                    } label: {
+                        Label("Draw Blueprint Canvas", systemImage: "rectangle.badge.plus")
+                    }
+                    .buttonStyle(CardButtonStyle(prominent: true))
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card.opacity(0.6)))
+                .overlay(RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Theme.hairlineStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            }
+            .padding(18)
+        }
+    }
+}
+
+// MARK: Caught-up state in right rail
+
+private struct MissionCaughtUpCard: View {
+    var mission: Mission
+    var chat: MateChat
+    var hasCanvas: Bool
+    var requestCanvas: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                AgentClaw(working: chat.isActive, color: chat.isActive ? Theme.working : Theme.green, size: 15)
+                Text(chat.isActive ? "Mate is updating the plan…" : "All caught up on decisions")
+                    .uiFont(size: 12.5, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+            }
+            Text(chat.isActive
+                 ? "The mission mate is incorporating your locked decisions and preparing the next question or blueprint update."
+                 : "No open decisions right now. Use the chat below to steer the mate or add constraints.")
+                .uiFont(size: 11.5)
+                .foregroundStyle(Theme.textDim)
+                .fixedSize(horizontal: false, vertical: true)
+            if !hasCanvas {
+                Button("Draw blueprint canvas", action: requestCanvas)
+                    .buttonStyle(CardButtonStyle())
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+    }
+}
+
+// MARK: Resizable split divider
+
+private struct WorkbenchDivider: View {
+    var currentWidth: CGFloat
+    var totalWidth: CGFloat
+    @Binding var liveWidth: CGFloat?
+    @Binding var dragStartWidth: CGFloat?
+    var commit: (CGFloat) -> Void
+    @State private var hovering = false
+    @State private var cursorPushed = false
+
+    var body: some View {
+        Rectangle()
+            .fill(hovering || dragStartWidth != nil ? Theme.accent.opacity(0.6) : Theme.hairlineStrong)
+            .frame(width: 1)
+            .overlay {
+                Color.clear
+                    .frame(width: 9)
+                    .contentShape(Rectangle())
+                    .onHover { inside in
+                        hovering = inside
+                        syncCursor()
+                    }
+                    .onDisappear {
+                        hovering = false
+                        dragStartWidth = nil
+                        syncCursor()
+                    }
+                    .gesture(
+                        DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                            .onChanged { value in
+                                let start = dragStartWidth ?? currentWidth
+                                if dragStartWidth == nil { dragStartWidth = start; syncCursor() }
+                                let proposed = start - value.translation.width
+                                let maxRail = max(330, min(560, totalWidth * 0.48))
+                                liveWidth = min(max(proposed, 330), maxRail)
+                            }
+                            .onEnded { _ in
+                                if let w = liveWidth { commit(w) }
+                                liveWidth = nil
+                                dragStartWidth = nil
+                                syncCursor()
+                            }
+                    )
+            }
+    }
+
+    private func syncCursor() {
+        let want = hovering || dragStartWidth != nil
+        if want && !cursorPushed { NSCursor.resizeLeftRight.push(); cursorPushed = true }
+        else if !want && cursorPushed { NSCursor.pop(); cursorPushed = false }
+    }
+}

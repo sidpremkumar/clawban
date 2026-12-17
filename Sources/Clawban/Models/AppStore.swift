@@ -182,7 +182,13 @@ final class AppStore {
     /// What the sidebar lists under Agents (ids by group), what the menu bar counts. Assigned only when it changed.
     var agentGroups: [AgentGroupEntry] = []
     var needingUserIDs: [UUID] = []
-    var selectedBoardID: UUID?
+    var selectedBoardID: UUID? {
+        didSet {
+            if PerfTimings.enabled, selectedBoardID != oldValue, let id = selectedBoardID {
+                PerfTimings.mark(.boardSwitch) { [weak self] in self?.perfShownCardCount(id) ?? -1 }
+            }
+        }
+    }
     var selectedCardID: UUID?
     /// The card whose title is being edited on the board: a click or drag in its text field isn't one on the card.
     @ObservationIgnored var editingTitleCardID: UUID?
@@ -227,6 +233,20 @@ final class AppStore {
             if openChanged { signals.isOpen.bump() }
         }
         if let panelDefaults { MatePanelStates.save(matePanels, to: panelDefaults) }
+        if PerfTimings.enabled {
+            let event: PerfTimings.Event? = openChanged ? (state.isOpen ? .panelOpen : .panelClose)
+                : widthChanged ? .panelWidth : nil
+            if let event { PerfTimings.mark(event) { [weak self] in self?.perfShownCardCount(boardID) ?? -1 } }
+        }
+    }
+
+    /// For `PerfTimings`: the cards in the board's shown columns (Done and Canceled hidden, as after a switch), with
+    /// its mission filter applied.
+    func perfShownCardCount(_ boardID: UUID) -> Int {
+        guard let b = board(boardID) else { return -1 }
+        let columns = Set(b.visibleColumns(showDone: false).map(\.id))
+        let mission = Missions.boardFilter(matePanel(for: boardID).filterMissionID, in: b.allMissions)?.id
+        return Missions.filter(cards: cards(in: boardID).filter { columns.contains($0.columnID) }, missionID: mission).count
     }
 
     /// Opens the board's mate panel on `tab`.
@@ -1610,6 +1630,21 @@ final class AppStore {
         for j in items.indices where itemIDs.contains(items[j].id) {
             if items[j].digestedAt == nil { items[j].digestedAt = date; changed = true }
             if items[j].withdrawnUnheardAt != nil { items[j].withdrawnUnheardAt = nil; changed = true }
+        }
+        guard changed else { return }
+        live.boards[i].inbox = items
+        save()
+    }
+
+    /// Records that the mate finished a clean run after receiving these items and left them open for the user.
+    func markInboxReviewed(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
+        guard !itemIDs.isEmpty, let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              var items = live.boards[i].inbox else { return }
+        var changed = false
+        for j in items.indices where itemIDs.contains(items[j].id)
+            && items[j].isOpen && !items[j].isHeld && items[j].reviewedAt == nil {
+            items[j].reviewedAt = date
+            changed = true
         }
         guard changed else { return }
         live.boards[i].inbox = items

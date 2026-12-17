@@ -17,7 +17,7 @@ struct SettingsView: View {
     @State private var signInTask: Task<Void, Never>?
     @State private var showKey = false
     @State private var t3ProjectCount = 0
-    @AppStorage(LinearOpener.targetKey) private var linearTarget = LinearOpener.Target.donzo.rawValue
+    @AppStorage(LinearOpener.targetKey) private var linearTarget = LinearOpener.defaultTarget().rawValue
     @AppStorage(PROpener.targetKey) private var prTarget = PROpener.Target.browser.rawValue
     @AppStorage(PROpener.templateKey) private var prTemplate = ""
     @AppStorage(SessionLinkTarget.key) private var sessionLinkTarget = SessionLinkTarget.clawban.rawValue
@@ -30,6 +30,7 @@ struct SettingsView: View {
     @State private var showCollapsedT3 = false
     @State private var registeringRexMCP = false
     @State private var rexMCPSteps: [MCPSetup.Step] = []
+    @AppStorage(PerfTimings.enabledKey) private var perfTimings = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -90,8 +91,11 @@ struct SettingsView: View {
                         }
                         Spacer()
                     }
-                    Link("Open Linear API settings", destination: URL(string: "https://linear.app/settings/account/security")!)
-                        .uiFont(.caption)
+                    Button("Open Linear API settings") {
+                        LinearOpener.open(url: "https://linear.app/settings/account/security")
+                    }
+                    .buttonStyle(.link)
+                    .uiFont(.caption)
                 }
                 if let checkResult {
                     Label(checkResult, systemImage: checkOK ? "checkmark.circle.fill" : "xmark.octagon.fill")
@@ -110,15 +114,19 @@ struct SettingsView: View {
             GrafanaSettingsSection()
 
             Section {
-                Picker("Open Linear tickets in", selection: $linearTarget) {
+                Picker("Open Linear links in", selection: $linearTarget) {
+                    Text(LinearOpener.linearAppInstalled ? "Linear app" : "Linear app (not installed)")
+                        .tag(LinearOpener.Target.linearApp.rawValue)
                     Text(LinearOpener.donzoInstalled ? "Donzo" : "Donzo (not installed)")
                         .tag(LinearOpener.Target.donzo.rawValue)
                     Text("Browser").tag(LinearOpener.Target.browser.rawValue)
                 }
             } header: {
-                Text("Linear tickets")
+                Text("Linear links")
             } footer: {
-                Text("Tickets Donzo tracks open as that task; anything else opens on linear.app. Right-click a card for \"Open on linear.app\".")
+                Text(linearTarget == LinearOpener.Target.donzo.rawValue
+                     ? "Tickets Donzo tracks open as that task; anything else opens in the Linear app if installed, otherwise the browser. Right-click a card for \"Open on linear.app\"."
+                     : "Opens Linear tickets, projects and PR reviews directly in the Linear desktop app when installed, falling back to the browser. Right-click a card for \"Open on linear.app\".")
                     .uiFont(.caption).foregroundStyle(.secondary)
             }
 
@@ -225,8 +233,20 @@ struct SettingsView: View {
             }
             UpdatesSettingsSection()
             NotificationSettingsSection()
+            GettingStartedSettingsSection()
 
             mcpSection
+
+            Section {
+                Toggle("Log performance timings", isOn: $perfTimings)
+                    .onChange(of: perfTimings) { _, on in PerfTimings.configure(enabled: on) }
+            } header: {
+                Text("Diagnostics")
+            } footer: {
+                Text("Times board switches and the mate panel. Written to ~/Library/Logs/Clawban/perf.log: timings and card "
+                     + "counts only, no card text.")
+                    .uiFont(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .frame(width: 520, height: 600)

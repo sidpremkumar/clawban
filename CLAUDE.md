@@ -17,3 +17,10 @@ labelled `release`, the same job then runs `scripts/promote-release.sh` and ever
 - Never touch `project.yml`'s Apple Development certificate lines or `Sources/Clawban/Services/Clove.swift` (T3-only).
 
 Details (the two tracks, promoting), the runner setup and the Sparkle key: `docs/releasing.md`. For Rex Runtime architecture and setup, see `docs/rex-runtime.md`.
+
+## Getting Started tour
+
+The first-run tour (Help → Getting Started) is `Models/GettingStarted.swift` (the words) and `Views/GettingStartedView.swift`
+(the animations and setup steps). It reads `MissionPhase.steps`, `IntegrationStatus.Kind` and real settings state rather
+than retyping them, and `GettingStartedTests` fails if it drifts. Adding a mission phase or an integration `Kind` won't
+compile until `TourStep` says what to show. The README video and pictures (`docs/getting-started.mp4`, `docs/tour/`) are rendered from this view by `scripts/render-tour-video.sh`: run it and commit the result when you change a scene or a step. If you add a first-run setting worth walking a new user through, add a `TourStep`.

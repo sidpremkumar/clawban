@@ -38,6 +38,17 @@ final class BoardPageTests: XCTestCase {
         XCTAssertFalse(h.contains("Already with mate"))
         XCTAssertTrue(h.contains("Login &lt;script&gt;") && h.contains("Plans &lt;b&gt;"))
         XCTAssertFalse(h.contains("<script") || h.contains("clawban://"))
+
+        // With mate + minion, unreviewed items stay out of "Needs you" until the mate reviews them.
+        b.mate = MateLink(threadID: "m-1")
+        b.minion = MateLink(threadID: "n-1")
+        let unreviewedHTML = BoardPage.html(board: b, cards: [])
+        XCTAssertTrue(unreviewedHTML.contains("Nothing needs you right now"))
+        XCTAssertFalse(unreviewedHTML.contains("Which region?"))
+        b.inbox?[0].reviewedAt = .now
+        let reviewedHTML = BoardPage.html(board: b, cards: [])
+        XCTAssertTrue(reviewedHTML.contains("Needs you <span class=\"n\">1</span>"))
+        XCTAssertTrue(reviewedHTML.contains("Which region?"))
     }
 
     func testLongColumnsFoldAndHiddenColumnsStayOut() {

@@ -83,6 +83,8 @@ struct ClawbanApp: App {
         }
         MateSession.defaultRexRuntime = { [weak agents] in agents?.rexRuntime }
         Navigator.store = store
+        // Settings → Diagnostics → "Log performance timings" (off by default).
+        if !Self.isTesting { PerfTimings.configure(enabled: UserDefaults.standard.bool(forKey: PerfTimings.enabledKey)) }
         // Start at launch even if the main window isn't shown (e.g. launched in the background by the MCP bridge).
         AppDelegate.onLaunch = { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
     }
@@ -133,6 +135,12 @@ struct ClawbanApp: App {
                     .disabled(!UpdateController.shared.enabled)
                 if let version = UpdateController.shared.waitingVersion {
                     Button("Restart to Update to \(version)") { UpdateController.shared.installWaitingUpdate() }
+                }
+            }
+            CommandGroup(replacing: .help) {
+                Button("Getting Started") {
+                    openWindow(id: "main")
+                    GettingStarted.request()
                 }
             }
             CommandGroup(after: .newItem) {
@@ -265,4 +273,6 @@ extension Notification.Name {
     static let editBoard = Notification.Name("clawban.editBoard")
     /// Toggle the ⌘K agent search in the main window.
     static let findAgent = Notification.Name("clawban.findAgent")
+    /// Open the Getting Started tour (Help → Getting Started).
+    static let showGettingStarted = Notification.Name("clawban.showGettingStarted")
 }

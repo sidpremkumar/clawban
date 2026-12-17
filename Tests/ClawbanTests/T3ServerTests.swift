@@ -47,6 +47,35 @@ final class T3ServerTests: XCTestCase {
         XCTAssertEqual(payload["threadId"] as? String, "th-1")
     }
 
+    func testModelSelectionCommandRoutesSameProviderAndProviderSwitch() throws {
+        let sameSel = T3ThreadModelSelection(
+            provider: "antigravity",
+            model: "gemini-4-neon",
+            options: [.init(id: "thought_level", value: .string("xhigh"))]
+        )
+        let same = T3Server.modelSelectionCommand(threadID: "th-1", selection: sameSel, currentProvider: "antigravity", commandID: "c1")
+        XCTAssertEqual(same["type"] as? String, "thread.model-selection.set")
+        XCTAssertEqual(same["threadId"] as? String, "th-1")
+        XCTAssertEqual(same["commandId"] as? String, "c1")
+        let sameFrame = try T3Server.dispatchFrame(command: same, requestID: "7")
+        let sameObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(sameFrame.utf8)) as? [String: Any])
+        let samePayload = try XCTUnwrap(sameObj["payload"] as? [String: Any])
+        let ms = try XCTUnwrap(samePayload["modelSelection"] as? [String: Any])
+        XCTAssertEqual(ms["instanceId"] as? String, "antigravity")
+        XCTAssertEqual(ms["model"] as? String, "gemini-4-neon")
+        let opts = try XCTUnwrap(ms["options"] as? [[String: Any]])
+        XCTAssertEqual(opts.count, 1)
+        XCTAssertEqual(opts[0]["id"] as? String, "thought_level")
+        XCTAssertEqual(opts[0]["value"] as? String, "xhigh")
+
+        let crossSel = T3ThreadModelSelection(provider: "claudeAgent", model: "claude-opus-5-5")
+        let cross = T3Server.modelSelectionCommand(threadID: "th-1", selection: crossSel, currentProvider: "antigravity", commandID: "c2")
+        XCTAssertEqual(cross["type"] as? String, "provider.switch")
+        let crossMS = try XCTUnwrap(cross["modelSelection"] as? [String: Any])
+        XCTAssertNil(crossMS["options"], "Empty options are omitted")
+        XCTAssertNoThrow(try T3Server.dispatchFrame(command: cross, requestID: "8"))
+    }
+
     func testDispatchFrame() throws {
         let frame = try T3Server.dispatchFrame(command: ["type": "thread.settle", "threadId": "a"], requestID: "1")
         let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(frame.utf8)) as? [String: Any])

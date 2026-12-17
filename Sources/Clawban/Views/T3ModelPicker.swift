@@ -72,3 +72,190 @@ struct ModelSettingsSection: View {
             set: { value.wrappedValue = $0?.stored ?? "" }))
     }
 }
+
+/// Compact model and thinking-level controls shown in the chat composer footer.
+/// For T3 threads, shows the active model and (when supported by that model) its thinking/reasoning level as clickable
+/// menus that update the thread through T3's server. For Rex panes, shows a quiet read-only CLI/model badge.
+struct ChatModelControls: View {
+    var chat: MateChat
+    var providers: [T3Provider]
+    @State private var modelHovered = false
+    @State private var thinkingHovered = false
+
+    var body: some View {
+        if chat.runtime == .rex {
+            rexBadge
+        } else if let selection = chat.modelSelection {
+            let currentModel = T3Models.model(for: selection.choice, in: providers)
+            let displayName = currentModel?.name ?? selection.model
+            let providerLabel = providers.first(where: { $0.id == selection.provider })
+                .map { T3Models.label(of: $0, in: providers) } ?? selection.provider
+            HStack(spacing: 4) {
+                modelControl(selection: selection, displayName: displayName, providerLabel: providerLabel)
+                if let currentModel, let descriptor = T3Models.reasoningDescriptor(for: currentModel) {
+                    thinkingControl(selection: selection, descriptor: descriptor)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var rexBadge: some View {
+        if let cli = chat.rexCLI {
+            let model = chat.rexModel?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = (model?.isEmpty == false) ? "\(cli.displayName) · \(model!)" : cli.displayName
+            Text(text)
+                .uiFont(size: 11, weight: .medium)
+                .foregroundStyle(Theme.textFaint)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help("Running in Rex (change model inside Rex)")
+                .accessibilityLabel("Model")
+                .accessibilityValue(text)
+        }
+    }
+
+    @ViewBuilder
+    private func modelControl(selection: T3ThreadModelSelection, displayName: String, providerLabel: String) -> some View {
+        let visibleProviders = providers.compactMap { p -> (T3Provider, [T3Provider.Model])? in
+            let shown = p.models.filter { !$0.hidden || selection.choice == T3ModelChoice(provider: p.id, model: $0.slug) }
+            return shown.isEmpty ? nil : (p, shown)
+        }
+        if visibleProviders.isEmpty {
+            Text(displayName)
+                .uiFont(size: 11, weight: .medium)
+                .foregroundStyle(Theme.textDim)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .help("\(displayName) · \(providerLabel)")
+                .accessibilityLabel("Model")
+                .accessibilityValue(displayName)
+        } else {
+            let currentListed = T3Models.model(for: selection.choice, in: providers) != nil
+            Menu {
+                if !currentListed {
+                    Button {} label: {
+                        Label("\(selection.model) · \(providerLabel)", systemImage: "checkmark")
+                    }
+                    .disabled(true)
+                    Divider()
+                }
+                ForEach(visibleProviders, id: \.0.id) { provider, models in
+                    if visibleProviders.count > 1 {
+                        Section(T3Models.label(of: provider, in: providers)) {
+                            modelMenuItems(provider: provider, models: models, selection: selection)
+                        }
+                    } else {
+                        modelMenuItems(provider: provider, models: models, selection: selection)
+                    }
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    if chat.isUpdatingModel {
+                        Spinner(color: Theme.textDim, size: 9)
+                    }
+                    Text(displayName)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    MenuChevron()
+                }
+                .uiFont(size: 11, weight: .medium)
+                .foregroundStyle(modelHovered ? Theme.text : Theme.textDim)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(Theme.ink.opacity(modelHovered ? 0.08 : 0.0), in: RoundedRectangle(cornerRadius: 5))
+                .contentShape(RoundedRectangle(cornerRadius: 5))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .disabled(chat.isUpdatingModel)
+            .onHover { modelHovered = $0 }
+            .help("\(displayName) · \(providerLabel) — click to change model")
+            .accessibilityLabel("Model")
+            .accessibilityValue(displayName)
+        }
+    }
+
+    @ViewBuilder
+    private func modelMenuItems(provider: T3Provider, models: [T3Provider.Model], selection: T3ThreadModelSelection) -> some View {
+        ForEach(models) { model in
+            let choice = T3ModelChoice(provider: provider.id, model: model.slug)
+            let isSelected = selection.choice == choice
+            Button {
+                let next = T3Models.switchingModel(from: selection, to: choice, in: providers)
+                Task { await chat.setModelSelection(next) }
+            } label: {
+                if isSelected {
+                    Label(model.name, systemImage: "checkmark")
+                } else {
+                    Text(model.name)
+                }
+            }
+        }
+    }
+
+    private func thinkingControl(selection: T3ThreadModelSelection, descriptor: T3ModelOptionDescriptor) -> some View {
+        let activeValue = T3Models.effectiveOptionValue(for: descriptor, selection: selection, reported: chat.reportedModelSelection)
+        let labelText = T3Models.reasoningLabel(for: descriptor, value: activeValue)
+        return Menu {
+            Section(descriptor.label) {
+                switch descriptor.kind {
+                case .select:
+                    ForEach(descriptor.selectableOptions) { opt in
+                        let isSelected = activeValue == .string(opt.id)
+                        Button {
+                            let next = T3Models.settingOption(descriptor.id, value: .string(opt.id), on: selection)
+                            Task { await chat.setModelSelection(next) }
+                        } label: {
+                            if isSelected {
+                                Label(opt.label, systemImage: "checkmark")
+                            } else {
+                                Text(opt.label)
+                            }
+                        }
+                    }
+                case .boolean:
+                    let isOn = activeValue == .bool(true)
+                    Button {
+                        let next = T3Models.settingOption(descriptor.id, value: .bool(true), on: selection)
+                        Task { await chat.setModelSelection(next) }
+                    } label: {
+                        if isOn { Label("On", systemImage: "checkmark") } else { Text("On") }
+                    }
+                    Button {
+                        let next = T3Models.settingOption(descriptor.id, value: .bool(false), on: selection)
+                        Task { await chat.setModelSelection(next) }
+                    } label: {
+                        if !isOn { Label("Off", systemImage: "checkmark") } else { Text("Off") }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 3.5) {
+                Image(systemName: "brain")
+                    .uiFont(size: 9.5, weight: .medium)
+                Text(labelText)
+                    .lineLimit(1)
+                MenuChevron()
+            }
+            .uiFont(size: 11, weight: .medium)
+            .foregroundStyle(thinkingHovered ? Theme.text : Theme.textDim)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .background(Theme.ink.opacity(thinkingHovered ? 0.08 : 0.0), in: RoundedRectangle(cornerRadius: 5))
+            .contentShape(RoundedRectangle(cornerRadius: 5))
+            .fixedSize()
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .disabled(chat.isUpdatingModel)
+        .onHover { thinkingHovered = $0 }
+        .help("\(descriptor.label): \(labelText) — click to change")
+        .accessibilityLabel(descriptor.label)
+        .accessibilityValue(labelText)
+    }
+}

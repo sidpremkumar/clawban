@@ -212,16 +212,18 @@ final class RexTelemetry: @unchecked Sendable {
     func latestRun(for link: MateLink) -> InboxActions.LatestRun? {
         guard link.effectiveRuntime == .rex, let rex = link.rex else { return nil }
         if let exit = recordedExit(for: rex.blockID) {
-            return InboxActions.LatestRun(active: false, endedAt: exit.recordedAt)
+            return InboxActions.LatestRun(active: false, endedAt: exit.recordedAt, completed: exit.exitCode == 0)
         }
         guard let snap = readHookSnapshot(agentID: rex.agentID, blockID: rex.blockID) else {
             return nil
         }
         switch snap.state {
         case .running, .waiting:
-            return InboxActions.LatestRun(active: true, endedAt: nil)
-        case .completed, .failed:
-            return InboxActions.LatestRun(active: false, endedAt: snap.updatedAt)
+            return InboxActions.LatestRun(active: true, endedAt: nil, completed: false)
+        case .completed:
+            return InboxActions.LatestRun(active: false, endedAt: snap.updatedAt, completed: true)
+        case .failed:
+            return InboxActions.LatestRun(active: false, endedAt: snap.updatedAt, completed: false)
         case .missing, .stale:
             return nil
         }

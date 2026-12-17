@@ -230,15 +230,15 @@ enum ChatLinks {
         return openExternal(url) ? .handled : .systemAction
     }
 
-    /// GitHub PR and Linear issue links follow the user's opener settings (e.g. Donzo); T3 links open the T3 app. Returns
-    /// false for anything else, which the caller hands to the system.
+    /// GitHub PR and Linear links follow the user's opener settings (e.g. Linear app / Donzo); T3 links open the T3
+    /// app. Returns false for anything else, which the caller hands to the system.
     @MainActor @discardableResult
     static func openExternal(_ url: URL) -> Bool {
         if PROpener.parse(url.absoluteString) != nil {
             PROpener.open(url.absoluteString)
             return true
         }
-        if LinearOpener.identifier(fromURL: url.absoluteString) != nil {
+        if LinearOpener.appURL(for: url.absoluteString) != nil {
             LinearOpener.open(url: url.absoluteString)
             return true
         }

@@ -1378,7 +1378,8 @@ final class AgentMonitor {
         }
         var notifiedByBoard: [(UUID, Set<String>)] = []
         for board in store.storage.boards where !board.isCompleted {
-            let due = board.openInbox.filter { InboxActions.shouldNotify($0, now: t) }
+            let hasMate = board.inboxAwaitsMateReview
+            let due = board.openInbox.filter { InboxActions.shouldNotify($0, now: t, hasMate: hasMate) }
             guard !due.isEmpty else { continue }
             for item in due {
                 // The subtitle names the board and the inbox; the body says which card, then what.
@@ -1416,36 +1417,53 @@ final class AgentMonitor {
         let t = now()
         if let last = lastDigestCheck, t.timeIntervalSince(last) < Self.digestCheckInterval { return }
         lastDigestCheck = t
-        notifyUnsettledInbox(at: t)
         let read = latestRun
         let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime
         var dueT3: [(boardID: UUID, threadID: String, itemIDs: Set<String>, message: String)] = []
         var dueRex: [(boardID: UUID, mate: MateLink, itemIDs: Set<String>, message: String)] = []
-        for board in store.storage.boards where !board.isCompleted && board.minion != nil {
+        for board in store.storage.boards where !board.isCompleted && board.inboxAwaitsMateReview {
             guard let mateLink = board.mate else { continue }
+            let unreviewed = board.openInbox.filter { !$0.isHeld && $0.digestedAt != nil && $0.reviewedAt == nil }
             let items = board.openInbox.filter { $0.digestedAt == nil }
             let withdrawn = board.unheardWithdrawals
-            guard !items.isEmpty || !withdrawn.isEmpty else { continue }
-            if let last = digestAttempts[board.id], t.timeIntervalSince(last) < InboxActions.digestSpacing { continue }
+            let spacingAllows = digestAttempts[board.id].map { t.timeIntervalSince($0) >= InboxActions.digestSpacing } ?? true
+            let canSendDigest = mateLink.effectiveRuntime == .rex
+                ? rexRuntime != nil
+                : (canMessageThreads() && t3Reachable != false)
+            let needsDigest = (!items.isEmpty || !withdrawn.isEmpty) && spacingAllows && canSendDigest
+            guard !unreviewed.isEmpty || needsDigest else { continue }
 
+            let run: InboxActions.LatestRun?
             if mateLink.effectiveRuntime == .rex {
-                guard let rexRuntime else { continue }
-                let telemetry = rexRuntime.telemetry
-                guard let run = await Task.detached(operation: { telemetry.latestRun(for: mateLink) }).value,
-                      InboxActions.isLull(run, now: t) else { continue }
-                digestAttempts[board.id] = t
-                let message = InboxActions.digestMessage(items, withdrawn: withdrawn, boardID: board.id, cards: store.cards(in: board.id))
-                dueRex.append((board.id, mateLink, Set((items + withdrawn).map(\.id)), message))
+                if let rexRuntime {
+                    let telemetry = rexRuntime.telemetry
+                    run = await Task.detached(operation: { telemetry.latestRun(for: mateLink) }).value
+                } else {
+                    run = nil
+                }
             } else {
-                guard canMessageThreads(), t3Reachable != false else { continue }
                 let mate = mateLink.threadID
-                guard let run = await Task.detached(operation: { read(mate) }).value,
-                      InboxActions.isLull(run, now: t) else { continue }
-                digestAttempts[board.id] = t
-                let message = InboxActions.digestMessage(items, withdrawn: withdrawn, boardID: board.id, cards: store.cards(in: board.id))
-                dueT3.append((board.id, mate, Set((items + withdrawn).map(\.id)), message))
+                run = await Task.detached(operation: { read(mate) }).value
+            }
+
+            if !unreviewed.isEmpty {
+                let reviewed = unreviewed.filter { InboxActions.hasMateReviewed($0, mateRun: run, now: t) }
+                if !reviewed.isEmpty {
+                    store.markInboxReviewed(Set(reviewed.map(\.id)), boardID: board.id, at: t)
+                }
+            }
+
+            guard needsDigest, let run, InboxActions.isLull(run, now: t) else { continue }
+            digestAttempts[board.id] = t
+            let message = InboxActions.digestMessage(items, withdrawn: withdrawn, boardID: board.id, cards: store.cards(in: board.id))
+            let ids = Set((items + withdrawn).map(\.id))
+            if mateLink.effectiveRuntime == .rex {
+                dueRex.append((board.id, mateLink, ids, message))
+            } else {
+                dueT3.append((board.id, mateLink.threadID, ids, message))
             }
         }
+        notifyUnsettledInbox(at: t)
         if !dueT3.isEmpty {
             let send = sendToThread
             let sent = await withTaskGroup(of: (Int, Bool).self) { group in
@@ -1465,10 +1483,9 @@ final class AgentMonitor {
                 return ok
             }
             if !sent.isEmpty {
-                let digestedAt = now()
                 store.batch {
                     for i in sent.sorted() {
-                        store.markInboxDigested(dueT3[i].itemIDs, boardID: dueT3[i].boardID, at: digestedAt)
+                        store.markInboxDigested(dueT3[i].itemIDs, boardID: dueT3[i].boardID, at: t)
                     }
                 }
             }
@@ -1479,7 +1496,7 @@ final class AgentMonitor {
                 let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(item.message, nonce: nonce)
                 do {
                     try await rexRuntime.sendToCoordinator(item.mate, message: framed, automated: true)
-                    store.markInboxDigested(item.itemIDs, boardID: item.boardID, at: now())
+                    store.markInboxDigested(item.itemIDs, boardID: item.boardID, at: t)
                 } catch {
                     Self.log.error("Deferred/blocked Rex inbox digest for board \(item.boardID, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 }

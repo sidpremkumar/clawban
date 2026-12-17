@@ -1392,7 +1392,9 @@ private struct BoardOptionsMenu: View {
                 .disabled(!linear.isConfigured || linear.isSyncing)
             }
             if let url = linearURL {
-                Link(destination: url) { Label("Open in Linear", systemImage: "arrow.up.right.square") }
+                Button { LinearOpener.open(url: url.absoluteString) } label: {
+                    Label("Open in Linear", systemImage: "arrow.up.right.square")
+                }
             }
             if board.dueToday != nil {
                 Button(action: onResync) { Label("Check Linear for Missing Tickets…", systemImage: "arrow.triangle.2.circlepath") }
@@ -1722,7 +1724,7 @@ struct CardMenu: View {
                    ? "Open \(l.identifier) in Donzo" : "Open \(l.identifier) in Linear") {
                 LinearOpener.open(url: l.url, identifier: l.identifier)
             }
-            Button("Open \(l.identifier) on linear.app") { LinearOpener.openInLinear(l.url) }
+            Button("Open \(l.identifier) on linear.app") { LinearOpener.openInBrowser(l.url) }
             Button("Copy \(l.identifier)") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(l.identifier, forType: .string)
