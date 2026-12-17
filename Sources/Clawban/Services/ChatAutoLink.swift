@@ -102,6 +102,7 @@ struct ChatLinkScope: ViewModifier {
     @Environment(AppStore.self) private var store
 
     @Environment(LinearSync.self) private var linear: LinearSync?
+    @Environment(AgentMonitor.self) private var agents
 
     func body(content: Content) -> some View {
         let cards = store.cards(in: boardID)
@@ -109,6 +110,9 @@ struct ChatLinkScope: ViewModifier {
                                   boardID: boardID)
         content
             .environment(\.chatLinkIndex, index)
+            .environment(\.chatPRSource, ChatPRSource(
+                state: { ChatPRBadge.state(agents.prs.details($0)) },
+                request: { urls in Task { await agents.prs.refresh(urls, force: false) } }))
             .task { await linear?.loadTeamKeys() }
     }
 }
