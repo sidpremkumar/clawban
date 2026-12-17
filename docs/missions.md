@@ -170,6 +170,12 @@ board's mate hears how missions are going from the board, not from every card
 event. The "Mates" chip opens the board, where you read what the mates said
 and can message any of them.
 
+The panel's **Inbox** tab (next to Chat, Minion and Canvas) holds what waits on
+you: agents blocked on an answer, then the minion's decisions, actions and FYIs.
+Its second page, "Message board", is the same board as the "Mates" chip, so it
+is reachable from any tab, with or without missions. `clawban://board/<id>/inbox`
+and the next bar's "N in the inbox" open this tab.
+
 ### Missions from before mission mates
 
 Missions started on an older build have no mate of their own. They load as

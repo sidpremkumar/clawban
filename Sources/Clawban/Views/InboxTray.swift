@@ -200,7 +200,7 @@ struct InboxTray: View, Equatable {
 }
 
 /// One open item. Its own state (reply text, in-flight, error) stays local.
-private struct InboxRow: View {
+struct InboxRow: View {
     var item: InboxItem
     var boardID: UUID
     var onDiscussed: () -> Void
@@ -407,7 +407,7 @@ private extension String {
 }
 
 /// An agent waiting on the user, in the inbox: what it waits on, and Answer to open its form in place.
-private struct WaitingAgentRow: View {
+struct WaitingAgentRow: View {
     var agent: WaitingAgent
     var maxHeight: CGFloat
     @Environment(AppStore.self) private var store
@@ -471,6 +471,166 @@ struct BoardInboxTray: View {
             InboxTray(boardID: board.id, open: board.openInbox, resolved: board.resolvedInbox, waiting: waiting,
                       maxHeight: maxHeight)
                 .equatable()
+        }
+    }
+}
+
+/// The mate panel's Inbox tab: everything waiting on the user, in one page. Agents blocked on an answer come first,
+/// then the minion's open items, then the recent resolved ones (folded). Rarely needed, so it stays out of the way
+/// until the user asks for it.
+struct InboxPage: View {
+    var board: Board
+    /// Switches the panel back to the mate's chat (after "Discuss with mate").
+    var showChat: () -> Void = {}
+    @Environment(AppStore.self) private var store
+    @State private var showResolved = false
+    @State private var page = Page.inbox
+
+    /// The page's two views: what waits on the user, and the mates' message board.
+    enum Page: String, CaseIterable { case inbox = "Inbox", mates = "Mates" }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            switcher
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            switch page {
+            case .inbox: list
+            case .mates: MateMessageBoard(board: board)
+            }
+        }
+        .background(Theme.column)
+    }
+
+    /// Inbox | Mates, each with its count (items waiting on the user, notes on the message board).
+    private var switcher: some View {
+        let posts = board.mateMessages?.count ?? 0
+        return HStack(spacing: 4) {
+            ForEach(Page.allCases, id: \.self) { p in
+                let count = p == .inbox ? board.openInbox.count : posts
+                Button { withAnimation(Theme.snappy) { page = p } } label: {
+                    HStack(spacing: 5) {
+                        Text(p == .inbox ? "Needs you" : "Message board")
+                        if count > 0 {
+                            Text("\(count)").monospacedDigit().foregroundStyle(Theme.textFaint)
+                        }
+                    }
+                    .uiFont(size: 11.5, weight: page == p ? .semibold : .regular)
+                    .foregroundStyle(page == p ? Theme.text : Theme.textDim)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(page == p ? Theme.cardHover : Color.clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(p == .inbox ? "Decisions, actions and agents waiting on you"
+                                  : "What the mission mates and the board's mate tell each other")
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+    }
+
+    @ViewBuilder private var list: some View {
+        let waiting = WaitingAgent.on(store.cards(in: board.id))
+        let open = InboxTray.sorted(board.openInbox)
+        let recent = InboxTray.recentResolved(board.resolvedInbox, limit: 25)
+        GeometryReader { geo in
+            if waiting.isEmpty && open.isEmpty {
+                empty(recent: recent)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if !waiting.isEmpty {
+                            section("Agents waiting", symbol: "hand.raised.fill", count: waiting.count, tint: Theme.amber) {
+                                ForEach(waiting) { WaitingAgentRow(agent: $0, maxHeight: max(geo.size.height * 0.7, 200)) }
+                            }
+                        }
+                        if !open.isEmpty {
+                            section("From the minion", symbol: "tray.full.fill", count: open.count,
+                                    tint: InboxTray.split(open).needYou > 0 ? Theme.amber : Theme.textDim) {
+                                ForEach(open) { item in
+                                    InboxRow(item: item, boardID: board.id, onDiscussed: showChat)
+                                        .opacity(item.isHeld ? 0.6 : 1)
+                                }
+                            }
+                        }
+                        if !recent.isEmpty { resolved(recent) }
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 14)
+                    .frame(maxWidth: 720, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .background(Theme.column)
+    }
+
+    private func section<Content: View>(_ title: String, symbol: String, count: Int, tint: Color,
+                                        @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).uiFont(size: 10).foregroundStyle(tint)
+                Text(title.uppercased()).uiFont(size: 10, weight: .semibold).tracking(0.6).foregroundStyle(Theme.textDim)
+                Text("\(count)").uiFont(size: 10, weight: .semibold).monospacedDigit()
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(tint.opacity(0.18), in: Capsule()).foregroundStyle(tint)
+                Spacer(minLength: 0)
+            }
+            content()
+        }
+    }
+
+    private func resolved(_ recent: [InboxItem]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { withAnimation(Theme.snappy) { showResolved.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "checkmark.circle").uiFont(size: 10).foregroundStyle(Theme.green)
+                    Text("RESOLVED").uiFont(size: 10, weight: .semibold).tracking(0.6).foregroundStyle(Theme.textDim)
+                    Text("\(recent.count)").uiFont(size: 10).monospacedDigit().foregroundStyle(Theme.textFaint)
+                    Image(systemName: showResolved ? "chevron.down" : "chevron.right")
+                        .uiFont(size: 8, weight: .semibold).foregroundStyle(Theme.textFaint)
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if showResolved {
+                VStack(spacing: 0) {
+                    ForEach(Array(recent.enumerated()), id: \.element.id) { i, item in
+                        if i > 0 { Rectangle().fill(Theme.hairline).frame(height: 1) }
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: "checkmark").uiFont(size: 9, weight: .bold).foregroundStyle(Theme.green)
+                            Text(item.displaySummary).lineLimit(1).foregroundStyle(Theme.text.opacity(0.8))
+                            Spacer(minLength: 8)
+                            Text(item.resolution ?? "").lineLimit(1).foregroundStyle(Theme.textFaint)
+                                .frame(maxWidth: 180, alignment: .trailing)
+                        }
+                        .uiFont(size: 11)
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                    }
+                }
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
+            }
+        }
+    }
+
+    private func empty(recent: [InboxItem]) -> some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                Spacer(minLength: 60)
+                ZStack {
+                    Circle().fill(Theme.green.opacity(0.12)).frame(width: 56, height: 56)
+                    Image(systemName: "tray").uiFont(size: 24).foregroundStyle(Theme.green)
+                }
+                Text("Inbox zero").uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
+                Text("Nothing is waiting on you. Decisions and actions the minion brings, and agents blocked on an answer, show up here.")
+                    .uiFont(.callout).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
+                if !recent.isEmpty {
+                    resolved(recent).frame(maxWidth: 560).padding(.top, 20).padding(.horizontal, 14)
+                }
+            }
+            .frame(maxWidth: .infinity)
         }
     }
 }
