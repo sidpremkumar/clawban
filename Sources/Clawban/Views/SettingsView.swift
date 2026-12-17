@@ -232,6 +232,7 @@ struct SettingsView: View {
             }
             UpdatesSettingsSection()
             NotificationSettingsSection()
+            GettingStartedSettingsSection()
 
             mcpSection
         }
