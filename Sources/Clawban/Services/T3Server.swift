@@ -64,6 +64,13 @@ enum T3Server {
             : ["type": "thread.unsettle", "commandId": commandID, "threadId": threadID, "reason": "user"]
     }
 
+    /// Detaches one of the thread's provider sessions, as T3's "Restart agent session" does.
+    static func detachSessionCommand(threadID: String, providerSessionID: String,
+                                     commandID: String = UUID().uuidString.lowercased()) -> [String: Any] {
+        ["type": "provider-session.detach", "commandId": commandID, "threadId": threadID,
+         "providerSessionId": providerSessionID, "reason": "client-requested"]
+    }
+
     /// Rename the thread (`title`), or ask T3 to name it from its messages (`regenerate`). An explicit title
     /// cancels a pending generation.
     static func titleCommand(threadID: String, title: String?, regenerate: Bool = false,
@@ -203,6 +210,17 @@ enum T3Server {
 
     static func setSettled(_ settled: Bool, threadID: String) async throws {
         try await dispatch(settleCommand(threadID: threadID, settled: settled))
+    }
+
+    /// Ends the thread's live agent sessions so its next message starts fresh (reloading MCP tools, skills and
+    /// plugins). Returns how many sessions were detached; 0 when the thread has none running.
+    @discardableResult
+    static func restartSession(threadID: String) async throws -> Int {
+        let ids = T3Client.liveProviderSessionIDs(threadID: threadID)
+        for id in ids {
+            try await dispatch(detachSessionCommand(threadID: threadID, providerSessionID: id))
+        }
+        return ids.count
     }
 
     static func sendNow(threadID: String, message: String) async throws {

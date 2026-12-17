@@ -242,6 +242,7 @@ final class AgentMonitor {
                 self?.lastError = "macOS notifications are off for Clawban. Turn them on in System Settings → Notifications → Clawban."
             }
         }
+        Task { [weak self] in await self?.restartCoordinatorSessionsForNewBuild() }
         startupPRs = Set(store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] })
         syncRexEventStreamState()
         loop?.cancel()
@@ -635,6 +636,46 @@ final class AgentMonitor {
     /// Settles or unsettles the card's T3 thread; replaced in tests.
     @ObservationIgnored var settleThread: @Sendable (_ threadID: String, _ settled: Bool) async throws -> Void = {
         try await T3Server.setSettled($1, threadID: $0)
+    }
+
+    /// Restarts a T3 thread's agent session; replaced in tests.
+    @ObservationIgnored var restartThread: @Sendable (_ threadID: String) async throws -> Int = {
+        try await T3Server.restartSession(threadID: $0)
+    }
+
+    static let restartedBuildKey = "mcpSessionsRestartedForBuild"
+
+    /// This build's number (`CFBundleVersion`).
+    nonisolated static var currentBuild: String {
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+    }
+
+    /// Ends the agent sessions of every open board's T3 mate and minion so their next message starts a fresh
+    /// session. Running sessions keep the MCP tool list they loaded at startup, so after an update that adds or
+    /// changes tools they would still see the old ones. Returns how many threads were restarted.
+    @discardableResult
+    func restartCoordinatorSessions() async -> Int {
+        let threads = store.boards.filter { $0.completedAt == nil }
+            .flatMap { [$0.mate, $0.minion].compactMap { $0 } }
+            .filter { $0.effectiveRuntime == .t3 }
+            .map(\.threadID)
+        var restarted = 0
+        for thread in Set(threads) {
+            do { if try await restartThread(thread) > 0 { restarted += 1 } } catch {
+                AgentMonitor.log.notice("Couldn't restart session for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+        }
+        return restarted
+    }
+
+    /// After an update, restarts mates and minions once for this build, as soon as T3 is reachable.
+    func restartCoordinatorSessionsForNewBuild(defaults: UserDefaults = .standard) async {
+        let build = Self.currentBuild
+        guard defaults.string(forKey: Self.restartedBuildKey) != build else { return }
+        for _ in 0..<24 where !canSettle() { try? await Task.sleep(for: .seconds(5)) }
+        guard canSettle() else { return }
+        await restartCoordinatorSessions()
+        defaults.set(build, forKey: Self.restartedBuildKey)
     }
 
     /// Cards Clawban is unsettling right now: `setSettled` moves them, so the poll doesn't.

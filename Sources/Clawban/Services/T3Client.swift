@@ -92,6 +92,29 @@ struct T3Client {
         return out
     }
 
+    /// The thread's live provider sessions (status `ready`), read from T3's state database (read-only). Detaching
+    /// them is how T3's own "Restart agent session" works: the next message starts a fresh session, and with it a
+    /// fresh `clawban-mcp` bridge that lists the current tools.
+    static func liveProviderSessionIDs(threadID: String) -> [String] {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(stateDBPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            sqlite3_close(db)
+            return []
+        }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 2000)
+        var stmt: OpaquePointer?
+        let sql = "SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions WHERE thread_id = ? AND status = 'ready'"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
+        defer { sqlite3_finalize(stmt) }
+        sqlite3_bind_text(stmt, 1, threadID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        var out: [String] = []
+        while sqlite3_step(stmt) == SQLITE_ROW {
+            if let c = sqlite3_column_text(stmt, 0) { out.append(String(cString: c)) }
+        }
+        return out
+    }
+
     // MARK: Model resolution
 
     static let fallbackModel = T3ModelChoice(provider: "claudeAgent", model: "claude-opus-5-5")
