@@ -77,6 +77,43 @@ final class AgentChatTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(MatePanelState.self, from: Data("{}".utf8)).agentCardID)
     }
 
+    func testOpensOnCardsBoardFromAnotherBoard() {
+        let store = AppStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("agent-chat-board-\(UUID()).json"))
+        let otherBoard = Board(name: "Other", columns: Board.projectColumns())
+        let prBoard = Board(name: "PR Board", columns: Board.projectColumns())
+        var agent = CardAgent(threadID: "t-pr", link: "t3://thread/t-pr", status: .completed)
+        agent.pullRequests = [PullRequestRef(number: 42, url: "https://github.com/o/r/pull/42", state: "open")]
+        let prCard = Card(boardID: prBoard.id, columnID: prBoard.columns[0].id, title: "PR Card", agent: agent)
+        store.syncMutate { $0.boards = [otherBoard, prBoard]; $0.cards = [prCard] }
+        store.selectedBoardID = otherBoard.id
+
+        XCTAssertTrue(store.openAgentChat(cardID: prCard.id))
+        XCTAssertEqual(store.selectedBoardID, prBoard.id)
+        XCTAssertTrue(store.matePanelOpen)
+        XCTAssertEqual(store.agentChatCard(for: prBoard.id)?.id, prCard.id)
+        XCTAssertFalse(store.matePanel(for: otherBoard.id).isOpen)
+    }
+
+    func testSidebarPRRowTrailingActionUsesChatButton() {
+        let t3Agent = CardAgent(threadID: "t-1", link: "t3://thread/t-1", status: .completed)
+        XCTAssertEqual(AgentRow.trailingAction(agent: t3Agent, hasReviewablePRs: true, hovering: false), .chat)
+        XCTAssertEqual(AgentRow.trailingAction(agent: t3Agent, hasReviewablePRs: true, hovering: true), .chat)
+        XCTAssertNil(AgentRow.trailingAction(agent: t3Agent, hasReviewablePRs: false, hovering: false))
+        XCTAssertEqual(AgentRow.trailingAction(agent: t3Agent, hasReviewablePRs: false, hovering: true), .openApp(.t3))
+
+        let rexRef = RexAgentRef(agentID: "a", sessionID: "s", windowID: "w", blockID: "b", cli: .claude, model: nil, worktreeKind: .none)
+        let rexAgent = CardAgent(threadID: "rex:b", status: .completed, runtime: .rex, rex: rexRef)
+        XCTAssertEqual(AgentRow.trailingAction(agent: rexAgent, hasReviewablePRs: true, hovering: false), .chat)
+        XCTAssertEqual(AgentRow.trailingAction(agent: rexAgent, hasReviewablePRs: false, hovering: true), .openApp(.rex))
+
+        let unchattable = CardAgent(threadID: "t-2", link: "t3://thread/t-2", status: .missing)
+        XCTAssertEqual(AgentRow.trailingAction(agent: unchattable, hasReviewablePRs: true, hovering: false), .openApp(.t3))
+
+        let unopenable = CardAgent(threadID: "", status: .completed)
+        XCTAssertNil(AgentRow.trailingAction(agent: unopenable, hasReviewablePRs: true, hovering: false))
+        XCTAssertNil(AgentRow.trailingAction(agent: nil, hasReviewablePRs: true, hovering: true))
+    }
+
     func testLongBriefsAreCut() throws {
         XCTAssertNil(MessageBubble.excerpt("Short."))
         let brief = (1...40).map { "Line \($0)" }.joined(separator: "\n")
