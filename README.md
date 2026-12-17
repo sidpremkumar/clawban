@@ -11,19 +11,17 @@ A native macOS kanban app (SwiftUI) for running a fleet of coding agents. Claw +
 ## See it in 50 seconds
 
 <p align="center">
-  <video src="https://github.com/sidpremkumar/clawban/raw/readme-video/docs/getting-started.mp4" poster="https://github.com/sidpremkumar/clawban/raw/readme-video/docs/getting-started-poster.jpg" width="560" controls muted loop playsinline>
-    Your viewer can't play the video: <a href="https://github.com/sidpremkumar/clawban/raw/readme-video/docs/getting-started.mp4">getting-started.mp4</a>.
-  </video>
+  <a href="https://github.com/sidpremkumar/clawban/blob/main/docs/getting-started.mp4"><img src="docs/getting-started.gif" width="560" alt="The Getting Started tour, looping: the claw carries a card, a board is a Linear project, the mate and the minion, a mission's four steps, then setup"></a>
+  <br><sub>Click for the full video with controls</sub>
 </p>
 
-It's the app's own first-run tour (Help → Getting Started), drawn frame by frame from the real view: the claw, a board, the mate, the minion, a mission, then the setup steps (Linear, agents, notifications, updates). `scripts/render-tour-video.sh` re-renders it, so it stays in step with the app.
+It plays right here, and it's the app's own first-run tour (Help → Getting Started), drawn frame by frame from the real view: the claw, a board, the mate, the minion, a mission, then the setup steps (Linear, agents, notifications, updates). `scripts/render-tour-video.sh` re-renders it, so it stays in step with the app.
 
 ## How it works
 
 <p align="center">
-  <video src="https://github.com/sidpremkumar/clawban/raw/readme-video/docs/how-it-works.mp4" width="720" controls muted loop playsinline>
-    Your viewer can't play the video: <a href="https://github.com/sidpremkumar/clawban/raw/readme-video/docs/how-it-works.mp4">how-it-works.mp4</a>.
-  </video>
+  <a href="https://github.com/sidpremkumar/clawban/blob/main/docs/how-it-works.mp4"><img src="docs/how-it-works.gif" width="640" alt="A 40-second walk through the mate, the minion and the agents on a board"></a>
+  <br><sub>Click for the full video with controls</sub>
 </p>
 
 Every card can get an **agent**: a [T3 Code](https://t3.codes) thread in its own git worktree, prompted with the card's notes. Clawban watches the threads and PRs and moves the card for you.

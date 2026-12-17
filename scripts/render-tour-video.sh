@@ -1,5 +1,5 @@
 #!/bin/bash
-# Re-renders docs/getting-started.mp4 (and its poster) from the real Getting Started tour, so the README video can't
+# Re-renders docs/getting-started.mp4 and .gif from the real Getting Started tour, so the README video can't
 # drift from the app. Run it after changing the tour (Models/GettingStarted.swift, Views/GettingStartedView.swift).
 #
 #   scripts/render-tour-video.sh
@@ -11,7 +11,7 @@ cd "$(dirname "$0")/.."
 
 FRAMES="${TMPDIR:-/tmp}/clawban-tour-frames"
 OUT="docs/getting-started.mp4"
-POSTER="docs/getting-started-poster.jpg"
+GIF="docs/getting-started.gif"
 FPS=24
 FADE=0.3
 
@@ -41,6 +41,6 @@ ffmpeg -y -loglevel error "${inputs[@]}" -filter_complex "$filter" -map "[out]" 
   -c:v libx264 -crf 27 -preset slow -movflags +faststart "$OUT"
 mkdir -p docs/tour
 for s in "$FRAMES"/still_*.png; do cp "$s" "docs/tour/${s##*/still_}"; done
-# The poster is the mission step (the one with the most going on), a second in.
-ffmpeg -y -loglevel error -i "$FRAMES/s04_0096.png" -vf scale=900:-1 -q:v 4 "$POSTER"
-ls -lh "$OUT" "$POSTER" docs/tour
+# GitHub strips <video> from a README, so the README plays this looping GIF inline and links the mp4 for controls.
+ffmpeg -y -loglevel error -i "$OUT" -vf "fps=15,scale=600:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" -loop 0 "$GIF"
+ls -lh "$OUT" "$GIF" docs/tour
