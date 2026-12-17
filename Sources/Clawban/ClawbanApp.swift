@@ -83,6 +83,8 @@ struct ClawbanApp: App {
         }
         MateSession.defaultRexRuntime = { [weak agents] in agents?.rexRuntime }
         Navigator.store = store
+        // Settings → Diagnostics → "Log performance timings" (off by default).
+        if !Self.isTesting { PerfTimings.configure(enabled: UserDefaults.standard.bool(forKey: PerfTimings.enabledKey)) }
         // Start at launch even if the main window isn't shown (e.g. launched in the background by the MCP bridge).
         AppDelegate.onLaunch = { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
     }

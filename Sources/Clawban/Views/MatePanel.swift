@@ -750,6 +750,7 @@ struct MatePanelColumn: View {
             }
             .onDisappear {
                 hovering = false
+                if dragStartWidth != nil { PerfTimings.dragEnded() }
                 dragStartWidth = nil
                 syncCursor()
             }
@@ -757,11 +758,12 @@ struct MatePanelColumn: View {
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { value in
                         let start = dragStartWidth ?? width
-                        if dragStartWidth == nil { dragStartWidth = start; syncCursor() }
+                        if dragStartWidth == nil { dragStartWidth = start; syncCursor(); PerfTimings.dragBegan() }
                         liveWidth = Self.size.dragged(from: start, translation: value.translation.width,
                                                       available: layout.safe.width)
                     }
                     .onEnded { _ in
+                        PerfTimings.dragEnded()
                         if let w = liveWidth { store.setMatePanelWidth(w, for: board.id) }
                         liveWidth = nil
                         dragStartWidth = nil

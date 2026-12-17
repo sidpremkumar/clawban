@@ -30,6 +30,7 @@ struct SettingsView: View {
     @State private var showCollapsedT3 = false
     @State private var registeringRexMCP = false
     @State private var rexMCPSteps: [MCPSetup.Step] = []
+    @AppStorage(PerfTimings.enabledKey) private var perfTimings = false
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -235,6 +236,17 @@ struct SettingsView: View {
             GettingStartedSettingsSection()
 
             mcpSection
+
+            Section {
+                Toggle("Log performance timings", isOn: $perfTimings)
+                    .onChange(of: perfTimings) { _, on in PerfTimings.configure(enabled: on) }
+            } header: {
+                Text("Diagnostics")
+            } footer: {
+                Text("Times board switches and the mate panel. Written to ~/Library/Logs/Clawban/perf.log: timings and card "
+                     + "counts only, no card text.")
+                    .uiFont(.caption).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .frame(width: 520, height: 600)
