@@ -503,6 +503,23 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertTrue(fallback.text.contains("queued"), fallback.text)
         XCTAssertEqual(sent.last?.1, "Stop again")
 
+        // deliver: interrupt stops the running turn and starts the message next.
+        var interrupted: [String] = []
+        r.t3SendInterrupting = { _, m in interrupted.append(m) }
+        let stop = await call(r, "clawban_send_to_agent", ["card": card.id.uuidString, "message": "Wrong repo, stop", "deliver": "interrupt"])
+        XCTAssertFalse(stop.isError, stop.text)
+        XCTAssertEqual(interrupted, ["Wrong repo, stop"])
+        XCTAssertTrue(stop.text.contains("stopped the agent's current turn"), stop.text)
+        XCTAssertEqual(sent.count, 2, "Not also queued")
+        // Sent but the stop failed: it says it is queued. Not sent at all: an error.
+        r.t3SendInterrupting = { _, _ in throw T3Error(message: "Run isn't interruptible.") }
+        let queuedAnyway = await call(r, "clawban_send_to_agent", ["card": card.id.uuidString, "message": "x", "deliver": "interrupt"])
+        XCTAssertFalse(queuedAnyway.isError, queuedAnyway.text)
+        XCTAssertTrue(queuedAnyway.text.contains("queued"), queuedAnyway.text)
+        r.t3SendInterrupting = { _, _ in throw T3Server.NotSent(underlying: T3Error(message: "T3 isn't running.")) }
+        let failed = await call(r, "clawban_send_to_agent", ["card": card.id.uuidString, "message": "x", "deliver": "interrupt"])
+        XCTAssertTrue(failed.isError, failed.text)
+
         let detach = await call(r, "clawban_detach_agent", ["card": card.id.uuidString])
         XCTAssertFalse(detach.isError, detach.text)
         XCTAssertNil(store.card(card.id)?.agent)

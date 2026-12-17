@@ -77,6 +77,10 @@ final class ToolRouter {
     var t3Send: (_ threadID: String, _ message: String) async throws -> Void = { try await T3Client.send(threadID: $0, message: $1) }
     /// Steers the thread's running turn right away instead of queueing behind it.
     var t3SendNow: (_ threadID: String, _ message: String) async throws -> Void = { try await T3Server.sendNow(threadID: $0, message: $1) }
+    /// Stops the thread's running turn and starts the message as the next one, ahead of anything queued.
+    var t3SendInterrupting: (_ threadID: String, _ message: String) async throws -> Void = {
+        try await T3Server.sendInterrupting(threadID: $0, message: $1)
+    }
     var t3Conversation: (_ threadID: String, _ messages: Int) async throws -> (snapshot: T3ThreadSnapshot, messages: [T3Message]) = {
         try await T3Client.conversation(threadID: $0, messages: $1)
     }
@@ -920,11 +924,14 @@ final class ToolRouter {
                  + "clawban_answer_agent. Errors if the card has no agent. Refused on hands-off cards.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
                   "message": str("The message to send to the agent's thread."),
-                  "deliver": enumStr(["queue", "now"], "queue (default): the message waits for the agent's current turn "
-                                     + "to end, then becomes its next turn. now: it steers the running turn right away, like "
-                                     + "\"Send now\" in T3. Use now only when waiting would do harm: the agent is about to "
-                                     + "do something that must not happen (publish, push, merge, delete) or is heading the "
-                                     + "wrong way and every minute costs work. Otherwise queue.")],
+                  "deliver": enumStr(["queue", "now", "interrupt"], "queue (default): the message waits for the agent's "
+                                     + "current turn to end, then becomes its next turn. now: it steers the running turn right "
+                                     + "away, like \"Send now\" in T3: the agent reads it between steps and carries on. "
+                                     + "interrupt: stops the agent's current turn and starts this message as its next turn, "
+                                     + "ahead of anything else queued. Use now when waiting would do harm and the agent should "
+                                     + "adjust as it goes; use interrupt when the current turn must not go on at all (it is "
+                                     + "about to publish, push, merge or delete, or is working on the wrong thing), or when a "
+                                     + "steer didn't take. Otherwise queue.")],
                  required: ["card", "message"]),
             tool("clawban_read_agent",
                  "Read the T3 agent on a card: status, whether it needs input, branch, PRs, and its last messages "
@@ -2745,7 +2752,17 @@ final class ToolRouter {
                             + "clawban_answer_agent. Never answer it yourself. " + DeepLink.card(card.id).markdown)
         }
         var how = ""
-        if (args["deliver"] as? String) == "now" {
+        if (args["deliver"] as? String) == "interrupt" {
+            do {
+                try await t3SendInterrupting(agent.threadID, message)
+                how = " It stopped the agent's current turn and runs as its next one."
+            } catch let e as T3Server.NotSent {
+                throw ToolError("Couldn't send to thread \(agent.threadID): \(e.localizedDescription). Is T3 Code running?")
+            } catch {
+                how = " Sent, but couldn't stop the agent's current turn (\(error.localizedDescription)), so it is queued "
+                    + "behind it."
+            }
+        } else if (args["deliver"] as? String) == "now" {
             do {
                 try await t3SendNow(agent.threadID, message)
                 how = " It steers the agent's current turn right away."
