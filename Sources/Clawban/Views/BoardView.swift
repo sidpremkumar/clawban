@@ -96,7 +96,10 @@ struct BoardView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.safe"); panelLayout.safe = $0 }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                NextBar(board: board, onSelectCard: revealAndSelect)
+                // One bar per board: switching boards swaps it instead of animating the old bar into the new
+                // one. Its `.animation(value: waiting)` and numeric-text transitions otherwise ran on every
+                // switch, rendering text frames on the main thread (about half of a board switch's cost).
+                NextBar(board: board, onSelectCard: revealAndSelect).id(board.id)
                 banners
             }
         }
