@@ -59,6 +59,12 @@ final class AgentMonitor {
     @ObservationIgnored var sendToThread: @Sendable (_ threadID: String, _ message: String) async throws -> Void = {
         try await T3Client.send(threadID: $0, message: $1)
     }
+    /// Sends an automated message to a Rex coordinator (mate, minion or mission mate); replaced in tests. nil uses
+    /// the Rex runtime, which fails closed while the pane is busy.
+    @ObservationIgnored var sendToRexCoordinator: ((_ link: MateLink, _ message: String) async throws -> Void)?
+    /// How long a finished mission's mate keeps its thread before Clawban settles it, so it has had its done message
+    /// and the time to tell the user.
+    @ObservationIgnored var missionMateSettleDelay: TimeInterval = 600
     /// Starts a T3 thread; replaced in tests.
     @ObservationIgnored var startThread: @Sendable (_ request: StartRequest) async throws -> (id: String, link: String?) = { r in
         try await T3Client.startThread(projectID: r.projectID, title: r.title, prompt: r.prompt,
@@ -998,6 +1004,7 @@ final class AgentMonitor {
         await sendInboxDigests()
         sendNudges()
         await settleDoneCards()
+        await settleFinishedMissionMates()
         if t3Targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {
             t3Reachable = FileManager.default.fileExists(atPath: T3Client.stateDBPath)
         }
@@ -1043,7 +1050,9 @@ final class AgentMonitor {
         let current = MateUpdates.currentVersion
         var due: [(boardID: UUID, threadID: String, message: String)] = []
         for board in store.boards where !board.isCompleted {
-            for link in [board.mate, board.minion].compactMap({ $0 }) where link.effectiveRuntime == .t3 && (link.instructionsVersion ?? 0) < current {
+            let missionMates = board.allMissions.filter(\.isOpen).compactMap(\.mate).filter { !$0.isSettled }
+            for link in ([board.mate, board.minion].compactMap({ $0 }) + missionMates)
+            where link.effectiveRuntime == .t3 && (link.instructionsVersion ?? 0) < current {
                 guard let role = MateUpdates.role(of: link.threadID, on: board) else { continue }
                 guard let message = MateUpdates.message(since: link.instructionsVersion, board: board, role: role) else {
                     store.setInstructionsVersion(current, threadID: link.threadID, boardID: board.id)
@@ -1686,7 +1695,8 @@ final class AgentMonitor {
                 }
             } else if case .prMerged(let pr) = event, isWatched(pr.url, by: mate) {
                 continue
-            } else if case .needsInput = event, let talker = store.board(card.boardID)?.mate?.threadID, talker != mate {
+            } else if case .needsInput = event, let talker = MateNotifications.talkerThread(for: card, board: store.board(card.boardID)),
+                      talker != mate {
                 // The agent's question goes to the thread that talks with the user (the mate, not the minion): it
                 // asks the user and passes their answer on.
                 mateOutbox[talker, default: []].append(MateNotifications.line(for: card, event))
@@ -1852,7 +1862,7 @@ final class AgentMonitor {
                     }
                     continue
                 }
-                let toMate = board.mate?.threadID == watch.threadID
+                let toMate = board.mate?.threadID == watch.threadID || board.mission(withMateThread: watch.threadID) != nil
                 let isRexWatcher = rexCoordinator(for: watch.threadID) != nil
                 var lull = true
                 if toMate && !isRexWatcher {
@@ -1874,7 +1884,7 @@ final class AgentMonitor {
         for (thread, items) in due.sorted(by: { $0.key < $1.key }) {
             let keys = items.map { thread + "|" + $0.watch.url }
             watchSending.formUnion(keys)
-            let toMate = store.boards.contains { $0.mate?.threadID == thread }
+            let toMate = store.boards.contains { $0.mate?.threadID == thread || $0.mission(withMateThread: thread) != nil }
             let message = PRWatches.message(lines: items.map(\.line), toMate: toMate, anyFinal: items.contains { $0.snapshot.isFinal })
             let ok: Bool
             if let rexLink = rexCoordinator(for: thread) {
@@ -1929,12 +1939,13 @@ final class AgentMonitor {
         for snapshot in store.boards where !snapshot.isCompleted && snapshot.allMissions.contains(where: { $0.phase == .build }) {
             store.captureStageProofs(boardID: snapshot.id, details: { [prs] in prs.details($0) }, now: now())
             let board = store.board(snapshot.id) ?? snapshot
-            guard let mate = board.mate?.threadID else { continue }
             for note in Missions.buildNotes(board: board, cards: store.cards(in: board.id)) {
+                // The mission's own mate when it has one; missions from before mission mates stay with the board's mate.
+                guard let mate = board.mateLink(forMission: note.missionID) else { continue }
                 let key = "\(note.missionID)|\(note.kind)"
                 guard missionNotesSending.insert(key).inserted else { continue }
                 defer { missionNotesSending.remove(key) }
-                do { try await sendToThread(mate, note.message) } catch {
+                do { try await sendToCoordinator(mate, note.message) } catch {
                     Self.log.error("Couldn't tell the mate about a mission stage: \(error.localizedDescription, privacy: .public)")
                     continue
                 }
@@ -1965,13 +1976,14 @@ final class AgentMonitor {
     func deliverMissionChecks() async {
         for board in store.boards where !board.isCompleted && board.allMissions.contains(where: { $0.phase == .checks && $0.checkRequestedAt == nil }) {
             let toMinion = board.minion != nil
-            guard let thread = board.minion?.threadID ?? board.mate?.threadID else { continue }
             for m in board.allMissions where m.phase == .checks && m.checkRequestedAt == nil {
+                // The minion runs the checks when there is one; else the mission's own mate (or the board's mate).
+                guard let target = board.minion ?? board.mateLink(for: m) else { continue }
                 let key = "\(m.id)|checks"
                 guard missionNotesSending.insert(key).inserted else { continue }
                 defer { missionNotesSending.remove(key) }
                 let text = Missions.checkRequest(m, cards: store.cards(in: board.id), toMinion: toMinion)
-                do { try await sendToThread(thread, text) } catch {
+                do { try await sendToCoordinator(target, text) } catch {
                     Self.log.error("Couldn't ask for the closing checks: \(error.localizedDescription, privacy: .public)")
                     continue
                 }
@@ -2010,8 +2022,50 @@ final class AgentMonitor {
         for board in store.boards {
             if let m = board.mate, m.threadID == threadID, m.effectiveRuntime == .rex { return m }
             if let m = board.minion, m.threadID == threadID, m.effectiveRuntime == .rex { return m }
+            for mission in board.allMissions {
+                if let m = mission.mate, m.threadID == threadID, m.effectiveRuntime == .rex { return m }
+            }
         }
         return nil
+    }
+
+    /// Sends `message` to a coordinator: a T3 thread through `sendToThread`, a Rex pane as an automated message.
+    func sendToCoordinator(_ link: MateLink, _ message: String) async throws {
+        guard link.effectiveRuntime == .rex else { return try await sendToThread(link.threadID, message) }
+        if let custom = sendToRexCoordinator { return try await custom(link, message) }
+        guard let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime else {
+            throw T3Error(message: "Rex runtime is not enabled.")
+        }
+        let nonce = PromptFraming.randomNonce()
+        let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(message, nonce: nonce)
+        try await rexRuntime.sendToCoordinator(link, message: framed, automated: true)
+    }
+
+    // MARK: Finished missions' mates
+
+    /// Settles (T3) or stops (Rex) the mate of each mission that ended (done or cancelled) at least
+    /// `missionMateSettleDelay` ago, once nothing is queued for it, and marks the link settled so events go back to
+    /// the board's mate. A failed settle is tried again on a later poll.
+    func settleFinishedMissionMates() async {
+        let t = now()
+        for board in store.boards {
+            for m in board.allMissions where !m.isOpen {
+                guard let link = m.mate, !link.isSettled, t.timeIntervalSince(m.updatedAt) >= missionMateSettleDelay,
+                      mateOutbox[link.threadID]?.isEmpty ?? true else { continue }
+                if link.effectiveRuntime == .rex {
+                    (runtimes.runtime(for: .rex) as? RexRuntime)?.revokeCoordinator(link)
+                } else {
+                    guard canSettle() else { continue }
+                    do { try await settleThread(link.threadID, true) } catch {
+                        Self.log.error("Couldn't settle mission mate \(link.threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                        continue
+                    }
+                }
+                var done = link
+                done.settled = true
+                store.setMissionMate(done, missionID: m.id, boardID: board.id)
+            }
+        }
     }
 
     /// Send what's queued, one message per mate thread. Sends run on their own so polling never waits on them.

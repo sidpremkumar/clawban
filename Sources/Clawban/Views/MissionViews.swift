@@ -73,6 +73,7 @@ struct MissionTray: View {
                 VStack(spacing: 8) {
                     if let mission, mission.phase != .proposed {
                         let folded = store.matePanel(for: board.id).missionCollapsed
+                        let send = missionSend(mission)
                         MissionHeader(board: board, mission: mission, inFullView: inFullView, send: send)
                         if !folded {
                             if mission.phase == .approve { ApproveCard(board: board, mission: mission, send: send) }
@@ -91,6 +92,14 @@ struct MissionTray: View {
             .frame(maxHeight: inFullView ? 560 : 440)
             .fixedSize(horizontal: false, vertical: true)
             Rectangle().fill(Theme.hairline).frame(height: 1)
+        }
+    }
+
+    /// What the selected mission's cards send goes to the mission's own mate, else to the board's mate (`send`).
+    private func missionSend(_ m: Mission) -> (String) -> Void {
+        let boardSend = send, boardID = board.id, store = store, missionID = m.id
+        return { text in
+            Task { await MissionMates.send(text, missionID: missionID, boardID: boardID, store: store, fallback: { boardSend($0) }) }
         }
     }
 }
@@ -149,18 +158,13 @@ private struct ProposalCard: View {
         }
     }
 
+    /// The mission gets its own mate, which is told the user started it (the board's mate is, if it can't start).
     private func start() {
-        var started = mission
-        store.updateMissions(boardID: board.id) { list in
-            guard let i = list.firstIndex(where: { $0.id == mission.id }), list[i].phase == .proposed else { return }
-            list[i].phase = .planning
-            list[i].autonomy = autonomy
-            list[i].updatedAt = .now
-            started = list[i]
+        let boardSend = send, boardID = board.id, missionID = mission.id, autonomy = autonomy, store = store
+        Task {
+            await MissionMates.startPlanning(boardID: boardID, missionID: missionID, store: store, autonomy: autonomy,
+                                             fallback: { boardSend($0) })
         }
-        store.setLiveMission(mission.id, boardID: board.id)
-        store.updateMatePanel(for: board.id) { $0.select(missionID: mission.id); $0.tab = .chat }
-        send(Missions.startedMessage(started))
     }
 
     private func decline() {

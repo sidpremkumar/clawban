@@ -514,15 +514,34 @@ final class MateChat {
 }
 
 extension AppStore {
-    /// Picking a mission's tab (or its row in the full view) makes it the board's live one and tells the mate, so it
-    /// saves where the old one stands and reads the new one. The board's general chat (nil) changes nothing for the
-    /// mate. A board filter follows the pick (the Board chat clears it).
+    /// Picking a mission's tab (or its row in the full view) makes it the board's live one. A mission started before
+    /// mission mates is handed to its own mate the first time its tab opens (`MissionMates.handOffIfNeeded`). The
+    /// board's mate is told about the switch only while it still runs the mission itself (so it saves where the old one
+    /// stands and reads the new one); a mission with its own mate needs no focus message. The board's general chat
+    /// (nil) changes nothing for the mate. A board filter follows the pick (the Board chat clears it).
     func switchMission(_ id: UUID?, board: Board, chat: MateChat) {
         updateMatePanel(for: board.id) { $0.select(missionID: id) }
-        guard let id, id != board.liveMissionID, let m = board.allMissions.first(where: { $0.id == id }) else { return }
+        guard let id, let m = board.allMissions.first(where: { $0.id == id }) else { return }
         let old = board.allMissions.first { $0.id == board.liveMissionID }
-        setLiveMission(id, boardID: board.id)
-        Task { _ = await chat.send(Missions.focusMessage(m, from: old), images: []) }
+        let switched = id != board.liveMissionID
+        if switched { setLiveMission(id, boardID: board.id) }
+        let focus = Self.focusGoesToBoardMate(m, board: board, switched: switched) ? Missions.focusMessage(m, from: old) : nil
+        let boardID = board.id
+        if MissionMates.willHandOff(m) {
+            // The board's mate hears about the switch only if the hand-off fails and it keeps the mission.
+            Task {
+                let handed = await MissionMates.handOffIfNeeded(boardID: boardID, missionID: id, store: self)
+                if handed == nil, let focus { _ = await chat.send(focus, images: []) }
+            }
+        } else if let focus {
+            Task { _ = await chat.send(focus, images: []) }
+        }
+    }
+
+    /// Whether switching to `m` may send the board's mate `Missions.focusMessage`: only when the live mission changed
+    /// and the board's mate still runs `m` (it has no mate of its own).
+    static func focusGoesToBoardMate(_ m: Mission, board: Board, switched: Bool = true) -> Bool {
+        switched && board.mateLink(for: m)?.threadID == board.mate?.threadID
     }
 }
 

@@ -219,8 +219,11 @@ struct MateLink: Codable, Hashable {
     /// Which runtime backs this coordinator. nil decodes as `.t3` and is omitted when encoding T3 records.
     var runtime: AgentRuntimeKind? = nil
     var rex: RexAgentRef? = nil
+    /// A finished mission's mate whose thread Clawban has settled (T3) or stopped (Rex). nil for every other link.
+    var settled: Bool? = nil
 
     var effectiveRuntime: AgentRuntimeKind { runtime ?? (rex != nil ? .rex : .t3) }
+    var isSettled: Bool { settled == true }
 }
 
 /// One note on a board's message board: a mission mate posting to the board's mate, or the board's mate (or the user)
@@ -429,6 +432,23 @@ struct Board: Codable, Identifiable, Hashable {
     /// The open mission whose own mate is `threadID` (a T3 thread id, or a Rex agent or block id).
     func mission(withMateThread threadID: String) -> Mission? {
         allMissions.first { $0.isOpen && $0.mate.map { $0.threadID == threadID || $0.rex?.agentID == threadID || $0.rex?.blockID == threadID } == true }
+    }
+    /// The thread to tell about one mission: its own mate while it has one that isn't settled, else the board's mate.
+    /// Missions started before mission mates (and those whose mate couldn't start) stay with the board's mate.
+    func mateLink(for mission: Mission) -> MateLink? {
+        if let own = mission.mate, !own.isSettled { return own }
+        return mate
+    }
+    /// `mateLink(for:)` by mission id; the board's mate when the mission isn't on the board.
+    func mateLink(forMission id: UUID?) -> MateLink? {
+        guard let id, let m = allMissions.first(where: { $0.id == id }) else { return mate }
+        return mateLink(for: m)
+    }
+    /// The own mate of the open mission `card` belongs to, when it has one (not settled).
+    func missionMate(forCard card: Card) -> MateLink? {
+        guard let id = card.missionID, let m = allMissions.first(where: { $0.id == id }), m.isOpen,
+              let own = m.mate, !own.isSettled else { return nil }
+        return own
     }
     /// Adds `message` to the message board, keeping the newest `MateMessage.keep`.
     mutating func appendMateMessage(_ message: MateMessage) {
