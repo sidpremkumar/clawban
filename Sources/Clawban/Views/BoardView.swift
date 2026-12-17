@@ -582,9 +582,20 @@ struct ColumnView: View {
         .background(CancelWhenInactive { adding = false; newTitle = ""; editingColor = false })
     }
 
+    @Environment(\.canvasActive) private var canvasActive
+
+    /// Changes when a notification lands on a card of this column, so the scroll runs once.
+    private var landingScrollKey: Date? { landingCardID == nil ? nil : store.landing?.at }
+
+    private var landingCardID: UUID? {
+        guard canvasActive, !floating, let id = store.landing?.cardID, cardIDs.contains(id) else { return nil }
+        return id
+    }
+
     private var expanded: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 // Lazy: a long column only lays out the cards on screen (switching to a 70-card board was
                 // sizing every card). Drag hit-testing copes with cards that have no frame yet.
@@ -621,6 +632,14 @@ struct ColumnView: View {
                 .animation(Theme.springy, value: cardIDs)
             }
             .scrollIndicators(.never)
+            // A clicked notification's card, when it's in this column: scroll it into view.
+            .task(id: landingScrollKey) {
+                guard let id = landingCardID else { return }
+                try? await Task.sleep(for: LandingScroll.settle)
+                guard !Task.isCancelled else { return }
+                withAnimation(Theme.snappy) { proxy.scrollTo(id) }
+            }
+            }
         }
         .frame(width: 292 * textScale)  // Wider with ⌘+ so cards keep their shape
         .frame(maxHeight: .infinity, alignment: .top)
