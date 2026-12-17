@@ -115,9 +115,13 @@ enum MateTranscript {
     // MARK: Images sent as file paths
 
     static let pathMarkerPrefix = "[Attached image, sent as a file path. Open it to view it: "
+    static let filePathMarkerPrefix = "[Attached file, sent as a file path. Open it to read it: "
 
-    /// The line Clawban appends to a message for each image it sends as a file.
-    static func pathMarker(for url: URL) -> String { pathMarkerPrefix + url.path + "]" }
+    /// The line Clawban appends to a message for each file it sends as a path. Images keep the image marker, which
+    /// the transcript turns into a thumbnail; other files stay as a plain line.
+    static func pathMarker(for url: URL) -> String {
+        (MateAttachments.isImageFile(url) ? pathMarkerPrefix : filePathMarkerPrefix) + url.path + "]"
+    }
 
     /// Splits Clawban's path markers out of a message: the remaining text, and the images they name.
     /// Also drops the inbox note Clawban appends to the user's messages (`InboxActions.busyNote`).

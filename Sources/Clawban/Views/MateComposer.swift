@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The mate chat's text field: an NSTextView so Return sends, Shift+Return adds a line, IME composition is
-/// left alone, and pasted or dropped images become attachments.
+/// left alone, and pasted or dropped files become attachments.
 struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
     @Binding var height: CGFloat
@@ -318,7 +318,7 @@ final class ComposerNSTextView: NSTextView {
     }
 }
 
-/// A removable thumbnail in the composer.
+/// A removable thumbnail in the composer: the picture for an image, the file icon for anything else.
 struct ComposerThumbnail: View {
     var image: ComposerImage
     var onRemove: () -> Void
@@ -328,11 +328,19 @@ struct ComposerThumbnail: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Group {
-                if let img = Thumbnails.image(for: image.url, maxPixel: 160) {
+                if MateAttachments.isImageFile(image.url), let img = Thumbnails.image(for: image.url, maxPixel: 160) {
                     Image(nsImage: img).resizable().scaledToFill()
-                } else {
+                } else if MateAttachments.isImageFile(image.url) {
                     Image(systemName: "photo").foregroundStyle(Theme.textFaint)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    // Any other file: its Finder icon, with the name under it.
+                    VStack(spacing: 2) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: image.url.path)).resizable().frame(width: 28, height: 28)
+                        Text(image.url.lastPathComponent).uiFont(size: 8).lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(Theme.textDim).padding(.horizontal, 3)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(width: 52, height: 52)
@@ -348,7 +356,7 @@ struct ComposerThumbnail: View {
             .buttonStyle(.plain)
             .offset(x: 5, y: -5)
             .opacity(hover ? 1 : 0.85)
-            .help("Remove image")
+            .help("Remove file")
         }
         .onHover { hover = $0 }
     }

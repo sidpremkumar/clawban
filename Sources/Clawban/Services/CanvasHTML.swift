@@ -135,6 +135,7 @@ enum CanvasHTML {
       chart:{},
     };
     window.__clawbanBoard=function(b){cb.board=b;listeners.forEach(function(f){try{f(b)}catch(e){console.error(e)}})};
+    window.__clawbanBusy=function(){return Object.keys(pending).length};
     window.__clawbanReply=function(id,ok,payload){var p=pending[id];if(!p)return;delete pending[id];ok?p.res(payload):p.rej(new Error(payload))};
     document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href');
       if(/^(https?:|clawban:)/.test(h)){e.preventDefault();post({type:'open',link:h})}},true);

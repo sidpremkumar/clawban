@@ -97,8 +97,8 @@ final class MissionMateTests: XCTestCase {
         XCTAssertEqual(MateUpdates.role(of: "mate-1", on: b), .mateWithMinion)
         XCTAssertTrue(MateUpdates.pending(since: MateUpdates.currentVersion, board: b, role: .missionMate(a.id)).isEmpty,
                        "A mission mate starts with the current instructions, so older changes never reach it")
-        XCTAssertTrue(MateUpdates.pending(since: 18, board: b, role: .mate).contains { $0.version == 19 })
-        XCTAssertFalse(MateUpdates.pending(since: 18, board: b, role: .minion).contains { $0.version == 19 })
+        XCTAssertTrue(MateUpdates.pending(since: 18, board: b, role: .mate).contains { $0.version == 20 })
+        XCTAssertFalse(MateUpdates.pending(since: 18, board: b, role: .minion).contains { $0.version == 20 })
         XCTAssertTrue(MateUpdates.missionMates.contains("clawban_post_to_board") && MateUpdates.missionMates.contains("clawban_tell_mission_mate"))
     }
 

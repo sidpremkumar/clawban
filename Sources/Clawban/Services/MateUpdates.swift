@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 19
+    static let currentVersion = 20
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -72,8 +72,10 @@ enum MateUpdates {
         Entry(version: 17, applies: { _, role in role != .minion }, text: MateSession.missionCanvas),
         // The user can mention a mission in the chat (@ or ⌘-click): a clawban://mission/<id> link.
         Entry(version: 18, applies: { _, role in role != .minion }, text: MateSession.missionMentions),
+        // Any canvas can be drawn as a PNG, for a PR's files, comments or description.
+        Entry(version: 19, applies: { _, _ in true }, text: canvasPictures),
         // Missions get their own mates; the board's mate reaches them over the message board.
-        Entry(version: 19, applies: { _, role in role != .minion && !role.isMissionMate }, text: missionMates),
+        Entry(version: 20, applies: { _, role in role != .minion && !role.isMissionMate }, text: missionMates),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's mate nor its minion.
@@ -101,7 +103,7 @@ enum MateUpdates {
             + "\n\nThese replace anything older in your starting instructions. Reply in one line to confirm."
     }
 
-    // MARK: Version 19
+    // MARK: Version 20
 
     static let missionMates = """
     **Missions have their own mates.** When the user starts planning a mission (or opens an older one's tab), Clawban \
@@ -172,6 +174,22 @@ enum MateUpdates {
     canvas a description, and favorite the one or two canvases that represent the project, never one-off sketches. \
     Leaving them out of an update keeps them; `clawban_canvas_list` shows both. Next time you update an existing \
     canvas, add its description, and favorite your main status canvas.
+    """
+
+    // MARK: Version 19
+
+    static let canvasPictures = """
+    **Canvases as pictures, for PRs.** `clawban_canvas_png` {board?, id?, selector?, width?, scale?, theme?, path?, pr?, \
+    placement?, caption?, alt?} draws a canvas exactly as the user sees it (live board data and Grafana charts included) \
+    as a PNG, or just the part `selector` names ("#plan", ".kpi", "svg", "table"). Use it whenever a picture would \
+    help a PR's reader: a diagram of what changed, a status page, a chart, a before and after. `theme: "light"` reads \
+    best on GitHub. Three ways to get it onto a PR: (1) as a file: pass `path` (an absolute .png inside the worktree, \
+    e.g. `docs/img/plan.png`), then commit it and link it relatively; (2) as an image in a comment or the description: \
+    pass `pr` (URL or owner/repo#12) and `placement: "comment"` (default) or `"description"`, plus an optional \
+    `caption`; Clawban stores it on the repo's `clawban-assets` branch and the PR shows it inline; (3) just the file, \
+    to look at it or attach it yourself. It returns the file's path and the markdown to reuse. Card agents can call it \
+    too (with `clawban_canvas_list` to find a canvas id), so when you send an agent to open a PR, you can tell it to \
+    show its work this way. Don't post a picture to a PR the user didn't ask you to work on.
     """
 
     // MARK: Version 11

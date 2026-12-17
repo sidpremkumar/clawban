@@ -104,6 +104,13 @@ final class ToolRouter {
     }
     /// The Grafana connection for canvases and the `clawban_grafana_*` tools; replaced in tests.
     var grafana: () -> GrafanaClient = { GrafanaClient.current() }
+    /// Draws a canvas to a PNG for `clawban_canvas_png`; replaced in tests.
+    var renderCanvas: (_ html: String, _ boardJSON: String, _ queries: [String: CanvasQuery]?, _ palette: ThemePalette,
+                       _ options: CanvasRenderer.Options, _ grafana: GrafanaClient) async throws -> CanvasRenderer.Output = {
+        try await CanvasRenderer.render(html: $0, boardJSON: $1, queries: $2, palette: $3, options: $4, grafana: $5)
+    }
+    /// gh for putting a picture on a PR (`clawban_canvas_png` with `pr`); replaced in tests.
+    var prImageGH: PRImages.GH = PRImages.liveGH
     /// Lists every T3 project's threads; replaced in tests.
     var t3Threads: (_ projects: [T3Project]) async -> T3ThreadListing = { await T3Client.allThreads(projects: $0) }
     /// The base branch for a project's link when it isn't the board's project; replaced in tests.
@@ -132,6 +139,8 @@ final class ToolRouter {
     static let cardAllowedTools: Set<String> = [
         "clawban_get_board",
         "clawban_board_status",
+        "clawban_canvas_list",
+        "clawban_canvas_png",
         "clawban_update_card",
         "clawban_open",
     ]
@@ -159,6 +168,7 @@ final class ToolRouter {
         "clawban_sketch",
         "clawban_canvas_get",
         "clawban_canvas_list",
+        "clawban_canvas_png",
         "clawban_canvas_delete",
         "clawban_grafana_datasources",
         "clawban_grafana_query",
@@ -203,6 +213,7 @@ final class ToolRouter {
         "clawban_sketch",
         "clawban_canvas_get",
         "clawban_canvas_list",
+        "clawban_canvas_png",
         "clawban_canvas_delete",
         "clawban_grafana_datasources",
         "clawban_grafana_query",
@@ -413,6 +424,7 @@ final class ToolRouter {
             case "clawban_sketch": return try await sketch(arguments, context: context, caller: caller)
             case "clawban_canvas_get": return try canvasGet(arguments, context: context, caller: caller)
             case "clawban_canvas_list": return try canvasList(arguments, context: context, caller: caller)
+            case "clawban_canvas_png": return try await canvasPNG(arguments, context: context, caller: caller)
             case "clawban_canvas_delete": return try canvasDelete(arguments, context: context, caller: caller)
             case "clawban_grafana_datasources": return try await grafanaDatasources()
             case "clawban_grafana_query": return try await grafanaQuery(arguments)
@@ -928,6 +940,20 @@ final class ToolRouter {
                  "The canvases the mate has drawn for a board, favorites first, then newest first (id, title, "
                  + "description, favorite, version, updated).",
                  ["board": boardArg]),
+            tool("clawban_canvas_png", CanvasPNGGuide.description,
+                 ["board": boardArg,
+                  "id": str("Canvas id (see clawban_canvas_list). Without it: the board's most recently updated canvas."),
+                  "selector": str("CSS selector of the part to draw (e.g. \"#plan\", \".kpi\", \"table\"): the first match, "
+                                  + "nothing else. Without it the whole page is drawn."),
+                  "width": ["type": "integer", "description": "Page width in CSS pixels, 320 to 2400. Default 1100."],
+                  "scale": ["type": "integer", "description": "Pixels per CSS pixel, 1 to 3. Default 2 (sharp text); 1 for a small file."],
+                  "theme": enumStr(["app", "light", "dark"], "app (default) is the user's current theme; light suits a PR."),
+                  "path": str("Absolute path of the .png to write (e.g. a file inside your worktree, to commit it with the PR). "
+                              + "Without it Clawban picks one and returns it."),
+                  "pr": str("A pull request to put the picture on: its URL or owner/repo#12. Without it nothing is posted."),
+                  "placement": enumStr(["comment", "description"], "With `pr`: a new comment (default) or added to the PR's description."),
+                  "caption": str("With `pr`: a line shown above the picture."),
+                  "alt": str("Alt text for the picture. Defaults to the canvas's title.")]),
             tool("clawban_canvas_delete",
                  "Delete one of a board's canvases (only when the user asks).",
                  ["board": boardArg, "id": str("Canvas id.")], required: ["id"]),
@@ -2724,6 +2750,90 @@ final class ToolRouter {
                       ["board": b.name, "canvases": list.map(Self.boardCanvasInfo)])
     }
 
+    /// `clawban_canvas_png`: the canvas (or one part of it) as a picture, saved to a file and optionally put on a PR.
+    private func canvasPNG(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
+        let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_canvas_png")
+        let c = try canvasOf(b, args["id"])
+        guard let html = store.canvasHTML(id: c.id), !html.isEmpty else { throw ToolError("Canvas \"\(c.title)\" has no page to draw.") }
+
+        var options = CanvasRenderer.Options()
+        if let w = (args["width"] as? NSNumber)?.intValue {
+            guard CanvasRenderer.Options.widthRange.contains(w) else { throw ToolError("`width` must be between 320 and 2400.") }
+            options.width = w
+        }
+        if let sc = (args["scale"] as? NSNumber)?.intValue {
+            guard CanvasRenderer.Options.scaleRange.contains(sc) else { throw ToolError("`scale` must be 1, 2 or 3.") }
+            options.scale = sc
+        }
+        if let sel = (args["selector"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !sel.isEmpty { options.selector = sel }
+
+        var placement = PRImages.Placement.comment
+        if let raw = args["placement"] as? String, !raw.isEmpty {
+            guard let p = PRImages.Placement(rawValue: raw) else { throw ToolError("`placement` is \"comment\" or \"description\".") }
+            placement = p
+        }
+        let pr = (args["pr"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+        if let pr, PRImages.parsePR(pr) == nil {
+            throw ToolError("`pr` must be a pull request URL (https://github.com/owner/repo/pull/12) or owner/repo#12.")
+        }
+        let destination = try Self.pngDestination(args["path"] as? String, canvas: c, rendersIn: store.canvasesDirectory)
+
+        let cards = store.cards(in: b.id)
+        let board = store.board(b.id) ?? b
+        let prs = agents?.prs
+        let boardJSON = CanvasBoardData.jsonString(CanvasBoardData.snapshot(board: board, cards: cards, pr: { prs?.details($0) }))
+        let palette = CanvasRenderer.palette(named: args["theme"] as? String, app: Theme.palette)
+        let out: CanvasRenderer.Output
+        do {
+            out = try await renderCanvas(html, boardJSON, c.queries, palette, options, grafana())
+        } catch {
+            throw ToolError(error.localizedDescription)
+        }
+        do {
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try out.png.write(to: destination, options: .atomic)
+        } catch {
+            throw ToolError("Couldn't write \(destination.path): \(error.localizedDescription)")
+        }
+
+        var text = "Drew \(options.selector.map { "\"\($0)\" of " } ?? "")canvas \"\(c.title)\" (version \(c.version)) as a "
+            + "\(out.width)×\(out.height) picture (\(out.pixelWidth)×\(out.pixelHeight) pixels, \(out.png.count / 1000) KB): \(destination.path)"
+        var data: [String: Any] = ["path": destination.path, "canvas": c.id, "width": out.width, "height": out.height,
+                                   "pixel_width": out.pixelWidth, "pixel_height": out.pixelHeight, "bytes": out.png.count,
+                                   "truncated": out.truncated]
+        if out.truncated { text += "\nThe page is taller than \(options.maxHeight) pixels, so the bottom is cut off. Use `selector` to draw the part you need." }
+        if let pr {
+            do {
+                let posted = try await PRImages.post(png: out.png, name: c.title, alt: (args["alt"] as? String).flatMap(\.nonEmpty) ?? c.title,
+                                                     caption: args["caption"] as? String, pr: pr, placement: placement, gh: prImageGH)
+                text += "\nPut it on \(posted.pr) as \(posted.placement == .comment ? "a new comment" : "part of the description"). "
+                    + "Markdown for it, to reuse anywhere on this PR: \(posted.markdown)"
+                data["posted"] = ["pr": posted.pr, "placement": posted.placement.rawValue, "url": posted.url, "markdown": posted.markdown]
+            } catch {
+                // The picture exists; only the upload failed. Say so and keep the file usable.
+                text += "\nThe picture is saved, but it was NOT put on \(pr): \(error.localizedDescription)"
+                data["post_error"] = error.localizedDescription
+            }
+        } else {
+            text += "\n" + CanvasPNGGuide.afterRender
+        }
+        return ToolResult(text: text, data: data)
+    }
+
+    /// Where the picture goes: `path` when given (absolute, a .png), else a new file in Clawban's renders folder.
+    static func pngDestination(_ raw: String?, canvas: MateCanvas, rendersIn canvasesDir: URL) throws -> URL {
+        if let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let expanded = (raw as NSString).expandingTildeInPath
+            guard expanded.hasPrefix("/") else { throw ToolError("`path` must be absolute (e.g. inside your worktree).") }
+            guard expanded.lowercased().hasSuffix(".png") else { throw ToolError("`path` must end in .png.") }
+            return URL(fileURLWithPath: expanded).standardizedFileURL
+        }
+        let stamp = Date().formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false))
+            .replacingOccurrences(of: ":", with: "")
+        let dir = canvasesDir.deletingLastPathComponent().appendingPathComponent("renders", isDirectory: true)
+        return dir.appendingPathComponent("canvas-\(canvas.id)-v\(canvas.version)-\(stamp).png")
+    }
+
     private func canvasDelete(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
         let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_canvas_delete")
         let c = try canvasOf(b, args["id"])
@@ -3979,6 +4089,21 @@ enum SketchGuide {
     ]
 }
 
+/// What anyone with `clawban_canvas_png` needs to know to turn a canvas into a picture for a PR.
+enum CanvasPNGGuide {
+    static let description = "Draw a canvas (or one part of it) as a PNG: the page exactly as the user sees it, live board data and "
+        + "Grafana charts included. Use it to show a PR's reader what you built or found: a status page, a diagram, a chart, a "
+        + "table. `selector` picks one part (\"#plan\", \".kpi\", \"svg\"); `theme: light` reads best on GitHub. The file is "
+        + "written to `path` (an absolute .png; put it inside your worktree to commit it with the PR) or to a place Clawban "
+        + "picks, and the result says where. With `pr` (URL or owner/repo#12) the picture is also put on that pull request, "
+        + "as a new comment or in the description (`placement`): Clawban stores it on the repo's clawban-assets branch and "
+        + "links it, so the PR shows the image inline. Needs gh, signed in."
+
+    static let afterRender = "To add it to a PR as a file, write it with `path` inside your worktree, commit it, and link it "
+        + "with a relative path. To show it inline in the PR page, call this tool again with `pr` (the same picture is "
+        + "stored once). To see it yourself, open the path."
+}
+
 /// What a mate needs to know to draw a canvas; the text of `clawban_canvas_publish`'s description.
 enum CanvasGuide {
     static let publishDescription = "Draw or update a canvas: an HTML page Clawban shows inside the app (the mate panel's "
@@ -4016,4 +4141,12 @@ enum CanvasGuide {
         "description": "true for a main canvas that represents the whole project or board (its plan and status page); "
             + "favorites are shown first. Favorite one or two, never one-off sketches. Omit on an update to keep it as is.",
     ]
+}
+
+extension String {
+    /// nil when it's empty after trimming.
+    var nonEmpty: String? {
+        let t = trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? nil : t
+    }
 }
