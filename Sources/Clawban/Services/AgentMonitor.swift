@@ -35,6 +35,7 @@ final class AgentMonitor {
     /// agent has stopped: right after a push GitHub briefly reports only the first checks (all green) before the
     /// rest register, and an agent that is still working may push more.
     @ObservationIgnored private var readySince: [String: Date] = [:]
+    @ObservationIgnored private var readyAnnounced = ReadyAnnouncements()
     /// When each PR's GitHub details last changed, for watched PRs' settle time (`PRWatches.isDue`).
     @ObservationIgnored private var prChangedAt: [String: Date] = [:]
     /// Watched-PR sends in flight, and when one last failed, by "thread|url".
@@ -1699,6 +1700,7 @@ final class AgentMonitor {
         HangWatchdog.mark("AgentMonitor.prDetailsChanged")
         prChangedAt[new.url] = now()
         if !PRTransition.isReady(new) { readySince[new.url] = nil }
+        readyAnnounced.saw(new)
         reportPRChanges(old: old, new: new)
         syncRexPRState(from: new)
         guard let transition = PRTransition.between(old: old, new: new, baseline: startupPRs.contains(new.url)),
@@ -1804,7 +1806,7 @@ final class AgentMonitor {
                   let agent = card.agent else { readySince[url] = nil; continue }
             guard !agent.isWorking else { continue }
             readySince[url] = nil
-            guard let d = prs.details(url), PRTransition.isReady(d) else { continue }
+            guard let d = prs.details(url), PRTransition.isReady(d), readyAnnounced.claim(url) else { continue }
             let ref = agent.pullRequests.first { $0.url == url } ?? PullRequestRef(number: d.number, url: url)
             let event = announceReady(card: card, ref: ref, details: d)
             if let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent),
