@@ -51,3 +51,21 @@ enum CanvasBoardData {
         return s
     }
 }
+
+/// Answers the queries a canvas page asks for with `clawban.query(name)`: only the ones it declared when it was
+/// published, run through Grafana. Shared by the live view and the PNG renderer.
+enum CanvasQueries {
+    /// `json` is ready to hand to the page's `__clawbanReply`: the result, or the error text as a JSON string.
+    static func run(_ queries: [String: CanvasQuery]?, name: String, range: String, client: GrafanaClient) async -> (ok: Bool, json: String) {
+        guard let q = queries?[name] else {
+            let names = (queries ?? [:]).keys.sorted().joined(separator: ", ")
+            return (false, CanvasBoardData.jsonString(
+                "No query \"\(name)\" was declared when this canvas was published." + (names.isEmpty ? "" : " Declared: \(names).")))
+        }
+        do {
+            return (true, CanvasBoardData.jsonString(try await client.run(q, range: range).json))
+        } catch {
+            return (false, CanvasBoardData.jsonString(error.localizedDescription))
+        }
+    }
+}
