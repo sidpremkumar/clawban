@@ -8,6 +8,7 @@ struct MateFullView: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     var board: Board
+    @State private var sidebarVisible = true
 
     /// How wide the tray and the transcript may get, so lines stay readable in a wide window.
     static let readableWidth: CGFloat = 860
@@ -25,13 +26,23 @@ struct MateFullView: View {
             if let m = board.mate {
                 let chat = MateChat.forAgent(m.threadID, runtime: m.effectiveRuntime, rex: m.rex,
                                              workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
-                MateThreadList(board: board, selected: selectedMission?.id, close: close, openMates: openMates) {
-                    store.switchMission($0, board: board, chat: chat)
+                let matesOpen = store.matePanel(for: board.id).matesOpen
+                let agentCard = store.agentChatCard(for: board.id)
+                let showsWorkbench = selectedMission != nil && !matesOpen && agentCard == nil
+
+                if sidebarVisible || !showsWorkbench {
+                    MateThreadList(board: board, selected: selectedMission?.id, close: close, openMates: openMates) {
+                        store.switchMission($0, board: board, chat: chat)
+                    }
+                    .frame(width: 240)
+                    Rectangle().fill(Theme.hairlineStrong).frame(width: 1)
                 }
-                .frame(width: 250)
-                Rectangle().fill(Theme.hairlineStrong).frame(width: 1)
-                if let card = store.agentChatCard(for: board.id), let agent = card.agent {
+
+                if let card = agentCard, let agent = card.agent {
                     AgentChatPane(board: board, card: card, agent: agent).background(Theme.column)
+                } else if let mission = selectedMission, !matesOpen {
+                    MissionWorkbenchView(board: board, boardMate: m, mission: mission,
+                                         sidebarVisible: $sidebarVisible, close: close)
                 } else {
                     VStack(spacing: 0) {
                         header(mate: m)

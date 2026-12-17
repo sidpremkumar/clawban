@@ -148,14 +148,22 @@ struct MissionTray: View {
     }
 }
 
-/// Opens a mission's canvas in the docked panel's Canvas tab (leaving the full view for it).
+/// Opens the mission's full-screen Mission Workbench (live blueprint canvas + decision deck side-by-side).
+/// Falls back to the docked Canvas tab when the board has no mate.
 @MainActor
-private func openMissionCanvas(_ id: String, boardID: UUID, store: AppStore) {
+private func openMissionWorkbench(missionID: UUID, canvasID: String?, boardID: UUID, hasMate: Bool, store: AppStore) {
     withAnimation(Theme.snappy) {
         store.updateMatePanel(for: boardID) { state in
-            state.canvasID = id
-            state.tab = .canvas
-            if state.fullView { state.fullView = false; state.isOpen = true }
+            if let canvasID { state.canvasID = canvasID }
+            if hasMate {
+                state.select(missionID: missionID)
+                state.tab = .chat
+                state.isOpen = true
+                state.fullView = true
+            } else if canvasID != nil {
+                state.tab = .canvas
+                state.isOpen = true
+            }
         }
     }
 }
@@ -301,18 +309,22 @@ private struct MissionHeader: View {
         mission.canvasID.flatMap { id in board.boardCanvases.first { $0.id == id } }
     }
 
-    /// "Open plan": the mission's canvas, or a way to ask the mate for one.
+    /// "Workbench" / "Open plan": opens the split-view Mission Workbench (blueprint + decisions side-by-side),
+    /// or asks the mate to draw a canvas when none exists yet.
     @ViewBuilder private var planButton: some View {
         if let canvas {
-            Button { openMissionCanvas(canvas.id, boardID: board.id, store: store) } label: {
-                Label("Open plan", systemImage: "rectangle.on.rectangle")
+            Button {
+                openMissionWorkbench(missionID: mission.id, canvasID: canvas.id, boardID: board.id,
+                                     hasMate: board.mate != nil, store: store)
+            } label: {
+                Label("Workbench", systemImage: "rectangle.split.2x1")
                     .labelStyle(CompactLabelStyle(iconOnly: false))
                     .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.accent)
                     .padding(.horizontal, 7).padding(.vertical, 2)
                     .background(RoundedRectangle(cornerRadius: 5).fill(Theme.accent.opacity(0.12)))
             }
             .buttonStyle(.plain)
-            .help("Open \"\(canvas.title)\": the mission's plan at a glance")
+            .help("Open Mission Workbench: \"\(canvas.title)\" and decisions side by side")
         } else {
             Button { send(Missions.canvasRequest(mission)) } label: {
                 Label("Make plan canvas", systemImage: "rectangle.badge.plus")
@@ -392,7 +404,7 @@ private struct MissionOverview: View {
 }
 
 /// Opt-in mirroring of the mission to a Linear milestone (docs/missions.md, "Linear"). Nothing on a board without Linear.
-private struct MissionLinearRow: View {
+struct MissionLinearRow: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var mission: Mission
@@ -440,7 +452,7 @@ private struct MissionLinearRow: View {
 
 /// "Show on board": filters the board to the mission's cards, or stops. In the full view it also goes back to the
 /// board, to show them.
-private struct ShowOnBoardToggle: View {
+struct ShowOnBoardToggle: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var mission: Mission
@@ -476,65 +488,241 @@ private struct ShowOnBoardToggle: View {
     }
 }
 
-/// One decision the mate is waiting on: options as buttons, or the user's own words. Answering numbers it (D1, D2, ...)
-/// and tells the mate.
-private struct DecisionCard: View {
+/// One decision the mate is waiting on: full-width stacked option rows (scannable, keyboard-numbered) or the user's
+/// own words. Long background context folds cleanly behind a disclosure so options stay immediately reachable.
+/// Answering numbers it (D1, D2, ...), optionally launches the workbench claw crate, and tells the mate.
+struct DecisionCard: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var mission: Mission
     var question: MissionQuestion
+    /// Optional "1 of 2" badge shown when several decisions are queued in the workbench.
+    var queueBadge: String? = nil
+    /// Coordinate space used to capture the tapped option's center for the claw pick-up (nil outside Workbench).
+    var clawSpaceName: String? = nil
+    /// Reports each option row's center in `clawSpaceName` so keyboard 1–4 picks launch the claw from the exact button.
+    var onOptionCenter: ((Int, CGPoint) -> Void)? = nil
+    /// Called with the crate and pick-up center right before recording the answer.
+    var onDispatch: ((MissionCrate, CGPoint?) -> Void)? = nil
     var send: (String) -> Void
     @State private var typed = ""
+    @State private var showFullContext = false
+    @State private var optionCenters: [Int: CGPoint] = [:]
+    @State private var customRowCenter: CGPoint = .zero
+
+    private var hasLongContext: Bool {
+        (question.context?.count ?? 0) > MissionClawPlan.longContextThreshold
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("DECISION D\(mission.nextDecisionNumber)  ·  needs you" + (question.blocks.map { "  ·  blocks \($0)" } ?? ""))
-                .uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.amber)
-            Text(question.question).uiFont(size: 13, weight: .medium).foregroundStyle(Theme.text)
-            if let c = question.context { Text(c).uiFont(size: 11.5).foregroundStyle(Theme.textDim) }
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("DECISION D\(mission.nextDecisionNumber)" + (question.blocks.map { "  ·  blocks \($0)" } ?? ""))
+                    .uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.amber)
+                    .lineLimit(2)
+                Spacer(minLength: 4)
+                if let queueBadge {
+                    Text(queueBadge)
+                        .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+                        .foregroundStyle(Theme.textFaint)
+                        .fixedSize()
+                }
+            }
+            Text(question.question)
+                .uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if let c = question.context, !c.isEmpty {
+                contextBlock(c)
+            }
             if !question.options.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(question.options, id: \.self) { o in
-                        Button(o) { answer(o) }.buttonStyle(CardButtonStyle())
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(question.options.enumerated()), id: \.offset) { idx, raw in
+                        optionRow(index: idx, raw: raw)
                     }
                 }
             }
             HStack(spacing: 6) {
-                TextField("Reply in your own words…", text: $typed)
+                TextField("Or reply in your own words…", text: $typed)
                     .textFieldStyle(.roundedBorder).uiFont(size: 12)
-                    .onSubmit { answer(typed) }
-                Button("Send") { answer(typed) }.buttonStyle(CardButtonStyle(prominent: true))
+                    .onSubmit { answer(typed, source: customRowCenter) }
+                Button("Send") { answer(typed, source: customRowCenter) }
+                    .buttonStyle(CardButtonStyle(prominent: true))
                     .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .background {
+                if let space = clawSpaceName {
+                    Color.clear.onGeometryChange(for: CGPoint.self) { proxy in
+                        let f = proxy.frame(in: .named(space))
+                        return CGPoint(x: f.midX, y: f.midY)
+                    } action: { customRowCenter = $0 }
+                }
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.amber.opacity(0.10)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.amber.opacity(0.5)))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.amber.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.amber.opacity(0.45), lineWidth: 1))
+        .onChange(of: question.id) { _, _ in
+            showFullContext = false
+            typed = ""
+            optionCenters = [:]
+        }
     }
 
-    private func answer(_ text: String) {
+    @ViewBuilder
+    private func contextBlock(_ context: String) -> some View {
+        if hasLongContext {
+            VStack(alignment: .leading, spacing: 4) {
+                Button {
+                    withAnimation(Theme.snappy) { showFullContext.toggle() }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: showFullContext ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 8.5, weight: .bold))
+                        Text(showFullContext ? "Hide background" : "Why this matters & concrete example")
+                    }
+                    .uiFont(size: 11, weight: .medium)
+                    .foregroundStyle(Theme.textDim)
+                }
+                .buttonStyle(.plain)
+                if showFullContext {
+                    Text(context)
+                        .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(Theme.column.opacity(0.75)))
+                        .overlay(alignment: .leading) {
+                            RoundedRectangle(cornerRadius: 1).fill(Theme.amber.opacity(0.7)).frame(width: 2)
+                                .padding(.vertical, 4)
+                        }
+                } else {
+                    Text(context)
+                        .uiFont(size: 11).foregroundStyle(Theme.textFaint)
+                        .lineLimit(2)
+                        .truncationMode(.tail)
+                }
+            }
+        } else {
+            Text(context)
+                .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func optionRow(index: Int, raw: String) -> some View {
+        let parsed = MissionClawPlan.parseOption(raw)
+        return DecisionOptionButton(index: index, parsed: parsed, spaceName: clawSpaceName,
+                                    onCenter: { pt in
+                                        optionCenters[index] = pt
+                                        onOptionCenter?(index, pt)
+                                    }) {
+            answer(raw, source: optionCenters[index])
+        }
+    }
+
+    private func answer(_ text: String, source: CGPoint?) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let tag = "D\(mission.nextDecisionNumber)"
+        let crate = MissionCrate(tag: tag, summary: MissionClawPlan.summary(from: trimmed), kind: .decision)
         var made: MissionDecision?
         var updated = mission
         store.updateMissions(boardID: board.id) { list in
             guard let i = list.firstIndex(where: { $0.id == mission.id }) else { return }
-            made = list[i].answer(question.id, with: text)
+            made = list[i].answer(question.id, with: trimmed)
             updated = list[i]
         }
         guard let made else { return }
+        typed = ""
+        onDispatch?(crate, source)
         send(Missions.answerMessage(updated, made))
+    }
+}
+
+private struct DecisionOptionButton: View {
+    var index: Int
+    var parsed: ParsedDecisionOption
+    var spaceName: String?
+    var onCenter: (CGPoint) -> Void
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(index + 1)")
+                    .uiFont(size: 10, weight: .bold, design: .monospaced)
+                    .foregroundStyle(hovering ? Theme.amber : Theme.textDim)
+                    .frame(width: 19, height: 19)
+                    .background(RoundedRectangle(cornerRadius: 4.5)
+                        .fill(hovering ? Theme.amber.opacity(0.18) : Theme.cardHover))
+                    .overlay(RoundedRectangle(cornerRadius: 4.5)
+                        .strokeBorder(hovering ? Theme.amber.opacity(0.6) : Theme.hairlineStrong, lineWidth: 0.75))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(parsed.title)
+                            .uiFont(size: 12, weight: .semibold)
+                            .foregroundStyle(Theme.text)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if parsed.recommended {
+                            Text("Recommended")
+                                .uiFont(size: 9.5, weight: .bold)
+                                .foregroundStyle(Theme.green)
+                                .padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(RoundedRectangle(cornerRadius: 4).fill(Theme.green.opacity(0.15)))
+                                .fixedSize()
+                        }
+                    }
+                    if let detail = parsed.detail {
+                        Text(detail)
+                            .uiFont(size: 11)
+                            .foregroundStyle(Theme.textDim)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 8)
+                .fill(hovering ? Theme.amber.opacity(0.11) : Theme.card))
+            .overlay(RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(hovering ? Theme.amber.opacity(0.75) : Theme.hairlineStrong, lineWidth: 0.9))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .background {
+            if let spaceName {
+                Color.clear.onGeometryChange(for: CGPoint.self) { proxy in
+                    let f = proxy.frame(in: .named(spaceName))
+                    return CGPoint(x: f.midX, y: f.midY)
+                } action: { onCenter($0) }
+            }
+        }
     }
 }
 
 /// Approve: the plan as stages, the vet pass's verdict and the closing checks. Approving makes one card per stage;
 /// Keep planning sends it back to the mate.
-private struct ApproveCard: View {
+struct ApproveCard: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var mission: Mission
+    /// Hide the "Open plan" link when the Workbench already shows the canvas beside this card.
+    var hidesPlanLink = false
+    var clawSpaceName: String? = nil
+    var onDispatch: ((MissionCrate, CGPoint?) -> Void)? = nil
     var send: (String) -> Void
     @State private var note = ""
     @State private var showWholePlan = false
+    @State private var approveCenter: CGPoint = .zero
 
     private var canvas: MateCanvas? {
         mission.canvasID.flatMap { id in board.boardCanvases.first { $0.id == id } }
@@ -551,10 +739,13 @@ private struct ApproveCard: View {
                 Text(plan).uiFont(size: 12).foregroundStyle(Theme.textDim)
                     .lineLimit(showWholePlan ? nil : 3).textSelection(.enabled)
                 HStack(spacing: 10) {
-                    if let canvas {
-                        Button("Open plan") { openMissionCanvas(canvas.id, boardID: board.id, store: store) }
+                    if !hidesPlanLink, let canvas {
+                        Button("Open Workbench") {
+                            openMissionWorkbench(missionID: mission.id, canvasID: canvas.id, boardID: board.id,
+                                                 hasMate: board.mate != nil, store: store)
+                        }
                             .buttonStyle(.plain).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.accent)
-                            .help("Open \"\(canvas.title)\": the whole plan, drawn")
+                            .help("Open \"\(canvas.title)\" in Mission Workbench")
                     }
                     Button(showWholePlan ? "Less" : "Show all") { showWholePlan.toggle() }
                         .buttonStyle(.plain).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textFaint)
@@ -591,6 +782,14 @@ private struct ApproveCard: View {
                 .textFieldStyle(.roundedBorder).uiFont(size: 12)
             HStack(spacing: 8) {
                 Button(approveTitle) { approve() }.buttonStyle(CardButtonStyle(prominent: true)).disabled(!mission.canApprove)
+                    .background {
+                        if let space = clawSpaceName {
+                            Color.clear.onGeometryChange(for: CGPoint.self) { proxy in
+                                let f = proxy.frame(in: .named(space))
+                                return CGPoint(x: f.midX, y: f.midY)
+                            } action: { approveCenter = $0 }
+                        }
+                    }
                 Button("Keep planning") { keepPlanning() }.buttonStyle(CardButtonStyle())
             }
             Text(footnote).uiFont(size: 11).foregroundStyle(Theme.textDim)
@@ -624,6 +823,9 @@ private struct ApproveCard: View {
 
     private func approve() {
         guard let done = store.approveMission(mission.id, boardID: board.id) else { return }
+        let count = done.cards.count
+        let crate = MissionCrate(tag: "Approve", summary: "\(count) stage card\(count == 1 ? "" : "s") created", kind: .approval)
+        onDispatch?(crate, approveCenter == .zero ? nil : approveCenter)
         send(Missions.approvedMessage(done.mission, cards: done.cards))
     }
 
@@ -668,7 +870,7 @@ private struct StageProofBadge: View {
 
 /// Build: each stage with where its card stands, whether its proof is recorded and its PR. With "pause after each stage"
 /// the user presses Continue to start the next stage once the one before it has its PR up; merging stays theirs.
-private struct BuildCard: View {
+struct BuildCard: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var mission: Mission
@@ -763,7 +965,7 @@ private struct BuildCard: View {
 /// Checks: the performance sweep and the bug sweep, each with its state, summary and findings and who ran it. They are
 /// checks, not PRs. After fix cards merge the user runs them again; Finish anyway closes the mission with a check failed or
 /// still running. The mission is done when both pass.
-private struct ChecksCard: View {
+struct ChecksCard: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     var board: Board
