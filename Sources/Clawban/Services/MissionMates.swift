@@ -81,7 +81,8 @@ enum MissionMates {
     }
 
     /// Start planning: the proposal becomes the live mission, gets its own mate (`handoff: false`), and the mate is told
-    /// the user started it. If the mate can't start, the board's mate gets the message instead (`fallback`), as before.
+    /// the user started it; the board's mate gets a one-line note (`boardMateNote`) besides the message-board post. If
+    /// the mate can't start, the board's mate gets the message instead (`fallback`), as before, and no note.
     static func startPlanning(boardID: UUID, missionID: UUID, store: AppStore, autonomy: MissionAutonomy,
                               start: Starter? = nil, sender: Sender? = nil,
                               fallback: @escaping (String) async -> Void) async {
@@ -106,9 +107,18 @@ enum MissionMates {
             } catch {
                 await fallback(message)
             }
+            // The board's mate keeps track of missions: one line, so it knows this one is with its own mate.
+            if let boardMate = store.board(boardID)?.mate, boardMate.threadID != link.threadID {
+                try? await (sender ?? defaultSender)(boardMate, boardMateNote(started), true)
+            }
         } else {
             await fallback(message)
         }
+    }
+
+    /// The board mate's one-line note that a mission started planning with its own mate.
+    static func boardMateNote(_ m: Mission) -> String {
+        "[Clawban] Mission \"\(m.title)\" started planning with its own mate."
     }
 
     /// Sends a message about one mission (from its cards in the mate panel) to the mission's own mate, else through

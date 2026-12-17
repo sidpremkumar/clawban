@@ -735,14 +735,16 @@ final class AgentMonitor {
         guard let board = store.board(boardID) else { return "No such board." }
         let plan = BoardCompletion.plan(board: board, cards: store.cards(in: boardID))
         store.setCompleted(true, boardID: boardID)
-        for thread in plan.coordinatorThreads {
+        for thread in plan.coordinatorThreads + plan.missionMateThreads {
             mateOutbox[thread] = nil
             prEvents.set(prEvents.queued(for: thread), .dropped)
         }
+        // The open missions' own mates are settled with the board's mate (finished missions' mates settle on their own).
         let t3Coordinators = [board.mate, board.minion].compactMap { $0 }.filter { $0.effectiveRuntime == .t3 }.map(\.threadID)
+            + plan.missionMateThreads
         let hasT3Cards = plan.cardIDs.contains { store.card($0)?.agent?.effectiveRuntime == .t3 }
         if (!t3Coordinators.isEmpty || hasT3Cards), let error = await connectIfNeeded() {
-            return finish([error], verb: "settle", count: plan.coordinatorThreads.count + plan.cardIDs.count)
+            return finish([error], verb: "settle", count: plan.settleCount)
         }
         var failures: [String] = []
         for thread in t3Coordinators {
@@ -754,12 +756,14 @@ final class AgentMonitor {
         return finish(failures, verb: "settle")
     }
 
-    /// Reopen Board: clears the completed mark and unsettles the mate and minion. Card threads stay as they are.
+    /// Reopen Board: clears the completed mark and unsettles the mate, the minion and the mates of missions still
+    /// open. Card threads, and finished missions' mates, stay as they are.
     @discardableResult
     func reopenBoard(_ boardID: UUID) async -> String? {
         guard let board = store.board(boardID) else { return "No such board." }
         store.setCompleted(false, boardID: boardID)
         let t3Coordinators = [board.mate, board.minion].compactMap { $0 }.filter { $0.effectiveRuntime == .t3 }.map(\.threadID)
+            + BoardCompletion.missionMateThreads(of: board)
         if !t3Coordinators.isEmpty, let error = await connectIfNeeded() {
             return finish([error], verb: "unsettle", count: t3Coordinators.count)
         }
