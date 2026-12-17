@@ -11,20 +11,59 @@ final class LinearOpenerTests: XCTestCase {
         XCTAssertNil(LinearOpener.identifier(fromURL: "https://github.com/a/b/issue/PLA-1"))
     }
 
+    func testAppURLMapping() {
+        XCTAssertEqual(LinearOpener.appURL(for: "https://linear.app/vitalize/issue/PLA-1868/some-title")?.absoluteString,
+                       "linear://linear.app/vitalize/issue/PLA-1868/some-title")
+        XCTAssertEqual(LinearOpener.appURL(for: "https://linear.app/vitalize/issue/PLA-1868?foo=1#comment-2")?.absoluteString,
+                       "linear://linear.app/vitalize/issue/PLA-1868?foo=1#comment-2")
+        XCTAssertEqual(LinearOpener.appURL(for: "https://www.linear.app/vitalize/project/trailhead-v2")?.absoluteString,
+                       "linear://linear.app/vitalize/project/trailhead-v2")
+        XCTAssertEqual(LinearOpener.appURL(for: "https://linear.app/vitalize/team/PLA/all")?.absoluteString,
+                       "linear://linear.app/vitalize/team/PLA/all")
+        XCTAssertEqual(LinearOpener.appURL(for: "https://linear.app")?.absoluteString,
+                       "linear://linear.app/")
+        XCTAssertEqual(LinearOpener.appURL(for: "https://linear.review/acme/widgets/pull/42")?.absoluteString,
+                       "linear://linear.app/review/acme/widgets/pull/42")
+        XCTAssertEqual(LinearOpener.appURL(for: "https://linear.review/acme/widgets/pull/42/files?diff=split#c1")?.absoluteString,
+                       "linear://linear.app/review/acme/widgets/pull/42/files?diff=split#c1")
+        XCTAssertNil(LinearOpener.appURL(for: "https://linear.app/oauth/authorize?client_id=1"))
+        XCTAssertNil(LinearOpener.appURL(for: "https://mcp.linear.app/mcp"))
+        XCTAssertNil(LinearOpener.appURL(for: "https://api.linear.app/graphql"))
+        XCTAssertNil(LinearOpener.appURL(for: "https://linear.app.evil.tld/x/issue/PLA-1"))
+        XCTAssertNil(LinearOpener.appURL(for: "https://user:pass@linear.app/v/issue/PLA-1"))
+        XCTAssertNil(LinearOpener.appURL(for: "https://linear.review/about"))
+        XCTAssertNil(LinearOpener.appURL(for: "https://github.com/acme/widgets/pull/42"))
+        XCTAssertNil(LinearOpener.appURL(for: "linear://linear.app/v/issue/PLA-1"))
+    }
+
     func testDonzoTargetOpensTheTask() {
         let d = LinearOpener.destination(identifier: "PLA-1868", url: "https://linear.app/v/issue/PLA-1868", target: .donzo,
                                          taskID: { $0 == "PLA-1868" ? "tsk:abc 1" : nil }, hasHandler: { _ in true })
         XCTAssertEqual(d?.absoluteString, "donzo://task/tsk:abc%201")
     }
 
-    func testFallsBackToLinear() {
+    func testLinearAppTargetAndFallbacks() {
         let url = "https://linear.app/v/issue/PLA-1"
-        func dest(_ t: LinearOpener.Target, task: String?, handler: Bool) -> String? {
-            LinearOpener.destination(identifier: "PLA-1", url: url, target: t, taskID: { _ in task }, hasHandler: { _ in handler })?.absoluteString
+        let appURL = "linear://linear.app/v/issue/PLA-1"
+        func dest(_ t: LinearOpener.Target, task: String?, schemes: Set<String>) -> String? {
+            LinearOpener.destination(identifier: "PLA-1", url: url, target: t,
+                                     taskID: { _ in task },
+                                     hasHandler: { $0.scheme.map(schemes.contains) ?? false })?.absoluteString
         }
-        XCTAssertEqual(dest(.browser, task: "t", handler: true), url)   // chose the browser
-        XCTAssertEqual(dest(.donzo, task: nil, handler: true), url)     // Donzo doesn't track it
-        XCTAssertEqual(dest(.donzo, task: "t", handler: false), url)    // Donzo not installed
+        XCTAssertEqual(dest(.linearApp, task: "t", schemes: ["linear", "donzo"]), appURL)
+        XCTAssertEqual(dest(.linearApp, task: nil, schemes: []), url)            // Linear app not installed
+        XCTAssertEqual(dest(.donzo, task: nil, schemes: ["donzo", "linear"]), appURL)  // Donzo doesn't track it -> Linear app
+        XCTAssertEqual(dest(.donzo, task: "t", schemes: ["linear"]), appURL)     // Donzo not installed -> Linear app
+        XCTAssertEqual(dest(.donzo, task: nil, schemes: ["donzo"]), url)         // Donzo doesn't track it, no Linear app
+        XCTAssertEqual(dest(.donzo, task: "t", schemes: []), url)                // neither installed
+        XCTAssertEqual(dest(.browser, task: "t", schemes: ["donzo", "linear"]), url)   // chose the browser
+    }
+
+    func testDefaultTargetPrefersInstalledApp() {
+        XCTAssertEqual(LinearOpener.defaultTarget(donzoInstalled: true, linearAppInstalled: true), .donzo)
+        XCTAssertEqual(LinearOpener.defaultTarget(donzoInstalled: true, linearAppInstalled: false), .donzo)
+        XCTAssertEqual(LinearOpener.defaultTarget(donzoInstalled: false, linearAppInstalled: true), .linearApp)
+        XCTAssertEqual(LinearOpener.defaultTarget(donzoInstalled: false, linearAppInstalled: false), .browser)
     }
 
     func testLooksUpTheTaskInDonzosDatabase() throws {

@@ -45,6 +45,17 @@ final class PROpenerTests: XCTestCase {
         XCTAssertNil(PROpener.linearURL(for: "https://gitlab.com/a/b/pull/1"))
     }
 
+    func testLinearDestinationUsesDesktopAppWhenInstalled() {
+        let appURL = "linear://linear.app/review/acme/widgets/pull/42"
+        let webURL = "https://linear.review/acme/widgets/pull/42"
+        XCTAssertEqual(PROpener.linearDestination(for: pr, target: .linearApp, hasHandler: yes)?.absoluteString, appURL)
+        XCTAssertEqual(PROpener.linearDestination(for: pr, target: .donzo, hasHandler: yes)?.absoluteString, appURL)
+        XCTAssertEqual(PROpener.linearDestination(for: pr, target: .linearApp, hasHandler: no)?.absoluteString, webURL)
+        XCTAssertEqual(PROpener.linearDestination(for: pr, target: .browser, hasHandler: yes)?.absoluteString, webURL)
+        XCTAssertEqual(PROpener.linearDestination(for: "https://gitlab.com/a/b/pull/1", target: .linearApp, hasHandler: yes)?.absoluteString,
+                       "https://gitlab.com/a/b/pull/1")
+    }
+
     func testEmptyCustomTemplateFallsBack() {
         XCTAssertEqual(PROpener.destination(for: pr, target: .custom, template: "  ", hasHandler: yes)?.absoluteString, pr)
     }
