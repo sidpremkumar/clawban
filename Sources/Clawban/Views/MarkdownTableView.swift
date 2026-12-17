@@ -12,8 +12,9 @@ enum InlineMarkdown {
 
     /// `render`, with `code` spans set in a monospaced font a little smaller than `size` on a faint backing.
     @MainActor
-    static func styled(_ s: String, size: CGFloat) -> AttributedString {
+    static func styled(_ s: String, size: CGFloat, pr: ChatPRSource? = nil) -> AttributedString {
         var out = render(s)
+        if let pr { ChatPRBadge.annotate(&out, pr, size: size) }
         guard s.contains("`") else { return out }
         for run in out.runs where run.inlinePresentationIntent?.contains(.code) == true {
             out[run.range].swiftUI.font = .system(size: size * 0.9, design: .monospaced)
@@ -29,12 +30,24 @@ enum InlineMarkdown {
 struct MarkdownMessageText: View {
     var text: String
     @Environment(\.chatLinkIndex) private var linkIndex
+    @Environment(\.chatPRSource) private var prSource
 
     static let bodySize: CGFloat = 13.5
     static let lineSpacing: CGFloat = 3
 
+    private var linkedText: String { linkIndex.map { ChatAutoLink.link(text, index: $0) } ?? text }
+
     var body: some View {
-        let linked = linkIndex.map { ChatAutoLink.link(text, index: $0) } ?? text
+        content
+            // Ask for the state of any PR the message names that the cache doesn't have yet.
+            .task(id: ChatPRBadge.urls(in: linkedText)) {
+                let urls = ChatPRBadge.urls(in: linkedText)
+                if !urls.isEmpty { prSource?.request(urls) }
+            }
+    }
+
+    @ViewBuilder private var content: some View {
+        let linked = linkedText
         let blocks = MarkdownBlocks.parse(linked)
         if blocks.count == 1, case .text(let s) = blocks[0] {
             RichMarkdownView(blocks: RichMarkdown.parse(s))
@@ -54,6 +67,7 @@ struct MarkdownMessageText: View {
 /// The blocks of one run of markdown text. A lone paragraph is a single `Text`.
 struct RichMarkdownView: View {
     @Environment(\.uiTextScale) private var textScale
+    @Environment(\.chatPRSource) private var prSource
     var blocks: [RichBlock]
 
     private var size: CGFloat { MarkdownMessageText.bodySize }
@@ -78,7 +92,7 @@ struct RichMarkdownView: View {
         case .paragraph(let s):
             paragraph(s)
         case .heading(let level, let s):
-            Text(InlineMarkdown.styled(s, size: headingSize(level) * textScale))
+            Text(InlineMarkdown.styled(s, size: headingSize(level) * textScale, pr: prSource))
                 .uiFont(size: headingSize(level), weight: .semibold)
                 .foregroundStyle(level >= 4 ? Theme.text.opacity(0.85) : Theme.text)
                 .lineSpacing(2)
@@ -91,7 +105,7 @@ struct RichMarkdownView: View {
         case .code(let language, let code):
             CodeBlockView(language: language, code: code)
         case .quote(let s):
-            Text(InlineMarkdown.styled(s, size: size * textScale))
+            Text(InlineMarkdown.styled(s, size: size * textScale, pr: prSource))
                 .uiFont(size: size)
                 .foregroundStyle(Theme.textDim)
                 .lineSpacing(MarkdownMessageText.lineSpacing)
@@ -107,7 +121,7 @@ struct RichMarkdownView: View {
     }
 
     private func paragraph(_ s: String) -> some View {
-        Text(InlineMarkdown.styled(s, size: size * textScale))
+        Text(InlineMarkdown.styled(s, size: size * textScale, pr: prSource))
             .uiFont(size: size)
             .foregroundStyle(Theme.text)
             .lineSpacing(MarkdownMessageText.lineSpacing)
@@ -136,7 +150,7 @@ struct RichMarkdownView: View {
                 .uiFont(size: size, weight: numbered ? .medium : .bold) { $0.monospacedDigit() }
                 .foregroundStyle(Theme.textDim)
                 .frame(width: numbered ? 20 : 12, alignment: numbered ? .trailing : .center)
-            Text(InlineMarkdown.styled(item.text, size: size * textScale))
+            Text(InlineMarkdown.styled(item.text, size: size * textScale, pr: prSource))
                 .uiFont(size: size)
                 .foregroundStyle(Theme.text)
                 .lineSpacing(MarkdownMessageText.lineSpacing)
@@ -202,6 +216,7 @@ struct CodeBlockView: View {
 /// narrow columns don't fit.
 struct MarkdownTableView: View {
     @Environment(\.uiTextScale) private var textScale
+    @Environment(\.chatPRSource) private var prSource
     var table: MarkdownTable
 
     var body: some View {
@@ -227,7 +242,7 @@ struct MarkdownTableView: View {
 
     private func cell(_ s: String, row: Int, column: Int) -> some View {
         let align = table.alignments[column]
-        return Text(InlineMarkdown.styled(s, size: 12.5 * textScale))
+        return Text(InlineMarkdown.styled(s, size: 12.5 * textScale, pr: prSource))
             .uiFont(size: 12.5, weight: row == 0 ? .semibold : .regular)
             .foregroundStyle(Theme.text)
             .multilineTextAlignment(align == .center ? .center : align == .trailing ? .trailing : .leading)
