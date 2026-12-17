@@ -57,6 +57,10 @@ struct InboxItem: Codable, Identifiable, Hashable {
     /// When the user took it to the mate to talk through (or the mate raised it with them in chat). While set the
     /// item is still open, but the mate has it: it leaves the user's count and notifications until it's resolved.
     var discussedAt: Date?
+    /// When Clawban last saw the user say something that may answer it somewhere else: to the agent on its card, or
+    /// to the mate of the card's mission. The thread that heard them is asked to resolve it; meanwhile the user's
+    /// notification waits (`InboxActions.shouldNotify`).
+    var userSpokeAt: Date?
 
     /// The card it's about: `cardID`, else the first `clawban://card/<id>` link in the message (the minion often
     /// leaves `card` out and just links it).
@@ -77,6 +81,8 @@ struct InboxItem: Codable, Identifiable, Hashable {
     /// Open, and being talked through with the mate.
     var isHeld: Bool { resolvedAt == nil && discussedAt != nil }
     var choices: [Option] { options ?? [] }
+    /// Open and asking something of the user (a decision or an action).
+    var isOpenAsk: Bool { isOpen && kind.needsUser }
 
     static func newID() -> String { "ib-" + String(UUID().uuidString.lowercased().prefix(6)) }
 }
@@ -87,6 +93,10 @@ extension Board {
     /// Resolved inbox items, newest first.
     var resolvedInbox: [InboxItem] {
         (inbox ?? []).filter { !$0.isOpen }.sorted { ($0.resolvedAt ?? .distantPast) > ($1.resolvedAt ?? .distantPast) }
+    }
+    /// Open decisions and actions about `cardID`, oldest first.
+    func openAsks(aboutCard cardID: UUID) -> [InboxItem] {
+        (inbox ?? []).filter { $0.isOpenAsk && $0.linkedCardID == cardID }
     }
     /// Open items the mate doesn't have, FYIs included.
     var openInboxCount: Int { inbox?.reduce(0) { $0 + ($1.isOpen && !$1.isHeld ? 1 : 0) } ?? 0 }

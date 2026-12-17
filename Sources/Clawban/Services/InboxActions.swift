@@ -135,11 +135,7 @@ enum InboxActions {
     /// What the mate hears when items come in and it's quiet: one line each with its id. It settles what it can
     /// and tells the user in a line or two about the rest.
     static func digestMessage(_ items: [InboxItem], boardID: UUID, cards: [Card]) -> String {
-        let lines = items.map { item -> String in
-            let card = item.linkedCardID.flatMap { id in cards.first { $0.id == id } }
-            return "- \(item.id) [\(item.kind.label)] \(stripKindTag(item.summary))"
-                + (card.map { " (\(label($0)) \(DeepLink.card($0.id).string))" } ?? "")
-        }
+        let lines = itemLines(items, cards: cards)
         let count = items.count == 1 ? "1 new item" : "\(items.count) new items"
         return "[Clawban] Inbox triage: \(count) from the minion.\n" + lines.joined(separator: "\n")
             + "\n\n" + MateSession.inboxTriage(inboxLink: DeepLink.inbox(boardID).string)
@@ -153,14 +149,89 @@ enum InboxActions {
     /// rather than after its turn. Empty when there are none.
     static func busyNote(_ items: [InboxItem], boardID: UUID, cards: [Card]) -> String {
         guard !items.isEmpty else { return "" }
-        let lines = items.map { item -> String in
+        let lines = itemLines(items, cards: cards)
+        return "\n\n\(busyNoteMarker) (from the minion; answer the user first, then triage these as usual):\n"
+            + lines.joined(separator: "\n")
+    }
+
+    // MARK: Answered elsewhere
+
+    /// One line per item: "- ib-1a2b3c [Decision] summary (PLA-1 Title clawban://card/…)".
+    static func itemLines(_ items: [InboxItem], cards: [Card]) -> [String] {
+        items.map { item -> String in
             let card = item.linkedCardID.flatMap { id in cards.first { $0.id == id } }
             return "- \(item.id) [\(item.kind.label)] \(stripKindTag(item.summary))"
                 + (card.map { " (\(label($0)) \(DeepLink.card($0.id).string))" } ?? "")
         }
-        return "\n\n\(busyNoteMarker) (from the minion; answer the user first, then triage these as usual):\n"
-            + lines.joined(separator: "\n")
     }
+
+    /// At most this many items ride along with one message.
+    static let answeredElsewhereLimit = 6
+
+    /// Ends a `[Clawban]` line that carries the user's own words about a card (a message to its agent, an answer to
+    /// its question): the open decisions and actions about that card, so the thread that hears them can clear what
+    /// the user just answered instead of the user being asked again. Empty when there are none.
+    static func answeredElsewhereHint(_ items: [InboxItem]) -> String {
+        let asks = items.filter(\.isOpenAsk).prefix(answeredElsewhereLimit)
+        guard !asks.isEmpty else { return "" }
+        let list = asks.map { "\($0.id) [\($0.kind.label)] \"\(MateNotifications.oneLine(stripKindTag($0.summary), limit: 140))\"" }
+            .joined(separator: "; ")
+        return ". Still open in the Inbox about this card: \(list). If what the user just said answers or overtakes one, "
+            + "clear it now with clawban_inbox_resolve {item, answer} (the board's minion: that withdraws its own item, "
+            + "`answer` is why; a mate: `answer` is the user's answer, in their words), so they aren't asked again. If it "
+            + "doesn't, leave it"
+    }
+
+    /// The first line of the note Clawban appends to what the user sends a mate, listing Inbox items that are still
+    /// open. The chat hides it from the user's bubble (`MateTranscript.stripInboxNote`).
+    static let stillOpenMarker = "[Clawban] Still open in the Inbox"
+
+    /// Open decisions and actions a mate could settle from the user's message, appended to it: `items` (already sent
+    /// for triage, or held). `ownCards` are the cards of the mission whose mate gets it, listed first. Empty when
+    /// there are none.
+    static func stillOpenNote(_ items: [InboxItem], cards: [Card], ownCards: Set<UUID> = []) -> String {
+        let asks = items.filter(\.isOpenAsk)
+        guard !asks.isEmpty else { return "" }
+        let ordered = asks.filter { $0.linkedCardID.map(ownCards.contains) == true }
+            + asks.filter { $0.linkedCardID.map(ownCards.contains) != true }
+        return "\n\n\(stillOpenMarker) (asked by the board's minion; don't bring these up yourself. If the user's message "
+            + "above answers or overtakes one, resolve it with clawban_inbox_resolve {item, answer: their answer} so they "
+            + "aren't asked again):\n" + itemLines(Array(ordered.prefix(answeredElsewhereLimit)), cards: cards).joined(separator: "\n")
+    }
+
+    /// What rides along with a message the user sends `threadID` from the mate chat, and what it means for the Inbox.
+    struct ComposerNote: Equatable {
+        var text = ""
+        /// Items the board's mate hears about for the first time (mark them digested once the send works).
+        var firstTold: Set<String> = []
+        /// Items the user may have just answered (the cards of the mission whose mate they wrote to).
+        var spokeAbout: Set<String> = []
+    }
+
+    /// The board's mate gets the items it hasn't heard about (`busyNote`) and the decisions and actions still open
+    /// (`stillOpenNote`); a mission's own mate gets every open decision and action, its mission's cards first, and
+    /// its question cards still waiting (`Missions.questionsNote`). So whichever mate the user answers in can settle
+    /// what's asked elsewhere. Other threads get nothing.
+    static func composerNote(board: Board, threadID: String?, cards: [Card]) -> ComposerNote {
+        guard let threadID, !threadID.isEmpty else { return ComposerNote() }
+        var note = ComposerNote()
+        let open = board.openInbox
+        if board.mate?.threadID == threadID {
+            guard board.minion != nil else { return note }
+            let fresh = open.filter { $0.digestedAt == nil }
+            note.text = busyNote(fresh, boardID: board.id, cards: cards)
+                + stillOpenNote(open.filter { $0.digestedAt != nil }, cards: cards)
+            note.firstTold = Set(fresh.map(\.id))
+        } else if let mission = board.mission(withMateThread: threadID) {
+            let own = Set(cards.filter { $0.missionID == mission.id }.map(\.id))
+            note.text = stillOpenNote(open, cards: cards, ownCards: own) + Missions.questionsNote(mission)
+            note.spokeAbout = Set(open.filter { $0.isOpenAsk && $0.linkedCardID.map(own.contains) == true }.map(\.id))
+        }
+        return note
+    }
+
+    /// The notes Clawban may append to a user's message, by their first line.
+    static var composerNoteMarkers: [String] { [busyNoteMarker, stillOpenMarker, Missions.questionsNoteMarker] }
 
     static func label(_ card: Card) -> String {
         card.linearIssue.map { "\($0.identifier) \(card.title)" } ?? card.title
@@ -234,9 +305,12 @@ enum InboxActions {
     static let notifyAnywayAfter: TimeInterval = 10 * 60
 
     /// Whether the user should hear about an open decision or action now: the mate has had it for `triageGrace` and
-    /// didn't settle it, or it has waited `notifyAnywayAfter` unseen.
+    /// didn't settle it, or it has waited `notifyAnywayAfter` unseen. Never within `notifyAnywayAfter` of the user
+    /// saying something elsewhere that may answer it.
     static func shouldNotify(_ item: InboxItem, now: Date) -> Bool {
         guard item.isOpen, !item.isHeld, item.kind.needsUser, item.notifiedAt == nil else { return false }
+        // The user just said something that may answer it elsewhere: give the thread that heard them time to clear it.
+        if let spoke = item.userSpokeAt, now.timeIntervalSince(spoke) < notifyAnywayAfter { return false }
         if let digested = item.digestedAt, now.timeIntervalSince(digested) >= triageGrace { return true }
         return now.timeIntervalSince(item.createdAt) >= notifyAnywayAfter
     }

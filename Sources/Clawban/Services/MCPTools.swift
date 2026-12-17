@@ -748,7 +748,8 @@ final class ToolRouter {
                   "include_resolved": ["type": "boolean", "description": "Also list resolved items, newest first."]]),
             tool("clawban_inbox_resolve",
                  "Minion: withdraw one of your own items that no longer needs the user (silently; `answer` is the reason). "
-                 + "Mate: resolve an Inbox item once the user has decided in chat, or when you settled it yourself: Clawban passes their answer to the minion "
+                 + "Mate (the board's or a mission's): resolve an Inbox item once the user has decided in chat, or answered it "
+                 + "somewhere Clawban shows you (it lists the items still open with the user's messages), or when you settled it yourself: Clawban passes their answer to the minion "
                  + "(as `[User] Re: <summary> — <answer>`) and clears the item. Without answer the item is dismissed "
                  + "(the minion hears \"dismissed\" for decisions and actions).",
                  ["item": str("The item's id (ib-…)."),
@@ -820,7 +821,9 @@ final class ToolRouter {
                  "Mate only: keep a mission's record current. `agent_defaults` is everything you had to assume and the user "
                  + "hasn't decided (replaces the list: send it whole; an item you've asked about and got a decision on "
                  + "comes off it). `notes` is your working notes for resuming (replaces them). `add_cards` / `remove_cards` "
-                 + "attach cards the board already has to the mission (a card belongs to at most one mission). Without "
+                 + "attach cards the board already has to the mission (a card belongs to at most one mission). `decided` "
+                 + "records answers the user gave in the chat to question cards still waiting (Q1, Q2, ... in the mission's "
+                 + "`waiting_on_user`): each becomes the next numbered decision and its card goes away. Without "
                  + "arguments, returns the mission: goal, phase, numbered decisions, defaults, questions, notes.",
                  ["mission": str("The mission (id or name). Default: the live one."),
                   "goal": str("A corrected goal."),
@@ -829,6 +832,12 @@ final class ToolRouter {
                   "agent_defaults": ["type": "array", "items": ["type": "string"]],
                   "add_cards": ["type": "array", "items": ["type": "string"], "description": "Card ids, Linear identifiers or titles."],
                   "remove_cards": ["type": "array", "items": ["type": "string"]],
+                  "decided": ["type": "array",
+                              "items": ["type": "object",
+                                        "properties": ["question": str("Q1, Q2, ... (its place in waiting_on_user), or its exact text."),
+                                                       "answer": str("What the user said, in their words.")],
+                                        "required": ["question", "answer"]],
+                              "description": "Question cards the user answered in the chat instead of on the card."],
                   "board": boardArg]),
             tool("clawban_submit_plan",
                  "Mate only: submit a mission's plan for approval once its decisions are in. Each stage becomes one card and one "
@@ -3356,21 +3365,44 @@ final class ToolRouter {
             let c = try resolveCard(ref, board: b)
             if c.missionID == m.id { detach.append(c.id) }
         }
+        var decided: [(id: UUID, answer: String)] = []
+        if let raw = args["decided"], !(raw is NSNull) {
+            guard let list = raw as? [[String: Any]] else {
+                throw ToolError("`decided` must be a list of {question, answer}.")
+            }
+            for entry in list {
+                let ref = (entry["question"] as? String) ?? (entry["question"] as? NSNumber).map { "Q\($0.intValue)" } ?? ""
+                let answer = (entry["answer"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard let q = Missions.findQuestion(ref, in: m) else {
+                    let waiting = m.questions.enumerated().map { "\(Missions.questionTag($0.offset)) \"\($0.element.question)\"" }
+                    throw ToolError(waiting.isEmpty ? "No question cards wait on the user for \"\(m.title)\"."
+                                                    : "No waiting question \"\(ref)\". Waiting: \(waiting.joined(separator: "; ")).")
+                }
+                guard !answer.isEmpty else { throw ToolError("Each of `decided` needs the user's `answer`.") }
+                if !decided.contains(where: { $0.id == q.id }) { decided.append((q.id, answer)) }
+            }
+        }
         let changes = args["goal"] != nil || args["title"] != nil || args["notes"] != nil || args["agent_defaults"] != nil
-            || !attach.isEmpty || !detach.isEmpty
+            || !attach.isEmpty || !detach.isEmpty || !decided.isEmpty
         guard changes else { return result("Mission \"\(m.title)\".", infoWithBuild(m, board: b)) }
+        var made: [MissionDecision] = []
         store.updateMissions(boardID: b.id) { list in
             guard let i = list.firstIndex(where: { $0.id == m.id }) else { return }
             if let g = text("goal"), !g.isEmpty { list[i].goal = g }
             if let t = text("title"), !t.isEmpty { list[i].title = t }
             if let n = text("notes") { list[i].notes = n.isEmpty ? nil : String(n.prefix(4000)) }
             if let d = strings("agent_defaults") { list[i].agentDefaults = Array(d.prefix(30)) }
+            for (id, answer) in decided {
+                if let d = list[i].answer(id, with: answer) { made.append(d) }
+            }
             list[i].updatedAt = .now
         }
         for id in attach { if var c = store.data.cards.first(where: { $0.id == id }) { c.missionID = m.id; store.updateCard(c) } }
         for id in detach { if var c = store.data.cards.first(where: { $0.id == id }) { c.missionID = nil; store.updateCard(c) } }
         let now = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? m
-        return result("Updated mission \"\(now.title)\".", infoWithBuild(now, board: b))
+        let recorded = made.isEmpty ? "" : " Recorded " + made.map { "\($0.tag) (\($0.question) -> \($0.answer))" }
+            .joined(separator: ", ") + "; their cards are gone."
+        return result("Updated mission \"\(now.title)\"." + recorded, infoWithBuild(now, board: b))
     }
 
     /// `clawban_submit_plan`: the stages wait for the user's approval; the minion is asked to vet them.
