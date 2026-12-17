@@ -430,7 +430,8 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         board: Board,
         prompt: String,
         cli overrideCLI: RexCLIProvider? = nil,
-        model overrideModel: String? = nil
+        model overrideModel: String? = nil,
+        windowLabel overrideWindowLabel: String? = nil
     ) async throws -> MateLink {
         guard role == .mate || role == .minion else {
             throw RuntimeError.missingWorkspace
@@ -463,7 +464,7 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         }
 
         let sessionLabel = Self.boardSessionLabel(boardName: board.name, boardID: board.id, override: workspace.sessionName)
-        let winLabel = role == .mate ? "mate" : "minion"
+        let winLabel = overrideWindowLabel ?? (role == .mate ? "mate" : "minion")
         let env: [String: String] = [
             "CLAWBAN_AGENT_ID": agentID,
             "CLAWBAN_TOKEN_FILE": tokenURL.path,

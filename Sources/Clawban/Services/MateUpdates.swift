@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 18
+    static let currentVersion = 19
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -72,12 +72,15 @@ enum MateUpdates {
         Entry(version: 17, applies: { _, role in role != .minion }, text: MateSession.missionCanvas),
         // The user can mention a mission in the chat (@ or ⌘-click): a clawban://mission/<id> link.
         Entry(version: 18, applies: { _, role in role != .minion }, text: MateSession.missionMentions),
+        // Missions get their own mates; the board's mate reaches them over the message board.
+        Entry(version: 19, applies: { _, role in role != .minion && !role.isMissionMate }, text: missionMates),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's mate nor its minion.
     static func role(of threadID: String, on board: Board) -> MateSession.Role? {
         if board.minion?.threadID == threadID { return .minion }
         if board.mate?.threadID == threadID { return board.minion == nil ? .mate : .mateWithMinion }
+        if let mission = board.mission(withMateThread: threadID) { return .missionMate(mission.id) }
         return nil
     }
 
@@ -97,6 +100,21 @@ enum MateUpdates {
         return "[Clawban] Your instructions as this board's \(who) have been updated. What changed:\n\n" + list
             + "\n\nThese replace anything older in your starting instructions. Reply in one line to confirm."
     }
+
+    // MARK: Version 19
+
+    static let missionMates = """
+    **Missions have their own mates.** When the user starts planning a mission (or opens an older one's tab), Clawban \
+    starts a separate mate thread that owns just that mission: the user talks to it in the mission's tab, so your chat \
+    stays free for the rest of the board. That mission mate plans and builds its mission and gets the mission's \
+    `[Clawban]` events (the plan's review, stage PRs, checks, answers); you no longer drive those missions yourself. It \
+    reports to you with `clawban_post_to_board`, which reaches you as `[Clawban] Mission mate for "<title>": ...`: keep \
+    track of it on your canvas and tell the user only what is theirs. Write to a mission's mate with \
+    `clawban_tell_mission_mate` {mission, text} (the message board keeps both directions). A mission that has no mate \
+    yet is still yours to run. `clawban_board_status` now summarizes each open mission (phase, whether it waits on the \
+    user, whether it has its own mate) and the latest messages on the board. You may still call `clawban_review_plan` \
+    and `clawban_check_result` on a mission that has its own mate, but its mate normally does.
+    """
 
     // MARK: Version 1
 

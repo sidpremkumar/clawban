@@ -87,7 +87,7 @@ final class MissionMentionTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(MateUpdates.currentVersion, 18)
         XCTAssertTrue(MateSession.missionMentions.contains("clawban://mission/"))
         let board = Board(name: "B", columns: Board.personalColumns())
-        XCTAssertEqual(MateUpdates.pending(since: 17, board: board, role: .mate).map(\.text), [MateSession.missionMentions])
+        XCTAssertEqual(MateUpdates.pending(since: 17, board: board, role: .mate).prefix(1).map(\.text), [MateSession.missionMentions])
         XCTAssertTrue(MateUpdates.pending(since: 17, board: board, role: .minion).isEmpty)
     }
 }

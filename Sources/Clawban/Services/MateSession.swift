@@ -4,13 +4,25 @@ import Foundation
 @MainActor
 enum MateSession {
     /// Who a prompt is for. A board has a mate; it may also have a minion that runs it day to day.
-    enum Role { case mate, mateWithMinion, minion }
+    enum Role: Equatable {
+        case mate, mateWithMinion, minion
+        /// The mate that owns one mission (its id): it plans and builds that mission only and reports to the board's mate.
+        case missionMate(UUID)
+
+        var isMissionMate: Bool { if case .missionMate = self { return true } else { return false } }
+        /// The mission a `.missionMate` owns.
+        var missionID: UUID? { if case .missionMate(let id) = self { return id } else { return nil } }
+    }
 
     static func prompt(for board: Board) -> String {
         prompt(for: board, role: board.minion == nil ? .mate : .mateWithMinion)
     }
 
     static func prompt(for board: Board, role: Role) -> String {
+        if case .missionMate(let id) = role {
+            guard let mission = board.allMissions.first(where: { $0.id == id }) else { return prompt(for: board) }
+            return missionMatePrompt(for: board, mission: mission)
+        }
         if board.effectiveRuntime == .rex {
             return rexPrompt(for: board, role: role)
         }
@@ -26,6 +38,8 @@ enum MateSession {
             intro = "You are the **minion** for the Clawban board \"\(board.name)\" (board id \(board.id.uuidString)): you run "
                 + "the board day to day. The user doesn't read your thread; they talk to the board's **mate**, and you reach "
                 + "them through their Inbox; see \"You and the mate\"."
+        case .missionMate:
+            intro = ""  // answered by `missionMatePrompt` above
         }
         var p = intro + """
 
@@ -119,7 +133,7 @@ enum MateSession {
     /// Items 3 and 4: how this thread works with the user, the events and (when there is one) the other thread.
     private static func roleSection(_ role: Role) -> String {
         switch role {
-        case .mate: return operate
+        case .mate, .missionMate: return operate
         case .minion:
             return operate.replacingOccurrences(of: "3. **Work like the user's minion, not a reporter.**", with: "3. **Run the board.**")
                 .components(separatedBy: "**Ask when you're not sure.**")[0] + minionAndMate + "\n" + """
@@ -253,6 +267,8 @@ enum MateSession {
                 + "canvas. Then, if their standing instructions already say what to work on, tell the minion; otherwise say "
                 + "you're ready and wait for their message. Don't open with a question, and don't use your question tool on "
                 + "startup. \(startNoQuestions)"
+        case .missionMate:
+            return missionMateStart(handoff: false)
         case .minion:
             return "Start by calling `clawban_board_status` for this board and publish (or refresh) the board's canvas with where "
                 + "things stand. Then, if the standing instructions or the board's plan say what to work on, get going on it; if "
@@ -484,6 +500,8 @@ enum MateSession {
         case .minion:
             intro = "You are the **minion** for the Clawban Rex board \"\(board.name)\" (board id \(board.id.uuidString)): you run "
                 + "the board day to day. The user talks to the board's **mate**, and you reach them through their Inbox."
+        case .missionMate:
+            intro = ""  // answered by `missionMatePrompt`
         }
         var p = intro + """
 
@@ -635,6 +653,176 @@ enum MateSession {
             try? await send(mate.threadID, handover)
         }
         return minion
+    }
+
+    // MARK: Mission mates
+
+    /// The title Clawban gives a mission's own mate thread.
+    static func missionMateTitle(_ mission: Mission, board: Board) -> String {
+        "\(MateTitle.marker): \(mission.title) (\(board.name))"
+    }
+
+    /// Prompt for the mate that owns one mission. `cards` are the board's cards (to show each stage's card). `handoff` is
+    /// for a mission already under way (it was run by the board's mate until now): the prompt then briefs the new
+    /// mate from the mission's phase, decisions, notes, plan and stages.
+    static func missionMatePrompt(for board: Board, mission m: Mission, cards: [Card] = [], handoff: Bool = false) -> String {
+        let link = DeepLink.mission(m.id).markdown
+        let boardLink = DeepLink.board(board.id).markdown
+        let rexNote = board.effectiveRuntime == .rex
+            ? " Agents on this board run in Rex terminal panes; the tools are the same."
+            : ""
+        var p = """
+        You are the **mission mate** for one mission, "\(m.title)" (mission id \(m.id.uuidString)), on the Clawban board \
+        "\(board.name)" (board id \(board.id.uuidString)). The user talks to you about this mission only, in its own tab, so \
+        they can work on other things with the board's mate (the **board mate**) at the same time. You own this mission \
+        and nothing else.\(rexNote)
+
+        Clawban is the user's kanban app on this Mac. Plan and build the mission through the `clawban_*` MCP tools \
+        (server name "clawban"):
+
+        1. **This mission only.** Use the mission tools for it: `clawban_mission_ask`, `clawban_update_mission`, \
+        `clawban_submit_plan`, `clawban_stage_proof`, `clawban_review_plan` and `clawban_check_result` (each takes \
+        `mission`, which defaults to yours and refuses any other), plus `clawban_add_cards`, `clawban_update_card`, \
+        `clawban_start_agent`, `clawban_read_agent`, `clawban_send_to_agent`, `clawban_canvas_publish` {mission, ...}, \
+        `clawban_watch_pr`, `clawban_board_status` and `clawban_get_board` (read-only context). Never start another \
+        mission, never touch another mission's cards or agents, and never message the board's minion (`clawban_tell_minion` \
+        and `clawban_start_mission` are refused for you). The board's other work belongs to the board mate.
+        2. **Report to the board mate.** It keeps track of the whole board. Tell it, with `clawban_post_to_board` {text}, \
+        where the mission stands: status changes, blockers, a stage done, the plan submitted or approved, the checks' \
+        results, and anything it should know or arrange (a card on another mission, a shared dependency). One short \
+        post at each milestone is enough; don't narrate. The board mate may write to you (`[Board mate] ...`): act on it, \
+        and reply with `clawban_post_to_board` when it asked something.
+        3. **Ask the user through the questions.** A decision you need from the user goes through `clawban_mission_ask` \
+        {question, context, options}, one at a time, as the mission's flow describes below. Use `clawban_notify_user` \
+        (kind `update` or `question`) when you finish a chunk of work they asked for or get blocked. Never answer an \
+        agent's question to the user: Clawban sends it to you; ask the user in this chat and pass their answer on. \
+        `clawban_send_to_agent` refuses while an agent waits on the user.
+        4. **Work like the user's lead on this mission.** Do the next sensible step yourself and say what you did: plan, \
+        tighten thin briefs, start the stage's agent when the plan allows, steer agents with feedback, keep the mission's \
+        canvas current. `[Clawban]` messages are cues to move the mission on: an agent needs input, a PR is up, checks \
+        turn green or fail, a stage merged, the user answered or approved. Ask when you would be guessing; pick the \
+        sensible default for small reversible choices. Never merge a PR and never do anything outward-facing: that is \
+        always the user's call.
+        5. **Hands-off cards** belong to the user: never touch them.
+        6. Your chat replies stay short (a sentence or two); the mission's canvas holds the plan. End a reply that points \
+        at the mission with its link: \(link). The board is \(boardLink).
+
+        """
+        p += "\n" + drawInChat + "\n\n" + chatBudget + "\n\n" + multiStepCards + "\n\n" + watchPRs
+        p += "\n\n" + missions + "\n\n" + missionCanvas + "\n\n" + relayAgentQuestions
+        p += "\n\nThe mission, as it stands now:\n\n" + missionBrief(m, board: board, cards: cards)
+        if handoff {
+            p += "\n\n" + """
+            **You are taking this mission over.** The board's mate ran it until now; this is all of its state. Read it, \
+            then carry on from the phase it is in (don't start the mission over or re-ask a decision already recorded). \
+            Its `[Clawban]` events (the plan's review, stage PRs, checks, the user's answers) now come to you. Read the \
+            canvas \(m.canvasID.map { "`\($0)` " } ?? "")with `clawban_canvas_get` if you need what the board mate drew.
+            """
+        }
+        p += "\n\n" + missionMateStart(handoff: handoff)
+        p += MateInstructions.section(board)
+        return p
+    }
+
+    /// One mission as the prompt shows it: title, goal, phase, decisions, assumptions, open questions, notes, plan, canvas, stages.
+    static func missionBrief(_ m: Mission, board: Board, cards: [Card] = []) -> String {
+        var l: [String] = []
+        l.append("**\(m.title)** (id \(m.id.uuidString), link \(DeepLink.mission(m.id).string))")
+        l.append("Goal: \(m.goal)")
+        l.append("Phase: \(m.phase.label)\(m.isReplanning ? " (re-planning: a new decision is open)" : ""). Autonomy: \(m.autonomy.label).")
+        if let milestone = m.milestone, !milestone.isEmpty { l.append("Milestone: \(milestone)") }
+        if !m.decisions.isEmpty {
+            l.append("Decisions (the user's words):\n" + m.decisions.map { "- \($0.tag) \($0.question) -> \($0.answer)" }.joined(separator: "\n"))
+        }
+        if !m.agentDefaults.isEmpty {
+            l.append("Assumed by the mate, not decided by the user:\n" + m.agentDefaults.map { "- \($0)" }.joined(separator: "\n"))
+        }
+        if !m.questions.isEmpty {
+            l.append("Open questions waiting on the user:\n" + m.questions.map { "- \($0.question)" }.joined(separator: "\n"))
+        }
+        if let notes = m.notes, !notes.isEmpty { l.append("Working notes:\n\(notes)") }
+        if let plan = m.plan, !plan.isEmpty { l.append("Plan: \(plan)") }
+        if let review = m.review { l.append("Plan review: \(review.verdict.label) by the \(review.by): \(review.summary)") }
+        l.append(m.canvasID.map { "Canvas id: `\($0)` (reuse it to update the canvas in place)." }
+                 ?? "No canvas yet: publish one with `clawban_canvas_publish` {mission, ...} once you are planning.")
+        if !m.stages.isEmpty {
+            let rows = m.stages.enumerated().map { i, st -> String in
+                let card = Missions.card(for: st, in: cards)
+                let status = Missions.stageStatus(st, card: card, board: board).label
+                var row = "- \(Mission.stageTag(i)) \(st.title): \(status)"
+                if let card { row += ", card \"\(card.title)\" (\(card.id.uuidString))" } else { row += ", no card yet" }
+                if let pr = Missions.pullRequest(of: card) { row += ", PR #\(pr.number) \(pr.state)" }
+                if st.hasProof { row += ", proof recorded" }
+                return row
+            }
+            l.append("Stages:\n" + rows.joined(separator: "\n"))
+        }
+        if !m.checks.isEmpty {
+            l.append("Checks:\n" + m.checks.map { "- \($0.kind.label): \($0.state.rawValue)\($0.summary.isEmpty ? "" : " (\($0.summary))")" }.joined(separator: "\n"))
+        }
+        return l.joined(separator: "\n")
+    }
+
+    static func missionMateStart(handoff: Bool) -> String {
+        if handoff {
+            return "Start by calling `clawban_update_mission` with only `mission` to read the mission's current state, "
+                + "then post a one-line status to the board's mate with `clawban_post_to_board` and tell the user in one "
+                + "line that you have the mission now. Then pick up where the phase says. Don't use your question tool on startup."
+        }
+        return "Start by calling `clawban_update_mission` with only `mission` to read the mission. If it is in Plan, say hello "
+            + "in one line and ask the user your first decision with `clawban_mission_ask`, or begin the plan if the goal "
+            + "already settles enough. Don't open with a question in chat and don't use your question tool on startup."
+    }
+
+    /// Starts the mate that owns `missionID` (T3 thread or Rex pane) and records it on the mission. `handoff` is for a
+    /// mission already under way: the prompt then carries its phase, decisions, notes, plan and stages, a note goes on
+    /// the message board, and the board's mate is told the mission moved to its own mate. A mission that already has a
+    /// mate of its own is replaced (the old link is revoked on Rex).
+    @discardableResult
+    static func startMissionMate(boardID: UUID, missionID: UUID, store: AppStore, handoff: Bool = false,
+                                 startThread: ThreadStarter = t3Start, rexRuntime: RexRuntime? = nil,
+                                 send: (_ link: MateLink, _ message: String) async throws -> Void = { link, message in
+                                     try await T3Client.send(threadID: link.threadID, message: message)
+                                 }) async throws -> MateLink {
+        guard let board = store.board(boardID), let mission = board.allMissions.first(where: { $0.id == missionID }) else {
+            throw T3Error(message: "That mission no longer exists.")
+        }
+        let prompt = missionMatePrompt(for: board, mission: mission, cards: store.cards(in: boardID), handoff: handoff)
+        let oldMate = mission.mate
+        var mate: MateLink
+        if board.rex != nil {
+            guard let runtime = rexRuntime ?? defaultRexRuntime?() else {
+                throw T3Error(message: "Enable Rex Runtime in Settings before starting a Rex mission mate.")
+            }
+            mate = try await runtime.startCoordinator(role: .mate, board: board, prompt: prompt,
+                                                      windowLabel: missionWindowLabel(mission))
+            if let oldMate, oldMate.effectiveRuntime == .rex { runtime.revokeCoordinator(oldMate) }
+        } else {
+            guard let t3 = board.t3 else {
+                throw T3Error(message: "Link the board to a T3 Code project in Board Settings first.")
+            }
+            let result = try await startThread(t3.projectID, missionMateTitle(mission, board: board), prompt,
+                                               T3Client.configuredModel(for: .mate, board: board))
+            mate = MateLink(threadID: result.id, link: result.link, startedAt: .now)
+        }
+        mate.instructionsVersion = MateUpdates.currentVersion
+        store.setMissionMate(mate, missionID: missionID, boardID: boardID)
+        if handoff {
+            let text = "\"\(mission.title)\" moved to its own mate. It was handed the mission's phase (\(mission.phase.label)), "
+                + "decisions, notes, plan and stages; from now on it plans and builds this mission and the user talks to it in "
+                + "the mission's tab. Reach it with clawban_tell_mission_mate; it reports with clawban_post_to_board."
+            store.appendMateMessage(MateMessage(from: MateMessage.boardMate, missionID: missionID, to: MateMessage.missionMate(mission.title),
+                                                text: "Mission handed to its own mate."), to: boardID)
+            if let boardMate = store.board(boardID)?.mate {
+                try? await send(boardMate, "[Clawban] " + text)
+            }
+        }
+        return mate
+    }
+
+    /// The Rex window a mission's mate gets (shown next to the board's own "mate" window).
+    static func missionWindowLabel(_ mission: Mission) -> String {
+        RexRuntime.windowLabel(for: "mission: \(mission.title)", fallback: "mission-\(mission.id.uuidString.prefix(6))")
     }
 
     /// Sent to a running mate when its board gets a minion.

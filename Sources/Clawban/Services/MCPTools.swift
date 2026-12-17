@@ -2208,6 +2208,9 @@ final class ToolRouter {
         }
     }
 
+    /// Most message-board notes `clawban_board_status` shows.
+    static let statusMessageCount = 10
+
     func boardStatus(_ args: [String: Any], context: ToolContext = ToolContext(), caller: ResolvedCaller? = nil) throws -> ToolResult {
         let resolved = caller ?? resolveCaller(context)
         let b: Board
@@ -2274,6 +2277,16 @@ final class ToolRouter {
             "\(item.id) [\(item.kind.rawValue)] \(item.summary)"
                 + (item.cardID.flatMap { store.card($0) }.map { " (\(label($0)))" } ?? "") + " — \(InboxActions.age(of: item, now: .now)) old"
         })
+        let openMissions = b.allMissions.filter(\.isOpen)
+        section("Missions (open)", openMissions.map { m in
+            "\"\(m.title)\" \(DeepLink.mission(m.id).string) — \(m.shownPhase.label)"
+                + (m.isWaitingOnUser ? ", waiting on the user" : "")
+                + (m.mate != nil ? ", has its own mate" : ", no mate of its own (the board's mate runs it)")
+        })
+        let recentMessages = Array((b.mateMessages ?? []).suffix(Self.statusMessageCount))
+        section("Message board (oldest first; mission mates and the board's mate)", recentMessages.map { msg in
+            "\(msg.from)" + (msg.to.map { " -> \($0)" } ?? "") + ": " + MateNotifications.oneLine(msg.text, limit: 240)
+        })
         section("Hands-off (the user handles these; do not act on them)", handsOff.map { "\(label($0)) [\(columnName($0, b))] \(DeepLink.card($0.id).string)" })
         if running.isEmpty && waiting.isEmpty && yourTurn.isEmpty && failed.isEmpty { lines.append("No agents running.") }
         if let e = b.linear?.lastSyncError { lines.append("Linear sync error: \(e)") }
@@ -2304,6 +2317,18 @@ final class ToolRouter {
             },
             "canvases": b.linkedCanvases.map(Self.canvasInfo),
             "inbox": b.openInbox.map { inboxInfo($0, board: b, includeDetail: false) },
+            "missions": openMissions.map { m -> [String: Any] in
+                ["id": m.id.uuidString, "title": m.title, "phase": m.shownPhase.rawValue,
+                 "waiting_on_user": m.isWaitingOnUser, "has_mate": m.mate != nil,
+                 "mate_thread": m.mate?.threadID as Any]
+            },
+            "messages": recentMessages.map { msg -> [String: Any] in
+                var d: [String: Any] = ["from": msg.from, "text": MateNotifications.oneLine(msg.text, limit: 240),
+                                        "at": ISO8601DateFormatter().string(from: msg.createdAt)]
+                if let to = msg.to { d["to"] = to }
+                if let id = msg.missionID { d["mission"] = id.uuidString }
+                return d
+            },
         ]
         return ToolResult(text: lines.joined(separator: "\n"), data: data)
     }
