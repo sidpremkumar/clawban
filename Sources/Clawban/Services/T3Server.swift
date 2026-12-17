@@ -138,10 +138,14 @@ enum T3Server {
          "beforeRunId": beforeRunID.map { $0 as Any } ?? NSNull()]
     }
 
-    /// Stops the running turn, like T3's Stop button. The queue isn't held, so T3 goes on to the next queued message.
+    /// Stops the running turn, like T3's Stop button. Unless `holdQueue`, T3 goes on to the next queued message.
     static func interruptCommand(threadID: String, runID: String, reason: String = "Interrupted to send a message now",
+                                 holdQueue: Bool = false,
                                  commandID: String = UUID().uuidString.lowercased()) -> [String: Any] {
-        ["type": "run.interrupt", "commandId": commandID, "threadId": threadID, "runId": runID, "reason": reason]
+        var c: [String: Any] = ["type": "run.interrupt", "commandId": commandID, "threadId": threadID, "runId": runID,
+                                "reason": reason]
+        if holdQueue { c["holdQueue"] = true }
+        return c
     }
 
     static func dispatchFrame(command: [String: Any], requestID: String) throws -> String {
@@ -226,6 +230,12 @@ enum T3Server {
 
     static func cancelQueued(runID: String, threadID: String) async throws {
         try await dispatch(cancelQueuedCommand(threadID: threadID, runID: runID))
+    }
+
+    /// Stops the thread's running turn (T3's Stop button), keeping anything queued from starting. Nothing running: no-op.
+    static func stop(threadID: String) async throws {
+        guard let runID = await queueSnapshot(threadID).activeRunID else { return }
+        try await dispatch(interruptCommand(threadID: threadID, runID: runID, reason: "Stopped by the user", holdQueue: true))
     }
 
     private static func queueSnapshot(_ threadID: String) async -> T3QueuedRuns.Snapshot {

@@ -83,6 +83,7 @@ final class MateChat {
     private(set) var t3Queue: [T3QueuedRuns.Run] = []
     /// The run a steer goes into; nil while the thread is idle.
     private(set) var activeRunID: String?
+    private(set) var isStopping = false
     /// Queued runs being steered, sent now or removed, so their buttons don't fire twice.
     private(set) var pushing: Set<String> = []
     /// Half-typed composer draft, kept on the cached thread model so switching tabs doesn't need hidden chat views alive.
@@ -380,6 +381,21 @@ final class MateChat {
         await act(on: run, failure: "Couldn't remove the queued message") {
             try await T3Server.cancelQueued(runID: run.runID, threadID: $0)
         }
+    }
+
+    /// Stops the agent's running turn (T3's Stop button). Queued messages stay queued. Unsupported on Rex.
+    func stop() async {
+        guard runtime == .t3, !isStopping else { return }
+        isStopping = true
+        defer { isStopping = false }
+        do {
+            if !T3Server.hasToken { try await T3Server.connect() }
+            try await T3Server.stop(threadID: threadID)
+            error = nil
+        } catch {
+            self.error = "Couldn't stop the agent: \(error.localizedDescription)"
+        }
+        await pollTranscript()
     }
 
     /// Pushes a queued message through now: into the running turn (`.steer`), or in place of it (`.interrupt`).
@@ -1317,6 +1333,11 @@ struct MateConversation: View {
 
     // MARK: Composer
 
+    /// A T3 turn is running and there is nothing to send, so the button stops it.
+    private var canStop: Bool {
+        !canSend && chat.runtime == .t3 && chat.activeRunID != nil
+    }
+
     private var canSend: Bool {
         (!chat.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !chat.draftImages.isEmpty)
     }
@@ -1412,6 +1433,21 @@ struct MateConversation: View {
                 .opacity(agentCard == nil && (composerHovered || copiedDebug) ? 1 : 0)   // the report is about the mate
                 .disabled(agentCard != nil)
                 Spacer()
+                if canStop {
+                    // Nothing typed while a turn runs: the send arrow becomes Stop, as in T3.
+                    Button { Task { await chat.stop() } } label: {
+                        Image(systemName: "stop.fill").uiFont(size: 10, weight: .bold)
+                            .foregroundStyle(Theme.accentForeground)
+                            .frame(width: 24, height: 24)
+                            .background(Theme.red, in: Circle())
+                            .opacity(chat.isStopping ? 0.5 : 1)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(chat.isStopping)
+                    .help("Stop the agent's current turn. Queued messages stay queued.")
+                    .accessibilityLabel("Stop")
+                } else {
                 Button(action: send) {
                     Image(systemName: "arrow.up").uiFont(size: 11.5, weight: .bold)
                         .foregroundStyle(canSend ? Theme.accentForeground : Theme.textFaint)
@@ -1424,6 +1460,7 @@ struct MateConversation: View {
                 .disabled(!canSend)
                 .help("Send (⏎). ⇧⏎ starts a new line.")
                 .accessibilityLabel("Send")
+                }
             }
         }
         .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 8)
