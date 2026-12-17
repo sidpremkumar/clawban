@@ -906,7 +906,36 @@ struct CardView: View, Equatable {
                         .help("Unassigned in Linear")
                 }
             }
-            if let l = card.linearIssue, URL(string: l.url) != nil {
+            if let prs = card.agent.map({ CardPRListLogic.deduplicated($0.pullRequests) }), !prs.isEmpty {
+            if prs.count == 1, let pr = prs.first {
+                Button("Open PR \(PRLogic.numberLabel(pr.number))", systemImage: "arrow.triangle.pull") {
+                    PRActions.open(pr.url)
+                }
+                Button("Open PR \(PRLogic.numberLabel(pr.number)) on GitHub") {
+                    PRActions.openOnGitHub(pr.url)
+                }
+                Button("Copy PR \(PRLogic.numberLabel(pr.number)) Link") {
+                    PRActions.copy(pr.url)
+                }
+            } else {
+                let items = prs.map { PRItem(cardID: card.id, ref: $0, details: agents.prs.details($0.url)) }
+                let sorted = PRLogic.sorted(items)
+                Menu {
+                    ForEach(sorted.prefix(CardPRListLogic.contextMenuLimit)) { item in
+                        Button(PRLogic.menuTitle(item.ref, title: item.details?.title)) {
+                            PRActions.open(item.ref.url)
+                        }
+                    }
+                    if sorted.count > CardPRListLogic.contextMenuLimit {
+                        Divider()
+                        Text("…and \(sorted.count - CardPRListLogic.contextMenuLimit) more — open card to search")
+                    }
+                } label: {
+                    Label("Pull Requests (\(prs.count))", systemImage: "arrow.triangle.pull")
+                }
+            }
+        }
+        if let l = card.linearIssue, URL(string: l.url) != nil {
                 Button { LinearOpener.open(url: l.url, identifier: l.identifier) } label: {
                     Image(systemName: "arrow.up.right.square").uiFont(size: 11).foregroundStyle(Theme.textFaint)
                 }
@@ -964,13 +993,16 @@ struct CardView: View, Equatable {
     @ViewBuilder
     private func status(_ a: CardAgent) -> some View {
         if let need {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(need.headline).fontWeight(.semibold).foregroundStyle(Theme.text)
-                if let detail = need.detail { Text(detail).lineLimit(2) }
+            VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(need.headline).fontWeight(.semibold).foregroundStyle(Theme.text)
+                    if let detail = need.detail { Text(detail).lineLimit(2) }
+                }
+                .help(need.failed
+                      ? (a.failure ?? T3Failures.genericMessage) + "\n\n" + T3Failures.suggestedFix(a.failure, branch: a.branch)
+                      : yourTurn ? YourTurn.help : need.detail ?? need.headline)
+                if !a.pullRequests.isEmpty { CardPRLine(card: card) }
             }
-            .help(need.failed
-                  ? (a.failure ?? T3Failures.genericMessage) + "\n\n" + T3Failures.suggestedFix(a.failure, branch: a.branch)
-                  : yourTurn ? YourTurn.help : need.detail ?? need.headline)
         } else if let hold = AgentHold.reason(a, column: board.columns.first { $0.id == card.columnID }?.name,
                                               nextColumn: AgentHold.nextColumn(a, board: board, autoMove: autoMove && card.movesWithAgent)) {
             // Still working (running, or T3 holds the thread, e.g. watching its PR): say why the card
@@ -980,10 +1012,13 @@ struct CardView: View, Equatable {
                 if !a.pullRequests.isEmpty { CardPRLine(card: card) }
             }
         } else if a.status.isFinishedBadly {
-            Text(a.status == .missing
-                 ? (a.effectiveRuntime == .rex ? "Pane missing in Rex" : "Thread missing in T3")
-                 : "Agent stopped (\(a.status.rawValue))")
-        } else if PRLogic.statusSummary(a.pullRequests) != nil {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(a.status == .missing
+                     ? (a.effectiveRuntime == .rex ? "Pane missing in Rex" : "Thread missing in T3")
+                     : "Agent stopped (\(a.status.rawValue))")
+                if !a.pullRequests.isEmpty { CardPRLine(card: card) }
+            }
+        } else if !a.pullRequests.isEmpty {
             CardPRLine(card: card)
         } else {
             Text("Agent finished\(a.updatedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "")")
@@ -1141,23 +1176,76 @@ struct AgentLook: Equatable {
     }
 }
 
-/// "PR #31 open, approved": the card's pull requests in words. Click for the list.
+/// "PR #31 open, approved" or "12 PRs open, 188 merged": directly linkable on the card.
+/// One PR opens on click; multiple PRs open the searchable, filterable `CardPRPopover`.
 struct CardPRLine: View {
     @Environment(AgentMonitor.self) private var agents
     var card: Card
     @State private var showing = false
+    @State private var hovering = false
 
     var body: some View {
-        let prs = card.agent?.pullRequests ?? []
-        let text = PRLogic.cardLine(prs.map { ($0, agents.prs.box($0.url).details) })
-        Button { showing.toggle() } label: {
-            Text(verbatim: text).lineLimit(2).multilineTextAlignment(.leading).contentShape(Rectangle())
+        let prs = CardPRListLogic.deduplicated(card.agent?.pullRequests ?? [])
+        let pairs = prs.map { ($0, agents.prs.box($0.url).details) }
+        let text = PRLogic.cardLine(pairs)
+        let single = prs.count == 1 ? prs[0] : nil
+        let singleDetails = single.flatMap { agents.prs.box($0.url).details }
+        let agg = PRLogic.aggregate(pairs)
+
+        Button {
+            if let single {
+                PRActions.open(single.url)
+            } else if !prs.isEmpty {
+                showing.toggle()
+            }
+        } label: {
+            HStack(alignment: .center, spacing: 4) {
+                if let single {
+                    PRStateIcon(state: PRLogic.state(single, singleDetails), size: 10)
+                } else {
+                    PRAggregateIcon(aggregate: agg, size: 10)
+                }
+                Text(verbatim: text)
+                    .underline(hovering)
+                    .foregroundStyle(hovering ? Theme.accent : Theme.textDim)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Image(systemName: single != nil ? "arrow.up.right" : "chevron.down")
+                    .uiFont(size: single != nil ? 9 : 8, weight: .semibold)
+                    .foregroundStyle(hovering ? Theme.accent : Theme.textFaint)
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(prs.count > 1 ? "Show the \(prs.count) pull requests" : "Show the pull request")
+        .pointerStyle(.link)
+        .onHover { hovering = $0 }
+        .help(helpText(single: single, details: singleDetails, count: prs.count))
+        .accessibilityLabel(text)
+        .accessibilityHint(single != nil ? "Opens pull request" : "Shows all \(prs.count) pull requests")
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             CardPRPopover(card: card).environment(agents)
         }
+        .contextMenu {
+            if let single {
+                PRRowContextMenu(ref: single)
+                Divider()
+                Button("Show PR Details…") { showing = true }
+            } else if !prs.isEmpty {
+                Button("Browse \(prs.count) Pull Requests…") { showing = true }
+            }
+        }
+    }
+
+    private func helpText(single: PullRequestRef?, details: PRDetails?, count: Int) -> String {
+        guard let single else { return "Browse all \(count) pull requests" }
+        var lines: [String] = []
+        if let title = details?.title, !title.isEmpty {
+            lines.append("\(PRLogic.numberLabel(single.number)) \(title)")
+        } else {
+            lines.append("Open PR \(PRLogic.numberLabel(single.number))")
+        }
+        lines.append(single.url)
+        return lines.joined(separator: "\n")
     }
 }
 
@@ -1298,6 +1386,35 @@ struct CardMenu: View {
         if card.canLinkLinearIssue {
             Button("Link Linear Ticket…", systemImage: "link") {
                 NotificationCenter.default.post(name: .linkLinearIssue, object: card.id)
+            }
+        }
+        if let prs = card.agent.map({ CardPRListLogic.deduplicated($0.pullRequests) }), !prs.isEmpty {
+            if prs.count == 1, let pr = prs.first {
+                Button("Open PR \(PRLogic.numberLabel(pr.number))", systemImage: "arrow.triangle.pull") {
+                    PRActions.open(pr.url)
+                }
+                Button("Open PR \(PRLogic.numberLabel(pr.number)) on GitHub") {
+                    PRActions.openOnGitHub(pr.url)
+                }
+                Button("Copy PR \(PRLogic.numberLabel(pr.number)) Link") {
+                    PRActions.copy(pr.url)
+                }
+            } else {
+                let items = prs.map { PRItem(cardID: card.id, ref: $0, details: agents.prs.details($0.url)) }
+                let sorted = PRLogic.sorted(items)
+                Menu {
+                    ForEach(sorted.prefix(CardPRListLogic.contextMenuLimit)) { item in
+                        Button(PRLogic.menuTitle(item.ref, title: item.details?.title)) {
+                            PRActions.open(item.ref.url)
+                        }
+                    }
+                    if sorted.count > CardPRListLogic.contextMenuLimit {
+                        Divider()
+                        Text("…and \(sorted.count - CardPRListLogic.contextMenuLimit) more — open card to search")
+                    }
+                } label: {
+                    Label("Pull Requests (\(prs.count))", systemImage: "arrow.triangle.pull")
+                }
             }
         }
         if let l = card.linearIssue, URL(string: l.url) != nil {
