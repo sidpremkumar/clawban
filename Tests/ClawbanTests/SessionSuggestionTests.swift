@@ -138,4 +138,50 @@ final class SessionSuggestionTests: XCTestCase {
         XCTAssertEqual(plain, [SessionSuggestion(cardID: ticket.id, kind: .similar),
                                SessionSuggestion(cardID: other.id, kind: .similar)])
     }
+
+    // MARK: - A pasted PR link
+
+    private func prCard(_ title: String, pr: Int, repo: String = "acme/web", status: AgentStatus = .running,
+                        column: ColumnRole = .inProgress, pendingArchive: Bool = false) throws -> Card {
+        var agent = CardAgent(threadID: UUID().uuidString, status: status)
+        agent.pullRequests = [PullRequestRef(number: pr, url: "https://github.com/\(repo)/pull/\(pr)", state: "open")]
+        return try card(title, agent: agent, column: column, pendingArchive: pendingArchive)
+    }
+
+    func testPastedPRLinkSuggestsTheSessionThatOpenedIt() throws {
+        let c = try prCard("Fix the export", pr: 42)
+        try prCard("Other", pr: 7)
+        let url = "https://github.com/acme/web/pull/42"
+
+        XCTAssertEqual(store.existingSessions(forPrompt: url), [SessionSuggestion(cardID: c.id, kind: .pullRequest)])
+        XCTAssertEqual(store.existingSessions(forPrompt: "  \(url)/files\n"), [SessionSuggestion(cardID: c.id, kind: .pullRequest)])
+        XCTAssertEqual(store.sessionForPastedPR(url)?.id, c.id)
+    }
+
+    func testPastedPRLinkFindsFinishedSessionsToo() throws {
+        let c = try prCard("Shipped", pr: 9, status: .completed, column: .done)
+        XCTAssertEqual(store.sessionForPastedPR("https://github.com/acme/web/pull/9")?.id, c.id)
+    }
+
+    func testPastedPRLinkIgnoresOtherReposArchivedCardsAndPlainText() throws {
+        try prCard("Elsewhere", pr: 42, repo: "acme/api")
+        try prCard("Going away", pr: 5, pendingArchive: true)
+        XCTAssertNil(store.sessionForPastedPR("https://github.com/acme/web/pull/42"))
+        XCTAssertNil(store.sessionForPastedPR("https://github.com/acme/web/pull/5"))
+        XCTAssertNil(store.sessionForPastedPR("https://github.com/acme/web/pull/404"), "No session: start a new one")
+        XCTAssertNil(store.sessionForPastedPR("see https://github.com/acme/web/pull/42 please"))
+        XCTAssertNil(store.sessionForPastedPR("refactor the billing export"))
+    }
+
+    func testSessionLinkTargetDefaultsToClawban() {
+        let key = SessionLinkTarget.key
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        UserDefaults.standard.removeObject(forKey: key)
+        XCTAssertEqual(SessionLinkTarget.current, .clawban)
+        UserDefaults.standard.set("agentApp", forKey: key)
+        XCTAssertEqual(SessionLinkTarget.current, .agentApp)
+        UserDefaults.standard.set("nonsense", forKey: key)
+        XCTAssertEqual(SessionLinkTarget.current, .clawban)
+    }
 }

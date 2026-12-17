@@ -20,6 +20,7 @@ struct SettingsView: View {
     @AppStorage(LinearOpener.targetKey) private var linearTarget = LinearOpener.Target.donzo.rawValue
     @AppStorage(PROpener.targetKey) private var prTarget = PROpener.Target.browser.rawValue
     @AppStorage(PROpener.templateKey) private var prTemplate = ""
+    @AppStorage(SessionLinkTarget.key) private var sessionLinkTarget = SessionLinkTarget.clawban.rawValue
     @AppStorage(MateInstructions.globalKey) private var mateInstructions = ""
     @State private var registering = false
     @State private var registerSteps: [MCPSetup.Step] = []
@@ -138,6 +139,19 @@ struct SettingsView: View {
                 Text(prTarget == PROpener.Target.custom.rawValue
                      ? "Placeholders: {owner} {repo} {number} {url} (URL-encoded). Falls back to GitHub if nothing handles the link."
                      : "Used by Review and Open. Right-click a PR for \"Open on GitHub\".")
+                    .uiFont(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                Picker("Open an existing session in", selection: $sessionLinkTarget) {
+                    Text("Clawban").tag(SessionLinkTarget.clawban.rawValue)
+                    Text("T3 Code / Rex").tag(SessionLinkTarget.agentApp.rawValue)
+                }
+            } header: {
+                Text("New session with a PR link")
+            } footer: {
+                Text("⌘N with a GitHub PR link, when a session already has that PR, opens it instead of starting another: "
+                     + "its chat in Clawban, or the thread in T3 Code (Rex for Rex agents).")
                     .uiFont(.caption).foregroundStyle(.secondary)
             }
 
