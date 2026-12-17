@@ -292,7 +292,7 @@ struct RexImportSheet: View {
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView {
-                            LazyVStack(alignment: .leading, spacing: 4) {
+                            VStack(alignment: .leading, spacing: 4) {
                                 ForEach(filtered) { item in
                                     paneRow(item, highlighted: item.id == currentSelection?.id)
                                         .id(item.id)

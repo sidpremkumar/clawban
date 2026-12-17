@@ -524,7 +524,7 @@ struct SidebarView: View {
 
     var body: some View {
         ScrollView(.vertical) {
-            LazyVStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 2) {
                 listContent
             }
             .padding(.horizontal, 8)
@@ -663,7 +663,7 @@ struct SidebarView: View {
             VStack(spacing: 0) {
                 Rectangle().fill(Theme.sidebarBorder).frame(height: 1)
                 ScrollView(.vertical) {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 2) {
                         if !completed.isEmpty {
                             FoldHeader(title: "Completed · \(completed.count)", collapsed: $completedCollapsed,
                                        help: "Boards you completed. Right-click one to reopen it.")

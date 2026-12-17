@@ -7,7 +7,10 @@ struct AgentSearchSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query: String
     @State private var highlighted: UUID?
+    @State private var visibleLimit = Self.windowStep
     @FocusState private var fieldFocused: Bool
+
+    private static let windowStep = 60
 
     /// `initialQuery` is a pasted link, filled in so the results show right away.
     init(initialQuery: String = "") { _query = State(initialValue: initialQuery) }
@@ -64,20 +67,37 @@ struct AgentSearchSheet: View {
         .frame(width: 620)
         .background(Theme.column)
         .onAppear { fieldFocused = true }
-        .onChange(of: query) { highlighted = nil }
+        .onChange(of: query) {
+            highlighted = nil
+            visibleLimit = Self.windowStep
+        }
     }
 
     @ViewBuilder
     private func list(_ results: [Card], current: Card?) -> some View {
+        let shown = results.count > visibleLimit ? Array(results.prefix(visibleLimit)) : results
+        let hiddenCount = results.count - shown.count
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2) {
                     if results.isEmpty {
                         Text(store.cardsWithAgents.isEmpty ? "No cards have an agent yet." : "No matching agents.")
                             .uiFont(size: 11.5).foregroundStyle(Theme.textDim).padding(.vertical, 6)
                     }
-                    ForEach(results) { card in
+                    ForEach(shown) { card in
                         row(card, highlighted: card.id == current?.id).id(card.id)
+                    }
+                    if hiddenCount > 0 {
+                        let nextBatch = min(Self.windowStep, hiddenCount)
+                        Button {
+                            visibleLimit = min(results.count, visibleLimit + Self.windowStep)
+                        } label: {
+                            Label("Show \(nextBatch) more (\(hiddenCount) hidden)", systemImage: "chevron.down")
+                                .uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textDim)
+                                .frame(maxWidth: .infinity).padding(.vertical, 6)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
             }
@@ -125,7 +145,9 @@ struct AgentSearchSheet: View {
     private func move(_ by: Int, in results: [Card]) {
         guard !results.isEmpty else { return }
         let i = results.firstIndex { $0.id == current(in: results)?.id } ?? 0
-        highlighted = results[min(max(i + by, 0), results.count - 1)].id
+        let next = min(max(i + by, 0), results.count - 1)
+        if next >= visibleLimit { visibleLimit = next + 1 }
+        highlighted = results[next].id
     }
 
     /// Like the sidebar: the agent's chat in the mate panel, else in T3 or Rex, else the card.

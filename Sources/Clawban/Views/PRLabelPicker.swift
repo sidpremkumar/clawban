@@ -149,7 +149,7 @@ struct PRLabelPicker: View {
                 Spacer(minLength: 0)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 0) {
                         ForEach(shown) { row($0) }
                     }
                     .padding(.vertical, 4)

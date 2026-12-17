@@ -275,7 +275,7 @@ struct BoardCardRefsPopover: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
-                        LazyVStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 2) {
                             ForEach(groups) { group in
                                 if showGroupHeaders {
                                     groupHeader(group, first: group.id == groups.first?.id)

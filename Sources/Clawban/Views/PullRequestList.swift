@@ -449,7 +449,7 @@ struct CardPRRow: View {
 
 /// Every PR linked to a card, cleanly linkable and scalable to hundreds of PRs:
 /// - 1–5 PRs: crisp inline linked rows, no chrome clutter.
-/// - 6+ PRs: search field, smart non-zero state filter chips, and a bounded virtualized `LazyVStack`.
+/// - 6+ PRs: search field, smart non-zero state filter chips, and a bounded windowed `VStack`.
 struct PullRequestList: View {
     enum Style {
         /// Inside `CardDetailView` (340pt wide): compact 2-line rows and a tighter scroll height.
@@ -469,7 +469,9 @@ struct PullRequestList: View {
 
     @State private var filter: CardPRFilter = .all
     @State private var query = ""
+    @State private var visibleLimit = Self.windowStep
 
+    static let windowStep = 40
     private static let placeholderCardID = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
     /// Deterministic viewport height for scrollable PR lists so popovers size predictably for 6 or 500 PRs.
@@ -523,6 +525,8 @@ struct PullRequestList: View {
             let ordered = CardPRListLogic.refreshOrder(unique) { agents.prs.details($0) }
             await agents.prs.refresh(ordered, force: unique.count <= CardPRListLogic.forceRefreshLimit)
         }
+        .onChange(of: filter) { _, _ in visibleLimit = Self.windowStep }
+        .onChange(of: query) { _, _ in visibleLimit = Self.windowStep }
     }
 
     private func header(counts: CardPRCounts, isLarge: Bool) -> some View {
@@ -645,9 +649,45 @@ struct PullRequestList: View {
                 }
                 .padding(3)
             } else {
+                let shown = visible.count > visibleLimit ? Array(visible.prefix(visibleLimit)) : visible
+                let hiddenCount = visible.count - shown.count
                 ScrollView(.vertical) {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        rows(visible, showRepo: showRepo)
+                    VStack(alignment: .leading, spacing: 0) {
+                        rows(shown, showRepo: showRepo)
+                        if hiddenCount > 0 {
+                            let nextBatch = min(Self.windowStep, hiddenCount)
+                            Rectangle()
+                                .fill(Theme.hairline.opacity(0.45))
+                                .frame(height: 0.5)
+                                .padding(.horizontal, 8)
+                            HStack(spacing: 8) {
+                                Button {
+                                    visibleLimit = min(visible.count, visibleLimit + Self.windowStep)
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "chevron.down").uiFont(size: 8.5, weight: .semibold)
+                                        Text("Show \(nextBatch) more")
+                                        if hiddenCount > nextBatch {
+                                            Text("(\(hiddenCount) hidden)").foregroundStyle(Theme.textFaint)
+                                        }
+                                    }
+                                    .uiFont(size: 11, weight: .medium)
+                                    .foregroundStyle(Theme.textDim)
+                                    .padding(.vertical, 5)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                Spacer(minLength: 0)
+                                if hiddenCount > nextBatch {
+                                    Button("Show all") { visibleLimit = visible.count }
+                                        .buttonStyle(.plain)
+                                        .uiFont(size: 11, weight: .medium)
+                                        .foregroundStyle(Theme.accent)
+                                        .padding(.vertical, 5)
+                                }
+                            }
+                            .padding(.horizontal, 8)
+                        }
                     }
                     .padding(3)
                 }
@@ -694,7 +734,7 @@ struct GHHint: View {
     }
 }
 
-/// The popover behind a card's PR link: searchable, filterable, virtualized for 1 to hundreds of PRs.
+/// The popover behind a card's PR link: searchable, filterable, windowed for 1 to hundreds of PRs.
 struct CardPRPopover: View {
     @Environment(AgentMonitor.self) private var agents
     @Environment(\.uiTextScale) private var textScale

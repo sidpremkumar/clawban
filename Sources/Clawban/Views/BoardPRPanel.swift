@@ -39,7 +39,7 @@ struct BoardPRPanel: View {
             } else {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical) {
-                        LazyVStack(alignment: .leading, spacing: 2) {
+                        VStack(alignment: .leading, spacing: 2) {
                             ForEach(groups) { g in
                                 if let card = byID[g.cardID] { groupHeader(card, first: g.cardID == groups.first?.cardID) }
                                 ForEach(g.items) { item in

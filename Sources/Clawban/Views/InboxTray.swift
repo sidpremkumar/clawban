@@ -137,7 +137,7 @@ struct InboxTray: View, Equatable {
             }
             if expanded {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 6) {
                         ForEach(waiting) { w in
                             WaitingAgentRow(agent: w, maxHeight: max(maxHeight * 0.8, 160)).id("waiting-\(w.cardID)")
                         }
@@ -552,7 +552,7 @@ struct InboxPage: View {
                 empty(recent: recent)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 18) {
                         if !waiting.isEmpty {
                             section("Agents waiting", symbol: "hand.raised.fill", count: waiting.count, tint: Theme.amber) {
                                 ForEach(waiting) { WaitingAgentRow(agent: $0, maxHeight: max(geo.size.height * 0.7, 200)) }

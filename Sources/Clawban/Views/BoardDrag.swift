@@ -106,8 +106,8 @@ final class BoardDragController {
             let gap = cardSize.height + Self.spacing
             var seenFrame = false
             for (i, cid) in list.enumerated() {
-                // Lazy columns only have frames for cards on screen. Ones before the first on-screen card are
-                // scrolled off above the pointer; the ones after the last are below it and don't count.
+                // Windowed columns only have frames for cards inside the rendered prefix. Any unmounted
+                // cards before the first framed card are above the pointer; cards past the window are below it.
                 guard var f = cardFrame(cid) else {
                     if !seenFrame { index = i + 1 }
                     continue
@@ -425,7 +425,7 @@ final class BoardFrameRegistry {
     }
 
     /// `view`'s bounds in board space, or nil if it isn't in the board's view tree. Hidden probes don't count:
-    /// a lazy column keeps some scrolled-off cards' views around hidden, and their frames may be stale.
+    /// a hidden ancestor (such as an inactive canvas or collapsed view) can carry stale frames.
     func frame(of view: NSView) -> CGRect? {
         guard let board, view.window === board.window, !view.isHiddenOrHasHiddenAncestor,
               view.ancestorShared(with: board) != nil else { return nil }
