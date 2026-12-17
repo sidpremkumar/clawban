@@ -68,8 +68,10 @@ struct BoardCanvas: View, Equatable {
     var onImportT3Session: (UUID) -> Void = { _ in }
 
     /// The last size this canvas had while active. A hidden canvas keeps it as a fixed frame, so the
-    /// window or the mate panel changing the board's width never re-lays out its columns.
-    @State private var activeSize: CGSize?
+    /// window or the mate panel changing the board's width never re-lays out its columns. Not observed: the
+    /// body reads it only when it goes hidden (which re-evaluates it anyway), so a resize of the active canvas
+    /// (each step of a mate panel drag) doesn't re-evaluate its columns and cards.
+    @State private var activeSize = ActiveSize()
     /// What a hidden canvas reads instead of the live store: a copy taken when it was hidden, so the
     /// agent polling that mutates `AppStore.data` every few seconds doesn't re-evaluate it.
     @State private var frozenStore: AppStore?
@@ -132,10 +134,10 @@ struct BoardCanvas: View, Equatable {
         // The clear base takes whatever room the board has; the content hangs off it, so a fixed-size
         // hidden canvas never changes the size the parent sees.
         Color.clear
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { Perf.hit("geo.activeSize"); if isActive { activeSize = $0 } }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { Perf.hit("geo.activeSize"); if isActive { activeSize.size = $0 } }
             .overlay(alignment: .topLeading) {
                 content
-                    .frame(width: isActive ? nil : activeSize?.width, height: isActive ? nil : activeSize?.height)
+                    .frame(width: isActive ? nil : activeSize.size?.width, height: isActive ? nil : activeSize.size?.height)
             }
             .environment(store)
             .environment(\.canvasActive, isActive)
@@ -231,6 +233,13 @@ struct BoardCanvas: View, Equatable {
             .contentShape(Rectangle())
             .onTapGesture { if store.selectedCardID != nil { store.selectedCardID = nil } }
     }
+}
+
+/// A canvas's last size while active (see `BoardCanvas.activeSize`): a plain reference, so writing it re-evaluates
+/// nothing.
+@MainActor
+final class ActiveSize {
+    var size: CGSize?
 }
 
 /// Hosts a board canvas in its own `NSHostingView`, i.e. its own view graph. Hidden canvases then cost

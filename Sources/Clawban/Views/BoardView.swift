@@ -15,8 +15,9 @@ struct BoardView: View {
     @State private var prPanelOpen = false
     @State private var panelLayout = CardPanelLayout()
     /// The mate panel's measured width (divider included) and its board, while it is shown and, after it
-    /// closes, until it has slid out (see `mateInset`).
-    @State private var mateRoom: MateRoom?
+    /// closes, until it has slid out (see `MateInset`). Only `MateInset` reads it, so a drag re-evaluates
+    /// the padding, not this body (and with it the selected canvas).
+    @State private var mateRoom = MateRoomBox()
     @State private var quickTaskOpen = false
     @State private var canvasSheetOpen = false
     @State private var importTarget: ColumnTarget?
@@ -30,15 +31,9 @@ struct BoardView: View {
     @State private var switchThreadTarget: PRLabelsTarget?
     @State private var resyncOpen = false
 
-    /// The room the selected canvas leaves on its trailing edge for the mate panel, which sits beside the
-    /// board in it, never over it. The room never animates (that would re-lay out the board every frame): on open
-    /// the board narrows at once and the panel slides into the room; on close the panel slides out of it and the
-    /// board widens once it has gone. Before the panel is measured, the board's saved width, so the first open
-    /// doesn't snap a frame late.
-    private var mateInset: CGFloat {
-        if let room = mateRoom, room.board == board.id { return room.width }
-        guard store.matePanelOpen else { return 0 }
-        return PanelWidth.mate.clamp(store.matePanelWidth(for: board.id), available: panelLayout.safe.width) + 1
+    /// The room the selected canvas leaves on its trailing edge for the mate panel (see `MateInset`).
+    private func mateInset(active: Bool = true) -> MateInset {
+        MateInset(board: board.id, room: mateRoom, layout: panelLayout, active: active)
     }
     /// The mate takes the window instead of the board (`MatePanelState.fullView`), once the board has a mate.
     private var showsFullView: Bool { board.mate != nil && store.matePanel(for: board.id).fullView }
@@ -67,7 +62,7 @@ struct BoardView: View {
             // is too big; the card panel docks to this area (minus the mate panel), clipped to the safe frame.
             .background {
                 Color.clear
-                    .padding(.trailing, mateInset)
+                    .modifier(mateInset())
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.canvas"); panelLayout.canvas = $0 }
             }
             .transaction(value: store.matePanelOpen) { $0.animation = nil }
@@ -77,7 +72,7 @@ struct BoardView: View {
                         .frame(maxHeight: .infinity)
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { [boardID = board.id] w in
                             Perf.hit("geo.mateWidth")
-                            mateRoom = MateRoom(board: boardID, width: w)
+                            mateRoom.room = MateRoom(board: boardID, width: w)
                         }
                         .transition(.move(edge: .trailing))
                 }
@@ -88,9 +83,9 @@ struct BoardView: View {
             }
             .task(id: store.matePanelOpen) {
                 // Closed: keep the room until the panel has slid out of it.
-                guard !store.matePanelOpen, mateRoom != nil else { return }
+                guard !store.matePanelOpen, mateRoom.room != nil else { return }
                 try? await Task.sleep(for: Self.mateSlide)
-                if !Task.isCancelled, !store.matePanelOpen { mateRoom = nil }
+                if !Task.isCancelled, !store.matePanelOpen { mateRoom.room = nil }
             }
         .background(Theme.canvas)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.safe"); panelLayout.safe = $0 }
@@ -113,7 +108,7 @@ struct BoardView: View {
             if prPanelOpen { prPanelOpen = false }
             addRequest = nil
             // The new board's panel (open or not) is its own; a panel sliding out on the old one doesn't hold room.
-            if mateRoom?.board != board.id { mateRoom = nil }
+            if mateRoom.room?.board != board.id { mateRoom.room = nil }
             // A notification's bar belongs to the board it opened.
             if let landing = store.landing, landing.boardID != board.id { store.landing = nil }
             if let spot = store.spotlight, spot.boardID != board.id { store.spotlight = nil }
@@ -271,8 +266,7 @@ struct BoardView: View {
                             .tint(themes.palette.accent))
                     // Outside the hosting view, so the canvas takes its new size in the same layout pass as
                     // the panel, not whenever the hosted graph next updates.
-                    .padding(.trailing, active ? mateInset : 0)
-                    .animation(nil, value: mateInset)
+                    .modifier(mateInset(active: active))
                     .opacity(active ? 1 : 0)
                     .allowsHitTesting(active)
                     .accessibilityHidden(!active)
@@ -419,6 +413,41 @@ struct ArrivalRing: View {
                 }
                 withAnimation(.easeOut(duration: 0.8)) { gone = true }
             }
+    }
+}
+
+/// Where the board view keeps its `MateRoom`: a reference, so setting it re-evaluates only what reads it.
+@MainActor @Observable
+private final class MateRoomBox {
+    var room: MateRoom?
+}
+
+/// The room the selected canvas leaves on its trailing edge for the mate panel, which sits beside the board in it,
+/// never over it. The room never animates (that would re-lay out the board every frame): on open the board narrows
+/// at once and the panel slides into the room; on close the panel slides out of it and the board widens once it has
+/// gone. Before the panel is measured, the board's saved width, so the first open doesn't snap a frame late.
+/// A modifier, so the room changing (every step of a resize drag) re-evaluates this padding and not the board
+/// view's body, which would rebuild the selected canvas's columns and cards each time.
+private struct MateInset: ViewModifier {
+    @Environment(AppStore.self) private var store
+    var board: UUID
+    var room: MateRoomBox
+    var layout: CardPanelLayout
+    /// False on a hidden canvas: no room, and nothing read.
+    var active = true
+
+    private var inset: CGFloat {
+        guard active else { return 0 }
+        if let room = room.room, room.board == board { return room.width }
+        guard store.matePanelOpen else { return 0 }
+        return PanelWidth.mate.clamp(store.matePanelWidth(for: board), available: layout.safe.width) + 1
+    }
+
+    func body(content: Content) -> some View {
+        let inset = inset
+        content
+            .padding(.trailing, inset)
+            .animation(nil, value: inset)
     }
 }
 
