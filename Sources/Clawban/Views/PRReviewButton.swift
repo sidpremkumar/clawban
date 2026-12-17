@@ -21,6 +21,7 @@ extension PRLogic {
         guard prs.count == 1 else { return "Choose which of \(prs.count) open PRs to review" }
         let place = switch target {
         case .browser: "in the browser"
+        case .linearApp: "in Linear"
         case .donzoCode: "in Donzo Code"
         case .custom: "with your custom link (Settings)"
         }

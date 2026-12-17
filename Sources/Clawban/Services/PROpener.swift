@@ -4,7 +4,7 @@ import Foundation
 /// Where "Review" / "Open" on a pull request goes. Pure mapping plus a thin NSWorkspace wrapper.
 enum PROpener {
     enum Target: String, CaseIterable {
-        case browser, donzoCode, custom
+        case browser, linearApp, donzoCode, custom
     }
 
     static let targetKey = "prOpenTarget"
@@ -31,6 +31,8 @@ enum PROpener {
         switch target {
         case .browser:
             mapped = original
+        case .linearApp:
+            mapped = URL(string: "\(LinearOpener.linearScheme)://linear.app/review/\(p.owner)/\(p.repo)/pull/\(p.number)")
         case .donzoCode:
             mapped = URL(string: "\(donzoScheme)://pr/\(p.owner)/\(p.repo)/\(p.number)")
         case .custom:
@@ -54,8 +56,13 @@ enum PROpener {
         return NSWorkspace.shared.urlForApplication(toOpen: u) != nil
     }
 
+    /// Default when the user hasn't picked a target: Linear app if installed, else browser.
+    static func defaultTarget(linearAppInstalled: Bool = LinearOpener.linearAppInstalled) -> Target {
+        linearAppInstalled ? .linearApp : .browser
+    }
+
     static var currentTarget: Target {
-        Target(rawValue: UserDefaults.standard.string(forKey: targetKey) ?? "") ?? .browser
+        Target(rawValue: UserDefaults.standard.string(forKey: targetKey) ?? "") ?? defaultTarget()
     }
 
     /// Opens a PR per the user's setting.

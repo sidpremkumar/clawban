@@ -18,7 +18,7 @@ struct SettingsView: View {
     @State private var showKey = false
     @State private var t3ProjectCount = 0
     @AppStorage(LinearOpener.targetKey) private var linearTarget = LinearOpener.defaultTarget().rawValue
-    @AppStorage(PROpener.targetKey) private var prTarget = PROpener.Target.browser.rawValue
+    @AppStorage(PROpener.targetKey) private var prTarget = PROpener.defaultTarget().rawValue
     @AppStorage(PROpener.templateKey) private var prTemplate = ""
     @AppStorage(SessionLinkTarget.key) private var sessionLinkTarget = SessionLinkTarget.clawban.rawValue
     @AppStorage(MateInstructions.globalKey) private var mateInstructions = ""
@@ -132,6 +132,8 @@ struct SettingsView: View {
 
             Section {
                 Picker("Open pull requests in", selection: $prTarget) {
+                    Text(LinearOpener.linearAppInstalled ? "Linear app" : "Linear app (not installed)")
+                        .tag(PROpener.Target.linearApp.rawValue)
                     Text("Browser").tag(PROpener.Target.browser.rawValue)
                     Text(PROpener.donzoInstalled ? "Donzo Code" : "Donzo Code (not installed)")
                         .tag(PROpener.Target.donzoCode.rawValue)

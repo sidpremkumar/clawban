@@ -10,6 +10,21 @@ final class PROpenerTests: XCTestCase {
         XCTAssertEqual(PROpener.destination(for: pr, target: .browser, hasHandler: yes)?.absoluteString, pr)
     }
 
+    func testLinearAppMapping() {
+        let expected = "linear://linear.app/review/acme/widgets/pull/42"
+        for u in [pr, pr + "/files?x=1#y"] {
+            XCTAssertEqual(PROpener.destination(for: u, target: .linearApp, hasHandler: yes)?.absoluteString, expected, u)
+        }
+        XCTAssertEqual(PROpener.destination(for: pr, target: .linearApp, hasHandler: no)?.absoluteString, pr)
+        XCTAssertEqual(PROpener.destination(for: "https://gitlab.com/a/b/pull/1", target: .linearApp, hasHandler: yes)?.absoluteString,
+                       "https://gitlab.com/a/b/pull/1")
+    }
+
+    func testDefaultTargetPrefersLinearAppWhenInstalled() {
+        XCTAssertEqual(PROpener.defaultTarget(linearAppInstalled: true), .linearApp)
+        XCTAssertEqual(PROpener.defaultTarget(linearAppInstalled: false), .browser)
+    }
+
     func testDonzoMapping() {
         XCTAssertEqual(PROpener.destination(for: pr, target: .donzoCode, hasHandler: yes)?.absoluteString,
                        "donzo-code://pr/acme/widgets/42")
