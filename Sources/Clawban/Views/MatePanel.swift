@@ -1296,6 +1296,7 @@ struct MateConversation: View {
         let digest = agents.digestDebug(boardID: board.id)
         let reachable = agents.t3Reachable, rexReachable = agents.rexReachable, can = agents.canMessageThreads()
         let ghPausedUntil = agents.prs.pausedUntil
+        let prEvents = agents.prEvents
         let isRexBoard = board.rex != nil || board.mate?.effectiveRuntime == .rex
         let rexMate = board.mate?.rex
         let rexTelemetry = agents.rexRuntime?.telemetry
@@ -1314,7 +1315,8 @@ struct MateConversation: View {
                 rexTelemetryTier: isRexBoard ? (hookSnap != nil ? "Tier 1 (hook)" : "Tier 3 (poll)") : nil,
                 rexHookUpdatedAt: hookSnap?.updatedAt,
                 codexTrustStatus: codexTrust,
-                ghPausedUntil: ghPausedUntil))
+                ghPausedUntil: ghPausedUntil,
+                prEvents: prEvents))
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             copiedDebug = true

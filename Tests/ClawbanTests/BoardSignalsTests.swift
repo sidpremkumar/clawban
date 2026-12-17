@@ -145,6 +145,32 @@ final class BoardSignalsTests: XCTestCase {
         XCTAssertEqual(sent.items.count, 1, sent.items.map(\.text).joined(separator: "\n"))
     }
 
+    func testMergeSentToTheMinionIsLoggedForTheDebugReport() async throws {
+        let (store, monitor, _, _, card) = try setUp()
+        monitor.prDetailsChanged(old: details(), new: details(state: "merged"))
+        XCTAssertEqual(monitor.prEvents.entries.map(\.outcome), [.queued])
+        try await flush(monitor)
+        let entry = try XCTUnwrap(monitor.prEvents.entries.first)
+        XCTAssertEqual(entry.number, 42)
+        XCTAssertEqual(entry.what, "merged")
+        XCTAssertEqual(entry.threadID, "minion-1")
+        XCTAssertEqual(entry.outcome, .delivered)
+        let board = try XCTUnwrap(store.board(card.boardID))
+        let lines = monitor.prEvents.report(roles: ["minion-1": "minion", "mate-1": "mate"], now: Date())
+        XCTAssertTrue(lines[0].hasPrefix("- #42 merged → minion"), lines[0])
+        XCTAssertTrue(lines[0].hasSuffix("· card · delivered"), lines[0])
+        XCTAssertEqual(board.minion?.threadID, "minion-1")
+    }
+
+    func testFailedSendIsLoggedAsFailed() async throws {
+        let (_, monitor, _, _, _) = try setUp()
+        monitor.sendToThread = { _, _ in throw URLError(.cannotConnectToHost) }
+        monitor.prDetailsChanged(old: details(), new: details(review: .approved))
+        try await flush(monitor)
+        XCTAssertEqual(monitor.prEvents.entries.map(\.what), ["approved"])
+        XCTAssertEqual(monitor.prEvents.entries.map(\.outcome), [.failed])
+    }
+
     func testHandsOffCardsKeepPRChangesFromTheMinion() async throws {
         let (_, monitor, sent, _, _) = try setUp(handsOff: true)
         monitor.prDetailsChanged(old: details(), new: details(review: .approved))
