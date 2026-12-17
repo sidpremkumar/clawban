@@ -886,8 +886,8 @@ struct SuggestedMateRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             Button("Make Board and Start Mate…", action: open)
-            if let url = project.url.flatMap(URL.init(string:)) {
-                Button("Open in Linear") { NSWorkspace.shared.open(url) }
+            if let url = project.url, URL(string: url) != nil {
+                Button("Open in Linear") { LinearOpener.open(url: url) }
             }
             Divider()
             Button("Don't Suggest") { suggested.dismiss(project.id) }

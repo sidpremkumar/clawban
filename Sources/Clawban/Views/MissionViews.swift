@@ -431,8 +431,8 @@ struct MissionLinearRow: View {
 
     @ViewBuilder private var status: some View {
         if mission.syncToLinear, let ml = mission.linear {
-            if let s = ml.url, let url = URL(string: s) {
-                Button { NSWorkspace.shared.open(url) } label: {
+            if let s = ml.url, URL(string: s) != nil {
+                Button { LinearOpener.open(url: s) } label: {
                     Text("Linear milestone: \(ml.pushedName) ↗").uiFont(size: 11).foregroundStyle(Theme.accent)
                 }
                 .buttonStyle(.plain).help("Open the project in Linear")
