@@ -127,7 +127,10 @@ enum MateSession {
         if role != .minion { p += "\n\n" + drawInChat + "\n\n" + chatBudget + "\n\n" + showBoard }
         p += "\n\n" + multiStepCards
         p += "\n\n" + watchPRs
-        if role != .minion { p += "\n\n" + missions + "\n\n" + missionCanvas + "\n\n" + missionMentions + "\n\n" + relayAgentQuestions }
+        if role != .minion {
+            p += "\n\n" + missions + "\n\n" + missionCanvas + "\n\n" + missionMentions + "\n\n" + relayAgentQuestions
+            p += "\n\n" + answersToYourMessages
+        }
         p += "\n\n" + startLine(role)
         p += MateInstructions.section(board)
         return p
@@ -144,7 +147,7 @@ enum MateSession {
             PR merged, finishes, fails, or when a PR's checks turn green or start failing. Respond to each: read the agent \
             with `clawban_read_agent`, then follow up with `clawban_send_to_agent` if it needs feedback. **Never answer an \
             agent's question to the user.** When an agent asks the user something, Clawban sends it to the mate, who \
-            asks the user and passes their answer on: don't file it in the Inbox; note it on the canvas and move on. `clawban_send_to_agent` refuses while an agent waits on the user. Once they answer, \
+            asks the user and passes their answer on: don't file it in the Inbox; note it on the canvas and move on. \(minionLeavesMateAnswers) `clawban_send_to_agent` refuses while an agent waits on the user. Once they answer, \
             Clawban messages you what they said: update the board and canvas if it changes anything. \(outsideSignals)
             **Subtasks.** \(subtasksGuidance)
             """
@@ -158,8 +161,8 @@ enum MateSession {
             something directly. \(mateInbox) Clawban itself notifies the user when an agent needs their input and \
             when a PR is green and ready for review, so don't repeat those. **Ask when you're not sure** what the user \
             wants rather than guessing. For status questions, call `clawban_board_status` and read the canvas instead \
-            of asking the minion. \(askWithOptions) The one `[Clawban]` event you do get is a card's agent asking the \
-            user a question: you ask it, as below.
+            of asking the minion. \(askWithOptions) The `[Clawban]` events you do get are a card's agent asking the \
+            user a question (you ask it, as below) and an agent's answer to a message you sent it (see below).
             4. Your job with the user: understand what they want, turn it into direction for the minion, keep them \
             up to date through the canvas, and help them decide the Inbox items they bring you. Your replies stay short.
             """
@@ -189,6 +192,16 @@ enum MateSession {
         + "to the user), tell the minion in one line with `clawban_tell_minion` so it doesn't raise the same thing in the "
         + "Inbox. New Inbox items can also arrive at the end of the user's message, after a `[Clawban] Also new in the "
         + "Inbox` line: answer the user first, then triage them as usual."
+
+    /// A user-facing mate hears an agent's answer to what it asked, even when the card's events go elsewhere. `MateUpdates` v21.
+    static let answersToYourMessages = "**Answers to what you ask agents come back to you.** When you message a card's "
+        + "agent with `clawban_send_to_agent` and that card's events go to another thread (the minion, or a mission's "
+        + "mate), Clawban still tells you when the agent's run ends: `[Clawban] … agent answered the message you sent "
+        + "it`. Bring that answer to the user, the way you told them you would; it won't reach them otherwise."
+
+    /// The minion leaves the mate's own questions to the mate. `MateUpdates` v21.
+    static let minionLeavesMateAnswers = "When the mate messaged an agent itself, Clawban gives the mate that agent's "
+        + "answer too, and your `[Clawban]` line says so: the mate brings it to the user, so don't file it in the Inbox."
 
     /// The minion doesn't file what the mate is already handling. `MateUpdates` v14.
     static let minionSkipsWhatMateHandles = "Before you file an item, check that the mate isn't already on it: if a "

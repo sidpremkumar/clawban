@@ -247,6 +247,36 @@ struct MateNotifications {
         }
     }
 
+    /// The events that end a run an asker waits on: its answer (or its question), or the run stopping or failing.
+    static func endsWaitForReply(_ event: MateEvent) -> Bool {
+        switch event {
+        case .completed, .needsInput, .stopped, .failed: return true
+        default: return false
+        }
+    }
+
+    /// For the thread that messaged the agent (`clawban_send_to_agent`) while its events go to another thread (the
+    /// minion, or a mission's mate): the run that followed has ended. Nil for events that don't end it, and for
+    /// `.needsInput`, which already goes to the thread that talks with the user.
+    static func replyForAsker(_ event: MateEvent) -> String? {
+        switch event {
+        case .completed(let m):
+            return "agent answered the message you sent it" + (m.map { " — \"\(oneLine($0, limit: 1500))\"" } ?? "")
+                + ". You asked it, so bring the answer to the user: read it in full first (`clawban_read_agent`; the quote "
+                + "may be cut). If it's still on an earlier task and hasn't got to your message, say so and wait for the "
+                + "next one. The board's events still go to the minion, which handles the board side"
+        case .stopped, .failed:
+            return describe(event) + ". You were waiting on its answer to the message you sent it: tell the user it "
+                + "didn't answer, and send it on again if it should retry"
+        default:
+            return nil
+        }
+    }
+
+    /// Added to the events thread's line when the asker has been given the agent's answer.
+    static let askerHasTheReply = " The mate sent this agent that message and has been given its answer to pass to "
+        + "the user: don't put it in the Inbox; update the board and canvas if it changes anything"
+
     /// One line per card event, e.g. `[Clawban] PLA-1 "Title": agent needs your input — "…". Card: clawban://card/<id>.`
     static func line(for card: Card, _ event: MateEvent) -> String {
         line(for: card, text: describe(event, runtime: card.agent?.effectiveRuntime ?? .t3))
