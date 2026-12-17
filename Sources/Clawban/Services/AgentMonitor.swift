@@ -28,6 +28,8 @@ final class AgentMonitor {
     /// Mate messages waiting to be batched, per mate thread id.
     @ObservationIgnored private var mateOutbox: [String: [String]] = [:]
     @ObservationIgnored private var mateFlush: Task<Void, Never>?
+    /// PR events sent to mates and minions since launch, for the debug report (`MateDebug`).
+    @ObservationIgnored private(set) var prEvents = PREventLog()
     /// PRs that were already on cards when the app launched: their first fetch only records a baseline, so a PR that
     /// was green (or red) before Clawban started isn't announced again after every launch.
     @ObservationIgnored private var startupPRs: Set<String> = []
@@ -727,7 +729,10 @@ final class AgentMonitor {
         guard let board = store.board(boardID) else { return "No such board." }
         let plan = BoardCompletion.plan(board: board, cards: store.cards(in: boardID))
         store.setCompleted(true, boardID: boardID)
-        for thread in plan.coordinatorThreads { mateOutbox[thread] = nil }
+        for thread in plan.coordinatorThreads {
+            mateOutbox[thread] = nil
+            prEvents.set(prEvents.queued(for: thread), .dropped)
+        }
         let t3Coordinators = [board.mate, board.minion].compactMap { $0 }.filter { $0.effectiveRuntime == .t3 }.map(\.threadID)
         let hasT3Cards = plan.cardIDs.contains { store.card($0)?.agent?.effectiveRuntime == .t3 }
         if (!t3Coordinators.isEmpty || hasT3Cards), let error = await connectIfNeeded() {
@@ -1687,6 +1692,7 @@ final class AgentMonitor {
                 mateOutbox[talker, default: []].append(MateNotifications.line(for: card, event))
             } else {
                 lines.append(MateNotifications.line(for: card, event))
+                prEvents.add(at: now(), threadID: mate, event: event)
             }
         }
         if !lines.isEmpty { mateOutbox[mate, default: []] += lines }
@@ -1717,7 +1723,7 @@ final class AgentMonitor {
         }
         guard let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent),
               !isWatched(new.url, by: mate) else { return }
-        queueForMate(mate, MateNotifications.line(for: card, event))
+        queueForMate(mate, MateNotifications.line(for: card, event), event: event)
     }
 
     /// Syncs authoritative GitHub `PRDetails.state` (`open`/`merged`/`closed`) onto Rex `CardAgent.pullRequests`
@@ -1760,13 +1766,14 @@ final class AgentMonitor {
         let ref = agent.pullRequests.first { $0.url == new.url } ?? PullRequestRef(number: new.number, url: new.url)
         if set.merged {
             if mateState.claimMerged(cardID: card.id, threadID: agent.threadID, number: ref.number) {
-                queueForMate(mate, MateNotifications.line(for: card, .prMerged(ref)))
+                queueForMate(mate, MateNotifications.line(for: card, .prMerged(ref)), event: .prMerged(ref))
             }
             return
         }
         guard !PRChange.isWatched(ref.number, by: agent) else { return }
         for change in set.changes {
-            queueForMate(mate, MateNotifications.line(for: card, .prChanged(ref, title: new.title, change)))
+            let event = MateEvent.prChanged(ref, title: new.title, change)
+            queueForMate(mate, MateNotifications.line(for: card, event), event: event)
         }
     }
 
@@ -1811,7 +1818,7 @@ final class AgentMonitor {
             let event = announceReady(card: card, ref: ref, details: d)
             if let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent),
                !isWatched(url, by: mate) {
-                queueForMate(mate, MateNotifications.line(for: card, event))
+                queueForMate(mate, MateNotifications.line(for: card, event), event: event)
             }
         }
     }
@@ -1898,6 +1905,11 @@ final class AgentMonitor {
                 }
             }
             watchSending.subtract(keys)
+            for item in items {
+                prEvents.add(at: now(), threadID: thread, number: item.watch.number,
+                             what: PRWatches.changes(from: item.watch.lastReported, to: item.snapshot).map(\.text).joined(separator: ", "),
+                             via: .watch, outcome: ok ? .delivered : .failed)
+            }
             for (item, key) in zip(items, keys) {
                 guard ok else { watchFailedAt[key] = now(); continue }
                 watchFailedAt[key] = nil
@@ -1977,8 +1989,10 @@ final class AgentMonitor {
         }
     }
 
-    private func queueForMate(_ mate: String, _ line: String) {
+    /// Queue `line` for `mate`; `event`, when it's about a PR, is also recorded in `prEvents`.
+    private func queueForMate(_ mate: String, _ line: String, event: MateEvent? = nil) {
         mateOutbox[mate, default: []].append(line)
+        if let event { prEvents.add(at: now(), threadID: mate, event: event) }
         scheduleMateFlush()
     }
 
@@ -2011,27 +2025,38 @@ final class AgentMonitor {
         let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime
         for (thread, lines) in outbox where !lines.isEmpty {
             let message = MateNotifications.message(lines: lines)
+            let prIDs = prEvents.queued(for: thread)
             if let rexLink = rexCoordinator(for: thread) {
-                guard let rexRuntime else { continue }
+                guard let rexRuntime else { prEvents.set(prIDs, .dropped); continue }
+                prEvents.set(prIDs, .sending)
                 let nonce = PromptFraming.randomNonce()
                 let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(message, nonce: nonce)
-                Task.detached {
+                Task.detached { [weak self] in
                     do {
                         try await rexRuntime.sendToCoordinator(rexLink, message: framed, automated: true)
+                        await self?.settlePREvents(prIDs, .delivered)
                     } catch {
                         Self.log.error("Deferred/blocked Rex mate update for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                        await self?.settlePREvents(prIDs, .failed)
                     }
                 }
             } else {
-                Task.detached {
+                prEvents.set(prIDs, .sending)
+                Task.detached { [weak self] in
                     do {
                         try await send(thread, message)
+                        await self?.settlePREvents(prIDs, .delivered)
                     } catch {
                         Self.log.error("Couldn't notify mate thread \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                        await self?.settlePREvents(prIDs, .failed)
                     }
                 }
             }
         }
+    }
+
+    private func settlePREvents(_ ids: [UUID], _ outcome: PREventLog.Outcome) {
+        prEvents.set(ids, outcome)
     }
 
     /// Auto-move as the agent progresses. (Notifications are `notifyChanges`.)

@@ -18,6 +18,8 @@ enum MateDebug {
         var rexHookUpdatedAt: Date? = nil
         var codexTrustStatus: RexHookInstaller.CodexTrustStatus? = nil
         var ghPausedUntil: Date? = nil
+        /// PR events Clawban sent to mates and minions since it started (`AgentMonitor.prEvents`).
+        var prEvents: PREventLog? = nil
     }
 
     static func clip(_ s: String, _ n: Int = 220) -> String {
@@ -83,6 +85,14 @@ enum MateDebug {
             out.append("    created \(ago(item.createdAt, c.now)) · digested \(ago(item.digestedAt, c.now)) · notified \(ago(item.notifiedAt, c.now))"
                        + (item.discussedAt != nil ? " · discussed \(ago(item.discussedAt, c.now))" : "")
                        + (item.resolution.map { " · resolution: \(clip($0, 100))" } ?? ""))
+        }
+        if let log = c.prEvents {
+            var roles: [String: String] = [:]
+            if let m = board.mate?.threadID { roles[m] = "mate" }
+            if let n = board.minion?.threadID { roles[n] = "minion" }
+            out.append("")
+            out.append("PR events sent (newest first):")
+            out += log.report(roles: roles, now: c.now)
         }
         out.append("")
         out.append("last chat items (this thread):")
