@@ -706,6 +706,16 @@ final class AppStore {
         save()
     }
 
+    /// Sets or clears a column's custom color override (local to Clawban; Linear sync leaves it alone).
+    func setColumnColor(_ columnID: UUID, boardID: UUID, hex: String?) {
+        let normalized = HexColor.normalize(hex)
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              let c = live.boards[i].columns.firstIndex(where: { $0.id == columnID }),
+              live.boards[i].columns[c].customColorHex != normalized else { return }
+        live.boards[i].columns[c].customColorHex = normalized
+        save()
+    }
+
     /// Changes a board's watched PRs; saves only when they changed.
     func updatePRWatches(boardID: UUID, _ change: (inout [PRWatch]) -> Void) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }

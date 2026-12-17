@@ -507,6 +507,8 @@ final class ThemeStore {
 
     static let selectionDefaultsKey = "clawbanThemeSelection"
     static let appearanceDefaultsKey = "clawbanAppearanceMode"
+    static let syncLinearStatusColorsKey = "clawbanSyncLinearStatusColors"
+    static let customRoleColorsKey = "clawbanCustomRoleColors"
     static let syncSelection = "sync"
 
     /// `"sync"` (mirror T3 Code), `"clawban-classic"`, or any built-in / custom T3 theme id (`"iris"`, `"grove"`, …).
@@ -525,6 +527,50 @@ final class ThemeStore {
             defaults.set(appearanceMode.rawValue, forKey: Self.appearanceDefaultsKey)
             recomputePalette()
         }
+    }
+
+    /// Whether columns mirroring Linear workflow states use Linear's state color when available (on by default).
+    /// Per-column custom colors always win over synced colors.
+    var syncLinearStatusColors: Bool {
+        didSet {
+            guard syncLinearStatusColors != oldValue else { return }
+            defaults.set(syncLinearStatusColors, forKey: Self.syncLinearStatusColorsKey)
+            revision += 1
+        }
+    }
+
+    /// User-customized default hex colors per status role (Settings → Appearance).
+    private(set) var customRoleColors: [ColumnRole: String] = [:]
+
+    var hasCustomRoleColors: Bool { !customRoleColors.isEmpty }
+
+    func customRoleColorHex(for role: ColumnRole) -> String? { customRoleColors[role] }
+
+    func setCustomRoleColor(_ hex: String?, for role: ColumnRole) {
+        let normalized = HexColor.normalize(hex)
+        guard customRoleColors[role] != normalized else { return }
+        if let normalized {
+            customRoleColors[role] = normalized
+        } else {
+            customRoleColors.removeValue(forKey: role)
+        }
+        persistCustomRoleColors()
+    }
+
+    func resetCustomRoleColors() {
+        guard !customRoleColors.isEmpty else { return }
+        customRoleColors = [:]
+        persistCustomRoleColors()
+    }
+
+    private func persistCustomRoleColors() {
+        if customRoleColors.isEmpty {
+            defaults.removeObject(forKey: Self.customRoleColorsKey)
+        } else {
+            let raw = Dictionary(uniqueKeysWithValues: customRoleColors.map { ($0.key.rawValue, $0.value) })
+            defaults.set(raw, forKey: Self.customRoleColorsKey)
+        }
+        revision += 1
     }
 
     private(set) var palette: ThemePalette = .classic
@@ -569,6 +615,17 @@ final class ThemeStore {
         self.selection = defaults.string(forKey: Self.selectionDefaultsKey) ?? Self.syncSelection
         self.appearanceMode = defaults.string(forKey: Self.appearanceDefaultsKey)
             .flatMap(AppearanceMode.init(rawValue:)) ?? .system
+        self.syncLinearStatusColors = defaults.object(forKey: Self.syncLinearStatusColorsKey) == nil
+            ? true : defaults.bool(forKey: Self.syncLinearStatusColorsKey)
+        if let saved = defaults.dictionary(forKey: Self.customRoleColorsKey) as? [String: String] {
+            var parsed: [ColumnRole: String] = [:]
+            for (k, v) in saved {
+                if let role = ColumnRole(rawValue: k), let hex = HexColor.normalize(v) {
+                    parsed[role] = hex
+                }
+            }
+            self.customRoleColors = parsed
+        }
         if readInitial {
             self.t3Snapshot = T3ThemeReader.read(paths: paths)
         }

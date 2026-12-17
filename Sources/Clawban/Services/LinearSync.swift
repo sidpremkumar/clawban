@@ -237,13 +237,14 @@ final class LinearSync {
                 var c = col
                 c.name = s.name
                 c.role = ColumnRole(linearType: s.type, name: s.name)
-                c.colorHex = s.color ?? c.colorHex  // the MCP server sends no colors: keep the last known one
+                // Keep the last known Linear color when a backend (like MCP) omits colors; customColorHex stays untouched.
+                if let hex = HexColor.normalize(s.color) { c.colorHex = hex }
                 return c
             }
             for (k, s) in states.enumerated() where !columns.contains(where: { $0.linearStateID == s.id }) {
                 let role = ColumnRole(linearType: s.type, name: s.name)
                 let new = BoardColumn(name: s.name, role: role, linearStateID: s.id,
-                                      colorHex: s.color, hidden: role == .canceled)
+                                      colorHex: HexColor.normalize(s.color), hidden: role == .canceled)
                 // States are visited in Linear's order, so earlier new states are already placed.
                 let after = states[..<k].reversed().lazy
                     .compactMap { p in columns.firstIndex { $0.linearStateID == p.id } }.first
