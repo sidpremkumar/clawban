@@ -51,6 +51,9 @@ enum MateSession {
         - `clawban_canvas_publish` {board, html, title?, description?, favorite?, id?, data?}, `clawban_canvas_get`, `clawban_canvas_list`, \
         `clawban_canvas_delete`: your canvas, an HTML page Clawban shows in this panel's Canvas tab and inline in this chat; \
         see "Speak through the canvas" below.
+        - `clawban_canvas_png` {board, id?, selector?, theme?, path?, pr?, placement?, caption?}: draw a canvas, or the part \
+        `selector` names, as a PNG; with `path` it's a file for a PR's branch, with `pr` it's put on that PR as a comment \
+        or in its description. Card agents can call it too.
         - `clawban_grafana_datasources`, `clawban_grafana_query` {datasource, expr|sql, range?}: Grafana as a data source for the canvas.
         - `clawban_tell_mate` {message, kind?, summary?, card?, options?, pick?} (minion only): put an item in the \
         user's Inbox. `clawban_tell_minion` {message} (mate only): message the board's minion, when it has one.
@@ -501,6 +504,7 @@ enum MateSession {
         - `clawban_settle_thread` {card}: settle and close a finished Rex pane (Rex panes cannot be unsettled).
         - `clawban_list_repos`: list registered local repositories.
         - `clawban_canvas_publish`, `clawban_sketch`, `clawban_canvas_get`, `clawban_canvas_list`, `clawban_canvas_delete`: draw the board canvas and napkin sketches shown in the Mate Panel.
+        - `clawban_canvas_png` {board, id?, selector?, theme?, path?, pr?, placement?, caption?}: draw a canvas (or the part `selector` names) as a PNG, as a file for a PR's branch (`path`) or put on a PR (`pr`).
         - `clawban_watch_pr` {pr, why?, stop?}: watch GitHub PRs and get notified when they change.
         - `clawban_inbox` {board, include_resolved?}, `clawban_inbox_resolve` {item, answer?}: triage Inbox items.
         """

@@ -208,22 +208,13 @@ struct CanvasWebView: NSViewRepresentable {
         }
 
         private func answer(id: Int, name: String, range: String) async {
-            guard let canvas, let q = canvas.queries?[name] else {
-                let names = (self.canvas?.queries ?? [:]).keys.sorted().joined(separator: ", ")
-                return reply(id, ok: false, payload: CanvasBoardData.jsonString(
-                    "No query \"\(name)\" was declared when this canvas was published." + (names.isEmpty ? "" : " Declared: \(names).")))
-            }
+            guard let canvas else { return }
             // 20 s cache per canvas version, query and range, so a refreshing page stays cheap.
             let key = "\(canvas.id)#\(canvas.version)|\(name)|\(range)"
             if let hit = cache[key], Date().timeIntervalSince(hit.at) < 20 { return reply(id, ok: true, payload: hit.json) }
-            do {
-                let result = try await GrafanaClient.current().run(q, range: range)
-                let json = CanvasBoardData.jsonString(result.json)
-                cache[key] = (.now, json)
-                reply(id, ok: true, payload: json)
-            } catch {
-                reply(id, ok: false, payload: CanvasBoardData.jsonString(error.localizedDescription))
-            }
+            let r = await CanvasQueries.run(canvas.queries, name: name, range: range, client: GrafanaClient.current())
+            if r.ok { cache[key] = (.now, r.json) }
+            reply(id, ok: r.ok, payload: r.json)
         }
     }
 }

@@ -87,7 +87,7 @@ Data lives in `~/Library/Application Support/Clawban/store.json`. Updates come t
 
 ## MCP
 
-The bridge forwards each call to the running app over `127.0.0.1` (port and per-launch token in `mcp.json`, mode 0600) and starts the app if needed. Tools cover boards, cards, agents (`read`, `send`, `settle`, `detach`), the Inbox, canvases, PR labels and opening the app. Settings → MCP registers the bridge with Claude Code / T3 Code and (when Rex Runtime is enabled) safely updates `~/.codex/config.toml` and `~/.gemini/config/mcp_config.json` with `0600` atomic backups.
+The bridge forwards each call to the running app over `127.0.0.1` (port and per-launch token in `mcp.json`, mode 0600) and starts the app if needed. Tools cover boards, cards, agents (`read`, `send`, `settle`, `detach`), the Inbox, canvases, PR labels and opening the app. `clawban_canvas_png` draws any canvas, or one part of it (`selector`), as a PNG that the mate, the minion and card agents can call: write it to a `path` in a worktree to commit it with a PR, or pass `pr` to put it in a PR comment or description (stored on the repo's `clawban-assets` branch, needs `gh`). Settings → MCP registers the bridge with Claude Code / T3 Code and (when Rex Runtime is enabled) safely updates `~/.codex/config.toml` and `~/.gemini/config/mcp_config.json` with `0600` atomic backups.
 
 Tool results carry links that open the app: `clawban://board/<id>`, `clawban://board/<id>/mate`, `clawban://board/<id>/inbox` and `clawban://card/<id>`.
 
