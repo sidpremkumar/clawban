@@ -137,6 +137,10 @@ struct ClawbanApp: App {
                     Button("Restart to Update to \(version)") { UpdateController.shared.installWaitingUpdate() }
                 }
             }
+            CommandGroup(replacing: .sidebar) {
+                Button("Toggle Sidebar") { NotificationCenter.default.post(name: .toggleSidebar, object: nil) }
+                    .keyboardShortcut("b", modifiers: [.command])
+            }
             CommandGroup(replacing: .help) {
                 Button("Getting Started") {
                     openWindow(id: "main")

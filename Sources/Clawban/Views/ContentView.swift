@@ -1,5 +1,16 @@
 import SwiftUI
 
+/// ⌘B: hides the main window's sidebar, or brings it back.
+private struct SidebarToggle: ViewModifier {
+    @Binding var visibility: NavigationSplitViewVisibility
+
+    func body(content: Content) -> some View {
+        content.onReceive(NotificationCenter.default.publisher(for: .toggleSidebar)) { _ in
+            withAnimation(Theme.snappy) { visibility = visibility == .detailOnly ? .all : .detailOnly }
+        }
+    }
+}
+
 struct ContentView: View {
     @Environment(AppStore.self) private var store
     @Environment(LinearSync.self) private var linear
@@ -23,9 +34,11 @@ struct ContentView: View {
     @State private var sidebarWidth = PanelWidth.sidebar.saved()
     @State private var sidebarSaver = SidebarWidthSaver()
     @State private var history = NavigationHistory()
+    /// ⌘B (View ▸ Show/Hide Sidebar) flips this.
+    @State private var columnVisibility: NavigationSplitViewVisibility = .all
 
     private var splitView: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             SidebarView(showingNewBoard: $showingNewBoard, editingBoard: $editingBoard, prefillBoard: $prefillBoard,
                         onOpenRexOnboarding: { showingRexOnboarding = true })
                 .environment(suggestedMates)
@@ -74,6 +87,7 @@ struct ContentView: View {
                 .modifier(DetailHeaderBackground())
             }
         }
+        .modifier(SidebarToggle(visibility: $columnVisibility))
         .containerBackground(Theme.canvas, for: .window)
         // A window-wide toolbar background would cover the top of the sidebar's floating panel.
         // The detail column paints its own header instead.
