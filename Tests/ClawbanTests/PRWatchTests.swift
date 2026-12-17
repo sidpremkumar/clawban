@@ -196,6 +196,8 @@ final class PRWatchTests: XCTestCase {
         let m = AgentMonitor(store: store)
         m.now = { clock.now }
         m.canMessageThreads = { true }
+        m.restartThread = { _ in 0 }
+        m.recentTranscript = { _ in [] }
         m.sendToThread = { sink.add($0, $1) }
         m.latestRun = { _ in mateBusy() ? .init(active: true, endedAt: nil) : .init(active: false, endedAt: .distantPast) }
         return m

@@ -10,11 +10,17 @@ enum InlineMarkdown {
     /// `s` without its markdown marks, for one-line labels.
     static func plain(_ s: String) -> String { String(render(s).characters) }
 
+    /// `styled` as a `Text`, with a state icon after known PR links.
+    @MainActor
+    static func text(_ s: String, size: CGFloat, pr: ChatPRSource?) -> Text {
+        let out = styled(s, size: size)
+        return pr.map { ChatPRBadge.text(out, $0, size: size) } ?? Text(out)
+    }
+
     /// `render`, with `code` spans set in a monospaced font a little smaller than `size` on a faint backing.
     @MainActor
-    static func styled(_ s: String, size: CGFloat, pr: ChatPRSource? = nil) -> AttributedString {
+    static func styled(_ s: String, size: CGFloat) -> AttributedString {
         var out = render(s)
-        if let pr { ChatPRBadge.annotate(&out, pr, size: size) }
         guard s.contains("`") else { return out }
         for run in out.runs where run.inlinePresentationIntent?.contains(.code) == true {
             out[run.range].swiftUI.font = .system(size: size * 0.9, design: .monospaced)
@@ -92,7 +98,7 @@ struct RichMarkdownView: View {
         case .paragraph(let s):
             paragraph(s)
         case .heading(let level, let s):
-            Text(InlineMarkdown.styled(s, size: headingSize(level) * textScale, pr: prSource))
+            InlineMarkdown.text(s, size: headingSize(level) * textScale, pr: prSource)
                 .uiFont(size: headingSize(level), weight: .semibold)
                 .foregroundStyle(level >= 4 ? Theme.text.opacity(0.85) : Theme.text)
                 .lineSpacing(2)
@@ -105,7 +111,7 @@ struct RichMarkdownView: View {
         case .code(let language, let code):
             CodeBlockView(language: language, code: code)
         case .quote(let s):
-            Text(InlineMarkdown.styled(s, size: size * textScale, pr: prSource))
+            InlineMarkdown.text(s, size: size * textScale, pr: prSource)
                 .uiFont(size: size)
                 .foregroundStyle(Theme.textDim)
                 .lineSpacing(MarkdownMessageText.lineSpacing)
@@ -121,7 +127,7 @@ struct RichMarkdownView: View {
     }
 
     private func paragraph(_ s: String) -> some View {
-        Text(InlineMarkdown.styled(s, size: size * textScale, pr: prSource))
+        InlineMarkdown.text(s, size: size * textScale, pr: prSource)
             .uiFont(size: size)
             .foregroundStyle(Theme.text)
             .lineSpacing(MarkdownMessageText.lineSpacing)
@@ -150,7 +156,7 @@ struct RichMarkdownView: View {
                 .uiFont(size: size, weight: numbered ? .medium : .bold) { $0.monospacedDigit() }
                 .foregroundStyle(Theme.textDim)
                 .frame(width: numbered ? 20 : 12, alignment: numbered ? .trailing : .center)
-            Text(InlineMarkdown.styled(item.text, size: size * textScale, pr: prSource))
+            InlineMarkdown.text(item.text, size: size * textScale, pr: prSource)
                 .uiFont(size: size)
                 .foregroundStyle(Theme.text)
                 .lineSpacing(MarkdownMessageText.lineSpacing)
@@ -242,7 +248,7 @@ struct MarkdownTableView: View {
 
     private func cell(_ s: String, row: Int, column: Int) -> some View {
         let align = table.alignments[column]
-        return Text(InlineMarkdown.styled(s, size: 12.5 * textScale, pr: prSource))
+        return InlineMarkdown.text(s, size: 12.5 * textScale, pr: prSource)
             .uiFont(size: 12.5, weight: row == 0 ? .semibold : .regular)
             .foregroundStyle(Theme.text)
             .multilineTextAlignment(align == .center ? .center : align == .trailing ? .trailing : .leading)

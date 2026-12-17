@@ -71,9 +71,18 @@ enum PROpener {
         parse(url).flatMap { URL(string: "https://linear.review/\($0.owner)/\($0.repo)/pull/\($0.number)") }
     }
 
-    /// Opens a PR in Linear, or its own page when it isn't a GitHub PR.
+    /// Where "Open in Linear" goes for a PR: the Linear desktop app (`linear://…`) when installed and not set to
+    /// browser, otherwise `linear.review` in the browser (or the original URL when it isn't a GitHub PR).
+    static func linearDestination(for url: String, target: LinearOpener.Target = LinearOpener.currentTarget,
+                                  hasHandler: (URL) -> Bool = LinearOpener.handlerExists) -> URL? {
+        guard let review = linearURL(for: url) else { return URL(string: url) }
+        return LinearOpener.destination(identifier: nil, url: review.absoluteString, target: target,
+                                        taskID: { _ in nil }, hasHandler: hasHandler)
+    }
+
+    /// Opens a PR in Linear (desktop app if installed, otherwise browser), or its own page when it isn't a GitHub PR.
     static func openInLinear(_ url: String) {
-        if let u = linearURL(for: url) ?? URL(string: url) { NSWorkspace.shared.open(u) }
+        if let u = linearDestination(for: url) { NSWorkspace.shared.open(u) }
     }
 
     /// Always the GitHub page.

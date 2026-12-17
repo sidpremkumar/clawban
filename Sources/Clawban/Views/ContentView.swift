@@ -9,6 +9,8 @@ struct ContentView: View {
     @AppStorage("rexOnboardingBannerDismissed") private var rexBannerDismissed = false
     @State private var showingNewBoard = false
     @State private var showingRexOnboarding = false
+    @State private var showingTour = false
+    @AppStorage(GettingStarted.seenKey) private var tourSeen = false
     @State private var rexInstalled = false
     @State private var editingBoard: Board?
     /// New Board for a suggested mate, filled in.
@@ -66,6 +68,7 @@ struct ContentView: View {
                         .buttonStyle(.borderedProminent)
                     }
                     Button("New Board…") { showingNewBoard = true }
+                    Button("Getting Started") { showingTour = true }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.canvas)
@@ -101,8 +104,20 @@ struct ContentView: View {
         .sheet(isPresented: $showingRexOnboarding) {
             RexImportSheet(boardID: nil, onboardingMode: true)
         }
+        .sheet(isPresented: $showingTour) {
+            GettingStartedView(onNewBoard: { showingNewBoard = true })
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .showGettingStarted)) { _ in showingTour = true }
+        .task {
+            if GettingStarted.requested { showingTour = true }
+            if GettingStarted.shouldShow(seen: tourSeen, isDemo: ClawbanApp.isDemo, isTesting: ClawbanApp.isTesting) {
+                showingTour = true
+                tourSeen = true  // Once it has been up, never by itself again.
+            }
+        }
+        .onChange(of: showingTour) { _, showing in if !showing { GettingStarted.requested = false } }
         .background { PastedLinkRouter(store: store) { text in
-            guard !showingNewBoard, editingBoard == nil, prefillBoard == nil, !showingAgentSearch, !showingRexOnboarding else { return }
+            guard !showingNewBoard, editingBoard == nil, prefillBoard == nil, !showingAgentSearch, !showingRexOnboarding, !showingTour else { return }
             searchSeed = text
             showingAgentSearch = true
         } }
@@ -886,8 +901,8 @@ struct SuggestedMateRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             Button("Make Board and Start Mate…", action: open)
-            if let url = project.url.flatMap(URL.init(string:)) {
-                Button("Open in Linear") { NSWorkspace.shared.open(url) }
+            if let url = project.url, URL(string: url) != nil {
+                Button("Open in Linear") { LinearOpener.open(url: url) }
             }
             Divider()
             Button("Don't Suggest") { suggested.dismiss(project.id) }

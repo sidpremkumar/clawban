@@ -72,6 +72,15 @@ final class MateChat {
     @ObservationIgnored private var lastRexSourceItems: [TranscriptItem] = []
     private(set) var snapshot: T3ThreadSnapshot?
     private(set) var rexStatus: AgentStatus?
+    private(set) var rexCLI: RexCLIProvider?
+    private(set) var rexModel: String?
+    /// The thread's active model and options (thinking/reasoning level, etc.), read from T3's state DB.
+    private(set) var modelSelection: T3ThreadModelSelection?
+    /// Provider-reported model metadata from the active provider thread, used when an option isn't explicitly set.
+    private(set) var reportedModelSelection: T3ThreadModelSelection?
+    private(set) var isUpdatingModel = false
+    /// Test hook overriding `T3Server.setModelSelection` so unit tests never touch a real T3 server.
+    @ObservationIgnored var modelSelectionUpdater: (@Sendable (T3ThreadModelSelection, String?, String) async throws -> Void)?
     private(set) var items: [TranscriptItem] = []
     private(set) var runState: MateRunState = .idle
     private(set) var error: String?
@@ -113,6 +122,8 @@ final class MateChat {
         self.items = items
         self.runtime = runtime
         self.rexRef = rex
+        self.rexCLI = rex?.cli
+        self.rexModel = rex?.model
         self.rexWorkspaceRoot = workspaceRoot
         self.rexRuntime = rexRuntime
         self.rexTranscriptSource = transcriptSource
@@ -130,7 +141,12 @@ final class MateChat {
 
     private func updateRexContext(rex: RexAgentRef?, workspaceRoot: String?, rexRuntime: RexRuntime?) {
         var changed = false
-        if let rex, rex != self.rexRef { self.rexRef = rex; changed = true }
+        if let rex, rex != self.rexRef {
+            self.rexRef = rex
+            self.rexCLI = rex.cli
+            self.rexModel = rex.model
+            changed = true
+        }
         if let workspaceRoot, workspaceRoot != self.rexWorkspaceRoot { self.rexWorkspaceRoot = workspaceRoot; changed = true }
         if self.rexRuntime !== rexRuntime { self.rexRuntime = rexRuntime; changed = true }
         if changed || self.rexTranscriptSource == nil {
@@ -189,11 +205,13 @@ final class MateChat {
         do {
             let r = try await T3Client.conversation(threadID: threadID, messages: usingCLIFallback ? 30 : 0)
             snapshot = r.snapshot
+            if modelSelection == nil, let sel = r.snapshot.modelSelection { modelSelection = sel }
             if usingCLIFallback { applyCLIMessages(r.messages) }
             if error?.hasPrefix("T3:") == true || !usingCLIFallback { error = nil }
         } catch {
             self.error = error.localizedDescription
         }
+        await refreshModelSelection()
         if !loaded { await pollTranscript() }
     }
 
@@ -257,6 +275,10 @@ final class MateChat {
             return
         }
         if isStagedDemo {
+            if modelSelection == nil {
+                modelSelection = T3ThreadModelSelection(provider: "claudeAgent", model: "claude-opus-5-5",
+                                                        options: [.init(id: "effort", value: .string("high"))])
+            }
             let store = Navigator.store
             if let boardID = store?.data.boards.first(where: { $0.mate?.threadID == threadID })?.id {
                 if !loaded { load(DemoData.mateTranscript(boardID: boardID)) }
@@ -280,11 +302,16 @@ final class MateChat {
             let state = MateTranscript.runState(latestRunStatus: batch.latestRunStatus, items: items)
             if state != runState { runState = state }
             await refreshQueue()
+            await refreshModelSelection()
             dropRecorded()
         } catch {
             usingCLIFallback = true
             let r = try? await T3Client.conversation(threadID: threadID, messages: 30)
-            if let r { snapshot = r.snapshot; applyCLIMessages(r.messages) }
+            if let r {
+                snapshot = r.snapshot
+                if modelSelection == nil, let sel = r.snapshot.modelSelection { modelSelection = sel }
+                applyCLIMessages(r.messages)
+            }
         }
         loaded = true
     }
@@ -351,6 +378,53 @@ final class MateChat {
     func loadQueue(_ runs: [T3QueuedRuns.Run], activeRunID: String?) {
         t3Queue = runs
         self.activeRunID = activeRunID
+    }
+
+    /// Reads the thread's active model and options from T3's state database.
+    func refreshModelSelection() async {
+        guard runtime == .t3, !ClawbanApp.isTesting, !isStagedDemo, !usingCLIFallback else { return }
+        let thread = threadID
+        let state = await Task.detached { T3ThreadState.modelSelection(threadID: thread) }.value
+        guard !isUpdatingModel else { return }
+        if let state {
+            if state.selection != modelSelection { modelSelection = state.selection }
+            if state.reported != reportedModelSelection { reportedModelSelection = state.reported }
+        } else if modelSelection == nil, let fallback = snapshot?.modelSelection {
+            modelSelection = fallback
+        }
+    }
+
+    /// Sets the thread's active model selection without reading T3 (tests).
+    func loadModelSelection(_ selection: T3ThreadModelSelection?, reported: T3ThreadModelSelection? = nil) {
+        modelSelection = selection
+        reportedModelSelection = reported
+    }
+
+    /// Changes the thread's model and/or thinking level on T3. Reverts and shows `error` if T3 rejects it.
+    func setModelSelection(_ next: T3ThreadModelSelection) async {
+        guard runtime == .t3, !isUpdatingModel, next != modelSelection else { return }
+        let previous = modelSelection
+        modelSelection = next
+        if isStagedDemo { return }
+        isUpdatingModel = true
+        var succeeded = false
+        do {
+            if let updater = modelSelectionUpdater {
+                try await updater(next, previous?.provider, threadID)
+            } else {
+                if !T3Server.hasToken { try await T3Server.connect() }
+                try await T3Server.setModelSelection(next, currentProvider: previous?.provider, threadID: threadID)
+            }
+            error = nil
+            succeeded = true
+        } catch {
+            modelSelection = previous
+            self.error = "Couldn't change model: \(error.localizedDescription)"
+        }
+        isUpdatingModel = false
+        if succeeded {
+            await refreshModelSelection()
+        }
     }
 
     /// Removes local sends T3 now shows: one in T3's queue, or recorded as a user message (the n-th new user message
@@ -1125,6 +1199,9 @@ struct MateConversation: View {
     var agentCard: Card?
     /// A mission's own mate, when this chat is with it (`who` is then "mission mate").
     var mateLink: MateLink?
+    /// Inside `MissionWorkbenchView` the live canvas is already pinned on the left, so show a 1-line pill instead of
+    /// duplicating a 340 pt web view in the transcript.
+    var compactCanvases = false
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     @State private var copiedDebug = false
@@ -1153,6 +1230,7 @@ struct MateConversation: View {
     @State private var dropTargeted = false
     @State private var textDropTargeted = false
     @State private var panelHeight: CGFloat = 600
+    @State private var t3Providers: [T3Provider] = []
 
     private var targetMate: MateLink? {
         if let agentCard { return agentCard.agent?.chatLink }
@@ -1216,6 +1294,18 @@ struct MateConversation: View {
         .task(id: "\(chat.runtime.rawValue)|\(skillWorkspaceRoot ?? "")") {
             let runtime = chat.runtime, root = skillWorkspaceRoot
             skills = await Task.detached { SkillCatalog.discover(for: runtime, workspaceRoot: root) }.value
+        }
+        .task(id: "\(chat.runtime.rawValue)|\(chat.threadID)") {
+            guard chat.runtime == .t3 else { return }
+            if ClawbanApp.isDemo {
+                let loaded = await Task.detached { T3Models.load() }.value
+                t3Providers = loaded.isEmpty ? T3Models.demoProviders : loaded
+            } else if !ClawbanApp.isTesting {
+                t3Providers = await Task.detached { T3Client.isInstalled ? T3Models.load() : [] }.value
+                if chat.modelSelection == nil {
+                    await chat.refreshModelSelection()
+                }
+            }
         }
         .overlay {
             if dropTargeted || textDropTargeted {
@@ -1322,7 +1412,11 @@ struct MateConversation: View {
                                     InlineHTMLCard(page: page)
                                 }
                                 if let canvasID = inline[item.id], shows(canvas: canvasID) {
-                                    InlineCanvasCard(board: board, canvasID: canvasID, openCanvas: openCanvas)
+                                    if compactCanvases {
+                                        CompactCanvasPill(board: board, canvasID: canvasID, openCanvas: openCanvas)
+                                    } else {
+                                        InlineCanvasCard(board: board, canvasID: canvasID, openCanvas: openCanvas)
+                                    }
                                 }
                             }
                         }
@@ -1477,13 +1571,15 @@ struct MateConversation: View {
                         .frame(height: composerHeight)
                 }
             }
-            HStack(spacing: 10) {
+            HStack(spacing: 6) {
                 Button(action: pickFiles) {
                     Image(systemName: "paperclip").uiFont(size: 12.5).foregroundStyle(Theme.textDim)
                 }
                 .buttonStyle(.plain)
                 .help("Attach files (or paste ⌘V / drag them in)")
                 .accessibilityLabel("Attach files")
+                ChatModelControls(chat: chat, providers: t3Providers)
+                Spacer(minLength: 4)
                 Button(action: copyDebug) {
                     Image(systemName: copiedDebug ? "checkmark" : "ladybug").uiFont(size: 10)
                         .foregroundStyle(copiedDebug ? Theme.green : Theme.textFaint)
@@ -1493,7 +1589,6 @@ struct MateConversation: View {
                 .accessibilityLabel("Copy debug info")
                 .opacity(agentCard == nil && (composerHovered || copiedDebug) ? 1 : 0)   // the report is about the mate
                 .disabled(agentCard != nil)
-                Spacer()
                 if canStop {
                     // Nothing typed while a turn runs: the send arrow becomes Stop, as in T3.
                     Button { Task { await chat.stop() } } label: {
@@ -2100,6 +2195,35 @@ struct RexMatePicker: View {
     }
 }
 
+
+/// A 1-line transcript pill for a canvas update when the canvas is already live beside the chat (Mission Workbench).
+struct CompactCanvasPill: View {
+    var board: Board
+    var canvasID: String
+    var openCanvas: () -> Void
+
+    var body: some View {
+        let canvas = board.boardCanvases.first { $0.id == canvasID }
+        Button(action: openCanvas) {
+            HStack(spacing: 6) {
+                Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 10).foregroundStyle(Theme.indigo)
+                Text("Updated blueprint: \(canvas?.title ?? "Canvas")")
+                    .uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textDim).lineLimit(1)
+                if let v = canvas?.version {
+                    Text("v\(v)").uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+                        .foregroundStyle(Theme.textFaint)
+                }
+                Spacer(minLength: 4)
+                Text("View").uiFont(size: 10, weight: .medium).foregroundStyle(Theme.accent)
+            }
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Theme.card))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.hairline, lineWidth: 0.75))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
 
 /// A canvas drawn in the chat, under the tool call that published it. It is the live page, not a snapshot.
 struct InlineCanvasCard: View {

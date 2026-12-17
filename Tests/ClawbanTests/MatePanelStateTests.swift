@@ -110,4 +110,29 @@ final class MatePanelStateTests: XCTestCase {
         store.openMatePanel(for: one.id, tab: .canvas)
         XCTAssertTrue(AppStore(fileURL: fileURL).matePanels.isEmpty)
     }
+
+    /// Whether `change` notifies an observer of what `read` reads.
+    private func notifies(_ read: () -> Void, when change: () -> Void) -> Bool {
+        var fired = false
+        withObservationTracking(read) { fired = true }
+        change()
+        return fired
+    }
+
+    func testANewWidthDoesNotNotifyStateObservers() {
+        let store = makeStore()
+        let board = store.addBoard(Board(name: "One", columns: Board.personalColumns()))
+        store.openMatePanel(for: board.id, tab: .chat)
+
+        XCTAssertFalse(notifies({ _ = store.matePanel(for: board.id) }, when: { store.setMatePanelWidth(520, for: board.id) }),
+                       "A drag's new width mustn't re-evaluate views that ask whether the panel is open")
+        XCTAssertTrue(notifies({ _ = store.matePanelWidth(for: board.id) }, when: { store.setMatePanelWidth(600, for: board.id) }))
+        XCTAssertTrue(notifies({ _ = store.matePanel(for: board.id) }, when: { store.matePanelOpen = false }))
+        XCTAssertFalse(notifies({ _ = store.matePanelWidth(for: board.id) }, when: { store.openMatePanel(for: board.id, tab: .canvas) }))
+        var stateFired = false, widthFired = false
+        withObservationTracking { _ = store.matePanel(for: board.id) } onChange: { stateFired = true }
+        withObservationTracking { _ = store.matePanelWidth(for: board.id) } onChange: { widthFired = true }
+        store.deleteBoard(board.id)
+        XCTAssertTrue(stateFired && widthFired, "Deleting a board notifies both parts")
+    }
 }

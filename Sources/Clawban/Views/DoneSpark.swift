@@ -47,7 +47,7 @@ enum DoneSpark {
     }
 }
 
-private struct SparkLines: View {
+struct SparkLines: View {
     var time: Double
 
     var body: some View {

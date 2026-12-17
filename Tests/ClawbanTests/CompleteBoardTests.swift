@@ -185,6 +185,8 @@ final class CompleteBoardTests: XCTestCase {
         var clock = Date(timeIntervalSince1970: 2_000_000)
         monitor.now = { clock }
         monitor.canMessageThreads = { true }
+        monitor.restartThread = { _ in 0 }
+        monitor.recentTranscript = { _ in [] }
         let sent = Calls()
         monitor.sendToThread = { id, _ in sent.add(id) }
         await monitor.sendInstructionUpdates()

@@ -127,6 +127,37 @@ final class NotificationOriginTests: XCTestCase {
         XCTAssertNil(Navigator.landing(for: tap, at: .card(UUID()), in: store), "Nothing to land on")
     }
 
+    // MARK: Spotlight
+
+    func testSpotlightPointsAtItsCardWithoutALandingBar() throws {
+        let (store, board) = store()
+        let card = try XCTUnwrap(store.addCard(title: "Fix it", boardID: board.id, columnID: board.columns[0].id))
+        store.spotlight = CardSpotlight(cardID: card.id, boardID: board.id)
+        XCTAssertNil(store.landing, "No notification bar for a card picked from the bar")
+        XCTAssertEqual(store.pointedCard?.cardID, card.id)
+        XCTAssertEqual(store.pointedCard?.boardID, board.id)
+    }
+
+    func testPointedCardIsTheNewerOfLandingAndSpotlight() {
+        let board = UUID(), a = UUID(), b = UUID()
+        let old = Date(timeIntervalSince1970: 100), new = Date(timeIntervalSince1970: 200)
+        let landing = NotificationLanding(title: "t", boardID: board, cardID: a, at: old)
+        let spot = CardSpotlight(cardID: b, boardID: board, at: new)
+
+        XCTAssertNil(CardSpotlight.target(landing: nil, spotlight: nil))
+        XCTAssertEqual(CardSpotlight.target(landing: landing, spotlight: nil)?.cardID, a)
+        XCTAssertEqual(CardSpotlight.target(landing: nil, spotlight: spot)?.cardID, b)
+        XCTAssertEqual(CardSpotlight.target(landing: landing, spotlight: spot)?.cardID, b)
+        var later = landing
+        later.at = Date(timeIntervalSince1970: 300)
+        XCTAssertEqual(CardSpotlight.target(landing: later, spotlight: spot)?.cardID, a)
+        var boardOnly = later
+        boardOnly.cardID = nil
+        XCTAssertEqual(CardSpotlight.target(landing: boardOnly, spotlight: spot)?.cardID, b,
+                       "A landing on the board without a card doesn't take the spotlight's place")
+        XCTAssertNil(CardSpotlight.target(landing: boardOnly, spotlight: nil))
+    }
+
     // MARK: clawban_notify_user
 
     private func router(_ store: AppStore) -> ToolRouter {

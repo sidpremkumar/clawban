@@ -12,7 +12,7 @@ extension EnvironmentValues {
     @Entry var chatPRSource: ChatPRSource? = nil
 }
 
-/// The state label that follows a PR link in chat: "Open", "Draft", "Merged" or "Closed".
+/// The state label that follows a PR link in chat: open, draft, merged or closed icon.
 enum ChatPRBadge {
     private static let pullURL = try! NSRegularExpression(pattern: #"https://github\.com/[^\s<>()\[\]]+/pull/\d+"#)
 
@@ -33,30 +33,33 @@ enum ChatPRBadge {
         return state == .unknown ? nil : state
     }
 
-    /// Adds the state label after each PR link in `out` whose state is known.
-    @MainActor static func annotate(_ out: inout AttributedString, _ source: ChatPRSource, size: CGFloat) {
+    /// `styled`, with a state icon after each PR link whose state is known.
+    @MainActor static func text(_ out: AttributedString, _ source: ChatPRSource, size: CGFloat) -> Text {
         var found: [(AttributedString.Index, PRState)] = []
         for run in out.runs {
             guard let link = run.link, PROpener.parse(link.absoluteString) != nil,
                   let state = source.state(link.absoluteString) else { continue }
             found.append((run.range.upperBound, state))
         }
-        for (at, state) in found.reversed() {
-            let (text, color) = label(state)
-            var piece = AttributedString("  " + text)
-            piece.swiftUI.font = .system(size: size * 0.8, weight: .semibold)
-            piece.swiftUI.foregroundColor = color
-            out.insert(piece, at: at)
+        guard !found.isEmpty else { return Text(out) }
+        var result = Text("")
+        var from = out.startIndex
+        for (at, state) in found {
+            let (symbol, color) = icon(state)
+            result = result + Text(AttributedString(out[from..<at]))
+                + Text(" ") + Text(Image(systemName: symbol)).font(.system(size: size * 0.9, weight: .semibold)).foregroundColor(color)
+            from = at
         }
+        return result + Text(AttributedString(out[from...]))
     }
 
-    @MainActor private static func label(_ state: PRState) -> (String, Color) {
+    @MainActor private static func icon(_ state: PRState) -> (String, Color) {
         switch state {
-        case .open: ("Open", Theme.green)
-        case .draft: ("Draft", Theme.textDim)
-        case .merged: ("Merged", Theme.purple)
-        case .closed: ("Closed", Theme.red)
-        case .unknown: ("", Theme.textDim)
+        case .open: ("arrow.triangle.pull", Theme.green)
+        case .draft: ("arrow.triangle.pull", Theme.textDim)
+        case .merged: ("arrow.triangle.merge", Theme.purple)
+        case .closed: ("xmark.circle", Theme.red)
+        case .unknown: ("questionmark.circle", Theme.textDim)
         }
     }
 }

@@ -81,6 +81,34 @@ enum T3Server {
         return c
     }
 
+    /// Changes the thread's active model and/or options (such as thinking/reasoning level).
+    /// Matches T3's own command routing: `thread.model-selection.set` within the same provider, `provider.switch` across providers.
+    static func modelSelectionCommand(
+        threadID: String,
+        selection: T3ThreadModelSelection,
+        currentProvider: String? = nil,
+        commandID: String = UUID().uuidString.lowercased()
+    ) -> [String: Any] {
+        let type = (currentProvider != nil && currentProvider != selection.provider)
+            ? "provider.switch"
+            : "thread.model-selection.set"
+        var modelSel: [String: Any] = [
+            "instanceId": selection.provider,
+            "model": selection.model,
+        ]
+        if !selection.options.isEmpty {
+            modelSel["options"] = selection.options.map { opt -> [String: Any] in
+                ["id": opt.id, "value": opt.value.jsonValue]
+            }
+        }
+        return [
+            "type": type,
+            "commandId": commandID,
+            "threadId": threadID,
+            "modelSelection": modelSel,
+        ]
+    }
+
     /// A message that steers the thread's running turn now (what "Send now" does on a queued message in T3). With no
     /// run active, T3 just starts one. T3 picks the run to steer from `deliveryIntent`.
     static func sendNowCommand(threadID: String, message: String, commandID: String = UUID().uuidString.lowercased(),
@@ -310,6 +338,10 @@ enum T3Server {
 
     static func setTitle(_ title: String, threadID: String) async throws {
         try await dispatch(titleCommand(threadID: threadID, title: title))
+    }
+
+    static func setModelSelection(_ selection: T3ThreadModelSelection, currentProvider: String? = nil, threadID: String) async throws {
+        try await dispatch(modelSelectionCommand(threadID: threadID, selection: selection, currentProvider: currentProvider))
     }
 
     static func regenerateTitle(threadID: String) async throws {

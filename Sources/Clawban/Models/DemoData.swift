@@ -253,9 +253,52 @@ enum DemoData {
         offline.decisions = [MissionDecision(number: 1, question: "When do edits sync?",
                                              answer: "Edits made offline sync when the device is back online.")]
         offline.agentDefaults = ["Keep up to 50 saved trails offline", "Re-download map tiles over Wi-Fi only"]
-        offline.questions = [MissionQuestion(question: "Two devices edit the same trail: which edit wins?",
-                                             context: "Today the last write silently overwrites. 3 of 40 test users have 2 devices.",
-                                             options: ["Last write wins", "Ask on conflict"], blocks: "TRL-12")]
+        offline.questions = [MissionQuestion(
+            question: "Two devices edit the same trail: which edit wins?",
+            context: "Today the last write silently overwrites. 3 of 40 test users edit saved trails on both iPhone and iPad. Keeping a conflict copy preserves both notes without building full CRDT merge logic in v1.",
+            options: [
+                "Ask on conflict: save both copies and prompt the user on next open (Recommended)",
+                "Last write wins: newest timestamp overwrites silently with zero conflict UI",
+                "Device lock: freeze edits on secondary devices while offline"
+            ],
+            blocks: "TRL-12"
+        )]
+        if let canvas = try? store.publishCanvas(
+            boardID: boardID, id: "demo-offline-plan", title: "Offline mode — Plan",
+            html: """
+                <div style="padding:18px;font-family:-apple-system,sans-serif;">
+                  <h2 style="margin:0 0 6px;font-size:18px;">Offline mode — Architecture Plan</h2>
+                  <p style="margin:0 0 14px;opacity:0.72;font-size:13px;">Saved trails remain readable and editable with zero network, then reconcile cleanly on reconnect.</p>
+                  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px;">
+                    <div style="padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.03);">
+                      <div style="font-size:20px;font-weight:700;">1 / 2</div>
+                      <div style="font-size:11px;opacity:0.65;">Decisions locked</div>
+                    </div>
+                    <div style="padding:12px;border-radius:10px;border:1px solid rgba(245,158,11,0.45);background:rgba(245,158,11,0.08);">
+                      <div style="font-size:20px;font-weight:700;color:#f59e0b;">D2</div>
+                      <div style="font-size:11px;opacity:0.75;">Waiting on conflict rule</div>
+                    </div>
+                    <div style="padding:12px;border-radius:10px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.03);">
+                      <div style="font-size:20px;font-weight:700;">2</div>
+                      <div style="font-size:11px;opacity:0.65;">Agent defaults</div>
+                    </div>
+                  </div>
+                  <div style="padding:14px;border-radius:10px;border:1px solid rgba(255,255,255,0.12);background:rgba(255,255,255,0.02);">
+                    <div style="font-size:10px;letter-spacing:0.06em;opacity:0.55;margin-bottom:10px;font-weight:700;">SYNC PIPELINE</div>
+                    <div style="display:flex;align-items:center;gap:8px;font-size:12px;">
+                      <div style="flex:1;padding:10px;border-radius:8px;border:1px solid rgba(34,197,94,0.45);background:rgba(34,197,94,0.08);">Local SQLite Cache<div style="font-size:10px;opacity:0.65;">D1: sync on reconnect</div></div>
+                      <span style="opacity:0.5;">→</span>
+                      <div style="flex:1;padding:10px;border-radius:8px;border:1.5px dashed rgba(245,158,11,0.8);background:rgba(245,158,11,0.10);">Conflict Resolver<div style="font-size:10px;color:#f59e0b;">Blocked on D2</div></div>
+                      <span style="opacity:0.5;">→</span>
+                      <div style="flex:1;padding:10px;border-radius:8px;border:1px solid rgba(34,197,94,0.45);background:rgba(34,197,94,0.08);">Trailhead API<div style="font-size:10px;opacity:0.65;">Upsert trail notes</div></div>
+                    </div>
+                  </div>
+                </div>
+                """,
+            queries: nil, summary: "Offline cache, reconnect queue, and conflict resolution plan"
+        ) {
+            offline.canvasID = canvas.id
+        }
         var search = Mission(title: "Search overhaul", goal: "Search finds trails by name, area and difficulty in under a second")
         search.autonomy = .pauseEachStage
         var sharing = Mission(title: "Trail sharing", goal: "Share a saved trail with a link anyone can open")
