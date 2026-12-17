@@ -1067,16 +1067,38 @@ struct CardView: View, Equatable {
     /// The agent's run failed (not settled, not in Done/Canceled): shown in red until it's retried in T3.
     private var failed: Bool { board.hasFailedAgent(card) }
     private var hasProject: Bool { AppStore.effectiveWorkspaceRoot(card, board) != nil }
+    private var canStart: Bool { card.agent == nil && hasProject && !isDone && !starting }
+    private var showsActionFooter: Bool { !starting && (card.agent != nil || canStart) }
+    private var includeDueInHeader: Bool { !canStart }
+    private var hasMetaHeader: Bool {
+        CardHeaderMeta.hasHeader(card, board: board, autoMove: autoMove, includeDueInHeader: includeDueInHeader)
+    }
 
     var body: some View {
         let _ = Perf.hit("body.CardView")
-        VStack(alignment: .leading, spacing: 7) {
-            titleRow
-            statusRow
-            if let relations { HStack(spacing: 5) { SubtaskChips(relations: relations) } }
-            details
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                CardTitleSection(card: card, board: board, isDone: isDone, hasHeader: hasMetaHeader) {
+                    metaHeader
+                }
+                if let relations { HStack(spacing: 5) { SubtaskChips(relations: relations) } }
+                bodyStatus
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, showsActionFooter ? 8 : 10)
+
+            if showsActionFooter {
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(height: 0.75)
+                if let a = card.agent {
+                    actionFooter(a)
+                } else {
+                    backlogFooter
+                }
+            }
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         // Hover state lives in the chrome, so pointer moves restyle only the card's frame: the content
         // above isn't re-evaluated, and the shadow is on the plain background shape, not on the content.
@@ -1100,95 +1122,98 @@ struct CardView: View, Equatable {
         need.map { ($0.failed ? Theme.red : Theme.amber).opacity(0.8) }
     }
 
-    private var titleRow: some View {
-        HStack(alignment: .top, spacing: 6) {
-            CardTitle(card: card, board: board, isDone: isDone)
-            if card.isHandsOff {
-                Chip(text: "You", symbol: "hand.raised")
-                    .help("Hands-off: you handle this card; the mate leaves it alone")
-            }
-            if card.agent != nil && !card.movesWithAgent && autoMove {
-                Image(systemName: "pin.fill").uiFont(size: 10).foregroundStyle(Theme.textFaint)
-                    .help(card.autoMoveOffByMove == true ? "Auto-move off: this card was reopened out of Done, so it goes back to Done only by hand"
-                                                          : "Auto-move off: this card stays where you put it")
-            }
-            if let col = AppStore.pinnedLinearColumn(card, board) {
-                Chip(text: "Linear: \(col.name)", tint: Theme.textFaint, symbol: "pin")
-                    .help("Auto-move is off, so Clawban kept this card here. Linear has it in \(col.name). "
-                          + "Move the card to set Linear, or turn auto-move back on to follow Linear.")
-            }
+    /// Zone 1: Linear-style metadata row above the title so `CardTitle` always gets full width.
+    private var metaHeader: some View {
+        let secondary = CardHeaderMeta.secondaryText(card)
+        return HStack(alignment: .center, spacing: 5) {
             if let l = card.linearIssue {
-                if let a = l.assignee {
-                    AssigneeAvatar(assignee: a, size: 16)
-                        .help(a.isYou ? "Assigned to you in Linear" : "Assigned to \(a.name) in Linear")
-                } else {
-                    Image(systemName: "person.crop.circle.dashed").font(.system(size: 13)).foregroundStyle(Theme.textFaint)
-                        .help("Unassigned in Linear")
+                CardLinearIDLink(issue: l)
+                    .layoutPriority(2)
+            }
+            if card.priority != .none {
+                Image(systemName: card.priority.symbol)
+                    .uiFont(size: 10, weight: .semibold)
+                    .foregroundStyle(priorityColor)
+                    .help("Priority: \(card.priority.label)")
+                    .fixedSize()
+            }
+            if includeDueInHeader, let due = card.dueDate {
+                let overdue = !isDone && DueFormat.isOverdue(due)
+                Text("Due " + DueFormat.text(due))
+                    .uiFont(size: 10.5, weight: overdue ? .medium : .regular)
+                    .foregroundStyle(overdue ? Theme.red : Theme.textFaint)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .layoutPriority(1)
+            }
+            if !secondary.isEmpty {
+                Text(secondary)
+                    .uiFont(size: 10.5)
+                    .foregroundStyle(Theme.textFaint)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 5) {
+                if card.isHandsOff {
+                    Image(systemName: "hand.raised.fill")
+                        .uiFont(size: 9.5)
+                        .foregroundStyle(Theme.textDim)
+                        .help("Hands-off: you handle this card; the mate leaves it alone")
+                }
+                if card.agent != nil && !card.movesWithAgent && autoMove {
+                    Image(systemName: "pin.fill")
+                        .uiFont(size: 9.5)
+                        .foregroundStyle(Theme.textFaint)
+                        .help(card.autoMoveOffByMove == true
+                              ? "Auto-move off: this card was reopened out of Done, so it goes back to Done only by hand"
+                              : "Auto-move off: this card stays where you put it")
+                }
+                if let col = AppStore.pinnedLinearColumn(card, board) {
+                    Chip(text: col.name, tint: Theme.textFaint, symbol: "pin")
+                        .help("Auto-move is off, so Clawban kept this card here. Linear has it in \(col.name). "
+                              + "Move the card to set Linear, or turn auto-move back on to follow Linear.")
+                }
+                if card.isLocalOnly && board.isLinear {
+                    Image(systemName: "icloud.slash")
+                        .uiFont(size: 10)
+                        .foregroundStyle(Theme.textFaint)
+                        .help("Not synced to Linear")
+                } else if card.dirty && board.isLinear {
+                    Image(systemName: "icloud.and.arrow.up")
+                        .uiFont(size: 10)
+                        .foregroundStyle(Theme.textFaint)
+                        .help("Not yet in Linear")
+                }
+                if let l = card.linearIssue {
+                    if let a = l.assignee {
+                        AssigneeAvatar(assignee: a, size: 16)
+                            .help(a.isYou ? "Assigned to you in Linear" : "Assigned to \(a.name) in Linear")
+                    } else {
+                        Image(systemName: "person.crop.circle.dashed")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Theme.textFaint)
+                            .help("Unassigned in Linear")
+                    }
                 }
             }
-            if let prs = card.agent.map({ CardPRListLogic.deduplicated($0.pullRequests) }), !prs.isEmpty {
-            if prs.count == 1, let pr = prs.first {
-                Button("Open PR \(PRLogic.numberLabel(pr.number))", systemImage: "arrow.triangle.pull") {
-                    PRActions.open(pr.url)
-                }
-                Button("Open PR \(PRLogic.numberLabel(pr.number)) on GitHub") {
-                    PRActions.openOnGitHub(pr.url)
-                }
-                Button("Copy PR \(PRLogic.numberLabel(pr.number)) Link") {
-                    PRActions.copy(pr.url)
-                }
-            } else {
-                let items = prs.map { PRItem(cardID: card.id, ref: $0, details: agents.prs.details($0.url)) }
-                let sorted = PRLogic.sorted(items)
-                Menu {
-                    ForEach(sorted.prefix(CardPRListLogic.contextMenuLimit)) { item in
-                        Button(PRLogic.menuTitle(item.ref, title: item.details?.title)) {
-                            PRActions.open(item.ref.url)
-                        }
-                    }
-                    if sorted.count > CardPRListLogic.contextMenuLimit {
-                        Divider()
-                        Text("…and \(sorted.count - CardPRListLogic.contextMenuLimit) more — open card to search")
-                    }
-                } label: {
-                    Label("Pull Requests (\(prs.count))", systemImage: "arrow.triangle.pull")
-                }
-            }
+            .fixedSize()
+            .layoutPriority(2)
         }
-        if let l = card.linearIssue, URL(string: l.url) != nil {
-                Button { LinearOpener.open(url: l.url, identifier: l.identifier) } label: {
-                    Image(systemName: "arrow.up.right.square").uiFont(size: 11).foregroundStyle(Theme.textFaint)
-                }
-                .buttonStyle(.plain)
-                .opacity(0.6)
-            } else if card.isLocalOnly && board.isLinear {
-                Chip(text: "Local", symbol: "icloud.slash")
-                    .help("Not synced to Linear")
-            } else if card.dirty && board.isLinear {
-                Image(systemName: "icloud.and.arrow.up").uiFont(size: 11).foregroundStyle(Theme.textFaint)
-                    .help("Not yet in Linear")
-            }
+        .frame(minHeight: 16)
+    }
+
+    private var priorityColor: Color {
+        switch card.priority {
+        case .urgent: Theme.red
+        case .high: Theme.amber
+        case .medium, .low, .none: Theme.textFaint
         }
     }
 
-    /// Id, priority, labels and due date as one line of gray text.
+    /// Zone 2 status: only what the agent is doing or asking. PR controls live in Zone 3 (`actionFooter`).
     @ViewBuilder
-    private var details: some View {
-        let text = CardDetails.text(card)
-        let canStart = card.agent == nil && hasProject && !isDone && !starting
-        if !text.isEmpty || canStart {
-            HStack(spacing: 6) {
-                Text(text).lineLimit(1).truncationMode(.tail)
-                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
-                Spacer(minLength: 0)
-                if canStart { StartButton { Task { await agents.startAgent(cardID: card.id) } } }
-            }
-        }
-    }
-
-    /// One sentence on where the agent is, with what you can do about it beside it.
-    @ViewBuilder
-    private var statusRow: some View {
+    private var bodyStatus: some View {
         if starting {
             HStack(spacing: 6) {
                 AgentClaw(color: Theme.working)
@@ -1198,51 +1223,102 @@ struct CardView: View, Equatable {
             .uiFont(size: 12)
             .foregroundStyle(Theme.working)
         } else if let a = card.agent {
-            // A card that waits on the user gives its sentence the whole width, with the buttons below it.
-            let layout = need == nil ? AnyLayout(HStackLayout(alignment: .center, spacing: 6))
-                                     : AnyLayout(VStackLayout(alignment: .leading, spacing: 9))
-            layout {
-                status(a).uiFont(size: 12).foregroundStyle(Theme.textDim)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                actions(a)
-            }
-            .padding(.bottom, need == nil ? 0 : 2)
-        }
-    }
-
-    @ViewBuilder
-    private func status(_ a: CardAgent) -> some View {
-        if let need {
-            VStack(alignment: .leading, spacing: 4) {
+            if let need {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(need.headline).fontWeight(.semibold).foregroundStyle(Theme.text)
-                    if let detail = need.detail { Text(detail).lineLimit(2) }
+                    Text(need.headline)
+                        .uiFont(size: 12, weight: .semibold)
+                        .foregroundStyle(need.failed ? Theme.red : Theme.text)
+                    if let detail = need.detail {
+                        Text(detail)
+                            .uiFont(size: 12)
+                            .foregroundStyle(Theme.textDim)
+                            .lineLimit(2)
+                    }
                 }
                 .help(need.failed
                       ? (a.failure ?? T3Failures.genericMessage) + "\n\n" + T3Failures.suggestedFix(a.failure, branch: a.branch)
                       : yourTurn ? YourTurn.help : need.detail ?? need.headline)
-                if !a.pullRequests.isEmpty { CardPRLine(card: card) }
-            }
-        } else if let hold = AgentHold.reason(a, column: board.columns.first { $0.id == card.columnID }?.name,
-                                              nextColumn: AgentHold.nextColumn(a, board: board, autoMove: autoMove && card.movesWithAgent)) {
-            // Still working (running, or T3 holds the thread, e.g. watching its PR): say why the card
-            // hasn't moved on, ahead of the PR line.
-            VStack(alignment: .leading, spacing: 4) {
+            } else if let hold = AgentHold.reason(a, column: board.columns.first { $0.id == card.columnID }?.name,
+                                                  nextColumn: AgentHold.nextColumn(a, board: board, autoMove: autoMove && card.movesWithAgent)) {
                 AgentHoldLine(reason: hold, startedAt: a.startedAt)
-                if !a.pullRequests.isEmpty { CardPRLine(card: card) }
-            }
-        } else if a.status.isFinishedBadly {
-            VStack(alignment: .leading, spacing: 4) {
+                    .uiFont(size: 12)
+            } else if a.status.isFinishedBadly {
                 Text(a.status == .missing
                      ? (a.effectiveRuntime == .rex ? "Pane missing in Rex" : "Thread missing in T3")
                      : "Agent stopped (\(a.status.rawValue))")
-                if !a.pullRequests.isEmpty { CardPRLine(card: card) }
+                    .uiFont(size: 12)
+                    .foregroundStyle(Theme.textDim)
+            } else if a.pullRequests.isEmpty {
+                Text("Agent finished\(a.updatedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "")")
+                    .uiFont(size: 12)
+                    .foregroundStyle(Theme.textDim)
             }
-        } else if !a.pullRequests.isEmpty {
-            CardPRLine(card: card)
-        } else {
-            Text("Agent finished\(a.updatedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "")")
         }
+    }
+
+    /// Zone 3 for cards with an agent: primary CTA or merged PR control on the left, agent jumps pinned on the right.
+    private func actionFooter(_ a: CardAgent) -> some View {
+        let isRex = a.effectiveRuntime == .rex
+        let hasAnswerButton = isRex ? a.needsInput : (a.waitingRequest != nil)
+        return HStack(spacing: 6) {
+            if isRex && a.needsInput {
+                Button("Answer") {
+                    let store = store
+                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+                }
+                .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                .help("Open this waiting agent in Rex")
+                .fixedSize()
+                if !a.pullRequests.isEmpty {
+                    CardPRLine(card: card, style: .compact)
+                }
+            } else if !isRex && a.waitingRequest != nil {
+                // Opens the card's popover, which holds the request's form.
+                Button("Answer") { store.selectedCardID = card.id }
+                    .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                    .help(Self.answerHelp(a.waitingKind))
+                    .fixedSize()
+                if !a.pullRequests.isEmpty {
+                    CardPRLine(card: card, style: .compact)
+                }
+            } else if !a.pullRequests.isEmpty {
+                CardPRLine(card: card, style: .footer)
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 4) {
+                if a.canChat { AgentChatIconButton(cardID: card.id) }
+                AgentOpenIconButton(runtime: a.effectiveRuntime,
+                                    help: failed && !hasAnswerButton
+                                        ? (isRex ? "Open in Rex to see the error" : "Open in T3 to see the error and Retry") : nil) {
+                    let store = store
+                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+                }
+            }
+            .fixedSize()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+    }
+
+    /// Zone 3 for startable cards without an agent: optional due date on the left, quiet Start button on the right.
+    private var backlogFooter: some View {
+        let isRex = (card.effectiveRuntime ?? board.effectiveRuntime) == .rex
+        return HStack(spacing: 6) {
+            if let due = card.dueDate {
+                let overdue = !isDone && DueFormat.isOverdue(due)
+                Text("Due " + DueFormat.text(due))
+                    .uiFont(size: 11, weight: overdue ? .medium : .regular)
+                    .foregroundStyle(overdue ? Theme.red : Theme.textFaint)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            Button("Start") { Task { await agents.startAgent(cardID: card.id) } }
+                .buttonStyle(CardButtonStyle())
+                .help(isRex ? "Start an agent on this card in Rex" : "Start an agent on this card in T3 Code")
+                .fixedSize()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
     }
 
     private var autoMove: Bool { CardDetailView.boardAllowsAutoMove(card: card, board: board) }
@@ -1255,38 +1331,102 @@ struct CardView: View, Equatable {
         case .question, nil: return "Answer the agent's question"
         }
     }
+}
 
-    private func actions(_ a: CardAgent) -> some View {
-        let isRex = a.effectiveRuntime == .rex
-        let hasAnswerButton = isRex ? a.needsInput : (a.waitingRequest != nil)
-        return HStack(spacing: 4) {
-            if isRex && a.needsInput {
-                Button("Answer") {
-                    let store = store
-                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
-                }
-                .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
-                .help("Open this waiting agent in Rex")
-            } else if !isRex && a.waitingRequest != nil {
-                // Opens the card's popover, which holds the request's form.
-                Button("Answer") { store.selectedCardID = card.id }
-                    .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
-                    .help(Self.answerHelp(a.waitingKind))
-            }
-            ReviewButton(pullRequests: a.pullRequests)
-            if a.canChat { AgentChatIconButton(cardID: card.id) }
-            AgentOpenIconButton(runtime: a.effectiveRuntime,
-                                help: failed && !hasAnswerButton
-                                    ? (isRex ? "Open in Rex to see the error" : "Open in T3 to see the error and Retry") : nil) {
-                let store = store
-                Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
-            }
-        }
-        .fixedSize()
+/// Pure formatting rules for the Linear-style card header row.
+enum CardHeaderMeta {
+    /// Up to 2 labels plus `settled` when the card's agent is settled.
+    static func secondaryText(_ card: Card) -> String {
+        var parts = Array(card.labels.prefix(2))
+        if card.agent?.isSettled == true { parts.append("settled") }
+        return parts.joined(separator: " · ")
+    }
+
+    static func hasHeader(_ card: Card, board: Board, autoMove: Bool, includeDueInHeader: Bool) -> Bool {
+        card.linearIssue != nil
+            || card.priority != .none
+            || (includeDueInHeader && card.dueDate != nil)
+            || !secondaryText(card).isEmpty
+            || card.isHandsOff
+            || (card.agent != nil && !card.movesWithAgent && autoMove)
+            || AppStore.pinnedLinearColumn(card, board) != nil
+            || (board.isLinear && (card.isLocalOnly || card.dirty))
     }
 }
 
-/// The gray line at the bottom of a card.
+/// Clickable Linear identifier in a card's top metadata row (e.g. `ENG-412`).
+private struct CardLinearIDLink: View {
+    var issue: CardLinear
+    @State private var hovering = false
+
+    var body: some View {
+        if URL(string: issue.url) != nil {
+            Button { LinearOpener.open(url: issue.url, identifier: issue.identifier) } label: {
+                Text(verbatim: issue.identifier)
+                    .uiFont(size: 10.5, weight: .medium, design: .monospaced)
+                    .underline(hovering)
+                    .foregroundStyle(hovering ? Theme.accent : Theme.textFaint)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+            .onHover { hovering = $0 }
+            .help(LinearOpener.currentTarget == .donzo && LinearOpener.donzoInstalled
+                  ? "Open \(issue.identifier) in Donzo" : "Open \(issue.identifier) in Linear")
+        } else {
+            Text(verbatim: issue.identifier)
+                .uiFont(size: 10.5, weight: .medium, design: .monospaced)
+                .foregroundStyle(Theme.textFaint)
+        }
+    }
+}
+
+/// Compact summary for a card's single-line PR control in the action footer.
+enum CardPRFooterLabel {
+    static func text(_ prs: [(PullRequestRef, PRDetails?)], compact: Bool = false) -> String {
+        guard !prs.isEmpty else { return "" }
+        if compact {
+            return prs.count == 1 ? PRLogic.numberLabel(prs[0].0.number) : "\(prs.count) PRs"
+        }
+        let reviewable = PRLogic.reviewable(prs)
+        if prs.count == 1 {
+            let (ref, details) = prs[0]
+            let num = PRLogic.numberLabel(ref.number)
+            let state = PRLogic.state(ref, details)
+            switch state {
+            case .merged: return "Merged · \(num)"
+            case .closed: return "Closed · \(num)"
+            case .draft: return "Draft \(num)"
+            case .open, .unknown:
+                let suffix = singleSignal(ref: ref, details: details)
+                return suffix.map { "Review \(num) · \($0)" } ?? "Review \(num)"
+            }
+        }
+        guard !reviewable.isEmpty else {
+            return PRLogic.cardLine(prs)
+        }
+        let base = reviewable.count == 1
+            ? "Review \(PRLogic.numberLabel(reviewable[0].number))"
+            : "Review \(reviewable.count) PRs"
+        let failing = prs.filter { PRLogic.isFailing($0.0, $0.1) }.count
+        if failing > 0 { return "\(base) · \(failing) failing" }
+        let merged = prs.filter { PRLogic.state($0.0, $0.1) == .merged }.count
+        if merged > 0 { return "\(base) · \(merged) merged" }
+        return base
+    }
+
+    private static func singleSignal(ref: PullRequestRef, details: PRDetails?) -> String? {
+        if PRLogic.isFailing(ref, details) { return "failing" }
+        guard let details else { return nil }
+        if details.review == .changesRequested { return "changes" }
+        if details.inMergeQueue { return details.queuePosition.map { "queue #\($0)" } ?? "queued" }
+        if details.review == .approved { return "approved" }
+        if details.autoMerge { return "auto-merge" }
+        return nil
+    }
+}
+
+/// The gray summary line for a card's metadata (kept for callers and tests).
 enum CardDetails {
     static func text(_ card: Card) -> String {
         var parts: [String] = []
@@ -1296,21 +1436,6 @@ enum CardDetails {
         parts += card.labels.prefix(2)
         if card.agent?.isSettled == true { parts.append("settled") }
         return parts.joined(separator: " · ")
-    }
-}
-
-/// Starts an agent on a card that has none. Keeps its room and shows on hover, so a full backlog isn't a wall of buttons.
-private struct StartButton: View {
-    @Environment(\.rowHovered) private var hovered
-    var action: () -> Void
-
-    var body: some View {
-        Button("Start", action: action)
-            .buttonStyle(CardButtonStyle())
-            .padding(.vertical, -5)  // The line stays as tall as its text.
-            .opacity(hovered ? 1 : 0)
-            .allowsHitTesting(hovered)
-            .help("Start an agent on this card in T3 Code")
     }
 }
 
@@ -1396,21 +1521,31 @@ struct AgentLook: Equatable {
     }
 }
 
-/// "PR #31 open, approved" or "12 PRs open, 188 merged": directly linkable on the card.
+/// The card's unified PR action control in the footer: merges PR status and Review into one click target.
 /// One PR opens on click; multiple PRs open the searchable, filterable `CardPRPopover`.
 struct CardPRLine: View {
+    enum Style {
+        /// Primary footer slot: pill-styled when open/draft PRs are reviewable, quiet link when all PRs are merged/closed.
+        case footer
+        /// Compact link beside `[Answer]` on needs-you cards (`#31` or `3 PRs`).
+        case compact
+    }
+
     @Environment(AgentMonitor.self) private var agents
     var card: Card
+    var style: Style = .footer
     @State private var showing = false
     @State private var hovering = false
 
     var body: some View {
         let prs = CardPRListLogic.deduplicated(card.agent?.pullRequests ?? [])
         let pairs = prs.map { ($0, agents.prs.box($0.url).details) }
-        let text = PRLogic.cardLine(pairs)
         let single = prs.count == 1 ? prs[0] : nil
         let singleDetails = single.flatMap { agents.prs.box($0.url).details }
         let agg = PRLogic.aggregate(pairs)
+        let isReviewable = !PRLogic.reviewable(pairs).isEmpty
+        let showPill = style == .footer && isReviewable
+        let text = CardPRFooterLabel.text(pairs, compact: style == .compact)
 
         Button {
             if let single {
@@ -1426,20 +1561,32 @@ struct CardPRLine: View {
                     PRAggregateIcon(aggregate: agg, size: 10)
                 }
                 Text(verbatim: text)
-                    .underline(hovering)
-                    .foregroundStyle(hovering ? Theme.accent : Theme.textDim)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+                    .uiFont(size: showPill ? 11.5 : 11, weight: showPill ? .semibold : .medium)
+                    .underline(!showPill && hovering)
+                    .foregroundStyle(showPill ? Theme.text : (hovering ? Theme.accent : Theme.textDim))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                 Image(systemName: single != nil ? "arrow.up.right" : "chevron.down")
-                    .uiFont(size: single != nil ? 9 : 8, weight: .semibold)
-                    .foregroundStyle(hovering ? Theme.accent : Theme.textFaint)
+                    .uiFont(size: single != nil ? 8.5 : 8, weight: .semibold)
+                    .foregroundStyle(hovering ? (showPill ? Theme.text : Theme.accent) : Theme.textFaint)
             }
+            .padding(.horizontal, showPill ? 8 : 0)
+            .padding(.vertical, showPill ? 4 : 2)
+            .background(
+                showPill ? Theme.ink.opacity(hovering ? 0.10 : 0.05) : .clear,
+                in: RoundedRectangle(cornerRadius: 6)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6)
+                    .strokeBorder(showPill ? Theme.ink.opacity(hovering ? 0.30 : 0.16) : .clear, lineWidth: 0.75)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .pointerStyle(.link)
         .onHover { hovering = $0 }
-        .help(helpText(single: single, details: singleDetails, count: prs.count))
+        .animation(Theme.snappy, value: hovering)
+        .help(helpText(single: single, details: singleDetails, pairs: pairs, count: prs.count))
         .accessibilityLabel(text)
         .accessibilityHint(single != nil ? "Opens pull request" : "Shows all \(prs.count) pull requests")
         .popover(isPresented: $showing, arrowEdge: .bottom) {
@@ -1456,14 +1603,19 @@ struct CardPRLine: View {
         }
     }
 
-    private func helpText(single: PullRequestRef?, details: PRDetails?, count: Int) -> String {
-        guard let single else { return "Browse all \(count) pull requests" }
+    private func helpText(single: PullRequestRef?, details: PRDetails?, pairs: [(PullRequestRef, PRDetails?)], count: Int) -> String {
+        guard let single else {
+            let summary = PRLogic.cardLine(pairs)
+            return "\(summary) — click to browse all \(count) pull requests"
+        }
         var lines: [String] = []
         if let title = details?.title, !title.isEmpty {
             lines.append("\(PRLogic.numberLabel(single.number)) \(title)")
         } else {
             lines.append("Open PR \(PRLogic.numberLabel(single.number))")
         }
+        let status = PRLogic.cardLine(pairs)
+        if !status.isEmpty { lines.append(status) }
         lines.append(single.url)
         return lines.joined(separator: "\n")
     }

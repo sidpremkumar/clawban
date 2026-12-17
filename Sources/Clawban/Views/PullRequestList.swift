@@ -698,10 +698,13 @@ struct GHHint: View {
 struct CardPRPopover: View {
     @Environment(AgentMonitor.self) private var agents
     @Environment(\.uiTextScale) private var textScale
+    @Environment(\.dismiss) private var dismiss
     var card: Card
 
     var body: some View {
         let prs = card.agent?.pullRequests ?? []
+        let unique = CardPRListLogic.deduplicated(prs)
+        let reviewable = PRLogic.reviewable(unique.map { ($0, agents.prs.box($0.url).details) })
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 if let l = card.linearIssue {
@@ -717,7 +720,17 @@ struct CardPRPopover: View {
                 Spacer(minLength: 4)
             }
             PullRequestList(pullRequests: prs, style: .wide, showHeader: true)
-            GHHint()
+            HStack {
+                GHHint()
+                Spacer()
+                if reviewable.count > 1 && reviewable.count <= CardPRListLogic.openAllLimit {
+                    Button("Open all \(reviewable.count) open") {
+                        for pr in reviewable { PRActions.open(pr.url) }
+                        dismiss()
+                    }
+                    .buttonStyle(CardButtonStyle(prominent: true))
+                }
+            }
         }
         .padding(12)
         .frame(width: 480 * textScale)
