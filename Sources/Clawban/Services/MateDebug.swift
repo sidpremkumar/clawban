@@ -79,10 +79,11 @@ enum MateDebug {
             var state = !item.isOpen ? "RESOLVED" : item.isHeld ? "open/with-mate" : "open"
             if item.isOpen {
                 if item.digestedAt == nil { state += " · NOT digested to mate" }
-                if InboxActions.shouldNotify(item, now: c.now) { state += " · due to notify user" }
+                else if board.isPendingMateReview(item) { state += " · awaiting mate review" }
+                if InboxActions.shouldNotify(item, now: c.now, hasMate: board.inboxAwaitsMateReview) { state += " · due to notify user" }
             }
             out.append("- \(item.id) [\(item.kind.rawValue)] \(clip(item.displaySummary, 90)) · \(state)")
-            out.append("    created \(ago(item.createdAt, c.now)) · digested \(ago(item.digestedAt, c.now)) · notified \(ago(item.notifiedAt, c.now))"
+            out.append("    created \(ago(item.createdAt, c.now)) · digested \(ago(item.digestedAt, c.now)) · reviewed \(ago(item.reviewedAt, c.now)) · notified \(ago(item.notifiedAt, c.now))"
                        + (item.discussedAt != nil ? " · discussed \(ago(item.discussedAt, c.now))" : "")
                        + (item.resolution.map { " · resolution: \(clip($0, 100))" } ?? ""))
         }

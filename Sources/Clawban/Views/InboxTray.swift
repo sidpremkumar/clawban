@@ -43,6 +43,8 @@ struct InboxTray: View, Equatable {
     var resolved: [InboxItem]
     /// Agents on the board blocked on the user's approval, answer or secret.
     var waiting: [WaitingAgent] = []
+    /// True on boards with mate triage: items wait for the mate to finish reviewing them before counting or showing here.
+    var awaitingMateReview: Bool = false
     /// The most the expanded list may take.
     var maxHeight: CGFloat
 
@@ -53,10 +55,15 @@ struct InboxTray: View, Equatable {
 
     nonisolated static func == (a: InboxTray, b: InboxTray) -> Bool {
         a.boardID == b.boardID && a.open == b.open && a.resolved == b.resolved && a.maxHeight == b.maxHeight
-            && a.waiting == b.waiting
+            && a.waiting == b.waiting && a.awaitingMateReview == b.awaitingMateReview
     }
 
     // MARK: Pure logic
+
+    /// Open items ready for the compact tray (excluding items still awaiting mate review when mate triage is active).
+    static func visible(_ items: [InboxItem], awaitingMateReview: Bool = false) -> [InboxItem] {
+        items.filter { $0.isOpen && (!awaitingMateReview || $0.isHeld || $0.isReviewedByMate) }
+    }
 
     /// Open items, newest first.
     static func sorted(_ items: [InboxItem]) -> [InboxItem] {
@@ -67,15 +74,15 @@ struct InboxTray: View, Equatable {
     }
 
     /// How many open items need the user, and how many are FYIs.
-    static func split(_ items: [InboxItem]) -> (needYou: Int, fyi: Int) {
-        let open = items.filter { $0.isOpen && !$0.isHeld }
+    static func split(_ items: [InboxItem], awaitingMateReview: Bool = false) -> (needYou: Int, fyi: Int) {
+        let open = items.filter { $0.isOpen && !$0.isHeld && (!awaitingMateReview || $0.isReviewedByMate) }
         let need = open.filter { $0.kind.needsUser }.count
         return (need, open.count - need)
     }
 
-    /// The collapsed bar's text: "2 need you · 1 fyi"; nil with nothing open.
-    static func countsText(_ items: [InboxItem]) -> String? {
-        let (need, fyi) = split(items)
+    /// The collapsed bar's text: "2 need you · 1 fyi"; nil with nothing open that has passed mate triage.
+    static func countsText(_ items: [InboxItem], awaitingMateReview: Bool = false) -> String? {
+        let (need, fyi) = split(items, awaitingMateReview: awaitingMateReview)
         var parts: [String] = []
         if need > 0 { parts.append("\(need) need you") }
         if fyi > 0 { parts.append("\(fyi) fyi") }
@@ -85,9 +92,9 @@ struct InboxTray: View, Equatable {
     }
 
     /// The bar's text with waiting agents first: "1 agent waiting · 2 need you".
-    static func barText(_ items: [InboxItem], waiting: Int) -> String? {
+    static func barText(_ items: [InboxItem], waiting: Int, awaitingMateReview: Bool = false) -> String? {
         let agents = waiting == 0 ? nil : waiting == 1 ? "1 agent waiting" : "\(waiting) agents waiting"
-        let rest = countsText(items)
+        let rest = countsText(items, awaitingMateReview: awaitingMateReview)
         return [agents, rest].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
     }
 
@@ -104,10 +111,10 @@ struct InboxTray: View, Equatable {
 
     // MARK: View
 
-    private var sortedOpen: [InboxItem] { Self.sorted(open) }
+    private var sortedOpen: [InboxItem] { Self.sorted(Self.visible(open, awaitingMateReview: awaitingMateReview)) }
 
     var body: some View {
-        let text = Self.barText(open, waiting: waiting.count)
+        let text = Self.barText(open, waiting: waiting.count, awaitingMateReview: awaitingMateReview)
         let recent = Self.recentResolved(resolved)
         VStack(spacing: 0) {
             if text != nil || (!recent.isEmpty && expanded) {
@@ -159,7 +166,7 @@ struct InboxTray: View, Equatable {
             HStack(spacing: 6) {
                 Image(systemName: waiting.isEmpty ? "bell.fill" : "hand.raised.fill")
                     .uiFont(size: 10)
-                    .foregroundStyle(waiting.isEmpty && Self.split(open).needYou == 0 ? Theme.textDim : Theme.amber)
+                    .foregroundStyle(waiting.isEmpty && Self.split(open, awaitingMateReview: awaitingMateReview).needYou == 0 ? Theme.textDim : Theme.amber)
                 Text(text).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.text)
                 Spacer(minLength: 0)
                 Image(systemName: expanded ? "chevron.down" : "chevron.up")
@@ -203,6 +210,7 @@ struct InboxTray: View, Equatable {
 struct InboxRow: View {
     var item: InboxItem
     var boardID: UUID
+    var pendingMateReview: Bool = false
     var onDiscussed: () -> Void
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
@@ -291,7 +299,7 @@ struct InboxRow: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: item.kind.symbol).uiFont(size: 10)
-                    .foregroundStyle(item.kind.needsUser ? Theme.amber : Theme.textDim)
+                    .foregroundStyle(item.kind.needsUser && !pendingMateReview ? Theme.amber : Theme.textDim)
                     .help(item.kind.label)
                 Text(item.displaySummary).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
@@ -469,7 +477,7 @@ struct BoardInboxTray: View {
         let waiting = WaitingAgent.on(store.cards(in: board.id))
         if InboxTray.isVisible(hasMinion: board.minion != nil, itemCount: board.inbox?.count ?? 0, waitingCount: waiting.count) {
             InboxTray(boardID: board.id, open: board.openInbox, resolved: board.resolvedInbox, waiting: waiting,
-                      maxHeight: maxHeight)
+                      awaitingMateReview: board.inboxAwaitsMateReview, maxHeight: maxHeight)
                 .equatable()
         }
     }
@@ -504,9 +512,10 @@ struct InboxPage: View {
     /// Inbox | Mates, each with its count (items waiting on the user, notes on the message board).
     private var switcher: some View {
         let posts = board.mateMessages?.count ?? 0
+        let needs = board.inboxNeedsUserCount + WaitingAgent.on(store.cards(in: board.id)).count
         return HStack(spacing: 4) {
             ForEach(Page.allCases, id: \.self) { p in
-                let count = p == .inbox ? board.openInbox.count : posts
+                let count = p == .inbox ? needs : posts
                 Button { withAnimation(Theme.snappy) { page = p } } label: {
                     HStack(spacing: 5) {
                         Text(p == .inbox ? "Needs you" : "Message board")
@@ -531,10 +540,11 @@ struct InboxPage: View {
 
     @ViewBuilder private var list: some View {
         let waiting = WaitingAgent.on(store.cards(in: board.id))
-        let open = InboxTray.sorted(board.openInbox)
+        let reviewedOpen = InboxTray.sorted(board.openInbox.filter { !board.isPendingMateReview($0) })
+        let pendingReview = InboxTray.sorted(board.openInbox.filter { board.isPendingMateReview($0) })
         let recent = InboxTray.recentResolved(board.resolvedInbox, limit: 25)
         GeometryReader { geo in
-            if waiting.isEmpty && open.isEmpty {
+            if waiting.isEmpty && reviewedOpen.isEmpty && pendingReview.isEmpty {
                 empty(recent: recent)
             } else {
                 ScrollView {
@@ -544,12 +554,20 @@ struct InboxPage: View {
                                 ForEach(waiting) { WaitingAgentRow(agent: $0, maxHeight: max(geo.size.height * 0.7, 200)) }
                             }
                         }
-                        if !open.isEmpty {
-                            section("From the minion", symbol: "tray.full.fill", count: open.count,
-                                    tint: InboxTray.split(open).needYou > 0 ? Theme.amber : Theme.textDim) {
-                                ForEach(open) { item in
+                        if !reviewedOpen.isEmpty {
+                            section("From the minion", symbol: "tray.full.fill", count: reviewedOpen.count,
+                                    tint: InboxTray.split(reviewedOpen, awaitingMateReview: board.inboxAwaitsMateReview).needYou > 0 ? Theme.amber : Theme.textDim) {
+                                ForEach(reviewedOpen) { item in
                                     InboxRow(item: item, boardID: board.id, onDiscussed: showChat)
                                         .opacity(item.isHeld ? 0.6 : 1)
+                                }
+                            }
+                        }
+                        if !pendingReview.isEmpty {
+                            section("Awaiting mate review", symbol: "clock", count: pendingReview.count, tint: Theme.textDim) {
+                                ForEach(pendingReview) { item in
+                                    InboxRow(item: item, boardID: board.id, pendingMateReview: true, onDiscussed: showChat)
+                                        .opacity(0.65)
                                 }
                             }
                         }

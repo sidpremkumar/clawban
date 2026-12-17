@@ -64,12 +64,19 @@ final class InboxTests: XCTestCase {
         _ = await r.call(name: "clawban_tell_mate", arguments: ["message": "Post the notice", "summary": "Post it", "kind": "action"], context: minion)
         let it = try XCTUnwrap(store.board(b.id)?.openInbox.first)
         XCTAssertEqual(store.board(b.id)?.openInboxCount, 1)
-        XCTAssertTrue(InboxActions.shouldNotify(it, now: it.createdAt.addingTimeInterval(3600)))
+        XCTAssertEqual(store.board(b.id)?.inboxNeedsUserCount, 0, "Not counted as needing user until the mate reviews it")
+        XCTAssertFalse(InboxActions.shouldNotify(it, now: it.createdAt.addingTimeInterval(3600)), "Unreviewed item does not notify")
+        store.markInboxDigested([it.id], boardID: b.id)
+        store.markInboxReviewed([it.id], boardID: b.id)
+        let reviewed = try XCTUnwrap(store.board(b.id)?.openInbox.first)
+        XCTAssertEqual(store.board(b.id)?.inboxNeedsUserCount, 1)
+        XCTAssertTrue(InboxActions.shouldNotify(reviewed, now: reviewed.createdAt.addingTimeInterval(3600)))
         let res = await r.call(name: "clawban_inbox_resolve", arguments: ["item": it.id, "hold": true], context: mate)
         XCTAssertFalse(res.isError, res.text)
         let held = try XCTUnwrap(store.board(b.id)?.openInbox.first)
         XCTAssertTrue(held.isOpen && held.isHeld)
         XCTAssertEqual(store.board(b.id)?.openInboxCount, 0)
+        XCTAssertEqual(store.board(b.id)?.inboxNeedsUserCount, 0)
         XCTAssertFalse(InboxActions.shouldNotify(held, now: held.createdAt.addingTimeInterval(3600)))
         XCTAssertEqual(InboxTray.countsText([held]), "1 with mate")
         XCTAssertTrue(box.sent.isEmpty, "The minion isn't told anything")
@@ -113,23 +120,24 @@ final class InboxTests: XCTestCase {
         XCTAssertTrue(it.detail.contains("More here."))
     }
 
-    func testNotificationOnlyForDecisionsAndActionsStillOpenAfterTriage() {
+    func testNotificationOnlyForDecisionsAndActionsStillOpenAfterMateReview() {
         let now = Date.now
         var d = item(.decision, "D"), a = item(.action, "A"), f = item(.fyi, "F")
         d.createdAt = now; a.createdAt = now; f.createdAt = now
-        XCTAssertFalse(InboxActions.shouldNotify(d, now: now), "Not before the mate has had it")
+        XCTAssertFalse(InboxActions.shouldNotify(d, now: now + 3600), "Never notifies before the mate has received it")
         d.digestedAt = now; a.digestedAt = now; f.digestedAt = now
-        XCTAssertFalse(InboxActions.shouldNotify(d, now: now + InboxActions.triageGrace - 1), "Still in its grace")
-        XCTAssertTrue(InboxActions.shouldNotify(d, now: now + InboxActions.triageGrace))
-        XCTAssertTrue(InboxActions.shouldNotify(a, now: now + InboxActions.triageGrace))
+        XCTAssertFalse(InboxActions.shouldNotify(d, now: now + 3600), "Never notifies while the mate hasn't finished reviewing it")
+        d.reviewedAt = now + 60; a.reviewedAt = now + 60; f.reviewedAt = now + 60
+        XCTAssertTrue(InboxActions.shouldNotify(d, now: now + 60))
+        XCTAssertTrue(InboxActions.shouldNotify(a, now: now + 60))
         XCTAssertFalse(InboxActions.shouldNotify(f, now: now + 3600), "FYIs never notify")
-        d.resolvedAt = now
+        d.resolvedAt = now + 60
         XCTAssertFalse(InboxActions.shouldNotify(d, now: now + 3600), "Settled by the mate")
-        var unseen = item(.decision, "U"); unseen.createdAt = now
-        XCTAssertFalse(InboxActions.shouldNotify(unseen, now: now + InboxActions.notifyAnywayAfter - 1))
-        XCTAssertTrue(InboxActions.shouldNotify(unseen, now: now + InboxActions.notifyAnywayAfter), "The mate never got it")
-        unseen.notifiedAt = now
-        XCTAssertFalse(InboxActions.shouldNotify(unseen, now: now + 3600), "Only once")
+        var noMate = item(.decision, "U"); noMate.createdAt = now
+        XCTAssertFalse(InboxActions.shouldNotify(noMate, now: now + InboxActions.notifyAnywayAfter - 1, hasMate: false))
+        XCTAssertTrue(InboxActions.shouldNotify(noMate, now: now + InboxActions.notifyAnywayAfter, hasMate: false), "Board with no mate falls back")
+        noMate.notifiedAt = now + InboxActions.notifyAnywayAfter
+        XCTAssertFalse(InboxActions.shouldNotify(noMate, now: now + 3600, hasMate: false), "Only once")
     }
 
     func testMateAnsweringInAMessageSettlesTheItem() async {
@@ -145,21 +153,74 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(box.sent.count, 1)
     }
 
-    func testUnsettledItemsNotifyTheUserOnceAfterTriage() async {
-        let (store, monitor, b, clock, _, _) = digestSetup()
+    func testUnsettledItemsNotifyTheUserOnceAfterMateFinishesReview() async {
+        let (store, monitor, b, clock, run, _) = digestSetup()
         var posted: [String] = []
         monitor.inboxNotifier = { title, _, id, _ in posted.append(title + ":" + id) }
         let a = item(.decision, "Pick"), settled = item(.decision, "Done"), f = item(.fyi, "Fyi")
         for i in [a, settled, f] { store.addInboxItem(i, to: b.id) }
+        XCTAssertEqual(store.board(b.id)?.inboxNeedsUserCount, 0, "Hidden from user badge before mate review")
         await monitor.sendInboxDigests()
         XCTAssertTrue(posted.isEmpty, "Just handed to the mate")
+        XCTAssertEqual(store.board(b.id)?.inboxNeedsUserCount, 0)
+
+        // Mate is still actively triaging for 15 minutes: must not notify or badge mid-review.
+        run.run = InboxActions.LatestRun(active: true, endedAt: nil, completed: false)
+        clock.now += 15 * 60
+        await monitor.sendInboxDigests()
+        XCTAssertTrue(posted.isEmpty, "Still running triage")
+        XCTAssertEqual(store.board(b.id)?.inboxNeedsUserCount, 0)
+
+        // A failed mate run does not count as reviewed.
+        let failedAt = clock.now
+        run.run = InboxActions.LatestRun(active: false, endedAt: failedAt, completed: false)
+        clock.now += InboxActions.lull + AgentMonitor.digestCheckInterval
+        await monitor.sendInboxDigests()
+        XCTAssertTrue(posted.isEmpty, "Failed run did not review the item")
+        XCTAssertEqual(store.board(b.id)?.inboxNeedsUserCount, 0)
+
+        // Mate resolves `settled`, finishes cleanly, and stays quiet for `lull`.
         store.resolveInboxItem(settled.id, boardID: b.id, resolution: "Mate: yes")
-        clock.now += InboxActions.triageGrace + AgentMonitor.digestCheckInterval
+        let endedAt = clock.now
+        run.run = InboxActions.LatestRun(active: false, endedAt: endedAt, completed: true)
+        clock.now += InboxActions.lull / 2 + AgentMonitor.digestCheckInterval
+        // Ended only half a lull ago if we set endedAt closer to now:
+        run.run = InboxActions.LatestRun(active: false, endedAt: clock.now - InboxActions.lull / 2, completed: true)
+        await monitor.sendInboxDigests()
+        XCTAssertTrue(posted.isEmpty, "Waits out the lull after run end in case a queued turn starts")
+
+        clock.now += InboxActions.lull + AgentMonitor.digestCheckInterval
         await monitor.sendInboxDigests()
         XCTAssertEqual(posted, ["Decision needed:inbox-\(a.id)"])
+        XCTAssertEqual(store.board(b.id)?.inboxNeedsUserCount, 1)
+        XCTAssertNotNil(store.inboxItem(a.id)?.item.reviewedAt)
+
         clock.now += 3600
         await monitor.sendInboxDigests()
         XCTAssertEqual(posted.count, 1, "Only once")
+    }
+
+    func testBusyMateAndSelfResolvedItemNeverNotifiesOrBadgesUser() async {
+        let (store, monitor, b, clock, run, box) = digestSetup()
+        var posted: [String] = []
+        monitor.inboxNotifier = { title, _, id, _ in posted.append(title + ":" + id) }
+        run.run = InboxActions.LatestRun(active: true, endedAt: nil, completed: false)
+        let it = item(.decision, "Flaky CI — retry?")
+        store.addInboxItem(it, to: b.id)
+
+        // Even 2 hours later while the mate is still busy, never bypass the mate to notify or badge.
+        clock.now += 2 * 3600
+        await monitor.sendInboxDigests()
+        XCTAssertTrue(box.sent.isEmpty, "Mate was busy, no digest sent")
+        XCTAssertTrue(posted.isEmpty, "Never notifies when mate hasn't seen it")
+        XCTAssertEqual(store.board(b.id)?.inboxNeedsUserCount, 0)
+
+        // Item self-resolves (minion withdraws it): user was never interrupted.
+        store.resolveInboxItem(it.id, boardID: b.id, resolution: "Withdrawn: CI passed on retry", withdrawnByMinion: true)
+        clock.now += AgentMonitor.digestCheckInterval
+        await monitor.sendInboxDigests()
+        XCTAssertTrue(posted.isEmpty)
+        XCTAssertEqual(store.board(b.id)?.inboxNeedsUserCount, 0)
     }
 
     func testNotificationOnlyForDecisionsAndActions() async {
@@ -225,7 +286,16 @@ final class InboxTests: XCTestCase {
         held.discussedAt = .now
         board.inbox? += [held, InboxItem(kind: .decision, summary: "Pick", detail: ""),
                          InboxItem(kind: .action, summary: "Do", detail: "")]
-        XCTAssertEqual(board.inboxNeedsUserCount, 2)
+        XCTAssertEqual(board.inboxNeedsUserCount, 2, "Board without mate+minion counts open asks directly")
+
+        // With mate + minion, only items the mate has reviewed (or legacy already-notified items) count.
+        board.mate = MateLink(threadID: "m")
+        board.minion = MateLink(threadID: "n")
+        XCTAssertEqual(board.inboxNeedsUserCount, 0, "Unreviewed items wait for the mate")
+        board.inbox?[2].reviewedAt = .now
+        XCTAssertEqual(board.inboxNeedsUserCount, 1)
+        board.inbox?[3].notifiedAt = .now
+        XCTAssertEqual(board.inboxNeedsUserCount, 2, "Already-notified items from older builds still count")
     }
 
     func testOldBoardJSONWithoutInboxDecodes() throws {
@@ -517,14 +587,24 @@ final class InboxTests: XCTestCase {
             INSERT INTO orchestration_v2_projection_runs VALUES ('m', 1, 'completed', '2026-01-01T10:00:00Z');
             INSERT INTO orchestration_v2_projection_runs VALUES ('m', 2, 'waiting', NULL);
             INSERT INTO orchestration_v2_projection_runs VALUES ('d', 1, 'completed', '2026-01-01T10:00:00.000Z');
+            INSERT INTO orchestration_v2_projection_runs VALUES ('f', 1, 'failed', '2026-01-01T10:00:00Z');
+            INSERT INTO orchestration_v2_projection_runs VALUES ('q', 1, 'running', NULL);
+            INSERT INTO orchestration_v2_projection_runs VALUES ('q', 2, 'cancelled', '2026-01-01T10:01:00Z');
             """, nil, nil, nil)
         sqlite3_close(db)
         let waiting = try XCTUnwrap(InboxActions.latestRun(threadID: "m", dbPath: path))
         XCTAssertTrue(waiting.active)
+        XCTAssertFalse(waiting.completed)
         XCTAssertFalse(InboxActions.isLull(waiting, now: .now))
         let done = try XCTUnwrap(InboxActions.latestRun(threadID: "d", dbPath: path))
         XCTAssertFalse(done.active)
+        XCTAssertTrue(done.completed)
         XCTAssertNotNil(done.endedAt)
+        let failed = try XCTUnwrap(InboxActions.latestRun(threadID: "f", dbPath: path))
+        XCTAssertFalse(failed.active)
+        XCTAssertFalse(failed.completed, "Failed runs do not count as a clean review")
+        let runningWithCancelledQueued = try XCTUnwrap(InboxActions.latestRun(threadID: "q", dbPath: path))
+        XCTAssertTrue(runningWithCancelledQueued.active, "An earlier still-running turn keeps the thread active")
         XCTAssertEqual(InboxActions.latestRun(threadID: "none", dbPath: path), InboxActions.LatestRun(active: false, endedAt: nil))
         XCTAssertNil(InboxActions.latestRun(threadID: "m", dbPath: dir.appendingPathComponent("missing.sqlite").path))
     }

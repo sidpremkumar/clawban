@@ -263,7 +263,7 @@ enum MateSession {
 
     /// What the mate does with new Inbox items. `MateUpdates` v5.
     nonisolated static func inboxTriage(inboxLink: String) -> String {
-        "Triage them now: the user is notified about an item only if it's still open a few minutes after this message. Read an item's details with `clawban_inbox` when the summary isn't enough. Settle what you can "
+        "Triage them now: the user is notified about an item only once you finish reviewing it and leave it open. Read an item's details with `clawban_inbox` when the summary isn't enough. Settle what you can "
             + "yourself with `clawban_inbox_resolve` {item, answer, by: \"mate\"} (omit `answer` to dismiss an FYI): FYIs, "
             + "and decisions the user's standing instructions or what they've already told you cover, or where the "
             + "minion's pick is a small, reversible choice. Leave for the user: anything about money, merging, "

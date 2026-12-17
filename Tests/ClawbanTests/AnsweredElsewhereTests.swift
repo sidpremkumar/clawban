@@ -153,7 +153,8 @@ final class AnsweredElsewhereTests: XCTestCase {
     func testNotificationWaitsAfterTheUserSpokeElsewhere() {
         var item = ask("Pick", card: nil, created: t0)
         item.digestedAt = t0
-        let later = t0 + InboxActions.triageGrace + 1
+        item.reviewedAt = t0 + 60
+        let later = t0 + 120
         XCTAssertTrue(InboxActions.shouldNotify(item, now: later))
         item.userSpokeAt = later - 60
         XCTAssertFalse(InboxActions.shouldNotify(item, now: later), "The thread that heard them gets its chance")
@@ -169,10 +170,12 @@ final class AnsweredElsewhereTests: XCTestCase {
         f.monitor.restartThread = { _ in 0 }
         f.monitor.recentTranscript = { _ in [] }
         f.monitor.latestRun = { _ in InboxActions.LatestRun(active: true, endedAt: nil) }
-        let item = ask("Pick", card: nil, created: t0 - 3600)
+        var item = ask("Pick", card: nil, created: t0 - 3600)
+        item.digestedAt = t0 - 3500
+        item.reviewedAt = t0 - 3400
         f.store.addInboxItem(item, to: f.board.id)
         await f.monitor.sendInboxDigests()
-        XCTAssertNotNil(f.store.inboxItem(item.id)?.item.notifiedAt, "Waited unseen long enough")
+        XCTAssertNotNil(f.store.inboxItem(item.id)?.item.notifiedAt, "Reviewed by the mate and left open")
         XCTAssertTrue(withdrawn.isEmpty)
 
         f.store.resolveInboxItem(item.id, boardID: f.board.id, resolution: "Withdrawn: answered to the agent")
