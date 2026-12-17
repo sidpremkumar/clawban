@@ -110,11 +110,9 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .showGettingStarted)) { _ in showingTour = true }
         .task {
             if GettingStarted.requested { showingTour = true }
-            switch GettingStarted.launch(seen: tourSeen, boardCount: store.boards.count,
-                                         isDemo: ClawbanApp.isDemo, isTesting: ClawbanApp.isTesting) {
-            case .show: showingTour = true; tourSeen = true  // Once it has been up, never by itself again.
-            case .markSeen: tourSeen = true
-            case .nothing: break
+            if GettingStarted.shouldShow(seen: tourSeen, isDemo: ClawbanApp.isDemo, isTesting: ClawbanApp.isTesting) {
+                showingTour = true
+                tourSeen = true  // Once it has been up, never by itself again.
             }
         }
         .onChange(of: showingTour) { _, showing in if !showing { GettingStarted.requested = false } }

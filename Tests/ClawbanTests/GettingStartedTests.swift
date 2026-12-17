@@ -30,14 +30,10 @@ final class GettingStartedTests: XCTestCase {
         for name in TourStep.agentNames { XCTAssertTrue(text.contains(name), name) }
     }
 
-    func testOpensOnlyOnAFreshInstall() {
-        func launch(seen: Bool = false, boards: Int = 0, demo: Bool = false, testing: Bool = false) -> GettingStarted.Launch {
-            GettingStarted.launch(seen: seen, boardCount: boards, isDemo: demo, isTesting: testing)
-        }
-        XCTAssertEqual(launch(), .show)
-        XCTAssertEqual(launch(seen: true), .nothing)
-        XCTAssertEqual(launch(boards: 3), .markSeen)  // updating from an older build
-        XCTAssertEqual(launch(demo: true), .nothing)
-        XCTAssertEqual(launch(testing: true), .nothing)
+    func testGreetsOnceOnFirstLaunch() {
+        XCTAssertTrue(GettingStarted.shouldShow(seen: false, isDemo: false, isTesting: false))
+        XCTAssertFalse(GettingStarted.shouldShow(seen: true, isDemo: false, isTesting: false))
+        XCTAssertFalse(GettingStarted.shouldShow(seen: false, isDemo: true, isTesting: false))
+        XCTAssertFalse(GettingStarted.shouldShow(seen: false, isDemo: false, isTesting: true))
     }
 }
