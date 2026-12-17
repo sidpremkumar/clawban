@@ -116,6 +116,63 @@ final class MateChatComposerTests: XCTestCase {
             saved.forEach(MateAttachments.discard)
         }
     }
+
+    func testDisplayNameStripsCopyPrefixOnly() {
+        XCTAssertEqual(MateAttachments.displayName(for: URL(fileURLWithPath: "/tmp/A1B2C3D4-demo.mp4")), "demo.mp4")
+        XCTAssertEqual(MateAttachments.displayName(for: URL(fileURLWithPath: "/tmp/image-20261217T101010Z-A1B2C3D4.png")),
+                       "image-20261217T101010Z-A1B2C3D4.png")
+        XCTAssertEqual(MateAttachments.displayName(for: URL(fileURLWithPath: "/tmp/notes.pdf")), "notes.pdf")
+    }
+
+    func testLoadDroppedFilesMediaAndRawImage() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("clawban-drop-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8,
+                                                 samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let pngFile = tmp.appendingPathComponent("shot.png")
+        let videoFile = tmp.appendingPathComponent("demo.mp4")
+        try png.write(to: pngFile)
+        try Data("fake-mp4".utf8).write(to: videoFile)
+
+        let subdir = tmp.appendingPathComponent("folder", isDirectory: true)
+        try FileManager.default.createDirectory(at: subdir, withIntermediateDirectories: true)
+
+        var attached: [ComposerImage] = []
+        defer { attached.forEach(MateAttachments.discard) }
+
+        let fileProviders = [
+            NSItemProvider(object: pngFile as NSURL),
+            NSItemProvider(object: videoFile as NSURL),
+            NSItemProvider(object: subdir as NSURL),
+        ]
+        XCTAssertTrue(MateAttachments.loadDropped(fileProviders) { attached.append($0) })
+
+        let rawProvider = NSItemProvider()
+        rawProvider.registerDataRepresentation(forTypeIdentifier: "public.png", visibility: .all) { completion in
+            completion(png, nil)
+            return nil
+        }
+        XCTAssertTrue(MateAttachments.loadDropped([rawProvider]) { attached.append($0) })
+
+        // Wait up to 2s for async NSItemProvider loads to deliver on MainActor.
+        let deadline = Date().addingTimeInterval(2)
+        while attached.count < 3, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(attached.count, 3, "Image file, video file, and raw image attach; directory is skipped")
+        let names = Set(attached.map { MateAttachments.displayName(for: $0.url) })
+        XCTAssertTrue(names.contains("shot.png"), "\(names)")
+        XCTAssertTrue(names.contains("demo.mp4"), "\(names)")
+        XCTAssertTrue(attached.allSatisfy { FileManager.default.fileExists(atPath: $0.url.path) })
+
+        // Plain text isn't an attachment drop.
+        let textProvider = NSItemProvider(object: "just words" as NSString)
+        XCTAssertFalse(MateAttachments.loadDropped([textProvider]) { _ in XCTFail("Should not attach plain text") })
+    }
 }
 
 @MainActor
