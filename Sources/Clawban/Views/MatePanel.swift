@@ -1509,6 +1509,8 @@ struct MateConversation: View {
             reference = CardMentions.reference(for: card)
         } else if let id = request.missionID, let mission = board.allMissions.first(where: { $0.id == id }) {
             reference = MissionMentions.reference(for: mission)
+        } else if let url = request.pullRequestURL {
+            reference = url
         } else {
             return
         }

@@ -6,7 +6,10 @@ struct MateMentionRequest: Equatable {
     var id = UUID()
     var cardID: UUID?
     var missionID: UUID?
+    /// A GitHub PR link no card holds: the chat gets the link itself.
+    var pullRequestURL: String?
 
+    init(pullRequestURL: String) { self.pullRequestURL = pullRequestURL }
     init(cardID: UUID) { self.cardID = cardID }
     init(missionID: UUID) { self.missionID = missionID }
 }
@@ -67,8 +70,14 @@ extension Navigator {
         guard let store = store ?? Self.store, store.matePanelOpen,
               NSEvent.modifierFlags.contains(.command) else { return false }
         guard let link = DeepLink(url: url) else {
-            guard let card = card(for: url, store: store) else { return false }
-            mention(card.id, boardID: card.boardID, store: store)
+            if let card = card(for: url, store: store) {
+                mention(card.id, boardID: card.boardID, store: store)
+                return true
+            }
+            // A PR with no card on any board: put its link in the chat so the mate can read it.
+            guard PROpener.parse(url.absoluteString) != nil, let boardID = store.selectedBoardID else { return false }
+            showChat(boardID: boardID, store: store)
+            store.mateMentionRequest = MateMentionRequest(pullRequestURL: url.absoluteString)
             return true
         }
         switch link {
