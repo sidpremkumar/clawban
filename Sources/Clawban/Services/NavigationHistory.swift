@@ -106,6 +106,8 @@ extension Notification.Name {
     /// Back or Forward in the main window's history (menu, mouse buttons).
     static let navigateBack = Notification.Name("clawban.navigateBack")
     static let navigateForward = Notification.Name("clawban.navigateForward")
+    /// Show or hide the main window's sidebar (⌘B).
+    static let toggleSidebar = Notification.Name("clawban.toggleSidebar")
 }
 
 /// Turns the mouse's side buttons into Back and Forward in its window, as in a browser.
