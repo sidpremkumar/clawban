@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A themed button that pops up the T3 Code projects. The list is read on click, so showing it costs nothing.
 struct T3ProjectPicker: View {
@@ -52,7 +53,10 @@ struct QuickTaskSheet: View {
     @State private var prompt = ""
     @State private var images: [ComposerImage] = []
     @State private var composerHeight: CGFloat = ComposerTextView.minHeight
+    @State private var measuredComposerHeight: CGFloat = 0
     @State private var composerFocused = false
+    @State private var dropTargeted = false
+    @State private var textDropTargeted = false
     @State private var focusRequest = 0
     @State private var cursorRequest: ComposerTextView.CursorRequest?
     @State private var selectedRuntime: AgentRuntimeKind = .t3
@@ -102,8 +106,12 @@ struct QuickTaskSheet: View {
         selectedRuntime == .rex ? (rexLink?.baseBranch ?? "main") : (link?.baseBranch ?? "main")
     }
 
+    nonisolated static func hasPromptOrAttachments(prompt: String, attachmentCount: Int) -> Bool {
+        !AppStore.quickTaskTitle(prompt).isEmpty || attachmentCount > 0
+    }
+
     private var canStart: Bool {
-        guard !AppStore.quickTaskTitle(prompt).isEmpty else { return false }
+        guard Self.hasPromptOrAttachments(prompt: prompt, attachmentCount: images.count) else { return false }
         if selectedRuntime == .rex {
             guard rexLink != nil else { return false }
             return BoardSettingsLogic.isValidOptionalModelSlug(rexModel)
@@ -318,11 +326,26 @@ struct QuickTaskSheet: View {
         }
         .padding(18)
         .frame(width: 560)
+        .overlay {
+            if dropTargeted || textDropTargeted {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6]))
+                    .background(Theme.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(Label("Drop files to attach", systemImage: "paperclip").foregroundStyle(Theme.accent))
+                    .padding(8)
+                    .allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: MateAttachments.dropContentTypes, isTargeted: $dropTargeted) { providers in
+            handleDrop(providers)
+        }
     }
 
     private static let composerMinHeight: CGFloat = 96
     private var composerBoxHeight: CGFloat {
-        max(composerHeight, Self.composerMinHeight) + (images.isEmpty ? 0 : 66) + 20
+        measuredComposerHeight > 0
+            ? measuredComposerHeight
+            : max(composerHeight, Self.composerMinHeight) + (images.isEmpty ? 0 : 66) + 46
     }
 
     private var composer: some View {
@@ -340,7 +363,8 @@ struct QuickTaskSheet: View {
             }
             ZStack(alignment: .topLeading) {
                 if prompt.isEmpty {
-                    Text("What should the agent do? Type / for skills and commands.")
+                    Text(images.isEmpty ? "What should the agent do? Type / for skills and commands."
+                                        : "Add instructions, or start with the attached files.")
                         .uiFont(size: 13).foregroundStyle(Theme.textFaint)
                         .padding(.leading, 4).padding(.top, 1)
                         .allowsHitTesting(false)
@@ -354,17 +378,38 @@ struct QuickTaskSheet: View {
                                      DispatchQueue.main.async { updateSlash(text: text, cursor: cursor) }
                                  },
                                  onKey: handleKey,
-                                 cursorRequest: cursorRequest)
+                                 cursorRequest: cursorRequest,
+                                 onDragTargeted: { textDropTargeted = $0 })
                     .frame(height: composerHeight)
             }
             .frame(minHeight: Self.composerMinHeight, alignment: .topLeading)
             .contentShape(Rectangle())
             .onTapGesture { focusRequest += 1 }
+            HStack(spacing: 8) {
+                Button(action: pickFiles) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "paperclip").uiFont(size: 11.5)
+                        Text("Attach").uiFont(size: 11.5)
+                    }
+                    .foregroundStyle(Theme.textDim)
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 5))
+                    .contentShape(RoundedRectangle(cornerRadius: 5))
+                }
+                .buttonStyle(.plain)
+                .help("Attach files or media (or drag & drop / paste ⌘V)")
+                .accessibilityLabel("Attach files")
+                Text(images.isEmpty ? "Drop files or paste ⌘V"
+                                    : (images.count == 1 ? "1 attachment" : "\(images.count) attachments"))
+                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
+                Spacer()
+            }
         }
-        .padding(10)
+        .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 8)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8)
             .strokeBorder(composerFocused ? Theme.accent.opacity(0.55) : Theme.hairlineStrong, lineWidth: 0.75))
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredComposerHeight = $0 }
     }
 
     private var skillList: some View {
@@ -538,6 +583,17 @@ struct QuickTaskSheet: View {
     private func remove(_ img: ComposerImage) {
         images.removeAll { $0.id == img.id }
         MateAttachments.discard(img)
+    }
+
+    private func pickFiles() {
+        if let picked = MateAttachments.pickFiles() {
+            images += picked
+        }
+        focusRequest += 1
+    }
+
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        MateAttachments.loadDropped(providers) { images.append($0) }
     }
 
     /// Collapsed by default: a button that shows which labels the session's PRs get, opening the picker.

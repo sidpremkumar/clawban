@@ -126,6 +126,26 @@ final class QuickTaskTests: XCTestCase {
         XCTAssertEqual(store.card(card.id)?.titleFollowsThread, true)
     }
 
+    func testQuickTaskAllowsAttachmentsWithoutTypedPrompt() throws {
+        XCTAssertFalse(QuickTaskSheet.hasPromptOrAttachments(prompt: "  \n", attachmentCount: 0))
+        XCTAssertTrue(QuickTaskSheet.hasPromptOrAttachments(prompt: "Fix bug", attachmentCount: 0))
+        XCTAssertTrue(QuickTaskSheet.hasPromptOrAttachments(prompt: "   ", attachmentCount: 1))
+
+        let store = AppStore(fileURL: fileURL)
+        let board = store.addBoard(Board(name: "Media", columns: Board.projectColumns()))
+        let img = ComposerImage(url: MateTranscript.attachmentsDir.appendingPathComponent("A1B2C3D4-screen.png"))
+        let text = MateAttachments.messageText("", images: [img])
+        let card = try XCTUnwrap(store.addQuickTask(prompt: text, boardID: board.id, t3: link(repo), handsOff: true))
+        XCTAssertEqual(card.title, "Please look at the attached image.")
+        XCTAssertTrue(card.notes.contains(MateTranscript.pathMarker(for: img.url)))
+
+        let video = ComposerImage(url: MateTranscript.attachmentsDir.appendingPathComponent("A1B2C3D4-repro.mp4"))
+        let videoText = MateAttachments.messageText("Check this recording", images: [video])
+        let videoCard = try XCTUnwrap(store.addQuickTask(prompt: videoText, boardID: board.id, t3: link(repo), handsOff: true))
+        XCTAssertEqual(videoCard.title, "Check this recording")
+        XCTAssertTrue(videoCard.notes.contains(MateTranscript.pathMarker(for: video.url)))
+    }
+
     func testFollowedTitle() {
         // First sight of the thread: take T3's title.
         XCTAssertEqual(AgentMonitor.followedTitle(cardTitle: "fix the thing", lastThreadTitle: nil,

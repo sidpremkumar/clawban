@@ -688,14 +688,19 @@ final class ToolRouter {
                  "Send the user a macOS notification so they know you need them. Use it whenever you're unsure and "
                  + "would be guessing: an unclear request, a choice between approaches, something costly or hard to "
                  + "undo, or before replying to an agent in a way that's the user's call (kind `question` or "
-                 + "`reply_to_agent`). Keep the message to the question itself, then ask it with your built-in question "
-                 + "tool (`AskUserQuestion`, or `request_user_input` on Codex): Clawban shows its options in the mate "
-                 + "chat as a picker, with a field for the user's own answer. Without that tool, put the options and "
-                 + "the one you'd pick in the message so they can answer in a word. Use kind `update` when you finish a chunk of work they asked for or get blocked. Clawban already "
-                 + "notifies them when an agent needs input and when a PR is green and ready, so don't repeat those. It is "
-                 + "how you ask; a question left only in your thread goes unseen. Clicking a question opens your own chat "
-                 + "(where its picker is); an update opens the card you pass, else your chat. Keep the title short and the message to one or two sentences that stand on "
-                 + "their own.",
+                 + "`reply_to_agent`). Keep the notification `message` to one or two sentences naming what it's about "
+                 + "and the question, so the banner stands on its own. In chat, before opening your built-in question "
+                 + "tool (`AskUserQuestion`, or `request_user_input` on Codex), post a short brief so the user "
+                 + "switching in cold can decide without opening the card, agent or PR (what it's about with a link, "
+                 + "what happened and what was checked, what's at stake for each option including cost/risk/reversibility, "
+                 + "your pick and why, and what's waiting; check the card, agent or Inbox item first if anything is "
+                 + "missing), then keep the picker short (Clawban shows its options in the mate chat, with a field for "
+                 + "the user's own answer). Without that tool, post the brief in chat and put the question, options and "
+                 + "your pick in the notification. Use kind `update` when you finish a chunk of work they asked for or "
+                 + "get blocked. Clawban already notifies them when an agent needs input and when a PR is green and "
+                 + "ready, so don't repeat those. It is how you ask; a question left only in your thread goes unseen. "
+                 + "Clicking a question opens your own chat (where its picker is); an update opens the card you pass, "
+                 + "else your chat. Keep the title short.",
                  ["kind": enumStr(["question", "reply_to_agent", "update"],
                                   "question: you need an answer from the user. reply_to_agent: you want the user's "
                                   + "go-ahead or wording before you answer an agent. update: FYI. Default question."),

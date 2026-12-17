@@ -364,14 +364,17 @@ struct MateNotifications {
     /// How a mate should work, repeated in every `clawban_board_status` so mates started before it was added follow it too.
     static let operatingReminder = "How to work: you are the user's minion. Act on your own for clear, reversible things "
         + "(plan and tighten cards, start agents on well-briefed cards, steer agents, keep the canvas current) and say what "
-        + "you did. When you'd be guessing, or a step is costly or irreversible, call clawban_notify_user (kind question), "
-        + "then ask with your question tool (AskUserQuestion: 2-4 options, your pick first; the user can also type their "
-        + "own answer) and wait for their answer. Clawban itself already notifies the user "
+        + "you did. When you'd be guessing, or a step is costly or irreversible, first post a short brief in chat so the "
+        + "user switching in cold can decide without opening anything else (what it's about with a link, what happened and "
+        + "what you checked, what's at stake for each option including cost/risk/reversibility, your pick and why, and "
+        + "what's waiting; check the card or agent first if anything is missing), call clawban_notify_user (kind question), "
+        + "then ask with your question tool (AskUserQuestion: 2-4 short options, your pick first; the user can also type "
+        + "their own answer) and wait for their answer. Clawban itself already notifies the user "
         + "when an agent needs their input and when a PR is green and ready for review. Report through your canvas "
         + "(clawban_canvas_publish, same id): status, what's left, diagrams. Keep chat replies short. "
         + "When you tell the user anything from an agent or a [Clawban] event, or about a ticket or a decision, "
         + "first sketch it with clawban_sketch (a flow of boxes and arrows, a compare with a column per option and your pick "
-        + "marked, steps, a sticky note), shown in this chat, then reply in one or two sentences."
+        + "marked, steps, a sticky note), shown in this chat, then reply in one or two sentences (or the short decision brief above)."
 
     /// `operatingReminder` for a minion: it runs the board and reaches the user through their Inbox.
     static let minionReminder = "How to work: you are this board's minion. Run it day to day on your own: handle every "
@@ -385,12 +388,15 @@ struct MateNotifications {
     static let mateWithMinionReminder = "How to work: you talk with the user; the board's minion runs it day to day "
         + "and gets every [Clawban] event. Pass the user's direction to the minion with clawban_tell_minion. The minion "
         + "puts what the user needs into their Inbox, so keep your chat on what the user is discussing. For a [Clawban] "
-        + "Inbox digest, tell the user briefly what's waiting; for an [Inbox] message, help them decide (ask "
-        + "with your question tool, AskUserQuestion, when there are options to pick from), then clawban_inbox_resolve "
+        + "Inbox digest, tell the user briefly what's waiting; for an [Inbox] message or any decision you bring up in chat, "
+        + "first post a short brief so the user switching in cold can decide without opening anything else (what it's about "
+        + "with a link, what happened and what was checked, what's at stake for each option including cost/risk/reversibility, "
+        + "your pick and why, and what's waiting; check the card, agent or Inbox item first if anything is missing), then ask "
+        + "with your question tool (AskUserQuestion) when there are options to pick from, and clawban_inbox_resolve "
         + "with their answer (clawban_inbox lists items). Keep chat replies short. "
         + "When you tell the user anything from an agent, the minion, the Inbox or Clawban, or about a ticket or a decision, "
         + "first sketch it with clawban_sketch (a flow of boxes and arrows, a compare with a column per option and your pick "
-        + "marked, steps, a sticky note), shown in this chat, then reply in one or two sentences."
+        + "marked, steps, a sticky note), shown in this chat, then reply in one or two sentences (or the short decision brief above)."
 
     static func reminder(board: Board, caller: String?) -> String {
         guard board.minion != nil else { return operatingReminder }

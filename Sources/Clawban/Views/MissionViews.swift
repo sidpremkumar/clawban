@@ -703,7 +703,20 @@ private struct BuildCard: View {
                 .frame(width: 22, alignment: .leading)
             Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text).lineLimit(1)
             Spacer(minLength: 4)
-            if let pr { Text("#\(pr.number)").uiFont(size: 10.5, design: .monospaced).foregroundStyle(Theme.textDim) }
+            if let pr {
+                Button { PRActions.open(pr.url) } label: {
+                    HStack(spacing: 2) {
+                        Text(verbatim: PRLogic.numberLabel(pr.number))
+                        Image(systemName: "arrow.up.right").uiFont(size: 8, weight: .semibold)
+                    }
+                    .uiFont(size: 10.5, design: .monospaced)
+                    .foregroundStyle(Theme.accent)
+                }
+                .buttonStyle(.plain)
+                .pointerStyle(.link)
+                .help("Open PR \(PRLogic.numberLabel(pr.number))\n\(pr.url)")
+                .contextMenu { PRRowContextMenu(ref: pr) }
+            }
             if st.hasProof {
                 StageProofBadge(stage: st, tag: Mission.stageTag(i))
             } else if status == .prOpen || status == .merged {

@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 21
+    static let currentVersion = 22
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -80,6 +80,8 @@ enum MateUpdates {
         Entry(version: 21, applies: { _, role in role == .mateWithMinion || role == .mate }, text: MateSession.answersToYourMessages),
         Entry(version: 21, applies: { _, role in role == .minion },
               text: "**The mate's own questions.** " + MateSession.minionLeavesMateAnswers),
+        // Mates brief the user in chat before every decision question (including Inbox items), so they can answer cold.
+        Entry(version: 22, applies: { _, role in role == .mate || role == .mateWithMinion }, text: MateSession.decisionBrief),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's mate nor its minion.
