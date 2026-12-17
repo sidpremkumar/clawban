@@ -569,6 +569,8 @@ final class MissionMateRoutingTests: XCTestCase {
 
     // MARK: Missions from before mission mates
 
+    /// The mission is written the way a build from before mission mates saved it (no `mate`, autonomy by raw value,
+    /// ISO-8601 dates) and goes through the real store load.
     func pendingLegacyStoreWithAnInBuildMissionDecodesAndRoutesToTheBoardMate() async throws {
         let (store, b) = newStore()
         store.saveNow()
@@ -577,7 +579,10 @@ final class MissionMateRoutingTests: XCTestCase {
         let missionID = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
         let legacy = #"""
         {"id":"\#(missionID)","title":"Offline mode","goal":"Saved trails work offline","phase":"build",
-         "autonomy":"pauseEachStage","decisions":[],"stages":[{"id":"7F9619FF-8B86-D011-B42D-00C04FC964FF","title":"Stage 1","brief":"b"}]}
+         "autonomy":"pause_each_stage","agentDefaults":[],"questions":[],"checks":[],"syncToLinear":false,
+         "decisions":[{"number":1,"question":"Cache size?","answer":"50 MB","answeredAt":"2026-11-02T10:00:00Z"}],
+         "stages":[{"id":"7F9619FF-8B86-D011-B42D-00C04FC964FF","title":"Stage 1","brief":"b"}],
+         "createdAt":"2026-11-01T09:00:00Z","updatedAt":"2026-11-02T10:00:00Z"}
         """#
         boards[0]["missions"] = [try JSONSerialization.jsonObject(with: Data(legacy.utf8))]
         boards[0]["liveMissionID"] = missionID

@@ -1,32 +1,58 @@
 import SwiftUI
 
-/// What the mate chat shows for missions: a row of tabs (the board's general chat and each open mission), the
-/// proposal card for a mission the mate suggested, and, for the selected mission, a pinned header and the decisions
-/// the mate is waiting on. The chat itself stays the board's one mate thread; picking a mission tells the mate which
-/// mission the user is on (clean switching). See docs/missions.md.
+/// The row of tabs above the mate chat: the board's chat, each open mission, and, at the end, Mates (the board's
+/// message board). Each mission's tab shows its own mate's chat once it has one (`MissionMates.chatRoute`); a mission
+/// from before mission mates is handed to its own mate the first time its tab opens. See docs/missions.md.
 struct MissionTabs: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var selected: UUID?
+    /// The Mates section is open (no conversation tab is selected then).
+    var matesOpen = false
     var select: (UUID?) -> Void
+    var openMates: () -> Void = {}
 
     var body: some View {
         let missions = board.allMissions.filter { $0.isOpen && $0.phase != .proposed }
-        if !missions.isEmpty {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    chip("Board", color: nil, badge: nil, isSelected: selected == nil, mission: nil) { select(nil) }
-                    ForEach(missions) { m in
-                        let p = Missions.progress(of: m, cards: store.cards(in: board.id), board: board)
-                        chip(m.title, color: m.questions.isEmpty ? Theme.green : Theme.amber,
-                             badge: m.questions.isEmpty ? (p.total > 0 ? "\(p.done)/\(p.total)" : nil) : "asks",
-                             isSelected: selected == m.id, mission: m.id) { select(m.id) }
+        let posts = board.mateMessages?.count ?? 0
+        if !missions.isEmpty || posts > 0 {
+            HStack(spacing: 0) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        chip("Board", color: nil, badge: nil, isSelected: selected == nil && !matesOpen, mission: nil) { select(nil) }
+                        ForEach(missions) { m in
+                            let p = Missions.progress(of: m, cards: store.cards(in: board.id), board: board)
+                            chip(m.title, color: m.questions.isEmpty ? Theme.green : Theme.amber,
+                                 badge: m.questions.isEmpty ? (p.total > 0 ? "\(p.done)/\(p.total)" : nil) : "asks",
+                                 isSelected: selected == m.id && !matesOpen, mission: m.id) { select(m.id) }
+                        }
                     }
+                    .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 6)
                 }
-                .padding(.horizontal, 12).padding(.vertical, 6)
+                Rectangle().fill(Theme.hairline).frame(width: 1, height: 16)
+                matesChip(count: posts).padding(.horizontal, 8)
             }
             Rectangle().fill(Theme.hairline).frame(height: 1)
         }
+    }
+
+    private func matesChip(count: Int) -> some View {
+        Button(action: openMates) {
+            HStack(spacing: 4) {
+                Image(systemName: "bubble.left.and.bubble.right").uiFont(size: 10)
+                Text("Mates")
+                if count > 0 {
+                    Text("\(count)").uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.textFaint).monospacedDigit()
+                }
+            }
+            .uiFont(size: 11.5, weight: matesOpen ? .semibold : .regular)
+            .foregroundStyle(matesOpen ? Theme.text : Theme.textDim)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 6).fill(matesOpen ? Theme.cardHover : Color.clear))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .help("The message board: what the mission mates and the board's mate tell each other. You can write to any of them.")
     }
 
     /// ⌘-click on a mission's tab mentions it in the chat instead of switching to it.
@@ -57,41 +83,59 @@ struct MissionTabs: View {
     }
 }
 
-/// The cards above the chat: proposals for any mission, then the selected mission's header and questions.
+/// The cards above the chat. On the Board tab: the mate's proposals. On a mission's tab: its one-line header (pinned)
+/// and, unfolded, its overview, phase card and decisions in a scroll capped at `maxBodyHeight`, so the chat below keeps
+/// most of the panel.
 struct MissionTray: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var mission: Mission?
-    /// In the full view the tray may be taller, and "Show on board" goes back to the board.
+    /// Which conversation the chat below shows; its note ("handing off…") goes in the header.
+    var route: MissionMates.ChatRoute = .board
+    /// In the full view "Show on board" goes back to the board.
     var inFullView = false
+    /// The most the scrolling part may take (about a third of the panel).
+    var maxBodyHeight: CGFloat = 300
     var send: (String) -> Void
 
     var body: some View {
-        let proposals = board.allMissions.filter { $0.phase == .proposed }
-        if !proposals.isEmpty || mission != nil {
-            ScrollView {
-                VStack(spacing: 8) {
-                    if let mission, mission.phase != .proposed {
-                        let folded = store.matePanel(for: board.id).missionCollapsed
-                        let send = missionSend(mission)
-                        MissionHeader(board: board, mission: mission, inFullView: inFullView, send: send)
-                        if !folded {
+        if let mission, mission.phase != .proposed {
+            let folded = store.matePanel(for: board.id).missionCollapsed
+            let send = missionSend(mission)
+            VStack(spacing: 0) {
+                MissionHeader(board: board, mission: mission, inFullView: inFullView, note: route.note, send: send)
+                    .padding(.horizontal, 12).padding(.vertical, 7)
+                if !folded {
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            MissionOverview(board: board, mission: mission)
                             if mission.phase == .approve { ApproveCard(board: board, mission: mission, send: send) }
                             if mission.phase == .build { BuildCard(board: board, mission: mission, send: send) }
                             if mission.phase == .checks { ChecksCard(board: board, mission: mission, send: send) }
+                            ForEach(mission.questions) { q in
+                                DecisionCard(board: board, mission: mission, question: q, send: send)
+                            }
                         }
-                        // Decisions wait on the user, so they show even when the mission is folded.
-                        ForEach(mission.questions) { q in
-                            DecisionCard(board: board, mission: mission, question: q, send: send)
-                        }
+                        .padding(.horizontal, 12).padding(.bottom, 10)
                     }
-                    ForEach(proposals) { m in ProposalCard(board: board, mission: m, send: send) }
+                    .frame(maxHeight: maxBodyHeight)
+                    .fixedSize(horizontal: false, vertical: true)
                 }
-                .padding(12)
+                Rectangle().fill(Theme.hairline).frame(height: 1)
             }
-            .frame(maxHeight: inFullView ? 560 : 440)
-            .fixedSize(horizontal: false, vertical: true)
-            Rectangle().fill(Theme.hairline).frame(height: 1)
+        } else if mission == nil {
+            let proposals = board.allMissions.filter { $0.phase == .proposed }
+            if !proposals.isEmpty {
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(proposals) { m in ProposalCard(board: board, mission: m, send: send) }
+                    }
+                    .padding(12)
+                }
+                .frame(maxHeight: maxBodyHeight)
+                .fixedSize(horizontal: false, vertical: true)
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+            }
         }
     }
 
@@ -100,6 +144,18 @@ struct MissionTray: View {
         let boardSend = send, boardID = board.id, store = store, missionID = m.id
         return { text in
             Task { await MissionMates.send(text, missionID: missionID, boardID: boardID, store: store, fallback: { boardSend($0) }) }
+        }
+    }
+}
+
+/// Opens a mission's canvas in the docked panel's Canvas tab (leaving the full view for it).
+@MainActor
+private func openMissionCanvas(_ id: String, boardID: UUID, store: AppStore) {
+    withAnimation(Theme.snappy) {
+        store.updateMatePanel(for: boardID) { state in
+            state.canvasID = id
+            state.tab = .canvas
+            if state.fullView { state.fullView = false; state.isOpen = true }
         }
     }
 }
@@ -177,82 +233,80 @@ private struct ProposalCard: View {
     }
 }
 
-/// The selected mission, pinned: one line (phase, title, progress, its canvas) that folds the mission's cards away.
-/// Unfolded it adds the goal and a Details disclosure (decisions, assumptions, how it runs, Linear). The big picture
-/// lives on the mission's canvas.
+/// The selected mission, pinned in one line: fold chevron, phase, title, progress, a "needs you" badge, the note while
+/// it is still on the board's mate, and "Open plan" (its canvas). Folding hides everything below the line.
 private struct MissionHeader: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var mission: Mission
     var inFullView = false
+    /// "handing off…" or "with board mate" while the mission has no mate of its own.
+    var note: String?
     var send: (String) -> Void
-    @State private var showDetails = false
 
     var body: some View {
         let cards = store.cards(in: board.id)
         let progress = Missions.progress(of: mission, cards: cards, board: board)
         let folded = store.matePanel(for: board.id).missionCollapsed
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                Button { withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.missionCollapsed.toggle() } } } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: folded ? "chevron.right" : "chevron.down")
-                            .font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textFaint).frame(width: 10)
-                        Text(mission.shownPhase.label).uiFont(size: 10, weight: .semibold)
-                            .foregroundStyle(Theme.accentForeground)
-                            .padding(.horizontal, 6).padding(.vertical, 1.5)
-                            .background(RoundedRectangle(cornerRadius: 4).fill(Theme.accent))
-                        Text(mission.title).uiFont(size: 12.5, weight: .semibold).foregroundStyle(Theme.text)
-                            .lineLimit(1).truncationMode(.tail).layoutPriority(1)
-                        if progress.total > 0 {
-                            Text("\(progress.done)/\(progress.total)").uiFont(size: 11, weight: .medium)
-                                .foregroundStyle(Theme.textDim).monospacedDigit()
-                                .help("\(progress.done) of \(progress.total) cards done")
-                        }
+        HStack(spacing: 7) {
+            Button { setFolded(!folded) } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: folded ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textFaint).frame(width: 10)
+                    Text(mission.shownPhase.label).uiFont(size: 10, weight: .semibold)
+                        .foregroundStyle(Theme.accentForeground)
+                        .padding(.horizontal, 6).padding(.vertical, 1.5)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.accent))
+                    Text(mission.title).uiFont(size: 12.5, weight: .semibold).foregroundStyle(Theme.text)
+                        .lineLimit(1).truncationMode(.tail).layoutPriority(1)
+                    if progress.total > 0 {
+                        Text("\(progress.done)/\(progress.total)").uiFont(size: 11, weight: .medium)
+                            .foregroundStyle(Theme.textDim).monospacedDigit()
+                            .help("\(progress.done) of \(progress.total) cards done")
                     }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .help(folded ? "Show the mission" : "Fold the mission away")
-                Spacer(minLength: 4)
-                if folded { foldedAction(cards: cards).fixedSize() }
-                canvasButton(iconOnly: folded).fixedSize()
-                ShowOnBoardToggle(board: board, mission: mission, inFullView: inFullView, compact: true)
+                .contentShape(Rectangle())
             }
-            if !folded {
-                Text(mission.goal).uiFont(size: 11.5).foregroundStyle(Theme.textDim).lineLimit(2)
-                    .help(mission.goal)
-                Button { withAnimation(Theme.snappy) { showDetails.toggle() } } label: {
-                    Label(detailsLabel, systemImage: showDetails ? "chevron.down" : "chevron.right")
-                        .uiFont(size: 11, weight: .medium)
+            .buttonStyle(.plain)
+            .help(folded ? "Show the mission" : "Fold the mission away")
+            if !mission.questions.isEmpty {
+                Button { setFolded(false) } label: {
+                    Text(mission.questions.count == 1 ? "needs you" : "\(mission.questions.count) need you")
+                        .uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.amber)
+                        .padding(.horizontal, 6).padding(.vertical, 1.5)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.amber.opacity(0.15)))
                 }
-                .buttonStyle(.plain).foregroundStyle(Theme.textFaint)
-                if showDetails { details }
+                .buttonStyle(.plain).fixedSize()
+                .help("The mate is waiting on a decision from you")
             }
+            if let note {
+                Text(note).uiFont(size: 10, weight: .medium).foregroundStyle(Theme.textFaint).fixedSize()
+                    .help(note == "handing off…"
+                          ? "This mission is getting its own mate, briefed from its plan and decisions. Until then the board's mate has it."
+                          : "This mission has no mate of its own yet, so the board's mate runs it. Opening its tab again tries in a few minutes.")
+            }
+            Spacer(minLength: 4)
+            if folded { foldedAction(cards: cards).fixedSize() }
+            planButton.fixedSize()
+            ShowOnBoardToggle(board: board, mission: mission, inFullView: inFullView, compact: true)
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 9).fill(Theme.card))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.cardBorder))
     }
 
-    private var detailsLabel: String {
-        var parts = ["Details"]
-        if !mission.decisions.isEmpty { parts.append("\(mission.decisions.count) decision\(mission.decisions.count == 1 ? "" : "s")") }
-        if !mission.agentDefaults.isEmpty { parts.append("\(mission.agentDefaults.count) assumed") }
-        return parts.joined(separator: " · ")
+    private func setFolded(_ folded: Bool) {
+        withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.missionCollapsed = folded } }
     }
 
     private var canvas: MateCanvas? {
         mission.canvasID.flatMap { id in board.boardCanvases.first { $0.id == id } }
     }
 
-    /// The mission's canvas, or a way to ask the mate for one.
-    @ViewBuilder private func canvasButton(iconOnly: Bool) -> some View {
+    /// "Open plan": the mission's canvas, or a way to ask the mate for one.
+    @ViewBuilder private var planButton: some View {
         if let canvas {
-            Button { openCanvas(canvas.id) } label: {
-                Label("Canvas", systemImage: "rectangle.on.rectangle")
-                    .labelStyle(CompactLabelStyle(iconOnly: iconOnly))
+            Button { openMissionCanvas(canvas.id, boardID: board.id, store: store) } label: {
+                Label("Open plan", systemImage: "rectangle.on.rectangle")
+                    .labelStyle(CompactLabelStyle(iconOnly: false))
                     .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.accent)
                     .padding(.horizontal, 7).padding(.vertical, 2)
                     .background(RoundedRectangle(cornerRadius: 5).fill(Theme.accent.opacity(0.12)))
@@ -261,8 +315,8 @@ private struct MissionHeader: View {
             .help("Open \"\(canvas.title)\": the mission's plan at a glance")
         } else {
             Button { send(Missions.canvasRequest(mission)) } label: {
-                Label("Make canvas", systemImage: "rectangle.badge.plus")
-                    .labelStyle(CompactLabelStyle(iconOnly: iconOnly))
+                Label("Make plan canvas", systemImage: "rectangle.badge.plus")
+                    .labelStyle(CompactLabelStyle(iconOnly: true))
                     .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textDim)
                     .padding(.horizontal, 7).padding(.vertical, 2)
                     .background(RoundedRectangle(cornerRadius: 5).fill(Theme.cardHover))
@@ -272,20 +326,10 @@ private struct MissionHeader: View {
         }
     }
 
-    private func openCanvas(_ id: String) {
-        withAnimation(Theme.snappy) {
-            store.updateMatePanel(for: board.id) { state in
-                state.canvasID = id
-                state.tab = .canvas
-                if state.fullView { state.fullView = false; state.isOpen = true }
-            }
-        }
-    }
-
     /// Folded, the one thing the mission needs from the user stays in reach.
     @ViewBuilder private func foldedAction(cards: [Card]) -> some View {
         if mission.phase == .approve {
-            Button("Review plan") { withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.missionCollapsed = false } } }
+            Button("Review plan") { setFolded(false) }
                 .buttonStyle(CardButtonStyle(prominent: true)).controlSize(.small)
         } else if mission.phase == .build, !mission.isReplanning,
                   let i = Missions.continuable(mission, cards: cards, board: board), mission.stages[i].continuedAt == nil {
@@ -294,6 +338,34 @@ private struct MissionHeader: View {
             }
             .buttonStyle(CardButtonStyle(prominent: true)).controlSize(.small)
         }
+    }
+}
+
+/// The unfolded mission's first lines: its goal and a Details disclosure (decisions, assumptions, how it runs, Linear).
+private struct MissionOverview: View {
+    var board: Board
+    var mission: Mission
+    @State private var showDetails = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(mission.goal).uiFont(size: 11.5).foregroundStyle(Theme.textDim).lineLimit(2)
+                .help(mission.goal)
+            Button { withAnimation(Theme.snappy) { showDetails.toggle() } } label: {
+                Label(detailsLabel, systemImage: showDetails ? "chevron.down" : "chevron.right")
+                    .uiFont(size: 11, weight: .medium)
+            }
+            .buttonStyle(.plain).foregroundStyle(Theme.textFaint)
+            if showDetails { details }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var detailsLabel: String {
+        var parts = ["Details"]
+        if !mission.decisions.isEmpty { parts.append("\(mission.decisions.count) decision\(mission.decisions.count == 1 ? "" : "s")") }
+        if !mission.agentDefaults.isEmpty { parts.append("\(mission.agentDefaults.count) assumed") }
+        return parts.joined(separator: " · ")
     }
 
     private var details: some View {
@@ -462,6 +534,11 @@ private struct ApproveCard: View {
     var mission: Mission
     var send: (String) -> Void
     @State private var note = ""
+    @State private var showWholePlan = false
+
+    private var canvas: MateCanvas? {
+        mission.canvasID.flatMap { id in board.boardCanvases.first { $0.id == id } }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -470,7 +547,19 @@ private struct ApproveCard: View {
                 Spacer()
                 verdictChip
             }
-            if let plan = mission.plan { Text(plan).uiFont(size: 12).foregroundStyle(Theme.textDim) }
+            if let plan = mission.plan, !plan.isEmpty {
+                Text(plan).uiFont(size: 12).foregroundStyle(Theme.textDim)
+                    .lineLimit(showWholePlan ? nil : 3).textSelection(.enabled)
+                HStack(spacing: 10) {
+                    if let canvas {
+                        Button("Open plan") { openMissionCanvas(canvas.id, boardID: board.id, store: store) }
+                            .buttonStyle(.plain).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.accent)
+                            .help("Open \"\(canvas.title)\": the whole plan, drawn")
+                    }
+                    Button(showWholePlan ? "Less" : "Show all") { showWholePlan.toggle() }
+                        .buttonStyle(.plain).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textFaint)
+                }
+            }
             if let r = mission.review {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("REVIEW BY THE \(r.by.uppercased())").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)

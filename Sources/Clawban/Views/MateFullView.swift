@@ -2,8 +2,8 @@ import SwiftUI
 
 /// The mate's full view (docs/missions.md, "Full view"): the mate takes the window instead of the board. On the left
 /// the board's chat and every open mission (phase, "asks", progress), recently done ones below; on the right the
-/// selected one's chat, the same `MissionTray` and `MateConversation` the docked panel shows. Opt-in per board
-/// (`MatePanelState.fullView`); Esc or the button goes back to the board.
+/// selected one's chat (its own mate's, once it has one) or the Mates message board, through the same `MissionChatArea`
+/// the docked panel shows. Opt-in per board (`MatePanelState.fullView`); Esc or the button goes back to the board.
 struct MateFullView: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
@@ -25,7 +25,7 @@ struct MateFullView: View {
             if let m = board.mate {
                 let chat = MateChat.forAgent(m.threadID, runtime: m.effectiveRuntime, rex: m.rex,
                                              workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
-                MateThreadList(board: board, selected: selectedMission?.id, close: close) {
+                MateThreadList(board: board, selected: selectedMission?.id, close: close, openMates: openMates) {
                     store.switchMission($0, board: board, chat: chat)
                 }
                 .frame(width: 250)
@@ -34,17 +34,10 @@ struct MateFullView: View {
                     AgentChatPane(board: board, card: card, agent: agent).background(Theme.column)
                 } else {
                     VStack(spacing: 0) {
-                        header(chat: chat, mate: m)
+                        header(mate: m)
                         Rectangle().fill(Theme.hairline).frame(height: 1)
-                        MissionTray(board: board, mission: selectedMission, inFullView: true) { text in
-                            Task { _ = await chat.send(text, images: []) }
-                        }
-                        .frame(maxWidth: Self.readableWidth)
-                        .frame(maxWidth: .infinity)
-                        MateConversation(board: board, chat: chat, openCanvas: openCanvas)
-                            .id(m.threadID)
-                            .frame(maxWidth: Self.readableWidth)
-                            .frame(maxWidth: .infinity)
+                        MissionChatArea(board: board, mate: m, mission: selectedMission, inFullView: true,
+                                        readableWidth: Self.readableWidth, openCanvas: openCanvas)
                     }
                     .background(Theme.column)
                 }
@@ -55,11 +48,23 @@ struct MateFullView: View {
         .modifier(MateThreadPolling(boardID: board.id, mateLink: board.mate, workspaceRoot: board.rex?.repoPath, updateMateLink: true))
     }
 
-    private func header(chat: MateChat, mate: MateLink) -> some View {
-        HStack(spacing: 8) {
-            Text(selectedMission?.title ?? "Board chat").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
-                .lineLimit(1)
-            MateStatusChip(chat: chat)
+    private func header(mate boardMate: MateLink) -> some View {
+        let matesOpen = store.matePanel(for: board.id).matesOpen
+        let route = MissionMates.chatRoute(for: selectedMission)
+        let mate = route.missionMate ?? boardMate
+        let chat = MateChat.forAgent(mate.threadID, runtime: mate.effectiveRuntime, rex: mate.rex,
+                                     workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
+        return HStack(spacing: 8) {
+            Text(matesOpen ? "Mates" : selectedMission?.title ?? "Board chat").uiFont(size: 13, weight: .semibold)
+                .foregroundStyle(Theme.text).lineLimit(1)
+            if matesOpen {
+                Text("the message board").uiFont(size: 11).foregroundStyle(Theme.textFaint)
+            } else {
+                if route.missionMate != nil {
+                    Text("mission mate").uiFont(size: 11).foregroundStyle(Theme.textFaint)
+                }
+                MateStatusChip(chat: chat)
+            }
             Spacer()
             AgentOpenIconButton(runtime: mate.effectiveRuntime) {
                 let fallback = chat.snapshot?.link
@@ -78,6 +83,10 @@ struct MateFullView: View {
         .padding(.vertical, 9)
     }
 
+    private func openMates() {
+        withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.matesOpen = true; $0.agentCardID = nil } }
+    }
+
     /// The canvas lives in the docked panel's Canvas tab: go back to the board with it open.
     private func openCanvas() {
         withAnimation(Theme.snappy) {
@@ -93,6 +102,7 @@ private struct MateThreadList: View {
     var board: Board
     var selected: UUID?
     var close: () -> Void
+    var openMates: () -> Void
     var select: (UUID?) -> Void
 
     var body: some View {
@@ -100,6 +110,7 @@ private struct MateThreadList: View {
         let done = board.allMissions.filter { $0.phase == .done }.sorted { $0.updatedAt > $1.updatedAt }.prefix(5)
         let cards = open.isEmpty ? [] : store.cards(in: board.id)
         let agentCard = store.agentChatCard(for: board.id)?.id
+        let matesOpen = store.matePanel(for: board.id).matesOpen && agentCard == nil
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "sailboat.fill").foregroundStyle(Theme.amber)
@@ -109,9 +120,13 @@ private struct MateThreadList: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     section("Board")
-                    row(title: "Board chat", color: Theme.textFaint, detail: nil, badge: nil, isSelected: selected == nil && agentCard == nil) {
+                    row(title: "Board chat", color: Theme.textFaint, detail: nil, badge: nil,
+                        isSelected: selected == nil && agentCard == nil && !matesOpen) {
                         select(nil)
                     }
+                    let posts = board.mateMessages?.count ?? 0
+                    row(title: "Mates", color: Theme.textFaint, detail: "Message board" + (posts > 0 ? "  ·  \(posts)" : ""),
+                        badge: nil, isSelected: matesOpen, action: openMates)
                     section("Missions").padding(.top, 10)
                     if open.isEmpty {
                         Text("No open missions. Ask the mate for one when a job is big.")
@@ -124,7 +139,7 @@ private struct MateThreadList: View {
                         row(title: m.title, color: asks || m.phase == .approve ? Theme.amber : Theme.green,
                             detail: m.shownPhase.label + (p.total > 0 ? "  ·  \(p.done)/\(p.total)" : ""),
                             badge: asks ? "asks" : m.phase == .approve ? "approve" : nil,
-                            isSelected: selected == m.id && agentCard == nil) { select(m.id) }
+                            isSelected: selected == m.id && agentCard == nil && !matesOpen) { select(m.id) }
                     }
                     ForEach(store.agentChats(for: board.id), id: \.group) { entry in
                         section(entry.group.title).padding(.top, 10)

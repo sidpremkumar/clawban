@@ -1,0 +1,178 @@
+import SwiftUI
+
+/// The Chat tab under the mission tabs, docked or in the full view: the Mates section when it is open, else the
+/// selected tab's tray and conversation. A mission with its own mate shows that mate's chat (the composer talks to it);
+/// the Board tab, and a mission still on the board's mate, show the board's mate (`MissionMates.chatRoute`).
+struct MissionChatArea: View {
+    @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
+    var board: Board
+    /// The board's mate.
+    var mate: MateLink
+    /// The selected mission; nil is the Board tab.
+    var mission: Mission?
+    var inFullView = false
+    /// How wide the tray and transcript may get (the full view keeps lines readable); nil fills the panel.
+    var readableWidth: CGFloat?
+    var openCanvas: () -> Void
+
+    var body: some View {
+        if store.matePanel(for: board.id).matesOpen {
+            MateMessageBoard(board: board)
+                .frame(maxWidth: readableWidth)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            let route = MissionMates.chatRoute(for: mission)
+            let boardChat = chat(for: mate)
+            let shownLink = route.missionMate ?? mate
+            GeometryReader { geo in
+                VStack(spacing: 0) {
+                    MissionTray(board: board, mission: mission, route: route, inFullView: inFullView,
+                                maxBodyHeight: max(geo.size.height / 3, 120)) { text in
+                        Task { _ = await boardChat.send(text, images: []) }
+                    }
+                    .frame(maxWidth: readableWidth)
+                    .frame(maxWidth: .infinity)
+                    MateConversation(board: board, chat: chat(for: shownLink), openCanvas: openCanvas,
+                                     who: route.missionMate == nil ? "mate" : "mission mate", mateLink: route.missionMate)
+                        .id(shownLink.threadID)
+                        .frame(maxWidth: readableWidth)
+                        .frame(maxWidth: .infinity)
+                        // The board's mate is polled by the panel; a mission's own mate only while its chat is on show.
+                        .modifier(MateThreadPolling(boardID: board.id, mateLink: route.missionMate,
+                                                    workspaceRoot: board.rex?.repoPath, updateMateLink: false))
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+        }
+    }
+
+    private func chat(for link: MateLink) -> MateChat {
+        MateChat.forAgent(link.threadID, runtime: link.effectiveRuntime, rex: link.rex,
+                          workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
+    }
+}
+
+/// Mates: the board's message board (`Board.mateMessages`), oldest first. Mission mates post to the board's mate
+/// (`clawban_post_to_board`), the board's mate writes to a mission's mate (`clawban_tell_mission_mate`), and the user
+/// can write to any of them from the composer at the bottom (`MateBoardPost`).
+struct MateMessageBoard: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    @State private var draft = ""
+    @State private var recipientID = MateBoardPost.boardID
+    @State private var sending = false
+    @State private var error: String?
+
+    var body: some View {
+        let messages = board.mateMessages ?? []
+        let titles = Dictionary(board.allMissions.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        if messages.isEmpty {
+                            Text("Nothing on the message board yet. Each mission's mate posts here when the board's mate "
+                                 + "should know something, and the board's mate writes back to them here.")
+                                .uiFont(size: 11.5).foregroundStyle(Theme.textFaint)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        ForEach(messages) { m in
+                            MateMessageRow(message: m, missionTitle: m.missionID.flatMap { titles[$0] }).id(m.id)
+                        }
+                        Color.clear.frame(height: 1).id(Self.bottom)
+                    }
+                    .padding(12)
+                }
+                .onAppear { proxy.scrollTo(Self.bottom, anchor: .bottom) }
+                .onChange(of: messages.last?.id) { _, _ in
+                    withAnimation(Theme.snappy) { proxy.scrollTo(Self.bottom, anchor: .bottom) }
+                }
+            }
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+            composer
+        }
+        .background(Theme.column)
+    }
+
+    private static let bottom = "mates-bottom"
+
+    @ViewBuilder private var composer: some View {
+        let recipients = MateBoardPost.recipients(board: board)
+        let chosen = recipients.first { $0.id == recipientID } ?? recipients.first
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Text("To").uiFont(size: 11).foregroundStyle(Theme.textFaint)
+                Picker("", selection: Binding(get: { chosen?.id ?? MateBoardPost.boardID }, set: { recipientID = $0 })) {
+                    ForEach(recipients) { r in
+                        Text(r.missionID == nil ? r.label : "Mission: \(r.label)").tag(r.id)
+                    }
+                }
+                .labelsHidden().pickerStyle(.menu).controlSize(.small).fixedSize()
+                .disabled(recipients.isEmpty)
+                Spacer(minLength: 0)
+            }
+            HStack(alignment: .bottom, spacing: 6) {
+                TextField(chosen.map { "Write to the \($0.missionID == nil ? "board's mate" : "mate of \"\($0.label)\"")…" }
+                          ?? "No mate to write to", text: $draft, axis: .vertical)
+                    .textFieldStyle(.roundedBorder).uiFont(size: 12).lineLimit(1...5)
+                    .onSubmit { post(to: chosen) }
+                Button("Send") { post(to: chosen) }
+                    .buttonStyle(CardButtonStyle(prominent: true))
+                    .disabled(sending || chosen == nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if let error {
+                Text(error).uiFont(size: 11).foregroundStyle(Theme.amber).lineLimit(3)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+    }
+
+    private func post(to recipient: MateBoardPost.Recipient?) {
+        guard let recipient, !sending else { return }
+        let text = draft
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        draft = ""
+        error = nil
+        sending = true
+        let boardID = board.id, store = store
+        Task {
+            error = await MateBoardPost.send(text, to: recipient, boardID: boardID, store: store)
+            sending = false
+        }
+    }
+}
+
+/// One message on the board: who to whom, the mission it is about, when, and the text (selectable).
+private struct MateMessageRow: View {
+    var message: MateMessage
+    var missionTitle: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 5) {
+                Text(MateBoardPost.shortName(message.from, tagged: missionTitle != nil))
+                    .foregroundStyle(message.from == MateMessage.user ? Theme.accent : Theme.text)
+                Image(systemName: "arrow.right").uiFont(size: 8.5).foregroundStyle(Theme.textFaint)
+                Text(MateBoardPost.shortName(message.to, tagged: missionTitle != nil)).foregroundStyle(Theme.textDim)
+                if let missionTitle {
+                    Text(missionTitle).uiFont(size: 10, weight: .medium).foregroundStyle(Theme.textDim)
+                        .lineLimit(1).truncationMode(.tail)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.cardHover))
+                }
+                Spacer(minLength: 4)
+                Text(message.createdAt.formatted(.relative(presentation: .named)))
+                    .uiFont(size: 10).foregroundStyle(Theme.textFaint).fixedSize()
+                    .help(message.createdAt.formatted(date: .abbreviated, time: .shortened))
+            }
+            .uiFont(size: 11, weight: .semibold)
+            .lineLimit(1)
+            Text(message.text).uiFont(size: 12).foregroundStyle(Theme.text)
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
+    }
+}

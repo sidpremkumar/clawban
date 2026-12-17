@@ -720,6 +720,10 @@ struct MatePanel: View {
         withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.tab = .canvas } }
     }
 
+    private func openMates() {
+        withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.matesOpen = true; $0.agentCardID = nil } }
+    }
+
     private func chat(for link: MateLink) -> MateChat {
         MateChat.forAgent(link.threadID, runtime: link.effectiveRuntime, rex: link.rex,
                           workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
@@ -760,10 +764,10 @@ struct MatePanel: View {
                 switch tab {
                 case .chat:
                     let c = chat(for: m)
-                    MissionTabs(board: board, selected: selectedMission?.id, select: { switchMission($0, chat: c) })
-                    MissionTray(board: board, mission: selectedMission) { text in Task { _ = await c.send(text, images: []) } }
-                    MateConversation(board: board, chat: c, openCanvas: showCanvas)
-                        .id(m.threadID)
+                    MissionTabs(board: board, selected: selectedMission?.id,
+                                matesOpen: store.matePanel(for: board.id).matesOpen,
+                                select: { switchMission($0, chat: c) }, openMates: openMates)
+                    MissionChatArea(board: board, mate: m, mission: selectedMission, openCanvas: showCanvas)
                 case .minion:
                     if let minion = board.minion {
                         MateConversation(board: board, chat: chat(for: minion),
@@ -1085,6 +1089,8 @@ struct MateConversation: View {
     var who = "mate"
     /// The card whose agent this chat is with, when it isn't the mate or minion.
     var agentCard: Card?
+    /// A mission's own mate, when this chat is with it (`who` is then "mission mate").
+    var mateLink: MateLink?
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     @State private var copiedDebug = false
@@ -1108,7 +1114,9 @@ struct MateConversation: View {
     @State private var panelHeight: CGFloat = 600
 
     private var targetMate: MateLink? {
-        agentCard.map { $0.agent?.chatLink } ?? (who == "minion" ? board.minion : board.mate)
+        if let agentCard { return agentCard.agent?.chatLink }
+        if let mateLink { return mateLink }
+        return who == "minion" ? board.minion : board.mate
     }
 
     private var threadLink: String? {

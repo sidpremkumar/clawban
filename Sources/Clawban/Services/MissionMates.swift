@@ -148,3 +148,102 @@ enum MissionMates {
         reported = []
     }
 }
+
+extension MissionMates {
+    /// Which conversation a tab of the mate panel's Chat shows (docs/missions.md, "Missions live in the mate chat").
+    enum ChatRoute: Equatable {
+        /// The Board tab: the board's mate.
+        case board
+        /// A mission with its own mate: that mate's thread, so the composer talks to it.
+        case own(MateLink)
+        /// A mission still with the board's mate: one from before mission mates (handed over when its tab opens) or
+        /// one whose mate couldn't start. `handingOff` while a hand-off is under way or about to be.
+        case boardFallback(handingOff: Bool)
+
+        /// The mission mate's link, when the tab shows its own mate.
+        var missionMate: MateLink? {
+            if case .own(let link) = self { return link }
+            return nil
+        }
+
+        /// The small note in the mission's header while it is on the board's mate; nil otherwise.
+        var note: String? {
+            guard case .boardFallback(let handingOff) = self else { return nil }
+            return handingOff ? "handing off…" : "with board mate"
+        }
+    }
+
+    /// The conversation for the selected tab: `mission` nil is the Board tab. A mission with an unsettled mate shows it;
+    /// otherwise the board's mate, "handing off" while a start is in flight or one was never tried (opening the tab
+    /// starts it), and "with board mate" after a failed try (until the tab is opened again after `retryAfter`).
+    static func chatRoute(for mission: Mission?, now: Date = .now) -> ChatRoute {
+        guard let m = mission else { return .board }
+        if let own = m.mate, !own.isSettled { return .own(own) }
+        let handingOff = starting.contains(m.id) || (willHandOff(m, now: now) && failedAt[m.id] == nil)
+        return .boardFallback(handingOff: handingOff)
+    }
+}
+
+/// The user's side of a board's message board (`Board.mateMessages`): who they can write to, and sending it. Mates
+/// post with `clawban_post_to_board` and `clawban_tell_mission_mate`; the user writes from the Mates section.
+@MainActor
+enum MateBoardPost {
+    struct Recipient: Identifiable, Hashable {
+        /// "board", or the mission's id.
+        var id: String
+        /// What the picker shows.
+        var label: String
+        /// Who the message is to on the board (`MateMessage.boardMate` or `MateMessage.missionMate(title)`).
+        var to: String
+        var missionID: UUID?
+        var link: MateLink
+    }
+
+    static let boardID = "board"
+
+    /// The board's mate (when it has one), then each open mission that has its own mate (not settled), in board order.
+    static func recipients(board: Board) -> [Recipient] {
+        var out: [Recipient] = []
+        if let mate = board.mate {
+            out.append(Recipient(id: boardID, label: "Board mate", to: MateMessage.boardMate, missionID: nil, link: mate))
+        }
+        for m in board.allMissions where m.isOpen {
+            guard let own = m.mate, !own.isSettled else { continue }
+            out.append(Recipient(id: m.id.uuidString, label: m.title, to: MateMessage.missionMate(m.title),
+                                 missionID: m.id, link: own))
+        }
+        return out
+    }
+
+    /// What the mate receives, so it knows the user wrote it on the message board and how to answer.
+    static func deliveredText(_ body: String, to r: Recipient) -> String {
+        let how = r.missionID == nil
+            ? "Answer in your chat; reach a mission's mate with clawban_tell_mission_mate."
+            : "Answer in your chat; tell the board's mate with clawban_post_to_board if it concerns it."
+        return "[Message board] From the user: \(body)\n(They wrote this on the board's message board. \(how))"
+    }
+
+    /// Records the user's message on the board, then sends it to the recipient's thread. Returns an error to show, or
+    /// nil (also for blank text, which is neither saved nor sent). The message stays on the board when the send fails.
+    @discardableResult
+    static func send(_ text: String, to r: Recipient, boardID: UUID, store: AppStore,
+                     sender: MissionMates.Sender? = nil) async -> String? {
+        let body = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(MateMessage.textLimit))
+        guard !body.isEmpty else { return nil }
+        store.appendMateMessage(MateMessage(from: MateMessage.user, missionID: r.missionID, to: r.to, text: body), to: boardID)
+        do {
+            try await (sender ?? MissionMates.defaultSender)(r.link, deliveredText(body, to: r), false)
+            return nil
+        } catch {
+            return "Saved on the board, but couldn't reach \(r.missionID == nil ? "the board's mate" : "\"\(r.label)\"'s mate"): "
+                + error.localizedDescription
+        }
+    }
+
+    /// A shorter name for a row: "mission mate: Offline mode" reads "mission mate" when the row is tagged with the mission.
+    static func shortName(_ who: String?, tagged: Bool) -> String {
+        guard let who else { return "everyone" }
+        if tagged, who.hasPrefix("mission mate: ") { return "mission mate" }
+        return who
+    }
+}
