@@ -199,6 +199,8 @@ struct SessionSuggestion: Equatable, Hashable, Identifiable {
         case ticket
         /// The card's title strongly matches the prompt.
         case similar
+        /// The prompt is a GitHub PR link the card's agent opened.
+        case pullRequest
     }
 
     var cardID: UUID
@@ -267,6 +269,11 @@ extension AgentSearch {
     static func sessionSuggestions(prompt: String, cards: [Card]) -> [SessionSuggestion] {
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return [] }
+        // A pasted PR link names the session that opened it, finished or not: that's the one to go back to.
+        if let ref = PastedReference.parse(text), case .pullRequest = ref {
+            return agentCards(for: ref, in: cards).filter { !$0.pendingArchive }
+                .map { SessionSuggestion(cardID: $0.id, kind: .pullRequest) }
+        }
         let live = cards.filter(isInProgress)
         var result: [SessionSuggestion] = []
         var taken = Set<UUID>()
@@ -290,8 +297,25 @@ extension AgentSearch {
     }
 }
 
+/// Where ⌘N with a pasted PR link opens the session that already has it: Clawban's own chat (the default) or the
+/// agent's app (T3 Code, or Rex for a Rex agent). Set in Settings.
+enum SessionLinkTarget: String, CaseIterable {
+    case clawban, agentApp
+
+    static let key = "sessionLinkOpenTarget"
+
+    static var current: SessionLinkTarget {
+        SessionLinkTarget(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .clawban
+    }
+}
+
 @MainActor
 extension AppStore {
+    /// New T3 Session: the card whose agent opened the PR the prompt is (nil when it isn't a PR link or no session has it).
+    func sessionForPastedPR(_ prompt: String) -> Card? {
+        existingSessions(forPrompt: prompt).first { $0.kind == .pullRequest }.flatMap { card($0.cardID) }
+    }
+
     /// New T3 Session: in-progress sessions on any board the prompt seems to be about
     /// (see `AgentSearch.sessionSuggestions`).
     func existingSessions(forPrompt prompt: String) -> [SessionSuggestion] {

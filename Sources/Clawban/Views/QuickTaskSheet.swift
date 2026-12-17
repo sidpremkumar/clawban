@@ -306,11 +306,14 @@ struct QuickTaskSheet: View {
                 Button("Cancel") { dismiss() }
                     .buttonStyle(CardButtonStyle())
                     .keyboardShortcut(listOpen ? nil : .cancelAction)
-                Button { start() } label: { Label("Start", systemImage: "play.fill") }
-                    .buttonStyle(CardButtonStyle(prominent: true))
-                    .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(!canStart)
-                    .help("Start (⏎ or ⌘↩)")
+                Button { start() } label: {
+                    if pastedSession != nil { Label("Open Session", systemImage: "bubble.left.fill") }
+                    else { Label("Start", systemImage: "play.fill") }
+                }
+                .buttonStyle(CardButtonStyle(prominent: true))
+                .keyboardShortcut(.return, modifiers: .command)
+                .disabled(!canStart && pastedSession == nil)
+                .help(pastedSession != nil ? "Open the session that has this PR (⏎ or ⌘↩)" : "Start (⏎ or ⌘↩)")
             }
         }
         .padding(18)
@@ -416,16 +419,23 @@ struct QuickTaskSheet: View {
         }
     }
 
+    /// The session that has the PR the prompt links to, while the user hasn't chosen to start a new one anyway.
+    private var pastedSession: Card? {
+        visibleSuggestions.first { $0.suggestion.kind == .pullRequest }?.card
+    }
+
     /// "Already in progress": sessions the prompt seems to duplicate, with a way to go there instead.
     private var suggestionBanner: some View {
         let rows = visibleSuggestions
-        let ticket = rows.contains { $0.suggestion.kind == .ticket }
+        let pr = rows.contains { $0.suggestion.kind == .pullRequest }
+        let ticket = pr || rows.contains { $0.suggestion.kind == .ticket }
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: ticket ? "exclamationmark.triangle.fill" : "rectangle.on.rectangle")
                     .uiFont(size: 10.5)
                     .foregroundStyle(ticket ? Theme.amber : Theme.textDim)
-                Text(ticket ? "This ticket already has a session in progress" : "Similar sessions in progress")
+                Text(pr ? "This PR already has a session"
+                        : ticket ? "This ticket already has a session in progress" : "Similar sessions in progress")
                     .uiFont(size: 11.5, weight: .semibold)
                     .foregroundStyle(Theme.textDim)
                 Spacer()
@@ -473,13 +483,16 @@ struct QuickTaskSheet: View {
             }
             .layoutPriority(-1)
             Spacer(minLength: 4)
+            if kind == .pullRequest, card.agent?.canChat == true {
+                Button { openChat(card) } label: { Label("Open Chat", systemImage: "bubble.left.fill") }
+                    .buttonStyle(CardButtonStyle(prominent: SessionLinkTarget.current == .clawban))
+                    .help("Open this session's chat here instead of starting a new one")
+            }
             if let agent = card.agent, AgentOpener.canOpen(agent: agent) {
                 Button {
-                    let store = store
-                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
-                    dismiss()
+                    openInAgentApp(card)
                 } label: { AgentOpenLabel(runtime: agent.effectiveRuntime) }
-                .buttonStyle(CardButtonStyle(prominent: kind == .ticket))
+                .buttonStyle(CardButtonStyle(prominent: kind == .ticket || (kind == .pullRequest && SessionLinkTarget.current == .agentApp)))
                 .help("Open this session in \(agent.effectiveRuntime == .rex ? "Rex" : "T3 Code") instead of starting a new one")
             }
             Button("Show Card") {
@@ -680,8 +693,38 @@ struct QuickTaskSheet: View {
         }
     }
 
+    /// The card's chat in Clawban's side panel.
+    private func openChat(_ card: Card) {
+        guard store.openAgentChat(cardID: card.id) else { return openInAgentApp(card) }
+        dismiss()
+    }
+
+    /// The card's thread in T3 Code or Rex; the card on its board when it has nothing to open.
+    private func openInAgentApp(_ card: Card) {
+        if let agent = card.agent, AgentOpener.canOpen(agent: agent) {
+            let store = store
+            Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+        } else {
+            store.selectedBoardID = card.boardID
+            store.selectedCardID = card.id
+        }
+        dismiss()
+    }
+
+    /// ⌘N with a PR link a session already has goes to that session, as Settings says, instead of starting another.
+    private func openPastedSession() -> Bool {
+        guard let card = store.sessionForPastedPR(prompt), !dismissedSuggestions.contains(card.id) else { return false }
+        switch SessionLinkTarget.current {
+        case .clawban: openChat(card)
+        case .agentApp: openInAgentApp(card)
+        }
+        return true
+    }
+
     private func start() {
-        guard canStart, !listOpen else { return }
+        guard !listOpen else { return }
+        if openPastedSession() { return }
+        guard canStart else { return }
         let text = MateAttachments.messageText(prompt, images: images)
         // Linking to an existing ticket replaces creating a new one (and leaves the remembered choice alone).
         let ref = linking ? linkableRef : nil
