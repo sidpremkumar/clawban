@@ -1822,7 +1822,7 @@ private struct MateComposerSection: View {
     private var slashList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1) {
                     ForEach(Array(slashMatches.enumerated()), id: \.element.id) { i, skill in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: skill.kind == .command ? "chevron.right.square" : "sparkles")

@@ -49,7 +49,7 @@ final class BoardFrameRegistryTests: XCTestCase {
         XCTAssertTrue(reg.columnFrames().isEmpty)
     }
 
-    /// LazyVStack keeps some scrolled-off rows hidden in the tree; they must read as "no frame", like before.
+    /// Hidden probes (e.g. inside a hidden ancestor or inactive canvas) must read as "no frame".
     func testHiddenProbesHaveNoFrame() {
         let reg = BoardFrameRegistry()
         let board = NSView(frame: CGRect(x: 0, y: 0, width: 300, height: 300))
@@ -106,6 +106,55 @@ final class BoardFrameRegistryTests: XCTestCase {
         drag.move(to: CGPoint(x: 360, y: 200)) { _ in [] }
         XCTAssertEqual(drag.targetColumn, colB)
         XCTAssertEqual(drag.targetIndex, 0)
+    }
+
+    /// Dropping into a windowed column (only the first N cards have mounted probes) targets the right slot
+    /// anywhere in the visible window, and dragging past the last visible card caps at the window boundary
+    /// where `ColumnCardWindow.showsTrailingDropGap` opens the gap.
+    func testDragIntoWindowedColumnTargetsWithinAndAtEndOfVisibleWindow() {
+        let drag = BoardDragController()
+        let board = Flipped(frame: CGRect(x: 0, y: 0, width: 800, height: 1200))
+        drag.frames.register(board, role: .board)
+        let colA = UUID(), colB = UUID()
+        let a = NSView(frame: CGRect(x: 14, y: 12, width: 292, height: 1100))
+        let b = NSView(frame: CGRect(x: 316, y: 12, width: 292, height: 1100))
+        board.addSubview(a); board.addSubview(b)
+        drag.frames.register(a, role: .column(colA))
+        drag.frames.register(b, role: .column(colB))
+
+        let boardID = UUID()
+        let dragged = Card(boardID: boardID, columnID: colA, title: "Dragged")
+        let draggedView = NSView(frame: CGRect(x: 22, y: 60, width: 276, height: 80))
+        board.addSubview(draggedView)
+        drag.frames.register(draggedView, role: .card(dragged.id))
+
+        // 65 cards in colB, only the first 5 mounted (windowed); the remaining 60 have no probe.
+        let bCards = (0..<65).map { Card(boardID: boardID, columnID: colB, title: "B-\($0)", sortOrder: Double($0)) }
+        var cardViews: [NSView] = []
+        for i in 0..<5 {
+            let v = NSView(frame: CGRect(x: 324, y: CGFloat(60 + i * 90), width: 276, height: 80))
+            board.addSubview(v)
+            drag.frames.register(v, role: .card(bCards[i].id))
+            cardViews.append(v)
+        }
+        let visibleSlice = bCards.map(\.id).prefix(5)
+
+        drag.begin(card: dragged, sourceIndex: 0, location: CGPoint(x: 40, y: 80))
+
+        // Above first card -> index 0 (before B-0).
+        drag.move(to: CGPoint(x: 360, y: 40)) { col in col == colB ? bCards : [dragged] }
+        XCTAssertEqual(drag.targetColumn, colB)
+        XCTAssertEqual(drag.targetIndex, 0)
+        XCTAssertEqual(ColumnCardWindow.gapBeforeCardID(visibleCardIDs: visibleSlice, draggedCardID: dragged.id, targetIndex: drag.targetIndex), bCards[0].id)
+        XCTAssertFalse(ColumnCardWindow.showsTrailingDropGap(visibleCardIDs: visibleSlice, draggedCardID: dragged.id, targetIndex: drag.targetIndex))
+
+        // Below last visible card (y = 60 + 4*90 + 80 = 500) -> index 5 (trailing gap above "Show more").
+        drag.move(to: CGPoint(x: 360, y: 560)) { col in col == colB ? bCards : [dragged] }
+        XCTAssertEqual(drag.targetColumn, colB)
+        XCTAssertEqual(drag.targetIndex, 5)
+        XCTAssertNil(ColumnCardWindow.gapBeforeCardID(visibleCardIDs: visibleSlice, draggedCardID: dragged.id, targetIndex: drag.targetIndex))
+        XCTAssertTrue(ColumnCardWindow.showsTrailingDropGap(visibleCardIDs: visibleSlice, draggedCardID: dragged.id, targetIndex: drag.targetIndex))
+        _ = cardViews
     }
 
     func testDragDoesNotStartWithoutAFrame() {

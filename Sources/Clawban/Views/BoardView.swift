@@ -576,12 +576,15 @@ struct ColumnView: View {
     /// Non-nil while the column's name is edited: the store to save to (see `CardTitle.editing`).
     @State private var renaming: AppStore?
     @State private var editingColor = false
+    @State private var window = ColumnCardWindow()
     @FocusState private var fieldFocused: Bool
 
     private var isTarget: Bool { drag.isDragging && drag.targetColumn == column.id }
-    private var otherCount: Int {
-        guard let draggedID = drag.cardID else { return cardIDs.count }
-        return cardIDs.contains(draggedID) ? cardIDs.count - 1 : cardIDs.count
+
+    private func expandWindow(_ update: (inout ColumnCardWindow) -> Void) {
+        var t = Transaction(animation: nil)
+        t.disablesAnimations = true
+        withTransaction(t) { update(&window) }
     }
 
     var body: some View {
@@ -608,52 +611,76 @@ struct ColumnView: View {
     }
 
     private var expanded: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let requiredCardID = landingCardID
+        let visibleCardIDs = window.visibleIDs(in: cardIDs, including: requiredCardID)
+        let hiddenCount = cardIDs.count - visibleCardIDs.count
+        return VStack(alignment: .leading, spacing: 0) {
             header
             ScrollViewReader { proxy in
             ScrollView(.vertical) {
-                // Lazy: a long column only lays out the cards on screen (switching to a 70-card board was
-                // sizing every card). Drag hit-testing copes with cards that have no frame yet.
-                LazyVStack(spacing: 0) {
-                    let gapIndex = isTarget ? drag.targetIndex : -1
+                // Plain VStack over a bounded window, never LazyVStack: on macOS 26 a tall LazyVStack
+                // hits an AllItemsPhaseMutation / signalPrefetch loop that pins the main thread at 100% CPU.
+                VStack(spacing: 0) {
                     let dragID = drag.cardID
+                    let targetIndex: Int? = isTarget ? drag.targetIndex : nil
+                    let gapBeforeCardID = ColumnCardWindow.gapBeforeCardID(
+                        visibleCardIDs: visibleCardIDs,
+                        draggedCardID: dragID,
+                        targetIndex: targetIndex
+                    )
+                    let showsTrailingGap = ColumnCardWindow.showsTrailingDropGap(
+                        visibleCardIDs: visibleCardIDs,
+                        draggedCardID: dragID,
+                        targetIndex: targetIndex
+                    )
                     // Cards the claw is still coming for keep their place here until it lifts them.
                     let leaving = floating ? [:] : drag.flights.gaps(in: column.id, cardIDs: cardIDs)
-                    let dragPosition = dragID.flatMap { id in cardIDs.firstIndex(of: id) }
-                    ForEach(Array(cardIDs.enumerated()), id: \.element) { position, cardID in
-                        // Index among the cards without the dragged one: what the drop gap is measured in.
-                        let sourceIndex = position - ((dragPosition ?? Int.max) < position ? 1 : 0)
-                        if gapIndex >= 0, cardID != dragID, sourceIndex == gapIndex {
+                    ForEach(visibleCardIDs, id: \.self) { cardID in
+                        if cardID == gapBeforeCardID {
                             DropGap(height: drag.cardSize.height, color: Theme.accent).padding(.bottom, BoardDragController.spacing)
                         }
                         if let height = leaving[cardID] { Color.clear.frame(height: height).transition(.identity) }
-                        CardRowView(cardID: cardID, board: board, drag: drag, floating: floating, sourceIndex: sourceIndex,
+                        CardRowView(cardID: cardID, board: board, drag: drag, floating: floating,
                                    visibleCards: visibleCards)
                     }
-                    if isTarget && gapIndex >= otherCount {
+                    if showsTrailingGap {
                         DropGap(height: drag.cardSize.height, color: Theme.accent).padding(.bottom, BoardDragController.spacing)
                     }
-                    if let height = leaving[nil] { Color.clear.frame(height: height).transition(.identity) }
+                    if hiddenCount == 0, let height = leaving[nil] { Color.clear.frame(height: height).transition(.identity) }
+                    if !floating && hiddenCount > 0 {
+                        ColumnShowMoreRow(
+                            nextBatch: window.nextBatchCount(in: cardIDs, including: requiredCardID),
+                            hiddenCount: hiddenCount,
+                            onShowMore: { expandWindow { $0.showMore(in: cardIDs, including: requiredCardID) } },
+                            onShowAll: { expandWindow { $0.showAll(in: cardIDs) } }
+                        )
+                    }
                     if cardIDs.isEmpty && !isTarget && leaving.isEmpty {
                         emptyHint
                     }
                     addCard
                 }
-                .padding(.horizontal, 8)
                 // A hovered card lifts and its border and shadow grow; without room above, the scroll view clipped
                 // the top card's top edge.
-                .padding(.top, 4)
-                .padding(.bottom, 10)
-                .animation(Theme.springy, value: cardIDs)
+                .padding(EdgeInsets(top: 4, leading: 8, bottom: 10, trailing: 8))
+                .animation(Theme.springy, value: visibleCardIDs)
             }
             .scrollIndicators(.never)
-            // A clicked notification's card, when it's in this column: scroll it into view.
+            // A clicked notification's card, when it's in this column: expand the window if needed, then scroll it into view.
             .task(id: landingScrollKey) {
                 guard let id = landingCardID else { return }
+                expandWindow { _ = $0.reveal(id, in: cardIDs) }
                 try? await Task.sleep(for: LandingScroll.settle)
                 guard !Task.isCancelled else { return }
                 withAnimation(Theme.snappy) { proxy.scrollTo(id) }
             }
+            }
+        }
+        .background {
+            if !floating && hiddenCount > 0 {
+                SelectedCardWindowRevealer(cardIDs: cardIDs) { id in
+                    expandWindow { _ = $0.reveal(id, in: cardIDs) }
+                }
             }
         }
         .frame(width: 292 * textScale)  // Wider with ⌘+ so cards keep their shape
@@ -852,6 +879,73 @@ struct ColumnView: View {
     }
 }
 
+/// Isolated observer mounted only when a column hides cards past its window, so selecting a hidden card
+/// (for example from a popover or the next bar) expands the window to mount its row and open its popover
+/// without making normal columns depend on `store.selectedCardID`.
+private struct SelectedCardWindowRevealer: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.canvasActive) private var canvasActive
+    var cardIDs: [UUID]
+    var onReveal: (UUID) -> Void
+
+    var body: some View {
+        Color.clear
+            .onChange(of: store.selectedCardID, initial: true) { _, id in
+                guard canvasActive, let id, cardIDs.contains(id) else { return }
+                onReveal(id)
+            }
+    }
+}
+
+private struct ColumnShowMoreRow: View {
+    var nextBatch: Int
+    var hiddenCount: Int
+    var onShowMore: () -> Void
+    var onShowAll: () -> Void
+    @State private var hoveringMore = false
+    @State private var hoveringAll = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: onShowMore) {
+                HStack(spacing: 5) {
+                    Image(systemName: "chevron.down").uiFont(size: 9.5, weight: .semibold)
+                    Text("Show \(nextBatch) more")
+                        .uiFont(size: 11.5, weight: .medium)
+                    if hiddenCount > nextBatch {
+                        Text("(\(hiddenCount) hidden)")
+                            .uiFont(size: 11)
+                            .foregroundStyle(Theme.textFaint)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(hoveringMore ? Theme.text : Theme.textDim)
+            .background(Theme.ink.opacity(hoveringMore ? 0.06 : 0.03), in: RoundedRectangle(cornerRadius: 7))
+            .onHover { hoveringMore = $0 }
+            .animation(Theme.snappy, value: hoveringMore)
+
+            if hiddenCount > nextBatch {
+                Button("Show all", action: onShowAll)
+                    .buttonStyle(.plain)
+                    .uiFont(size: 11, weight: .medium)
+                    .foregroundStyle(hoveringAll ? Theme.text : Theme.textDim)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 7)
+                    .background(Theme.ink.opacity(hoveringAll ? 0.06 : 0.03), in: RoundedRectangle(cornerRadius: 7))
+                    .contentShape(Rectangle())
+                    .onHover { hoveringAll = $0 }
+                    .animation(Theme.snappy, value: hoveringAll)
+            }
+        }
+        .padding(.bottom, BoardDragController.spacing)
+    }
+}
+
 /// One card in a column. Reads only its own card from the store, so a card's agent changing re-evaluates this
 /// row (and its equatable CardView) and not the column or its siblings.
 struct CardRowView: View {
@@ -860,7 +954,6 @@ struct CardRowView: View {
     var board: Board
     var drag: BoardDragController
     var floating: Bool
-    var sourceIndex: Int
     var visibleCards: (UUID) -> [Card]
 
     /// When a clicked notification (or the "needs you" bar) pointed at this card (only for the first few seconds).
@@ -913,6 +1006,7 @@ struct CardRowView: View {
                             // Dragging inside the title field selects text.
                             guard store.editingTitleCardID != cardID else { return }
                             if !drag.isDragging, let card = store.card(cardID) {
+                                let sourceIndex = visibleCards(card.columnID).firstIndex(where: { $0.id == card.id }) ?? 0
                                 drag.begin(card: card, sourceIndex: sourceIndex, location: value.startLocation)
                             }
                             drag.move(to: value.location, visibleCards: visibleCards)

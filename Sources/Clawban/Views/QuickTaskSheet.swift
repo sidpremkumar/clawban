@@ -415,7 +415,7 @@ struct QuickTaskSheet: View {
     private var skillList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 1) {
+                VStack(alignment: .leading, spacing: 1) {
                     ForEach(Array(matches.enumerated()), id: \.element.id) { i, skill in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: skill.kind == .command ? "chevron.right.square" : "sparkles")

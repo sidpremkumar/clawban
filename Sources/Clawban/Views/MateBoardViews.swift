@@ -60,21 +60,36 @@ struct MissionChatArea: View {
 /// can write to any of them from the composer at the bottom (`MateBoardPost`).
 struct MateMessageBoard: View {
     var board: Board
+    @State private var window = MateMessageWindow()
 
     var body: some View {
         let messages = board.mateMessages ?? []
+        let hidden = window.start(in: messages)
+        let visible = messages[hidden...]
         let titles = Dictionary(board.allMissions.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 10) {
                         if messages.isEmpty {
                             Text("Nothing on the message board yet. Each mission's mate posts here when the board's mate "
                                  + "should know something, and the board's mate writes back to them here.")
                                 .uiFont(size: 11.5).foregroundStyle(Theme.textFaint)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        ForEach(messages) { m in
+                        if hidden > 0 {
+                            Button {
+                                guard let anchor = window.showEarlier(in: messages) else { return }
+                                DispatchQueue.main.async { proxy.scrollTo(anchor, anchor: .top) }
+                            } label: {
+                                Label("Show earlier messages (\(hidden) hidden)", systemImage: "chevron.up")
+                                    .uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textDim)
+                                    .frame(maxWidth: .infinity).padding(.vertical, 5)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        ForEach(visible) { m in
                             MateMessageRow(message: m, missionTitle: m.missionID.flatMap { titles[$0] }).id(m.id)
                         }
                         Color.clear.frame(height: 1).id(Self.bottom)
@@ -82,6 +97,10 @@ struct MateMessageBoard: View {
                     .padding(12)
                 }
                 .onAppear { proxy.scrollTo(Self.bottom, anchor: .bottom) }
+                .onChange(of: board.id) { _, _ in
+                    window = MateMessageWindow()
+                    proxy.scrollTo(Self.bottom, anchor: .bottom)
+                }
                 .onChange(of: messages.last?.id) { _, _ in
                     withAnimation(Theme.snappy) { proxy.scrollTo(Self.bottom, anchor: .bottom) }
                 }

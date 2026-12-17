@@ -161,7 +161,7 @@ struct PRReviewPicker: View {
                 }
             } else {
                 ScrollView(.vertical) {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 2) {
                         ForEach(filtered, id: \.url) { pr in
                             PRReviewPickerRow(ref: pr, openPR: openPR) { open([pr]) }
                         }
