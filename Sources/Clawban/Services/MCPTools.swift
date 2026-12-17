@@ -415,7 +415,7 @@ final class ToolRouter {
             case "clawban_get_canvases": return try getCanvases(arguments, context: context, caller: caller)
             case "clawban_link_canvas": return try linkCanvas(arguments, context: context, caller: caller)
             case "clawban_unlink_canvas": return try unlinkCanvas(arguments, context: context, caller: caller)
-            case "clawban_send_to_agent": return try await sendToAgent(arguments, caller: caller)
+            case "clawban_send_to_agent": return try await sendToAgent(arguments, context: context, caller: caller)
             case "clawban_read_agent": return try await readAgent(arguments, caller: caller)
             case "clawban_answer_agent": return try await answerAgent(arguments, context: context, caller: caller)
             case "clawban_detach_agent": return try detachAgent(arguments, caller: caller)
@@ -2891,7 +2891,7 @@ final class ToolRouter {
 
     static let agentMessageLimit = 2000
 
-    private func sendToAgent(_ args: [String: Any], caller: ResolvedCaller) async throws -> ToolResult {
+    private func sendToAgent(_ args: [String: Any], context: ToolContext = ToolContext(), caller: ResolvedCaller) async throws -> ToolResult {
         let (card, agent) = try agentCard(args, tool: "clawban_send_to_agent", caller: caller)
         guard let message = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty else {
             throw ToolError("Missing `message`.")
@@ -2919,6 +2919,7 @@ final class ToolRouter {
             } catch {
                 throw ToolError("Couldn't send to Rex pane \(agent.threadID): \(error.localizedDescription)")
             }
+            noteAsked(card, context: context, caller: caller)
             await agents?.refresh(cardID: card.id)
             let now = store.card(card.id) ?? card
             let board = store.board(now.boardID)
@@ -2958,11 +2959,20 @@ final class ToolRouter {
         } else {
             try await sendQueued(agent.threadID, message)
         }
+        noteAsked(card, context: context, caller: caller)
         await agents?.refresh(cardID: card.id)
         let now = store.card(card.id) ?? card
         let board = store.board(now.boardID)
         return result("Sent to the agent on \"\(now.title)\" (thread \(agent.threadID)).\(how) \(DeepLink.card(now.id).markdown)",
                       board.map { cardInfo(now, board: $0, includeNotes: false) } ?? ["id": now.id.uuidString])
+    }
+
+    /// A message the board's mate (or another coordinator) sent an agent: its answer comes back to that thread.
+    private func noteAsked(_ card: Card, context: ToolContext, caller: ResolvedCaller) {
+        guard let board = store.board(card.boardID) else { return }
+        let asker = context.t3ThreadID ?? (caller.role == .mate && caller.boardID == board.id ? board.mate?.threadID : nil)
+        guard let asker, board.isCoordinator(asker) else { return }
+        agents?.noteAsked(cardID: card.id, by: asker)
     }
 
     private func sendQueued(_ threadID: String, _ message: String) async throws {

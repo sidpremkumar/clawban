@@ -149,7 +149,7 @@ final class MateMinionTests: XCTestCase {
         board.minion = MateLink(threadID: "minion-1")
         let mate = MateSession.prompt(for: board)
         XCTAssertTrue(mate.contains(MateSession.relayAgentQuestions))
-        XCTAssertTrue(mate.contains("The one `[Clawban]` event you do get"))
+        XCTAssertTrue(mate.contains("The `[Clawban]` events you do get are a card's agent asking"))
         let minion = MateSession.prompt(for: board, role: .minion)
         XCTAssertFalse(minion.contains(MateSession.relayAgentQuestions))
         XCTAssertTrue(minion.contains("Clawban sends it to the mate"))

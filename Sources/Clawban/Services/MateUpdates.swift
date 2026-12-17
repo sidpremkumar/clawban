@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 20
+    static let currentVersion = 21
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -76,6 +76,10 @@ enum MateUpdates {
         Entry(version: 19, applies: { _, _ in true }, text: canvasPictures),
         // Missions get their own mates; the board's mate reaches them over the message board.
         Entry(version: 20, applies: { _, role in role != .minion && !role.isMissionMate }, text: missionMates),
+        // An agent's answer to a message the mate sent it goes back to the mate, not only to the minion.
+        Entry(version: 21, applies: { _, role in role == .mateWithMinion || role == .mate }, text: MateSession.answersToYourMessages),
+        Entry(version: 21, applies: { _, role in role == .minion },
+              text: "**The mate's own questions.** " + MateSession.minionLeavesMateAnswers),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's mate nor its minion.
