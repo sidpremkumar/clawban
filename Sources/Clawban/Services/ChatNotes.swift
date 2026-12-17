@@ -44,12 +44,28 @@ enum ChatNote {
         " (Do it; put only what the user needs in their inbox with clawban_tell_mate.)",
     ]
 
+    private static let prefixes: [(String, Kind)] = [
+        ("[Minion]", .minion), ("[Mate]", .mate), ("[Master]", .mate), ("[Clawban]", .clawban), ("[Inbox]", .inbox),
+    ]
+
+    /// Fast O(1) prefix-only classification without copying the message or computing a summary.
+    static func kind(of text: String, fromAgent: Bool) -> Kind? {
+        guard fromAgent else { return nil }
+        let start = text.firstIndex { !$0.isWhitespace && !$0.isNewline } ?? text.endIndex
+        let head = text[start...]
+        for (prefix, kind) in prefixes where head.hasPrefix(prefix) { return kind }
+        if head.hasPrefix("You are the **mate**") || head.hasPrefix("You are the **master**")
+            || head.hasPrefix("You are the **minion**") {
+            return .instructions
+        }
+        return nil
+    }
+
     /// The note for a message, or nil for a message the user typed (in T3, or in Clawban's composer: those reach T3
     /// through Clawban, so `fromAgent` alone doesn't tell them apart).
     static func classify(_ text: String, fromAgent: Bool) -> Note? {
         guard fromAgent else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prefixes: [(String, Kind)] = [("[Minion]", .minion), ("[Mate]", .mate), ("[Master]", .mate), ("[Clawban]", .clawban), ("[Inbox]", .inbox)]
         for (prefix, kind) in prefixes where trimmed.hasPrefix(prefix) {
             var body = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
             for hint in hints where body.hasSuffix(hint) { body = String(body.dropLast(hint.count)) }

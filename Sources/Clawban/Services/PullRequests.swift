@@ -103,6 +103,9 @@ enum PRProof {
         return String(s.prefix(limit)).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
     }
 
+    private static let headingTrimSet = CharacterSet.whitespaces.union(CharacterSet(charactersIn: "*_:`"))
+    private static let htmlCommentRegex = try! NSRegularExpression(pattern: #"(?s)<!--.*?-->"#)
+
     /// An ATX heading (`## Proof`, `### Proof:`, `# **Verification**`): its level and its title, lowercased and bare.
     static func heading(_ line: String) -> (level: Int, title: String)? {
         let indent = line.prefix { $0 == " " }.count
@@ -114,7 +117,7 @@ enum PRProof {
         guard after.isEmpty || after.first == " " || after.first == "\t" else { return nil }
         var title = after.trimmingCharacters(in: .whitespaces)
         while title.hasSuffix("#") { title.removeLast() }
-        title = title.trimmingCharacters(in: .whitespaces.union(CharacterSet(charactersIn: "*_:`")))
+        title = title.trimmingCharacters(in: headingTrimSet)
         return (hashes, title.lowercased())
     }
 
@@ -128,7 +131,9 @@ enum PRProof {
 
     /// Drops `<!-- ... -->` (a PR template's hints aren't proof).
     private static func stripComments(_ s: String) -> String {
-        s.replacingOccurrences(of: #"(?s)<!--.*?-->"#, with: "", options: .regularExpression)
+        guard s.contains("<!--") else { return s }
+        let range = NSRange(s.startIndex..<s.endIndex, in: s)
+        return htmlCommentRegex.stringByReplacingMatches(in: s, range: range, withTemplate: "")
     }
 }
 
@@ -245,34 +250,60 @@ enum PRLogic {
     }
 
     static func state(_ ref: PullRequestRef, _ d: PRDetails?) -> PRState {
-        switch (d?.state ?? ref.state ?? "").lowercased() {
-        case "merged": .merged
-        case "closed": .closed
-        case "open": d?.isDraft == true ? .draft : .open
-        default: .unknown
+        let raw = d?.state ?? ref.state ?? ""
+        switch raw {
+        case "merged", "MERGED": return .merged
+        case "closed", "CLOSED": return .closed
+        case "open", "OPEN": return d?.isDraft == true ? .draft : .open
+        case "": return .unknown
+        default:
+            switch raw.lowercased() {
+            case "merged": return .merged
+            case "closed": return .closed
+            case "open": return d?.isDraft == true ? .draft : .open
+            default: return .unknown
+            }
         }
     }
 
     static func isFailing(_ ref: PullRequestRef, _ d: PRDetails?) -> Bool {
-        state(ref, d).isLive && d?.checks == .failing
+        d?.checks == .failing && state(ref, d).isLive
     }
 
     /// Open, not a draft, checks not failing, and nobody has approved it or asked for changes.
     /// Without `gh` every open PR counts.
     static func needsReview(_ ref: PullRequestRef, _ d: PRDetails?) -> Bool {
-        guard state(ref, d) == .open, d?.checks != .failing else { return false }
+        guard d?.checks != .failing, state(ref, d) == .open else { return false }
         guard let d else { return true }
         return d.review == .reviewRequired || d.review == .none
     }
 
     static func aggregate(_ prs: [(PullRequestRef, PRDetails?)]) -> PRAggregate {
         guard !prs.isEmpty else { return .none }
-        if prs.contains(where: { isFailing($0.0, $0.1) }) { return .failing }
-        let states = prs.map { state($0.0, $0.1) }
-        if states.allSatisfy({ $0 == .merged }) { return .merged }
-        if states.contains(.open) || states.contains(.unknown) { return .open }
-        if states.contains(.draft) { return .draft }
-        return states.contains(.merged) ? .merged : .closed
+        var allMerged = true
+        var anyOpenOrUnknown = false
+        var anyDraft = false
+        var anyMerged = false
+        for (ref, d) in prs {
+            let s = state(ref, d)
+            if s.isLive && d?.checks == .failing { return .failing }
+            switch s {
+            case .merged:
+                anyMerged = true
+            case .open, .unknown:
+                allMerged = false
+                anyOpenOrUnknown = true
+            case .draft:
+                allMerged = false
+                anyDraft = true
+            case .closed:
+                allMerged = false
+            }
+        }
+        if allMerged { return .merged }
+        if anyOpenOrUnknown { return .open }
+        if anyDraft { return .draft }
+        return anyMerged ? .merged : .closed
     }
 
     static func matches(_ item: PRItem, _ filter: PRFilter) -> Bool {
@@ -288,10 +319,13 @@ enum PRLogic {
     /// Failing first, then waiting on review, then the rest of what's open, then drafts, merged and closed.
     static func rank(_ item: PRItem) -> Int {
         let (r, d) = (item.ref, item.details)
-        if isFailing(r, d) { return 0 }
-        if needsReview(r, d) { return 1 }
-        switch state(r, d) {
-        case .open: return d?.review == .changesRequested ? 2 : 3
+        let s = state(r, d)
+        if s.isLive && d?.checks == .failing { return 0 }
+        switch s {
+        case .open:
+            guard let d else { return 1 }
+            if d.review == .reviewRequired || d.review == .none { return 1 }
+            return d.review == .changesRequested ? 2 : 3
         case .unknown: return 3
         case .draft: return 4
         case .merged: return 5
@@ -300,12 +334,33 @@ enum PRLogic {
     }
 
     static func sorted(_ items: [PRItem]) -> [PRItem] {
-        items.enumerated().sorted { a, b in
-            let (ra, rb) = (rank(a.element), rank(b.element))
-            if ra != rb { return ra < rb }
-            if a.element.ref.number != b.element.ref.number { return a.element.ref.number > b.element.ref.number }
+        guard items.count > 1 else { return items }
+        let decorated = items.enumerated().map { (rank: rank($0.element), offset: $0.offset, item: $0.element) }
+        return decorated.sorted { a, b in
+            if a.rank != b.rank { return a.rank < b.rank }
+            if a.item.ref.number != b.item.ref.number { return a.item.ref.number > b.item.ref.number }
             return a.offset < b.offset
-        }.map(\.element)
+        }.map(\.item)
+    }
+
+    /// All `PRFilter` counts in a single O(P) pass.
+    static func filterCounts(_ items: [PRItem]) -> [PRFilter: Int] {
+        var open = 0, needsReview = 0, failing = 0, merged = 0
+        for item in items {
+            let d = item.details
+            let s = state(item.ref, d)
+            if s.isLive {
+                open += 1
+                if d?.checks == .failing {
+                    failing += 1
+                } else if s == .open && (d == nil || d?.review == .reviewRequired || d?.review == .none) {
+                    needsReview += 1
+                }
+            } else if s == .merged {
+                merged += 1
+            }
+        }
+        return [.open: open, .needsReview: needsReview, .failing: failing, .merged: merged, .all: items.count]
     }
 
     /// Filtered, sorted, and grouped by card. Groups are ordered by their most urgent PR, then by first appearance.
@@ -360,18 +415,31 @@ enum PRLogic {
     }
 
     static func reviewStatus(_ prs: [(PullRequestRef, PRDetails?)]) -> ReviewStatus? {
-        let live = prs.filter { state($0.0, $0.1).isLive }
-            .map { PRItem(cardID: UUID(uuid: UUID_NULL), ref: $0.0, details: $0.1) }
-        guard let top = sorted(live).first else { return nil }
-        let d = top.details
+        var liveCount = 0
+        var bestRef: PullRequestRef?
+        var bestDetails: PRDetails?
+        var bestRank = Int.max
+        let nullID = UUID(uuid: UUID_NULL)
+        for (ref, d) in prs {
+            guard state(ref, d).isLive else { continue }
+            liveCount += 1
+            let r = rank(PRItem(cardID: nullID, ref: ref, details: d))
+            if bestRef == nil || r < bestRank || (r == bestRank && ref.number > bestRef!.number) {
+                bestRef = ref
+                bestDetails = d
+                bestRank = r
+            }
+        }
+        guard let topRef = bestRef else { return nil }
+        let d = bestDetails
         let review: ReviewStatus.Review? = switch d?.review {
         case .approved?: .approved
         case .changesRequested?: .changesRequested
         case .reviewRequired?, PRReview.none?: .pending
         case nil: nil
         }
-        return ReviewStatus(number: top.ref.number, liveCount: live.count, review: review,
-                            isDraft: d?.isDraft == true, checksFailing: isFailing(top.ref, d),
+        return ReviewStatus(number: topRef.number, liveCount: liveCount, review: review,
+                            isDraft: d?.isDraft == true, checksFailing: isFailing(topRef, d),
                             inMergeQueue: d?.inMergeQueue == true, queuePosition: d?.queuePosition,
                             autoMerge: d?.autoMerge == true)
     }
@@ -477,26 +545,44 @@ enum CardPRListLogic {
 
     /// Whitespace-separated AND search across `#number`, number, title, repo, branch, and URL.
     static func matchesQuery(_ item: PRItem, query: String) -> Bool {
-        let tokens = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            .split(whereSeparator: \.isWhitespace)
-            .map { $0.lowercased() }
+        let tokens = tokenize(query)
         guard !tokens.isEmpty else { return true }
+        return matchesTokens(item, tokens: tokens)
+    }
+
+    private static func tokenize(_ query: String) -> [(raw: String, numericBare: String?)] {
+        query.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: \.isWhitespace)
+            .map { sub in
+                let tok = sub.lowercased()
+                let bare = tok.hasPrefix("#") ? String(tok.dropFirst()) : tok
+                let numBare: String? = (!bare.isEmpty && bare.allSatisfy(\.isNumber)) ? bare : nil
+                return (tok, numBare)
+            }
+    }
+
+    private static func matchesTokens(_ item: PRItem, tokens: [(raw: String, numericBare: String?)]) -> Bool {
         let num = String(item.ref.number)
         let hashNum = "#" + num
         let title = item.details?.title.lowercased() ?? ""
         let repo = PRLogic.repo(item.ref).lowercased()
         let branch = item.details?.headRefName?.lowercased() ?? ""
         let url = item.ref.url.lowercased()
-        return tokens.allSatisfy { tok in
-            let bare = tok.hasPrefix("#") ? String(tok.dropFirst()) : tok
-            if !bare.isEmpty, bare.allSatisfy(\.isNumber), num.contains(bare) { return true }
+        return tokens.allSatisfy { tok, numericBare in
+            if let numericBare, num.contains(numericBare) { return true }
             return hashNum.contains(tok) || title.contains(tok) || repo.contains(tok) || branch.contains(tok) || url.contains(tok)
         }
     }
 
     /// Filters, searches, and sorts (most urgent first, then highest PR number).
     static func visible(_ items: [PRItem], filter: CardPRFilter, query: String) -> [PRItem] {
-        let filtered = items.filter { matches($0, filter: filter) && matchesQuery($0, query: query) }
+        let tokens = tokenize(query)
+        let filtered: [PRItem]
+        if tokens.isEmpty {
+            filtered = items.filter { matches($0, filter: filter) }
+        } else {
+            filtered = items.filter { matches($0, filter: filter) && matchesTokens($0, tokens: tokens) }
+        }
         return PRLogic.sorted(filtered)
     }
 
@@ -584,19 +670,29 @@ enum PRQuery {
     /// repository and one `p` per PR. Repeated URLs are queried once.
     static func build(_ urls: [String]) -> Batch {
         var repos: [String] = []
+        var repoIndexByKey: [String: Int] = [:]
         var prsByRepo: [String: [(alias: String, number: Int)]] = [:]
         var slots: [String: Slot] = [:]
         var invalid: [String] = []
-        for url in urls where slots[url] == nil && !invalid.contains(url) {
+        var invalidSet = Set<String>()
+        for url in urls where slots[url] == nil && !invalidSet.contains(url) {
             guard let (owner, name, number) = PRLogic.repoParts(url), safeName(owner), safeName(name) else {
                 invalid.append(url)
+                invalidSet.insert(url)
                 continue
             }
             let key = owner + "/" + name
-            if prsByRepo[key] == nil { repos.append(key) }
+            let repoIdx: Int
+            if let existing = repoIndexByKey[key] {
+                repoIdx = existing
+            } else {
+                repoIdx = repos.count
+                repoIndexByKey[key] = repoIdx
+                repos.append(key)
+            }
             let alias = "p\(slots.count)"
             prsByRepo[key, default: []].append((alias, number))
-            slots[url] = Slot(repo: "r\(repos.firstIndex(of: key) ?? 0)", pr: alias)
+            slots[url] = Slot(repo: "r\(repoIdx)", pr: alias)
         }
         var body = "rateLimit{remaining resetAt}"
         for (i, key) in repos.enumerated() {
@@ -614,7 +710,7 @@ enum PRQuery {
               let d = root["data"] as? [String: Any] else { return nil }
         var out = Result(details: [:], missing: [], rateLimit: nil)
         if let rl = d["rateLimit"] as? [String: Any], let remaining = rl["remaining"] as? Int,
-           let reset = (rl["resetAt"] as? String).flatMap({ iso8601.date(from: $0) }) {
+           let reset = (rl["resetAt"] as? String).flatMap({ T3Visits.parse($0) }) {
             out.rateLimit = GHRateLimit(remaining: remaining, resetAt: reset)
         }
         for (url, slot) in batch.slots.sorted(by: { $0.key < $1.key }) {
@@ -655,7 +751,7 @@ enum PRQuery {
                          review: review, checks: checks,
                          additions: o["additions"] as? Int, deletions: o["deletions"] as? Int,
                          headRefName: o["headRefName"] as? String,
-                         mergedAt: (o["mergedAt"] as? String).flatMap { iso8601.date(from: $0) },
+                         mergedAt: (o["mergedAt"] as? String).flatMap { T3Visits.parse($0) },
                          inMergeQueue: queued, queuePosition: queued ? entry?["position"] as? Int : nil,
                          autoMerge: o["autoMergeRequest"] is [String: Any], mergeable: mergeable,
                          proofText: PRProof.extract(body: o["body"] as? String))
@@ -785,6 +881,8 @@ final class PullRequestCache {
     /// Called with a PR's previous details (nil the first time we see it) and its new ones, whenever a fetch
     /// changes them. Not called for `seed`.
     @ObservationIgnored var onDetailsChanged: ((_ old: PRDetails?, _ new: PRDetails) -> Void)?
+    /// Batch version fired once per `fetch()` with all changed PRs in that batch so callers can index/batch once.
+    @ObservationIgnored var onDetailsBatchChanged: (([(old: PRDetails?, new: PRDetails)]) -> Void)?
     /// Number of gh GraphQL requests made (tests, logging).
     @ObservationIgnored private(set) var requestCount = 0
     nonisolated private static let log = Logger(subsystem: "Clawban", category: "PullRequests")
@@ -818,16 +916,23 @@ final class PullRequestCache {
         for d in list { store(d, for: d.url, report: false) }
     }
 
-    private func store(_ d: PRDetails, for url: String, report: Bool = true) {
+    @discardableResult
+    private func store(_ d: PRDetails, for url: String, report: Bool = true) -> (old: PRDetails?, new: PRDetails)? {
         let b = box(url)
         let old = b.details
-        if let old, old != d { changedAt[url] = clock() }
+        let now = clock()
+        var change: (old: PRDetails?, new: PRDetails)?
+        if let old, old != d { changedAt[url] = now }
         if old != d {
             b.details = d
-            if report { onDetailsChanged?(old, d) }
+            if report {
+                if onDetailsBatchChanged == nil { onDetailsChanged?(old, d) }
+                change = (old, d)
+            }
         }
-        fetchedAt[url] = clock()
+        fetchedAt[url] = now
         failedAt[url] = nil
+        return change
     }
 
     /// Turns fetching on for the PRs `urls` returns, without the poll loop (`start` adds it).
@@ -885,12 +990,18 @@ final class PullRequestCache {
         // Mark a batch in flight only while it's being fetched, so a caller that needs a few PRs now (the Review
         // picker) isn't stuck behind a long sweep of queued ones, e.g. every PR after launch. A PR another call
         // fetched in the meantime is skipped.
-        var remaining = due
-        while !remaining.isEmpty, pausedUntil == nil {
-            let pending = remaining.filter { !inFlight.contains($0) && (fetchedAt[$0].map { $0 < now } ?? true) }
-            guard !pending.isEmpty else { break }
-            let chunk = Array(pending.prefix(PRQuery.batchSize))
-            remaining = Array(pending.dropFirst(chunk.count))
+        var cursor = 0
+        while cursor < due.count, pausedUntil == nil {
+            var chunk: [String] = []
+            chunk.reserveCapacity(PRQuery.batchSize)
+            while cursor < due.count && chunk.count < PRQuery.batchSize {
+                let url = due[cursor]
+                cursor += 1
+                if !inFlight.contains(url) && (fetchedAt[url].map { $0 < now } ?? true) {
+                    chunk.append(url)
+                }
+            }
+            guard !chunk.isEmpty else { break }
             inFlight.formUnion(chunk)
             await fetch(chunk, gh: gh)
             inFlight.subtract(chunk)
@@ -904,9 +1015,12 @@ final class PullRequestCache {
         guard !batch.slots.isEmpty else { return }
         requestCount += 1
         let out = await runner(gh, ["api", "graphql", "-f", "query=\(batch.query)"])
+        let stdoutData = Data(out.stdout.utf8)
+        let result = await Task.detached(priority: .utility) {
+            PRQuery.parse(stdoutData, batch: batch)
+        }.value
         let now = clock()
         HangWatchdog.mark("PullRequestCache.fetch (apply)")
-        let result = PRQuery.parse(Data(out.stdout.utf8), batch: batch)
         if let rl = result?.rateLimit, let until = PRPolling.pause(after: rl, now: now) {
             pause(until: until, reason: "\(rl.remaining) GraphQL points left")
         }
@@ -919,7 +1033,16 @@ final class PullRequestCache {
             }
             return
         }
-        for (url, d) in result.details { store(d, for: url) }
+        var batchChanges: [(old: PRDetails?, new: PRDetails)] = []
+        batchChanges.reserveCapacity(result.details.count)
+        for (url, d) in result.details {
+            if let change = store(d, for: url) {
+                batchChanges.append(change)
+            }
+        }
+        if !batchChanges.isEmpty {
+            onDetailsBatchChanged?(batchChanges)
+        }
         for url in result.missing { failedAt[url] = now }
     }
 

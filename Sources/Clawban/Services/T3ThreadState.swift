@@ -28,48 +28,129 @@ enum T3ThreadState {
     }
 
     /// The status T3 shows for a thread with these runs (see the type comment). Nil for a status this doesn't know.
+    /// Single O(R log R) pass (O(R) when already ordered by ordinal) instead of O(R^2) nested `outlivedBeforeStart`.
     static func status(of allRuns: [Run]) -> String? {
-        let runs = allRuns.filter { !$0.silent }
-        if let live = runs.filter({ activityStatuses.contains($0.status) }).max(by: { $0.ordinal < $1.ordinal }) {
-            return live.status
-        }
-        // latestUnheldRun
-        func outlivedBeforeStart(_ run: Run) -> Bool {
-            guard run.status == "cancelled", !run.started, let cancelledAt = run.completedAt else { return false }
-            return runs.contains { earlier in
-                earlier.ordinal < run.ordinal && earlier.status != "queued"
-                    && (earlier.completedAt.map { $0 >= cancelledAt } ?? true)
+        var runs = allRuns.filter { !$0.silent }
+        if runs.isEmpty { return "idle" }
+        var liveBest: Run?
+        for r in runs where activityStatuses.contains(r.status) {
+            if let cur = liveBest {
+                if r.ordinal > cur.ordinal { liveBest = r }
+            } else {
+                liveBest = r
             }
         }
-        let latest = runs.filter { !($0.status == "queued" && $0.queueHeld) && !outlivedBeforeStart($0) }
-            .max(by: { $0.ordinal < $1.ordinal })
+        if let liveBest { return liveBest.status }
+
+        // Sort ascending by ordinal so we can compute `outlivedBeforeStart` in one linear sweep.
+        runs.sort { $0.ordinal < $1.ordinal }
+        var hasEarlierUnfinishedNonQueued = false
+        var maxEarlierNonQueuedCompletedAt: Date?
+        var latest: Run?
+
+        var idx = 0
+        while idx < runs.count {
+            let ord = runs[idx].ordinal
+            var groupEnd = idx + 1
+            while groupEnd < runs.count && runs[groupEnd].ordinal == ord { groupEnd += 1 }
+            // Check every run at this ordinal against strictly earlier ordinals.
+            for j in idx..<groupEnd {
+                let run = runs[j]
+                if run.status == "queued" && run.queueHeld { continue }
+                if run.status == "cancelled", !run.started, let cancelledAt = run.completedAt {
+                    let outlived = hasEarlierUnfinishedNonQueued
+                        || (maxEarlierNonQueuedCompletedAt.map { $0 >= cancelledAt } ?? false)
+                    if outlived { continue }
+                }
+                latest = run
+            }
+            // Fold this ordinal's non-queued runs into the earlier-ordinal tracking state.
+            for j in idx..<groupEnd {
+                let run = runs[j]
+                guard run.status != "queued" else { continue }
+                if let done = run.completedAt {
+                    if let cur = maxEarlierNonQueuedCompletedAt {
+                        if done > cur { maxEarlierNonQueuedCompletedAt = done }
+                    } else {
+                        maxEarlierNonQueuedCompletedAt = done
+                    }
+                } else {
+                    hasEarlierUnfinishedNonQueued = true
+                }
+            }
+            idx = groupEnd
+        }
         guard let latest else { return "idle" }
         return knownStatuses.contains(latest.status) ? latest.status : nil
     }
 
+    private static let threadPayloadSQL = """
+        SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ?1 AND deleted_at IS NULL
+        """
+    private static let threadRunsSQL = """
+        SELECT r.ordinal, r.status, json_extract(r.payload_json, '$.queueHeld'),
+               json_extract(r.payload_json, '$.startedAt'), r.completed_at,
+               (r.status != 'failed'
+                AND EXISTS (SELECT 1 FROM orchestration_v2_projection_messages m
+                            WHERE m.message_id = json_extract(r.payload_json, '$.userMessageId')
+                              AND json_extract(m.payload_json, '$.idleCompaction') IS NOT NULL)
+                AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items e
+                                WHERE e.thread_id = r.thread_id AND e.run_id = r.run_id
+                                  AND e.type = 'compaction' AND e.status = 'failed'))
+        FROM orchestration_v2_projection_runs r WHERE r.thread_id = ?1
+        """
+    private static let pendingRequestsSQL = """
+        SELECT count(*) FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ?1 AND status = 'pending'
+        """
+
     static func snapshot(threadID: String, dbPath: String = T3Client.stateDBPath) -> T3ThreadSnapshot? {
         guard let lease = T3Database.acquire(dbPath) else { return nil }
         defer { lease.release() }
-        let db = lease.db
+        return snapshotLocked(threadID: threadID, lease: lease)
+    }
 
-        guard let payloadText = rows(db, """
-            SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ?1 AND deleted_at IS NULL
-            """, threadID)?.first?.first ?? nil,
+    /// Reads titles for many threads in a single indexed SQL query (used by `reconcileMateTitles` instead of N full snapshots).
+    static func titles(threadIDs: [String], dbPath: String = T3Client.stateDBPath) -> [String: String] {
+        guard !threadIDs.isEmpty, let lease = T3Database.acquire(dbPath) else { return [:] }
+        defer { lease.release() }
+        let db = lease.db
+        let unique = Array(Set(threadIDs))
+        let chunkSize = T3Database.inClauseChunkSize
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        var out: [String: String] = [:]
+        var start = 0
+        while start < unique.count {
+            let end = min(start + chunkSize, unique.count)
+            let slice = unique[start..<end]
+            let placeholders = Array(repeating: "?", count: slice.count).joined(separator: ",")
+            let sql = """
+                SELECT thread_id, json_extract(payload_json, '$.title')
+                FROM orchestration_v2_projection_threads
+                WHERE thread_id IN (\(placeholders)) AND deleted_at IS NULL
+                """
+            var stmt: OpaquePointer?
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt {
+                defer { sqlite3_finalize(stmt) }
+                for (offset, tid) in slice.enumerated() {
+                    sqlite3_bind_text(stmt, Int32(offset + 1), tid, -1, transient)
+                }
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    if let id = sqlite3_column_text(stmt, 0), let title = sqlite3_column_text(stmt, 1) {
+                        out[String(cString: id)] = String(cString: title)
+                    }
+                }
+            }
+            start = end
+        }
+        return out
+    }
+
+    private static func snapshotLocked(threadID: String, lease: T3Database.Lease) -> T3ThreadSnapshot? {
+        guard let payloadText = rows(lease, threadPayloadSQL, threadID)?.first?.first ?? nil,
               let payload = (try? JSONSerialization.jsonObject(with: Data(payloadText.utf8))) as? [String: Any]
         else { return nil }
 
-        guard let runRows = rows(db, """
-            SELECT r.ordinal, r.status, json_extract(r.payload_json, '$.queueHeld'),
-                   json_extract(r.payload_json, '$.startedAt'), r.completed_at,
-                   (r.status != 'failed'
-                    AND EXISTS (SELECT 1 FROM orchestration_v2_projection_messages m
-                                WHERE m.message_id = json_extract(r.payload_json, '$.userMessageId')
-                                  AND json_extract(m.payload_json, '$.idleCompaction') IS NOT NULL)
-                    AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_turn_items e
-                                    WHERE e.thread_id = r.thread_id AND e.run_id = r.run_id
-                                      AND e.type = 'compaction' AND e.status = 'failed'))
-            FROM orchestration_v2_projection_runs r WHERE r.thread_id = ?1
-            """, threadID) else { return nil }
+        guard let runRows = rows(lease, threadRunsSQL, threadID) else { return nil }
         let runs = runRows.compactMap { c -> Run? in
             guard c.count == 6, let o = c[0].flatMap(Int.init), let s = c[1] else { return nil }
             return Run(ordinal: o, status: s, queueHeld: c[2] == "1" || c[2] == "true", started: c[3] != nil,
@@ -77,9 +158,8 @@ enum T3ThreadState {
         }
         guard runs.count == runRows.count, let statusText = status(of: runs) else { return nil }
 
-        guard let pendingText = rows(db, """
-            SELECT count(*) FROM orchestration_v2_projection_runtime_requests WHERE thread_id = ?1 AND status = 'pending'
-            """, threadID)?.first?.first ?? nil, let pending = Int(pendingText) else { return nil }
+        guard let pendingText = rows(lease, pendingRequestsSQL, threadID)?.first?.first ?? nil,
+              let pending = Int(pendingText) else { return nil }
 
         let prs = (payload["pullRequests"] as? [[String: Any]] ?? []).compactMap { p -> PullRequestRef? in
             guard (p["source"] as? String) != "stack-dismissed", let n = p["number"] as? Int, let url = p["url"] as? String
@@ -108,10 +188,8 @@ enum T3ThreadState {
             && a.pullRequests.map { [String($0.number), $0.state ?? ""] } == b.pullRequests.map { [String($0.number), $0.state ?? ""] }
     }
 
-    private static func rows(_ db: OpaquePointer?, _ sql: String, _ threadID: String) -> [[String?]]? {
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return nil }
-        defer { sqlite3_finalize(stmt) }
+    private static func rows(_ lease: T3Database.Lease, _ sql: String, _ threadID: String) -> [[String?]]? {
+        guard let stmt = lease.preparedStatement(sql) else { return nil }
         sqlite3_bind_text(stmt, 1, threadID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
         var out: [[String?]] = []
         while true {

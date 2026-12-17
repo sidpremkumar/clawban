@@ -55,6 +55,8 @@ final class BoardDragController {
     @ObservationIgnored private var autoScroll: Timer?
     @ObservationIgnored private var keyMonitor: Any?
     @ObservationIgnored private var cursorPushed = false
+    /// Cached per-drag column card IDs (excluding the dragged card) so 60-120 Hz mouse moves don't re-query/sort the store.
+    @ObservationIgnored private var dragColumnIDCache: [UUID: [UUID]] = [:]
     /// The board's horizontal scroll view, for edge auto-scroll.
     @ObservationIgnored weak var scrollView: NSScrollView?
 
@@ -71,6 +73,7 @@ final class BoardDragController {
         settling = false
         swing = CardSwing()
         tilt = 0
+        dragColumnIDCache.removeAll(keepingCapacity: true)
         withAnimation(Theme.springy) {
             cardID = card.id
             targetColumn = card.columnID
@@ -92,13 +95,20 @@ final class BoardDragController {
 
         var index = 0
         if let column {
-            let list = visibleCards(column).filter { $0.id != id }
+            let list: [UUID]
+            if let cached = dragColumnIDCache[column] {
+                list = cached
+            } else {
+                let ids = visibleCards(column).compactMap { $0.id == id ? nil : $0.id }
+                dragColumnIDCache[column] = ids
+                list = ids
+            }
             let gap = cardSize.height + Self.spacing
             var seenFrame = false
-            for (i, c) in list.enumerated() {
+            for (i, cid) in list.enumerated() {
                 // Lazy columns only have frames for cards on screen. Ones before the first on-screen card are
                 // scrolled off above the pointer; the ones after the last are below it and don't count.
-                guard var f = cardFrame(c.id) else {
+                guard var f = cardFrame(cid) else {
                     if !seenFrame { index = i + 1 }
                     continue
                 }

@@ -100,8 +100,19 @@ final class RexTelemetry: @unchecked Sendable {
 
     // MARK: - Tier 1 safe read (`openat(O_NOFOLLOW|O_NONBLOCK)` + `fstat` <= 256 KB)
 
+    private struct HookCacheEntry {
+        var ino: UInt64
+        var size: Int64
+        var mtimeSec: Int
+        var mtimeNsec: Int
+        var snapshot: HookSnapshot
+    }
+    private let hookCacheLock = NSLock()
+    private var hookCache: [String: HookCacheEntry] = [:]
+
     /// Reads strictly `rex-state/<agentID>.<sanitizedBlockID>.json` using `openat(O_DIRECTORY|O_NOFOLLOW)`
     /// and `openat(O_RDONLY|O_NOFOLLOW|O_NONBLOCK)` + `fstat` (`S_ISREG`, `uid == getuid()`, `<= 256 KB`).
+    /// Caches parsed+redacted snapshots by `(ino, size, mtime)` so unchanged hook files skip JSON parsing and regex redaction.
     func readHookSnapshot(agentID: String, blockID: String) -> HookSnapshot? {
         guard CLIModelCatalog.isValidAgentID(agentID), RexClient.isValidBlockID(blockID) else { return nil }
         let fileName = Self.stateFileName(agentID: agentID, blockID: blockID)
@@ -111,7 +122,10 @@ final class RexTelemetry: @unchecked Sendable {
         defer { Darwin.close(dirFD) }
 
         let fd = openat(dirFD, fileName, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard fd >= 0 else { return nil }
+        guard fd >= 0 else {
+            hookCacheLock.withLock { hookCache[fileName] = nil }
+            return nil
+        }
         defer { Darwin.close(fd) }
 
         var st = stat()
@@ -119,6 +133,15 @@ final class RexTelemetry: @unchecked Sendable {
         guard (st.st_mode & S_IFMT) == S_IFREG else { return nil }
         guard st.st_uid == getuid() else { return nil }
         guard st.st_size > 0, st.st_size <= Self.maxStateFileBytes else { return nil }
+
+        let ino = UInt64(st.st_ino)
+        let size = Int64(st.st_size)
+        let mSec = st.st_mtimespec.tv_sec
+        let mNsec = st.st_mtimespec.tv_nsec
+        if let cached = hookCacheLock.withLock({ hookCache[fileName] }),
+           cached.ino == ino, cached.size == size, cached.mtimeSec == mSec, cached.mtimeNsec == mNsec {
+            return cached.snapshot
+        }
 
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
         let data = handle.readData(ofLength: Self.maxStateFileBytes + 1)
@@ -141,7 +164,7 @@ final class RexTelemetry: @unchecked Sendable {
         let updatedAt: Date
         if let epoch = obj["updated_at_epoch"] as? Double {
             updatedAt = Date(timeIntervalSince1970: epoch)
-        } else if let iso = obj["updated_at"] as? String, let parsed = ISO8601DateFormatter().date(from: iso) {
+        } else if let iso = obj["updated_at"] as? String, let parsed = T3Visits.parse(iso) {
             updatedAt = parsed
         } else {
             updatedAt = Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec))
@@ -155,7 +178,7 @@ final class RexTelemetry: @unchecked Sendable {
         let toolName = obj["tool_name"] as? String
         let cwd = obj["cwd"] as? String
 
-        return HookSnapshot(
+        let snap = HookSnapshot(
             agentID: agentID,
             blockID: blockID,
             provider: provider,
@@ -167,6 +190,10 @@ final class RexTelemetry: @unchecked Sendable {
             toolName: toolName,
             cwd: cwd
         )
+        hookCacheLock.withLock {
+            hookCache[fileName] = HookCacheEntry(ino: ino, size: size, mtimeSec: mSec, mtimeNsec: mNsec, snapshot: snap)
+        }
+        return snap
     }
 
     /// Authoritative Tier 1 / exit state for a card or coordinator pane:

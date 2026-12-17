@@ -52,7 +52,15 @@ enum PRChange: Hashable {
     /// Whether the agent's thread is watching PR `number` (T3 holds it with a PR watch, e.g. "Watching PR #12").
     static func isWatched(_ number: Int, by agent: CardAgent) -> Bool {
         guard let label = agent.backgroundWork, label.hasPrefix("Watching PR") else { return false }
-        return label.range(of: "#\(number)(?![0-9])", options: .regularExpression) != nil
+        let needle = "#\(number)"
+        var searchStart = label.startIndex
+        while let r = label.range(of: needle, range: searchStart..<label.endIndex) {
+            if r.upperBound == label.endIndex || !label[r.upperBound].isASCII || !label[r.upperBound].isNumber {
+                return true
+            }
+            searchStart = r.upperBound
+        }
+        return false
     }
 }
 
@@ -91,9 +99,9 @@ enum PRTransition: Equatable {
 ///   the agent's last message (so a second question or a follow-up run is new, a repeat of the same one isn't).
 struct MateNotifications {
     private(set) var lastSeen: [UUID: CardAgent] = [:]
-    private(set) var sent: Set<String> = []
+    private var sentByCard: [UUID: Set<String>] = [:]
     /// PRs opened while the agent was still holding for background work, reported once it ends (by PR number).
-    private(set) var heldOpened: [UUID: [Int]] = [:]
+    private(set) var heldOpened: [UUID: Set<Int>] = [:]
 
     /// Record a starting point without reporting anything (e.g. an agent Clawban just started).
     mutating func setBaseline(cardID: UUID, agent: CardAgent) {
@@ -103,12 +111,13 @@ struct MateNotifications {
     /// Claim reporting PR `number` merged for this card's thread, shared with `observe` so a merge that T3 and GitHub
     /// both report is told once. Returns false when it was already told.
     mutating func claimMerged(cardID: UUID, threadID: String, number: Int) -> Bool {
-        sent.insert("\(cardID)|\(threadID)|merged|\(number)").inserted
+        sentByCard[cardID, default: []].insert("\(cardID)|\(threadID)|merged|\(number)").inserted
     }
 
     mutating func forget(cardID: UUID) {
         lastSeen[cardID] = nil
         heldOpened[cardID] = nil
+        sentByCard[cardID] = nil
     }
 
     /// Feed the latest agent state for a card; returns the events to report (often none).
@@ -139,17 +148,19 @@ struct MateNotifications {
         }
         let holding = new.isBackgroundWorking
         let held = heldOpened[cardID] ?? []
-        if !holding { heldOpened[cardID] = nil }
-        let oldPRs = Dictionary(old.pullRequests.map { ($0.number, $0) }, uniquingKeysWith: { a, _ in a })
-        for pr in new.pullRequests {
-            let before = oldPRs[pr.number]
-            if pr.state == "merged" && before?.state != "merged" {
-                candidates.append((.prMerged(pr), key("merged", String(pr.number))))
-            } else if pr.state == "open" && (before == nil || held.contains(pr.number)) {
-                if holding {
-                    if !held.contains(pr.number) { heldOpened[cardID, default: []].append(pr.number) }
-                } else {
-                    candidates.append((.prOpened(pr), key("opened", String(pr.number))))
+        if !holding && !held.isEmpty { heldOpened[cardID] = nil }
+        if !new.pullRequests.isEmpty && (old.pullRequests != new.pullRequests || !held.isEmpty) {
+            let oldPRs = Dictionary(old.pullRequests.map { ($0.number, $0) }, uniquingKeysWith: { a, _ in a })
+            for pr in new.pullRequests {
+                let before = oldPRs[pr.number]
+                if pr.state == "merged" && before?.state != "merged" {
+                    candidates.append((.prMerged(pr), key("merged", String(pr.number))))
+                } else if pr.state == "open" && (before == nil || held.contains(pr.number)) {
+                    if holding {
+                        heldOpened[cardID, default: []].insert(pr.number)
+                    } else {
+                        candidates.append((.prOpened(pr), key("opened", String(pr.number))))
+                    }
                 }
             }
         }
@@ -163,21 +174,41 @@ struct MateNotifications {
             candidates.append((.completed(lastMessage: new.lastMessage), key("completed", String(msg.hashValue))))
         }
 
+        guard !candidates.isEmpty else { return [] }
         var events: [MateEvent] = []
-        for (event, k) in candidates where !sent.contains(k) {
-            sent.insert(k)
-            events.append(event)
+        for (event, k) in candidates {
+            if sentByCard[cardID, default: []].insert(k).inserted {
+                events.append(event)
+            }
         }
         return events
     }
 
     // MARK: Message text
 
+    /// Collapses whitespace to single spaces and caps to `limit` characters in O(limit) time without compiling a regex.
     static func oneLine(_ text: String, limit: Int) -> String {
-        let flat = text.split(whereSeparator: \.isNewline).joined(separator: " ")
-            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespaces)
-        return flat.count > limit ? String(flat.prefix(limit)) + "…" : flat
+        guard limit > 0 else { return "" }
+        var out = ""
+        out.reserveCapacity(min(text.utf8.count, limit + 4))
+        var count = 0
+        var pendingSpace = false
+        for ch in text {
+            if ch.isWhitespace || ch.isNewline {
+                if count > 0 { pendingSpace = true }
+                continue
+            }
+            if pendingSpace {
+                if count == limit { return out + "…" }
+                out.append(" ")
+                count += 1
+                pendingSpace = false
+            }
+            if count == limit { return out + "…" }
+            out.append(ch)
+            count += 1
+        }
+        return out
     }
 
     private static func titled(_ title: String?) -> String {

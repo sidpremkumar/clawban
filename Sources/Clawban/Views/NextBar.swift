@@ -38,11 +38,17 @@ struct NextBar: View {
 
     var body: some View {
         let summary = store.summary(for: board.id)
-        let running = summary.activeIDs.union(agents.startingCardIDs.intersection(summary.cardIDs)).count
+        let activeIDs = summary.activeIDs
+        let boardCardIDs = summary.cardIDs
+        var extraStarting = 0
+        for id in agents.startingCardIDs where boardCardIDs.contains(id) && !activeIDs.contains(id) {
+            extraStarting += 1
+        }
+        let running = activeIDs.count + extraStarting
         let waiting = summary.needingUserIDs
         let inbox = board.inboxNeedsUserCount
 
-        ScrollView(.horizontal) {
+        return ScrollView(.horizontal) {
             HStack(spacing: 14) {
                 if let id = waiting.first, let card = store.card(id), let need = NeedsYou.of(card, on: board) {
                     next(card, need)
@@ -135,7 +141,7 @@ struct NextBar: View {
                 if l.lastSyncError != nil {
                     Text("Linear sync failed").foregroundStyle(Theme.red).help(l.lastSyncError ?? "")
                 } else if let at = l.lastSyncedAt {
-                    TimelineView(.periodic(from: .now, by: 15)) { _ in
+                    TimelineView(.periodic(from: at, by: 15)) { _ in
                         Text("Linear synced \(at.formatted(.relative(presentation: .named)))")
                     }
                     .help(l.projectName ?? l.teamName)

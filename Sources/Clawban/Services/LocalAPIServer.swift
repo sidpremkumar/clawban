@@ -74,6 +74,7 @@ final class ScopedTokenStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private var records: [String: Record] = [:] // keyed by agentID
+    private var recordsByHash: [String: Record] = [:] // secondary O(1) auth index keyed by tokenHash
     private var activeRawTokens: [String: String] = [:] // in-memory only (for SecretRedactor registration)
 
     init(directory: URL = ScopedTokenStore.defaultDirectory) {
@@ -110,8 +111,10 @@ final class ScopedTokenStore: @unchecked Sendable {
                 reloadedRaw[rec.agentID] = raw
             }
         }
+        let byHash = Dictionary(loaded.values.map { ($0.tokenHash, $0) }, uniquingKeysWith: { _, latest in latest })
         lock.withLock {
             records = loaded
+            recordsByHash = byHash
             for (aid, raw) in reloadedRaw { activeRawTokens[aid] = raw }
         }
         for raw in reloadedRaw.values {
@@ -158,15 +161,19 @@ final class ScopedTokenStore: @unchecked Sendable {
                             agentID: agentID, blockID: nil, status: .pending, createdAt: now)
         do {
             try lock.withLock {
+                if let prev = records[agentID] { recordsByHash.removeValue(forKey: prev.tokenHash) }
                 records[agentID] = record
+                recordsByHash[record.tokenHash] = record
                 activeRawTokens[agentID] = rawToken
                 try persistLocked()
             }
             SecretRedactor.shared.registerSecret(rawToken)
         } catch {
             try? FileManager.default.removeItem(at: tokenURL)
-            _ = lock.withLock {
-                records.removeValue(forKey: agentID)
+            lock.withLock {
+                if let prev = records.removeValue(forKey: agentID) {
+                    recordsByHash.removeValue(forKey: prev.tokenHash)
+                }
                 activeRawTokens.removeValue(forKey: agentID)
             }
             throw StoreError.persistenceFailed(error.localizedDescription)
@@ -183,23 +190,43 @@ final class ScopedTokenStore: @unchecked Sendable {
             record.blockID = blockID
             record.status = .active
             records[agentID] = record
+            recordsByHash[record.tokenHash] = record
             try persistLocked()
         }
     }
 
     /// Removes the token from `registry.json` and deletes `tokens/<agentID>.token`.
     func revokeToken(agentID: String) {
-        guard CLIModelCatalog.isValidAgentID(agentID) else { return }
-        let tokenURL = tokenFileURL(for: agentID)
-        try? FileManager.default.removeItem(at: tokenURL)
-        let oldRaw: String? = lock.withLock {
-            let raw = activeRawTokens.removeValue(forKey: agentID)
-            if records.removeValue(forKey: agentID) != nil {
+        revokeTokens(agentIDs: [agentID])
+    }
+
+    /// Removes multiple tokens in a single atomic `registry.json` write.
+    func revokeTokens(agentIDs: [String]) {
+        let validIDs = agentIDs.filter { CLIModelCatalog.isValidAgentID($0) }
+        guard !validIDs.isEmpty else { return }
+        for agentID in validIDs {
+            try? FileManager.default.removeItem(at: tokenFileURL(for: agentID))
+        }
+        let removedRaws: [String] = lock.withLock {
+            var raws: [String] = []
+            var changed = false
+            for agentID in validIDs {
+                if let raw = activeRawTokens.removeValue(forKey: agentID) {
+                    raws.append(raw)
+                }
+                if let prev = records.removeValue(forKey: agentID) {
+                    recordsByHash.removeValue(forKey: prev.tokenHash)
+                    changed = true
+                }
+            }
+            if changed {
                 try? persistLocked()
             }
-            return raw
+            return raws
         }
-        if let oldRaw { SecretRedactor.shared.unregisterSecret(oldRaw) }
+        for raw in removedRaws {
+            SecretRedactor.shared.unregisterSecret(raw)
+        }
     }
 
     /// Prunes orphaned `.pending` entries and, when `liveBlockIDs` is known, entries whose Rex block is dead.
@@ -216,7 +243,9 @@ final class ScopedTokenStore: @unchecked Sendable {
                 }
             }
             for agentID in removedAgentIDs {
-                records.removeValue(forKey: agentID)
+                if let prev = records.removeValue(forKey: agentID) {
+                    recordsByHash.removeValue(forKey: prev.tokenHash)
+                }
                 if let raw = activeRawTokens.removeValue(forKey: agentID) {
                     removedRawTokens.append(raw)
                 }
@@ -245,14 +274,10 @@ final class ScopedTokenStore: @unchecked Sendable {
             return .master
         }
         let hash = Self.sha256Hex(presented)
-        let snapshot = lock.withLock { Array(records.values) }
-        var matched: Record?
-        for rec in snapshot {
-            if SecureFileIO.constantTimeEquals(rec.tokenHash, hash) {
-                matched = rec
-            }
+        let candidate: Record? = lock.withLock { recordsByHash[hash] }
+        guard let matched = candidate, SecureFileIO.constantTimeEquals(matched.tokenHash, hash) else {
+            return .unauthorized
         }
-        guard let matched else { return .unauthorized }
         switch matched.status {
         case .pending: return .pending
         case .active: return .scoped(matched)
@@ -300,6 +325,14 @@ final class LocalAPIServer {
     @ObservationIgnored private let token: String = LocalAPIServer.randomToken()
     @ObservationIgnored private let queue = DispatchQueue(label: "clawban.api")
     @ObservationIgnored private let connectionState = ConnectionTracker()
+    @ObservationIgnored private let boundPortBox = BoundPortBox()
+
+    private final class BoundPortBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: UInt16?
+        func get() -> UInt16? { lock.withLock { value } }
+        func set(_ v: UInt16?) { lock.withLock { value = v } }
+    }
 
     /// Exposed internally for automated hardening tests.
     var bearerTokenForTesting: String { token }
@@ -321,7 +354,7 @@ final class LocalAPIServer {
         SecretRedactor.shared.registerSecret(token)
     }
 
-    static var configURL: URL {
+    nonisolated static var configURL: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Clawban", isDirectory: true)
             .appendingPathComponent("mcp.json")
@@ -360,11 +393,15 @@ final class LocalAPIServer {
                 self?.acceptOnQueue(conn)
             }
             l.stateUpdateHandler = { [weak self, weak l] state in
+                if case .ready = state, let raw = l?.port?.rawValue {
+                    self?.boundPortBox.set(raw)
+                }
                 Task { @MainActor in
                     guard let self, let l, self.listener === l else { return }
                     switch state {
                     case .ready:
                         self.port = l.port?.rawValue
+                        self.boundPortBox.set(self.port)
                         self.isRunning = true
                         self.lastError = nil
                         self.writeConfig()
@@ -527,10 +564,10 @@ final class LocalAPIServer {
         let guardObj = ConnectionGuard(conn: conn, tracker: connectionState)
         conn.start(queue: queue)
         guardObj.armTimeout(seconds: idleReadTimeout, on: queue)
-        receive(conn, buffer: Data(), guardObj: guardObj)
+        receive(conn, buffer: Data(), parsedHead: nil, guardObj: guardObj)
     }
 
-    private nonisolated func receive(_ conn: NWConnection, buffer: Data, guardObj: ConnectionGuard) {
+    private nonisolated func receive(_ conn: NWConnection, buffer: Data, parsedHead: HTTPRequest.ParsedHead?, guardObj: ConnectionGuard) {
         conn.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { [weak self] data, _, isComplete, error in
             guard let self else { guardObj.close(); return }
             var buf = buffer
@@ -543,31 +580,49 @@ final class LocalAPIServer {
                 Self.respond(conn, status: 413, json: ["error": "Request too large"], onFinish: { guardObj.close() })
                 return
             }
-            switch HTTPRequest.parse(buf, maxHeaderBytes: Self.maxHeaderBytes, maxBodyBytes: Self.maxBodyBytes) {
-            case .complete(let req):
-                guardObj.cancelTimeout()
-                Task { @MainActor in await self.handle(req, conn: conn, guardObj: guardObj) }
-            case .invalid(let status, let message):
-                guardObj.cancelTimeout()
-                Self.respond(conn, status: status, json: ["error": message], onFinish: { guardObj.close() })
-            case .incomplete:
-                if isComplete || error != nil {
-                    guardObj.close()
-                } else {
-                    self.receive(conn, buffer: buf, guardObj: guardObj)
+            let head: HTTPRequest.ParsedHead
+            if let existing = parsedHead {
+                head = existing
+            } else {
+                switch HTTPRequest.parseHead(buf, maxHeaderBytes: Self.maxHeaderBytes, maxBodyBytes: Self.maxBodyBytes) {
+                case .head(let h):
+                    head = h
+                case .invalid(let status, let message):
+                    guardObj.cancelTimeout()
+                    Self.respond(conn, status: status, json: ["error": message], onFinish: { guardObj.close() })
+                    return
+                case .incomplete:
+                    if isComplete || error != nil {
+                        guardObj.close()
+                    } else {
+                        self.receive(conn, buffer: buf, parsedHead: nil, guardObj: guardObj)
+                    }
+                    return
                 }
+            }
+            let available = buf.endIndex - head.bodyStart
+            if available >= head.contentLength {
+                guardObj.cancelTimeout()
+                let body = Data(buf[head.bodyStart..<(head.bodyStart + head.contentLength)])
+                let req = HTTPRequest(method: head.method, path: head.path, headers: head.headers, body: body)
+                self.handleOnQueue(req, conn: conn, guardObj: guardObj)
+            } else if isComplete || error != nil {
+                guardObj.close()
+            } else {
+                self.receive(conn, buffer: buf, parsedHead: head, guardObj: guardObj)
             }
         }
     }
 
-    private func handle(_ req: HTTPRequest, conn: NWConnection, guardObj: ConnectionGuard) async {
+    /// Runs framing, Host/Origin validation, token auth, `/tools`, `/health`, and JSON decoding on `queue`
+    /// so `@MainActor` is only entered for actual `ToolRouter.call(...)` execution.
+    private nonisolated func handleOnQueue(_ req: HTTPRequest, conn: NWConnection, guardObj: ConnectionGuard) {
         let close: @Sendable () -> Void = { guardObj.close() }
-        // Reject any Origin header (even empty/duplicated) and invalid Host headers before checking auth.
         if req.headers["origin"] != nil {
             Self.respond(conn, status: 403, json: ["error": "Cross-origin requests are not allowed."], onFinish: close)
             return
         }
-        guard Self.isAllowedHost(req.headers["host"], port: port) else {
+        guard Self.isAllowedHost(req.headers["host"], port: boundPortBox.get()) else {
             Self.respond(conn, status: 403, json: ["error": "Invalid Host header."], onFinish: close)
             return
         }
@@ -588,12 +643,13 @@ final class LocalAPIServer {
             Self.respond(conn, status: 503, json: ["error": "Agent token activation pending; retry shortly."], onFinish: close)
             return
         case .unauthorized:
-            Self.respond(conn, status: 401, json: ["error": "Missing or wrong bearer token. Read it from \(effectiveConfigURL.path)."], onFinish: close)
+            let cfgPath = (configURLOverride ?? Self.configURL).path
+            Self.respond(conn, status: 401, json: ["error": "Missing or wrong bearer token. Read it from \(cfgPath)."], onFinish: close)
             return
         }
         switch (req.method, req.path) {
         case ("GET", "/tools"):
-            Self.respond(conn, status: 200, json: ["tools": ToolRouter.tools], onFinish: close)
+            Self.respondRaw(conn, status: 200, body: ToolRouter.toolsResponseBody, onFinish: close)
         case ("GET", "/health"):
             Self.respond(conn, status: 200, json: ["ok": true, "pid": Int(ProcessInfo.processInfo.processIdentifier)], onFinish: close)
         case ("POST", "/call"):
@@ -602,16 +658,39 @@ final class LocalAPIServer {
                 Self.respond(conn, status: 400, json: ["error": "Body must be JSON {name, arguments, context}."], onFinish: close)
                 return
             }
-            callCount += 1
-            HangWatchdog.mark("LocalAPIServer: MCP tool call")
-            let result = await router.call(
-                name: name,
-                arguments: body["arguments"] as? [String: Any] ?? [:],
-                context: ToolContext(json: body["context"] as? [String: Any], authenticatedCaller: authenticatedCaller)
-            )
-            Self.respond(conn, status: 200, json: result.mcpJSON, onFinish: close)
+            let rawArgs = body["arguments"] as? [String: Any] ?? [:]
+            let rawCtx = body["context"] as? [String: Any]
+            let context = ToolContext(json: rawCtx, authenticatedCaller: authenticatedCaller)
+            let box = UncheckedSendableDict(rawArgs)
+            Task { @MainActor in
+                await self.dispatchToolCall(name: name, arguments: box.value, context: context, conn: conn, onFinish: close)
+            }
         default:
             Self.respond(conn, status: 404, json: ["error": "Unknown endpoint \(req.method) \(req.path)"], onFinish: close)
+        }
+    }
+
+    private struct UncheckedSendableDict: @unchecked Sendable {
+        let value: [String: Any]
+        init(_ value: [String: Any]) { self.value = value }
+    }
+
+    private func dispatchToolCall(
+        name: String,
+        arguments: [String: Any],
+        context: ToolContext,
+        conn: NWConnection,
+        onFinish: @escaping @Sendable () -> Void
+    ) async {
+        callCount += 1
+        HangWatchdog.mark("LocalAPIServer: MCP tool call")
+        let result = await router.call(name: name, arguments: arguments, context: context)
+        let text = result.text
+        let isError = result.isError
+        queue.async {
+            var json: [String: Any] = ["content": [["type": "text", "text": text]]]
+            if isError { json["isError"] = true }
+            Self.respond(conn, status: 200, json: json, onFinish: onFinish)
         }
     }
 
@@ -640,6 +719,10 @@ final class LocalAPIServer {
 
     private nonisolated static func respond(_ conn: NWConnection, status: Int, json: Any, onFinish: @escaping @Sendable () -> Void) {
         let body = (try? JSONSerialization.data(withJSONObject: json, options: [.withoutEscapingSlashes])) ?? Data("{}".utf8)
+        respondRaw(conn, status: status, body: body, onFinish: onFinish)
+    }
+
+    private nonisolated static func respondRaw(_ conn: NWConnection, status: Int, body: Data, onFinish: @escaping @Sendable () -> Void) {
         let reason = reasonPhrase(for: status)
         var head = "HTTP/1.1 \(status) \(reason)\r\n"
         head += "Content-Type: application/json; charset=utf-8\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
@@ -660,12 +743,27 @@ struct HTTPRequest: Sendable {
     var headers: [String: String]
     var body: Data
 
-    /// Tri-state parser returning immediate 400/413 on malformed framing instead of hanging or crashing on negative lengths.
-    static func parse(_ data: Data,
-                      maxHeaderBytes: Int = LocalAPIServer.maxHeaderBytes,
-                      maxBodyBytes: Int = LocalAPIServer.maxBodyBytes) -> ParseResult {
-        let separator = Data("\r\n\r\n".utf8)
-        guard let sep = data.range(of: separator) else {
+    struct ParsedHead: Sendable {
+        var method: String
+        var path: String
+        var headers: [String: String]
+        var contentLength: Int
+        var bodyStart: Int
+    }
+
+    enum HeadResult: Sendable {
+        case head(ParsedHead)
+        case incomplete
+        case invalid(status: Int, message: String)
+    }
+
+    private static let headerSeparator = Data("\r\n\r\n".utf8)
+
+    /// Parses only the request line and headers once so streaming bodies do not re-parse headers on every chunk.
+    static func parseHead(_ data: Data,
+                          maxHeaderBytes: Int = LocalAPIServer.maxHeaderBytes,
+                          maxBodyBytes: Int = LocalAPIServer.maxBodyBytes) -> HeadResult {
+        guard let sep = data.range(of: headerSeparator) else {
             if data.count > maxHeaderBytes {
                 return .invalid(status: 400, message: "Request headers exceed limit.")
             }
@@ -734,11 +832,22 @@ struct HTTPRequest: Sendable {
             length = 0
         }
 
-        let bodyStart = sep.upperBound
-        let available = data.endIndex - bodyStart
-        guard available >= length else { return .incomplete }
-        let body = Data(data[bodyStart..<(bodyStart + length)])
-        return .complete(HTTPRequest(method: method, path: path, headers: h, body: body))
+        return .head(ParsedHead(method: method, path: path, headers: h, contentLength: length, bodyStart: sep.upperBound))
+    }
+
+    /// Tri-state parser returning immediate 400/413 on malformed framing instead of hanging or crashing on negative lengths.
+    static func parse(_ data: Data,
+                      maxHeaderBytes: Int = LocalAPIServer.maxHeaderBytes,
+                      maxBodyBytes: Int = LocalAPIServer.maxBodyBytes) -> ParseResult {
+        switch parseHead(data, maxHeaderBytes: maxHeaderBytes, maxBodyBytes: maxBodyBytes) {
+        case .incomplete: return .incomplete
+        case .invalid(let status, let message): return .invalid(status: status, message: message)
+        case .head(let head):
+            let available = data.endIndex - head.bodyStart
+            guard available >= head.contentLength else { return .incomplete }
+            let body = Data(data[head.bodyStart..<(head.bodyStart + head.contentLength)])
+            return .complete(HTTPRequest(method: head.method, path: head.path, headers: head.headers, body: body))
+        }
     }
 
     /// Backwards-compatible failable init for callers that only check for complete requests.

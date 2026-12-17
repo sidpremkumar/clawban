@@ -59,20 +59,32 @@ struct NavStack {
 /// Forward (toolbar buttons, ⌘[ and ⌘], the mouse's side buttons) move through it.
 @MainActor @Observable
 final class NavigationHistory {
-    private var stack = NavStack()
+    @ObservationIgnored private var stack = NavStack()
 
-    var canGoBack: Bool { stack.canGoBack }
-    var canGoForward: Bool { stack.canGoForward }
+    private(set) var canGoBack = false
+    private(set) var canGoForward = false
 
-    func record(_ location: NavLocation) { stack.visit(location) }
+    private func syncFlags() {
+        let back = stack.canGoBack
+        let forward = stack.canGoForward
+        if canGoBack != back { canGoBack = back }
+        if canGoForward != forward { canGoForward = forward }
+    }
+
+    func record(_ location: NavLocation) {
+        stack.visit(location)
+        syncFlags()
+    }
 
     func goBack(in store: AppStore) {
         guard let place = stack.back(resolve: { Self.resolve($0, in: store) }) else { return }
+        syncFlags()
         show(place, in: store)
     }
 
     func goForward(in store: AppStore) {
         guard let place = stack.forward(resolve: { Self.resolve($0, in: store) }) else { return }
+        syncFlags()
         show(place, in: store)
     }
 

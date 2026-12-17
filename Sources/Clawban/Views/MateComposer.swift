@@ -67,6 +67,7 @@ struct ComposerTextView: NSViewRepresentable {
         tv.registerForDraggedTypes([.fileURL, .png, .tiff])
         tv.pillFont = .systemFont(ofSize: size)
         tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: textNSColor, accent: accentNSColor))
+        tv.setCachedMarkdown(text)
         tv.restyle()
         context.coordinator.lastThemeRevision = Theme.revision
         scroll.documentView = tv
@@ -98,6 +99,7 @@ struct ComposerTextView: NSViewRepresentable {
         if !tv.hasMarkedText(), (tv.markdown != text || restyled) {
             let selection = tv.selectedRange()
             tv.textStorage?.setAttributedString(ComposerPills.attributed(from: text, font: tv.pillFont, color: textNSColor, accent: accentNSColor))
+            tv.setCachedMarkdown(text)
             tv.typingAttributes = ComposerPills.baseAttributes(font: tv.pillFont, color: textNSColor)
             tv.restyle()
             if restyled, selection.location <= (tv.textStorage?.length ?? 0) {
@@ -132,10 +134,13 @@ struct ComposerTextView: NSViewRepresentable {
         func textDidChange(_ note: Notification) {
             guard let tv = note.object as? NSTextView else { return }
             resetTypingAttributes(tv)
-            (tv as? ComposerNSTextView)?.restyle()
-            parent.text = (tv as? ComposerNSTextView)?.markdown ?? tv.string
+            let composerTV = tv as? ComposerNSTextView
+            composerTV?.invalidateMarkdownCache()
+            composerTV?.restyle()
+            let md = composerTV?.markdown ?? tv.string
+            parent.text = md
             recalcHeight(tv)
-            reportCursor(tv)
+            reportCursor(tv, markdown: md)
         }
 
         func textViewDidChangeSelection(_ note: Notification) {
@@ -151,8 +156,8 @@ struct ComposerTextView: NSViewRepresentable {
         }
 
         /// The draft is markdown, so the cursor goes out as a markdown offset too.
-        private func reportCursor(_ tv: NSTextView) {
-            let md = (tv as? ComposerNSTextView)?.markdown ?? tv.string
+        private func reportCursor(_ tv: NSTextView, markdown: String? = nil) {
+            let md = markdown ?? (tv as? ComposerNSTextView)?.markdown ?? tv.string
             parent.onCursorChange?(md, ComposerPills.plainOffset(in: tv.attributedString(), at: tv.selectedRange().location))
         }
 
@@ -232,11 +237,18 @@ final class ComposerNSTextView: NSTextView {
         guard !hasMarkedText(), let storage = textStorage else { return }
         ComposerMarkdown.style(storage, font: pillFont, color: Theme.palette.textColor.nsColor,
                                accent: Theme.palette.accentColor.nsColor)
+        let ranges = ComposerMarkdown.codeBlockRanges(in: storage)
+        cachedCodeBlockRanges = ranges
         // A code block's box spans lines the edit didn't touch.
-        if !ComposerMarkdown.codeBlockRanges(in: storage).isEmpty || hadCodeBlocks { needsDisplay = true }
-        hadCodeBlocks = !ComposerMarkdown.codeBlockRanges(in: storage).isEmpty
+        if !ranges.isEmpty || hadCodeBlocks { needsDisplay = true }
+        hadCodeBlocks = !ranges.isEmpty
     }
     private var hadCodeBlocks = false
+    private var cachedCodeBlockRanges: [NSRange] = []
+    private var cachedMarkdown: String?
+
+    func invalidateMarkdownCache() { cachedMarkdown = nil }
+    func setCachedMarkdown(_ value: String) { cachedMarkdown = value }
 
     /// The box behind a code block: darker than the field in dark themes, a light grey wash in light ones.
     private var codeBlockFill: NSColor {
@@ -247,10 +259,11 @@ final class ComposerNSTextView: NSTextView {
 
     /// One rounded box per fenced block, drawn under the text.
     override func draw(_ dirtyRect: NSRect) {
-        if let storage = textStorage, let lm = layoutManager, let tc = textContainer {
+        if !cachedCodeBlockRanges.isEmpty, let lm = layoutManager, let tc = textContainer {
             let origin = textContainerOrigin
             let padding = tc.lineFragmentPadding
-            for chars in ComposerMarkdown.codeBlockRanges(in: storage) {
+            let fill = codeBlockFill
+            for chars in cachedCodeBlockRanges {
                 let glyphs = lm.glyphRange(forCharacterRange: chars, actualCharacterRange: nil)
                 var box = NSRect.null
                 lm.enumerateLineFragments(forGlyphRange: glyphs) { rect, used, _, _, _ in
@@ -263,7 +276,7 @@ final class ComposerNSTextView: NSTextView {
                 box.size.width -= padding * 2
                 box = box.insetBy(dx: 0, dy: -4)
                 guard box.intersects(dirtyRect) else { continue }
-                codeBlockFill.setFill()
+                fill.setFill()
                 NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7).fill()
             }
         }
@@ -271,7 +284,12 @@ final class ComposerNSTextView: NSTextView {
     }
 
     /// What the draft is: the text with each pill written back as its markdown link.
-    var markdown: String { ComposerPills.markdown(from: attributedString()) }
+    var markdown: String {
+        if let cachedMarkdown { return cachedMarkdown }
+        let computed = ComposerPills.markdown(from: attributedString())
+        cachedMarkdown = computed
+        return computed
+    }
 
     /// Copy and cut carry the markdown, not an attachment.
     override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {

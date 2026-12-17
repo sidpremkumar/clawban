@@ -157,17 +157,43 @@ struct DentedCardShape: Shape {
     }
 
     func path(in rect: CGRect) -> Path {
-        let card = RoundedRectangle(cornerRadius: cornerRadius).path(in: rect)
-        guard grip > 0.01 else { return card }
-        let reach = CarryingClaw.fingerOffset + Self.spread * 4
-        var bite = Path()
-        bite.move(to: CGPoint(x: rect.midX - reach, y: rect.minY - 2))
-        for x in stride(from: -reach, through: reach, by: 0.5) {
-            bite.addLine(to: CGPoint(x: rect.midX + x, y: rect.minY + Self.dent(at: x, grip: grip)))
+        guard grip > 0.01 else {
+            return RoundedRectangle(cornerRadius: cornerRadius).path(in: rect)
         }
-        bite.addLine(to: CGPoint(x: rect.midX + reach, y: rect.minY - 2))
-        bite.closeSubpath()
-        return card.subtracting(bite)
+        // Trace the rounded-rect perimeter directly with the top-edge dent in one pass instead of 2D CSG `subtracting`.
+        let r = min(cornerRadius, min(rect.width, rect.height) / 2)
+        let reach = min(CarryingClaw.fingerOffset + Self.spread * 4, max(0, rect.width / 2 - r))
+        let dentStartX = rect.midX - reach
+        let dentEndX = rect.midX + reach
+
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX + r, y: rect.minY))
+        if dentStartX > rect.minX + r {
+            p.addLine(to: CGPoint(x: dentStartX, y: rect.minY))
+        }
+        let step: CGFloat = 1.5
+        var x = -reach
+        while x < reach {
+            p.addLine(to: CGPoint(x: rect.midX + x, y: rect.minY + Self.dent(at: x, grip: grip)))
+            x += step
+        }
+        p.addLine(to: CGPoint(x: dentEndX, y: rect.minY + Self.dent(at: reach, grip: grip)))
+        if rect.maxX - r > dentEndX {
+            p.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        }
+        p.addArc(center: CGPoint(x: rect.maxX - r, y: rect.minY + r), radius: r,
+                 startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+        p.addArc(center: CGPoint(x: rect.maxX - r, y: rect.maxY - r), radius: r,
+                 startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        p.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        p.addArc(center: CGPoint(x: rect.minX + r, y: rect.maxY - r), radius: r,
+                 startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        p.addArc(center: CGPoint(x: rect.minX + r, y: rect.minY + r), radius: r,
+                 startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        p.closeSubpath()
+        return p
     }
 }
 

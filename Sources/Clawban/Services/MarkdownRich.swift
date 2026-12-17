@@ -114,7 +114,13 @@ enum RichMarkdown {
                 if !pendingBlankInList || indentWidth(line) >= 2 {
                     let sep = pendingBlankInList ? "\n\n" : "\n"
                     let last = items.count - 1
-                    items[last].text = items[last].text.isEmpty ? trimmed(line) : items[last].text + sep + trimmed(line)
+                    let part = trimmed(line)
+                    if items[last].text.isEmpty {
+                        items[last].text = part
+                    } else {
+                        items[last].text.append(sep)
+                        items[last].text.append(part)
+                    }
                     pendingBlankInList = false
                     i += 1
                     continue
@@ -171,12 +177,21 @@ enum RichMarkdown {
         return run >= count && run == t.count
     }
 
-    /// `---`, `***`, `___` (3 or more, spaces allowed between).
+    /// `---`, `***`, `___` (3 or more, spaces allowed between). Zero allocations.
     private static func isRule(_ line: String) -> Bool {
         guard indentWidth(line) < 4 else { return false }
-        let chars = line.filter { !$0.isWhitespace }
-        guard chars.count >= 3, let c = chars.first, c == "-" || c == "*" || c == "_" else { return false }
-        return chars.allSatisfy { $0 == c }
+        var marker: Character?
+        var count = 0
+        for ch in line where !ch.isWhitespace {
+            if let m = marker {
+                guard ch == m else { return false }
+            } else {
+                guard ch == "-" || ch == "*" || ch == "_" else { return false }
+                marker = ch
+            }
+            count += 1
+        }
+        return count >= 3
     }
 
     private static func heading(_ line: String) -> (level: Int, text: String)? {
@@ -187,9 +202,21 @@ enum RichMarkdown {
         let rest = t.dropFirst(hashes)
         guard rest.isEmpty || rest.first == " " || rest.first == "\t" else { return nil }
         var text = rest.trimmingCharacters(in: .whitespaces)
-        // Optional closing hashes: `## Title ##`.
-        if let r = text.range(of: #"\s+#+$"#, options: .regularExpression) { text.removeSubrange(r) }
-        else if text.allSatisfy({ $0 == "#" }) { text = "" }
+        // Optional closing hashes: `## Title ##` (no regex).
+        if text.hasSuffix("#") {
+            var end = text.endIndex
+            while end > text.startIndex, text[text.index(before: end)] == "#" {
+                end = text.index(before: end)
+            }
+            if end == text.startIndex {
+                text = ""
+            } else if text[text.index(before: end)].isWhitespace {
+                while end > text.startIndex, text[text.index(before: end)].isWhitespace {
+                    end = text.index(before: end)
+                }
+                text = String(text[..<end])
+            }
+        }
         return (hashes, text)
     }
 

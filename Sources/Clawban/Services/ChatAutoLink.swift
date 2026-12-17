@@ -3,7 +3,7 @@ import SwiftUI
 
 /// What a chat message can link to: Linear issues and GitHub PRs. Those on the board's cards are known exactly; others
 /// are worked out from the Linear teams and GitHub repositories the board uses, so a ticket with no card still links.
-struct ChatLinkIndex: Equatable {
+struct ChatLinkIndex: Equatable, Hashable {
     /// The board the chat belongs to.
     private(set) var boardID: UUID?
     /// Uppercased Linear identifier -> its card's link: the issue's URL, or the card when that isn't a Linear issue URL.
@@ -14,6 +14,8 @@ struct ChatLinkIndex: Equatable {
     private(set) var byNumber: [Int: Set<String>] = [:]
     /// "repo" and "owner/repo" (lowercased) -> the "owner/repo" of the cards' PRs it could mean.
     private(set) var repositories: [String: Set<String>] = [:]
+    /// Precomputed unique repository name when all board PRs belong to one repo (O(1) `#N` fallback).
+    private var singleRepository: String? = nil
 
     var isEmpty: Bool { issues.isEmpty && workspaces.isEmpty && byNumber.isEmpty }
 
@@ -23,6 +25,7 @@ struct ChatLinkIndex: Equatable {
     init(cards: [Card], workspaces: [String: String] = [:], boardID: UUID? = nil) {
         self.boardID = boardID
         self.workspaces = workspaces
+        var allRepos = Set<String>()
         for card in cards {
             if let issue = card.linearIssue, !issue.identifier.isEmpty {
                 let key = issue.identifier.uppercased()
@@ -36,6 +39,7 @@ struct ChatLinkIndex: Equatable {
             for pr in card.agent?.pullRequests ?? [] {
                 let repo = Self.repository(of: pr)
                 if let repo {
+                    allRepos.insert(repo)
                     let lower = repo.lowercased()
                     repositories[lower, default: []].insert(repo)
                     if let name = lower.split(separator: "/").last { repositories[String(name), default: []].insert(repo) }
@@ -44,6 +48,7 @@ struct ChatLinkIndex: Equatable {
                 if let url { byNumber[pr.number, default: []].insert(url) }
             }
         }
+        self.singleRepository = allRepos.count == 1 ? allRepos.first : nil
     }
 
     /// "owner/repo" from the PR's own field, else its GitHub URL.
@@ -77,8 +82,7 @@ struct ChatLinkIndex: Equatable {
     /// The PR `#n`: the one card PR with that number, else that number in the board's repository when it has just one.
     func url(pullRequest n: Int) -> String? {
         if let known = byNumber[n] { return known.count == 1 ? known.first : nil }
-        let repos = Set(repositories.values.joined())
-        return repos.count == 1 ? repos.first.map { Self.pullURL(repo: $0, number: n) } : nil
+        return singleRepository.map { Self.pullURL(repo: $0, number: n) }
     }
 
     /// `repo#n` in a repository the board uses. `owner/repo#n` says it all, so it needs no card.
@@ -111,6 +115,7 @@ struct ChatLinkScope: ViewModifier {
         content
             .environment(\.chatLinkIndex, index)
             .environment(\.chatPRSource, ChatPRSource(
+                identity: ObjectIdentifier(agents.prs),
                 state: { ChatPRBadge.state(agents.prs.details($0)) },
                 request: { urls in Task { await agents.prs.refresh(urls, force: false) } }))
             .task { await linear?.loadTeamKeys() }

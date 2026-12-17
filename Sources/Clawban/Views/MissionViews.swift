@@ -20,8 +20,9 @@ struct MissionTabs: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         chip("Board", color: nil, badge: nil, isSelected: selected == nil && !matesOpen, mission: nil) { select(nil) }
+                        let progressByMission = store.summary(for: board.id).missionProgress
                         ForEach(missions) { m in
-                            let p = Missions.progress(of: m, cards: store.cards(in: board.id), board: board)
+                            let p = progressByMission[m.id] ?? BoardSummary.MissionProgress(done: 0, total: 0)
                             chip(m.title, color: m.questions.isEmpty ? Theme.green : Theme.amber,
                                  badge: m.questions.isEmpty ? (p.total > 0 ? "\(p.done)/\(p.total)" : nil) : "asks",
                                  isSelected: selected == m.id && !matesOpen, mission: m.id) { select(m.id) }
@@ -675,13 +676,21 @@ private struct BuildCard: View {
     var send: (String) -> Void
 
     var body: some View {
-        let cards = store.cards(in: board.id)
-        let statuses = Missions.statuses(of: mission, cards: cards, board: board)
-        let next = Missions.continuable(mission, cards: cards, board: board)
-        VStack(alignment: .leading, spacing: 8) {
+        // Look up only the stage cards (<= 12) instead of tracking every card on the board.
+        var stageCardsByID: [UUID: Card] = [:]
+        stageCardsByID.reserveCapacity(mission.stages.count)
+        for st in mission.stages {
+            if let cid = st.cardID, let c = store.card(cid), !c.pendingArchive {
+                stageCardsByID[cid] = c
+            }
+        }
+        let statuses = Missions.statuses(of: mission, cardsByID: stageCardsByID, doneColumns: store.doneColumnIDs(for: board.id))
+        let next = Missions.continuable(mission, statuses: statuses)
+        return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(Array(mission.stages.enumerated()), id: \.element.id) { i, st in
-                    row(i, st, statuses[i], pr: Missions.pullRequest(of: Missions.card(for: st, in: cards)))
+                    let stageCard = st.cardID.flatMap { stageCardsByID[$0] }
+                    row(i, st, statuses[i], pr: Missions.pullRequest(of: stageCard))
                 }
             }
             if mission.isReplanning {

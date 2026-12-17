@@ -123,13 +123,18 @@ final class MainThreadBudgetTests: XCTestCase {
                 store.setAgent(a, for: id)
             }
         }
-        // The old way: every write diffed every card and rebuilt every summary (~7.4 s here in a debug build).
+        // Force a distinct cards array buffer so `full` measures a true full-store card diff (otherwise the CoW
+        // buffer-identity check short-circuits `publishChanges(from: store.storage)` in O(1)).
+        var distinctOld = store.storage
+        distinctOld.cards.reserveCapacity(distinctOld.cards.count + 1)
         let full = time("200 full diffs at 3,000 cards") {
+            for _ in 0..<200 { store.publishChanges(from: distinctOld) }
+        }
+        let cowShortCircuit = time("200 CoW unchanged diffs at 3,000 cards") {
             for _ in 0..<200 { store.publishChanges(from: store.storage) }
         }
-        // Optimized, a targeted write costs ~7% of a full diff; in a debug build the aggregates pass makes it ~45%.
-        // Before, a write cost more than a full diff.
-        XCTAssertLessThan(writes, full / 1.5, "Single-card writes should publish only that card's board")
+        XCTAssertLessThan(cowShortCircuit, full / 10, "Unchanged CoW buffer should short-circuit in O(1)")
+        XCTAssertLessThan(writes, full / 5, "Single-card writes should stay far cheaper than a full card diff")
 
         let board = store.boards[0]
         let ids = store.cards(in: board.id).map(\.id)
@@ -139,7 +144,7 @@ final class MainThreadBudgetTests: XCTestCase {
                 store.moveCard(id, toColumn: col, dropped: n % 2 == 0)
             }
         }
-        XCTAssertLessThan(moves * 2, full / 1.5, "A move should publish only that board's cards (100 moves vs 200 full diffs)")
+        XCTAssertLessThan(moves * 2, full / 5, "A move should publish only that board's cards (100 moves vs 200 full diffs)")
     }
 
     /// The agent poll's store work for a few hundred agent cards (every agent is refreshed after a launch).
@@ -235,5 +240,159 @@ final class MainThreadBudgetTests: XCTestCase {
         try await Task.sleep(for: .seconds(1.5))
         let reloaded = AppStore(fileURL: big.fileURL)
         XCTAssertEqual(reloaded.card(id)?.agent?.lastMessage, "write 19")
+    }
+
+    // MARK: Secondary index & Big-O regression tests
+
+    /// Secondary indexes (`card`, `board`, `cards(in:)`, `cardsWithPR`, `cardWithT3Thread`) stay exact across
+    /// adds, edits, moves, batch writes and deletes, and stay O(1) at 3,000 cards.
+    func testSecondaryIndexesStayConsistentAcrossMutations() throws {
+        let big = Self.bigStore(boards: 40, cardsPerBoard: 75)
+        let store = big.store
+        let board = store.boards[0]
+        let sampleID = try XCTUnwrap(big.agentCardIDs.first)
+        let samplePR = try XCTUnwrap(big.prURLs.first)
+
+        // 3,000 indexed point lookups should be sub-millisecond in debug, well under 50 ms even on a slow runner.
+        var found = 0
+        let lookupTime = time("3,000 indexed card/PR lookups") {
+            for id in big.agentCardIDs.prefix(1500) {
+                if store.card(id) != nil { found += 1 }
+            }
+            for url in big.prURLs.prefix(500) {
+                if !store.cardsWithPR(url).isEmpty { found += 1 }
+            }
+            for _ in 0..<1000 {
+                if store.board(board.id) != nil { found += 1 }
+            }
+        }
+        XCTAssertEqual(found, 3000)
+        XCTAssertLessThan(lookupTime, 0.25)
+
+        // Add -> edit -> move -> delete updates every secondary index.
+        let added = try XCTUnwrap(store.addCard(title: "Indexed card", boardID: board.id, columnID: board.columns[0].id))
+        XCTAssertEqual(store.card(added.id)?.title, "Indexed card")
+        XCTAssertTrue(store.cardIDs(in: board.id, column: board.columns[0].id).contains(added.id))
+
+        let newPR = "https://github.com/acme/indexed/pull/99999"
+        let threadID = "t-indexed-99999"
+        store.setAgent(CardAgent(threadID: threadID, status: .running,
+                                 pullRequests: [PullRequestRef(number: 99999, url: newPR, state: "open")]),
+                       for: added.id)
+        XCTAssertEqual(store.cardWithT3Thread(threadID)?.id, added.id)
+        XCTAssertEqual(store.cardsWithPR(newPR).map(\.id), [added.id])
+
+        store.moveCard(added.id, toColumn: board.columns[2].id)
+        XCTAssertFalse(store.cardIDs(in: board.id, column: board.columns[0].id).contains(added.id))
+        XCTAssertTrue(store.cardIDs(in: board.id, column: board.columns[2].id).contains(added.id))
+
+        store.deleteCard(added.id)
+        XCTAssertNil(store.card(added.id))
+        XCTAssertNil(store.cardWithT3Thread(threadID))
+        XCTAssertTrue(store.cardsWithPR(newPR).isEmpty)
+        XCTAssertNotNil(store.card(sampleID))
+        XCTAssertFalse(store.cardsWithPR(samplePR).isEmpty)
+    }
+
+    func testScopedTokenStoreIndexedAuthAndBatchRevoke() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("tok-idx-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = ScopedTokenStore(directory: dir)
+        let boardID = UUID()
+        var tokens: [(agentID: String, raw: String)] = []
+        for i in 0..<25 {
+            let aid = "cb_\(SecureFileIO.randomHex(byteCount: 16))"
+            let url = try store.issuePendingToken(role: .card, boardID: boardID, cardID: UUID(), agentID: aid)
+            let raw = try String(contentsOf: url, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+            try store.activateToken(agentID: aid, blockID: "block:b\(i)")
+            tokens.append((aid, raw))
+        }
+        // Authenticate every issued token via O(1) hash index.
+        for (aid, raw) in tokens {
+            guard case .scoped(let rec) = store.authenticate(authorizationHeader: "Bearer \(raw)", masterToken: "master") else {
+                return XCTFail("Expected scoped auth for \(aid)")
+            }
+            XCTAssertEqual(rec.agentID, aid)
+        }
+        // Batch revoke first 20 tokens in one registry write.
+        store.revokeTokens(agentIDs: tokens.prefix(20).map(\.agentID))
+        for (aid, raw) in tokens.prefix(20) {
+            XCTAssertEqual(store.authenticate(authorizationHeader: "Bearer \(raw)", masterToken: "master"), .unauthorized, aid)
+        }
+        for (aid, raw) in tokens.dropFirst(20) {
+            if case .scoped(let rec) = store.authenticate(authorizationHeader: "Bearer \(raw)", masterToken: "master") {
+                XCTAssertEqual(rec.agentID, aid)
+            } else {
+                XCTFail("Token \(aid) should remain active")
+            }
+        }
+        // Reload from disk preserves remaining 5 tokens in both primary and hash indexes.
+        let reloaded = ScopedTokenStore(directory: dir)
+        XCTAssertEqual(reloaded.allRecords.count, 5)
+        for (aid, raw) in tokens.dropFirst(20) {
+            if case .scoped(let rec) = reloaded.authenticate(authorizationHeader: "Bearer \(raw)", masterToken: "master") {
+                XCTAssertEqual(rec.agentID, aid)
+            } else {
+                XCTFail("Reloaded token \(aid) should authenticate")
+            }
+        }
+    }
+
+    func testMateTranscriptOutOfOrderMergeAndStringHelpers() {
+        var items: [TranscriptItem] = []
+        let batch1 = [
+            TranscriptItem(id: "a", ordinal: 10, status: .completed, streaming: false, updatedAt: "t1",
+                           kind: .message(isUser: true, text: "hi", images: [], fromAgent: false)),
+            TranscriptItem(id: "c", ordinal: 30, status: .completed, streaming: false, updatedAt: "t2",
+                           kind: .message(isUser: false, text: "done", images: [], fromAgent: false)),
+        ]
+        XCTAssertTrue(MateTranscript.mergeItems(batch1, into: &items))
+        XCTAssertEqual(items.map(\.id), ["a", "c"])
+
+        // Out-of-order insertion + in-place update should sort once and keep exact order.
+        let batch2 = [
+            TranscriptItem(id: "b", ordinal: 20, status: .completed, streaming: false, updatedAt: "t3",
+                           kind: .reasoning(text: "thinking")),
+            TranscriptItem(id: "z", ordinal: 5, status: .completed, streaming: false, updatedAt: "t3",
+                           kind: .notice(text: "start", isError: false)),
+            TranscriptItem(id: "c", ordinal: 30, status: .completed, streaming: false, updatedAt: "t4",
+                           kind: .message(isUser: false, text: "done!", images: [], fromAgent: false)),
+        ]
+        XCTAssertTrue(MateTranscript.mergeItems(batch2, into: &items))
+        XCTAssertEqual(items.map(\.id), ["z", "a", "b", "c"])
+        XCTAssertFalse(MateTranscript.mergeItems(batch2, into: &items), "Identical re-merge should report unchanged")
+
+        // firstLine fast path matches multiline & truncation rules.
+        XCTAssertEqual(MateTranscript.firstLine("\n\n  hello world  \nsecond line", max: 50), "hello world …")
+        XCTAssertEqual(MateTranscript.firstLine("short", max: 50), "short")
+        XCTAssertEqual(MateTranscript.firstLine(String(repeating: "a", count: 80), max: 10), "aaaaaaaaaa…")
+    }
+
+    func testPRLogicSinglePassAggregatesAndFilterCounts() {
+        let d1 = PRDetails(url: "https://github.com/a/b/pull/1", number: 1, title: "Open green", state: "open",
+                           isDraft: false, review: .reviewRequired, checks: .passing, additions: 10, deletions: 2,
+                           headRefName: "f1", mergeable: .mergeable)
+        let d2 = PRDetails(url: "https://github.com/a/b/pull/2", number: 2, title: "Failing checks", state: "open",
+                           isDraft: false, review: .changesRequested, checks: .failing, additions: 5, deletions: 5,
+                           headRefName: "f2", mergeable: .conflicting)
+        let d3 = PRDetails(url: "https://github.com/a/b/pull/3", number: 3, title: "Merged", state: "merged",
+                           isDraft: false, review: .approved, checks: .passing, additions: 1, deletions: 0,
+                           headRefName: "f3", mergeable: .unknown)
+        let refs = [
+            PullRequestRef(number: 1, url: d1.url, state: "open"),
+            PullRequestRef(number: 2, url: d2.url, state: "open"),
+            PullRequestRef(number: 3, url: d3.url, state: "merged"),
+        ]
+        let pairs: [(PullRequestRef, PRDetails?)] = [(refs[0], d1), (refs[1], d2), (refs[2], d3)]
+        XCTAssertEqual(PRLogic.aggregate(pairs), .failing)
+        let cardID = UUID()
+        let items = pairs.map { PRItem(cardID: cardID, ref: $0.0, details: $0.1) }
+        let counts = PRLogic.filterCounts(items)
+        XCTAssertEqual(counts[.all], 3)
+        XCTAssertEqual(counts[.open], 2)
+        XCTAssertEqual(counts[.failing], 1)
+        XCTAssertEqual(counts[.needsReview], 1)
+        XCTAssertEqual(counts[.merged], 1)
+        XCTAssertEqual(PRLogic.sorted(items).map(\.ref.number), [2, 1, 3])
     }
 }

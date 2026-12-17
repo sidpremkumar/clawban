@@ -186,31 +186,16 @@ struct BoardView: View {
         .sheet(item: $switchThreadTarget) { target in ThreadSwitchSheet(cardID: target.cardID) }
     }
 
-    /// "⋯": what you do to the board as a whole, and rarely.
+    /// "⋯": what you do to the board as a whole, and rarely. Isolated so `linear.isSyncing` doesn't invalidate `BoardView.body`.
     private var boardMenu: some View {
-        Menu {
-            Toggle(isOn: showDoneBinding.animation(Theme.springy)) { Text("Show Done Column") }
-            Divider()
-            if board.isLinear {
-                Button { Task { await linear.sync(boardID: board.id) } } label: {
-                    Label(linear.isSyncing ? "Syncing with Linear…" : "Sync with Linear", systemImage: "arrow.triangle.2.circlepath")
-                }
-                .disabled(!linear.isConfigured || linear.isSyncing)
-            }
-            if let url = linearURL {
-                Link(destination: url) { Label("Open in Linear", systemImage: "arrow.up.right.square") }
-            }
-            if board.dueToday != nil {
-                Button { resyncOpen = true } label: { Label("Check Linear for Missing Tickets…", systemImage: "arrow.triangle.2.circlepath") }
-            }
-            BoardCanvasMenu(board: board) { canvasSheetOpen = true }
-            Divider()
-            Button { editingBoard = board } label: { Label("Board Settings…", systemImage: "slider.horizontal.3") }
-        } label: {
-            Label("Board Options", systemImage: "ellipsis")
-        }
-        .menuIndicator(.hidden)
-        .help("Board options: Done column, Linear, canvases and settings")
+        BoardOptionsMenu(
+            board: board,
+            showDoneBinding: showDoneBinding,
+            linearURL: linearURL,
+            onResync: { resyncOpen = true },
+            onLinkCanvas: { canvasSheetOpen = true },
+            onEditBoard: { editingBoard = board }
+        )
     }
 
     /// The main action: a click starts a session, the arrow has the other ways to add a card.
@@ -240,38 +225,29 @@ struct BoardView: View {
     private var showsPRButton: Bool { board.hasAgentWorkspace || store.summary(for: board.id).hasAgentOrT3 }
 
     /// The selected board's canvas on top of the kept-alive ones.
+    /// Each slot is isolated so hidden boards never register `boardSignal(hiddenID)` on `BoardView.body`.
     private var canvases: some View {
         ZStack(alignment: .topLeading) {
             ForEach(alive.rendered(selected: board.id), id: \.self) { id in
-                if let b = store.board(id) {
-                    let active = id == board.id
-                    let f = active ? currentFilter : BoardFilter(boardID: id)
-                    let mission = Missions.boardFilter(store.matePanel(for: id).filterMissionID, in: b.allMissions)?.id
-                    // Each canvas runs in its own view graph, so animations elsewhere (the mate panel
-                    // sliding) don't tick the hidden canvases' attributes every frame.
-                    IsolatedCanvasHost(active: active, content:
-                        BoardCanvas(board: b, drag: drags.drag(for: id),
-                                    search: f.search, showDone: f.showDone, missionFilter: mission, isActive: active,
-                                    addRequest: $addRequest,
-                                    onImport: { importTarget = ColumnTarget(columnID: $0) },
-                                    onNewSession: { sessionTarget = ColumnTarget(columnID: $0) },
-                                    onImportSession: { t3ImportTarget = ColumnTarget(columnID: $0) },
-                                    onImportT3Session: { forceT3ImportTarget = ColumnTarget(columnID: $0) })
-                            .equatable()
-                            .environment(store)
-                            .environment(agents)
-                            .environment(linear)
-                            .environment(themes)
-                            .preferredColorScheme(themes.colorScheme)
-                            .tint(themes.palette.accent))
-                    // Outside the hosting view, so the canvas takes its new size in the same layout pass as
-                    // the panel, not whenever the hosted graph next updates.
-                    .modifier(mateInset(active: active))
-                    .opacity(active ? 1 : 0)
-                    .allowsHitTesting(active)
-                    .accessibilityHidden(!active)
-                    .zIndex(active ? 1 : 0)
-                }
+                let active = id == board.id
+                AliveCanvasSlot(
+                    boardID: id,
+                    activeBoard: active ? board : nil,
+                    drag: drags.drag(for: id),
+                    filter: active ? currentFilter : BoardFilter(boardID: id),
+                    addRequest: $addRequest,
+                    onImport: { importTarget = ColumnTarget(columnID: $0) },
+                    onNewSession: { sessionTarget = ColumnTarget(columnID: $0) },
+                    onImportSession: { t3ImportTarget = ColumnTarget(columnID: $0) },
+                    onImportT3Session: { forceT3ImportTarget = ColumnTarget(columnID: $0) }
+                )
+                // Outside the hosting view, so the canvas takes its new size in the same layout pass as
+                // the panel, not whenever the hosted graph next updates.
+                .modifier(mateInset(active: active))
+                .opacity(active ? 1 : 0)
+                .allowsHitTesting(active)
+                .accessibilityHidden(!active)
+                .zIndex(active ? 1 : 0)
             }
         }
     }
@@ -503,10 +479,9 @@ struct MissionFilterChip: View {
     var body: some View {
         let state = store.matePanel(for: board.id)
         if !state.fullView, let m = Missions.boardFilter(state.filterMissionID, in: board.allMissions) {
-            let done = Set(board.columns.filter { $0.role == .done }.map(\.id))
-            let counts = board.columns.map { ($0.id, store.cardIDs(in: board.id, column: $0.id, mission: m.id).count) }
-            let total = counts.reduce(0) { $0 + $1.1 }
-            let finished = counts.filter { done.contains($0.0) }.reduce(0) { $0 + $1.1 }
+            let prog = store.summary(for: board.id).missionProgress[m.id] ?? BoardSummary.MissionProgress(done: 0, total: 0)
+            let total = prog.total
+            let finished = prog.done
             let cardsFilter: BoardCardRefFilter = (total > 0 && finished == total) ? .done : .open
             HStack(spacing: 4) {
                 Image(systemName: "line.3.horizontal.decrease.circle.fill")
@@ -604,7 +579,10 @@ struct ColumnView: View {
     @FocusState private var fieldFocused: Bool
 
     private var isTarget: Bool { drag.isDragging && drag.targetColumn == column.id }
-    private var otherCount: Int { cardIDs.filter { $0 != drag.cardID }.count }
+    private var otherCount: Int {
+        guard let draggedID = drag.cardID else { return cardIDs.count }
+        return cardIDs.contains(draggedID) ? cardIDs.count - 1 : cardIDs.count
+    }
 
     var body: some View {
         let _ = Perf.hit("body.ColumnView")
@@ -898,7 +876,7 @@ struct CardRowView: View {
             let isDragged = drag.cardID == cardID
             let isCarried = !isDragged && drag.flights.carries(cardID)
             CardView(card: card, board: board, isSelected: store.selectedCardID == cardID,
-                     relations: store.summary(for: board.id).relations[cardID])
+                     relations: store.relations(for: cardID, boardID: board.id))
                 .equatable()
                 .background { if !floating { FrameProbe(registry: drag.frames, role: .card(cardID)) } }
                 .opacity(isDragged || isCarried ? 0 : 1)
@@ -1068,37 +1046,33 @@ struct CardView: View, Equatable {
 
     var body: some View {
         let _ = Perf.hit("body.CardView")
+        let column = board.columns.first { $0.id == card.columnID }
+        let isDone = column?.role == .done || column?.role == .canceled
+        let need = NeedsYou.of(card, on: board)
+        let isStarting = starting
+        let isWorking = isStarting || (need == nil && card.agent?.status.isActive == true)
+        let specialBorder = need.map { ($0.failed ? Theme.red : Theme.amber).opacity(0.8) }
         VStack(alignment: .leading, spacing: 7) {
-            titleRow
-            statusRow
+            titleRow(isDone: isDone)
+            statusRow(isStarting: isStarting, need: need, columnName: column?.name)
             if let relations { HStack(spacing: 5) { SubtaskChips(relations: relations) } }
-            details
+            details(isDone: isDone, isStarting: isStarting)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         // Hover state lives in the chrome, so pointer moves restyle only the card's frame: the content
         // above isn't re-evaluated, and the shadow is on the plain background shape, not on the content.
-        .modifier(CardChrome(floating: floating, isSelected: isSelected, special: specialBorder, working: working,
-                             statusTint: board.columns.first { $0.id == card.columnID }.map(Theme.accent(for:))))
+        .modifier(CardChrome(floating: floating, isSelected: isSelected, special: specialBorder, working: isWorking,
+                             statusTint: column.map(Theme.accent(for:))))
         .contentShape(RoundedRectangle(cornerRadius: 9))
         // Animate only what the card shows changing, not every polled field (last message, visit times…): an
         // animated transaction re-lays out the whole canvas every frame for its duration.
         .animation(.smooth(duration: 0.35), value: card.agent.map(AgentLook.init))
-        .animation(.smooth(duration: 0.35), value: starting)
+        .animation(.smooth(duration: 0.35), value: isStarting)
         .contextMenu { CardMenu(card: card, board: board) }
     }
 
-    /// An agent is on it right now: the card lights up in the claw's color. Not while it waits on the user or on checks.
-    private var working: Bool { starting || need == nil && card.agent?.status.isActive == true }
-
-    private var need: NeedsYou? { NeedsYou.of(card, on: board) }
-
-    /// Only a card that waits on the user has a colored border; nil for the plain one.
-    private var specialBorder: Color? {
-        need.map { ($0.failed ? Theme.red : Theme.amber).opacity(0.8) }
-    }
-
-    private var titleRow: some View {
+    private func titleRow(isDone: Bool) -> some View {
         HStack(alignment: .top, spacing: 6) {
             CardTitle(card: card, board: board, isDone: isDone)
             if card.isHandsOff {
@@ -1124,36 +1098,10 @@ struct CardView: View, Equatable {
                         .help("Unassigned in Linear")
                 }
             }
-            if let prs = card.agent.map({ CardPRListLogic.deduplicated($0.pullRequests) }), !prs.isEmpty {
-            if prs.count == 1, let pr = prs.first {
-                Button("Open PR \(PRLogic.numberLabel(pr.number))", systemImage: "arrow.triangle.pull") {
-                    PRActions.open(pr.url)
-                }
-                Button("Open PR \(PRLogic.numberLabel(pr.number)) on GitHub") {
-                    PRActions.openOnGitHub(pr.url)
-                }
-                Button("Copy PR \(PRLogic.numberLabel(pr.number)) Link") {
-                    PRActions.copy(pr.url)
-                }
-            } else {
-                let items = prs.map { PRItem(cardID: card.id, ref: $0, details: agents.prs.details($0.url)) }
-                let sorted = PRLogic.sorted(items)
-                Menu {
-                    ForEach(sorted.prefix(CardPRListLogic.contextMenuLimit)) { item in
-                        Button(PRLogic.menuTitle(item.ref, title: item.details?.title)) {
-                            PRActions.open(item.ref.url)
-                        }
-                    }
-                    if sorted.count > CardPRListLogic.contextMenuLimit {
-                        Divider()
-                        Text("…and \(sorted.count - CardPRListLogic.contextMenuLimit) more — open card to search")
-                    }
-                } label: {
-                    Label("Pull Requests (\(prs.count))", systemImage: "arrow.triangle.pull")
-                }
+            if let rawPRs = card.agent?.pullRequests, !rawPRs.isEmpty {
+                CardTitlePRControls(cardID: card.id, pullRequests: rawPRs)
             }
-        }
-        if let l = card.linearIssue, URL(string: l.url) != nil {
+            if let l = card.linearIssue, URL(string: l.url) != nil {
                 Button { LinearOpener.open(url: l.url, identifier: l.identifier) } label: {
                     Image(systemName: "arrow.up.right.square").uiFont(size: 11).foregroundStyle(Theme.textFaint)
                 }
@@ -1171,9 +1119,9 @@ struct CardView: View, Equatable {
 
     /// Id, priority, labels and due date as one line of gray text.
     @ViewBuilder
-    private var details: some View {
+    private func details(isDone: Bool, isStarting: Bool) -> some View {
         let text = CardDetails.text(card)
-        let canStart = card.agent == nil && hasProject && !isDone && !starting
+        let canStart = card.agent == nil && hasProject && !isDone && !isStarting
         if !text.isEmpty || canStart {
             HStack(spacing: 6) {
                 Text(text).lineLimit(1).truncationMode(.tail)
@@ -1186,8 +1134,8 @@ struct CardView: View, Equatable {
 
     /// One sentence on where the agent is, with what you can do about it beside it.
     @ViewBuilder
-    private var statusRow: some View {
-        if starting {
+    private func statusRow(isStarting: Bool, need: NeedsYou?, columnName: String?) -> some View {
+        if isStarting {
             HStack(spacing: 6) {
                 AgentClaw(color: Theme.working)
                 Text((card.effectiveRuntime ?? board.effectiveRuntime) == .rex
@@ -1200,7 +1148,7 @@ struct CardView: View, Equatable {
             let layout = need == nil ? AnyLayout(HStackLayout(alignment: .center, spacing: 6))
                                      : AnyLayout(VStackLayout(alignment: .leading, spacing: 9))
             layout {
-                status(a).uiFont(size: 12).foregroundStyle(Theme.textDim)
+                status(a, need: need, columnName: columnName).uiFont(size: 12).foregroundStyle(Theme.textDim)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 actions(a)
             }
@@ -1209,7 +1157,7 @@ struct CardView: View, Equatable {
     }
 
     @ViewBuilder
-    private func status(_ a: CardAgent) -> some View {
+    private func status(_ a: CardAgent, need: NeedsYou?, columnName: String?) -> some View {
         if let need {
             VStack(alignment: .leading, spacing: 4) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -1221,7 +1169,7 @@ struct CardView: View, Equatable {
                       : yourTurn ? YourTurn.help : need.detail ?? need.headline)
                 if !a.pullRequests.isEmpty { CardPRLine(card: card) }
             }
-        } else if let hold = AgentHold.reason(a, column: board.columns.first { $0.id == card.columnID }?.name,
+        } else if let hold = AgentHold.reason(a, column: columnName,
                                               nextColumn: AgentHold.nextColumn(a, board: board, autoMove: autoMove && card.movesWithAgent)) {
             // Still working (running, or T3 holds the thread, e.g. watching its PR): say why the card
             // hasn't moved on, ahead of the PR line.
@@ -1339,18 +1287,32 @@ private struct CardChrome: ViewModifier {
         content
             .environment(\.rowHovered, lift)
             .background {
-                DentedCardShape(grip: grip ?? 0).fill(lift ? Theme.cardHover : Theme.card)
-                    .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.42 : 0.24)), radius: hovering ? 9 : 3.5, y: hovering ? 4 : 1.5)
-                if let tint, !working {
-                    DentedCardShape(grip: grip ?? 0)
-                        .fill(LinearGradient(colors: [tint.opacity(0.17), tint.opacity(0.04)], startPoint: .top, endPoint: .bottom))
+                if let grip {
+                    DentedCardShape(grip: grip).fill(lift ? Theme.cardHover : Theme.card)
+                        .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.42 : 0.24)), radius: hovering ? 9 : 3.5, y: hovering ? 4 : 1.5)
+                    if let tint, !working {
+                        DentedCardShape(grip: grip)
+                            .fill(LinearGradient(colors: [tint.opacity(0.17), tint.opacity(0.04)], startPoint: .top, endPoint: .bottom))
+                    }
+                    if working {
+                        DentedCardShape(grip: grip)
+                            .fill(LinearGradient(colors: [Theme.working.opacity(0.16), Theme.working.opacity(0.02)],
+                                                 startPoint: .top, endPoint: .bottom))
+                    }
+                    DentShade(grip: grip)
+                } else {
+                    RoundedRectangle(cornerRadius: 9).fill(lift ? Theme.cardHover : Theme.card)
+                        .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.42 : 0.24)), radius: hovering ? 9 : 3.5, y: hovering ? 4 : 1.5)
+                    if let tint, !working {
+                        RoundedRectangle(cornerRadius: 9)
+                            .fill(LinearGradient(colors: [tint.opacity(0.17), tint.opacity(0.04)], startPoint: .top, endPoint: .bottom))
+                    }
+                    if working {
+                        RoundedRectangle(cornerRadius: 9)
+                            .fill(LinearGradient(colors: [Theme.working.opacity(0.16), Theme.working.opacity(0.02)],
+                                                 startPoint: .top, endPoint: .bottom))
+                    }
                 }
-                if working {
-                    DentedCardShape(grip: grip ?? 0)
-                        .fill(LinearGradient(colors: [Theme.working.opacity(0.16), Theme.working.opacity(0.02)],
-                                             startPoint: .top, endPoint: .bottom))
-                }
-                if let grip { DentShade(grip: grip) }
             }
             .overlay {
                 if orbit {
@@ -1371,8 +1333,128 @@ private struct CardChrome: ViewModifier {
     }
 }
 
+/// Isolated PR controls for `CardView.titleRow` so observing `PRDetailsBox`es never invalidates the whole `CardView`.
+private struct CardTitlePRControls: View {
+    @Environment(AgentMonitor.self) private var agents
+    var cardID: UUID
+    var pullRequests: [PullRequestRef]
+
+    var body: some View {
+        let prs = CardPRListLogic.deduplicated(pullRequests)
+        if prs.count == 1, let pr = prs.first {
+            Button("Open PR \(PRLogic.numberLabel(pr.number))", systemImage: "arrow.triangle.pull") {
+                PRActions.open(pr.url)
+            }
+            Button("Open PR \(PRLogic.numberLabel(pr.number)) on GitHub") {
+                PRActions.openOnGitHub(pr.url)
+            }
+            Button("Copy PR \(PRLogic.numberLabel(pr.number)) Link") {
+                PRActions.copy(pr.url)
+            }
+        } else if !prs.isEmpty {
+            let items = prs.map { PRItem(cardID: cardID, ref: $0, details: agents.prs.details($0.url)) }
+            let sorted = PRLogic.sorted(items)
+            Menu {
+                ForEach(sorted.prefix(CardPRListLogic.contextMenuLimit)) { item in
+                    Button(PRLogic.menuTitle(item.ref, title: item.details?.title)) {
+                        PRActions.open(item.ref.url)
+                    }
+                }
+                if sorted.count > CardPRListLogic.contextMenuLimit {
+                    Divider()
+                    Text("…and \(sorted.count - CardPRListLogic.contextMenuLimit) more — open card to search")
+                }
+            } label: {
+                Label("Pull Requests (\(prs.count))", systemImage: "arrow.triangle.pull")
+            }
+        }
+    }
+}
+
+/// Isolated "⋯" board menu so `linear.isSyncing` doesn't re-evaluate `BoardView.body` or its active `BoardCanvas`.
+private struct BoardOptionsMenu: View {
+    @Environment(LinearSync.self) private var linear
+    var board: Board
+    var showDoneBinding: Binding<Bool>
+    var linearURL: URL?
+    var onResync: () -> Void
+    var onLinkCanvas: () -> Void
+    var onEditBoard: () -> Void
+
+    var body: some View {
+        Menu {
+            Toggle(isOn: showDoneBinding.animation(Theme.springy)) { Text("Show Done Column") }
+            Divider()
+            if board.isLinear {
+                Button { Task { await linear.sync(boardID: board.id) } } label: {
+                    Label(linear.isSyncing ? "Syncing with Linear…" : "Sync with Linear", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(!linear.isConfigured || linear.isSyncing)
+            }
+            if let url = linearURL {
+                Link(destination: url) { Label("Open in Linear", systemImage: "arrow.up.right.square") }
+            }
+            if board.dueToday != nil {
+                Button(action: onResync) { Label("Check Linear for Missing Tickets…", systemImage: "arrow.triangle.2.circlepath") }
+            }
+            BoardCanvasMenu(board: board, link: onLinkCanvas)
+            Divider()
+            Button(action: onEditBoard) { Label("Board Settings…", systemImage: "slider.horizontal.3") }
+        } label: {
+            Label("Board Options", systemImage: "ellipsis")
+        }
+        .menuIndicator(.hidden)
+        .help("Board options: Done column, Linear, canvases and settings")
+    }
+}
+
+/// Hosts one slot in `AliveBoards` without subscribing `BoardView.body` to hidden boards' `boardSignal` or `matePanel`.
+private struct AliveCanvasSlot: View {
+    @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
+    @Environment(LinearSync.self) private var linear
+    @Environment(ThemeStore.self) private var themes
+    var boardID: UUID
+    /// Non-nil only when this slot is the active board on screen.
+    var activeBoard: Board?
+    var drag: BoardDragController
+    var filter: BoardFilter
+    @Binding var addRequest: UUID?
+    var onImport: (UUID) -> Void
+    var onNewSession: (UUID) -> Void
+    var onImportSession: (UUID) -> Void
+    var onImportT3Session: (UUID) -> Void
+
+    var body: some View {
+        let active = activeBoard != nil
+        let resolvedBoard: Board? = activeBoard ?? store.boardIndex(for: boardID).map { store.storage.boards[$0] }
+        if let b = resolvedBoard {
+            let mission: UUID? = active
+                ? Missions.boardFilter(store.matePanel(for: boardID).filterMissionID, in: b.allMissions)?.id
+                : nil
+            IsolatedCanvasHost(active: active, content:
+                BoardCanvas(board: b, drag: drag,
+                            search: filter.search, showDone: filter.showDone, missionFilter: mission, isActive: active,
+                            addRequest: $addRequest,
+                            onImport: onImport, onNewSession: onNewSession,
+                            onImportSession: onImportSession, onImportT3Session: onImportT3Session)
+                    .equatable()
+                    .environment(store)
+                    .environment(agents)
+                    .environment(linear)
+                    .environment(themes)
+                    .preferredColorScheme(themes.colorScheme)
+                    .tint(themes.palette.accent))
+        }
+    }
+}
+
 /// The parts of a card's agent that change how the card looks.
 struct AgentLook: Equatable {
+    struct PRLook: Equatable {
+        var number: Int
+        var state: String?
+    }
     var status: AgentStatus
     var needsInput: Bool
     var waitingRequest: String?
@@ -1380,7 +1462,7 @@ struct AgentLook: Equatable {
     var failed: Bool
     var settled: Bool
     var holding: Bool
-    var prs: [String]
+    var prs: [PRLook]
 
     init(_ a: CardAgent) {
         status = a.status
@@ -1390,7 +1472,7 @@ struct AgentLook: Equatable {
         failed = a.failure != nil
         settled = a.isSettled
         holding = a.backgroundWork != nil
-        prs = a.pullRequests.map { "\($0.number):\($0.state ?? "")" }
+        prs = a.pullRequests.map { PRLook(number: $0.number, state: $0.state) }
     }
 }
 

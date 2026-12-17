@@ -269,7 +269,7 @@ final class ToolRouter {
                                       agentID: board.minion?.rex?.agentID, blockID: rexBlock,
                                       enforcesStrictAllowlist: true)
             }
-            if let card = store.data.cards.first(where: { !$0.pendingArchive && $0.agent?.rex?.blockID == rexBlock }) {
+            if let card = store.cardWithRexBlock(rexBlock), !card.pendingArchive {
                 return ResolvedCaller(role: .card, boardID: card.boardID, cardID: card.id,
                                       agentID: card.agent?.rex?.agentID, blockID: rexBlock,
                                       enforcesStrictAllowlist: true)
@@ -291,7 +291,7 @@ final class ToolRouter {
                 return ResolvedCaller(role: .mate, boardID: board.id, cardID: nil,
                                       agentID: nil, blockID: nil, enforcesStrictAllowlist: false)
             }
-            if let card = store.data.cards.first(where: { !$0.pendingArchive && $0.agent?.threadID == thread }) {
+            if let card = store.cardWithT3Thread(thread), !card.pendingArchive {
                 return ResolvedCaller(role: .card, boardID: card.boardID, cardID: card.id,
                                       agentID: nil, blockID: nil, enforcesStrictAllowlist: false)
             }
@@ -453,7 +453,13 @@ final class ToolRouter {
 
     // MARK: Definitions
 
-    static var tools: [[String: Any]] {
+    private static let isoFormatter = ISO8601DateFormatter()
+
+    nonisolated static let toolsResponseBody: Data = (
+        try? JSONSerialization.data(withJSONObject: ["tools": tools], options: [.withoutEscapingSlashes])
+    ) ?? Data("{\"tools\":[]}".utf8)
+
+    nonisolated(unsafe) static let tools: [[String: Any]] = {
         let boardArg = str("Board id (UUID), clawban://board/<id> link, or the board's name (case-insensitive).")
         let cardArg = str("Card id (UUID), Linear identifier like ENG-12, the card's exact title, or a GitHub PR URL "
                           + "(https://github.com/owner/repo/pull/12, or owner/repo#12) or branch URL to find the card whose agent opened it.")
@@ -1052,23 +1058,23 @@ final class ToolRouter {
                   "settled": ["type": "boolean", "description": "true (default) settles; false unsettles."]],
                  required: ["card"]),
         ]
-    }
+    }()
 
-    private static func tool(_ name: String, _ description: String, _ props: [String: Any],
-                             required: [String] = []) -> [String: Any] {
+    private nonisolated static func tool(_ name: String, _ description: String, _ props: [String: Any],
+                                         required: [String] = []) -> [String: Any] {
         ["name": name, "description": description, "inputSchema": obj(props, required: required, nil)]
     }
 
-    private static func obj(_ props: [String: Any], required: [String], _ description: String?) -> [String: Any] {
+    private nonisolated static func obj(_ props: [String: Any], required: [String], _ description: String?) -> [String: Any] {
         var o: [String: Any] = ["type": "object", "properties": props]
         if !required.isEmpty { o["required"] = required }
         if let description { o["description"] = description }
         return o
     }
 
-    private static func str(_ description: String) -> [String: Any] { ["type": "string", "description": description] }
+    private nonisolated static func str(_ description: String) -> [String: Any] { ["type": "string", "description": description] }
 
-    private static func enumStr(_ values: [String], _ description: String) -> [String: Any] {
+    private nonisolated static func enumStr(_ values: [String], _ description: String) -> [String: Any] {
         ["type": "string", "enum": values, "description": description]
     }
 
@@ -1109,9 +1115,20 @@ final class ToolRouter {
         guard let raw = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             throw ToolError("Missing `card`. Pass a card id, Linear identifier (ENG-12), exact title, or a GitHub PR/branch URL.")
         }
-        let pool = store.data.cards.filter { !$0.pendingArchive && (board == nil || $0.boardID == board!.id) }
-        if let url = URL(string: raw), case .card(let id)? = DeepLink(url: url), let c = pool.first(where: { $0.id == id }) { return c }
-        if let id = UUID(uuidString: raw), let c = pool.first(where: { $0.id == id }) { return c }
+        // O(1) fast path for deep links and card UUIDs before scanning cards.
+        if let url = URL(string: raw), case .card(let id)? = DeepLink(url: url),
+           let c = store.card(id), !c.pendingArchive, (board == nil || c.boardID == board!.id) {
+            return c
+        }
+        if let id = UUID(uuidString: raw),
+           let c = store.card(id), !c.pendingArchive, (board == nil || c.boardID == board!.id) {
+            return c
+        }
+        let pool: [Card] = if let board {
+            store.cards(in: board.id)
+        } else {
+            store.data.cards.filter { !$0.pendingArchive }
+        }
         // The same issue can be on several boards (a new "Due today" board each day): prefer a live board, then the newest card.
         let issue = pool.filter { $0.linearIssue?.identifier.caseInsensitiveCompare(raw) == .orderedSame }
         if let c = issue.max(by: { a, b in
@@ -1287,11 +1304,13 @@ final class ToolRouter {
 
     func boardInfo(_ b: Board) -> [String: Any] {
         let cards = store.cards(in: b.id)
+        var countByCol: [UUID: Int] = Dictionary(minimumCapacity: b.columns.count)
+        for c in cards { countByCol[c.columnID, default: 0] += 1 }
         var d: [String: Any] = [
             "id": b.id.uuidString, "name": b.name, "kind": b.isLinear ? "linear" : "personal",
             "link": DeepLink.board(b.id).string,
             "card_counts": Dictionary(b.columns.filter { !$0.hidden }.map { col in
-                (col.name, cards.filter { $0.columnID == col.id }.count)
+                (col.name, countByCol[col.id] ?? 0)
             }, uniquingKeysWith: { a, _ in a }),
         ]
         if let l = b.linear {
@@ -1383,9 +1402,11 @@ final class ToolRouter {
         try enforceBoardScope(b, caller: caller, tool: "clawban_get_board")
         var info = boardInfo(b)
         let relations = relations(on: b)
+        let grouped = Dictionary(grouping: store.cards(in: b.id), by: \.columnID)
         info["columns"] = b.columns.filter { !$0.hidden }.map { col -> [String: Any] in
-            ["name": col.name, "role": col.role.rawValue,
-             "cards": store.cards(in: b.id, column: col.id).map { cardInfo($0, board: b, relations: relations) }]
+            let colCards = (grouped[col.id] ?? []).sorted { $0.sortOrder < $1.sortOrder }
+            return ["name": col.name, "role": col.role.rawValue,
+                    "cards": colCards.map { cardInfo($0, board: b, relations: relations) }]
         }
         info["inbox"] = b.openInbox.map { inboxInfo($0, board: b) }
         return result("Board \"\(b.name)\". \(DeepLink.board(b.id).markdown)", info)
@@ -2036,17 +2057,21 @@ final class ToolRouter {
                 throw ToolError("Card \(i + 1) (\"\(title)\"): \(error.localizedDescription)")
             }
         }
-        var added: [Card] = []
-        for p in planned {
-            guard var card = store.addCard(title: p.title, boardID: board.id, columnID: p.column.id,
-                                           notes: p.notes, priority: p.priority) else { continue }
-            if !p.labels.isEmpty || p.due != nil {
-                card.labels = p.labels
-                card.dueDate = p.due
-                store.updateCard(card)
+        var addedIDs: [UUID] = []
+        addedIDs.reserveCapacity(planned.count)
+        store.batch {
+            for p in planned {
+                guard var card = store.addCard(title: p.title, boardID: board.id, columnID: p.column.id,
+                                               notes: p.notes, priority: p.priority) else { continue }
+                if !p.labels.isEmpty || p.due != nil {
+                    card.labels = p.labels
+                    card.dueDate = p.due
+                    store.updateCard(card)
+                }
+                addedIDs.append(card.id)
             }
-            added.append(store.card(card.id) ?? card)
         }
+        let added = addedIDs.compactMap { store.card($0) }
         var summary = "Added \(added.count) card(s) to \"\(board.name)\". \(DeepLink.board(board.id).markdown)"
         let thin = added.filter { CardBrief.isThin($0.notes) }
         if !thin.isEmpty {
@@ -2264,9 +2289,9 @@ final class ToolRouter {
         }
         try enforceBoardScope(b, caller: resolved, tool: "clawban_board_status")
         let allCards = store.cards(in: b.id)
-        let handsOff = allCards.filter(\.isHandsOff)
-        let cards = allCards.filter { !$0.isHandsOff }
         let doneIDs = Set(b.columns.filter { $0.role == .done || $0.role == .canceled }.map(\.id))
+        let colNameByID = Dictionary(uniqueKeysWithValues: b.columns.map { ($0.id, $0.name) })
+        let colName: (Card) -> String = { colNameByID[$0.columnID] ?? "?" }
         let today = Calendar.current.startOfDay(for: .now)
         let relations = relations(on: b)
         let label = { (c: Card) in
@@ -2274,16 +2299,42 @@ final class ToolRouter {
                 + (relations[c.id]?.parent.map { " (subtask of \($0.label))" } ?? "")
         }
 
-        let counts = b.columns.filter { !$0.hidden }.map { col in (col.name, allCards.filter { $0.columnID == col.id }.count) }
-        let running = cards.filter { $0.agent?.status.isActive == true && $0.agent?.needsInput != true }
-        let waiting = cards.filter { $0.agent?.needsInput == true }
-        let yourTurn = cards.filter { b.awaitsUser($0) }
-        let failed = cards.filter { $0.agent?.status.isFinishedBadly == true }
-        let prs = cards.flatMap { c in (c.agent?.pullRequests ?? []).map { (c, $0) } }
-        let openPRs = prs.filter { $0.1.state == "open" }
-        let mergedPRs = prs.filter { $0.1.state == "merged" }
-        let blocked = cards.filter { c in !doneIDs.contains(c.columnID) && c.labels.contains { $0.localizedCaseInsensitiveContains("block") } }
-        let overdue = cards.filter { c in !doneIDs.contains(c.columnID) && (c.dueDate.map { $0 < today } ?? false) }
+        var countByCol: [UUID: Int] = Dictionary(minimumCapacity: b.columns.count)
+        var handsOff: [Card] = []
+        var running: [Card] = []
+        var waiting: [Card] = []
+        var yourTurn: [Card] = []
+        var failed: [Card] = []
+        var openPRs: [(Card, PullRequestRef)] = []
+        var mergedPRs: [(Card, PullRequestRef)] = []
+        var blocked: [Card] = []
+        var overdue: [Card] = []
+        var parents: [Card] = []
+        for c in allCards {
+            countByCol[c.columnID, default: 0] += 1
+            if c.isHandsOff {
+                handsOff.append(c)
+                continue
+            }
+            if let a = c.agent {
+                if a.needsInput { waiting.append(c) }
+                else if a.status.isActive { running.append(c) }
+                if a.status.isFinishedBadly { failed.append(c) }
+                for pr in a.pullRequests {
+                    if pr.state == "open" { openPRs.append((c, pr)) }
+                    else if pr.state == "merged" { mergedPRs.append((c, pr)) }
+                }
+            }
+            if b.awaitsUser(c) { yourTurn.append(c) }
+            if !doneIDs.contains(c.columnID) {
+                if c.labels.contains(where: { $0.localizedCaseInsensitiveContains("block") }) { blocked.append(c) }
+                if let due = c.dueDate, due < today { overdue.append(c) }
+            }
+            if relations[c.id]?.hasChildren == true { parents.append(c) }
+        }
+        let counts = b.columns.filter { !$0.hidden }.map { col in (col.name, countByCol[col.id] ?? 0) }
+        let openInbox = b.openInbox
+        let openInboxCardIDs = Set(openInbox.compactMap(\.linkedCardID))
 
         var lines = ["Board \"\(b.name)\" — " + counts.map { "\($0.0): \($0.1)" }.joined(separator: " · ")]
         func section(_ title: String, _ items: [String]) {
@@ -2291,11 +2342,11 @@ final class ToolRouter {
             lines.append("\(title) (\(items.count)):")
             lines += items.map { "  - \($0)" }
         }
-        section("Running agents", running.map { "\(label($0)) [\(columnName($0, b))]" })
+        section("Running agents", running.map { "\(label($0)) [\(colName($0))]" })
         section("Waiting on the user", waiting.map { "\(label($0)) — \($0.agent?.link ?? "")" })
         section("Your turn (the agent finished and handed the work back; it is idle until someone messages it)", yourTurn.map { c in
-            let covered = b.openInbox.contains { $0.linkedCardID == c.id }
-            return "\(label(c)) [\(columnName(c, b))]" + (covered ? " (in the Inbox)" : " (not in the Inbox)")
+            let covered = openInboxCardIDs.contains(c.id)
+            return "\(label(c)) [\(colName(c))]" + (covered ? " (in the Inbox)" : " (not in the Inbox)")
                 + (c.agent?.lastFinishedAt.map { ", finished \(InboxActions.duration(Date.now.timeIntervalSince($0))) ago" } ?? "")
                 + " \(DeepLink.card(c.id).string)"
         })
@@ -2306,15 +2357,14 @@ final class ToolRouter {
         section("Merged PRs", mergedPRs.map { "#\($0.1.number) (\(label($0.0)))" })
         section("Blocked", blocked.map(label))
         section("Overdue", overdue.map { "\(label($0)) (due \(LinearDates.day($0.dueDate) ?? ""))" })
-        let parents = cards.filter { relations[$0.id]?.hasChildren == true }
         section("Subtasks (the work happens on the subtasks; the parent's column follows them)", parents.map { p in
             let r = relations[p.id] ?? CardRelations()
-            var line = "\(label(p)) [\(columnName(p, b))] — \(r.rollup.summary)"
+            var line = "\(label(p)) [\(colName(p))] — \(r.rollup.summary)"
             if r.rollup.inProgress > 0 { line += ", \(r.rollup.inProgress) in progress" }
             if r.rollup.canceled > 0 { line += ", \(r.rollup.canceled) canceled" }
             return line + Self.parentColumnHint(r.rollup, parent: p, board: b)
         })
-        section("Inbox (waiting on the user)", b.openInbox.map { item in
+        section("Inbox (waiting on the user)", openInbox.map { item in
             "\(item.id) [\(item.kind.rawValue)] \(item.summary)"
                 + (item.cardID.flatMap { store.card($0) }.map { " (\(label($0)))" } ?? "") + " — \(InboxActions.age(of: item, now: .now)) old"
         })
@@ -2328,7 +2378,7 @@ final class ToolRouter {
         section("Message board (oldest first; mission mates and the board's mate)", recentMessages.map { msg in
             "\(msg.from)" + (msg.to.map { " -> \($0)" } ?? "") + ": " + MateNotifications.oneLine(msg.text, limit: 240)
         })
-        section("Hands-off (the user handles these; do not act on them)", handsOff.map { "\(label($0)) [\(columnName($0, b))] \(DeepLink.card($0.id).string)" })
+        section("Hands-off (the user handles these; do not act on them)", handsOff.map { "\(label($0)) [\(colName($0))] \(DeepLink.card($0.id).string)" })
         if running.isEmpty && waiting.isEmpty && yourTurn.isEmpty && failed.isEmpty { lines.append("No agents running.") }
         if let e = b.linear?.lastSyncError { lines.append("Linear sync error: \(e)") }
         if !b.linkedCanvases.isEmpty {
@@ -2357,7 +2407,7 @@ final class ToolRouter {
                         "children": r.children.map(\.uuidString)]
             },
             "canvases": b.linkedCanvases.map(Self.canvasInfo),
-            "inbox": b.openInbox.map { inboxInfo($0, board: b, includeDetail: false) },
+            "inbox": openInbox.map { inboxInfo($0, board: b, includeDetail: false) },
             "missions": openMissions.map { m -> [String: Any] in
                 ["id": m.id.uuidString, "title": m.title, "phase": m.shownPhase.rawValue,
                  "waiting_on_user": m.isWaitingOnUser, "has_mate": m.mate != nil,
@@ -2365,7 +2415,7 @@ final class ToolRouter {
             },
             "messages": recentMessages.map { msg -> [String: Any] in
                 var d: [String: Any] = ["from": msg.from, "text": MateNotifications.oneLine(msg.text, limit: 240),
-                                        "at": ISO8601DateFormatter().string(from: msg.createdAt)]
+                                        "at": Self.isoFormatter.string(from: msg.createdAt)]
                 if let to = msg.to { d["to"] = to }
                 if let id = msg.missionID { d["mission"] = id.uuidString }
                 return d
@@ -2448,15 +2498,9 @@ final class ToolRouter {
         if let busy = cards.first(where: { $0.agent?.status.isActive == true || $0.agent?.needsInput == true }) {
             throw ToolError("An agent is still working on \"\(busy.title)\". Stop it before deleting the board.")
         }
-        // Revoke scoped tokens and delete prompt files for any Rex agents/coordinators on this board.
+        // Revoke scoped tokens and delete prompt files for any Rex agents/coordinators on this board in one registry write.
         if let rexRT = agents?.runtimes.runtime(for: .rex) as? RexRuntime {
-            if let mate = b.mate { rexRT.revokeCoordinator(mate) }
-            if let minion = b.minion { rexRT.revokeCoordinator(minion) }
-            for card in cards {
-                if let agent = card.agent, agent.effectiveRuntime == .rex {
-                    rexRT.detachCleanup(agent: agent)
-                }
-            }
+            rexRT.cleanupBoard(mate: b.mate, minion: b.minion, agents: cards.compactMap(\.agent))
         }
         store.deleteBoard(b.id)
         return ToolResult(text: "Deleted board \"\(b.name)\" and its \(cards.count) card(s).",
@@ -2631,7 +2675,7 @@ final class ToolRouter {
 
     static func boardCanvasInfo(_ c: MateCanvas) -> [String: Any] {
         var d: [String: Any] = ["id": c.id, "title": c.title, "version": c.version,
-                                "updated": ISO8601DateFormatter().string(from: c.updatedAt), "favorite": c.isFavorite]
+                                "updated": Self.isoFormatter.string(from: c.updatedAt), "favorite": c.isFavorite]
         if let s = c.summary { d["description"] = s }
         if let q = c.queries { d["queries"] = q.keys.sorted() }
         return d
@@ -3030,7 +3074,7 @@ final class ToolRouter {
     func inboxInfo(_ item: InboxItem, board: Board, includeDetail: Bool = true) -> [String: Any] {
         var d: [String: Any] = ["id": item.id, "kind": item.kind.rawValue, "summary": item.summary,
                                 "age": InboxActions.age(of: item, now: .now),
-                                "created_at": ISO8601DateFormatter().string(from: item.createdAt)]
+                                "created_at": Self.isoFormatter.string(from: item.createdAt)]
         if let id = item.cardID {
             var c: [String: Any] = ["id": id.uuidString, "link": DeepLink.card(id).string]
             if let card = store.card(id) { c["title"] = MateNotifications.cardLabel(card) }
@@ -3047,7 +3091,7 @@ final class ToolRouter {
             }
             if let pick = item.pick { d["pick"] = pick }
         }
-        if let r = item.resolvedAt { d["resolved_at"] = ISO8601DateFormatter().string(from: r) }
+        if let r = item.resolvedAt { d["resolved_at"] = Self.isoFormatter.string(from: r) }
         if let a = item.resolution { d["answer"] = a }
         return d
     }
@@ -3128,7 +3172,7 @@ final class ToolRouter {
     // MARK: Watched PRs
 
     static func watchInfo(_ w: PRWatch) -> [String: Any] {
-        var d: [String: Any] = ["url": w.url, "number": w.number, "since": ISO8601DateFormatter().string(from: w.since)]
+        var d: [String: Any] = ["url": w.url, "number": w.number, "since": Self.isoFormatter.string(from: w.since)]
         if let why = w.why { d["why"] = why }
         if let s = w.lastReported { d["state"] = s.summary }
         return d
@@ -3414,8 +3458,12 @@ final class ToolRouter {
             }
             list[i].updatedAt = .now
         }
-        for id in attach { if var c = store.data.cards.first(where: { $0.id == id }) { c.missionID = m.id; store.updateCard(c) } }
-        for id in detach { if var c = store.data.cards.first(where: { $0.id == id }) { c.missionID = nil; store.updateCard(c) } }
+        if !attach.isEmpty || !detach.isEmpty {
+            store.batch {
+                for id in attach { if var c = store.card(id) { c.missionID = m.id; store.updateCard(c) } }
+                for id in detach { if var c = store.card(id) { c.missionID = nil; store.updateCard(c) } }
+            }
+        }
         let now = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? m
         let recorded = made.isEmpty ? "" : " Recorded " + made.map { "\($0.tag) (\($0.question) -> \($0.answer))" }
             .joined(separator: ", ") + "; their cards are gone."

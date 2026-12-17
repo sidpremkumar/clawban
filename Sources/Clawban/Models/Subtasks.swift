@@ -53,8 +53,8 @@ enum Subtasks {
     /// The relationships among `cards` (any boards; only `board`'s are used), resolved in one pass: a card's parent is
     /// the card `parentCardID` names, else the one on the board whose Linear identifier is `parentIdentifier`. A parent
     /// that isn't on the board still shows through its identifier. A card is never its own parent.
-    static func relations(cards: [Card], board: Board) -> [UUID: CardRelations] {
-        let onBoard = cards.filter { $0.boardID == board.id && !$0.pendingArchive }
+    static func relations(cards: [Card], board: Board, preFiltered: Bool = false) -> [UUID: CardRelations] {
+        let onBoard = preFiltered ? cards : cards.filter { $0.boardID == board.id && !$0.pendingArchive }
         var byID: [UUID: Card] = [:]
         var byIdentifier: [String: Card] = [:]
         for c in onBoard {

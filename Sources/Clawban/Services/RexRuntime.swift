@@ -37,7 +37,7 @@ final class RexAuditLog: @unchecked Sendable {
         reason: String? = nil
     ) {
         var entry: [String: String] = [
-            "ts": ISO8601DateFormatter().string(from: .now),
+            "ts": Date.now.formatted(.iso8601),
             "event": event,
         ]
         if let role { entry["role"] = role }
@@ -174,6 +174,7 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         self.promptsDirectory = promptsDirectory
         self.cliBinaryResolver = cliBinaryResolver
         self.defaults = defaults
+        self.hasCustomTier1Provider = tier1StateProvider != nil
         self.tier1StateProvider = tier1StateProvider ?? { agentID, blockID in
             telemetry.effectiveTier1State(agentID: agentID, blockID: blockID)
         }
@@ -206,6 +207,7 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
     }
 
     private let sessionSerializer = BoardSessionSerializer()
+    private let hasCustomTier1Provider: Bool
 
     var isInstalled: Bool { rexClient.isInstalled }
 
@@ -537,6 +539,15 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
     }
 
     func snapshot(for agent: CardAgent) async throws -> AgentSnapshot {
+        try await snapshot(for: agent, preloadedInspection: nil)
+    }
+
+    /// Snapshot with an optional pre-fetched `SessionInspection` so `pollRexTargets` can deduplicate
+    /// `rex session inspect` to 1 call per unique session instead of 1 call per card.
+    func snapshot(
+        for agent: CardAgent,
+        preloadedInspection: Result<RexClient.SessionInspection, Error>?
+    ) async throws -> AgentSnapshot {
         guard var rex = agent.rex else { throw RuntimeError.missingRexRef }
 
         // 1. Always check recorded `child_exited` ahead of `inspectSession` so post-exit block auto-close
@@ -568,7 +579,11 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         // rethrow daemon-unreachable/timeout errors so `AgentMonitor` sets `rexReachable = false` and retries.
         let inspection: RexClient.SessionInspection
         do {
-            inspection = try await rexClient.inspectSession(sessionID: rex.sessionID)
+            if let preloadedInspection {
+                inspection = try preloadedInspection.get()
+            } else {
+                inspection = try await rexClient.inspectSession(sessionID: rex.sessionID)
+            }
         } catch let err as RexClient.ClientError {
             if case .commandFailed(let detail) = err {
                 let lower = detail.lowercased()
@@ -611,7 +626,10 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         }
 
         let hookSnap = telemetry.readHookSnapshot(agentID: rex.agentID, blockID: rex.blockID)
-        let tier1 = tier1StateProvider(rex.agentID, rex.blockID)
+        // Avoid reading+parsing the hook file a second time when using the default Tier 1 provider.
+        let tier1: RexTier1HookState? = hasCustomTier1Provider
+            ? tier1StateProvider(rex.agentID, rex.blockID)
+            : (hookSnap?.state ?? .missing)
         let status: AgentStatus
         switch tier1 {
         case .waiting: status = .waiting
@@ -764,6 +782,42 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
             blockID: rex.blockID,
             cli: rex.cli.rawValue
         )
+    }
+
+    /// Batched cleanup for board deletion: revokes all Rex tokens on the board in one atomic registry write.
+    func cleanupBoard(mate: MateLink?, minion: MateLink?, agents: [CardAgent]) {
+        var agentIDs: [String] = []
+        var coordinatorRefs: [RexAgentRef] = []
+        if let mate, mate.effectiveRuntime == .rex, let rex = mate.rex {
+            agentIDs.append(rex.agentID)
+            coordinatorRefs.append(rex)
+        }
+        if let minion, minion.effectiveRuntime == .rex, let rex = minion.rex {
+            agentIDs.append(rex.agentID)
+            coordinatorRefs.append(rex)
+        }
+        var cardRefs: [RexAgentRef] = []
+        for agent in agents where agent.effectiveRuntime == .rex {
+            if let rex = agent.rex {
+                agentIDs.append(rex.agentID)
+                cardRefs.append(rex)
+            }
+        }
+        tokenStore.revokeTokens(agentIDs: agentIDs)
+        for rex in coordinatorRefs {
+            CLIModelCatalog.deletePromptFile(agentID: rex.agentID, promptsDirectory: promptsDirectory)
+            telemetry.deleteStateFiles(agentID: rex.agentID)
+            telemetry.clearRecordedExit(for: rex.blockID)
+            auditLog.record(event: "detach", role: "coordinator", agentID: rex.agentID,
+                            sessionID: rex.sessionID, blockID: rex.blockID, cli: rex.cli.rawValue)
+        }
+        for rex in cardRefs {
+            CLIModelCatalog.deletePromptFile(agentID: rex.agentID, promptsDirectory: promptsDirectory)
+            telemetry.deleteStateFiles(agentID: rex.agentID)
+            telemetry.clearRecordedExit(for: rex.blockID)
+            auditLog.record(event: "detach", agentID: rex.agentID,
+                            sessionID: rex.sessionID, blockID: rex.blockID, cli: rex.cli.rawValue)
+        }
     }
 
     func open(agent: CardAgent) async -> String? {

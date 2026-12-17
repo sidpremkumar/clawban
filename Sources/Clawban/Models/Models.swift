@@ -307,16 +307,18 @@ struct MateCanvas: Codable, Identifiable, Hashable {
     var isFavorite: Bool { favorite == true }
 
     /// How a board's canvases are listed: favorites first, then the most recently updated first.
+    private static func comesBefore(_ a: MateCanvas, _ b: MateCanvas) -> Bool {
+        if a.isFavorite != b.isFavorite { return a.isFavorite }
+        if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+        return a.id < b.id
+    }
+
     static func ordered(_ list: [MateCanvas]) -> [MateCanvas] {
-        list.sorted { a, b in
-            if a.isFavorite != b.isFavorite { return a.isFavorite }
-            if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
-            return a.id < b.id
-        }
+        list.sorted(by: comesBefore)
     }
 
     /// The canvas to show when none was picked: the newest favorite, else the newest canvas.
-    static func preferred(in list: [MateCanvas]) -> MateCanvas? { ordered(list).first }
+    static func preferred(in list: [MateCanvas]) -> MateCanvas? { list.min(by: comesBefore) }
 
     /// A description as stored: one line, at most 200 characters; nil when blank.
     static func cleanSummary(_ s: String) -> String? {
@@ -430,7 +432,7 @@ struct Board: Codable, Identifiable, Hashable {
     var sortOrder: Double = 0
 
     /// The mate used to be called the master: store files keep the old keys.
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case id, name, symbol, columns, linear, t3, rex, minion, icon, prLabels, prLabelError, lastTaskProjectID
         case createTicketForSessions, autoSettleOnDone, canvases, localCanvases, dueToday, sectionID, completedAt
         case inbox, models, watchedPRs, missions, mateMessages, liveMissionID, createdAt, sortOrder
@@ -449,7 +451,13 @@ struct Board: Codable, Identifiable, Hashable {
     /// The thread that gets the board's `[Clawban]` events: the minion when there is one, else the mate.
     var eventsThreadID: String? { minion?.threadID ?? mate?.threadID }
     /// True for the board's mate or minion thread, or the mate of one of its open missions.
-    func isCoordinator(_ threadID: String) -> Bool { coordinatorThreadIDs.contains(threadID) }
+    func isCoordinator(_ threadID: String) -> Bool {
+        if mate?.threadID == threadID || minion?.threadID == threadID { return true }
+        if let missions {
+            for m in missions where m.isOpen && m.mate?.threadID == threadID { return true }
+        }
+        return false
+    }
     /// The mate's and minion's thread ids, mate first, then the open missions' mates.
     var coordinatorThreadIDs: [String] {
         [mate?.threadID, minion?.threadID].compactMap { $0 } + allMissions.filter(\.isOpen).compactMap { $0.mate?.threadID }
@@ -519,9 +527,23 @@ struct Board: Codable, Identifiable, Hashable {
 
     /// Cards that wait on the user, failed then needs-input first (the next bar names the first).
     func cardsNeedingUser(_ cards: [Card]) -> [Card] {
-        let failed = cards.filter { hasFailedAgent($0) }
-        let input = cards.filter { $0.agent?.needsInput == true && !hasFailedAgent($0) }
-        return failed + input + cards.filter { awaitsUser($0) }
+        var closed = Set<UUID>()
+        for col in columns where col.role == .done || col.role == .canceled { closed.insert(col.id) }
+        var failed: [Card] = [], input: [Card] = [], turn: [Card] = []
+        for card in cards {
+            guard let agent = card.agent else { continue }
+            let openBoardCard = card.boardID == id && !closed.contains(card.columnID)
+            let isFailed = openBoardCard && agent.hasFailed
+            if isFailed {
+                failed.append(card)
+            } else if agent.needsInput {
+                input.append(card)
+            }
+            if openBoardCard && agent.finishedAwaitingUser {
+                turn.append(card)
+            }
+        }
+        return failed + input + turn
     }
 
     static func personalColumns() -> [BoardColumn] {
@@ -710,11 +732,23 @@ struct CardAgent: Codable, Hashable {
     var isWaitingOnWork: Bool { effectiveRuntime != .rex && status == .waiting && !awaitsUser }
     var hasMergedPR: Bool { pullRequests.contains { $0.state == "merged" } }
     var hasOpenPR: Bool { pullRequests.contains { $0.state == "open" } }
-    var openPRCount: Int { pullRequests.filter { $0.state == "open" }.count }
+    var openPRCount: Int {
+        var count = 0
+        for pr in pullRequests where pr.state == "open" { count += 1 }
+        return count
+    }
     /// The card's work is merged: at least one PR merged and every PR is settled (merged or closed).
     /// A PR with an unknown (nil) state counts as not done, so we keep polling until it resolves.
     var allPRsDone: Bool {
-        hasMergedPR && pullRequests.allSatisfy { $0.state == "merged" || $0.state == "closed" }
+        var anyMerged = false
+        for pr in pullRequests {
+            if pr.state == "merged" {
+                anyMerged = true
+            } else if pr.state != "closed" {
+                return false
+            }
+        }
+        return anyMerged
     }
 
     /// The run finished cleanly and handed the work back without a PR: nothing is running, nothing is pending, no PR
@@ -724,8 +758,10 @@ struct CardAgent: Codable, Hashable {
     var finishedAwaitingUser: Bool {
         guard !needsInput, !isWorking, !isSettled, turnDismissed != true,
               status == .completed || status == .idle else { return false }
-        if allPRsDone { return false }
-        return !pullRequests.contains { $0.state == "open" || $0.state == nil || $0.state == "merged" }
+        for pr in pullRequests {
+            if pr.state == "open" || pr.state == nil || pr.state == "merged" { return false }
+        }
+        return true
     }
 
     /// `displayState`, saying "Your turn" when the card awaits the user (see `Board.awaitsUser(_:)`).
@@ -737,8 +773,19 @@ struct CardAgent: Codable, Hashable {
         if needsInput { return "Needs input" }
         if status.isActive { return "Running" }
         if let backgroundWork { return backgroundWork }
-        if allPRsDone { return "PR merged" }
-        if hasOpenPR { return openPRCount > 1 ? "\(openPRCount) PRs open" : "PR open" }
+        if !pullRequests.isEmpty {
+            var anyMerged = false, allSettled = true, openCount = 0
+            for pr in pullRequests {
+                switch pr.state {
+                case "merged": anyMerged = true
+                case "closed": break
+                case "open": allSettled = false; openCount += 1
+                default: allSettled = false
+                }
+            }
+            if anyMerged && allSettled { return "PR merged" }
+            if openCount > 0 { return openCount > 1 ? "\(openCount) PRs open" : "PR open" }
+        }
         switch status {
         case .completed, .idle: return "Finished"
         case .failed: return "Failed"
@@ -820,7 +867,7 @@ struct Card: Codable, Identifiable, Hashable {
     var rehome: CardRehome?
 
     /// The mate used to be called the master: store files keep the old key.
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, CaseIterable {
         case id, boardID, columnID, title, notes, priority, dueDate, labels, sortOrder, createdAt, updatedAt, linear
         case importedFrom, agent, t3, rex, allowSlashPassthrough, dirty, pendingArchive, labelledPRs, prLabels, prLabelOverride, pastThreadIDs
         case titleFollowsThread, localOnly, autoMove, autoMoveOffByMove, lastMove, parentIdentifier, parentCardID, missionID
@@ -865,6 +912,10 @@ struct AppData: Codable {
     var version: Int = 1
     /// Optional so older store files decode.
     var sections: [BoardSection]?
+
+    enum CodingKeys: String, CodingKey, CaseIterable {
+        case boards, cards, version, sections
+    }
 }
 
 

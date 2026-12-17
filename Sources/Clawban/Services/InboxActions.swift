@@ -11,12 +11,18 @@ enum InboxActions {
 
     // MARK: Parsing
 
+    private static let sentenceEndRegex = try! NSRegularExpression(pattern: #"[.!?](\s|$)"#)
+    private static let settledItemRegex = try! NSRegularExpression(pattern: #"Re:\s*(ib-[0-9a-f]{6})"#, options: .caseInsensitive)
+    private static let kindTagRegex = try! NSRegularExpression(pattern: #"^\s*\[(decision|action|fyi)\]:?\s*"#, options: .caseInsensitive)
+    private static let whitespaceRegex = try! NSRegularExpression(pattern: #"\s+"#)
+
     /// The first sentence of `message`, flattened to one line, without markdown emphasis; at most `summaryLimit`.
     static func summary(from message: String) -> String {
         let firstPara = message.components(separatedBy: "\n\n").first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? ""
         var flat = flatten(firstPara.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: ""))
         while let first = flat.first, "#->*".contains(first) { flat = String(flat.dropFirst()).trimmingCharacters(in: .whitespaces) }
-        if let end = flat.range(of: #"[.!?](\s|$)"#, options: .regularExpression) {
+        let nsRange = NSRange(flat.startIndex..., in: flat)
+        if let m = sentenceEndRegex.firstMatch(in: flat, range: nsRange), let end = Range(m.range, in: flat) {
             flat = String(flat[..<end.lowerBound]) + (flat[end.lowerBound] == "." ? "" : String(flat[end.lowerBound]))
         }
         return cap(flat, summaryLimit)
@@ -24,9 +30,9 @@ enum InboxActions {
 
     /// The item ids a mate's message answers: "Re: ib-1a2b3c".
     static func settledItemIDs(in message: String) -> [String] {
-        guard let re = try? NSRegularExpression(pattern: #"Re:\s*(ib-[0-9a-f]{6})"#, options: .caseInsensitive) else { return [] }
+        guard message.contains("ib-") || message.contains("IB-") else { return [] }
         let range = NSRange(message.startIndex..., in: message)
-        return re.matches(in: message, range: range).compactMap { m in
+        return settledItemRegex.matches(in: message, range: range).compactMap { m in
             Range(m.range(at: 1), in: message).map { String(message[$0]).lowercased() }
         }
     }
@@ -36,13 +42,16 @@ enum InboxActions {
 
     /// Drops a leading "[decision]", "[action]" or "[fyi]" the minion put in front of a line: the icon says it already.
     static func stripKindTag(_ text: String) -> String {
-        text.replacingOccurrences(of: #"^\s*\[(decision|action|fyi)\]:?\s*"#, with: "",
-                                  options: [.regularExpression, .caseInsensitive])
+        guard text.contains("[") else { return text }
+        let range = NSRange(text.startIndex..., in: text)
+        return kindTagRegex.stringByReplacingMatches(in: text, range: range, withTemplate: "")
     }
 
     /// One line, whitespace collapsed.
     static func flatten(_ text: String) -> String {
-        text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        let range = NSRange(text.startIndex..., in: text)
+        return whitespaceRegex.stringByReplacingMatches(in: text, range: range, withTemplate: " ")
+            .trimmingCharacters(in: .whitespaces)
     }
 
     static func cap(_ text: String, _ limit: Int) -> String {
@@ -171,8 +180,11 @@ enum InboxActions {
 
     /// One line per item: "- ib-1a2b3c [Decision] summary (PLA-1 Title clawban://card/…)".
     static func itemLines(_ items: [InboxItem], cards: [Card]) -> [String] {
-        items.map { item -> String in
-            let card = item.linkedCardID.flatMap { id in cards.first { $0.id == id } }
+        var byID: [UUID: Card] = [:]
+        byID.reserveCapacity(cards.count)
+        for c in cards { byID[c.id] = c }
+        return items.map { item -> String in
+            let card = item.linkedCardID.flatMap { byID[$0] }
             return "- \(item.id) [\(item.kind.label)] \(stripKindTag(item.summary))"
                 + (card.map { " (\(label($0)) \(DeepLink.card($0.id).string))" } ?? "")
         }

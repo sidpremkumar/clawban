@@ -47,8 +47,8 @@ enum TranscriptBlock: Identifiable, Equatable {
         case .tool(let tool): return tool.page == nil
         case .message(let isUser, let text, let images, let fromAgent):
             // What the mate and minion tell each other, and items the user brought up, are part of the conversation.
-            guard isUser, images.isEmpty, let note = ChatNote.classify(text, fromAgent: fromAgent) else { return false }
-            return note.kind == .clawban || note.kind == .instructions
+            guard isUser, images.isEmpty, let kind = ChatNote.kind(of: text, fromAgent: fromAgent) else { return false }
+            return kind == .clawban || kind == .instructions
         case .request, .notice: return false
         }
     }
@@ -66,13 +66,33 @@ struct ActivitySummary: Equatable {
     var fromClawban = false
 
     init(_ items: [TranscriptItem]) {
-        var note: ChatNote.Note?
+        // Check live status first (O(1) fast path while streaming); only count failed tools if live.
+        if let last = items.last, last.status.isLive || last.streaming {
+            var liveText: String?
+            switch last.kind {
+            case .reasoning: liveText = "Thinking…"
+            case .tool(let tool): liveText = tool.summary
+            default: break
+            }
+            if let liveText {
+                for item in items {
+                    if case .tool = item.kind, item.status == .failed { failed += 1 }
+                }
+                live = true
+                text = liveText
+                return
+            }
+        }
+        var lastNoteInput: (text: String, fromAgent: Bool)?
         var notes = 0, thoughts = 0
         var counts: [TranscriptTool.Kind: Int] = [:]
         for item in items {
             switch item.kind {
             case .message(_, let text, _, let fromAgent):
-                if let n = ChatNote.classify(text, fromAgent: fromAgent) { note = n; notes += 1 }
+                if ChatNote.kind(of: text, fromAgent: fromAgent) != nil {
+                    lastNoteInput = (text, fromAgent)
+                    notes += 1
+                }
             case .reasoning: thoughts += 1
             case .tool(let tool):
                 counts[tool.kind, default: 0] += 1
@@ -80,16 +100,8 @@ struct ActivitySummary: Equatable {
             default: break
             }
         }
-        // Only the last item: an earlier one left "running" by an interrupted turn isn't.
-        if let last = items.last, last.status.isLive || last.streaming {
-            switch last.kind {
-            case .reasoning: live = true; text = "Thinking…"; return
-            case .tool(let tool): live = true; text = tool.summary; return
-            default: break
-            }
-        }
         let steps = thoughts + counts.values.reduce(0, +)
-        if let note {
+        if let input = lastNoteInput, let note = ChatNote.classify(input.text, fromAgent: input.fromAgent) {
             fromClawban = true
             text = note.kind == .instructions ? note.kind.label
                 : notes > 1 ? "\(notes) updates from Clawban"

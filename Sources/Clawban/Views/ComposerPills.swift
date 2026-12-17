@@ -45,13 +45,17 @@ enum ComposerPills {
 
     /// The plain markdown for `text`: each pill written back as its link.
     static func markdown(from text: NSAttributedString) -> String {
+        let len = text.length
+        guard len > 0 else { return "" }
+        let ns = text.string as NSString
         var out = ""
-        let full = NSRange(location: 0, length: text.length)
+        out.reserveCapacity(len)
+        let full = NSRange(location: 0, length: len)
         text.enumerateAttribute(.attachment, in: full) { value, range, _ in
             if let att = value as? Attachment {
                 out += att.markdown
             } else {
-                out += (text.string as NSString).substring(with: range)
+                out += ns.substring(with: range)
             }
         }
         return out
@@ -59,23 +63,38 @@ enum ComposerPills {
 
     /// Markdown offset for a text-view offset (a pill counts as its whole link).
     static func plainOffset(in text: NSAttributedString, at offset: Int) -> Int {
-        var result = offset
-        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: min(offset, text.length))) { value, _, _ in
-            if let att = value as? Attachment { result += (att.markdown as NSString).length - 1 }
+        let limit = min(max(offset, 0), text.length)
+        guard limit > 0 else { return limit }
+        var result = limit
+        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: limit)) { value, _, _ in
+            if let att = value as? Attachment { result += att.markdown.utf16.count - 1 }
         }
         return result
     }
 
     /// Text-view offset for a markdown offset; one inside a link snaps to after the pill.
     static func viewOffset(in text: NSAttributedString, plain: Int) -> Int {
-        var consumed = 0, i = 0
-        while i < text.length, consumed < plain {
-            if let att = text.attribute(.attachment, at: i, effectiveRange: nil) as? Attachment {
-                consumed += (att.markdown as NSString).length
+        let len = text.length
+        guard plain > 0, len > 0 else { return 0 }
+        var consumed = 0
+        var i = 0
+        var range = NSRange(location: 0, length: 0)
+        while i < len, consumed < plain {
+            let value = text.attribute(.attachment, at: i, effectiveRange: &range)
+            if let att = value as? Attachment {
+                // Each pill is a single attachment character; step one character per pill even if adjacent.
+                consumed += att.markdown.utf16.count
+                i += 1
             } else {
-                consumed += 1
+                let runEnd = min(range.location + range.length, len)
+                let runLen = max(runEnd - i, 1)
+                let needed = plain - consumed
+                if needed <= runLen {
+                    return i + needed
+                }
+                consumed += runLen
+                i = runEnd
             }
-            i += 1
         }
         return i
     }

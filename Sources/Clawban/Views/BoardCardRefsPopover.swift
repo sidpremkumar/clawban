@@ -32,12 +32,17 @@ enum BoardCardRefsLogic {
         missionID: UUID? = nil
     ) -> [Card] {
         let scoped = Missions.filter(cards: cards, missionID: missionID)
-        let doneColumnIDs = Set(board.columns.filter { $0.role == .done }.map(\.id))
+        var doneColumnIDs = Set<UUID>()
+        var closedColumnIDs = Set<UUID>()
+        for col in board.columns {
+            if col.role == .done { doneColumnIDs.insert(col.id); closedColumnIDs.insert(col.id) }
+            else if col.role == .canceled { closedColumnIDs.insert(col.id) }
+        }
         let filtered: [Card] = switch filter {
         case .working:
             scoped.filter { isWorking($0, startingCardIDs: startingCardIDs) }
         case .open:
-            scoped.filter { !board.isClosedColumn($0.columnID) }
+            scoped.filter { !closedColumnIDs.contains($0.columnID) }
         case .done:
             scoped.filter { doneColumnIDs.contains($0.columnID) }
         }
@@ -52,11 +57,16 @@ enum BoardCardRefsLogic {
         missionID: UUID? = nil
     ) -> [BoardCardRefFilter: Int] {
         let scoped = Missions.filter(cards: cards, missionID: missionID)
-        let doneColumnIDs = Set(board.columns.filter { $0.role == .done }.map(\.id))
+        var doneColumnIDs = Set<UUID>()
+        var closedColumnIDs = Set<UUID>()
+        for col in board.columns {
+            if col.role == .done { doneColumnIDs.insert(col.id); closedColumnIDs.insert(col.id) }
+            else if col.role == .canceled { closedColumnIDs.insert(col.id) }
+        }
         var working = 0, open = 0, done = 0
         for card in scoped {
             if isWorking(card, startingCardIDs: startingCardIDs) { working += 1 }
-            if !board.isClosedColumn(card.columnID) { open += 1 }
+            if !closedColumnIDs.contains(card.columnID) { open += 1 }
             if doneColumnIDs.contains(card.columnID) { done += 1 }
         }
         return [.working: working, .open: open, .done: done]
