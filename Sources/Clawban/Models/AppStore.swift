@@ -987,12 +987,18 @@ final class AppStore {
 
     /// Resolves an open item with what happened (the answer, or "Dismissed"), keeping at most
     /// `resolvedInboxLimit` resolved items on the board (the oldest go). Does nothing for a resolved or missing item.
-    func resolveInboxItem(_ itemID: String, boardID: UUID, resolution: String, at date: Date = .now) {
+    /// `withdrawnByMinion`: the minion took it back. If the mate already heard about it or is holding it, the mate is told
+    /// in its next digest (it would otherwise keep believing the item is waiting).
+    func resolveInboxItem(_ itemID: String, boardID: UUID, resolution: String, withdrawnByMinion: Bool = false,
+                          at date: Date = .now) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
               var items = live.boards[i].inbox,
               let j = items.firstIndex(where: { $0.id == itemID && $0.isOpen }) else { return }
         items[j].resolvedAt = date
         items[j].resolution = resolution
+        if withdrawnByMinion, items[j].digestedAt != nil || items[j].discussedAt != nil {
+            items[j].withdrawnUnheardAt = date
+        }
         let resolved = items.filter { !$0.isOpen }
         if resolved.count > Self.resolvedInboxLimit {
             let dropped = Set(resolved.sorted { ($0.resolvedAt ?? .distantPast) < ($1.resolvedAt ?? .distantPast) }
@@ -1018,9 +1024,9 @@ final class AppStore {
     func markInboxDigested(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }), var items = live.boards[i].inbox else { return }
         var changed = false
-        for j in items.indices where itemIDs.contains(items[j].id) && items[j].digestedAt == nil {
-            items[j].digestedAt = date
-            changed = true
+        for j in items.indices where itemIDs.contains(items[j].id) {
+            if items[j].digestedAt == nil { items[j].digestedAt = date; changed = true }
+            if items[j].withdrawnUnheardAt != nil { items[j].withdrawnUnheardAt = nil; changed = true }
         }
         guard changed else { return }
         live.boards[i].inbox = items

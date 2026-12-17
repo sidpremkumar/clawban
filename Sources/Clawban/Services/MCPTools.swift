@@ -3061,7 +3061,8 @@ final class ToolRouter {
                 throw ToolError("The minion can only withdraw its own inbox items (omit `by` and `hold`).")
             }
             let why = (args["answer"] as? String).map(InboxActions.flatten) ?? ""
-            store.resolveInboxItem(item.id, boardID: b.id, resolution: why.isEmpty ? "Withdrawn by the minion" : "Withdrawn: " + why)
+            store.resolveInboxItem(item.id, boardID: b.id, resolution: why.isEmpty ? "Withdrawn by the minion" : "Withdrawn: " + why,
+                                   withdrawnByMinion: true)
             return result("Withdrew \(item.id) from the user's inbox.", inboxInfo(store.inboxItem(item.id)?.item ?? item, board: b))
         }
         if (args["hold"] as? Bool) == true {
