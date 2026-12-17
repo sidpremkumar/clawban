@@ -50,6 +50,8 @@ final class MissionMateRoutingTests: XCTestCase {
         let m = AgentMonitor(store: store)
         m.now = { clock.now }
         m.canMessageThreads = { true }
+        m.restartThread = { _ in 0 }
+        m.recentTranscript = { _ in [] }
         m.sendToThread = { sink.add($0, $1) }
         m.sendToRexCoordinator = { sink.add("rex:" + $0.threadID, $1) }
         m.postNotification = { _, _, _, _, _ in }

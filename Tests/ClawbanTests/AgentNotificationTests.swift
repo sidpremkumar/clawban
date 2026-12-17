@@ -345,6 +345,8 @@ final class AgentNotificationTests: XCTestCase {
         let clock = Box(finished)
         monitor.now = { clock.value }
         monitor.canMessageThreads = { true }
+        monitor.restartThread = { _ in 0 }
+        monitor.recentTranscript = { _ in [] }
         store.setAgent(CardAgent(threadID: "t-1", status: .completed, lastFinishedAt: finished), for: card.id)
         let nudge = { (at: TimeInterval) in
             clock.value = finished + at

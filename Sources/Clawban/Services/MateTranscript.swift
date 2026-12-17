@@ -419,8 +419,12 @@ final class T3TurnItemReader: @unchecked Sendable {
     /// Highest `updated_at` seen (ISO-8601 strings sort correctly).
     private var cursor: String?
     static let initialLimit = 300
+    private let limit: Int
 
-    init(threadID: String) { self.threadID = threadID }
+    init(threadID: String, limit: Int = T3TurnItemReader.initialLimit) {
+        self.threadID = threadID
+        self.limit = limit
+    }
 
     deinit { if let db { sqlite3_close(db) } }
 
@@ -456,7 +460,7 @@ final class T3TurnItemReader: @unchecked Sendable {
                              + "WHERE thread_id = ? AND updated_at >= ? ORDER BY ordinal", [threadID, cursor])
         } else {
             rows = try query("SELECT * FROM (SELECT \(cols) FROM orchestration_v2_projection_turn_items "
-                             + "WHERE thread_id = ? ORDER BY ordinal DESC LIMIT \(Self.initialLimit)) ORDER BY ordinal",
+                             + "WHERE thread_id = ? ORDER BY ordinal DESC LIMIT \(limit)) ORDER BY ordinal",
                              [threadID])
         }
         if let maxUpdated = rows.map(\.updated_at).max(), maxUpdated > (cursor ?? "") { cursor = maxUpdated }

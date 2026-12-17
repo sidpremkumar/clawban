@@ -166,6 +166,8 @@ final class AnsweredElsewhereTests: XCTestCase {
         f.monitor.inboxNotificationWithdrawer = { withdrawn.append($0) }
         f.monitor.inboxNotifier = { _, _, _, _ in }
         f.monitor.canMessageThreads = { true }
+        f.monitor.restartThread = { _ in 0 }
+        f.monitor.recentTranscript = { _ in [] }
         f.monitor.latestRun = { _ in InboxActions.LatestRun(active: true, endedAt: nil) }
         let item = ask("Pick", card: nil, created: t0 - 3600)
         f.store.addInboxItem(item, to: f.board.id)
