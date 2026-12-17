@@ -1057,6 +1057,12 @@ enum ChatDockHeights {
     static func form(panel: CGFloat) -> CGFloat { max(panel - formChrome, 0) * 0.6 }
 }
 
+/// The `/word` being typed in the chat composer.
+struct T3SlashToken: Equatable {
+    var range: NSRange
+    var query: String
+}
+
 struct MateConversation: View {
     var board: Board
     var chat: MateChat
@@ -1074,6 +1080,12 @@ struct MateConversation: View {
     @State private var mentionMatches: [MentionRow] = []
     @State private var mentionHighlight = 0
     @State private var dismissedMentionAt: Int?
+    // `/` completion: the Claude Code skills and commands (user, project, plugin) the agent can run
+    @State private var skills: [T3Skill] = []
+    @State private var slash: T3SlashToken?
+    @State private var slashMatches: [T3Skill] = []
+    @State private var slashHighlight = 0
+    @State private var dismissedSlashAt: Int?
     /// The composer's last cursor (markdown offset): where a ⌘-clicked card goes.
     @State private var lastCursor: Int?
     @State private var cursorRequest: ComposerTextView.CursorRequest?
@@ -1141,8 +1153,13 @@ struct MateConversation: View {
             } else {
                 // In the layout, above the input, so it pushes the transcript up instead of covering the field.
                 if mentionOpen { mentionList.padding(.top, 6) }
+                if slashOpen { slashList.padding(.top, 6) }
                 composer
             }
+        }
+        .task(id: "\(chat.runtime.rawValue)|\(skillWorkspaceRoot ?? "")") {
+            let runtime = chat.runtime, root = skillWorkspaceRoot
+            skills = await Task.detached { SkillCatalog.discover(for: runtime, workspaceRoot: root) }.value
         }
         .overlay {
             if dropTargeted {
@@ -1376,7 +1393,7 @@ struct MateConversation: View {
                     if chat.draft.isEmpty {
                         Text(!chat.draftImages.isEmpty ? "Add a message, or just send the files"
                              : chat.needsInput ? "Message the \(who) (waits until you've answered)…"
-                             : (chat.isActive && chat.runtime != .rex) ? "Message the \(who) (queued until this turn ends)…" : "Message the \(who), @ for a card…")
+                             : (chat.isActive && chat.runtime != .rex) ? "Message the \(who) (queued until this turn ends)…" : "Message the \(who), @ for a card, / for a skill…")
                             .uiFont(size: 12.5).foregroundStyle(Theme.textFaint)
                             .padding(.leading, 4).padding(.top, 1)
                             .allowsHitTesting(false)
@@ -1387,7 +1404,10 @@ struct MateConversation: View {
                                      onFocusChange: { composerFocused = $0 },
                                      onCursorChange: { text, cursor in
                                          lastCursor = cursor
-                                         DispatchQueue.main.async { updateMention(text: text, cursor: cursor) }
+                                         DispatchQueue.main.async {
+                                             updateMention(text: text, cursor: cursor)
+                                             updateSlash(text: text, cursor: cursor)
+                                         }
                                      },
                                      // The text view gets Escape before any shortcut button, so close here.
                                      onKey: handleKey,
@@ -1481,7 +1501,94 @@ struct MateConversation: View {
         }
     }
 
+    // MARK: / skills
+
+    /// Where this chat's agent runs, for the project's own skills. Nil still offers the user's `~/.claude` ones.
+    private var skillWorkspaceRoot: String? {
+        if let card = agentCard {
+            return card.rex?.repoPath ?? card.t3?.workspaceRoot ?? board.rex?.repoPath ?? board.t3?.workspaceRoot
+        }
+        return chat.runtime == .rex ? (board.rex?.repoPath ?? board.t3?.workspaceRoot) : (board.t3?.workspaceRoot ?? board.rex?.repoPath)
+    }
+
+    private var slashOpen: Bool {
+        guard let slash, slash.range.location != dismissedSlashAt else { return false }
+        return !slashMatches.isEmpty
+    }
+
+    private func updateSlash(text: String, cursor: Int) {
+        let token = T3Skills.slashToken(in: text, cursor: cursor).map { T3SlashToken(range: $0.range, query: $0.query) }
+        if token?.query != slash?.query || token?.range.location != slash?.range.location { slashHighlight = 0 }
+        slash = token
+        if token == nil || token?.range.location != dismissedSlashAt { dismissedSlashAt = nil }
+        guard let token else {
+            if !slashMatches.isEmpty { slashMatches = [] }
+            return
+        }
+        slashMatches = Array(T3Skills.filter(skills, query: token.query).prefix(60))
+    }
+
+    private func chooseSkill(_ skill: T3Skill) {
+        guard let slash else { return }
+        let result = T3Skills.insert(skill, into: chat.draft, replacing: slash.range)
+        chat.draft = result.text
+        cursorRequest = .init(location: result.cursor)
+        self.slash = nil
+        slashMatches = []
+        focusRequest += 1
+    }
+
+    private var slashList: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 1) {
+                    ForEach(Array(slashMatches.enumerated()), id: \.element.id) { i, skill in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: skill.kind == .command ? "chevron.right.square" : "sparkles")
+                                .uiFont(size: 10.5)
+                                .foregroundStyle(i == slashHighlight ? Theme.text : Theme.textFaint)
+                                .frame(width: 14)
+                            Text("/\(skill.name)")
+                                .uiFont(size: 12.5, weight: .medium, design: .monospaced)
+                                .foregroundStyle(Theme.text).lineLimit(1).layoutPriority(1)
+                            Text(skill.description)
+                                .uiFont(size: 11.5).foregroundStyle(Theme.textDim).lineLimit(1)
+                            Spacer(minLength: 0)
+                            if skill.source != .user {
+                                Text(skill.source.rawValue).uiFont(size: 10).foregroundStyle(Theme.textFaint)
+                            }
+                        }
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .background(i == slashHighlight ? Theme.accent.opacity(0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                        .contentShape(Rectangle())
+                        .onTapGesture { chooseSkill(skill) }
+                        .onHover { if $0 { slashHighlight = i } }
+                        .id(skill.id)
+                    }
+                }
+                .padding(4)
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: min(CGFloat(slashMatches.count) * 26 + 8, 232))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+            .padding(.horizontal, 10)
+            .onChange(of: slashHighlight) { _, i in
+                if slashMatches.indices.contains(i) { proxy.scrollTo(slashMatches[i].id) }
+            }
+        }
+    }
+
     private func handleKey(_ key: ComposerTextView.ComposerKey) -> Bool {
+        if slashOpen {
+            switch key {
+            case .up: slashHighlight = max(slashHighlight - 1, 0)
+            case .down: slashHighlight = min(slashHighlight + 1, slashMatches.count - 1)
+            case .submit, .tab: if slashMatches.indices.contains(slashHighlight) { chooseSkill(slashMatches[slashHighlight]) }
+            case .escape: dismissedSlashAt = slash?.range.location
+            }
+            return true
+        }
         guard mentionOpen else {
             guard key == .escape else { return false }
             // In the full view Esc goes back to the board and leaves the docked panel as it was.
@@ -1592,7 +1699,7 @@ struct MateConversation: View {
     }
 
     private func send() {
-        guard canSend, !mentionOpen else { return }
+        guard canSend, !mentionOpen, !slashOpen else { return }
         let text = chat.draft, imgs = chat.draftImages
         chat.draft = ""
         chat.draftImages = []
