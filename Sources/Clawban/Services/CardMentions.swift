@@ -50,6 +50,8 @@ enum CardMentions {
         }
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
         let words = q.split(separator: " ").map(String.init)
+        let digits = q.hasPrefix("#") ? String(q.dropFirst()) : q
+        let digitsNumber: Int? = (!digits.isEmpty && digits.allSatisfy(\.isNumber)) ? Int(digits) : nil
         var scored: [(match: Match, score: Int)] = []
         for card in cards where !card.pendingArchive {
             let home = card.boardID == boardID ? 0 : 1000
@@ -66,13 +68,12 @@ enum CardMentions {
             }
             if title.hasPrefix(q) { consider(2, nil) }
             else if words.allSatisfy({ title.contains($0) }) { consider(4, nil) }
-            let digits = q.hasPrefix("#") ? String(q.dropFirst()) : q
             for pr in card.agent?.pullRequests ?? [] {
                 let d = details(pr.url)
                 let label = "PR #\(pr.number)" + (d.map { " " + $0.title } ?? "")
-                if !digits.isEmpty, digits.allSatisfy(\.isNumber), String(pr.number) == digits { consider(1, label) }
+                if let digitsNumber, pr.number == digitsNumber { consider(1, label) }
                 else if pr.url.lowercased().contains(q) { consider(2, label) }
-                else if let d, words.allSatisfy({ d.title.lowercased().contains($0) }) { consider(5, label) }
+                else if let lowerTitle = d?.title.lowercased(), words.allSatisfy({ lowerTitle.contains($0) }) { consider(5, label) }
                 else if let b = d?.headRefName?.lowercased(), b.contains(q) { consider(6, label) }
             }
             if let b = card.agent?.branch?.lowercased(), b.contains(q) { consider(6, "branch \(card.agent?.branch ?? "")") }
@@ -146,9 +147,12 @@ enum MissionMentions {
             if q.isEmpty { score = 0 }
             else if title.hasPrefix(q) { score = 1 }
             else if words.allSatisfy({ title.contains($0) }) { score = 2 }
-            else if words.allSatisfy({ m.goal.lowercased().contains($0) }) { score = 3 }
-            else if "mission".hasPrefix(q) { score = 4 }
-            else { continue }
+            else {
+                let goal = m.goal.lowercased()
+                if words.allSatisfy({ goal.contains($0) }) { score = 3 }
+                else if "mission".hasPrefix(q) { score = 4 }
+                else { continue }
+            }
             scored.append((m, score, order))
         }
         return scored.sorted { ($0.score, $0.order) < ($1.score, $1.order) }.prefix(limit).map(\.mission)

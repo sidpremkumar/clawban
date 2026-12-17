@@ -31,6 +31,7 @@ final class AppStore {
                     batchStart = storage
                     _$observationRegistrar.willSet(self, keyPath: \.data)
                 }
+                indexesDirty = true
                 yield &storage
             } else {
                 let old = storage
@@ -45,28 +46,51 @@ final class AppStore {
     @ObservationIgnored private var batchDepth = 0
     /// The state before the open batch's first write (nil: nothing written yet).
     @ObservationIgnored private var batchStart: AppData?
+    /// True when `save()` was called inside an open `batch`, so it runs once when the batch finishes.
+    @ObservationIgnored private var pendingSaveInBatch = false
+    /// Monotonic counter so `saveNow()` prevents an older in-flight detached `writeTask` from overwriting newer data.
+    private final class SaveGenerationBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: UInt64 = 0
+        func next() -> UInt64 {
+            lock.lock()
+            defer { lock.unlock() }
+            value &+= 1
+            return value
+        }
+        func current() -> UInt64 {
+            lock.lock()
+            defer { lock.unlock() }
+            return value
+        }
+    }
+    @ObservationIgnored private let saveGenerationBox = SaveGenerationBox()
 
     /// Run several writes as one change: observers and the narrow signals are notified once, at the end of the
     /// outermost batch, from the diff against the state before it (each `live` write otherwise diffs every card).
-    /// Nested batches join the outer one. Saving is unchanged: `save()` snapshots the data as it is when called.
+    /// Nested batches join the outer one. Saving is deferred until the outermost batch completes.
     func batch<T>(_ body: () throws -> T) rethrows -> T {
         batchDepth += 1
         defer {
             batchDepth -= 1
-            if batchDepth == 0, let old = batchStart {
-                batchStart = nil
-                _$observationRegistrar.didSet(self, keyPath: \.data)
-                publishChanges(from: old)
+            if batchDepth == 0 {
+                if let old = batchStart {
+                    batchStart = nil
+                    _$observationRegistrar.didSet(self, keyPath: \.data)
+                    publishChanges(from: old)
+                }
+                if pendingSaveInBatch {
+                    pendingSaveInBatch = false
+                    save()
+                }
             }
         }
         return try body()
     }
 
     /// Changes the card at `i` (and nothing else) and publishes only what one card can touch: its signal, its
-    /// board's layout and summary, and the aggregates (`publishCardChanges`). A plain `live` write diffs every card
-    /// and rebuilds every board's summary, which at a few thousand cards is ~10 ms of main thread per write, and a
-    /// poll writes one agent card after another. Inside `batch` it's an ordinary write (the batch diffs once).
-    /// Nothing is published when the change leaves the card as it was.
+    /// board's layout and summary, and the aggregates (`publishCardChanges`). Inside `batch` it's an ordinary write
+    /// (the batch diffs once). Nothing is published when the change leaves the card as it was.
     func writeCard(at i: Int, _ change: (inout Card) -> Void) {
         guard batchDepth == 0 else {
             change(&live.cards[i])
@@ -79,7 +103,7 @@ final class AppStore {
         _$observationRegistrar.willSet(self, keyPath: \.data)
         storage.cards[i] = new
         _$observationRegistrar.didSet(self, keyPath: \.data)
-        publishCardChanges([(old, new)])
+        publishCardChanges([(i, old, new)])
     }
 
     /// `writeCard` for several cards: `change` may change only the cards at `indices` (it gets every card, to read
@@ -93,7 +117,10 @@ final class AppStore {
         var cards = storage.cards
         change(&cards)
         precondition(cards.count == storage.cards.count, "writeCards added or removed cards")
-        let changes = before.map { (old: $0.1, new: cards[$0.0]) }.filter { $0.old != $0.new }
+        let changes = before.compactMap { idx, old -> (index: Int, old: Card, new: Card)? in
+            let new = cards[idx]
+            return new != old ? (idx, old, new) : nil
+        }
         guard !changes.isEmpty else { return }
         _$observationRegistrar.willSet(self, keyPath: \.data)
         storage.cards = cards
@@ -101,8 +128,48 @@ final class AppStore {
         publishCardChanges(changes)
     }
 
+    /// Appends a single new card in O(1) without diffing every card when outside `batch`.
+    func appendCardDirect(_ card: Card) {
+        guard batchDepth == 0 else {
+            live.cards.append(card)
+            return
+        }
+        _$observationRegistrar.willSet(self, keyPath: \.data)
+        let index = storage.cards.count
+        storage.cards.append(card)
+        _$observationRegistrar.didSet(self, keyPath: \.data)
+        publishAppendedCard(card, at: index)
+    }
+
+    // Secondary O(1) lookup indexes (maintained incrementally; rebuilt lazily if `indexesDirty`).
+    struct SortedBoardsCache {
+        let allIDs: [UUID]
+        let personalIDs: [UUID]
+        let linkedIDs: [UUID]
+        let bySection: [UUID: [UUID]]
+        let completedIDs: [UUID]
+        let hasLinear: Bool
+        let linkedProjectIDs: Set<String>
+        let sections: [BoardSection]
+    }
+    @ObservationIgnored var indexesDirty = false
+    @ObservationIgnored var boardIndexByID: [UUID: Int] = [:]
+    @ObservationIgnored var cardIndexByID: [UUID: Int] = [:]
+    @ObservationIgnored var cardIDsByBoard: [UUID: [UUID]] = [:]
+    @ObservationIgnored var columnCardIDsCache: [UUID: [UUID: [UUID]]] = [:]
+    @ObservationIgnored var agentCardIDs: [UUID] = []
+    @ObservationIgnored var cardIDsByPRURL: [String: [UUID]] = [:]
+    @ObservationIgnored var cardIDByT3ThreadID: [String: UUID] = [:]
+    @ObservationIgnored var cardIDByRexBlockID: [String: UUID] = [:]
+    @ObservationIgnored var cardIDByRexAgentID: [String: UUID] = [:]
+    @ObservationIgnored var closedColumnIDsByBoard: [UUID: Set<UUID>] = [:]
+    @ObservationIgnored var doneColumnIDsByBoard: [UUID: Set<UUID>] = [:]
+    @ObservationIgnored var sortedBoardsCache: SortedBoardsCache?
+    @ObservationIgnored private var canvasHTMLCache: [String: String] = [:]
+
     // Narrow change tokens (see AppStoreObservation.swift).
     @ObservationIgnored var cardSignals: [UUID: StoreSignal] = [:]
+    @ObservationIgnored var relationSignals: [UUID: StoreSignal] = [:]
     /// Told when cards on a board (by its id) change column, before the views update.
     @ObservationIgnored var cardMoveObservers: [UUID: ([CardRelocation]) -> Void] = [:]
     @ObservationIgnored var boardSignals: [UUID: StoreSignal] = [:]
@@ -127,19 +194,23 @@ final class AppStore {
     @ObservationIgnored var editingTitleCardID: UUID?
     /// Each board's mate panel: open or closed, its tab, its width. Boards not listed have a new board's (closed,
     /// Chat). Saved to `panelDefaults` on every change (see `MatePanelStates`).
-    /// Observed in two parts: the widths (`matePanelWidth(for:)`) and the rest (`matePanel(for:)`), so a new width
-    /// doesn't re-evaluate every view that asks whether the panel is open (each card on the board does).
+    /// Observed per-board and split into state, width, and isOpen tokens so resizing or switching tabs/missions
+    /// never invalidates cards or unrelated boards.
     @ObservationIgnored private(set) var matePanels: [UUID: MatePanelState] = [:]
-    /// Observation keys for the two parts of `matePanels` (not empty types: two of those would share an offset, and
-    /// with it a key path).
-    @ObservationIgnored private let matePanelStatesKey = 0
-    @ObservationIgnored private let matePanelWidthsKey = 0
+    @ObservationIgnored private var matePanelSignals: [UUID: MatePanelSignals] = [:]
     /// Where `matePanels` is saved; nil keeps it in memory only.
     @ObservationIgnored private let panelDefaults: UserDefaults?
 
+    private func panelSignals(for boardID: UUID) -> MatePanelSignals {
+        if let s = matePanelSignals[boardID] { return s }
+        let s = MatePanelSignals()
+        matePanelSignals[boardID] = s
+        return s
+    }
+
     /// The board's mate panel state. Its width isn't observed through this: read `matePanelWidth(for:)`.
     func matePanel(for boardID: UUID) -> MatePanelState {
-        access(keyPath: \.matePanelStatesKey)
+        panelSignals(for: boardID).state.track()
         return matePanels[boardID] ?? MatePanelState()
     }
 
@@ -152,11 +223,19 @@ final class AppStore {
         guard state != old else { return }
         var rest = state
         rest.width = old.width
-        changeMatePanels(widths: state.width != old.width, rest: rest != old) { matePanels[boardID] = state }
+        let widthChanged = state.width != old.width
+        let restChanged = rest != old
+        let openChanged = state.isOpen != old.isOpen
+        matePanels[boardID] = state
+        if let signals = matePanelSignals[boardID] {
+            if widthChanged { signals.width.bump() }
+            if restChanged { signals.state.bump() }
+            if openChanged { signals.isOpen.bump() }
+        }
         if let panelDefaults { MatePanelStates.save(matePanels, to: panelDefaults) }
         if PerfTimings.enabled {
-            let event: PerfTimings.Event? = old.isOpen != state.isOpen ? (state.isOpen ? .panelOpen : .panelClose)
-                : old.width != state.width ? .panelWidth : nil
+            let event: PerfTimings.Event? = openChanged ? (state.isOpen ? .panelOpen : .panelClose)
+                : widthChanged ? .panelWidth : nil
             if let event { PerfTimings.mark(event) { [weak self] in self?.perfShownCardCount(boardID) ?? -1 } }
         }
     }
@@ -170,16 +249,6 @@ final class AppStore {
         return Missions.filter(cards: cards(in: boardID).filter { columns.contains($0.columnID) }, missionID: mission).count
     }
 
-    /// Applies `change` to `matePanels`, notifying the observers of the parts it changes.
-    private func changeMatePanels(widths: Bool = true, rest: Bool = true, _ change: () -> Void) {
-        switch (widths, rest) {
-        case (true, true): withMutation(keyPath: \.matePanelWidthsKey) { withMutation(keyPath: \.matePanelStatesKey, change) }
-        case (true, false): withMutation(keyPath: \.matePanelWidthsKey, change)
-        case (false, true): withMutation(keyPath: \.matePanelStatesKey, change)
-        case (false, false): change()
-        }
-    }
-
     /// Opens the board's mate panel on `tab`.
     func openMatePanel(for boardID: UUID, tab: MatePanelTab) {
         updateMatePanel(for: boardID) { $0.isOpen = true; $0.tab = tab; $0.agentCardID = nil }
@@ -188,7 +257,7 @@ final class AppStore {
     /// The board's mate panel width: the one the user dragged it to, else the width saved before widths were per
     /// board, else the ideal. Clamped to the panel's limits (not to the window; the view does that).
     func matePanelWidth(for boardID: UUID) -> CGFloat {
-        access(keyPath: \.matePanelWidthsKey)
+        panelSignals(for: boardID).width.track()
         if let w = matePanels[boardID]?.width { return PanelWidth.mate.clamp(CGFloat(w)) }
         return panelDefaults.map { PanelWidth.mate.saved(in: $0) } ?? PanelWidth.mate.ideal
     }
@@ -198,9 +267,13 @@ final class AppStore {
         updateMatePanel(for: boardID) { $0.width = w }
     }
 
-    /// Whether the selected board's mate panel is open.
+    /// Whether the selected board's mate panel is open. Tracks only `isOpen` for the selected board.
     var matePanelOpen: Bool {
-        get { selectedBoardID.map { matePanel(for: $0).isOpen } ?? false }
+        get {
+            guard let id = selectedBoardID else { return false }
+            panelSignals(for: id).isOpen.track()
+            return matePanels[id]?.isOpen ?? false
+        }
         set {
             guard let id = selectedBoardID else { return }
             updateMatePanel(for: id) { $0.isOpen = newValue }
@@ -249,9 +322,12 @@ final class AppStore {
         if let raw = try? Data(contentsOf: url) {
             if let decoded = try? AppStore.decoder.decode(AppData.self, from: raw) {
                 storage = decoded
-                if let known = try? AppStore.encoder.encode(decoded) {
-                    unknownFields = UnknownStoreFields(raw: raw, known: known)
-                }
+                unknownFields = UnknownStoreFields(
+                    raw: raw,
+                    knownTopKeys: Self.knownTopKeys,
+                    knownBoardKeys: Self.knownBoardKeys,
+                    knownCardKeys: Self.knownCardKeys
+                )
             } else {
                 // Never overwrite data we couldn't read: keep a copy next to it.
                 let backup = url.deletingPathExtension()
@@ -262,11 +338,16 @@ final class AppStore {
         } else {
             storage = AppData()
         }
+        rebuildAllIndexes()
         if live.boards.isEmpty { seed() }
         if let panelDefaults = self.panelDefaults { matePanels = MatePanelStates.load(from: panelDefaults) }
         selectedBoardID = live.boards.sorted { $0.sortOrder < $1.sortOrder }.first?.id
         refreshAggregates()
     }
+
+    private nonisolated static let knownTopKeys = Set(AppData.CodingKeys.allCases.map(\.rawValue))
+    private nonisolated static let knownBoardKeys = Set(Board.CodingKeys.allCases.map(\.rawValue))
+    private nonisolated static let knownCardKeys = Set(Card.CodingKeys.allCases.map(\.rawValue))
 
     /// A read-only stand-in for `other`, as it is now: what a hidden board canvas reads so later changes to
     /// the real store don't re-evaluate it. Never saved (nothing mutates it).
@@ -280,6 +361,11 @@ final class AppStore {
         selectedCardID = other.selectedCardID
         agentGroups = other.agentGroups
         needingUserIDs = other.needingUserIDs
+        matePanels = other.matePanels
+        for (id, summary) in other.summaries {
+            summaries[id] = BoardSummary(snapshotOf: summary)
+        }
+        rebuildAllIndexes()
     }
 
     static func defaultFileURL() -> URL {
@@ -309,6 +395,13 @@ final class AppStore {
         return e
     }()
 
+    /// Compact encoder used when `UnknownStoreFields.merged(into:)` will immediately re-parse and pretty-print.
+    private nonisolated static let compactEncoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .iso8601
+        return e
+    }()
+
     nonisolated static let decoder: JSONDecoder = {
         let d = JSONDecoder()
         d.dateDecodingStrategy = .iso8601
@@ -333,6 +426,10 @@ final class AppStore {
     /// The snapshot is taken after the wait, not per call, so a burst of writes doesn't hold an old copy of the
     /// cards that makes every following write copy them all. Writes run one at a time, in order.
     func save() {
+        if batchDepth > 0 {
+            pendingSaveInBatch = true
+            return
+        }
         saveTask?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(300))
@@ -340,10 +437,15 @@ final class AppStore {
             let snapshot = self.storage
             let url = self.fileURL
             let unknown = self.unknownFields
+            let genBox = self.saveGenerationBox
+            let generation = genBox.next()
             let previous = self.writeTask
             self.writeTask = Task.detached(priority: .utility) {
                 await previous?.value
-                if let raw = try? AppStore.encoder.encode(snapshot) {
+                guard genBox.current() == generation else { return }
+                let enc = unknown.isEmpty ? AppStore.encoder : AppStore.compactEncoder
+                if let raw = try? enc.encode(snapshot) {
+                    guard genBox.current() == generation else { return }
                     try? unknown.merged(into: raw).write(to: url, options: .atomic)
                 }
             }
@@ -353,62 +455,355 @@ final class AppStore {
     /// Writes the data now, on this thread (at quit).
     func saveNow() {
         saveTask?.cancel()
-        if let raw = try? AppStore.encoder.encode(live) {
+        _ = saveGenerationBox.next()
+        let enc = unknownFields.isEmpty ? AppStore.encoder : AppStore.compactEncoder
+        if let raw = try? enc.encode(live) {
             try? unknownFields.merged(into: raw).write(to: fileURL, options: .atomic)
         }
+    }
+
+    // MARK: Secondary Indexes
+
+    func ensureIndexes() {
+        guard indexesDirty else { return }
+        rebuildAllIndexes()
+    }
+
+    func rebuildAllIndexes() {
+        rebuildBoardIndexes()
+        rebuildCardIndexes()
+        indexesDirty = false
+    }
+
+    func rebuildBoardIndexes() {
+        boardIndexByID.removeAll(keepingCapacity: true)
+        boardIndexByID.reserveCapacity(storage.boards.count)
+        closedColumnIDsByBoard.removeAll(keepingCapacity: true)
+        doneColumnIDsByBoard.removeAll(keepingCapacity: true)
+        for (i, b) in storage.boards.enumerated() {
+            boardIndexByID[b.id] = i
+            var closed = Set<UUID>()
+            var done = Set<UUID>()
+            for col in b.columns {
+                if col.role == .done {
+                    closed.insert(col.id)
+                    done.insert(col.id)
+                } else if col.role == .canceled {
+                    closed.insert(col.id)
+                }
+            }
+            closedColumnIDsByBoard[b.id] = closed
+            doneColumnIDsByBoard[b.id] = done
+        }
+        sortedBoardsCache = nil
+    }
+
+    func rebuildCardIndexes() {
+        cardIndexByID.removeAll(keepingCapacity: true)
+        cardIndexByID.reserveCapacity(storage.cards.count)
+        cardIDsByBoard.removeAll(keepingCapacity: true)
+        columnCardIDsCache.removeAll(keepingCapacity: true)
+        agentCardIDs.removeAll(keepingCapacity: true)
+        cardIDsByPRURL.removeAll(keepingCapacity: true)
+        cardIDByT3ThreadID.removeAll(keepingCapacity: true)
+        cardIDByRexBlockID.removeAll(keepingCapacity: true)
+        cardIDByRexAgentID.removeAll(keepingCapacity: true)
+
+        for (i, c) in storage.cards.enumerated() {
+            cardIndexByID[c.id] = i
+            guard !c.pendingArchive else { continue }
+            cardIDsByBoard[c.boardID, default: []].append(c.id)
+            if let a = c.agent {
+                agentCardIDs.append(c.id)
+                for pr in a.pullRequests {
+                    var list = cardIDsByPRURL[pr.url] ?? []
+                    if !list.contains(c.id) {
+                        list.append(c.id)
+                        cardIDsByPRURL[pr.url] = list
+                    }
+                }
+                if a.effectiveRuntime == .rex, let rex = a.rex {
+                    cardIDByRexBlockID[rex.blockID] = c.id
+                    cardIDByRexAgentID[rex.agentID] = c.id
+                } else {
+                    cardIDByT3ThreadID[a.threadID] = c.id
+                }
+            }
+        }
+    }
+
+    func indexAppendedCard(_ c: Card, at index: Int) {
+        cardIndexByID[c.id] = index
+        guard !c.pendingArchive else { return }
+        cardIDsByBoard[c.boardID, default: []].append(c.id)
+        if let a = c.agent {
+            agentCardIDs.append(c.id)
+            for pr in a.pullRequests {
+                var list = cardIDsByPRURL[pr.url] ?? []
+                if !list.contains(c.id) {
+                    list.append(c.id)
+                    cardIDsByPRURL[pr.url] = list
+                }
+            }
+            if a.effectiveRuntime == .rex, let rex = a.rex {
+                cardIDByRexBlockID[rex.blockID] = c.id
+                cardIDByRexAgentID[rex.agentID] = c.id
+            } else {
+                cardIDByT3ThreadID[a.threadID] = c.id
+            }
+        }
+    }
+
+    func applyCardIndexUpdates(_ changes: [(index: Int, old: Card, new: Card)]) {
+        var needsFullCardRebuild = false
+        for (_, old, new) in changes {
+            if old.boardID != new.boardID || old.pendingArchive != new.pendingArchive
+                || (old.agent != nil) != (new.agent != nil) {
+                needsFullCardRebuild = true
+                break
+            }
+            if !new.pendingArchive {
+                if old.agent?.pullRequests != new.agent?.pullRequests {
+                    if let oldPRs = old.agent?.pullRequests {
+                        for pr in oldPRs {
+                            if var list = cardIDsByPRURL[pr.url] {
+                                list.removeAll { $0 == old.id }
+                                cardIDsByPRURL[pr.url] = list.isEmpty ? nil : list
+                            }
+                        }
+                    }
+                    if let newPRs = new.agent?.pullRequests {
+                        for pr in newPRs {
+                            var list = cardIDsByPRURL[pr.url] ?? []
+                            if !list.contains(new.id) {
+                                list.append(new.id)
+                                cardIDsByPRURL[pr.url] = list
+                            }
+                        }
+                    }
+                }
+                if old.agent?.threadID != new.agent?.threadID
+                    || old.agent?.runtime != new.agent?.runtime
+                    || old.agent?.rex?.blockID != new.agent?.rex?.blockID
+                    || old.agent?.rex?.agentID != new.agent?.rex?.agentID {
+                    if let oa = old.agent {
+                        if oa.effectiveRuntime == .rex, let rex = oa.rex {
+                            if cardIDByRexBlockID[rex.blockID] == old.id { cardIDByRexBlockID[rex.blockID] = nil }
+                            if cardIDByRexAgentID[rex.agentID] == old.id { cardIDByRexAgentID[rex.agentID] = nil }
+                        } else if cardIDByT3ThreadID[oa.threadID] == old.id {
+                            cardIDByT3ThreadID[oa.threadID] = nil
+                        }
+                    }
+                    if let na = new.agent {
+                        if na.effectiveRuntime == .rex, let rex = na.rex {
+                            cardIDByRexBlockID[rex.blockID] = new.id
+                            cardIDByRexAgentID[rex.agentID] = new.id
+                        } else {
+                            cardIDByT3ThreadID[na.threadID] = new.id
+                        }
+                    }
+                }
+            }
+        }
+        if needsFullCardRebuild {
+            rebuildCardIndexes()
+        }
+    }
+
+    func cachedColumnCardIDs(in boardID: UUID, column columnID: UUID) -> [UUID] {
+        ensureIndexes()
+        if let cols = columnCardIDsCache[boardID] {
+            return cols[columnID] ?? []
+        }
+        let ids = cardIDsByBoard[boardID] ?? []
+        var grouped: [UUID: [(idx: Int, sortOrder: Double, id: UUID)]] = [:]
+        for id in ids {
+            guard let ci = cardIndexByID[id] else { continue }
+            let c = storage.cards[ci]
+            grouped[c.columnID, default: []].append((ci, c.sortOrder, id))
+        }
+        var sorted: [UUID: [UUID]] = [:]
+        sorted.reserveCapacity(grouped.count)
+        for (colID, var entries) in grouped {
+            entries.sort { $0.sortOrder != $1.sortOrder ? $0.sortOrder < $1.sortOrder : $0.idx < $1.idx }
+            sorted[colID] = entries.map(\.id)
+        }
+        columnCardIDsCache[boardID] = sorted
+        return sorted[columnID] ?? []
+    }
+
+    private func sortedBoards() -> SortedBoardsCache {
+        ensureIndexes()
+        if let cache = sortedBoardsCache { return cache }
+        let ordered = storage.boards.sorted { $0.sortOrder < $1.sortOrder }
+        let sortedSections = (storage.sections ?? []).sorted { $0.sortOrder < $1.sortOrder }
+        let sectionSet = Set(sortedSections.map(\.id))
+
+        var allIDs: [UUID] = []
+        allIDs.reserveCapacity(ordered.count)
+        var personalIDs: [UUID] = []
+        var linkedIDs: [UUID] = []
+        var bySection: [UUID: [UUID]] = [:]
+        var completedBoards: [(id: UUID, completedAt: Date)] = []
+        var hasLinear = false
+        var linkedProjectIDs = Set<String>()
+
+        for b in ordered {
+            allIDs.append(b.id)
+            if b.isLinear { hasLinear = true }
+            if let pid = b.linear?.projectID { linkedProjectIDs.insert(pid) }
+            if b.isCompleted {
+                completedBoards.append((b.id, b.completedAt ?? .distantPast))
+            } else if let sid = b.sectionID, sectionSet.contains(sid) {
+                bySection[sid, default: []].append(b.id)
+            } else if b.isLinear {
+                linkedIDs.append(b.id)
+            } else {
+                personalIDs.append(b.id)
+            }
+        }
+        completedBoards.sort { $0.completedAt > $1.completedAt }
+        let cache = SortedBoardsCache(
+            allIDs: allIDs,
+            personalIDs: personalIDs,
+            linkedIDs: linkedIDs,
+            bySection: bySection,
+            completedIDs: completedBoards.map(\.id),
+            hasLinear: hasLinear,
+            linkedProjectIDs: linkedProjectIDs,
+            sections: sortedSections
+        )
+        sortedBoardsCache = cache
+        return cache
+    }
+
+    /// Sort order to place a new card at the end of `columnID` in O(1) without sorting or tracking card signals.
+    func bottomSortOrder(in boardID: UUID, column columnID: UUID) -> Double {
+        let ids = cachedColumnCardIDs(in: boardID, column: columnID)
+        guard let lastID = ids.last, let ci = cardIndexByID[lastID] else { return 0 }
+        return storage.cards[ci].sortOrder + 1
+    }
+
+    /// Sort order to place a card at the top of `columnID` in O(1) amortized.
+    func topSortOrder(in boardID: UUID, column columnID: UUID, excluding: UUID? = nil) -> Double {
+        let ids = cachedColumnCardIDs(in: boardID, column: columnID)
+        for id in ids where id != excluding {
+            if let ci = cardIndexByID[id] { return storage.cards[ci].sortOrder - 1 }
+        }
+        return 0
+    }
+
+    /// Active (non-pendingArchive) cards on `boardID` keyed by id, without registering per-card view observation.
+    func activeCardMap(in boardID: UUID) -> [UUID: Card] {
+        ensureIndexes()
+        let ids = cardIDsByBoard[boardID] ?? []
+        var map: [UUID: Card] = [:]
+        map.reserveCapacity(ids.count)
+        for id in ids {
+            if let ci = cardIndexByID[id] { map[id] = storage.cards[ci] }
+        }
+        return map
+    }
+
+    /// Untracked O(1) lookups for services (AgentMonitor, MCPTools, LinearSync).
+    func boardIndex(for id: UUID) -> Int? {
+        ensureIndexes()
+        return boardIndexByID[id]
+    }
+
+    func cardIndex(for id: UUID) -> Int? {
+        ensureIndexes()
+        return cardIndexByID[id]
+    }
+
+    func cardWithT3Thread(_ threadID: String) -> Card? {
+        ensureIndexes()
+        guard let id = cardIDByT3ThreadID[threadID], let ci = cardIndexByID[id] else { return nil }
+        return storage.cards[ci]
+    }
+
+    func cardWithRexBlock(_ blockID: String) -> Card? {
+        ensureIndexes()
+        guard let id = cardIDByRexBlockID[blockID], let ci = cardIndexByID[id] else { return nil }
+        return storage.cards[ci]
+    }
+
+    func cardWithRexAgent(_ agentID: String) -> Card? {
+        ensureIndexes()
+        guard let id = cardIDByRexAgentID[agentID], let ci = cardIndexByID[id] else { return nil }
+        return storage.cards[ci]
+    }
+
+    func cardsWithPR(_ url: String) -> [Card] {
+        ensureIndexes()
+        guard let ids = cardIDsByPRURL[url] else { return [] }
+        return ids.compactMap { cardIndexByID[$0].map { storage.cards[$0] } }
+    }
+
+    func isClosedColumn(_ columnID: UUID, on boardID: UUID) -> Bool {
+        ensureIndexes()
+        return closedColumnIDsByBoard[boardID]?.contains(columnID) ?? false
+    }
+
+    func doneColumnIDs(for boardID: UUID) -> Set<UUID> {
+        ensureIndexes()
+        return doneColumnIDsByBoard[boardID] ?? []
     }
 
     // MARK: Queries
 
     var boards: [Board] {
         boardListSignal.track()
-        let list = storage.boards.sorted { $0.sortOrder < $1.sortOrder }
-        for b in list { boardSignal(b.id).track() }
+        let ids = sortedBoards().allIDs
+        var list: [Board] = []
+        list.reserveCapacity(ids.count)
+        for id in ids {
+            boardSignal(id).track()
+            if let bi = boardIndexByID[id] { list.append(storage.boards[bi]) }
+        }
         return list
     }
 
     /// Every board's id, in order: tracks only membership and order, not any board's contents.
     var allBoardIDs: [UUID] {
         boardListSignal.track()
-        return storage.boards.sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
+        return sortedBoards().allIDs
     }
 
     /// The open boards outside any section, in order, personal or linked, as ids: tracks only membership/order changes.
     func boardIDs(linked: Bool) -> [UUID] {
         boardListSignal.track()
-        let sections = Set((storage.sections ?? []).map(\.id))
-        return storage.boards.sorted { $0.sortOrder < $1.sortOrder }
-            .filter { !$0.isCompleted && $0.isLinear == linked && !($0.sectionID.map(sections.contains) ?? false) }.map(\.id)
+        let cache = sortedBoards()
+        return linked ? cache.linkedIDs : cache.personalIDs
     }
 
     /// Completed boards from every section, the latest completed first.
     var completedBoardIDs: [UUID] {
         boardListSignal.track()
-        return storage.boards.filter(\.isCompleted)
-            .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }.map(\.id)
+        return sortedBoards().completedIDs
     }
 
     var hasLinearBoards: Bool {
         boardListSignal.track()
-        return storage.boards.contains(where: \.isLinear)
+        return sortedBoards().hasLinear
     }
 
     /// The Linear projects boards mirror. A board's project is set when it's made, so this tracks only board membership.
     var linkedLinearProjectIDs: Set<String> {
         boardListSignal.track()
-        return Set(storage.boards.compactMap { $0.linear?.projectID })
+        return sortedBoards().linkedProjectIDs
     }
 
     /// The user's sidebar sections, in order.
     var sections: [BoardSection] {
         boardListSignal.track()
-        return (storage.sections ?? []).sorted { $0.sortOrder < $1.sortOrder }
+        return sortedBoards().sections
     }
 
     /// The section's open boards; completed ones are in `completedBoardIDs`.
     func boardIDs(inSection id: UUID) -> [UUID] {
         boardListSignal.track()
-        return storage.boards.sorted { $0.sortOrder < $1.sortOrder }.filter { !$0.isCompleted && $0.sectionID == id }.map(\.id)
+        return sortedBoards().bySection[id] ?? []
     }
 
     @discardableResult
@@ -437,7 +832,7 @@ final class AppStore {
     /// Puts a board in `sectionID` (nil: under Boards / Linear) just before `before`, or last. Ordering is kept
     /// per visible group, so only that group's order changes.
     func moveBoard(_ boardID: UUID, toSection sectionID: UUID?, before: UUID? = nil) {
-        guard let i = live.boards.firstIndex(where: { $0.id == boardID }), boardID != before else { return }
+        guard let i = boardIndex(for: boardID), boardID != before else { return }
         batch {
             live.boards[i].sectionID = sectionID
             let moved = live.boards[i]
@@ -446,11 +841,15 @@ final class AppStore {
                 if let sectionID { return b.sectionID == sectionID }
                 return b.isLinear == moved.isLinear && !(b.sectionID.map(sections.contains) ?? false)
             }
-            var ids = live.boards.sorted { $0.sortOrder < $1.sortOrder }.filter { group($0) && $0.id != boardID }.map(\.id)
-            let at = before.flatMap { ids.firstIndex(of: $0) } ?? ids.count
-            ids.insert(boardID, at: at)
-            for (n, id) in ids.enumerated() {
-                if let j = live.boards.firstIndex(where: { $0.id == id }) { live.boards[j].sortOrder = Double(n) }
+            var entries: [(index: Int, sortOrder: Double, id: UUID)] = []
+            for (idx, b) in live.boards.enumerated() where group(b) && b.id != boardID {
+                entries.append((idx, b.sortOrder, b.id))
+            }
+            entries.sort { $0.sortOrder < $1.sortOrder }
+            let at = before.flatMap { bid in entries.firstIndex { $0.id == bid } } ?? entries.count
+            entries.insert((i, moved.sortOrder, boardID), at: at)
+            for (n, entry) in entries.enumerated() {
+                live.boards[entry.index].sortOrder = Double(n)
             }
         }
         save()
@@ -469,80 +868,112 @@ final class AppStore {
 
     /// Marks the board completed (keeping the first completion time) or reopens it.
     func setCompleted(_ completed: Bool, boardID: UUID) {
-        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        guard let i = boardIndex(for: boardID) else { return }
         live.boards[i].completedAt = completed ? (live.boards[i].completedAt ?? .now) : nil
         save()
     }
 
     func setSection(_ sectionID: UUID?, forBoard boardID: UUID) {
-        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        guard let i = boardIndex(for: boardID) else { return }
         live.boards[i].sectionID = sectionID
         save()
     }
 
     func board(_ id: UUID?) -> Board? {
         guard let id else { return nil }
-        guard let b = storage.boards.first(where: { $0.id == id }) else { boardListSignal.track(); return nil }
+        ensureIndexes()
+        guard let bi = boardIndexByID[id] else { boardListSignal.track(); return nil }
         boardSignal(id).track()
-        return b
+        return storage.boards[bi]
     }
 
     func card(_ id: UUID?) -> Card? {
         guard let id else { return nil }
-        guard let c = storage.cards.first(where: { $0.id == id }) else { cardSetSignal.track(); return nil }
+        ensureIndexes()
+        guard let ci = cardIndexByID[id] else { cardSetSignal.track(); return nil }
         cardSignal(id).track()
-        return c
+        return storage.cards[ci]
     }
 
     /// The ids of a column's cards in order: tracks only the board's card layout, not the cards themselves.
     func cardIDs(in boardID: UUID, column columnID: UUID) -> [UUID] {
         layoutSignal(boardID).track()
-        return storage.cards
-            .filter { $0.boardID == boardID && $0.columnID == columnID && !$0.pendingArchive }
-            .sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
+        return cachedColumnCardIDs(in: boardID, column: columnID)
     }
 
     /// `cardIDs(in:column:)` with only `missionID`'s cards (nil: all). Still tracks only the layout: a card joining or
     /// leaving a mission counts as a layout change (see `publishChanges`).
     func cardIDs(in boardID: UUID, column columnID: UUID, mission missionID: UUID?) -> [UUID] {
-        guard missionID != nil else { return cardIDs(in: boardID, column: columnID) }
+        guard let missionID else { return cardIDs(in: boardID, column: columnID) }
         layoutSignal(boardID).track()
-        let list = storage.cards.filter { $0.boardID == boardID && $0.columnID == columnID && !$0.pendingArchive }
-        return Missions.filter(cards: list, missionID: missionID).sorted { $0.sortOrder < $1.sortOrder }.map(\.id)
+        let ids = cachedColumnCardIDs(in: boardID, column: columnID)
+        var filtered: [UUID] = []
+        for id in ids {
+            if let ci = cardIndexByID[id], storage.cards[ci].missionID == missionID {
+                filtered.append(id)
+            }
+        }
+        return filtered
     }
 
     func cards(in boardID: UUID, column columnID: UUID) -> [Card] {
         layoutSignal(boardID).track()
-        let list = storage.cards
-            .filter { $0.boardID == boardID && $0.columnID == columnID && !$0.pendingArchive }
-            .sorted { $0.sortOrder < $1.sortOrder }
-        for c in list { cardSignal(c.id).track() }
+        let ids = cachedColumnCardIDs(in: boardID, column: columnID)
+        var list: [Card] = []
+        list.reserveCapacity(ids.count)
+        for id in ids {
+            if let ci = cardIndexByID[id] {
+                cardSignal(id).track()
+                list.append(storage.cards[ci])
+            }
+        }
         return list
     }
 
     func cards(in boardID: UUID) -> [Card] {
         layoutSignal(boardID).track()
-        let list = storage.cards.filter { $0.boardID == boardID && !$0.pendingArchive }
-        for c in list { cardSignal(c.id).track() }
+        ensureIndexes()
+        let ids = cardIDsByBoard[boardID] ?? []
+        var list: [Card] = []
+        list.reserveCapacity(ids.count)
+        for id in ids {
+            if let ci = cardIndexByID[id] {
+                cardSignal(id).track()
+                list.append(storage.cards[ci])
+            }
+        }
         return list
     }
 
     var cardsWithAgents: [Card] {
         access(keyPath: \.data)
-        return live.cards.filter { $0.agent != nil && !$0.pendingArchive }
+        ensureIndexes()
+        var list: [Card] = []
+        list.reserveCapacity(agentCardIDs.count)
+        for id in agentCardIDs {
+            if let ci = cardIndexByID[id] { list.append(storage.cards[ci]) }
+        }
+        return list
     }
 
-    /// The first agent card (not pending archive) with the PR `url`. Scans in place: `cardsWithAgents` copies every
-    /// agent card, which adds up when each of a few hundred fetched PRs looks up its card.
+    /// The first agent card (not pending archive) with the PR `url`, in O(1) via `cardIDsByPRURL`.
     func cardWithPR(_ url: String) -> Card? {
         access(keyPath: \.data)
-        return storage.cards.first { c in
-            !c.pendingArchive && c.agent?.pullRequests.contains { $0.url == url } == true
-        }
+        ensureIndexes()
+        guard let id = cardIDsByPRURL[url]?.first, let ci = cardIndexByID[id] else { return nil }
+        return storage.cards[ci]
     }
 
     var cardsNeedingInput: [Card] {
-        cardsWithAgents.filter { $0.agent?.needsInput == true }
+        access(keyPath: \.data)
+        ensureIndexes()
+        var list: [Card] = []
+        for id in agentCardIDs {
+            if let ci = cardIndexByID[id], storage.cards[ci].agent?.needsInput == true {
+                list.append(storage.cards[ci])
+            }
+        }
+        return list
     }
 
     /// The card's agent finished and handed the work back (see `Board.awaitsUser(_:)`).
@@ -581,8 +1012,24 @@ final class AppStore {
     /// Cards the sidebar lists under Agents: running, held by T3 for background work (a PR watch, an awaited
     /// session…), waiting on the user, or done with an open PR to review.
     var agentCardsInFlight: [Card] {
-        cardsWithAgents.filter { $0.agent?.isWorking == true || needsUser($0) || isToReview($0)
-            || $0.agent?.hasUnreadFinish() == true }
+        access(keyPath: \.data)
+        ensureIndexes()
+        let now = Date.now
+        var out: [Card] = []
+        for id in agentCardIDs {
+            guard let ci = cardIndexByID[id] else { continue }
+            let c = storage.cards[ci]
+            guard let a = c.agent else { continue }
+            let isOpenOnBoard = closedColumnIDsByBoard[c.boardID].map { !$0.contains(c.columnID) } ?? false
+            let inFlight = a.isWorking
+                || (isOpenOnBoard && a.hasFailed)
+                || a.needsInput
+                || (isOpenOnBoard && a.finishedAwaitingUser)
+                || (isOpenOnBoard && a.hasOpenPR && !a.isWorking && !a.needsInput && !a.isSettled)
+                || a.hasUnreadFinish(now: now)
+            if inFlight { out.append(c) }
+        }
+        return out
     }
 
     /// What an in-flight agent is up to, in the order the sidebar groups them (most urgent first).
@@ -627,44 +1074,112 @@ final class AppStore {
     /// Mark every card in Recently Finished as seen ("Clear All" in the sidebar). Returns how many it cleared.
     @discardableResult
     func markAllFinishesRead() -> Int {
-        let ids = cardsWithAgents.filter { agentGroup($0) == .recentlyFinished }.map(\.id)
-        batch { for id in ids { markFinishRead(cardID: id) } }
-        return ids.count
+        ensureIndexes()
+        let now = Date.now
+        var indices = Set<Int>()
+        for id in agentCardIDs {
+            guard let ci = cardIndexByID[id] else { continue }
+            let card = storage.cards[ci]
+            guard let a = card.agent else { continue }
+            let isOpenOnBoard = closedColumnIDsByBoard[card.boardID].map { !$0.contains(card.columnID) } ?? false
+            let hasFailed = isOpenOnBoard && a.hasFailed
+            let awaits = isOpenOnBoard && a.finishedAwaitingUser
+            let toReview = isOpenOnBoard && a.hasOpenPR && !a.isWorking && !a.needsInput && !a.isSettled
+            if !hasFailed && !a.needsInput && !awaits && !toReview && !a.status.isActive && !a.isBackgroundWorking
+                && a.hasUnreadFinish(now: now) {
+                indices.insert(ci)
+            }
+        }
+        guard !indices.isEmpty else { return 0 }
+        writeCards(at: indices) { cards in
+            for ci in indices {
+                cards[ci].agent?.finishAckedAt = now
+            }
+        }
+        save()
+        return indices.count
     }
 
     /// T3's latest finish and visit times for each agent card; saves only when something changed.
-    /// One batch: every poll diffs the cards once, not twice per changed card.
+    /// Uses `writeCards` so untouched boards and cards are never diffed.
     func applyT3Visits(_ visits: [String: T3Visits.Visit]) {
-        let changed = batch { () -> Bool in
-            var changed = false
-            for i in live.cards.indices {
-                guard var a = live.cards[i].agent, let v = visits[a.threadID] else { continue }
-                if a.lastFinishedAt != v.finishedAt || a.lastVisitedAt != v.visitedAt {
-                    a.lastFinishedAt = v.finishedAt
-                    a.lastVisitedAt = v.visitedAt
-                    live.cards[i].agent = a
-                    changed = true
-                }
+        guard !visits.isEmpty else { return }
+        ensureIndexes()
+        var indices = Set<Int>()
+        for id in agentCardIDs {
+            guard let ci = cardIndexByID[id], let a = storage.cards[ci].agent,
+                  let v = visits[a.threadID] else { continue }
+            if a.lastFinishedAt != v.finishedAt || a.lastVisitedAt != v.visitedAt {
+                indices.insert(ci)
             }
-            return changed
         }
-        if changed { save() }
+        guard !indices.isEmpty else { return }
+        writeCards(at: indices) { cards in
+            for ci in indices {
+                guard var a = cards[ci].agent, let v = visits[a.threadID] else { continue }
+                a.lastFinishedAt = v.finishedAt
+                a.lastVisitedAt = v.visitedAt
+                cards[ci].agent = a
+            }
+        }
+        save()
     }
 
-    /// `agentCardsInFlight` by group, empty groups left out.
+    /// `agentCardsInFlight` by group, empty groups left out. Single O(A) pass over `agentCardIDs`.
     var agentCardsByGroup: [(group: AgentGroup, cards: [Card])] {
-        let cards = agentCardsInFlight
-        return AgentGroup.allCases.compactMap { g in
-            let these = cards.filter { agentGroup($0) == g }
-            return these.isEmpty ? nil : (g, these)
+        access(keyPath: \.data)
+        ensureIndexes()
+        let now = Date.now
+        var byGroup: [AgentGroup: [Card]] = [:]
+        for id in agentCardIDs {
+            guard let ci = cardIndexByID[id] else { continue }
+            let card = storage.cards[ci]
+            guard let a = card.agent else { continue }
+            let isOpenOnBoard = closedColumnIDsByBoard[card.boardID].map { !$0.contains(card.columnID) } ?? false
+            let group: AgentGroup?
+            if isOpenOnBoard && a.hasFailed {
+                group = .failed
+            } else if a.needsInput {
+                group = .needsInput
+            } else if isOpenOnBoard && a.finishedAwaitingUser {
+                group = .yourTurn
+            } else if isOpenOnBoard && a.hasOpenPR && !a.isWorking && !a.isSettled {
+                group = .toReview
+            } else if a.status.isActive {
+                group = .running
+            } else if a.isBackgroundWorking {
+                group = .background
+            } else if a.hasUnreadFinish(now: now) {
+                group = .recentlyFinished
+            } else {
+                group = nil
+            }
+            if let group { byGroup[group, default: []].append(card) }
         }
+        return AgentGroup.allCases.compactMap { g in byGroup[g].map { (g, $0) } }
     }
 
-    /// Every card waiting on the user across boards: failed, needs input, then "your turn".
+    /// Every card waiting on the user across boards: failed, needs input, then "your turn". Single O(A) pass.
     var cardsNeedingUser: [Card] {
-        let failed = cardsWithAgents.filter { hasFailedAgent($0) }
-        let input = cardsNeedingInput.filter { !hasFailedAgent($0) }
-        return failed + input + cardsWithAgents.filter { awaitsUser($0) }
+        access(keyPath: \.data)
+        ensureIndexes()
+        var failed: [Card] = [], input: [Card] = [], turn: [Card] = []
+        for id in agentCardIDs {
+            guard let ci = cardIndexByID[id] else { continue }
+            let card = storage.cards[ci]
+            guard let a = card.agent else { continue }
+            let isOpenOnBoard = closedColumnIDsByBoard[card.boardID].map { !$0.contains(card.columnID) } ?? false
+            let isFailed = isOpenOnBoard && a.hasFailed
+            if isFailed {
+                failed.append(card)
+            } else if a.needsInput {
+                input.append(card)
+            }
+            if isOpenOnBoard && a.finishedAwaitingUser {
+                turn.append(card)
+            }
+        }
+        return failed + input + turn
     }
 
     // MARK: Boards
@@ -701,7 +1216,21 @@ final class AppStore {
     /// which also takes them off the deleted list.
     func addDueIssues(_ issues: [LinearIssueDetail], boardID: UUID, includeDismissed: Bool = false) -> [Card] {
         guard let board = board(boardID) else { return [] }
-        let have = Set(live.cards.filter { $0.boardID == boardID }.compactMap { $0.linearIssue?.issueID })
+        ensureIndexes()
+        var have = Set<String>()
+        var nextOrder = 0.0
+        for id in (cardIDsByBoard[boardID] ?? []) {
+            if let ci = cardIndexByID[id] {
+                let c = storage.cards[ci]
+                if let iid = c.linearIssue?.issueID { have.insert(iid) }
+                if c.sortOrder >= nextOrder { nextOrder = c.sortOrder + 1 }
+            }
+        }
+        // Also check pendingArchive cards on this board so tombstones aren't re-added.
+        for c in storage.cards where c.boardID == boardID && c.pendingArchive {
+            if let iid = c.linearIssue?.issueID { have.insert(iid) }
+            if c.sortOrder >= nextOrder { nextOrder = c.sortOrder + 1 }
+        }
         let dismissed = Set(board.dueToday?.dismissedIssueIDs ?? [])
         func rank(_ p: Int) -> Int { p == 0 ? 5 : p } // Linear: 1 urgent … 4 low, 0 none
         let fresh = issues.filter { !have.contains($0.id) && (includeDismissed || !dismissed.contains($0.id)) }
@@ -709,23 +1238,23 @@ final class AppStore {
         var added: [Card] = []
         batch {
             for issue in fresh {
-                let order = (live.cards.filter { $0.boardID == boardID }.map(\.sortOrder).max() ?? -1) + 1
-                guard let card = try? LinearImport.card(from: issue, board: board, columnID: DueToday.column(for: issue, in: board), sortOrder: order) else { continue }
+                guard let card = try? LinearImport.card(from: issue, board: board, columnID: DueToday.column(for: issue, in: board), sortOrder: nextOrder) else { continue }
+                nextOrder += 1
                 live.cards.append(card)
                 added.append(card)
             }
-        }
-        if includeDismissed, !dismissed.isEmpty, let bi = live.boards.firstIndex(where: { $0.id == boardID }) {
-            let back = Set(added.compactMap { $0.linearIssue?.issueID })
-            let rest = (live.boards[bi].dueToday?.dismissedIssueIDs ?? []).filter { !back.contains($0) }
-            live.boards[bi].dueToday?.dismissedIssueIDs = rest.isEmpty ? nil : rest
+            if includeDismissed, !dismissed.isEmpty, let bi = boardIndex(for: boardID) {
+                let back = Set(added.compactMap { $0.linearIssue?.issueID })
+                let rest = (live.boards[bi].dueToday?.dismissedIssueIDs ?? []).filter { !back.contains($0) }
+                live.boards[bi].dueToday?.dismissedIssueIDs = rest.isEmpty ? nil : rest
+            }
         }
         if !added.isEmpty { save() }
         return added
     }
 
     func updateBoard(_ board: Board) {
-        guard let i = live.boards.firstIndex(where: { $0.id == board.id }) else { return }
+        guard let i = boardIndex(for: board.id) else { return }
         let oldIcon = live.boards[i].icon
         live.boards[i] = board
         removeIconFile(replaced: oldIcon, by: board.icon)
@@ -779,7 +1308,7 @@ final class AppStore {
 
     /// Change a board's missions. Saves only when something changed.
     func updateMissions(boardID: UUID, _ change: (inout [Mission]) -> Void) {
-        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        guard let i = boardIndex(for: boardID) else { return }
         var list = live.boards[i].missions ?? []
         let before = list
         change(&list)
@@ -787,12 +1316,15 @@ final class AppStore {
         live.boards[i].missions = list.isEmpty ? nil : list
         save()
         // A mission mirrored to a Linear milestone changed what Linear shows (or whether it syncs yet): push soon.
-        if live.boards[i].linear?.projectID != nil, list.contains(where: { m in
-            guard m.syncToLinear else { return false }
-            guard let old = before.first(where: { $0.id == m.id }) else { return true }
-            return old.title != m.title || old.goal != m.goal || old.phase != m.phase
-        }) {
-            onLocalLinearChange?()
+        if live.boards[i].linear?.projectID != nil {
+            let beforeByID = Dictionary(before.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            if list.contains(where: { m in
+                guard m.syncToLinear else { return false }
+                guard let old = beforeByID[m.id] else { return true }
+                return old.title != m.title || old.goal != m.goal || old.phase != m.phase
+            }) {
+                onLocalLinearChange?()
+            }
         }
         // A done or cancelled mission stops filtering the board.
         let open = Missions.filterable(list)
@@ -906,6 +1438,7 @@ final class AppStore {
         if let favorite { canvas.favorite = favorite ? true : nil }
         try FileManager.default.createDirectory(at: canvasesDirectory, withIntermediateDirectories: true)
         try Data(html.utf8).write(to: canvasesDirectory.appendingPathComponent("\(canvas.id).html"), options: .atomic)
+        canvasHTMLCache[canvas.id] = html
         if let existing { list[existing] = canvas } else { list.append(canvas) }
         live.boards[i].localCanvases = list
         save()
@@ -914,7 +1447,7 @@ final class AppStore {
 
     /// Mark a canvas as one of the board's main canvases, or not. Its version and update time stay.
     func setCanvasFavorite(_ favorite: Bool, id: String, boardID: UUID) {
-        guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
+        guard let i = boardIndex(for: boardID),
               let c = live.boards[i].boardCanvases.firstIndex(where: { $0.id == id }),
               live.boards[i].boardCanvases[c].isFavorite != favorite else { return }
         var list = live.boards[i].boardCanvases
@@ -925,7 +1458,12 @@ final class AppStore {
 
     func canvasHTML(id: String) -> String? {
         guard MateCanvas.isValidID(id) else { return nil }
-        return try? String(contentsOf: canvasesDirectory.appendingPathComponent("\(id).html"), encoding: .utf8)
+        if let cached = canvasHTMLCache[id] { return cached }
+        guard let html = try? String(contentsOf: canvasesDirectory.appendingPathComponent("\(id).html"), encoding: .utf8) else {
+            return nil
+        }
+        canvasHTMLCache[id] = html
+        return html
     }
 
     /// Makes `canvasID` the mission's canvas (nil unlinks it).
@@ -938,23 +1476,24 @@ final class AppStore {
     }
 
     func deleteCanvas(id: String, from boardID: UUID) {
-        guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
+        guard let i = boardIndex(for: boardID),
               live.boards[i].boardCanvases.contains(where: { $0.id == id }) else { return }
         let list = live.boards[i].boardCanvases.filter { $0.id != id }
         live.boards[i].localCanvases = list.isEmpty ? nil : list
+        canvasHTMLCache[id] = nil
         try? FileManager.default.removeItem(at: canvasesDirectory.appendingPathComponent("\(id).html"))
         save()
     }
 
     func setPRLabelError(_ error: String?, for boardID: UUID) {
-        guard let i = live.boards.firstIndex(where: { $0.id == boardID }), live.boards[i].prLabelError != error else { return }
+        guard let i = boardIndex(for: boardID), live.boards[i].prLabelError != error else { return }
         live.boards[i].prLabelError = error
         save()
     }
 
     /// Set a card's PR labels: nil uses the board's, empty means none. Replaces any legacy extra labels.
     func setPRLabelOverride(_ labels: [String]?, cardID: UUID) {
-        guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        guard let i = cardIndex(for: cardID) else { return }
         let new = labels.map(PRLabelLogic.normalize)
         guard live.cards[i].prLabelOverride != new || live.cards[i].prLabels != nil else { return }
         writeCard(at: i) { $0.prLabelOverride = new; $0.prLabels = nil }
@@ -963,7 +1502,7 @@ final class AppStore {
 
     /// Remember that a card's PR got its labels.
     func markPRLabelled(_ url: String, cardID: UUID) {
-        guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        guard let i = cardIndex(for: cardID) else { return }
         var list = live.cards[i].labelledPRs ?? []
         guard !list.contains(url) else { return }
         list.append(url)
@@ -1010,13 +1549,17 @@ final class AppStore {
     /// Records that the board's mate or minion `threadID` has been told about instructions up to `version`.
     /// Does nothing when the thread is no longer the board's mate or minion.
     func setInstructionsVersion(_ version: Int, threadID: String, boardID: UUID) {
-        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        guard let i = boardIndex(for: boardID) else { return }
         var changed = false
         if live.boards[i].mate?.threadID == threadID { live.boards[i].mate?.instructionsVersion = version; changed = true }
         if live.boards[i].minion?.threadID == threadID { live.boards[i].minion?.instructionsVersion = version; changed = true }
         if var list = live.boards[i].missions {
+            var missionsChanged = false
             for k in list.indices where list[k].mate?.threadID == threadID {
                 list[k].mate?.instructionsVersion = version
+                missionsChanged = true
+            }
+            if missionsChanged {
                 live.boards[i].missions = list
                 changed = true
             }
@@ -1142,8 +1685,15 @@ final class AppStore {
         }
         if selectedBoardID == id { selectedBoardID = boards.first?.id }
         if matePanels[id] != nil {
-            changeMatePanels { matePanels[id] = nil }
+            matePanels[id] = nil
+            if let signals = matePanelSignals.removeValue(forKey: id) {
+                signals.state.bump()
+                signals.width.bump()
+                signals.isOpen.bump()
+            }
             if let panelDefaults { MatePanelStates.save(matePanels, to: panelDefaults) }
+        } else {
+            matePanelSignals[id] = nil
         }
         save()
     }
@@ -1152,8 +1702,9 @@ final class AppStore {
         var ordered = boards
         ordered.move(fromOffsets: source, toOffset: destination)
         batch {
+            let idxByID = Dictionary(live.boards.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
             for (i, b) in ordered.enumerated() {
-                if let j = live.boards.firstIndex(where: { $0.id == b.id }) { live.boards[j].sortOrder = Double(i) }
+                if let j = idxByID[b.id] { live.boards[j].sortOrder = Double(i) }
             }
         }
         save()
@@ -1213,12 +1764,12 @@ final class AppStore {
         guard let board = board(boardID) else { return nil }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        let maxOrder = cards(in: boardID, column: columnID).map(\.sortOrder).max() ?? -1
+        let nextOrder = bottomSortOrder(in: boardID, column: columnID)
         var card = Card(boardID: boardID, columnID: columnID, title: trimmed, notes: notes,
-                        priority: priority, sortOrder: maxOrder + 1)
+                        priority: priority, sortOrder: nextOrder)
         if board.isLinear && localOnly { card.localOnly = true }
         card.dirty = Self.syncs(card, board)
-        live.cards.append(card)
+        appendCardDirect(card)
         touched(board, syncing: card.dirty)
         return card
     }
@@ -1408,22 +1959,23 @@ final class AppStore {
 
     /// Replace a card with an edited copy (from the detail view).
     func updateCard(_ card: Card) {
-        guard let i = live.cards.firstIndex(where: { $0.id == card.id }) else { return }
-        let old = live.cards[i]
+        guard let i = cardIndex(for: card.id) else { return }
+        let old = storage.cards[i]
         var c = card
         // Only addCard and createLinearTicket set this: a stale copy must not make a synced card local again.
         c.localOnly = old.localOnly
         let contentChanged = old.title != c.title || old.notes != c.notes || old.priority != c.priority
             || old.dueDate != c.dueDate || old.columnID != c.columnID
         if old.columnID != c.columnID {
-            c.sortOrder = Self.topSortOrder(live.cards, boardID: c.boardID, columnID: c.columnID, excluding: c.id)
+            c.sortOrder = topSortOrder(in: c.boardID, column: c.columnID, excluding: c.id)
         }
+        let b = board(c.boardID)
         if contentChanged {
             c.updatedAt = .now
-            if Self.syncs(c, board(c.boardID)) { c.dirty = true }
+            if Self.syncs(c, b) { c.dirty = true }
         }
         writeCard(at: i) { $0 = c }
-        if contentChanged, let b = board(c.boardID) { touched(b, syncing: c.dirty) } else { save() }
+        if contentChanged, let b { touched(b, syncing: c.dirty) } else { save() }
     }
 
     /// Sets a card's title from a one-line field: pasted line breaks become spaces, and an empty title is ignored.
@@ -1441,28 +1993,40 @@ final class AppStore {
     /// Auto-moves, Linear pulls and MCP moves leave that alone.
     func moveCard(_ cardID: UUID, toColumn columnID: UUID, before beforeCardID: UUID? = nil,
                   byUser: Bool = false, dropped: Bool = false, by: String? = nil) {
-        guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
-        let boardID = live.cards[i].boardID
-        let fromColumn = live.cards[i].columnID
+        guard let i = cardIndex(for: cardID) else { return }
+        let boardID = storage.cards[i].boardID
+        let fromColumn = storage.cards[i].columnID
         let cardBoard = self.board(boardID)
         // Only this card and, when it's placed among them, its new column's cards change: published as such
         // (`writeCards`), not by diffing every card.
         let placing = fromColumn == columnID || dropped
         var indices: Set<Int> = [i]
+        var orderedColumnIndices: [Int] = []
         if placing {
-            for (j, c) in storage.cards.enumerated()
-            where c.boardID == boardID && c.columnID == columnID && !c.pendingArchive { indices.insert(j) }
+            let colIDs = cachedColumnCardIDs(in: boardID, column: columnID)
+            orderedColumnIndices.reserveCapacity(colIDs.count)
+            for id in colIDs {
+                if let j = cardIndexByID[id] {
+                    indices.insert(j)
+                    if j != i { orderedColumnIndices.append(j) }
+                }
+            }
         }
+        let targetTopOrder = placing ? 0 : topSortOrder(in: boardID, column: columnID, excluding: cardID)
         var syncs = false
         writeCards(at: indices) { cards in
             if !placing {
-                cards[i].sortOrder = Self.topSortOrder(cards, boardID: boardID, columnID: columnID, excluding: cardID)
+                cards[i].sortOrder = targetTopOrder
             } else {
-                var siblings = indices.filter { $0 != i }.sorted().map { cards[$0] }.sorted { $0.sortOrder < $1.sortOrder }
-                let insertAt = beforeCardID.flatMap { id in siblings.firstIndex { $0.id == id } } ?? siblings.count
-                siblings.insert(cards[i], at: insertAt)
-                for (n, s) in siblings.enumerated() {
-                    if let j = indices.first(where: { cards[$0].id == s.id }) { cards[j].sortOrder = Double(n) }
+                orderedColumnIndices.sort {
+                    let a = cards[$0].sortOrder, b = cards[$1].sortOrder
+                    return a != b ? a < b : $0 < $1
+                }
+                let insertAt = beforeCardID.flatMap { bid in orderedColumnIndices.firstIndex { cards[$0].id == bid } }
+                    ?? orderedColumnIndices.count
+                orderedColumnIndices.insert(i, at: insertAt)
+                for (n, idx) in orderedColumnIndices.enumerated() {
+                    cards[idx].sortOrder = Double(n)
                 }
             }
             guard fromColumn != columnID else { return }
@@ -1479,7 +2043,7 @@ final class AppStore {
         }
         guard fromColumn != columnID else { save(); return }
         if let b = cardBoard { touched(b, syncing: syncs) }
-        if !syncs, let b = cardBoard, !b.isLinear, live.cards[i].linear == nil, let ref = live.cards[i].importedFrom,
+        if !syncs, let b = cardBoard, !b.isLinear, storage.cards[i].linear == nil, let ref = storage.cards[i].importedFrom,
            let column = b.columns.first(where: { $0.id == columnID }) {
             onReferencedIssueMoved?(ref, column.role, column.name)
         }
@@ -1501,7 +2065,7 @@ final class AppStore {
 
     /// A card reopened out of Done (its thread was unsettled): auto-move turns off, so only the user puts it back in Done.
     func stopAutoMoveAfterReopen(cardID: UUID) {
-        guard let i = live.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        guard let i = cardIndex(for: cardID) else { return }
         writeCard(at: i) { $0.autoMove = false; $0.autoMoveOffByMove = true }
         save()
     }
@@ -1551,16 +2115,16 @@ final class AppStore {
     }
 
     func deleteCard(_ id: UUID) {
-        guard let i = live.cards.firstIndex(where: { $0.id == id }) else { return }
+        guard let i = cardIndex(for: id) else { return }
         // A ticket the user removes from a Due Today board stays off it when new tickets are topped up.
-        if let issueID = live.cards[i].linearIssue?.issueID,
-           let bi = live.boards.firstIndex(where: { $0.id == live.cards[i].boardID }), live.boards[bi].dueToday != nil {
+        if let issueID = storage.cards[i].linearIssue?.issueID,
+           let bi = boardIndex(for: storage.cards[i].boardID), storage.boards[bi].dueToday != nil {
             var ids = live.boards[bi].dueToday?.dismissedIssueIDs ?? []
             if !ids.contains(issueID) { ids.append(issueID); live.boards[bi].dueToday?.dismissedIssueIDs = ids }
         }
-        if live.cards[i].linear != nil && !live.cards[i].isLocalOnly {
+        if storage.cards[i].linear != nil && !storage.cards[i].isLocalOnly {
             // Keep a tombstone until the sync engine archives the issue in Linear.
-            live.cards[i].pendingArchive = true
+            writeCard(at: i) { $0.pendingArchive = true }
             onLocalLinearChange?()
         } else {
             live.cards.remove(at: i)
@@ -1590,13 +2154,13 @@ final class AppStore {
             throw LinearError(message: "\(issue.identifier) already syncs on \"\(name)\". Import it onto a personal board instead.")
         }
         let target = columnID ?? board.column(for: .todo)?.id
-        let order = target.map { cards(in: boardID, column: $0).map(\.sortOrder).max() ?? -1 } ?? -1
-        var card = try LinearImport.card(from: issue, board: board, columnID: columnID, sortOrder: order + 1)
+        let order = target.map { bottomSortOrder(in: boardID, column: $0) } ?? 0
+        var card = try LinearImport.card(from: issue, board: board, columnID: columnID, sortOrder: order)
         if card.columnID != target {
             // Landed in another column (the issue state's): put it at the end of that one.
-            card.sortOrder = (cards(in: boardID, column: card.columnID).map(\.sortOrder).max() ?? -1) + 1
+            card.sortOrder = bottomSortOrder(in: boardID, column: card.columnID)
         }
-        live.cards.append(card)
+        appendCardDirect(card)
         selectedCardID = card.id
         save()
         return .added(card)
@@ -1682,19 +2246,24 @@ final class AppStore {
     func addQuickTask(prompt: String, boardID: UUID, t3: T3Link, handsOff: Bool, columnID: UUID? = nil,
                       createLinearIssue: Bool? = nil) -> Card? {
         let trimmedNotes = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let b = board(boardID),
+        let title = Self.quickTaskTitle(prompt).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let b = board(boardID),
               let column = b.columns.first(where: { $0.id == columnID })
-                ?? b.column(for: .inProgress) ?? b.column(for: .todo) ?? b.columns.first,
-              var card = addCard(title: Self.quickTaskTitle(prompt), boardID: boardID, columnID: column.id,
-                                 notes: trimmedNotes,
-                                 localOnly: !(createLinearIssue ?? b.createsTicketsForSessions)) else { return nil }
+                ?? b.column(for: .inProgress) ?? b.column(for: .todo) ?? b.columns.first else { return nil }
+        let localOnly = !(createLinearIssue ?? b.createsTicketsForSessions)
+        var card = Card(boardID: boardID, columnID: column.id, title: title, notes: trimmedNotes,
+                        sortOrder: bottomSortOrder(in: boardID, column: column.id))
+        if b.isLinear && localOnly { card.localOnly = true }
+        card.dirty = Self.syncs(card, b)
         card.t3 = t3
         card.mateHandsOff = handsOff ? true : nil
         card.titleFollowsThread = true
         if trimmedNotes.hasPrefix("/") { card.allowSlashPassthrough = true }
-        updateCard(card)
-        if let i = live.boards.firstIndex(where: { $0.id == boardID }) { live.boards[i].lastTaskProjectID = t3.projectID }
-        save()
+        batch {
+            live.cards.append(card)
+            if let i = boardIndex(for: boardID) { live.boards[i].lastTaskProjectID = t3.projectID }
+        }
+        touched(b, syncing: card.dirty)
         return card
     }
 
@@ -1704,18 +2273,23 @@ final class AppStore {
     func addQuickTask(prompt: String, boardID: UUID, rex: RexWorkspaceLink, handsOff: Bool, columnID: UUID? = nil,
                       createLinearIssue: Bool? = nil) -> Card? {
         let trimmedNotes = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let b = board(boardID),
+        let title = Self.quickTaskTitle(prompt).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let b = board(boardID),
               let column = b.columns.first(where: { $0.id == columnID })
-                ?? b.column(for: .inProgress) ?? b.column(for: .todo) ?? b.columns.first,
-              var card = addCard(title: Self.quickTaskTitle(prompt), boardID: boardID, columnID: column.id,
-                                 notes: trimmedNotes,
-                                 localOnly: !(createLinearIssue ?? b.createsTicketsForSessions)) else { return nil }
+                ?? b.column(for: .inProgress) ?? b.column(for: .todo) ?? b.columns.first else { return nil }
+        let localOnly = !(createLinearIssue ?? b.createsTicketsForSessions)
+        var card = Card(boardID: boardID, columnID: column.id, title: title, notes: trimmedNotes,
+                        sortOrder: bottomSortOrder(in: boardID, column: column.id))
+        if b.isLinear && localOnly { card.localOnly = true }
+        card.dirty = Self.syncs(card, b)
         card.rex = rex
         card.mateHandsOff = handsOff ? true : nil
         card.allowSlashPassthrough = true
-        updateCard(card)
-        if let i = live.boards.firstIndex(where: { $0.id == boardID }) { live.boards[i].lastTaskProjectID = rex.repoPath }
-        save()
+        batch {
+            live.cards.append(card)
+            if let i = boardIndex(for: boardID) { live.boards[i].lastTaskProjectID = rex.repoPath }
+        }
+        touched(b, syncing: card.dirty)
         return card
     }
 
@@ -1777,12 +2351,15 @@ final class AppStore {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cardTitle = cleanTitle.isEmpty ? "Rex session \(blockID)" : cleanTitle
         guard let column = targetBoard.columns.first(where: { $0.id == columnID })
-                ?? targetBoard.column(for: .inProgress) ?? targetBoard.column(for: .todo) ?? targetBoard.columns.first,
-              var card = addCard(title: cardTitle, boardID: targetBoard.id, columnID: column.id,
-                                 localOnly: !(createLinearIssue ?? targetBoard.createsTicketsForSessions)) else {
+                ?? targetBoard.column(for: .inProgress) ?? targetBoard.column(for: .todo) ?? targetBoard.columns.first else {
             throw T3Error(message: "Board \"\(targetBoard.name)\" has no columns yet.")
         }
 
+        let localOnly = !(createLinearIssue ?? targetBoard.createsTicketsForSessions)
+        var card = Card(boardID: targetBoard.id, columnID: column.id, title: cardTitle,
+                        sortOrder: bottomSortOrder(in: targetBoard.id, column: column.id))
+        if targetBoard.isLinear && localOnly { card.localOnly = true }
+        card.dirty = Self.syncs(card, targetBoard)
         if let normalizedRepoPath {
             let repoTitle = URL(fileURLWithPath: normalizedRepoPath).lastPathComponent
             card.rex = RexWorkspaceLink(repoPath: normalizedRepoPath, repoTitle: repoTitle)
@@ -1804,7 +2381,8 @@ final class AppStore {
             )
         )
         card.mateHandsOff = true
-        updateCard(card)
+        appendCardDirect(card)
+        touched(targetBoard, syncing: card.dirty)
         selectedBoardID = targetBoard.id
         selectedCardID = card.id
         return card
@@ -1827,24 +2405,27 @@ final class AppStore {
             throw T3Error(message: "That thread is already on \"\(name)\" (card \"\(title)\").")
         case nil: break
         }
-        guard let column = T3Import.column(for: thread, board: b, columnID: columnID),
-              var card = addCard(title: T3Import.cardTitle(thread), boardID: boardID, columnID: column.id,
-                             notes: T3Import.notes(thread),
-                             localOnly: !(createLinearIssue ?? b.createsTicketsForSessions)) else {
+        let title = T3Import.cardTitle(thread).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, let column = T3Import.column(for: thread, board: b, columnID: columnID) else {
             throw T3Error(message: "Board \"\(b.name)\" has no columns yet.")
         }
+        let localOnly = !(createLinearIssue ?? b.createsTicketsForSessions)
+        var card = Card(boardID: boardID, columnID: column.id, title: title,
+                        notes: T3Import.notes(thread), sortOrder: bottomSortOrder(in: boardID, column: column.id))
+        if b.isLinear && localOnly { card.localOnly = true }
+        card.dirty = Self.syncs(card, b)
         card.t3 = t3
         card.agent = T3Import.agent(for: thread)
         card.mateHandsOff = handsOff ? true : nil
         card.titleFollowsThread = true
-        updateCard(card)
+        appendCardDirect(card)
+        touched(b, syncing: card.dirty)
         selectedCardID = card.id
-        save()
         return card
     }
 
     func setAgent(_ agent: CardAgent?, for cardID: UUID) {
-        guard let i = storage.cards.firstIndex(where: { $0.id == cardID }) else { return }
+        guard let i = cardIndex(for: cardID) else { return }
         writeCard(at: i) { card in
             if let old = card.agent, old.threadID != agent?.threadID, agent != nil {
                 card.pastThreadIDs = ThreadSwitch.remember(old.threadID, in: card.pastThreadIDs, current: agent?.threadID)
@@ -1863,7 +2444,27 @@ final class AppStore {
     // MARK: Sync engine access (no dirty marking)
 
     func syncMutate(_ body: (inout AppData) -> Void) {
-        body(&live)
+        if batchDepth > 0 {
+            body(&live)
+            save()
+            return
+        }
+        let old = storage
+        var copy = storage
+        body(&copy)
+        let sameCards = old.cards.count == copy.cards.count && (old.cards.isEmpty || old.cards.withUnsafeBufferPointer { a in
+            copy.cards.withUnsafeBufferPointer { b in a.baseAddress != nil && a.baseAddress == b.baseAddress }
+        })
+        let sameBoards = old.boards.count == copy.boards.count && (old.boards.isEmpty || old.boards.withUnsafeBufferPointer { a in
+            copy.boards.withUnsafeBufferPointer { b in a.baseAddress != nil && a.baseAddress == b.baseAddress }
+        })
+        if sameCards && sameBoards && (old.sections ?? []) == (copy.sections ?? []) && old.version == copy.version {
+            return
+        }
+        _$observationRegistrar.willSet(self, keyPath: \.data)
+        storage = copy
+        _$observationRegistrar.didSet(self, keyPath: \.data)
+        publishChanges(from: old)
         save()
     }
 }

@@ -31,6 +31,54 @@ enum InlineMarkdown {
     }
 }
 
+/// Bounded LRU cache for parsed chat message markdown so SwiftUI re-renders hit O(1) instead of re-running
+/// ChatAutoLink regexes, GFM table splitting, and RichMarkdown parsing on every visible message.
+@MainActor
+private final class MarkdownRenderCache {
+    static let shared = MarkdownRenderCache()
+    private static let maxEntries = 400
+
+    struct Key: Hashable {
+        var text: String
+        var linkIndex: ChatLinkIndex?
+    }
+
+    enum ParsedSegment {
+        case rich([RichBlock])
+        case table(MarkdownTable)
+    }
+
+    struct Entry {
+        var prURLs: [String]
+        var segments: [ParsedSegment]
+    }
+
+    private var storage: [Key: Entry] = [:]
+    private var order: [Key] = []
+
+    func entry(for text: String, linkIndex: ChatLinkIndex?) -> Entry {
+        let key = Key(text: text, linkIndex: linkIndex)
+        if let hit = storage[key] { return hit }
+        let linked = linkIndex.map { ChatAutoLink.link(text, index: $0) } ?? text
+        let prURLs = ChatPRBadge.urls(in: linked)
+        let blocks = MarkdownBlocks.parse(linked)
+        let segments: [ParsedSegment] = blocks.map { block in
+            switch block {
+            case .text(let s): return .rich(RichMarkdown.parse(s))
+            case .table(let t): return .table(t)
+            }
+        }
+        let built = Entry(prURLs: prURLs, segments: segments)
+        if storage.count >= Self.maxEntries, let oldest = order.first {
+            order.removeFirst()
+            storage[oldest] = nil
+        }
+        storage[key] = built
+        order.append(key)
+        return built
+    }
+}
+
 /// Message text drawn like a chat transcript: headings, lists, code blocks, quotes, rules and GFM tables,
 /// with inline markdown inside each.
 struct MarkdownMessageText: View {
@@ -41,27 +89,23 @@ struct MarkdownMessageText: View {
     static let bodySize: CGFloat = 13.5
     static let lineSpacing: CGFloat = 3
 
-    private var linkedText: String { linkIndex.map { ChatAutoLink.link(text, index: $0) } ?? text }
-
     var body: some View {
-        content
+        let parsed = MarkdownRenderCache.shared.entry(for: text, linkIndex: linkIndex)
+        content(parsed.segments)
             // Ask for the state of any PR the message names that the cache doesn't have yet.
-            .task(id: ChatPRBadge.urls(in: linkedText)) {
-                let urls = ChatPRBadge.urls(in: linkedText)
-                if !urls.isEmpty { prSource?.request(urls) }
+            .task(id: parsed.prURLs) {
+                if !parsed.prURLs.isEmpty { prSource?.request(parsed.prURLs) }
             }
     }
 
-    @ViewBuilder private var content: some View {
-        let linked = linkedText
-        let blocks = MarkdownBlocks.parse(linked)
-        if blocks.count == 1, case .text(let s) = blocks[0] {
-            RichMarkdownView(blocks: RichMarkdown.parse(s))
+    @ViewBuilder private func content(_ segments: [MarkdownRenderCache.ParsedSegment]) -> some View {
+        if segments.count == 1, case .rich(let blocks) = segments[0] {
+            RichMarkdownView(blocks: blocks)
         } else {
             VStack(alignment: .leading, spacing: 10) {
-                ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
-                    switch block {
-                    case .text(let s): RichMarkdownView(blocks: RichMarkdown.parse(s))
+                ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                    switch segment {
+                    case .rich(let blocks): RichMarkdownView(blocks: blocks)
                     case .table(let t): MarkdownTableView(table: t)
                     }
                 }

@@ -24,8 +24,7 @@ struct ContentView: View {
     @State private var sidebarSaver = SidebarWidthSaver()
     @State private var history = NavigationHistory()
 
-    var body: some View {
-        @Bindable var store = store
+    private var splitView: some View {
         NavigationSplitView {
             SidebarView(showingNewBoard: $showingNewBoard, editingBoard: $editingBoard, prefillBoard: $prefillBoard,
                         onOpenRexOnboarding: { showingRexOnboarding = true })
@@ -84,11 +83,14 @@ struct ContentView: View {
         .background { CloseCardPanelShortcut() }
         .background { MouseNavigationMonitor(back: { history.goBack(in: store) }, forward: { history.goForward(in: store) }) }
         // Every board or card-panel change is a place to come back to, however it was made.
-        .onChange(of: NavLocation(boardID: store.selectedBoardID, cardID: store.selectedCardID), initial: true) { _, place in
-            history.record(place)
-        }
+        // Isolated in a child view so selecting a card doesn't re-evaluate ContentView, BoardView, or SidebarView.
+        .background { NavigationHistoryRecorder(history: history) }
         .onReceive(NotificationCenter.default.publisher(for: .navigateBack)) { _ in history.goBack(in: store) }
         .onReceive(NotificationCenter.default.publisher(for: .navigateForward)) { _ in history.goForward(in: store) }
+    }
+
+    var body: some View {
+        splitView
         .sheet(isPresented: $showingNewBoard) {
             BoardSettingsSheet(existing: nil)
         }
@@ -224,7 +226,16 @@ struct AgentRow: View {
     /// chat on its board (falling back to T3/Rex if it can't chat). Other rows show a T3/Rex icon on hover. The
     /// trailing button is a sibling of the row's button so its click doesn't do both.
     private func rowContent(_ card: Card) -> some View {
-        let prs = reviewablePRs(card)
+        let isOpenOnBoard = !store.isClosedColumn(card.columnID, on: card.boardID)
+        let hasFailed = isOpenOnBoard && card.agent?.hasFailed == true
+        let yourTurn = isOpenOnBoard && card.agent?.finishedAwaitingUser == true
+        let needsUser = hasFailed || card.agent?.needsInput == true || yourTurn
+        let isToReview = isOpenOnBoard && (card.agent.map { $0.hasOpenPR && !$0.isWorking && !$0.needsInput && !$0.isSettled } ?? false)
+        let prPairs: [(PullRequestRef, PRDetails?)] = isToReview
+            ? (card.agent?.pullRequests ?? []).map { ($0, agents.prs.box($0.url).details) }
+            : []
+        let prs = prPairs.isEmpty ? [] : PRLogic.reviewable(prPairs)
+        let status = prPairs.isEmpty ? nil : PRLogic.reviewStatus(prPairs)
         return HStack(spacing: 4) {
             Button {
                 switch prs.count {
@@ -235,7 +246,6 @@ struct AgentRow: View {
                 default: picking.toggle()
                 }
             } label: {
-                let yourTurn = store.awaitsUser(card)
                 HStack(spacing: 7) {
                     if card.agent?.isWorking == true {
                         Spinner(color: Theme.sidebarMuted, size: 10, lineWidth: 1.5)
@@ -243,14 +253,14 @@ struct AgentRow: View {
                     } else {
                         Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
                             .uiFont(size: 12)
-                            .foregroundStyle(store.needsUser(card) ? (store.hasFailedAgent(card) ? Theme.red : Theme.amber) : Theme.sidebarMuted)
+                            .foregroundStyle(needsUser ? (hasFailed ? Theme.red : Theme.amber) : Theme.sidebarMuted)
                             .frame(width: 15)
                     }
                     Text(card.title)
                         .uiFont(size: 12.5)
                         .foregroundStyle(Theme.sidebarText)
                         .lineLimit(1)
-                    if let status = reviewStatus(card) {
+                    if let status {
                         Spacer(minLength: 2)
                         ReviewStatusIndicators(status: status, runtime: card.agent?.effectiveRuntime ?? .t3)
                     }
@@ -260,7 +270,7 @@ struct AgentRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(agentHelp(card, prs: prs))
+            .help(agentHelp(card, prs: prs, status: status, hasFailed: hasFailed))
             .popover(isPresented: $picking, arrowEdge: .bottom) {
                 PRReviewPicker(pullRequests: prs, openPR: PROpener.openInLinear) { picking = false }.environment(agents)
             }
@@ -325,19 +335,7 @@ struct AgentRow: View {
         }
     }
 
-    /// The open PRs a To Review row's click offers, most urgent first; empty for other rows.
-    private func reviewablePRs(_ card: Card) -> [PullRequestRef] {
-        guard store.isToReview(card), let prs = card.agent?.pullRequests else { return [] }
-        return PRLogic.reviewable(prs.map { ($0, agents.prs.box($0.url).details) })
-    }
-
-    /// PR status for a To Review row, from the details the PR cache already fetched (no extra gh calls).
-    private func reviewStatus(_ card: Card) -> PRLogic.ReviewStatus? {
-        guard store.isToReview(card), let prs = card.agent?.pullRequests else { return nil }
-        return PRLogic.reviewStatus(prs.map { ($0, agents.prs.box($0.url).details) })
-    }
-
-    private func agentHelp(_ card: Card, prs: [PullRequestRef]) -> String {
+    private func agentHelp(_ card: Card, prs: [PullRequestRef], status: PRLogic.ReviewStatus?, hasFailed: Bool) -> String {
         let canOpen = card.agent.map(AgentOpener.canOpen(agent:)) == true
         let runtimeName = card.agent?.effectiveRuntime == .rex ? "Rex" : "T3 Code"
         let action = prs.count == 1 ? "Open the PR in Linear"
@@ -345,8 +343,8 @@ struct AgentRow: View {
             : card.agent?.canChat == true ? "Open the agent's chat (right-click for more)"
             : !canOpen ? "Show on the board"
             : "Open in \(runtimeName) (right-click to show it on the board)"
-        if let status = reviewStatus(card) { return "\(status.text)\n\(action)" }
-        if store.hasFailedAgent(card) {
+        if let status { return "\(status.text)\n\(action)" }
+        if hasFailed {
             return "\(card.agent?.failure ?? T3Failures.genericMessage)\n\(action)"
         }
         guard let bg = card.agent?.backgroundWork, card.agent?.isBackgroundWorking == true else { return action }
@@ -638,26 +636,7 @@ struct SidebarView: View {
             }
         }
 
-        ForEach(store.agentGroups) { entry in
-            HStack {
-                Text("\(entry.group.title) · \(entry.ids.count)")
-                    .uiFont(size: 11, weight: .semibold)
-                    .foregroundStyle(Theme.sidebarMuted)
-                Spacer()
-                if entry.group == .recentlyFinished {
-                    Button("Clear All") { store.markAllFinishesRead() }
-                        .buttonStyle(.plain)
-                        .uiFont(size: 11)
-                        .foregroundStyle(Theme.sidebarMuted)
-                        .help("Mark every finished run as seen")
-                }
-            }
-            .padding(.horizontal, 8)
-            .padding(.top, 12)
-            .padding(.bottom, 3)
-
-            ForEach(entry.ids, id: \.self) { AgentRow(cardID: $0) }
-        }
+        SidebarAgentsSection()
     }
 
     /// Pinned under the scrolling rows: completed boards, then Linear projects the user is on that have no board yet.
@@ -670,7 +649,7 @@ struct SidebarView: View {
             VStack(spacing: 0) {
                 Rectangle().fill(Theme.sidebarBorder).frame(height: 1)
                 ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
                         if !completed.isEmpty {
                             FoldHeader(title: "Completed · \(completed.count)", collapsed: $completedCollapsed,
                                        help: "Boards you completed. Right-click one to reopen it.")
@@ -812,7 +791,101 @@ private struct WindowThemeBridge: NSViewRepresentable {
     }
 }
 
-/// What a sidebar drag carries: a board or a section, as text.
+/// Records `(selectedBoardID, selectedCardID)` into `NavigationHistory` without subscribing `ContentView.body`
+/// to `selectedCardID`.
+private struct NavigationHistoryRecorder: View {
+    @Environment(AppStore.self) private var store
+    var history: NavigationHistory
+
+    var body: some View {
+        Color.clear
+            .onChange(of: NavLocation(boardID: store.selectedBoardID, cardID: store.selectedCardID), initial: true) { _, place in
+                history.record(place)
+            }
+    }
+}
+
+/// Isolated sidebar Agents section so agent group churn doesn't re-evaluate board sections or pinned lists.
+private struct SidebarAgentsSection: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        ForEach(store.agentGroups) { entry in
+            HStack {
+                Text("\(entry.group.title) · \(entry.ids.count)")
+                    .uiFont(size: 11, weight: .semibold)
+                    .foregroundStyle(Theme.sidebarMuted)
+                Spacer()
+                if entry.group == .recentlyFinished {
+                    Button("Clear All") { store.markAllFinishesRead() }
+                        .buttonStyle(.plain)
+                        .uiFont(size: 11)
+                        .foregroundStyle(Theme.sidebarMuted)
+                        .help("Mark every finished run as seen")
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.top, 12)
+            .padding(.bottom, 3)
+
+            ForEach(entry.ids, id: \.self) { AgentRow(cardID: $0) }
+        }
+    }
+}
+
+/// Single shared local `.leftMouseDown` monitor for all `MouseDownInside` probes instead of one `NSEvent` monitor per board row.
+@MainActor
+private final class MouseDownRegistry {
+    static let shared = MouseDownRegistry()
+    private var probes: [ObjectIdentifier: WeakProbe] = [:]
+    private var monitor: Any?
+
+    private struct WeakProbe {
+        weak var view: MouseDownInside.Probe?
+    }
+
+    func register(_ probe: MouseDownInside.Probe) {
+        probes[ObjectIdentifier(probe)] = WeakProbe(view: probe)
+        ensureMonitor()
+    }
+
+    func unregister(_ probe: MouseDownInside.Probe) {
+        probes[ObjectIdentifier(probe)] = nil
+        if probes.isEmpty, let monitor {
+            NSEvent.removeMonitor(monitor)
+            self.monitor = nil
+        }
+    }
+
+    private func ensureMonitor() {
+        guard monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            MainActor.assumeIsolated {
+                self?.dispatch(event)
+            }
+            return event
+        }
+    }
+
+    private func dispatch(_ event: NSEvent) {
+        guard !event.modifierFlags.contains(.control), let eventWindow = event.window else { return }
+        let loc = event.locationInWindow
+        var dead: [ObjectIdentifier] = []
+        for (key, weakProbe) in probes {
+            guard let probe = weakProbe.view else {
+                dead.append(key)
+                continue
+            }
+            guard probe.window === eventWindow, !probe.isHiddenOrHasHiddenAncestor else { continue }
+            if probe.bounds.contains(probe.convert(loc, from: nil)) {
+                probe.action()
+                break
+            }
+        }
+        for key in dead { probes[key] = nil }
+    }
+}
+
 /// Calls `action` on a plain left mouse-down inside this view, then lets the click carry on untouched, so the
 /// view's buttons, `.draggable` and context menu work as before. Control-click (a context menu) is left alone.
 struct MouseDownInside: NSViewRepresentable {
@@ -824,27 +897,20 @@ struct MouseDownInside: NSViewRepresentable {
 
     final class Probe: NSView {
         var action: () -> Void = {}
-        private var monitor: Any?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            stop()
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-                MainActor.assumeIsolated {
-                    guard let self, event.window === self.window, !event.modifierFlags.contains(.control),
-                          self.bounds.contains(self.convert(event.locationInWindow, from: nil)) else { return }
-                    self.action()
-                }
-                return event
+            if window != nil {
+                MouseDownRegistry.shared.register(self)
+            } else {
+                stop()
             }
         }
 
         func stop() {
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
+            MouseDownRegistry.shared.unregister(self)
         }
     }
 }

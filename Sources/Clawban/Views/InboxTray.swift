@@ -115,14 +115,15 @@ struct InboxTray: View, Equatable {
 
     var body: some View {
         let text = Self.barText(open, waiting: waiting.count, awaitingMateReview: awaitingMateReview)
-        let recent = Self.recentResolved(resolved)
+        let hasResolved = !resolved.isEmpty
+        let recent = expanded && hasResolved ? Self.recentResolved(resolved) : []
         VStack(spacing: 0) {
-            if text != nil || (!recent.isEmpty && expanded) {
+            if text != nil || (hasResolved && expanded) {
                 Rectangle().fill(Theme.hairline).frame(height: 1)
             }
             if let text {
                 bar(text)
-            } else if !recent.isEmpty {
+            } else if hasResolved {
                 Button { expanded.toggle() } label: {
                     HStack(spacing: 5) {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right").uiFont(size: 8, weight: .semibold)
@@ -136,7 +137,7 @@ struct InboxTray: View, Equatable {
             }
             if expanded {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 6) {
+                    LazyVStack(alignment: .leading, spacing: 6) {
                         ForEach(waiting) { w in
                             WaitingAgentRow(agent: w, maxHeight: max(maxHeight * 0.8, 160)).id("waiting-\(w.cardID)")
                         }
@@ -474,7 +475,9 @@ struct BoardInboxTray: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
-        let waiting = WaitingAgent.on(store.cards(in: board.id))
+        // Every waiting (needsInput) card is in `summary.needingUserIDs`: track only those few cards instead of all C_board.
+        let waitingCards = store.summary(for: board.id).needingUserIDs.compactMap { store.card($0) }
+        let waiting = WaitingAgent.on(waitingCards)
         if InboxTray.isVisible(hasMinion: board.minion != nil, itemCount: board.inbox?.count ?? 0, waitingCount: waiting.count) {
             InboxTray(boardID: board.id, open: board.openInbox, resolved: board.resolvedInbox, waiting: waiting,
                       awaitingMateReview: board.inboxAwaitsMateReview, maxHeight: maxHeight)
@@ -539,7 +542,8 @@ struct InboxPage: View {
     }
 
     @ViewBuilder private var list: some View {
-        let waiting = WaitingAgent.on(store.cards(in: board.id))
+        let waitingCards = store.summary(for: board.id).needingUserIDs.compactMap { store.card($0) }
+        let waiting = WaitingAgent.on(waitingCards)
         let reviewedOpen = InboxTray.sorted(board.openInbox.filter { !board.isPendingMateReview($0) })
         let pendingReview = InboxTray.sorted(board.openInbox.filter { board.isPendingMateReview($0) })
         let recent = InboxTray.recentResolved(board.resolvedInbox, limit: 25)
@@ -548,7 +552,7 @@ struct InboxPage: View {
                 empty(recent: recent)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                    LazyVStack(alignment: .leading, spacing: 18) {
                         if !waiting.isEmpty {
                             section("Agents waiting", symbol: "hand.raised.fill", count: waiting.count, tint: Theme.amber) {
                                 ForEach(waiting) { WaitingAgentRow(agent: $0, maxHeight: max(geo.size.height * 0.7, 200)) }

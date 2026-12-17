@@ -59,12 +59,7 @@ struct MissionChatArea: View {
 /// (`clawban_post_to_board`), the board's mate writes to a mission's mate (`clawban_tell_mission_mate`), and the user
 /// can write to any of them from the composer at the bottom (`MateBoardPost`).
 struct MateMessageBoard: View {
-    @Environment(AppStore.self) private var store
     var board: Board
-    @State private var draft = ""
-    @State private var recipientID = MateBoardPost.boardID
-    @State private var sending = false
-    @State private var error: String?
 
     var body: some View {
         let messages = board.mateMessages ?? []
@@ -92,14 +87,24 @@ struct MateMessageBoard: View {
                 }
             }
             Rectangle().fill(Theme.hairline).frame(height: 1)
-            composer
+            MateMessageBoardComposer(board: board)
         }
         .background(Theme.column)
     }
 
     private static let bottom = "mates-bottom"
+}
 
-    @ViewBuilder private var composer: some View {
+/// Isolated composer so typing a draft does not re-render every `MateMessageRow`.
+private struct MateMessageBoardComposer: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    @State private var draft = ""
+    @State private var recipientID = MateBoardPost.boardID
+    @State private var sending = false
+    @State private var error: String?
+
+    var body: some View {
         let recipients = MateBoardPost.recipients(board: board)
         let chosen = recipients.first { $0.id == recipientID } ?? recipients.first
         VStack(alignment: .leading, spacing: 6) {

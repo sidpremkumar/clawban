@@ -36,9 +36,13 @@ struct InboxItem: Codable, Identifiable, Hashable {
     var id: String = InboxItem.newID()
     var kind: Kind
     /// One line.
-    var summary: String
+    var summary: String {
+        didSet { if summary != oldValue { parsedLinkCardID = Self.extractCardID(detail: detail, summary: summary) } }
+    }
     /// The minion's full message, markdown.
-    var detail: String
+    var detail: String {
+        didSet { if detail != oldValue { parsedLinkCardID = Self.extractCardID(detail: detail, summary: summary) } }
+    }
     var cardID: UUID?
     /// A small HTML page (or fragment) the minion drew for the item; the tray shows it inline. Preferred over `detail`.
     var html: String?
@@ -68,17 +72,118 @@ struct InboxItem: Codable, Identifiable, Hashable {
     /// in a digest. Nil for every other item, so older resolved items are never re-announced.
     var withdrawnUnheardAt: Date?
 
+    /// Cached card UUID parsed from `detail` or `summary` so `linkedCardID` is O(1). Not persisted.
+    private var parsedLinkCardID: UUID?
+
+    enum CodingKeys: String, CodingKey {
+        case id, kind, summary, detail, cardID, html, options, pick, createdAt, resolvedAt, resolution
+        case digestedAt, reviewedAt, notifiedAt, discussedAt, userSpokeAt, withdrawnUnheardAt
+    }
+
+    init(
+        id: String = InboxItem.newID(),
+        kind: Kind,
+        summary: String,
+        detail: String,
+        cardID: UUID? = nil,
+        html: String? = nil,
+        options: [Option]? = nil,
+        pick: Int? = nil,
+        createdAt: Date = .now,
+        resolvedAt: Date? = nil,
+        resolution: String? = nil,
+        digestedAt: Date? = nil,
+        reviewedAt: Date? = nil,
+        notifiedAt: Date? = nil,
+        discussedAt: Date? = nil,
+        userSpokeAt: Date? = nil,
+        withdrawnUnheardAt: Date? = nil
+    ) {
+        self.id = id
+        self.kind = kind
+        self.summary = summary
+        self.detail = detail
+        self.cardID = cardID
+        self.html = html
+        self.options = options
+        self.pick = pick
+        self.createdAt = createdAt
+        self.resolvedAt = resolvedAt
+        self.resolution = resolution
+        self.digestedAt = digestedAt
+        self.reviewedAt = reviewedAt
+        self.notifiedAt = notifiedAt
+        self.discussedAt = discussedAt
+        self.userSpokeAt = userSpokeAt
+        self.withdrawnUnheardAt = withdrawnUnheardAt
+        self.parsedLinkCardID = Self.extractCardID(detail: detail, summary: summary)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? InboxItem.newID()
+        kind = try c.decode(Kind.self, forKey: .kind)
+        summary = try c.decode(String.self, forKey: .summary)
+        detail = try c.decode(String.self, forKey: .detail)
+        cardID = try c.decodeIfPresent(UUID.self, forKey: .cardID)
+        html = try c.decodeIfPresent(String.self, forKey: .html)
+        options = try c.decodeIfPresent([Option].self, forKey: .options)
+        pick = try c.decodeIfPresent(Int.self, forKey: .pick)
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? .now
+        resolvedAt = try c.decodeIfPresent(Date.self, forKey: .resolvedAt)
+        resolution = try c.decodeIfPresent(String.self, forKey: .resolution)
+        digestedAt = try c.decodeIfPresent(Date.self, forKey: .digestedAt)
+        reviewedAt = try c.decodeIfPresent(Date.self, forKey: .reviewedAt)
+        notifiedAt = try c.decodeIfPresent(Date.self, forKey: .notifiedAt)
+        discussedAt = try c.decodeIfPresent(Date.self, forKey: .discussedAt)
+        userSpokeAt = try c.decodeIfPresent(Date.self, forKey: .userSpokeAt)
+        withdrawnUnheardAt = try c.decodeIfPresent(Date.self, forKey: .withdrawnUnheardAt)
+        parsedLinkCardID = Self.extractCardID(detail: detail, summary: summary)
+    }
+
+    static func == (lhs: InboxItem, rhs: InboxItem) -> Bool {
+        lhs.id == rhs.id && lhs.kind == rhs.kind && lhs.summary == rhs.summary && lhs.detail == rhs.detail
+            && lhs.cardID == rhs.cardID && lhs.html == rhs.html && lhs.options == rhs.options && lhs.pick == rhs.pick
+            && lhs.createdAt == rhs.createdAt && lhs.resolvedAt == rhs.resolvedAt && lhs.resolution == rhs.resolution
+            && lhs.digestedAt == rhs.digestedAt && lhs.reviewedAt == rhs.reviewedAt && lhs.notifiedAt == rhs.notifiedAt
+            && lhs.discussedAt == rhs.discussedAt && lhs.userSpokeAt == rhs.userSpokeAt
+            && lhs.withdrawnUnheardAt == rhs.withdrawnUnheardAt
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(kind)
+        hasher.combine(summary)
+        hasher.combine(detail)
+        hasher.combine(cardID)
+        hasher.combine(html)
+        hasher.combine(options)
+        hasher.combine(pick)
+        hasher.combine(createdAt)
+        hasher.combine(resolvedAt)
+        hasher.combine(resolution)
+        hasher.combine(digestedAt)
+        hasher.combine(reviewedAt)
+        hasher.combine(notifiedAt)
+        hasher.combine(discussedAt)
+        hasher.combine(userSpokeAt)
+        hasher.combine(withdrawnUnheardAt)
+    }
+
+    private static func extractCardID(detail: String, summary: String) -> UUID? {
+        if let uuid = extractCardID(in: detail) { return uuid }
+        return extractCardID(in: summary)
+    }
+
+    private static func extractCardID(in text: String) -> UUID? {
+        guard let r = text.range(of: "clawban://card/") else { return nil }
+        let id = text[r.upperBound...].prefix(36)
+        return UUID(uuidString: String(id))
+    }
+
     /// The card it's about: `cardID`, else the first `clawban://card/<id>` link in the message (the minion often
     /// leaves `card` out and just links it).
-    var linkedCardID: UUID? {
-        if let cardID { return cardID }
-        for text in [detail, summary] {
-            guard let r = text.range(of: "clawban://card/") else { continue }
-            let id = text[r.upperBound...].prefix(36)
-            if let uuid = UUID(uuidString: String(id)) { return uuid }
-        }
-        return nil
-    }
+    var linkedCardID: UUID? { cardID ?? parsedLinkCardID }
 
     /// The summary without a leading "[decision]" tag (older items have one).
     var displaySummary: String { InboxActions.stripKindTag(summary) }

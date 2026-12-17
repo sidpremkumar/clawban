@@ -11,25 +11,24 @@ enum T3UserMessages {
         var text: String
     }
 
+    private static let latestSQL = """
+        SELECT turn_item_id, json_extract(payload_json, '$.text') FROM orchestration_v2_projection_turn_items
+        WHERE thread_id = ?1 AND type = 'user_message' AND json_extract(payload_json, '$.createdBy') = 'user'
+        ORDER BY ordinal DESC, turn_item_id DESC LIMIT 1
+        """
+
     /// Thread id → its latest user-typed message, for `threadIDs` that have one. Missing or unreadable database:
     /// empty. Never writes.
     static func latest(threadIDs: [String], dbPath: String = T3Client.stateDBPath) -> [String: Message] {
         guard !threadIDs.isEmpty, let lease = T3Database.acquire(dbPath) else { return [:] }
         defer { lease.release() }
-        let db = lease.db
-        // Newest first per thread, along T3's user_message index; the first row by the user wins.
-        let sql = """
-            SELECT turn_item_id, json_extract(payload_json, '$.text') FROM orchestration_v2_projection_turn_items
-            WHERE thread_id = ?1 AND type = 'user_message' AND json_extract(payload_json, '$.createdBy') = 'user'
-            ORDER BY ordinal DESC, turn_item_id DESC LIMIT 1
-            """
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [:] }
-        defer { sqlite3_finalize(stmt) }
+        guard let stmt = lease.preparedStatement(latestSQL) else { return [:] }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         var out: [String: Message] = [:]
         for threadID in threadIDs {
             sqlite3_reset(stmt)
-            sqlite3_bind_text(stmt, 1, threadID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+            sqlite3_clear_bindings(stmt)
+            sqlite3_bind_text(stmt, 1, threadID, -1, transient)
             guard sqlite3_step(stmt) == SQLITE_ROW, let id = sqlite3_column_text(stmt, 0) else { continue }
             let text = sqlite3_column_text(stmt, 1).map { String(cString: $0) } ?? ""
             out[threadID] = Message(id: String(cString: id), text: text)

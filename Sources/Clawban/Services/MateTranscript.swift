@@ -231,29 +231,43 @@ enum MateTranscript {
         }
     }
 
-    /// Merges changed rows into `items` (kept sorted by ordinal). Unchanged items are left as they are, so
+    /// Merges already-parsed items into `items` (kept sorted by ordinal). Unchanged items are left as they are, so
     /// SwiftUI only redraws rows that changed. Returns true if anything changed.
     @discardableResult
-    static func merge(_ rows: [T3TurnItemRow], into items: inout [TranscriptItem]) -> Bool {
+    static func mergeItems(_ parsed: [TranscriptItem], into items: inout [TranscriptItem]) -> Bool {
+        guard !parsed.isEmpty else { return false }
         var changed = false
-        var index = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) })
-        for row in rows {
-            guard let item = item(from: row) else { continue }
+        var needsSort = false
+        var index: [String: Int] = Dictionary(minimumCapacity: items.count + parsed.count)
+        for (i, item) in items.enumerated() { index[item.id] = i }
+        for item in parsed {
             if let i = index[item.id] {
-                if items[i] != item { items[i] = item; changed = true }
+                if items[i] != item {
+                    if items[i].ordinal != item.ordinal { needsSort = true }
+                    items[i] = item
+                    changed = true
+                }
                 continue
             }
             changed = true
             if let last = items.last, last.ordinal > item.ordinal {
-                let at = items.firstIndex { $0.ordinal > item.ordinal } ?? items.endIndex
-                items.insert(item, at: at)
-                index = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($1.id, $0) })
-            } else {
-                items.append(item)
-                index[item.id] = items.count - 1
+                needsSort = true
             }
+            index[item.id] = items.count
+            items.append(item)
+        }
+        if needsSort {
+            items.sort { $0.ordinal < $1.ordinal }
         }
         return changed
+    }
+
+    /// Merges changed rows into `items` (kept sorted by ordinal). Unchanged items are left as they are, so
+    /// SwiftUI only redraws rows that changed. Returns true if anything changed.
+    @discardableResult
+    static func merge(_ rows: [T3TurnItemRow], into items: inout [TranscriptItem]) -> Bool {
+        guard !rows.isEmpty else { return false }
+        return mergeItems(rows.compactMap(item(from:)), into: &items)
     }
 
     /// The newest request still waiting that can be answered in the chat.
@@ -390,10 +404,16 @@ enum MateTranscript {
     }
 
     static func firstLine(_ s: String, max: Int) -> String {
-        let line = s.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? ""
+        var start = s.startIndex
+        let hadLeadingNewline = start < s.endIndex && s[start] == "\n"
+        while start < s.endIndex && s[start] == "\n" { start = s.index(after: start) }
+        let newlineAfter = s[start...].firstIndex(of: "\n")
+        let line = newlineAfter.map { s[start..<$0] } ?? s[start...]
         let trimmed = line.trimmingCharacters(in: .whitespaces)
-        let multi = s.contains("\n")
-        if trimmed.count > max { return String(trimmed.prefix(max)) + "…" }
+        let multi = hadLeadingNewline || newlineAfter != nil
+        if let cut = trimmed.index(trimmed.startIndex, offsetBy: max, limitedBy: trimmed.endIndex), cut < trimmed.endIndex {
+            return String(trimmed[..<cut]) + "…"
+        }
         return multi ? trimmed + " …" : trimmed
     }
 
@@ -401,7 +421,13 @@ enum MateTranscript {
 
     private static func cap(_ s: String?) -> String? {
         guard let s, !s.isEmpty else { return nil }
-        return s.count > outputCap ? String(s.prefix(outputCap)) + "\n… (\(s.count - outputCap) more characters)" : s
+        // UTF-8 byte count is always >= Character count, so short strings avoid an O(N) grapheme scan.
+        if s.utf8.count <= outputCap { return s }
+        guard let cut = s.index(s.startIndex, offsetBy: outputCap, limitedBy: s.endIndex), cut < s.endIndex else {
+            return s
+        }
+        let extra = s[cut...].count
+        return String(s[..<cut]) + "\n… (\(extra) more characters)"
     }
 
     private static func nonEmpty(_ s: String?) -> String? {
@@ -416,8 +442,13 @@ final class T3TurnItemReader: @unchecked Sendable {
     let threadID: String
     private let queue = DispatchQueue(label: "clawban.t3-turn-items", qos: .userInitiated)
     private var db: OpaquePointer?
+    private var stmtInitial: OpaquePointer?
+    private var stmtIncremental: OpaquePointer?
+    private var stmtLatestRun: OpaquePointer?
     /// Highest `updated_at` seen (ISO-8601 strings sort correctly).
     private var cursor: String?
+    /// Last seen `(status, payload_json)` for rows at `cursor`, so unchanged `>= cursor` rows are skipped off-MainActor.
+    private var seenAtCursor: [String: (status: String, payload: String)] = [:]
     static let initialLimit = 300
     private let limit: Int
 
@@ -426,10 +457,17 @@ final class T3TurnItemReader: @unchecked Sendable {
         self.limit = limit
     }
 
-    deinit { if let db { sqlite3_close(db) } }
+    deinit {
+        if let stmtInitial { sqlite3_finalize(stmtInitial) }
+        if let stmtIncremental { sqlite3_finalize(stmtIncremental) }
+        if let stmtLatestRun { sqlite3_finalize(stmtLatestRun) }
+        if let db { sqlite3_close(db) }
+    }
 
     struct Batch {
         var rows: [T3TurnItemRow]
+        /// Pre-parsed transcript items for `rows`, built on the reader's background queue.
+        var items: [TranscriptItem]
         var latestRunStatus: String?
     }
 
@@ -453,36 +491,74 @@ final class T3TurnItemReader: @unchecked Sendable {
             db = handle
         }
         let cols = "turn_item_id, ordinal, type, status, updated_at, payload_json"
-        let rows: [T3TurnItemRow]
+        let fetched: [T3TurnItemRow]
         if let cursor {
-            // `>=` so rows written in the same millisecond as the cursor aren't missed; merge ignores repeats.
-            rows = try query("SELECT \(cols) FROM orchestration_v2_projection_turn_items "
-                             + "WHERE thread_id = ? AND updated_at >= ? ORDER BY ordinal", [threadID, cursor])
+            if stmtIncremental == nil {
+                stmtIncremental = try compile("SELECT \(cols) FROM orchestration_v2_projection_turn_items "
+                                              + "WHERE thread_id = ? AND updated_at >= ? ORDER BY ordinal")
+            }
+            // `>=` so rows written in the same millisecond as the cursor aren't missed; unchanged rows at `cursor` are dropped below.
+            fetched = queryRows(stmtIncremental!, [threadID, cursor])
         } else {
-            rows = try query("SELECT * FROM (SELECT \(cols) FROM orchestration_v2_projection_turn_items "
-                             + "WHERE thread_id = ? ORDER BY ordinal DESC LIMIT \(limit)) ORDER BY ordinal",
-                             [threadID])
+            if stmtInitial == nil {
+                stmtInitial = try compile("SELECT * FROM (SELECT \(cols) FROM orchestration_v2_projection_turn_items "
+                                          + "WHERE thread_id = ? ORDER BY ordinal DESC LIMIT \(limit)) ORDER BY ordinal")
+            }
+            fetched = queryRows(stmtInitial!, [threadID])
         }
-        if let maxUpdated = rows.map(\.updated_at).max(), maxUpdated > (cursor ?? "") { cursor = maxUpdated }
-        let run = try? queryStrings("SELECT status FROM orchestration_v2_projection_runs WHERE thread_id = ? "
-                                    + "ORDER BY ordinal DESC LIMIT 1", [threadID]).first
-        return Batch(rows: rows, latestRunStatus: run)
+
+        // Filter out rows identical to what we already returned at the current cursor so idle 400ms polls do zero JSON parsing.
+        var changedRows: [T3TurnItemRow] = []
+        changedRows.reserveCapacity(fetched.count)
+        let prevCursor = cursor
+        var maxUpdated = prevCursor ?? ""
+        for row in fetched {
+            if row.updated_at > maxUpdated { maxUpdated = row.updated_at }
+            if let prevCursor, row.updated_at == prevCursor,
+               let prev = seenAtCursor[row.turn_item_id],
+               prev.status == row.status && prev.payload == row.payload_json {
+                continue
+            }
+            changedRows.append(row)
+        }
+        if !maxUpdated.isEmpty {
+            if maxUpdated != prevCursor {
+                cursor = maxUpdated
+                seenAtCursor.removeAll(keepingCapacity: true)
+            }
+            for row in fetched where row.updated_at == maxUpdated {
+                seenAtCursor[row.turn_item_id] = (row.status, row.payload_json)
+            }
+        }
+
+        let parsed = changedRows.compactMap(MateTranscript.item(from:))
+        if stmtLatestRun == nil {
+            stmtLatestRun = try? compile("SELECT status FROM orchestration_v2_projection_runs WHERE thread_id = ? "
+                                         + "ORDER BY ordinal DESC LIMIT 1")
+        }
+        let run = stmtLatestRun.flatMap { queryStrings($0, [threadID]).first }
+        return Batch(rows: changedRows, items: parsed, latestRunStatus: run)
     }
 
-    private func prepare(_ sql: String, _ args: [String]) throws -> OpaquePointer {
+    private func compile(_ sql: String) throws -> OpaquePointer {
         var stmt: OpaquePointer?
         guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else {
             let msg = db.map { String(cString: sqlite3_errmsg($0)) } ?? "?"
             throw T3Error(message: "T3's state database changed shape (\(msg)).")
         }
-        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-        for (i, a) in args.enumerated() { sqlite3_bind_text(stmt, Int32(i + 1), a, -1, transient) }
         return stmt
     }
 
-    private func query(_ sql: String, _ args: [String]) throws -> [T3TurnItemRow] {
-        let stmt = try prepare(sql, args)
-        defer { sqlite3_finalize(stmt) }
+    private func bind(_ stmt: OpaquePointer, _ args: [String]) {
+        sqlite3_reset(stmt)
+        sqlite3_clear_bindings(stmt)
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (i, a) in args.enumerated() { sqlite3_bind_text(stmt, Int32(i + 1), a, -1, transient) }
+    }
+
+    private func queryRows(_ stmt: OpaquePointer, _ args: [String]) -> [T3TurnItemRow] {
+        bind(stmt, args)
+        defer { sqlite3_reset(stmt) }
         var out: [T3TurnItemRow] = []
         func col(_ i: Int32) -> String { sqlite3_column_text(stmt, i).map { String(cString: $0) } ?? "" }
         while sqlite3_step(stmt) == SQLITE_ROW {
@@ -492,9 +568,9 @@ final class T3TurnItemReader: @unchecked Sendable {
         return out
     }
 
-    private func queryStrings(_ sql: String, _ args: [String]) throws -> [String] {
-        let stmt = try prepare(sql, args)
-        defer { sqlite3_finalize(stmt) }
+    private func queryStrings(_ stmt: OpaquePointer, _ args: [String]) -> [String] {
+        bind(stmt, args)
+        defer { sqlite3_reset(stmt) }
         var out: [String] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             if let c = sqlite3_column_text(stmt, 0) { out.append(String(cString: c)) }

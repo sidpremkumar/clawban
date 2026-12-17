@@ -2,9 +2,15 @@ import SwiftUI
 
 /// Where a chat message gets a PR's state from: the cached GitHub details, and a way to ask for PRs it doesn't have yet
 /// (a PR the chat names that no card holds).
-struct ChatPRSource {
+struct ChatPRSource: Equatable {
+    var identity: ObjectIdentifier? = nil
     var state: (String) -> PRState?
     var request: ([String]) -> Void
+
+    static func == (lhs: ChatPRSource, rhs: ChatPRSource) -> Bool {
+        guard let a = lhs.identity, let b = rhs.identity else { return false }
+        return a == b
+    }
 }
 
 extension EnvironmentValues {
@@ -18,6 +24,7 @@ enum ChatPRBadge {
 
     /// The distinct PR URLs a message mentions, in order.
     static func urls(in markdown: String) -> [String] {
+        guard markdown.contains("https://github.com/") else { return [] }
         let ns = markdown as NSString
         var seen = Set<String>()
         return pullURL.matches(in: markdown, range: NSRange(location: 0, length: ns.length)).compactMap { m in

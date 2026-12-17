@@ -84,11 +84,34 @@ enum AgentSearch {
 
     // MARK: Fuzzy matching
 
+    /// Pre-normalized query tokens so `score` doesn't re-normalize/split the query on every card.
+    private struct PreparedQuery {
+        let normalized: String
+        let words: [String]
+        let compact: [Character]
+
+        init?(_ raw: String) {
+            let q = AgentSearch.normalize(raw)
+            guard !q.isEmpty else { return nil }
+            self.normalized = q
+            self.words = q.split(whereSeparator: \.isWhitespace).map(String.init)
+            self.compact = Array(q.filter { !$0.isWhitespace })
+        }
+    }
+
     /// How well `query` matches `text`, higher is better; nil when it doesn't. Tiers (best first): exact, prefix,
     /// contiguous at a word start, contiguous, every word of the query contiguous, then a scattered subsequence.
     static func score(_ query: String, in text: String) -> Int? {
-        let q = normalize(query)
-        let t = normalize(text)
+        guard let prepared = PreparedQuery(query) else { return nil }
+        return score(prepared, inNormalized: normalize(text))
+    }
+
+    private static func score(_ prepared: PreparedQuery, in text: String) -> Int? {
+        score(prepared, inNormalized: normalize(text))
+    }
+
+    private static func score(_ prepared: PreparedQuery, inNormalized t: String) -> Int? {
+        let q = prepared.normalized
         guard !q.isEmpty, !t.isEmpty else { return nil }
         if t == q { return 1000 }
         let lengthPenalty = min(t.count - q.count, 50)
@@ -96,14 +119,14 @@ enum AgentSearch {
         if let r = t.range(of: q) {
             return (isWordStart(t, r.lowerBound) ? 800 : 700) - lengthPenalty
         }
-        let words = q.split(whereSeparator: \.isWhitespace).map(String.init)
+        let words = prepared.words
         if words.count > 1, words.allSatisfy({ t.contains($0) }) {
             let startHits = words.filter { w in
                 t.ranges(of: w).contains { isWordStart(t, $0.lowerBound) }
             }.count
             return 600 + 10 * startHits - lengthPenalty
         }
-        return subsequenceScore(Array(q.filter { !$0.isWhitespace }), Array(t))
+        return subsequenceScore(prepared.compact, Array(t))
     }
 
     /// Scattered match: every query character appears in order. Rewards word starts and runs, penalises gaps.
@@ -151,6 +174,8 @@ enum AgentSearch {
         let linearRef: String? = { if case .linear(let id)? = PastedReference.parse(q) { return id } else { return nil } }()
         let url = isURL(q)
         let fuzzy = q.hasPrefix("#") ? String(q.dropFirst()) : q
+        let preparedFuzzy = url ? nil : PreparedQuery(fuzzy)
+        var boardScoreCache: [UUID: Int?] = [:]
         for (i, card) in cards.enumerated() {
             if let pr, card.agent?.pullRequests.contains(where: { matches($0, pr) }) == true {
                 scored.append((card, 2000, i))
@@ -164,12 +189,22 @@ enum AgentSearch {
                 scored.append((card, 2000, i))
                 continue
             }
-            guard !url, !fuzzy.isEmpty else { continue }
-            let title = score(fuzzy, in: card.title)
-            let linear = card.linearIssue.flatMap { score(fuzzy, in: $0.identifier) }
+            guard let preparedFuzzy else { continue }
+            let title = score(preparedFuzzy, in: card.title)
+            let linear = card.linearIssue.flatMap { score(preparedFuzzy, in: $0.identifier) }
             // A board name match ranks below a good title match: every card on the board shares it.
-            let board = boardName(card.boardID).flatMap { score(fuzzy, in: $0) }.map { $0 * 6 / 10 }
-            if let best = [title, linear, board].compactMap({ $0 }).max() {
+            let board: Int?
+            if let cached = boardScoreCache[card.boardID] {
+                board = cached
+            } else {
+                let computed = boardName(card.boardID).flatMap { score(preparedFuzzy, in: $0) }.map { $0 * 6 / 10 }
+                boardScoreCache[card.boardID] = computed
+                board = computed
+            }
+            var best: Int? = title
+            if let linear, best == nil || linear > best! { best = linear }
+            if let board, best == nil || board > best! { best = board }
+            if let best {
                 scored.append((card, best, i))
             }
         }
@@ -217,24 +252,32 @@ extension AgentSearch {
     /// words present), never a scattered subsequence (always below 500).
     static let strongScore = 500
 
+    private static let bareLinearRegex = try! NSRegularExpression(
+        pattern: #"(?<![A-Za-z0-9])[A-Za-z]{2,10}-[0-9]{1,9}(?![A-Za-z0-9])"#
+    )
+    private static let linearURLRegex = try! NSRegularExpression(
+        pattern: #"[^\s<>()\[\]"']*linear\.app/[^\s<>()\[\]"']*"#,
+        options: .caseInsensitive
+    )
+
     /// Linear identifiers the text names, uppercased, de-duplicated, in order of appearance: bare ids ("PLA-1234",
     /// any case, anywhere in a sentence) and Linear issue URLs.
     static func linearReferences(in text: String) -> [String] {
         var found: [(offset: Int, id: String)] = []
         let ns = text as NSString
-        let pattern = #"(?<![A-Za-z0-9])[A-Za-z]{2,10}-[0-9]{1,9}(?![A-Za-z0-9])"#
-        if let re = try? NSRegularExpression(pattern: pattern) {
-            for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+        let full = NSRange(location: 0, length: ns.length)
+        if text.contains("-") {
+            for m in bareLinearRegex.matches(in: text, range: full) {
                 found.append((m.range.location, ns.substring(with: m.range).uppercased()))
             }
         }
         // URLs also go through LinearImport, which accepts team keys the bare pattern doesn't (digits, "_").
-        if let re = try? NSRegularExpression(pattern: #"[^\s<>()\[\]"']*linear\.app/[^\s<>()\[\]"']*"#,
-                                             options: .caseInsensitive) {
-            for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)) {
+        if text.localizedCaseInsensitiveContains("linear.app/") {
+            for m in linearURLRegex.matches(in: text, range: full) {
                 if let id = LinearImport.parseReference(ns.substring(with: m.range)) { found.append((m.range.location, id)) }
             }
         }
+        guard !found.isEmpty else { return [] }
         var seen = Set<String>()
         return found.sorted { $0.offset < $1.offset }.compactMap { seen.insert($0.id).inserted ? $0.id : nil }
     }
@@ -256,10 +299,24 @@ extension AgentSearch {
     /// How strongly the prompt and a card title match; nil unless strong. Either the prompt is found in the title,
     /// or a title of `similarMinWords`+ words is found in the prompt (the user pasted or retyped the ticket's title).
     static func similarity(prompt: String, title: String) -> Int? {
-        let forward = score(prompt, in: title).flatMap { $0 >= strongScore ? $0 : nil }
-        let longTitle = title.split(whereSeparator: \.isWhitespace).count >= similarMinWords
-        let reverse = longTitle ? score(title, in: prompt).flatMap { $0 >= strongScore ? $0 : nil } : nil
-        return [forward, reverse].compactMap { $0 }.max()
+        guard let preparedPrompt = PreparedQuery(prompt) else { return nil }
+        return similarity(preparedPrompt: preparedPrompt, title: title)
+    }
+
+    private static func similarity(preparedPrompt: PreparedQuery, title: String) -> Int? {
+        let normalizedTitle = normalize(title)
+        guard !normalizedTitle.isEmpty else { return nil }
+        let forward = score(preparedPrompt, inNormalized: normalizedTitle).flatMap { $0 >= strongScore ? $0 : nil }
+        let titleWords = normalizedTitle.split(whereSeparator: \.isWhitespace).map(String.init)
+        let reverse: Int?
+        if titleWords.count >= similarMinWords {
+            let preparedTitle = PreparedQuery(title)
+            reverse = preparedTitle.flatMap { score($0, inNormalized: preparedPrompt.normalized) }.flatMap { $0 >= strongScore ? $0 : nil }
+        } else {
+            reverse = nil
+        }
+        if let forward, let reverse { return max(forward, reverse) }
+        return forward ?? reverse
     }
 
     /// In-progress sessions the prompt seems to be about. First every card whose Linear issue the prompt names
@@ -278,17 +335,24 @@ extension AgentSearch {
         var result: [SessionSuggestion] = []
         var taken = Set<UUID>()
 
-        for ref in linearReferences(in: text) {
-            for card in live where !taken.contains(card.id)
-                && card.linearIssue?.identifier.caseInsensitiveCompare(ref) == .orderedSame {
-                result.append(SessionSuggestion(cardID: card.id, kind: .ticket))
-                taken.insert(card.id)
+        let refs = linearReferences(in: text)
+        if !refs.isEmpty {
+            var liveByID: [String: [Card]] = [:]
+            for card in live {
+                if let ident = card.linearIssue?.identifier.uppercased() {
+                    liveByID[ident, default: []].append(card)
+                }
+            }
+            for ref in refs {
+                for card in liveByID[ref.uppercased()] ?? [] where taken.insert(card.id).inserted {
+                    result.append(SessionSuggestion(cardID: card.id, kind: .ticket))
+                }
             }
         }
 
-        guard text.split(whereSeparator: \.isWhitespace).count >= similarMinWords else { return result }
+        guard let preparedPrompt = PreparedQuery(text), preparedPrompt.words.count >= similarMinWords else { return result }
         let similar = live.enumerated().compactMap { i, card -> (card: Card, score: Int, index: Int)? in
-            guard !taken.contains(card.id), let s = similarity(prompt: text, title: card.title) else { return nil }
+            guard !taken.contains(card.id), let s = similarity(preparedPrompt: preparedPrompt, title: card.title) else { return nil }
             return (card, s, i)
         }
         .sorted { $0.score != $1.score ? $0.score > $1.score : $0.index < $1.index }
@@ -313,7 +377,8 @@ enum SessionLinkTarget: String, CaseIterable {
 extension AppStore {
     /// New T3 Session: the card whose agent opened the PR the prompt is (nil when it isn't a PR link or no session has it).
     func sessionForPastedPR(_ prompt: String) -> Card? {
-        existingSessions(forPrompt: prompt).first { $0.kind == .pullRequest }.flatMap { card($0.cardID) }
+        guard case .pullRequest? = AgentSearch.PastedReference.parse(prompt) else { return nil }
+        return existingSessions(forPrompt: prompt).first { $0.kind == .pullRequest }.flatMap { card($0.cardID) }
     }
 
     /// New T3 Session: in-progress sessions on any board the prompt seems to be about

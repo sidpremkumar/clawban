@@ -9,6 +9,8 @@ import UniformTypeIdentifiers
 @Observable
 final class MateChat {
     private static var cache: [String: MateChat] = [:]
+    private static var cacheOrder: [String] = []
+    private static let maxCachedChats = 24
 
     static func forThread(_ id: String) -> MateChat {
         forAgent(id, runtime: .t3)
@@ -25,6 +27,10 @@ final class MateChat {
     ) -> MateChat {
         let key = "\(runtime.rawValue):\(id)"
         if let existing = cache[key] {
+            if let idx = cacheOrder.firstIndex(of: key) {
+                cacheOrder.remove(at: idx)
+            }
+            cacheOrder.append(key)
             if runtime == .rex {
                 existing.updateRexContext(rex: rex, workspaceRoot: workspaceRoot, rexRuntime: rexRuntime)
             }
@@ -40,7 +46,24 @@ final class MateChat {
             rexSender: rexSender
         )
         cache[key] = chat
+        cacheOrder.append(key)
+        evictIdleCachedChatsIfNeeded()
         return chat
+    }
+
+    private static func evictIdleCachedChatsIfNeeded() {
+        guard cache.count > maxCachedChats else { return }
+        var i = 0
+        while cache.count > maxCachedChats && i < cacheOrder.count {
+            let key = cacheOrder[i]
+            if let chat = cache[key],
+               chat.draft.isEmpty, chat.draftImages.isEmpty, chat.queue.isEmpty, !chat.isActive {
+                cache.removeValue(forKey: key)
+                cacheOrder.remove(at: i)
+            } else {
+                i += 1
+            }
+        }
     }
 
     /// A message typed here, shown until T3 has it: in its queue (`t3Queue`) or recorded in the transcript.
@@ -297,8 +320,10 @@ final class MateChat {
         defer { polling = false }
         do {
             let batch = try await reader.read()
-            var copy = items
-            if MateTranscript.merge(batch.rows, into: &copy) { items = copy }
+            if !batch.items.isEmpty {
+                var copy = items
+                if MateTranscript.mergeItems(batch.items, into: &copy) { items = copy }
+            }
             let state = MateTranscript.runState(latestRunStatus: batch.latestRunStatus, items: items)
             if state != runState { runState = state }
             await refreshQueue()
@@ -847,12 +872,7 @@ struct MatePanel: View {
         VStack(spacing: 0) {
             header
             if board.mate != nil {
-                let needs = board.inboxNeedsUserCount + WaitingAgent.on(store.cards(in: board.id)).count
-                Picker("", selection: tabBinding) {
-                    ForEach(tabs, id: \.self) { Text(tabLabel($0, needs: needs)).tag($0) }
-                }
-                .labelsHidden().pickerStyle(.segmented)
-                .padding(.horizontal, 12).padding(.bottom, 8)
+                MatePanelTabPicker(board: board, tabs: tabs, selection: tabBinding)
             }
             Rectangle().fill(Theme.hairline).frame(height: 1)
             if let m = board.mate {
@@ -1204,33 +1224,12 @@ struct MateConversation: View {
     var compactCanvases = false
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
-    @State private var copiedDebug = false
-    // `@` completion: cards by identifier, title, PR or branch
-    @State private var mention: CardMentions.Token?
-    @State private var mentionMatches: [MentionRow] = []
-    @State private var mentionHighlight = 0
-    @State private var dismissedMentionAt: Int?
-    // `/` completion: the Claude Code skills and commands (user, project, plugin) the agent can run
-    @State private var skills: [T3Skill] = []
-    @State private var slash: T3SlashToken?
-    @State private var slashMatches: [T3Skill] = []
-    @State private var slashHighlight = 0
-    @State private var dismissedSlashAt: Int?
-    /// The composer's last cursor (markdown offset): where a ⌘-clicked card goes.
-    @State private var lastCursor: Int?
-    @State private var cursorRequest: ComposerTextView.CursorRequest?
-    @State private var composerHeight: CGFloat = ComposerTextView.minHeight
-    @State private var composerFocused = false
-    @State private var composerHovered = false
     @State private var focusRequest = 0
-    @State private var pinnedToBottom = true
-    @State private var window = TranscriptWindow()
-    @State private var scrollCoalescer = ScrollToBottomCoalescer()
+    @State private var pinToBottomRequest = 0
     @State private var preview: PreviewTarget?
     @State private var dropTargeted = false
     @State private var textDropTargeted = false
     @State private var panelHeight: CGFloat = 600
-    @State private var t3Providers: [T3Provider] = []
 
     private var targetMate: MateLink? {
         if let agentCard { return agentCard.agent?.chatLink }
@@ -1255,8 +1254,16 @@ struct MateConversation: View {
         let pending = chat.pendingRequest
         let form = pending?.id == chat.setAsideRequestID ? nil : pending
         VStack(spacing: 0) {
-            transcript
-                .modifier(ChatLinkScope(boardID: board.id))
+            MateTranscriptView(
+                board: board,
+                chat: chat,
+                openCanvas: openCanvas,
+                who: who,
+                compactCanvases: compactCanvases,
+                pinToBottomRequest: pinToBottomRequest,
+                onPreview: { preview = $0 }
+            )
+            .modifier(ChatLinkScope(boardID: board.id))
             if let e = chat.error {
                 Label(e, systemImage: "exclamationmark.triangle.fill")
                     .uiFont(.caption).foregroundStyle(Theme.amber).lineLimit(3)
@@ -1285,26 +1292,16 @@ struct MateConversation: View {
                             writeMessage: { chat.setAsideRequestID = form.id; focusRequest += 1 })
                     .id(form.id)
             } else {
-                // In the layout, above the input, so it pushes the transcript up instead of covering the field.
-                if mentionOpen { mentionList.padding(.top, 6) }
-                if slashOpen { slashList.padding(.top, 6) }
-                composer
-            }
-        }
-        .task(id: "\(chat.runtime.rawValue)|\(skillWorkspaceRoot ?? "")") {
-            let runtime = chat.runtime, root = skillWorkspaceRoot
-            skills = await Task.detached { SkillCatalog.discover(for: runtime, workspaceRoot: root) }.value
-        }
-        .task(id: "\(chat.runtime.rawValue)|\(chat.threadID)") {
-            guard chat.runtime == .t3 else { return }
-            if ClawbanApp.isDemo {
-                let loaded = await Task.detached { T3Models.load() }.value
-                t3Providers = loaded.isEmpty ? T3Models.demoProviders : loaded
-            } else if !ClawbanApp.isTesting {
-                t3Providers = await Task.detached { T3Client.isInstalled ? T3Models.load() : [] }.value
-                if chat.modelSelection == nil {
-                    await chat.refreshModelSelection()
-                }
+                MateComposerSection(
+                    board: board,
+                    chat: chat,
+                    who: who,
+                    agentCard: agentCard,
+                    focusRequest: $focusRequest,
+                    textDropTargeted: $textDropTargeted,
+                    onPreview: { preview = $0 },
+                    onSent: { pinToBottomRequest += 1 }
+                )
             }
         }
         .overlay {
@@ -1324,13 +1321,50 @@ struct MateConversation: View {
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
         .sheet(item: $preview) { p in ImagePreviewSheet(url: p.url, name: p.name) }
-        .onDisappear {
-            scrollCoalescer.cancel()
-        }
-        .onChange(of: store.mateMentionRequest, initial: true) { _, request in insertClickedCard(request) }
     }
 
-    // MARK: Transcript
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        MateAttachments.loadDropped(providers) { chat.draftImages.append($0) }
+    }
+}
+
+/// Segmented tab bar for `MatePanel`, isolated so `boardSignal` updates only re-render the badge.
+private struct MatePanelTabPicker: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var tabs: [MatePanelTab]
+    var selection: Binding<MatePanelTab>
+
+    private func label(_ t: MatePanelTab, needs: Int) -> String {
+        t == .inbox && needs > 0 ? "Inbox · \(needs)" : t.rawValue
+    }
+
+    var body: some View {
+        let waitingCount = store.summary(for: board.id).needingUserIDs.reduce(into: 0) { count, id in
+            if let a = store.card(id)?.agent, a.needsInput, !a.isSettled { count += 1 }
+        }
+        let needs = board.inboxNeedsUserCount + waitingCount
+        Picker("", selection: selection) {
+            ForEach(tabs, id: \.self) { Text(label($0, needs: needs)).tag($0) }
+        }
+        .labelsHidden().pickerStyle(.segmented)
+        .padding(.horizontal, 12).padding(.bottom, 8)
+    }
+}
+
+/// Isolated transcript scroll view so composer keystrokes and hover state never re-evaluate transcript rows.
+private struct MateTranscriptView: View {
+    var board: Board
+    var chat: MateChat
+    var openCanvas: () -> Void
+    var who: String
+    var compactCanvases: Bool
+    var pinToBottomRequest: Int
+    var onPreview: (PreviewTarget) -> Void
+
+    @State private var pinnedToBottom = true
+    @State private var window = TranscriptWindow()
+    @State private var scrollCoalescer = ScrollToBottomCoalescer()
 
     private func setPinned(_ pinned: Bool) {
         pinnedToBottom = pinned
@@ -1346,19 +1380,15 @@ struct MateConversation: View {
     private func showEarlier(_ proxy: ScrollViewProxy) {
         setPinned(false)
         guard let first = window.showEarlier(in: chat.items) else { return }
-        // The item may be folded into a block with earlier ones now: scroll to the block.
         let items = chat.items
-        let block = blocks(items).first { $0.contains(first) }?.id ?? first
+        let boardCanvasIDs = Set(board.boardCanvases.map(\.id))
+        let inline = MateTranscript.inlineCanvases(items).filter { boardCanvasIDs.contains($0.value) }
+        let start = window.start(in: items)
+        let rendered = TranscriptBlock.group(items[start...], standalone: Set(inline.keys))
+        // The item may be folded into a block with earlier ones now: scroll to the block.
+        let block = rendered.first { $0.contains(first) }?.id ?? first
         scrollCoalescer.schedule { proxy.scrollTo(block, anchor: .top) }
     }
-
-    /// The items shown, with the work between messages folded. Items that draw a canvas stay on their own.
-    private func blocks(_ items: [TranscriptItem]) -> [TranscriptBlock] {
-        let inline = MateTranscript.inlineCanvases(items).filter { shows(canvas: $0.value) }
-        return TranscriptBlock.group(items[window.start(in: items)...], standalone: Set(inline.keys))
-    }
-
-    private func shows(canvas id: String) -> Bool { board.boardCanvases.contains { $0.id == id } }
 
     private func scheduleScrollToBottom(_ proxy: ScrollViewProxy) {
         scrollCoalescer.schedule {
@@ -1369,7 +1399,7 @@ struct MateConversation: View {
 
     /// A plain stack over a window of the items, never a `LazyVStack`: with short tool rows next to tall web cards,
     /// the lazy stack's prefetch kept re-arming its own layout transaction and held the main thread at 100% CPU.
-    private var transcript: some View {
+    var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -1389,8 +1419,12 @@ struct MateConversation: View {
                     }
                     let items = chat.items
                     let hidden = window.start(in: items)
+                    let boardCanvasIDs = Set(board.boardCanvases.map(\.id))
                     // Over all items: an older call must not show the canvas just because the latest one is hidden.
-                    let inline = MateTranscript.inlineCanvases(items)
+                    let inline = boardCanvasIDs.isEmpty
+                        ? [:]
+                        : MateTranscript.inlineCanvases(items).filter { boardCanvasIDs.contains($0.value) }
+                    let renderedBlocks = TranscriptBlock.group(items[hidden...], standalone: Set(inline.keys))
                     if hidden > 0 {
                         Button { showEarlier(proxy) } label: {
                             Label("Show earlier messages (\(hidden) hidden)", systemImage: "chevron.up")
@@ -1400,18 +1434,18 @@ struct MateConversation: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    ForEach(blocks(items)) { block in
+                    ForEach(renderedBlocks) { block in
                         switch block {
                         case .activity(let steps):
                             ActivityRow(items: steps).equatable()
                         case .item(let item):
                             VStack(alignment: .leading, spacing: 8) {
-                                TranscriptRow(item: item, onOpenImage: { img in preview = PreviewTarget(url: img.url, name: img.name) })
+                                TranscriptRow(item: item, onOpenImage: { img in onPreview(PreviewTarget(url: img.url, name: img.name)) })
                                     .equatable()
                                 if case .tool(let t) = item.kind, let page = t.page {
                                     InlineHTMLCard(page: page)
                                 }
-                                if let canvasID = inline[item.id], shows(canvas: canvasID) {
+                                if let canvasID = inline[item.id] {
                                     if compactCanvases {
                                         CompactCanvasPill(board: board, canvasID: canvasID, openCanvas: openCanvas)
                                     } else {
@@ -1424,7 +1458,7 @@ struct MateConversation: View {
                     // T3's queue first (what really waits on the thread, whoever sent it), then sends T3 doesn't show yet.
                     ForEach(chat.t3Queue) { run in
                         QueuedMessageRow(run: run, chat: chat, who: who,
-                                         onOpenImage: { img in preview = PreviewTarget(url: img.url, name: img.name) })
+                                         onOpenImage: { img in onPreview(PreviewTarget(url: img.url, name: img.name)) })
                     }
                     ForEach(chat.queue) { p in
                         MessageBubble(text: p.text, isUser: true,
@@ -1457,10 +1491,16 @@ struct MateConversation: View {
             .onChange(of: chat.queue.count + chat.t3Queue.count) { old, new in
                 if new > old { setPinned(true); withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
+            .onChange(of: pinToBottomRequest) { _, _ in
+                setPinned(true)
+            }
             .onChange(of: chat.threadID) {
                 window = TranscriptWindow()
                 pinnedToBottom = true
                 scheduleScrollToBottom(proxy)
+            }
+            .onDisappear {
+                scrollCoalescer.cancel()
             }
             .overlay(alignment: .bottomTrailing) {
                 if !pinnedToBottom && chat.loaded {
@@ -1481,8 +1521,66 @@ struct MateConversation: View {
             }
         }
     }
+}
 
-    // MARK: Composer
+/// Isolated composer + `@`/`/` completion popups so typing never invalidates the transcript or dock.
+private struct MateComposerSection: View {
+    var board: Board
+    var chat: MateChat
+    var who: String
+    var agentCard: Card?
+    @Binding var focusRequest: Int
+    @Binding var textDropTargeted: Bool
+    var onPreview: (PreviewTarget) -> Void
+    var onSent: () -> Void
+
+    @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
+    @State private var copiedDebug = false
+    // `@` completion: cards by identifier, title, PR or branch
+    @State private var mention: CardMentions.Token?
+    @State private var mentionMatches: [MentionRow] = []
+    @State private var mentionHighlight = 0
+    @State private var dismissedMentionAt: Int?
+    // `/` completion: the Claude Code skills and commands (user, project, plugin) the agent can run
+    @State private var skills: [T3Skill] = []
+    @State private var slash: T3SlashToken?
+    @State private var slashMatches: [T3Skill] = []
+    @State private var slashHighlight = 0
+    @State private var dismissedSlashAt: Int?
+    /// The composer's last cursor (markdown offset): where a ⌘-clicked card goes.
+    @State private var lastCursor: Int?
+    @State private var cursorRequest: ComposerTextView.CursorRequest?
+    @State private var composerHeight: CGFloat = ComposerTextView.minHeight
+    @State private var composerFocused = false
+    @State private var composerHovered = false
+    @State private var t3Providers: [T3Provider] = []
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // In the layout, above the input, so it pushes the transcript up instead of covering the field.
+            if mentionOpen { mentionList.padding(.top, 6) }
+            if slashOpen { slashList.padding(.top, 6) }
+            composer
+        }
+        .task(id: "\(chat.runtime.rawValue)|\(skillWorkspaceRoot ?? "")") {
+            let runtime = chat.runtime, root = skillWorkspaceRoot
+            skills = await Task.detached { SkillCatalog.discover(for: runtime, workspaceRoot: root) }.value
+        }
+        .task(id: "\(chat.runtime.rawValue)|\(chat.threadID)") {
+            guard chat.runtime == .t3 else { return }
+            if ClawbanApp.isDemo {
+                let loaded = await Task.detached { T3Models.load() }.value
+                t3Providers = loaded.isEmpty ? T3Models.demoProviders : loaded
+            } else if !ClawbanApp.isTesting {
+                t3Providers = await Task.detached { T3Client.isInstalled ? T3Models.load() : [] }.value
+                if chat.modelSelection == nil {
+                    await chat.refreshModelSelection()
+                }
+            }
+        }
+        .onChange(of: store.mateMentionRequest, initial: true) { _, request in insertClickedCard(request) }
+    }
 
     /// A T3 turn is running and there is nothing to send, so the button stops it.
     private var canStop: Bool {
@@ -1538,7 +1636,7 @@ struct MateConversation: View {
                         HStack(spacing: 8) {
                             ForEach(chat.draftImages) { img in
                                 ComposerThumbnail(image: img, onRemove: { remove(img) },
-                                                  onOpen: { preview = PreviewTarget(url: img.url, name: img.url.lastPathComponent) })
+                                                  onOpen: { onPreview(PreviewTarget(url: img.url, name: img.url.lastPathComponent)) })
                             }
                         }
                         .padding(.top, 5).padding(.trailing, 5)
@@ -1644,12 +1742,22 @@ struct MateConversation: View {
             return
         }
         let missions = MissionMentions.search(board.allMissions, query: token.query).map(MentionRow.mission)
+        // Build O(1) column lookup once per search instead of scanning board columns per card.
+        var columnsByBoard: [UUID: [UUID: (Int, BoardColumn)]] = [:]
         let cards = CardMentions.search(store.data.cards, query: token.query, boardID: board.id,
                                         details: { agents.prs.details($0) },
                                         column: { card in
-                                            guard let b = store.board(card.boardID),
-                                                  let i = b.columns.firstIndex(where: { $0.id == card.columnID }) else { return nil }
-                                            return (i, b.columns[i])
+                                            if let cached = columnsByBoard[card.boardID] {
+                                                return cached[card.columnID]
+                                            }
+                                            guard let b = store.board(card.boardID) else {
+                                                columnsByBoard[card.boardID] = [:]
+                                                return nil
+                                            }
+                                            var map: [UUID: (Int, BoardColumn)] = Dictionary(minimumCapacity: b.columns.count)
+                                            for (i, col) in b.columns.enumerated() { map[col.id] = (i, col) }
+                                            columnsByBoard[card.boardID] = map
+                                            return map[card.columnID]
                                         }).map(MentionRow.card)
         mentionMatches = missions + cards
     }
@@ -1876,7 +1984,7 @@ struct MateConversation: View {
         let text = chat.draft, imgs = chat.draftImages
         chat.draft = ""
         chat.draftImages = []
-        setPinned(true)
+        onSent()
         // Inbox items the mate hasn't heard about ride along, so it sees them now, not after a quiet minute; so do the
         // decisions still open (and a mission's question cards), so an answer typed here settles them wherever they were asked.
         let boardID = board.id
@@ -1910,10 +2018,6 @@ struct MateConversation: View {
         guard let picked = MateAttachments.pickFiles() else { return }
         chat.draftImages += picked
         focusRequest += 1
-    }
-
-    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
-        MateAttachments.loadDropped(providers) { chat.draftImages.append($0) }
     }
 }
 

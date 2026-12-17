@@ -35,6 +35,33 @@ enum Nudger {
         return nil
     }
 
+    /// Precomputed per-board inbox coverage so checking many cards is O(1) per card instead of O(I).
+    struct InboxCoverage {
+        private let openCards: Set<UUID>
+        private let newestCreatedAt: [UUID: Date]
+
+        init(board: Board) {
+            var open = Set<UUID>()
+            var newest: [UUID: Date] = [:]
+            for item in board.inbox ?? [] {
+                guard let cid = item.linkedCardID else { continue }
+                if item.isOpen { open.insert(cid) }
+                if let cur = newest[cid] {
+                    if item.createdAt > cur { newest[cid] = item.createdAt }
+                } else {
+                    newest[cid] = item.createdAt
+                }
+            }
+            self.openCards = open
+            self.newestCreatedAt = newest
+        }
+
+        func covers(_ cardID: UUID, since: Date) -> Bool {
+            if openCards.contains(cardID) { return true }
+            return newestCreatedAt[cardID].map { $0 >= since } ?? false
+        }
+    }
+
     /// The Inbox already has it: an open item about the card, or one raised since the wait began (resolved since
     /// counts too: the user decided, and the minion has their answer).
     static func isCovered(_ card: Card, on board: Board, since: Date) -> Bool {
@@ -45,9 +72,14 @@ enum Nudger {
 
     /// The state to record if the card is due a nudge now, else nil.
     static func due(_ card: Card, on board: Board, now: Date) -> (reason: Reason, state: State)? {
+        due(card, on: board, now: now, coverage: nil)
+    }
+
+    static func due(_ card: Card, on board: Board, now: Date, coverage: InboxCoverage?) -> (reason: Reason, state: State)? {
         guard !board.isCompleted, !card.isHandsOff, let (reason, since) = waiting(card, on: board) else { return nil }
         let age = now.timeIntervalSince(since)
-        guard age >= firstAfter, age <= maxAge, !isCovered(card, on: board, since: since) else { return nil }
+        let covered = coverage?.covers(card.id, since: since) ?? isCovered(card, on: board, since: since)
+        guard age >= firstAfter, age <= maxAge, !covered else { return nil }
         let previous = card.agent?.nudge.flatMap { $0.since == since ? $0 : nil }
         if let previous {
             guard previous.count < maxNudges, now.timeIntervalSince(previous.lastAt) >= repeatEvery else { return nil }

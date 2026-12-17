@@ -327,9 +327,27 @@ enum Missions {
 
     /// Cards in `mission` that are in a Done column, and how many it has.
     static func progress(of mission: Mission, cards: [Card], board: Board) -> (done: Int, total: Int) {
-        let mine = cards.filter { $0.missionID == mission.id && !$0.pendingArchive }
-        let doneColumns = Set(board.columns.filter { $0.role == .done }.map(\.id))
-        return (mine.filter { doneColumns.contains($0.columnID) }.count, mine.count)
+        let doneColumns = Set(board.columns.lazy.filter { $0.role == .done }.map(\.id))
+        var done = 0, total = 0
+        for c in cards where c.missionID == mission.id && !c.pendingArchive {
+            total += 1
+            if doneColumns.contains(c.columnID) { done += 1 }
+        }
+        return (done, total)
+    }
+
+    /// Progress for every mission on `board` in a single O(C_b + K) pass.
+    static func progressByMission(cards: [Card], board: Board) -> [UUID: (done: Int, total: Int)] {
+        let doneColumns = Set(board.columns.lazy.filter { $0.role == .done }.map(\.id))
+        var out: [UUID: (done: Int, total: Int)] = [:]
+        for c in cards where !c.pendingArchive {
+            guard let mid = c.missionID else { continue }
+            var p = out[mid] ?? (0, 0)
+            p.total += 1
+            if doneColumns.contains(c.columnID) { p.done += 1 }
+            out[mid] = p
+        }
+        return out
     }
 
     // MARK: Board filter
@@ -359,11 +377,29 @@ enum Missions {
         stage.cardID.flatMap { id in cards.first { $0.id == id && !$0.pendingArchive } }
     }
 
+    /// Pre-index active cards by id once so stage/build loops stay O(1) per stage.
+    static func activeCardsByID(_ cards: [Card]) -> [UUID: Card] {
+        var map: [UUID: Card] = [:]
+        map.reserveCapacity(cards.count)
+        for c in cards where !c.pendingArchive { map[c.id] = c }
+        return map
+    }
+
+    static func doneColumnIDs(in board: Board) -> Set<UUID> {
+        var set = Set<UUID>()
+        for col in board.columns where col.role == .done { set.insert(col.id) }
+        return set
+    }
+
     /// A stage's status, from its card: in a Done column (or all its PRs merged) is merged; an open PR is PR open;
     /// an agent on the card is working; otherwise not started.
     static func stageStatus(_ stage: MissionStage, card: Card?, board: Board) -> StageStatus {
+        stageStatus(stage, card: card, doneColumns: doneColumnIDs(in: board))
+    }
+
+    static func stageStatus(_ stage: MissionStage, card: Card?, doneColumns: Set<UUID>) -> StageStatus {
         guard let card else { return .notStarted }
-        if board.columns.first(where: { $0.id == card.columnID })?.role == .done || card.agent?.allPRsDone == true { return .merged }
+        if doneColumns.contains(card.columnID) || card.agent?.allPRsDone == true { return .merged }
         guard let agent = card.agent else { return .notStarted }
         return agent.hasOpenPR ? .prOpen : .working
     }
@@ -375,7 +411,15 @@ enum Missions {
     }
 
     static func statuses(of mission: Mission, cards: [Card], board: Board) -> [StageStatus] {
-        mission.stages.map { stageStatus($0, card: card(for: $0, in: cards), board: board) }
+        let byID = activeCardsByID(cards)
+        return statuses(of: mission, cardsByID: byID, doneColumns: doneColumnIDs(in: board))
+    }
+
+    static func statuses(of mission: Mission, cardsByID: [UUID: Card], doneColumns: Set<UUID>) -> [StageStatus] {
+        mission.stages.map { stage in
+            let c = stage.cardID.flatMap { cardsByID[$0] }
+            return stageStatus(stage, card: c, doneColumns: doneColumns)
+        }
     }
 
     /// The first stage that isn't merged yet.
@@ -387,7 +431,11 @@ enum Missions {
     /// its PR up or merged (or it's the first).
     static func continuable(_ mission: Mission, cards: [Card], board: Board) -> Int? {
         guard mission.phase == .build, mission.autonomy == .pauseEachStage, mission.questions.isEmpty else { return nil }
-        let st = statuses(of: mission, cards: cards, board: board)
+        return continuable(mission, statuses: statuses(of: mission, cards: cards, board: board))
+    }
+
+    static func continuable(_ mission: Mission, statuses st: [StageStatus]) -> Int? {
+        guard mission.phase == .build, mission.autonomy == .pauseEachStage, mission.questions.isEmpty else { return nil }
         guard let i = st.firstIndex(of: .notStarted), i > 0, st[i - 1] == .prOpen || st[i - 1] == .merged,
               st[..<i].allSatisfy({ $0 == .prOpen || $0 == .merged }) else { return nil }
         return i
@@ -410,9 +458,13 @@ enum Missions {
     /// - All merged: one note, and the mission moves to Checks.
     /// None while a decision waits on the user. Merging itself is never automated.
     static func buildNotes(board: Board, cards: [Card]) -> [BuildNote] {
+        buildNotes(board: board, cardsByID: activeCardsByID(cards), doneColumns: doneColumnIDs(in: board))
+    }
+
+    static func buildNotes(board: Board, cardsByID: [UUID: Card], doneColumns: Set<UUID>) -> [BuildNote] {
         var notes: [BuildNote] = []
         for m in board.allMissions where m.phase == .build && !m.stages.isEmpty && m.stages.allSatisfy({ $0.cardID != nil }) {
-            let st = statuses(of: m, cards: cards, board: board)
+            let st = statuses(of: m, cardsByID: cardsByID, doneColumns: doneColumns)
             if st.allSatisfy({ $0 == .merged }) {
                 notes.append(BuildNote(missionID: m.id, kind: .allMerged,
                                        message: allMergedMessage(m, runner: board.minion != nil ? "minion" : "mate")))
@@ -420,7 +472,7 @@ enum Missions {
             }
             guard m.questions.isEmpty else { continue }
             for (i, stage) in m.stages.enumerated() {
-                let card = card(for: stage, in: cards)
+                let card = stage.cardID.flatMap { cardsByID[$0] }
                 let next: MissionStage? = i + 1 < m.stages.count ? m.stages[i + 1] : nil
                 let nextStatus: StageStatus? = i + 1 < st.count ? st[i + 1] : nil
                 // The next stage can start: the user pressed Continue (pause) or the mission runs to the end.
@@ -447,9 +499,15 @@ enum Missions {
     /// recorded is never replaced. Reads only PR details already fetched (no GitHub calls of its own).
     static func capturedProofs(_ m: Mission, cards: [Card], details: (String) -> PRDetails?) -> [UUID: String] {
         guard m.phase == .build else { return [:] }
+        return capturedProofs(m, cardsByID: activeCardsByID(cards), details: details)
+    }
+
+    static func capturedProofs(_ m: Mission, cardsByID: [UUID: Card], details: (String) -> PRDetails?) -> [UUID: String] {
+        guard m.phase == .build else { return [:] }
         var out: [UUID: String] = [:]
         for stage in m.stages {
-            guard !stage.hasProof || stage.proofFromPR, let card = card(for: stage, in: cards) else { continue }
+            guard !stage.hasProof || stage.proofFromPR,
+                  let card = stage.cardID.flatMap({ cardsByID[$0] }) else { continue }
             // The PR the Build card shows first, then the card's other PRs, newest first.
             let prs = card.agent?.pullRequests ?? []
             let shown = pullRequest(of: card)
@@ -762,10 +820,12 @@ extension AppStore {
     @discardableResult
     func captureStageProofs(boardID: UUID, details: (String) -> PRDetails?, now: Date = .now) -> Int {
         guard let b = board(boardID) else { return 0 }
-        let cards = cards(in: boardID)
+        let buildMissions = b.allMissions.filter { $0.phase == .build }
+        guard !buildMissions.isEmpty else { return 0 }
+        let byID = activeCardMap(in: boardID)
         var found: [UUID: [UUID: String]] = [:]
-        for m in b.allMissions where m.phase == .build {
-            let p = Missions.capturedProofs(m, cards: cards, details: details)
+        for m in buildMissions {
+            let p = Missions.capturedProofs(m, cardsByID: byID, details: details)
             if !p.isEmpty { found[m.id] = p }
         }
         guard !found.isEmpty else { return 0 }
@@ -791,14 +851,15 @@ extension AppStore {
     /// The user pressed Continue: marks the stage and returns the message for the mate, or nil when nothing can continue.
     @discardableResult
     func continueMission(_ missionID: UUID, boardID: UUID) -> String? {
-        guard let b = board(boardID), let m = b.allMissions.first(where: { $0.id == missionID }),
-              let i = Missions.continuable(m, cards: cards(in: boardID), board: b), m.stages[i].continuedAt == nil else { return nil }
+        guard let b = board(boardID), let m = b.allMissions.first(where: { $0.id == missionID }) else { return nil }
+        let byID = activeCardMap(in: boardID)
+        let st = Missions.statuses(of: m, cardsByID: byID, doneColumns: Missions.doneColumnIDs(in: b))
+        guard let i = Missions.continuable(m, statuses: st), m.stages[i].continuedAt == nil else { return nil }
         updateMissions(boardID: boardID) { list in
             guard let k = list.firstIndex(where: { $0.id == missionID }), i < list[k].stages.count else { return }
             list[k].stages[i].continuedAt = .now
             list[k].updatedAt = .now
         }
-        let st = Missions.statuses(of: m, cards: cards(in: boardID), board: b)
         return Missions.continueMessage(m, stageIndex: i, cardID: m.stages[i].cardID, previousMerged: st[i - 1] == .merged)
     }
 
@@ -809,25 +870,36 @@ extension AppStore {
         guard let b = board(boardID), let m = b.allMissions.first(where: { $0.id == missionID }), m.canApprove,
               let column = b.column(for: .todo) ?? b.column(for: .backlog) ?? b.columns.first(where: { !$0.hidden })
         else { return nil }
+        let trimmedTitles = m.stages.map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard trimmedTitles.allSatisfy({ !$0.isEmpty }) else { return nil }
         var made: [Card] = []
         var stages = m.stages
-        for i in stages.indices {
-            guard var card = addCard(title: stages[i].title, boardID: boardID, columnID: column.id, notes: stages[i].brief) else { continue }
-            card.missionID = m.id
-            updateCard(card)
-            stages[i].cardID = card.id
-            made.append(self.card(card.id) ?? card)
-        }
-        guard made.count == stages.count else { return nil }
         var approved = m
-        updateMissions(boardID: boardID) { list in
-            guard let i = list.firstIndex(where: { $0.id == missionID }) else { return }
-            list[i].stages = stages
-            list[i].phase = .build
-            list[i].updatedAt = .now
-            approved = list[i]
+        var anySyncs = false
+        batch {
+            var nextOrder = bottomSortOrder(in: boardID, column: column.id)
+            for i in stages.indices {
+                var card = Card(boardID: boardID, columnID: column.id, title: trimmedTitles[i],
+                                notes: stages[i].brief, sortOrder: nextOrder)
+                nextOrder += 1
+                card.missionID = m.id
+                card.dirty = Self.syncs(card, b)
+                if card.dirty { anySyncs = true }
+                appendCardDirect(card)
+                stages[i].cardID = card.id
+                made.append(card)
+            }
+            updateMissions(boardID: boardID) { list in
+                guard let i = list.firstIndex(where: { $0.id == missionID }) else { return }
+                list[i].stages = stages
+                list[i].phase = .build
+                list[i].updatedAt = .now
+                approved = list[i]
+            }
+            setLiveMission(missionID, boardID: boardID)
         }
-        setLiveMission(missionID, boardID: boardID)
+        save()
+        if b.isLinear && anySyncs { onLocalLinearChange?() }
         return (approved, made)
     }
 

@@ -12,15 +12,22 @@ struct BoardPRPanel: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        let cards = store.cards(in: board.id)
-        let byID = Dictionary(cards.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let items = agents.prs.items(for: cards)
+        // Read only cards that actually have PRs via `summary.prRefs` instead of tracking every card on the board.
+        let prRefs = store.summary(for: board.id).prRefs
+        var byID: [UUID: Card] = [:]
+        var items: [PRItem] = []
+        items.reserveCapacity(prRefs.count)
+        for entry in prRefs {
+            if byID[entry.cardID] == nil, let c = store.card(entry.cardID) { byID[entry.cardID] = c }
+            items.append(PRItem(cardID: entry.cardID, ref: entry.ref, details: agents.prs.details(entry.ref.url)))
+        }
+        let counts = PRLogic.filterCounts(items)
         let groups = PRLogic.groups(items, filter: filter)
         let flat = groups.flatMap(\.items)
 
-        VStack(alignment: .leading, spacing: 0) {
-            header(items)
-            filters(items)
+        return VStack(alignment: .leading, spacing: 0) {
+            header(openCount: counts[.open] ?? 0, total: items.count)
+            filters(counts)
                 .padding(.horizontal, 12)
                 .padding(.bottom, 8)
             Rectangle().fill(Theme.hairline).frame(height: 1)
@@ -74,7 +81,7 @@ struct BoardPRPanel: View {
             if selection == nil { selection = flat.first?.id }
             agents.prs.refreshAll()
         }
-        .onChange(of: filter) { _, _ in selection = PRLogic.groups(items, filter: filter).first?.items.first?.id }
+        .onChange(of: filter) { _, _ in selection = flat.first?.id }
     }
 
     /// Fits the content up to about 440pt, then scrolls.
@@ -88,11 +95,11 @@ struct BoardPRPanel: View {
         selection = flat[min(max(i + step, 0), flat.count - 1)].id
     }
 
-    private func header(_ items: [PRItem]) -> some View {
+    private func header(openCount: Int, total: Int) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "arrow.triangle.pull").foregroundStyle(Theme.textDim)
             Text("Pull requests").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
-            Text("\(PRLogic.openCount(items)) open · \(items.count) total")
+            Text("\(openCount) open · \(total) total")
                 .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
             Spacer()
             RefreshButton()
@@ -102,10 +109,10 @@ struct BoardPRPanel: View {
         .padding(.bottom, 9)
     }
 
-    private func filters(_ items: [PRItem]) -> some View {
+    private func filters(_ counts: [PRFilter: Int]) -> some View {
         HStack(spacing: 5) {
             ForEach(PRFilter.allCases) { f in
-                let n = PRLogic.count(items, f)
+                let n = counts[f] ?? 0
                 Button { filter = f } label: {
                     Chip(text: "\(f.rawValue) \(n)", tint: filter == f ? tint(f) : nil)
                 }
@@ -204,10 +211,16 @@ struct BoardPRButton: View {
     @Binding var isPresented: Bool
 
     var body: some View {
-        let items = agents.prs.items(for: store.summary(for: board.id).prRefs)
-        let open = PRLogic.openCount(items)
-        let failing = PRLogic.count(items, .failing)
-        Button { isPresented.toggle() } label: {
+        let refs = store.summary(for: board.id).prRefs
+        var open = 0
+        var failing = 0
+        for entry in refs {
+            let d = agents.prs.details(entry.ref.url)
+            let s = PRLogic.state(entry.ref, d)
+            if s == .open || s == .draft { open += 1 }
+            if s.isLive && d?.checks == .failing { failing += 1 }
+        }
+        return Button { isPresented.toggle() } label: {
             // Inline count inside the label: nothing is drawn outside the button's bounds.
             HStack(spacing: 4) {
                 Image(systemName: "arrow.triangle.pull")

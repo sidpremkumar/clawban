@@ -222,7 +222,7 @@ struct CardDetailView: View {
                 }
                 Spacer(minLength: 0)
                 if !rexPaneGone, let updated = a.updatedAt {
-                    TimelineView(.periodic(from: .now, by: 15)) { ctx in
+                    TimelineView(.periodic(from: updated, by: 15)) { ctx in
                         let secs = Int(ctx.date.timeIntervalSince(updated))
                         Text(secs < 60 ? "Live status · updated <1m ago"
                              : "Live status · updated \(updated.formatted(.relative(presentation: .named)))")
@@ -723,7 +723,7 @@ struct CardDetailView: View {
                         .rotationEffect(.degrees(showingNotes ? 90 : 0))
                     Text("Notes").uiFont(size: 11, weight: .medium)
                     if !showingNotes {
-                        Text(card.notes.isEmpty ? "none" : card.notes.replacingOccurrences(of: "\n", with: " "))
+                        Text(card.notes.isEmpty ? "none" : String(card.notes.prefix(200)).replacingOccurrences(of: "\n", with: " "))
                             .uiFont(size: 11).lineLimit(1).foregroundStyle(Theme.textFaint)
                     }
                     Spacer(minLength: 0)
@@ -753,7 +753,14 @@ struct NotesField: View {
     private static let previewLines = 14
 
     private var isLong: Bool {
-        text.count > Self.previewChars || text.reduce(0) { $1 == "\n" ? $0 + 1 : $0 } >= Self.previewLines
+        var chars = 0
+        var newlines = 0
+        for ch in text {
+            chars += 1
+            if ch == "\n" { newlines += 1 }
+            if chars > Self.previewChars || newlines >= Self.previewLines { return true }
+        }
+        return false
     }
 
     var body: some View {
@@ -813,27 +820,41 @@ struct GrowingTextEditor: View {
     }
 }
 
-/// Lays chips out left to right, wrapping onto new lines.
+/// Lays chips out left to right, wrapping onto new lines. Caches subview measurements across sizeThatFits/placeSubviews.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 5
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let rows = arrange(subviews, width: proposal.width ?? .infinity)
+    struct Cache {
+        var sizes: [CGSize] = []
+    }
+
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache(sizes: subviews.map { $0.sizeThatFits(.unspecified) })
+    }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        cache.sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        if cache.sizes.count != subviews.count { updateCache(&cache, subviews: subviews) }
+        let rows = arrange(cache.sizes, width: proposal.width ?? .infinity)
         return CGSize(width: rows.width, height: rows.height)
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let rows = arrange(subviews, width: bounds.width)
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        if cache.sizes.count != subviews.count { updateCache(&cache, subviews: subviews) }
+        let rows = arrange(cache.sizes, width: bounds.width)
         for (i, p) in rows.origins.enumerated() {
             subviews[i].place(at: CGPoint(x: bounds.minX + p.x, y: bounds.minY + p.y), proposal: .unspecified)
         }
     }
 
-    private func arrange(_ subviews: Subviews, width: CGFloat) -> (origins: [CGPoint], width: CGFloat, height: CGFloat) {
+    private func arrange(_ sizes: [CGSize], width: CGFloat) -> (origins: [CGPoint], width: CGFloat, height: CGFloat) {
         var origins: [CGPoint] = []
+        origins.reserveCapacity(sizes.count)
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, maxX: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(.unspecified)
+        for size in sizes {
             if x > 0 && x + size.width > width {
                 x = 0
                 y += rowHeight + spacing

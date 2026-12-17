@@ -86,8 +86,9 @@ struct BoardCanvas: View, Equatable {
 
     private var visibleColumns: [BoardColumn] { board.visibleColumns(showDone: showDone) }
 
-    private func matches(_ card: Card) -> Bool {
-        let q = search.trimmingCharacters(in: .whitespaces)
+    private var trimmedSearch: String { search.trimmingCharacters(in: .whitespaces) }
+
+    private func matches(_ card: Card, query q: String) -> Bool {
         guard !q.isEmpty else { return true }
         return card.title.localizedCaseInsensitiveContains(q) || card.notes.localizedCaseInsensitiveContains(q)
             || (card.linearIssue?.identifier.localizedCaseInsensitiveContains(q) ?? false)
@@ -103,13 +104,16 @@ struct BoardCanvas: View, Equatable {
     }
 
     private func visibleCards(_ columnID: UUID) -> [Card] {
-        Missions.filter(cards: store.cards(in: board.id, column: columnID), missionID: missionFilter).filter(matches)
+        let q = trimmedSearch
+        let list = Missions.filter(cards: store.cards(in: board.id, column: columnID), missionID: missionFilter)
+        guard !q.isEmpty else { return list }
+        return list.filter { matches($0, query: q) }
     }
 
     /// A column's card ids: only the board's layout is read (a mission filter included), unless a search needs the
     /// cards' text.
     private func cardIDs(_ columnID: UUID) -> [UUID] {
-        if search.trimmingCharacters(in: .whitespaces).isEmpty {
+        if trimmedSearch.isEmpty {
             return store.cardIDs(in: board.id, column: columnID, mission: missionFilter)
         }
         return visibleCards(columnID).map(\.id)
@@ -201,20 +205,7 @@ struct BoardCanvas: View, Equatable {
 
             CardFlightsLayer(flights: drag.flights, board: board).zIndex(9)
 
-            if let id = drag.cardID, let card = store.card(id) {
-                CardView(card: card, board: board, floating: true, relations: store.summary(for: board.id).relations[id])
-                    .frame(width: drag.cardSize.width)
-                    .modifier(CarriedByClaw(releasing: drag.settling))
-                    .scaleEffect(drag.settling ? 1 : 1.045)
-                    .animation(drag.swingAnimation) {
-                        $0.rotationEffect(.degrees(drag.tilt), anchor: CarryingClaw.pivot(cardHeight: drag.cardSize.height))
-                    }
-                    .shadow(color: .black.opacity(Theme.shadowOpacity(drag.settling ? 0.25 : 0.6)),
-                            radius: drag.settling ? 3 : 24, y: drag.settling ? 1 : 16)
-                    .offset(x: drag.origin.x, y: drag.origin.y)
-                    .allowsHitTesting(false)
-                    .zIndex(10)
-            }
+            FloatingDraggedCard(board: board, drag: drag).zIndex(10)
 
             if let id = drag.columnID, let column = board.columns.first(where: { $0.id == id }) {
                 FloatingColumn(board: board, column: column, cardIDs: cardIDs(id), drag: drag, visibleCards: visibleCards)
@@ -232,6 +223,30 @@ struct BoardCanvas: View, Equatable {
         Color.clear
             .contentShape(Rectangle())
             .onTapGesture { if store.selectedCardID != nil { store.selectedCardID = nil } }
+    }
+}
+
+/// Isolated dragged-card overlay so 60-120 Hz `drag.origin` / `drag.tilt` updates only re-evaluate this tiny view,
+/// never `BoardCanvas`, its columns, or its cards.
+private struct FloatingDraggedCard: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var drag: BoardDragController
+
+    var body: some View {
+        if let id = drag.cardID, let card = store.card(id) {
+            CardView(card: card, board: board, floating: true, relations: store.relations(for: id, boardID: board.id))
+                .frame(width: drag.cardSize.width)
+                .modifier(CarriedByClaw(releasing: drag.settling))
+                .scaleEffect(drag.settling ? 1 : 1.045)
+                .animation(drag.swingAnimation) {
+                    $0.rotationEffect(.degrees(drag.tilt), anchor: CarryingClaw.pivot(cardHeight: drag.cardSize.height))
+                }
+                .shadow(color: .black.opacity(Theme.shadowOpacity(drag.settling ? 0.25 : 0.6)),
+                        radius: drag.settling ? 3 : 24, y: drag.settling ? 1 : 16)
+                .offset(x: drag.origin.x, y: drag.origin.y)
+                .allowsHitTesting(false)
+        }
     }
 }
 

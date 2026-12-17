@@ -182,20 +182,26 @@ final class LinearSync {
         if rerunRequested { isSyncing = false; await syncAll() }
     }
 
+    private nonisolated static let logQueue = DispatchQueue(label: "com.sidpremkumar.clawban.linear-log", qos: .utility)
+
     /// Sync errors go to ~/Library/Logs/Clawban/sync.log as well, so a passing failure can be read later.
+    /// Writes asynchronously on a serial background queue so card moves never block the main thread on disk I/O.
     nonisolated static func log(_ line: String, file: String = "sync.log") {
         // Unit tests mustn't write into the user's real logs.
         if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil { return }
-        let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Clawban")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let url = dir.appending(path: file)
-        let entry = Data("\(Date.now.formatted(.iso8601)) \(line)\n".utf8)
-        if let h = try? FileHandle(forWritingTo: url) {
-            defer { try? h.close() }
-            _ = try? h.seekToEnd()
-            try? h.write(contentsOf: entry)
-        } else {
-            try? entry.write(to: url)
+        let stamp = Date.now.formatted(.iso8601)
+        logQueue.async {
+            let dir = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Clawban")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let url = dir.appending(path: file)
+            let entry = Data("\(stamp) \(line)\n".utf8)
+            if let h = try? FileHandle(forWritingTo: url) {
+                defer { try? h.close() }
+                _ = try? h.seekToEnd()
+                try? h.write(contentsOf: entry)
+            } else {
+                try? entry.write(to: url)
+            }
         }
     }
 
@@ -485,10 +491,19 @@ final class LinearSync {
             let missionForMilestone = Dictionary(
                 board.allMissions.compactMap { m in Self.syncedMilestone(m, projectID: board.linear?.projectID).map { ($0, m.id) } },
                 uniquingKeysWith: { a, _ in a })
-            // Where each issue's card is, looked up once (a scan of every card per issue adds up on big stores).
+            let syncedMissionIDs = Set(missionForMilestone.values)
+            // Where each issue's card is + current minimum sortOrder per column on this board, computed once in O(C).
             var indexByIssue: [String: Int] = [:]
+            var minSortOrderByColumn: [UUID: Double] = [:]
             for (i, c) in data.cards.enumerated() {
                 if let id = c.linear?.issueID, indexByIssue[id] == nil { indexByIssue[id] = i }
+                if c.boardID == boardID {
+                    if let cur = minSortOrderByColumn[c.columnID] {
+                        if c.sortOrder < cur { minSortOrderByColumn[c.columnID] = c.sortOrder }
+                    } else {
+                        minSortOrderByColumn[c.columnID] = c.sortOrder
+                    }
+                }
             }
 
             for issue in issues where issue.archivedAt == nil {
@@ -516,7 +531,7 @@ final class LinearSync {
                     if issue.milestoneUnreported != true, milestoneID != c.linear?.milestoneID {
                         if let ms = milestoneID, let mission = missionForMilestone[ms] {
                             c.missionID = mission
-                        } else if let current = c.missionID, missionForMilestone.values.contains(current) {
+                        } else if let current = c.missionID, syncedMissionIDs.contains(current) {
                             // Its mission is mirrored, and Linear now has the issue somewhere else (or nowhere): the move
                             // in Linear wins, the card leaves the mission. (Whether or not we had recorded its old
                             // milestone: a card put in a mission but not yet pushed must not be dragged back.)
@@ -542,8 +557,10 @@ final class LinearSync {
                     } else {
                         c.linear?.pinnedStateID = nil
                         if c.columnID != columnID {
-                            // Entering a column: to its top, like every other move.
-                            c.sortOrder = AppStore.topSortOrder(data.cards, boardID: boardID, columnID: columnID, excluding: c.id)
+                            // Entering a column: to its top, like every other move (O(1) via precomputed column min).
+                            let nextTop = (minSortOrderByColumn[columnID] ?? 1) - 1
+                            minSortOrderByColumn[columnID] = nextTop
+                            c.sortOrder = nextTop
                             let from = c.columnID
                             c.columnID = columnID
                             AppStore.noteMove(&c, from: from, board: board,

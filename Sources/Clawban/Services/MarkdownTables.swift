@@ -10,22 +10,29 @@ struct MarkdownTable: Equatable {
     var rows: [[String]]
 
     /// Column widths that fit `available`: columns narrower than their fair share keep their natural width,
-    /// the rest split what's left evenly. A column never goes below `min(ideal, floor)`, so the result
-    /// can overflow when there are too many columns.
+    /// the rest split what's left evenly. O(Cols log Cols) single sweep instead of O(Cols^2).
     static func columnWidths(ideal: [CGFloat], available: CGFloat, floor: CGFloat) -> [CGFloat] {
         guard ideal.reduce(0, +) > available else { return ideal }
         var widths = ideal
-        var open = Set(ideal.indices)
+        let sortedIndices = ideal.indices.sorted { ideal[$0] < ideal[$1] }
         var remaining = available
-        while !open.isEmpty {
-            let share = remaining / CGFloat(open.count)
-            let fits = open.filter { ideal[$0] <= share }
-            guard !fits.isEmpty else {
-                for k in open { widths[k] = max(share, min(ideal[k], floor)) }
+        var left = sortedIndices.count
+        var i = 0
+        while i < sortedIndices.count {
+            let share = remaining / CGFloat(left)
+            let k = sortedIndices[i]
+            if ideal[k] <= share {
+                widths[k] = ideal[k]
+                remaining -= ideal[k]
+                left -= 1
+                i += 1
+            } else {
+                for j in i..<sortedIndices.count {
+                    let idx = sortedIndices[j]
+                    widths[idx] = max(share, min(ideal[idx], floor))
+                }
                 break
             }
-            for k in fits { widths[k] = ideal[k]; remaining -= ideal[k] }
-            open.subtract(fits)
         }
         return widths
     }
@@ -50,10 +57,12 @@ enum MarkdownBlocks {
 
         func flush() {
             // Blank lines around a table are the block spacing's job.
-            while let f = pending.first, isBlank(f) { pending.removeFirst() }
-            while let l = pending.last, isBlank(l) { pending.removeLast() }
-            if !pending.isEmpty { blocks.append(.text(pending.joined(separator: "\n"))) }
-            pending = []
+            var start = 0
+            while start < pending.count && isBlank(pending[start]) { start += 1 }
+            var end = pending.count
+            while end > start && isBlank(pending[end - 1]) { end -= 1 }
+            if start < end { blocks.append(.text(pending[start..<end].joined(separator: "\n"))) }
+            pending.removeAll(keepingCapacity: true)
         }
 
         while i < lines.count {
@@ -83,6 +92,7 @@ enum MarkdownBlocks {
 
     /// The cells of a pipe row, or nil if it has no unescaped pipe. Outer pipes are optional; `\|` is a literal pipe.
     static func cells(_ line: String) -> [String]? {
+        guard line.contains("|") else { return nil }
         let s = line.trimmingCharacters(in: .whitespacesAndNewlines)
         let chars = Array(s)
         var out: [String] = []

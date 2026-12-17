@@ -110,11 +110,9 @@ enum GitHubPRDiscovery {
         var rateLimit: GHRateLimit?
         if let rl = dataObj["rateLimit"] as? [String: Any],
            let remaining = rl["remaining"] as? Int,
-           let resetStr = rl["resetAt"] as? String {
-            let iso = ISO8601DateFormatter()
-            if let resetAt = iso.date(from: resetStr) {
-                rateLimit = GHRateLimit(remaining: remaining, resetAt: resetAt)
-            }
+           let resetStr = rl["resetAt"] as? String,
+           let resetAt = T3Visits.parse(resetStr) {
+            rateLimit = GHRateLimit(remaining: remaining, resetAt: resetAt)
         }
 
         var byBranch: [String: [PullRequestRef]] = [:]

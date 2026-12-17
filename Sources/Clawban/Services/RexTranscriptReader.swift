@@ -188,10 +188,17 @@ actor RexTranscriptReader: MateTranscriptSource {
 
         if trackedPath != candidatePath || fileSize < byteOffset {
             trackedPath = candidatePath
-            byteOffset = 0
             skippingOversizedLine = false
             nextOrdinal = 1
             cachedItems = []
+            // On cold open of a large JSONL (> maxChunkBytes), seek directly to the tail instead of
+            // parsing and discarding megabytes of history across dozens of poll ticks.
+            if fileSize > UInt64(Self.maxChunkBytes) {
+                byteOffset = fileSize - UInt64(Self.maxChunkBytes)
+                skippingOversizedLine = true
+            } else {
+                byteOffset = 0
+            }
         }
 
         if fileSize == byteOffset {
@@ -258,7 +265,7 @@ actor RexTranscriptReader: MateTranscriptSource {
             cursor = completeSlice.index(after: nl)
             guard !lineData.isEmpty, lineData.count <= Self.maxLineBytes else { continue }
             if let parsed = parseClaudeJSONLLine(Data(lineData), startingOrdinal: &nextOrdinal) {
-                newItems += parsed
+                newItems.append(contentsOf: parsed)
             }
         }
 
@@ -379,9 +386,10 @@ actor RexTranscriptReader: MateTranscriptSource {
     }
 
     private func capOutput(_ text: String) -> String {
-        text.count > MateTranscript.outputCap
-            ? String(text.prefix(MateTranscript.outputCap)) + "\n… (\(text.count - MateTranscript.outputCap) more characters)"
-            : text
+        guard text.utf8.count > MateTranscript.outputCap else { return text }
+        let n = text.count
+        guard n > MateTranscript.outputCap else { return text }
+        return String(text.prefix(MateTranscript.outputCap)) + "\n… (\(n - MateTranscript.outputCap) more characters)"
     }
 
     // MARK: - Throttled, capped, redacted `rex capture --trim --unwrap` fallback
@@ -404,7 +412,7 @@ actor RexTranscriptReader: MateTranscriptSource {
                 ordinal: 1,
                 status: .running,
                 streaming: true,
-                updatedAt: ISO8601DateFormatter().string(from: current),
+                updatedAt: current.formatted(.iso8601),
                 kind: .message(isUser: false, text: redacted, images: [], fromAgent: false)
             ),
         ]

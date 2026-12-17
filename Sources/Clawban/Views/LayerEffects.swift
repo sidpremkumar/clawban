@@ -30,8 +30,11 @@ private func loop(_ keyPath: String, from: Any, to: Any, duration: CFTimeInterva
     return a
 }
 
-/// Base for the layer-backed effect views: never takes clicks, lays its layers out without implicit animation.
+/// Base for the layer-backed effect views: never takes clicks, lays its layers out without implicit animation,
+/// skips redundant relayouts when size hasn't changed, and pauses Core Animation when hidden or detached.
 class EffectView: NSView {
+    private var lastLaidOutSize: CGSize = .zero
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
@@ -43,20 +46,43 @@ class EffectView: NSView {
 
     override func layout() {
         super.layout()
-        relayout()
+        relayoutIfNeeded()
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
-        relayout()
+        relayoutIfNeeded()
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        updateAnimationSpeed()
+        if window != nil && !isHiddenOrHasHiddenAncestor { startAnimations() }
+    }
+
+    override func viewDidHide() {
+        super.viewDidHide()
+        updateAnimationSpeed()
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        updateAnimationSpeed()
         if window != nil { startAnimations() }
     }
 
-    private func relayout() {
+    private func updateAnimationSpeed() {
+        let active = window != nil && !isHiddenOrHasHiddenAncestor
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let desired: Float = active ? 1 : 0
+        if let layer, layer.speed != desired {
+            layer.speed = desired
+        }
+    }
+
+    private func relayoutIfNeeded() {
+        guard bounds.size != lastLaidOutSize else { return }
+        lastLaidOutSize = bounds.size
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         layoutEffect()

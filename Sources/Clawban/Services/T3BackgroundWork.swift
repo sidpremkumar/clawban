@@ -10,44 +10,53 @@ import SQLite3
 /// awaits it (`awaited: true`) or it is a subagent / background task (plain commands and monitors don't hold).
 /// T3 only counts this once the latest run has settled, so callers ignore it while the thread is running.
 enum T3BackgroundWork {
+    private static let threadSQL = """
+        SELECT payload_json, active_provider_thread_id FROM orchestration_v2_projection_threads
+        WHERE thread_id = ?1 AND deleted_at IS NULL
+        """
+    private static let allProvidersSQL = """
+        SELECT payload_json FROM orchestration_v2_projection_provider_threads
+        WHERE thread_id = ?1
+        """
+    private static let activeProviderSQL = """
+        SELECT payload_json FROM orchestration_v2_projection_provider_threads
+        WHERE thread_id = ?1 AND provider_thread_id = ?2
+        """
+    private static let subagentsSQL = """
+        SELECT json_extract(payload_json, '$.title') FROM orchestration_v2_projection_subagents
+        WHERE thread_id = ?1 AND status IN ('running', 'starting', 'queued', 'pending')
+          AND updated_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-12 hours')
+        ORDER BY started_at
+        """
+
     /// The label for what the thread is waiting on, e.g. `Watching PR #25292`, or nil when it isn't waiting.
     /// A missing or unreadable database is nil. Never writes.
     static func label(threadID: String) -> String? {
         guard let lease = T3Database.acquire(T3Client.stateDBPath) else { return nil }
         defer { lease.release() }
-        let db = lease.db
 
-        let threadRows = rows(db, """
-            SELECT payload_json, active_provider_thread_id FROM orchestration_v2_projection_threads
-            WHERE thread_id = ? AND deleted_at IS NULL
-            """, threadID)
+        let threadRows = rows(lease, threadSQL, threadID)
         guard let thread = threadRows.first else { return nil }
         let activeProviderThread = thread.count > 1 ? thread[1] : nil
-        let providerRows = rows(db, """
-            SELECT payload_json, provider_thread_id FROM orchestration_v2_projection_provider_threads
-            WHERE thread_id = ?
-            """, threadID)
         // Like T3: only the thread's active provider thread counts, when it names one.
-        let providerPayloads = providerRows
-            .filter { activeProviderThread == nil || ($0.count > 1 && $0[1] == activeProviderThread) }
-            .compactMap { $0.first ?? nil }
+        let providerPayloads: [String]
+        if let active = activeProviderThread {
+            providerPayloads = rows(lease, activeProviderSQL, threadID, active).compactMap { $0.first ?? nil }
+        } else {
+            providerPayloads = rows(lease, allProvidersSQL, threadID).compactMap { $0.first ?? nil }
+        }
         // Subagents the agent started that are still going (T3: "Waiting on 2 subagents"). A row that hasn't
         // moved in 12 hours is taken as abandoned, so a crashed subagent can't hold the card forever.
-        let subagentTitles = rows(db, """
-            SELECT json_extract(payload_json, '$.title') FROM orchestration_v2_projection_subagents
-            WHERE thread_id = ? AND status IN ('running', 'starting', 'queued', 'pending')
-              AND updated_at > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-12 hours')
-            ORDER BY started_at
-            """, threadID).map { ($0.first ?? nil) ?? "" }
+        let subagentTitles = rows(lease, subagentsSQL, threadID).map { ($0.first ?? nil) ?? "" }
         return summarize(threadPayload: thread.first ?? nil, providerPayloads: providerPayloads,
                          runningSubagents: subagentTitles)
     }
 
-    private static func rows(_ db: OpaquePointer?, _ sql: String, _ threadID: String) -> [[String?]] {
-        var stmt: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return [] }
-        defer { sqlite3_finalize(stmt) }
-        sqlite3_bind_text(stmt, 1, threadID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+    private static func rows(_ lease: T3Database.Lease, _ sql: String, _ arg1: String, _ arg2: String? = nil) -> [[String?]] {
+        guard let stmt = lease.preparedStatement(sql) else { return [] }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        sqlite3_bind_text(stmt, 1, arg1, -1, transient)
+        if let arg2 { sqlite3_bind_text(stmt, 2, arg2, -1, transient) }
         var out: [[String?]] = []
         while sqlite3_step(stmt) == SQLITE_ROW {
             let n = sqlite3_column_count(stmt)

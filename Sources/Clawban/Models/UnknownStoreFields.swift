@@ -29,6 +29,15 @@ struct UnknownStoreFields: @unchecked Sendable {
         cards = Self.missingByID(in: mine["cards"], from: file["cards"])
     }
 
+    /// Fast path for launch: finds keys in `raw` not in the build's known coding key sets in one JSON pass,
+    /// without re-encoding `AppData` or parsing a second JSON tree.
+    init(raw: Data, knownTopKeys: Set<String>, knownBoardKeys: Set<String>, knownCardKeys: Set<String>) {
+        guard let file = Self.object(raw) else { return }
+        top = file.filter { !knownTopKeys.contains($0.key) }
+        boards = Self.missingByID(knownKeys: knownBoardKeys, from: file["boards"])
+        cards = Self.missingByID(knownKeys: knownCardKeys, from: file["cards"])
+    }
+
     /// `encoded` (this build's encoding of the store) with the unknown keys put back. A key `encoded` already has
     /// is never replaced. Returns `encoded` unchanged when there is nothing to add or it can't be parsed.
     func merged(into encoded: Data) -> Data {
@@ -61,6 +70,18 @@ struct UnknownStoreFields: @unchecked Sendable {
         for item in fileItems {
             guard let id = item["id"] as? String, let mineItem = known[id] else { continue }
             let extra = missing(in: mineItem, from: item)
+            if !extra.isEmpty { result[id] = extra }
+        }
+        return result
+    }
+
+    private static func missingByID(knownKeys: Set<String>, from file: Any?) -> [String: [String: Any]] {
+        guard let fileItems = file as? [[String: Any]] else { return [:] }
+        var result: [String: [String: Any]] = [:]
+        for item in fileItems {
+            guard let id = item["id"] as? String else { continue }
+            var extra: [String: Any] = [:]
+            for (k, v) in item where !knownKeys.contains(k) { extra[k] = v }
             if !extra.isEmpty { result[id] = extra }
         }
         return result
