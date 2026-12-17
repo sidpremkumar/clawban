@@ -47,17 +47,96 @@ enum MateAttachments {
         return type.conforms(to: .image)
     }
 
+    static let dropContentTypes: [UTType] = [.fileURL, .image, .audiovisualContent]
+
+    private static func resolvedFileURL(_ url: URL) -> URL {
+        guard url.isFileURL else { return url }
+        return (url as NSURL).filePathURL ?? url
+    }
+
     private static func isPlainFile(_ url: URL) -> Bool {
-        url.isFileURL && (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true
+        let resolved = resolvedFileURL(url)
+        return resolved.isFileURL && (try? resolved.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) != true
+    }
+
+    /// The filename to show in composer thumbnails, without the 8-hex collision prefix `copy(file:)` adds.
+    static func displayName(for url: URL) -> String {
+        let name = url.lastPathComponent
+        guard name.count > 9 else { return name }
+        let dash = name.index(name.startIndex, offsetBy: 8)
+        if name[dash] == "-", name[..<dash].allSatisfy(\.isHexDigit) {
+            return String(name[name.index(after: dash)...])
+        }
+        return name
+    }
+
+    /// Opens a file dialog to pick one or more files (images, video, audio, PDFs, etc.) and copies them into the
+    /// attachments folder. Returns `nil` when the user cancels.
+    @MainActor
+    static func pickFiles() -> [ComposerImage]? {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.prompt = "Attach"
+        guard panel.runModal() == .OK else { return nil }
+        return panel.urls.compactMap(copy(file:))
+    }
+
+    /// Loads dropped files or raw media from SwiftUI `.onDrop` providers into the attachments folder.
+    /// Returns `true` when at least one provider can be read.
+    @MainActor
+    static func loadDropped(_ providers: [NSItemProvider], onAttach: @escaping @MainActor (ComposerImage) -> Void) -> Bool {
+        var handled = false
+        for p in providers {
+            if p.canLoadObject(ofClass: URL.self) {
+                handled = true
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, let img = copy(file: url) else { return }
+                    Task { @MainActor in onAttach(img) }
+                }
+            } else if p.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+                handled = true
+                p.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                    let url: URL? = switch item {
+                    case let u as URL: u
+                    case let d as Data: URL(dataRepresentation: d, relativeTo: nil)
+                    case let s as String: URL(string: s)
+                    default: nil
+                    }
+                    guard let url, let img = copy(file: url) else { return }
+                    Task { @MainActor in onAttach(img) }
+                }
+            } else if p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
+                handled = true
+                let typeID = p.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .image) == true }
+                    ?? UTType.image.identifier
+                p.loadDataRepresentation(forTypeIdentifier: typeID) { data, _ in
+                    guard let data else { return }
+                    Task { @MainActor in
+                        if let ns = NSImage(data: data), let img = save(image: ns) { onAttach(img) }
+                    }
+                }
+            } else if p.hasItemConformingToTypeIdentifier(UTType.audiovisualContent.identifier) {
+                handled = true
+                let typeID = p.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .audiovisualContent) == true }
+                    ?? UTType.audiovisualContent.identifier
+                p.loadFileRepresentation(forTypeIdentifier: typeID) { url, _ in
+                    guard let url, let img = copy(file: url) else { return }
+                    Task { @MainActor in onAttach(img) }
+                }
+            }
+        }
+        return handled
     }
 
     /// Copies a file into the attachments folder under its own name, so the agent sees `report.pdf`, not a UUID.
     static func copy(file url: URL) -> ComposerImage? {
-        guard isPlainFile(url) else { return nil }
+        let resolved = resolvedFileURL(url)
+        guard isPlainFile(resolved) else { return nil }
         let dir = MateTranscript.attachmentsDir
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let dest = dir.appendingPathComponent("\(UUID().uuidString.prefix(8))-\(url.lastPathComponent)")
-        do { try FileManager.default.copyItem(at: url, to: dest) } catch { return nil }
+        let dest = dir.appendingPathComponent("\(UUID().uuidString.prefix(8))-\(resolved.lastPathComponent)")
+        do { try FileManager.default.copyItem(at: resolved, to: dest) } catch { return nil }
         return ComposerImage(url: dest)
     }
 
