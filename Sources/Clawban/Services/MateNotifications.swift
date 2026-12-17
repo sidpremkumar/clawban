@@ -257,12 +257,20 @@ struct MateNotifications {
         return "[Clawban] \(id)\"\(oneLine(card.title, limit: 60))\": \(text). Card: \(DeepLink.card(card.id).string)."
     }
 
-    /// The thread to message about this card's agent: the board's minion when it has one, else its mate. Nil when
-    /// there is neither, notifications are off, the board is completed, the agent is one of them, or the card is hands-off.
+    /// The thread to message about this card's agent: the own mate of the open mission the card is a stage of, else
+    /// the board's minion when it has one, else its mate. Nil when there is none, notifications are off, the board is
+    /// completed, the agent is one of them, or the card is hands-off.
     static func mateThread(for card: Card, board: Board?, agent: CardAgent) -> String? {
         guard !card.isHandsOff, let board, board.notifiesMate, !board.isCompleted,
-              let target = board.eventsThreadID, !board.isCoordinator(agent.threadID) else { return nil }
-        return target
+              !board.isCoordinator(agent.threadID) else { return nil }
+        if let own = board.missionMate(forCard: card) { return own.threadID }
+        return board.eventsThreadID
+    }
+
+    /// The thread that talks with the user about this card: its mission's own mate, else the board's mate.
+    static func talkerThread(for card: Card, board: Board?) -> String? {
+        guard let board else { return nil }
+        return board.missionMate(forCard: card)?.threadID ?? board.mate?.threadID
     }
 
     static func cardLabel(_ card: Card) -> String {

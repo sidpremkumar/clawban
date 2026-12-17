@@ -530,15 +530,34 @@ final class MateChat {
 }
 
 extension AppStore {
-    /// Picking a mission's tab (or its row in the full view) makes it the board's live one and tells the mate, so it
-    /// saves where the old one stands and reads the new one. The board's general chat (nil) changes nothing for the
-    /// mate. A board filter follows the pick (the Board chat clears it).
+    /// Picking a mission's tab (or its row in the full view) makes it the board's live one. A mission started before
+    /// mission mates is handed to its own mate the first time its tab opens (`MissionMates.handOffIfNeeded`). The
+    /// board's mate is told about the switch only while it still runs the mission itself (so it saves where the old one
+    /// stands and reads the new one); a mission with its own mate needs no focus message. The board's general chat
+    /// (nil) changes nothing for the mate. A board filter follows the pick (the Board chat clears it).
     func switchMission(_ id: UUID?, board: Board, chat: MateChat) {
         updateMatePanel(for: board.id) { $0.select(missionID: id) }
-        guard let id, id != board.liveMissionID, let m = board.allMissions.first(where: { $0.id == id }) else { return }
+        guard let id, let m = board.allMissions.first(where: { $0.id == id }) else { return }
         let old = board.allMissions.first { $0.id == board.liveMissionID }
-        setLiveMission(id, boardID: board.id)
-        Task { _ = await chat.send(Missions.focusMessage(m, from: old), images: []) }
+        let switched = id != board.liveMissionID
+        if switched { setLiveMission(id, boardID: board.id) }
+        let focus = Self.focusGoesToBoardMate(m, board: board, switched: switched) ? Missions.focusMessage(m, from: old) : nil
+        let boardID = board.id
+        if MissionMates.willHandOff(m) {
+            // The board's mate hears about the switch only if the hand-off fails and it keeps the mission.
+            Task {
+                let handed = await MissionMates.handOffIfNeeded(boardID: boardID, missionID: id, store: self)
+                if handed == nil, let focus { _ = await chat.send(focus, images: []) }
+            }
+        } else if let focus {
+            Task { _ = await chat.send(focus, images: []) }
+        }
+    }
+
+    /// Whether switching to `m` may send the board's mate `Missions.focusMessage`: only when the live mission changed
+    /// and the board's mate still runs `m` (it has no mate of its own).
+    static func focusGoesToBoardMate(_ m: Mission, board: Board, switched: Bool = true) -> Bool {
+        switched && board.mateLink(for: m)?.threadID == board.mate?.threadID
     }
 }
 
@@ -717,6 +736,10 @@ struct MatePanel: View {
         withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.tab = .canvas } }
     }
 
+    private func openMates() {
+        withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.matesOpen = true; $0.agentCardID = nil } }
+    }
+
     private func chat(for link: MateLink) -> MateChat {
         MateChat.forAgent(link.threadID, runtime: link.effectiveRuntime, rex: link.rex,
                           workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
@@ -757,10 +780,10 @@ struct MatePanel: View {
                 switch tab {
                 case .chat:
                     let c = chat(for: m)
-                    MissionTabs(board: board, selected: selectedMission?.id, select: { switchMission($0, chat: c) })
-                    MissionTray(board: board, mission: selectedMission) { text in Task { _ = await c.send(text, images: []) } }
-                    MateConversation(board: board, chat: c, openCanvas: showCanvas)
-                        .id(m.threadID)
+                    MissionTabs(board: board, selected: selectedMission?.id,
+                                matesOpen: store.matePanel(for: board.id).matesOpen,
+                                select: { switchMission($0, chat: c) }, openMates: openMates)
+                    MissionChatArea(board: board, mate: m, mission: selectedMission, openCanvas: showCanvas)
                 case .minion:
                     if let minion = board.minion {
                         MateConversation(board: board, chat: chat(for: minion),
@@ -1082,6 +1105,8 @@ struct MateConversation: View {
     var who = "mate"
     /// The card whose agent this chat is with, when it isn't the mate or minion.
     var agentCard: Card?
+    /// A mission's own mate, when this chat is with it (`who` is then "mission mate").
+    var mateLink: MateLink?
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     @State private var copiedDebug = false
@@ -1105,7 +1130,9 @@ struct MateConversation: View {
     @State private var panelHeight: CGFloat = 600
 
     private var targetMate: MateLink? {
-        agentCard.map { $0.agent?.chatLink } ?? (who == "minion" ? board.minion : board.mate)
+        if let agentCard { return agentCard.agent?.chatLink }
+        if let mateLink { return mateLink }
+        return who == "minion" ? board.minion : board.mate
     }
 
     private var threadLink: String? {

@@ -24,12 +24,15 @@ struct MatePanelState: Codable, Equatable {
     var canvasID: String?
     /// The card whose agent's chat is on show instead of the mate's; nil is the mate. Closing the panel clears it.
     var agentCardID: UUID?
+    /// The Chat tab shows the board's message board (the Mates section) instead of a conversation.
+    var matesOpen = false
 
     /// Shows `id`'s chat (nil: the board's chat). A board filter moves with it to the new mission; the Board chat
     /// clears it.
     mutating func select(missionID id: UUID?) {
         missionID = id
         agentCardID = nil
+        matesOpen = false
         if filterMissionID != nil { filterMissionID = id }
     }
 
@@ -53,6 +56,7 @@ extension MatePanelState {
         missionCollapsed = try c.decodeIfPresent(Bool.self, forKey: .missionCollapsed) ?? false
         canvasID = try c.decodeIfPresent(String.self, forKey: .canvasID)
         agentCardID = try c.decodeIfPresent(UUID.self, forKey: .agentCardID)
+        matesOpen = try c.decodeIfPresent(Bool.self, forKey: .matesOpen) ?? false
     }
 }
 

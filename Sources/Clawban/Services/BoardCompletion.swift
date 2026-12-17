@@ -15,12 +15,14 @@ enum BoardCompletion {
     struct Plan: Equatable {
         /// The board's mate and minion threads, settled whatever they're doing.
         var coordinatorThreads: [String] = []
+        /// The own mates (T3) of the board's open missions, settled with the board's mate. Reopening unsettles them.
+        var missionMateThreads: [String] = []
         /// Cards whose finished agent thread gets settled.
         var cardIDs: [UUID] = []
         /// Unsettled card threads left alone: running, waiting on the user, failed, or with a PR still open.
         var skipped = 0
 
-        var settleCount: Int { coordinatorThreads.count + cardIDs.count }
+        var settleCount: Int { coordinatorThreads.count + missionMateThreads.count + cardIDs.count }
     }
 
     /// The agent is done with its work: not running or holding for background work, not waiting on the user,
@@ -30,13 +32,21 @@ enum BoardCompletion {
         return agent.pullRequests.allSatisfy { $0.state == "merged" || $0.state == "closed" }
     }
 
+    /// The T3 threads of the open missions' own mates that Clawban hasn't settled: settled when the board is
+    /// completed, unsettled when it's reopened (a finished mission's mate is settled on its own, and stays so).
+    static func missionMateThreads(of board: Board) -> [String] {
+        board.allMissions.filter(\.isOpen).compactMap(\.mate)
+            .filter { !$0.isSettled && $0.effectiveRuntime == .t3 }
+            .map(\.threadID)
+    }
+
     /// What completing `board` settles. Already-settled threads and threads T3 no longer has aren't counted.
     static func plan(board: Board, cards: [Card]) -> Plan {
         let t3Coordinators = [board.mate, board.minion]
             .compactMap { $0 }
             .filter { $0.effectiveRuntime == .t3 }
             .map(\.threadID)
-        var plan = Plan(coordinatorThreads: t3Coordinators)
+        var plan = Plan(coordinatorThreads: t3Coordinators, missionMateThreads: missionMateThreads(of: board))
         for card in cards where card.boardID == board.id {
             guard let agent = card.agent, !agent.isSettled, agent.status != .missing,
                   !board.isCoordinator(agent.threadID) else { continue }
@@ -53,6 +63,10 @@ enum BoardCompletion {
             var what: [String] = []
             if !plan.coordinatorThreads.isEmpty {
                 what.append(plan.coordinatorThreads.count == 1 ? "the mate" : "the mate and minion")
+            }
+            if !plan.missionMateThreads.isEmpty {
+                let n = plan.missionMateThreads.count
+                what.append(n == 1 ? "1 mission's mate" : "\(n) missions' mates")
             }
             if !plan.cardIDs.isEmpty { what.append("\(plan.cardIDs.count) finished agent\(plan.cardIDs.count == 1 ? "" : "s")") }
             parts.append("Settles \(plan.settleCount) \(noun)\(plan.settleCount == 1 ? "" : "s") (\(what.joined(separator: " and "))).")

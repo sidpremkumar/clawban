@@ -63,6 +63,8 @@ struct ResolvedCaller: Equatable, Sendable {
     var blockID: String?
     /// True for scoped Rex tokens and tracked imported Rex blocks (strict per-role allowlists + boardID scoping).
     var enforcesStrictAllowlist: Bool
+    /// Set when the caller is a mission's own mate (its role stays `.mate`): the mission it owns.
+    var missionID: UUID? = nil
 }
 
 /// The Clawban MCP tools: definitions and handling in one place, independent of the HTTP server,
@@ -173,6 +175,8 @@ final class ToolRouter {
         "clawban_inbox",
         "clawban_inbox_resolve",
         "clawban_tell_minion",
+        "clawban_post_to_board",
+        "clawban_tell_mission_mate",
         "clawban_watch_pr",
         "clawban_start_mission",
         "clawban_mission_ask",
@@ -229,16 +233,31 @@ final class ToolRouter {
     /// then legacy T3 `T3CODE_THREAD_ID`, defaulting to `.interactive`.
     func resolveCaller(_ context: ToolContext) -> ResolvedCaller {
         if let auth = context.authenticatedCaller {
+            var missionID: UUID?
+            if auth.role == .mate, let board = store.board(auth.boardID) {
+                missionID = board.allMissions.first { m in
+                    guard let rex = m.mate?.rex else { return false }
+                    return (auth.agentID != nil && rex.agentID == auth.agentID) || (auth.blockID != nil && rex.blockID == auth.blockID)
+                }?.id
+            }
             return ResolvedCaller(
                 role: auth.role,
                 boardID: auth.boardID,
                 cardID: auth.cardID,
                 agentID: auth.agentID,
                 blockID: auth.blockID,
-                enforcesStrictAllowlist: true
+                enforcesStrictAllowlist: true,
+                missionID: missionID
             )
         }
         if let rexBlock = context.rexBlockID, RexClient.isValidBlockID(rexBlock) {
+            for board in store.data.boards {
+                if let m = board.allMissions.first(where: { $0.mate?.rex?.blockID == rexBlock }) {
+                    return ResolvedCaller(role: .mate, boardID: board.id, cardID: nil,
+                                          agentID: m.mate?.rex?.agentID, blockID: rexBlock,
+                                          enforcesStrictAllowlist: true, missionID: m.id)
+                }
+            }
             if let board = store.data.boards.first(where: { $0.mate?.rex?.blockID == rexBlock }) {
                 return ResolvedCaller(role: .mate, boardID: board.id, cardID: nil,
                                       agentID: board.mate?.rex?.agentID, blockID: rexBlock,
@@ -257,6 +276,12 @@ final class ToolRouter {
             // Untracked REX_BLOCK must NOT bypass T3 caller resolution (fall through to `t3ThreadID` below).
         }
         if let thread = context.t3ThreadID {
+            for board in store.data.boards {
+                if let m = board.allMissions.first(where: { $0.mate?.threadID == thread }) {
+                    return ResolvedCaller(role: .mate, boardID: board.id, cardID: nil,
+                                          agentID: nil, blockID: nil, enforcesStrictAllowlist: false, missionID: m.id)
+                }
+            }
             if let board = store.data.boards.first(where: { $0.minion?.threadID == thread }) {
                 return ResolvedCaller(role: .minion, boardID: board.id, cardID: nil,
                                       agentID: nil, blockID: nil, enforcesStrictAllowlist: false)
@@ -407,6 +432,8 @@ final class ToolRouter {
             case "clawban_inbox": return try inbox(arguments, context: context, caller: caller)
             case "clawban_inbox_resolve": return try await inboxResolve(arguments, context: context, caller: caller)
             case "clawban_tell_minion": return try await tellCoordinator(arguments, context: context, caller: caller, toMinion: true)
+            case "clawban_post_to_board": return try await postToBoard(arguments, context: context, caller: caller)
+            case "clawban_tell_mission_mate": return try await tellMissionMate(arguments, context: context, caller: caller)
             case "clawban_watch_pr": return try await watchPR(arguments, context: context, caller: caller)
             case "clawban_start_mission": return try startMission(arguments, context: context, caller: caller)
             case "clawban_mission_ask": return try missionAsk(arguments, context: context, caller: caller)
@@ -738,6 +765,20 @@ final class ToolRouter {
                  + "with [Minion] messages only when the user needs to know.",
                  ["message": str("What the minion should do or know."), "board": boardArg],
                  required: ["message"]),
+            tool("clawban_post_to_board",
+                 "Mission mate only: post to the board's message board, which the board's mate reads. Use it to report where "
+                 + "your mission stands: status, a blocker, a stage done, something the board mate should know or pass on. "
+                 + "Keep each post short and specific. The board mate hears it as a message and may answer with "
+                 + "clawban_tell_mission_mate. Questions for the user go through clawban_mission_ask, not here.",
+                 ["text": str("What to post: one or two plain sentences."), "board": boardArg],
+                 required: ["text"]),
+            tool("clawban_tell_mission_mate",
+                 "Board mate only: send a mission's own mate a message (direction, an answer, something it should know) and "
+                 + "keep it on the board's message board. Name the mission by id or title. A mission started before missions had "
+                 + "their own mates has none until the user opens its tab; then answer or act on it yourself.",
+                 ["mission": str("The mission (id or name)."), "text": str("What the mission mate should do or know."),
+                  "board": boardArg],
+                 required: ["mission", "text"]),
             tool("clawban_watch_pr",
                  "Mate or minion: have Clawban watch a GitHub PR and message you (\"[Clawban] Watched PR update\") when it "
                  + "changes in a way that matters: approved or changes requested, checks passing or failing, merge conflicts, "
@@ -2193,6 +2234,9 @@ final class ToolRouter {
         }
     }
 
+    /// Most message-board notes `clawban_board_status` shows.
+    static let statusMessageCount = 10
+
     func boardStatus(_ args: [String: Any], context: ToolContext = ToolContext(), caller: ResolvedCaller? = nil) throws -> ToolResult {
         let resolved = caller ?? resolveCaller(context)
         let b: Board
@@ -2259,6 +2303,16 @@ final class ToolRouter {
             "\(item.id) [\(item.kind.rawValue)] \(item.summary)"
                 + (item.cardID.flatMap { store.card($0) }.map { " (\(label($0)))" } ?? "") + " — \(InboxActions.age(of: item, now: .now)) old"
         })
+        let openMissions = b.allMissions.filter(\.isOpen)
+        section("Missions (open)", openMissions.map { m in
+            "\"\(m.title)\" \(DeepLink.mission(m.id).string) — \(m.shownPhase.label)"
+                + (m.isWaitingOnUser ? ", waiting on the user" : "")
+                + (m.mate != nil ? ", has its own mate" : ", no mate of its own (the board's mate runs it)")
+        })
+        let recentMessages = Array((b.mateMessages ?? []).suffix(Self.statusMessageCount))
+        section("Message board (oldest first; mission mates and the board's mate)", recentMessages.map { msg in
+            "\(msg.from)" + (msg.to.map { " -> \($0)" } ?? "") + ": " + MateNotifications.oneLine(msg.text, limit: 240)
+        })
         section("Hands-off (the user handles these; do not act on them)", handsOff.map { "\(label($0)) [\(columnName($0, b))] \(DeepLink.card($0.id).string)" })
         if running.isEmpty && waiting.isEmpty && yourTurn.isEmpty && failed.isEmpty { lines.append("No agents running.") }
         if let e = b.linear?.lastSyncError { lines.append("Linear sync error: \(e)") }
@@ -2289,6 +2343,18 @@ final class ToolRouter {
             },
             "canvases": b.linkedCanvases.map(Self.canvasInfo),
             "inbox": b.openInbox.map { inboxInfo($0, board: b, includeDetail: false) },
+            "missions": openMissions.map { m -> [String: Any] in
+                ["id": m.id.uuidString, "title": m.title, "phase": m.shownPhase.rawValue,
+                 "waiting_on_user": m.isWaitingOnUser, "has_mate": m.mate != nil,
+                 "mate_thread": m.mate?.threadID as Any]
+            },
+            "messages": recentMessages.map { msg -> [String: Any] in
+                var d: [String: Any] = ["from": msg.from, "text": MateNotifications.oneLine(msg.text, limit: 240),
+                                        "at": ISO8601DateFormatter().string(from: msg.createdAt)]
+                if let to = msg.to { d["to"] = to }
+                if let id = msg.missionID { d["mission"] = id.uuidString }
+                return d
+            },
         ]
         return ToolResult(text: lines.joined(separator: "\n"), data: data)
     }
@@ -3046,7 +3112,9 @@ final class ToolRouter {
     private func watchPR(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
         let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_watch_pr")
         let watcher: String
-        if caller.role == .mate, let mate = b.mate?.threadID {
+        if caller.role == .mate, let own = ownMission(caller, on: b), let mate = own.mate?.threadID {
+            watcher = mate
+        } else if caller.role == .mate, let mate = b.mate?.threadID {
             watcher = mate
         } else if caller.role == .minion, let minion = b.minion?.threadID {
             watcher = minion
@@ -3130,6 +3198,14 @@ final class ToolRouter {
 
     private func missionMate(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller, tool: String) throws -> Board {
         let b = try callerBoard(args, context: context, caller: caller, tool: tool)
+        if caller.role == .mate, caller.missionID != nil {
+            // A mission's own mate works on its mission only (`pickMission` holds it to that); it doesn't start others.
+            if tool == "clawban_start_mission" {
+                throw ToolError("clawban_start_mission is for the board's mate. You own one mission; ask the board's mate "
+                                + "with clawban_post_to_board if the job needs another.")
+            }
+            return b
+        }
         guard let mate = b.mate else { throw ToolError("\"\(b.name)\" has no mate; missions run through it.") }
         if caller.role == .minion || caller.role == .card {
             throw ToolError("\(tool) is for \"\(b.name)\"'s mate: the thread the user talks to.")
@@ -3176,8 +3252,26 @@ final class ToolRouter {
         return d
     }
 
-    private func pickMission(_ args: [String: Any], on b: Board) throws -> Mission {
+    /// The caller's own mission when it is a mission mate.
+    private func ownMission(_ caller: ResolvedCaller, on b: Board) -> Mission? {
+        guard caller.role == .mate, let id = caller.missionID else { return nil }
+        return b.allMissions.first { $0.id == id }
+    }
+
+    private func pickMission(_ args: [String: Any], on b: Board, caller: ResolvedCaller? = nil) throws -> Mission {
         let list = b.allMissions
+        if let caller, caller.role == .mate, caller.missionID != nil {
+            guard let own = ownMission(caller, on: b) else {
+                throw ToolError("Your mission no longer exists on \"\(b.name)\".")
+            }
+            let raw = (args["mission"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if raw.isEmpty { return own }
+            if let named = Missions.find(raw, in: list, live: nil), named.id != own.id {
+                throw ToolError("You are the mate for \"\(own.title)\" only; \"\(named.title)\" has its own mate or the board's mate. "
+                                + "Post to the board with clawban_post_to_board if it concerns that one.")
+            }
+            return own
+        }
         if let m = Missions.find(args["mission"] as? String, in: list, live: b.liveMissionID) { return m }
         let open = list.filter(\.isOpen)
         let names = open.map { "\"\($0.title)\"" }.joined(separator: ", ")
@@ -3212,7 +3306,7 @@ final class ToolRouter {
     /// `clawban_mission_ask`: one decision for the user, as a card in the chat.
     private func missionAsk(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
         let b = try missionMate(args, context: context, caller: caller, tool: "clawban_mission_ask")
-        let m = try pickMission(args, on: b)
+        let m = try pickMission(args, on: b, caller: caller)
         guard m.phase == .planning || m.phase == .build else {
             throw ToolError(m.phase == .proposed ? "The user hasn't started planning \"\(m.title)\" yet; wait for their [Clawban] message."
                                                  : "\"\(m.title)\" is in the \(m.phase.label) phase; decisions are asked while it's in Plan "
@@ -3242,7 +3336,7 @@ final class ToolRouter {
     /// `clawban_update_mission`: notes, agent defaults, goal and cards; with nothing to change, the mission.
     private func updateMission(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
         let b = try missionMate(args, context: context, caller: caller, tool: "clawban_update_mission")
-        let m = try pickMission(args, on: b)
+        let m = try pickMission(args, on: b, caller: caller)
         func strings(_ key: String) -> [String]? {
             guard let raw = args[key] as? [Any] else { return nil }
             return raw.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
@@ -3282,7 +3376,7 @@ final class ToolRouter {
     /// `clawban_submit_plan`: the stages wait for the user's approval; the minion is asked to vet them.
     private func submitPlan(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
         let b = try missionMate(args, context: context, caller: caller, tool: "clawban_submit_plan")
-        let m = try pickMission(args, on: b)
+        let m = try pickMission(args, on: b, caller: caller)
         switch m.phase {
         case .planning, .approve: break
         case .proposed: throw ToolError("The user hasn't started planning \"\(m.title)\" yet.")
@@ -3351,7 +3445,7 @@ final class ToolRouter {
     /// `clawban_stage_proof`: what was shown working in the running app for one stage.
     private func stageProof(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
         let b = try missionMate(args, context: context, caller: caller, tool: "clawban_stage_proof")
-        let m = try pickMission(args, on: b)
+        let m = try pickMission(args, on: b, caller: caller)
         guard m.phase == .build else {
             throw ToolError("\"\(m.title)\" is in the \(m.phase.label) phase; proof is recorded for a stage while it's in Build.")
         }
@@ -3395,10 +3489,10 @@ final class ToolRouter {
         if caller.role == .card {
             throw ToolError("clawban_check_result is for \"\(b.name)\"'s minion or mate.")
         }
-        if let t3Caller = context.t3ThreadID, !isMinion, t3Caller != b.mate?.threadID {
+        let m = try pickMission(args, on: b, caller: caller)
+        if let t3Caller = context.t3ThreadID, !isMinion, t3Caller != b.mate?.threadID, t3Caller != m.mate?.threadID {
             throw ToolError("clawban_check_result is for \"\(b.name)\"'s minion or mate.")
         }
-        let m = try pickMission(args, on: b)
         guard m.phase == .checks else {
             throw ToolError("\"\(m.title)\" isn't in Checks (phase: \(m.phase.label)); the closing checks run once every stage is merged.")
         }
@@ -3436,13 +3530,13 @@ final class ToolRouter {
         var text = "Recorded \(kind.label) \(outcome == "pass" ? "PASS" : "FAIL") on \"\(now.title)\". The user sees it on the Checks card"
         if recorded.finished {
             text += "; both checks passed, so the mission is done."
-            if isMinion, let mate = b.mate {
+            if isMinion, let mate = now.mate ?? b.mate {
                 try? await sendCoordinatorMessage(mate, Missions.doneMessage(now))
                 text += " The mate was told."
             } else {
                 text += " Tell the user in the chat that it's done, with what each check found."
             }
-        } else if isMinion, let mate = b.mate {
+        } else if isMinion, let mate = now.mate ?? b.mate {
             try? await sendCoordinatorMessage(mate, Missions.checkResultMessage(now, entry))
             text += " and the mate was told."
         } else if outcome == "fail" {
@@ -3460,10 +3554,10 @@ final class ToolRouter {
         if caller.role == .card {
             throw ToolError("clawban_review_plan is for \"\(b.name)\"'s minion or mate.")
         }
-        if let t3Caller = context.t3ThreadID, !isMinion, t3Caller != b.mate?.threadID {
+        let m = try pickMission(args, on: b, caller: caller)
+        if let t3Caller = context.t3ThreadID, !isMinion, t3Caller != b.mate?.threadID, t3Caller != m.mate?.threadID {
             throw ToolError("clawban_review_plan is for \"\(b.name)\"'s minion or mate.")
         }
-        let m = try pickMission(args, on: b)
         guard m.phase == .approve else {
             throw ToolError("\"\(m.title)\" has no plan waiting for approval (phase: \(m.phase.label)).")
         }
@@ -3485,7 +3579,7 @@ final class ToolRouter {
         store.updateMissions(boardID: b.id) { list in
             if let i = list.firstIndex(where: { $0.id == m.id }) { list[i].review = review; list[i].updatedAt = .now }
         }
-        if isMinion, let mate = b.mate {
+        if isMinion, let mate = m.mate ?? b.mate {
             try? await sendCoordinatorMessage(mate, Missions.reviewMessage(m, review))
         }
         return result("Recorded \(verdict.label) on \"\(m.title)\". The user sees it on the approve card"
@@ -3502,6 +3596,10 @@ final class ToolRouter {
         if toMinion && caller.role == .minion {
             throw ToolError("\(tool) is for the board's mate; the minion cannot call it.")
         }
+        if toMinion && caller.role == .mate && caller.missionID != nil {
+            throw ToolError("\(tool) is for the board's mate. You're a mission mate: report to the board with clawban_post_to_board.")
+        }
+
         guard let target = toMinion ? b.minion : b.mate else {
             throw ToolError(toMinion
                 ? "\"\(b.name)\" has no minion: you run the board yourself."
@@ -3530,6 +3628,69 @@ final class ToolRouter {
         }
         return result("Sent to the \(toMinion ? "minion" : "mate") of \"\(b.name)\" (thread \(target.threadID)).",
                       ["board": b.id.uuidString, "thread_id": target.threadID])
+    }
+
+    // MARK: Message board
+
+    /// `clawban_post_to_board`: a mission mate tells the board's mate where its mission stands.
+    private func postToBoard(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
+        let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_post_to_board")
+        guard caller.role == .mate, let own = ownMission(caller, on: b) else {
+            throw ToolError("clawban_post_to_board is for a mission's own mate. The board's mate talks to the user directly "
+                            + "and reaches a mission mate with clawban_tell_mission_mate.")
+        }
+        guard let text = (args["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            throw ToolError("Missing `text`.")
+        }
+        let body = String(text.prefix(MateMessage.textLimit))
+        let from = MateMessage.missionMate(own.title)
+        store.appendMateMessage(MateMessage(from: from, missionID: own.id, to: MateMessage.boardMate, text: body), to: b.id)
+        guard let target = store.board(b.id)?.mate ?? b.mate else {
+            return result("Posted to the board. It has no mate to tell, so the user sees it on the message board.",
+                          ["mission": own.title, "delivered": false])
+        }
+        do {
+            try await sendCoordinatorMessage(target, "[Clawban] Mission mate for \"\(own.title)\": \(body)")
+        } catch {
+            return result("Posted to the board, but couldn't reach the board's mate (\(error.localizedDescription)); it will see "
+                          + "the post in clawban_board_status.", ["mission": own.title, "delivered": false])
+        }
+        return result("Posted to the board and told the board's mate.", ["mission": own.title, "delivered": true])
+    }
+
+    /// `clawban_tell_mission_mate`: the board's mate writes to a mission's own mate.
+    private func tellMissionMate(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
+        let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_tell_mission_mate")
+        guard caller.role == .mate, caller.missionID == nil else {
+            throw ToolError("clawban_tell_mission_mate is for the board's mate. A mission mate reports with clawban_post_to_board.")
+        }
+        if let t3Caller = context.t3ThreadID, let mate = b.mate, t3Caller != mate.threadID {
+            throw ToolError("clawban_tell_mission_mate is for \"\(b.name)\"'s mate: the thread the user talks to.")
+        }
+        guard let text = (args["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
+            throw ToolError("Missing `text`.")
+        }
+        let raw = (args["mission"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !raw.isEmpty, let m = Missions.find(raw, in: b.allMissions.filter(\.isOpen), live: nil) else {
+            let names = b.allMissions.filter(\.isOpen).map { "\"\($0.title)\"" }.joined(separator: ", ")
+            throw ToolError(names.isEmpty ? "\"\(b.name)\" has no open mission."
+                                          : "Which mission? Pass `mission` (id or name). Open: \(names).")
+        }
+        guard let target = m.mate else {
+            throw ToolError("\"\(m.title)\" has no mate of its own yet (it starts when the user starts planning, or when they open "
+                            + "the mission's tab). Until then you run it: use the mission tools yourself.")
+        }
+        let body = String(text.prefix(MateMessage.textLimit))
+        store.appendMateMessage(MateMessage(from: MateMessage.boardMate, missionID: m.id, to: MateMessage.missionMate(m.title), text: body),
+                                to: b.id)
+        do {
+            try await sendCoordinatorMessage(target, "[Board mate] \(body)\n(Reply to the board's mate with clawban_post_to_board; "
+                                             + "ask the user with clawban_mission_ask.)")
+        } catch {
+            throw ToolError("Saved on the message board, but couldn't reach \"\(m.title)\"'s mate: \(error.localizedDescription).")
+        }
+        return result("Sent to the mate of \"\(m.title)\" and kept on the message board.",
+                      ["mission": m.title, "thread_id": target.threadID])
     }
 
     private func readAgent(_ args: [String: Any], caller: ResolvedCaller) async throws -> ToolResult {
