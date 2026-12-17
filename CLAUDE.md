@@ -23,4 +23,4 @@ Details (the two tracks, promoting), the runner setup and the Sparkle key: `docs
 The first-run tour (Help → Getting Started) is `Models/GettingStarted.swift` (the words) and `Views/GettingStartedView.swift`
 (the animations and setup steps). It reads `MissionPhase.steps`, `IntegrationStatus.Kind` and real settings state rather
 than retyping them, and `GettingStartedTests` fails if it drifts. Adding a mission phase or an integration `Kind` won't
-compile until `TourStep` says what to show. If you add a first-run setting worth walking a new user through, add a `TourStep`.
+compile until `TourStep` says what to show. The README video and pictures (`docs/getting-started.mp4`, `docs/tour/`) are rendered from this view by `scripts/render-tour-video.sh`: run it and commit the result when you change a scene or a step. If you add a first-run setting worth walking a new user through, add a `TourStep`.
