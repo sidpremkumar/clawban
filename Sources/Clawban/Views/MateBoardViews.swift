@@ -26,9 +26,11 @@ struct MissionChatArea: View {
             let boardChat = chat(for: mate)
             let shownLink = route.missionMate ?? mate
             GeometryReader { geo in
+                let needsRoom = mission.map { !$0.questions.isEmpty || $0.phase == .approve } ?? false
+                let trayCap = max(geo.size.height * (needsRoom ? 0.54 : 0.34), 140)
                 VStack(spacing: 0) {
                     MissionTray(board: board, mission: mission, route: route, inFullView: inFullView,
-                                maxBodyHeight: max(geo.size.height / 3, 120)) { text in
+                                maxBodyHeight: trayCap) { text in
                         Task { _ = await boardChat.send(text, images: []) }
                     }
                     .frame(maxWidth: readableWidth)

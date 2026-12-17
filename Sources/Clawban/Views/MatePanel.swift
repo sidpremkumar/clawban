@@ -1123,6 +1123,9 @@ struct MateConversation: View {
     var agentCard: Card?
     /// A mission's own mate, when this chat is with it (`who` is then "mission mate").
     var mateLink: MateLink?
+    /// Inside `MissionWorkbenchView` the live canvas is already pinned on the left, so show a 1-line pill instead of
+    /// duplicating a 340 pt web view in the transcript.
+    var compactCanvases = false
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     @State private var copiedDebug = false
@@ -1320,7 +1323,11 @@ struct MateConversation: View {
                                     InlineHTMLCard(page: page)
                                 }
                                 if let canvasID = inline[item.id], shows(canvas: canvasID) {
-                                    InlineCanvasCard(board: board, canvasID: canvasID, openCanvas: openCanvas)
+                                    if compactCanvases {
+                                        CompactCanvasPill(board: board, canvasID: canvasID, openCanvas: openCanvas)
+                                    } else {
+                                        InlineCanvasCard(board: board, canvasID: canvasID, openCanvas: openCanvas)
+                                    }
                                 }
                             }
                         }
@@ -2098,6 +2105,35 @@ struct RexMatePicker: View {
     }
 }
 
+
+/// A 1-line transcript pill for a canvas update when the canvas is already live beside the chat (Mission Workbench).
+struct CompactCanvasPill: View {
+    var board: Board
+    var canvasID: String
+    var openCanvas: () -> Void
+
+    var body: some View {
+        let canvas = board.boardCanvases.first { $0.id == canvasID }
+        Button(action: openCanvas) {
+            HStack(spacing: 6) {
+                Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 10).foregroundStyle(Theme.indigo)
+                Text("Updated blueprint: \(canvas?.title ?? "Canvas")")
+                    .uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textDim).lineLimit(1)
+                if let v = canvas?.version {
+                    Text("v\(v)").uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+                        .foregroundStyle(Theme.textFaint)
+                }
+                Spacer(minLength: 4)
+                Text("View").uiFont(size: 10, weight: .medium).foregroundStyle(Theme.accent)
+            }
+            .padding(.horizontal, 9).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Theme.card))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.hairline, lineWidth: 0.75))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
 
 /// A canvas drawn in the chat, under the tool call that published it. It is the live page, not a snapshot.
 struct InlineCanvasCard: View {

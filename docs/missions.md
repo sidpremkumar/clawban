@@ -202,16 +202,14 @@ agent is its own T3 thread, which the mate starts and retries. You reach a
 card's agent from the card, or from "Open in T3" on an update row in the
 thread.
 
-### Full view
+### Full view (Mission Workbench)
 
-The mate gets a full-window view (⌘B toggles back to the board):
+The mate gets a full-window view (Esc or the Board button toggles back to the board). Selecting an open mission opens the **Mission Workbench** split studio:
 
-- **Left**: the mate's threads: Board chat, then each mission with its
-  progress, and an "asks" badge on any mission waiting on you. Finished missions
-  stay listed, greyed out.
-- **Middle**: the selected mission's thread.
-- **Right**: the mission's cards, drawn as the real board cards, grouped by
-  column. "Filter board" jumps to the board filtered to them.
+- **Left (collapsible)**: the mate's threads: Board chat, Mates message board, each open mission with its progress and "asks" / "approve" badge, and recently done missions.
+- **Blueprint pane**: a compact decision lock strip (`D1 ✓`, `D2 ✓`, …, active `D# ●`, assumptions, and mission settings) over the mission's full-height live canvas (or a structured goal/decisions draft with a button to draw one).
+- **Action rail (resizable)**: one focused decision at a time with full-width stacked option rows (`1`–`4` keyboard shortcuts, `(Recommended)` badge, collapsible long context), or the Approve / Build / Checks card, plus a collapsible Mission Mate chat drawer at the bottom (which shows compact 1-line blueprint pills instead of duplicating the canvas).
+- **Claw delivery**: locking a decision or approving the plan dispatches a tagged crate from the option button to the **Mate Bay** in the Workbench header using the gantry claw (`CarryingClaw` + `DentedCardShape` + `DoneSpark`).
 
 ![Full view: the mate chat, with missions as threads](missions/mate-home.png)
 
