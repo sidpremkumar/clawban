@@ -242,12 +242,13 @@ private struct TourAction: View {
 
 /// The picture above each step. A looping animation driven by the clock (`TimelineView`), so it costs nothing while
 /// another step is showing, and a still frame under Reduce Motion.
-private struct TourStage: View {
+struct TourStage: View {
     var scene: TourStep.Scene
     var step: TourStep
     var animated: Bool
+    @Environment(\.tourFilmTime) private var filmTime
 
-    private var period: Double {
+    fileprivate var period: Double {
         switch scene {
         case .claw: 5.5
         case .board: 5
@@ -258,8 +259,18 @@ private struct TourStage: View {
         }
     }
 
+    /// How long one loop of the scene takes, in seconds. The README film plays each scene for this long.
+    static func loopSeconds(_ scene: TourStep.Scene) -> Double {
+        TourStage(scene: scene, step: .welcome, animated: false).period
+    }
+
+    /// The moment of a scene where the idea is clearest (also what Reduce Motion shows).
+    static func stillTime(_ scene: TourStep.Scene) -> Double {
+        TourStage(scene: scene, step: .welcome, animated: false).stillFrame
+    }
+
     /// The frame shown when motion is reduced: the one where the idea is clearest.
-    private var stillFrame: Double {
+    fileprivate var stillFrame: Double {
         switch scene {
         case .claw: 0.5
         case .board: 0.9
@@ -271,9 +282,9 @@ private struct TourStage: View {
     }
 
     var body: some View {
-        TimelineView(.animation(paused: !animated)) { timeline in
-            let t = animated ? (timeline.date.timeIntervalSinceReferenceDate / period).truncatingRemainder(dividingBy: 1)
-                             : stillFrame
+        TimelineView(.animation(paused: !animated || filmTime != nil)) { timeline in
+            let t = filmTime ?? (animated ? (timeline.date.timeIntervalSinceReferenceDate / period).truncatingRemainder(dividingBy: 1)
+                             : stillFrame)
             ZStack {
                 Theme.column
                 switch scene {
@@ -688,5 +699,18 @@ struct GettingStartedSettingsSection: View {
             Text("The tour explains boards, the mate, the minion and missions. It only opens by itself the first time.")
                 .uiFont(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+// MARK: Filming
+
+private struct TourFilmTimeKey: EnvironmentKey { static let defaultValue: Double? = nil }
+
+extension EnvironmentValues {
+    /// Pins every tour scene to one moment (0…1 of its loop) instead of the clock. Only `TourFilmTests` sets it, to
+    /// render the frames of the video in the README from the real view.
+    var tourFilmTime: Double? {
+        get { self[TourFilmTimeKey.self] }
+        set { self[TourFilmTimeKey.self] = newValue }
     }
 }

@@ -8,9 +8,21 @@ A native macOS kanban app (SwiftUI) for running a fleet of coding agents. Claw +
 
 ![A Clawban board linked to Linear and T3 Code, with agents running, waiting for input and opening PRs](docs/screenshots/board.jpg)
 
+## See it in 50 seconds
+
+<p align="center">
+  <a href="https://github.com/sidpremkumar/clawban/blob/main/docs/getting-started.mp4"><img src="docs/getting-started.gif" width="560" alt="The Getting Started tour, looping: the claw carries a card, a board is a Linear project, the mate and the minion, a mission's four steps, then setup"></a>
+  <br><sub>Click for the full video with controls</sub>
+</p>
+
+It plays right here, and it's the app's own first-run tour (Help → Getting Started), drawn frame by frame from the real view: the claw, a board, the mate, the minion, a mission, then the setup steps (Linear, agents, notifications, updates). `scripts/render-tour-video.sh` re-renders it, so it stays in step with the app.
+
 ## How it works
 
-▶ [40-second video](https://github.com/sidpremkumar/clawban/blob/main/docs/how-it-works.mp4)
+<p align="center">
+  <a href="https://github.com/sidpremkumar/clawban/blob/main/docs/how-it-works.mp4"><img src="docs/how-it-works.gif" width="640" alt="A 40-second walk through the mate, the minion and the agents on a board"></a>
+  <br><sub>Click for the full video with controls</sub>
+</p>
 
 Every card can get an **agent**: a [T3 Code](https://t3.codes) thread in its own git worktree, prompted with the card's notes. Clawban watches the threads and PRs and moves the card for you.
 
@@ -46,6 +58,113 @@ Turn **Auto-move with agent** off on a card to keep it where you put it, for wor
 ### From your phone
 
 The mate's thread is a T3 thread, so you can open it on any device T3 reaches ([T3 Connect](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md), LAN, Tailscale). Say "show me the board" and it posts a page with what needs you, every column, and links to agents and PRs. The page is a snapshot; ask again for a fresh one. This Mac has to be awake with T3 Code and Clawban running.
+
+## The ideas, in depth
+
+Everything below belongs to **one board**. Nothing crosses boards: each has its own mate, minion, missions, message board and Inbox.
+
+```mermaid
+flowchart LR
+    you(["You"])
+    mate["Board mate"]
+    minion["Minion"]
+    mm["Mission mates"]
+    agents["Card agents"]
+    you <-->|chat| mate
+    mate -->|"direction (clawban_tell_minion)"| minion
+    minion -->|"Inbox items (clawban_tell_mate)"| mate
+    mate <-->|message board| mm
+    minion -->|"starts, steers, watches"| agents
+    mm -->|"runs its cards"| agents
+    agents -->|"events: PRs, questions, done"| minion
+    agents -.->|"a question for you"| mate
+```
+
+### A board
+
+<img src="docs/tour/board.png" width="640" alt="A mini Clawban window: the sidebar lists boards, the first is highlighted, and a callout says each board is a Linear project">
+
+A board is a Linear project, or a personal board that never leaves this Mac. A card is an issue. The board is also the unit that owns the rest: its mate, its minion, its missions, its message board, its Inbox and its canvas.
+
+### The mate
+
+<img src="docs/tour/mate.png" width="640" alt="The mate panel open on the right of the board, with a chat: 'Add dark mode', and the reply 'On it. Making 3 cards.'">
+
+The mate is the one thread you talk to, behind the **Mate** button (⌥⌘M). You're the captain; it's first mate. It understands what you want, turns it into direction, and helps you decide what's in the Inbox.
+
+- **It stays out of board noise.** With a minion, the mate doesn't get card events. It hears only when a card's agent asks you a question, and when an agent answers a message the mate sent it. For status it reads the board and the canvas, not the minion.
+- **It hands work down.** Your requests, priorities and answers go to the minion with `clawban_tell_minion`. It drives agents itself only when you ask it to.
+- **It asks with pickers.** Questions come with options and its pick, and your answer is passed on. Approvals and secrets are never answered for you.
+- **It keeps replies short** and draws instead of writing walls of text (a canvas, a sketch).
+
+### The minion
+
+<img src="docs/tour/minion.png" width="640" alt="The Minion tab of the mate panel, listing agents it started on three cards and a line saying it is watching their PRs">
+
+The minion runs the board day to day and never talks to you. It hears every change a card's agent goes through:
+
+| It hears | Examples |
+|---|---|
+| The agent | needs input, was answered, finished, stopped, failed |
+| The PR | opened, merged, checks green and ready for review, checks failing |
+| You | you messaged the card's agent yourself, in T3 or in Clawban |
+
+Each change is told **once**: the first time Clawban sees a card it only records where things stand, so state that existed before isn't news.
+
+From there it plans and starts agents, steers them (`clawban_send_to_agent` refuses while an agent is waiting on you), watches PRs it promised to follow, vets plans with fresh eyes, runs the closing sweeps and keeps the canvas current. It doesn't ask what it can look up, and picks a sensible default for small, reversible choices. Routine progress goes on the canvas; only what you need to know, decide or do goes to the Inbox.
+
+The mate and minion don't double up. When the mate is already on something with you, it tells the minion in a line, and before filing an item the minion checks the mate isn't already handling it.
+
+### Missions
+
+<img src="docs/tour/mission.png" width="640" alt="A mission tab named Dark mode with a 1/3 badge, listing its four steps: Plan, Approve, Build, Checks">
+
+A mission is a goal too big for one chat: "add dark mode", "audit security". It is **a slice of its board**: a goal plus a set of the board's cards, and it's done when its cards are done and the closing checks pass. One mate thread has one context window, and a big job fills it, so each mission gets **its own mate** with only that mission in its context. The board's mate stays the overview.
+
+1. **Plan.** You talk to the mission's mate. It asks one decision at a time (with background, an example and options) and records each answer in your words as **D1, D2, ...**. Anything it has to assume is tagged **agent default** and stays an open question until you decide it. No cards exist yet.
+2. **Approve.** Five reviews run on the plan in parallel (product, architecture, design, developer experience, security) and merge into one verdict (PASS, NEEDS_WORK or BLOCKED) that names where they disagree. You approve it, and **only then are the cards created**, one per stage.
+3. **Build.** One PR per card, and each agent proves the change in the running app before it opens the PR. By default the mission pauses after each stage; *run to the end* is the other autonomy setting. Merging and anything outward-facing is always your call.
+4. **Checks.** A performance sweep and a bug sweep. They're checks, not PRs.
+
+A finding that shows the plan was wrong sends the mission back to Plan and asks you the new decision. Blocking questions never run on a guessed default. The mission's working notes (goal, waiting on, decisions, what it tried, activity log) live on its own canvas, so the mate can resume from them. A mission's mate is settled 10 minutes after the mission ends, so a last question can still be answered.
+
+With **Sync to Linear** on (off by default, per mission), a mission mirrors a Linear milestone and its cards' issues. The phase, plan, checks and notes never sync. Full design: [docs/missions.md](docs/missions.md).
+
+### The message board
+
+Mates talk through a message board per board. A mission's mate posts status, hand-offs and questions to the board's mate (`clawban_post_to_board`); the board's mate writes to a mission's mate (`clawban_tell_mission_mate`). The board's mate hears how missions are going from the board, not from every card event, so it stays an overview.
+
+You can read the whole thread and message any mate yourself: it's the **Mates** chip beside the mission tabs, and the second page of the Inbox tab. Each board keeps the last 200 messages, up to 4,000 characters each.
+
+### The Inbox
+
+The minion's only way to reach you. Every item has a kind, a one-line summary, the card it's about, and usually options with the minion's pick, so one click answers it:
+
+| Kind | Means | Notifies you |
+|---|---|---|
+| **Decision** | A choice between approaches, or a step that costs or can't be undone | Yes, if still open |
+| **Action** | Something only you can do | Yes, if still open |
+| **FYI** | Worth knowing, nothing to do | Never |
+
+What happens to an item:
+
+1. The minion files it. When the mate has been quiet for 15 seconds, it gets a **digest** of new items (at most one per board a minute), so it never lands mid-exchange.
+2. The mate **triages**: it settles what your standing instructions cover, holds what it'll talk through with you ("with mate": out of your count and notifications), and leaves the rest open.
+3. If a decision or action is still open 3 minutes after the mate got it, you get a notification. One the mate never got (it's busy, or T3 is down) notifies after 10 minutes.
+4. Your answer goes to the minion as `[User] Re: ...`, or `[Mate] Re: ...` when the mate settled it, and the minion acts on it.
+
+**You're never asked twice.** Whenever your words reach any thread (a card's agent, a mission mate, the board's mate), Clawban passes along what's still open, so that thread can clear what you already answered. While that happens a notification waits for 10 minutes after you last spoke, and once an item is resolved anywhere, its notification is removed from Notification Center. A mission's questions show in its own thread first, and also in the Inbox with the mission named; answering in either place answers both.
+
+### Where it lives in the code
+
+| Idea | Look in |
+|---|---|
+| What the mate, minion and mission mates are told | `Services/MateSession.swift`, `MateUpdates.swift` (how running threads get new instructions) |
+| What the minion hears, and when | `Services/MateNotifications.swift` |
+| Missions: phases, decisions, stages | `Models/Missions.swift`, `Services/MissionMates.swift`, `Views/MissionViews.swift` |
+| The message board | `MateMessage` in `Models/Models.swift`, `Views/MateBoardViews.swift` |
+| The Inbox: items, digests, notifications, holds | `Models/Inbox.swift`, `Services/InboxActions.swift`, `Views/InboxTray.swift` |
+| The first-run tour and its video | `Models/GettingStarted.swift`, `Views/GettingStartedView.swift`, `scripts/render-tour-video.sh` |
 
 ## What's in the app
 
@@ -115,3 +234,5 @@ Where things live:
 Merging to `main` publishes a release once CI passes (self-hosted runner on the build Mac); see [docs/releasing.md](docs/releasing.md).
 
 The diagrams are in `docs/*.excalidraw`; open them on [excalidraw.com](https://excalidraw.com).
+
+The video and the pictures in "The ideas, in depth" (`docs/getting-started.mp4`, `docs/tour/`) come from the app's own Getting Started tour. After changing the tour, run `scripts/render-tour-video.sh` (needs `brew install xcodegen ffmpeg`) and commit what it writes.
