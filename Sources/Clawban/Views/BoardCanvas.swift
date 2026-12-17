@@ -24,6 +24,12 @@ final class BoardDragRegistry {
     }
 }
 
+enum LandingScroll {
+    /// How long to wait after a landing before scrolling: the board has switched in and its saved scroll position
+    /// has been put back (it would undo an earlier scroll).
+    static let settle: Duration = .milliseconds(350)
+}
+
 private struct CanvasActiveKey: EnvironmentKey { static let defaultValue = true }
 
 extension EnvironmentValues {
@@ -107,6 +113,19 @@ struct BoardCanvas: View, Equatable {
         return visibleCards(columnID).map(\.id)
     }
 
+    /// Changes when a notification lands on this board (or the board comes on screen with one), so the scroll runs once.
+    private var landingScrollKey: Date? {
+        guard isActive, let landing = store.landing, landing.boardID == board.id, landing.cardID != nil else { return nil }
+        return landing.at
+    }
+
+    /// The column holding the card the landing points at, if it's shown.
+    private var landingColumnID: UUID? {
+        guard let id = store.landing?.cardID, let card = store.card(id), card.boardID == board.id,
+              visibleColumns.contains(where: { $0.id == card.columnID }) else { return nil }
+        return card.columnID
+    }
+
     var body: some View {
         let _ = Perf.hit("body.BoardCanvas")
         // The clear base takes whatever room the board has; the content hangs off it, so a fixed-size
@@ -139,6 +158,7 @@ struct BoardCanvas: View, Equatable {
 
     private var content: some View {
         ZStack(alignment: .topLeading) {
+            ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 HStack(spacing: 0) {
                     HStack(alignment: .top, spacing: 10) {
@@ -167,6 +187,14 @@ struct BoardCanvas: View, Equatable {
             }
             .scrollIndicators(.automatic)
             .background { closeCardTarget }
+            // A clicked notification's card: bring its column into view (the column then brings the card).
+            .task(id: landingScrollKey) {
+                guard let column = landingColumnID else { return }
+                try? await Task.sleep(for: LandingScroll.settle)
+                guard !Task.isCancelled else { return }
+                withAnimation(Theme.snappy) { proxy.scrollTo(column) }
+            }
+            }
 
             CardFlightsLayer(flights: drag.flights, board: board).zIndex(9)
 
