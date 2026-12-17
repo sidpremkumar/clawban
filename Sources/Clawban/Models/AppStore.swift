@@ -166,6 +166,9 @@ final class AppStore {
     /// A one-line message for the user about something that happened in the background (e.g. a ticket that couldn't
     /// be linked after its sheet closed); shown as a dismissible banner on the board. Not persisted.
     var notice: String?
+    /// The user just clicked a notification: the board shows what it was and who asked, and points at its card.
+    /// Not persisted.
+    var landing: NotificationLanding?
     /// A card ⌘-clicked on the board while the mate panel is open: the open chat puts a mention of it at its cursor,
     /// then clears this. Not persisted.
     var mateMentionRequest: MateMentionRequest?

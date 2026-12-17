@@ -45,6 +45,7 @@ struct ClawbanApp: App {
             DemoData.load(into: store)
             DemoAutoScroll.startIfRequested()
             DemoPanelToggle.startIfRequested(store: store)
+            DemoLanding.startIfRequested(store: store)
             DemoAgentChurn.startIfRequested(store: store)
             DemoFactory.startIfRequested(store: store)
             DemoHang.startIfRequested()
@@ -220,17 +221,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         Self.onLaunch?()
     }
 
-    /// Clicking a Clawban notification opens the card (or whatever `url` it carries).
+    /// Clicking a Clawban notification opens what it's about in Clawban, with a bar that says why you're there.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
-        let info = response.notification.request.content.userInfo
-        let raw = info["url"] as? String
-        let t3 = info["t3url"] as? String
-        let rexSession = info["rexSession"] as? String
-        let rexBlock = info["rexBlock"] as? String
+        let content = response.notification.request.content
+        let tap = NotificationTap(userInfo: content.userInfo, title: content.title)
         completionHandler()
         // Rex input notifications jump straight to the waiting Rex pane.
-        if let rexSession, let rexBlock {
+        if let rexSession = tap.rexSession, let rexBlock = tap.rexBlock {
             Task { @MainActor in
                 if let warning = await AgentOpener.openRex(sessionID: rexSession, blockID: rexBlock), !warning.isEmpty {
                     Navigator.store?.notice = warning
@@ -238,10 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
             return
         }
-        // "Your turn": the conversation is in T3, so go straight there.
-        if let t3 { Task { @MainActor in AgentOpener.openT3Link(t3) }; return }
-        guard let raw, let url = URL(string: raw) else { return }
-        Task { @MainActor in Navigator.handle(url) }
+        Task { @MainActor in Navigator.land(tap) }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,

@@ -46,7 +46,7 @@ final class InboxTests: XCTestCase {
             if box.fail { throw SendFailed() }
             box.add(thread, text)
         }
-        r.notifier = { title, _, _, link, urgent in box.notified.append((title, link, urgent)) }
+        r.notifier = { title, _, _, link, urgent, _ in box.notified.append((title, link, urgent)) }
         return (r, box)
     }
 

@@ -1,14 +1,16 @@
 import AppKit
 import Foundation
 
-/// `clawban://board/<id>`, `clawban://board/<id>/mate`, `clawban://board/<id>/inbox`, `clawban://card/<id>` and
-/// `clawban://mission/<id>`.
+/// `clawban://board/<id>`, `clawban://board/<id>/mate`, `clawban://board/<id>/inbox`, `clawban://card/<id>`,
+/// `clawban://card/<id>/chat` and `clawban://mission/<id>`.
 enum DeepLink: Equatable {
     case board(UUID)
     case mate(UUID)
     /// The board's mate panel with its inbox tray open.
     case inbox(UUID)
     case card(UUID)
+    /// A card's agent chat in its board's mate panel (the card itself when the agent has no chat to show).
+    case agentChat(UUID)
     /// A mission: opens its board's mate panel on the mission.
     case mission(UUID)
 
@@ -27,7 +29,7 @@ enum DeepLink: Equatable {
             case "inbox": self = .inbox(id)
             default: self = .board(id)
             }
-        case "card": self = .card(id)
+        case "card": self = parts.count >= 3 && parts[2].lowercased() == "chat" ? .agentChat(id) : .card(id)
         case "mission": self = .mission(id)
         default: return nil
         }
@@ -39,6 +41,7 @@ enum DeepLink: Equatable {
         case .mate(let id): URL(string: "clawban://board/\(id.uuidString)/mate")!
         case .inbox(let id): URL(string: "clawban://board/\(id.uuidString)/inbox")!
         case .card(let id): URL(string: "clawban://card/\(id.uuidString)")!
+        case .agentChat(let id): URL(string: "clawban://card/\(id.uuidString)/chat")!
         case .mission(let id): URL(string: "clawban://mission/\(id.uuidString)")!
         }
     }
@@ -52,6 +55,7 @@ enum DeepLink: Equatable {
         case .mate: "Open mate"
         case .inbox: "Open inbox"
         case .card: "Open card"
+        case .agentChat: "Open agent chat"
         case .mission: "Open mission"
         }
     }
@@ -109,6 +113,12 @@ enum Navigator {
             guard let card = store.card(id) else { return false }
             store.selectedBoardID = card.boardID
             store.selectedCardID = id
+        case .agentChat(let id):
+            guard let card = store.card(id) else { return false }
+            if !store.openAgentChat(cardID: id) {
+                store.selectedBoardID = card.boardID
+                store.selectedCardID = id
+            }
         case .mission(let id):
             // Open the mission's chat tab; the mate hears about the switch only when the user picks the tab themself.
             guard let board = store.board(containingMission: id) else { return false }

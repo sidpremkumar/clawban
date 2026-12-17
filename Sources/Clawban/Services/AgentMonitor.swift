@@ -1113,10 +1113,11 @@ final class AgentMonitor {
             let due = board.openInbox.filter { InboxActions.shouldNotify($0, now: t) }
             guard !due.isEmpty else { continue }
             for item in due {
+                // The subtitle names the board and the inbox; the body says which card, then what.
                 let card = item.linkedCardID.flatMap { store.card($0) }
-                let scope = [board.name, card.map { MateNotifications.cardLabel($0) }].compactMap { $0 }.joined(separator: " · ")
+                let body = card.map { MateNotifications.cardLabel($0) + " — " + item.displaySummary } ?? item.displaySummary
                 inboxNotifier(item.kind == .decision ? "Decision needed" : "Action needed",
-                              scope + " — " + item.displaySummary, "inbox-\(item.id)", .inbox(board.id))
+                              body, "inbox-\(item.id)", .inbox(board.id))
             }
             store.markInboxNotified(Set(due.map(\.id)), boardID: board.id, at: t)
         }
@@ -2218,7 +2219,8 @@ final class AgentMonitor {
         deliverNotification(title: title, body: body, id: id, link: cardID.map { .card($0) }, urgent: false)
     }
 
-    /// Builds the `UNMutableNotificationContent` (pure helper for unit tests verifying `userInfo`).
+    /// Builds the `UNMutableNotificationContent` (pure helper for unit tests verifying `userInfo`). With an `origin`
+    /// the subtitle names the board and who is asking, and notifications group by board in Notification Center.
     static func notificationContent(
         title: String,
         body: String,
@@ -2226,7 +2228,8 @@ final class AgentMonitor {
         urgent: Bool,
         t3Link: String? = nil,
         rexSession: String? = nil,
-        rexBlock: String? = nil
+        rexBlock: String? = nil,
+        origin: NotificationOrigin? = nil
     ) -> UNMutableNotificationContent {
         let content = UNMutableNotificationContent()
         if let link { content.userInfo = ["url": link.string] }
@@ -2234,6 +2237,11 @@ final class AgentMonitor {
         if let rexSession, let rexBlock {
             content.userInfo["rexSession"] = rexSession
             content.userInfo["rexBlock"] = rexBlock
+        }
+        if let origin {
+            content.subtitle = origin.subtitle
+            if let raw = NotificationTap.encodeOrigin(origin) { content.userInfo["origin"] = raw }
+            if let board = origin.boardID { content.threadIdentifier = "board-\(board.uuidString)" }
         }
         content.title = title
         content.body = body
@@ -2245,10 +2253,13 @@ final class AgentMonitor {
     /// Posts a macOS notification that opens `link` when clicked. `urgent` ones (the mate needs the user) are
     /// time-sensitive, so they break through Focus. If macOS won't show the alert (permission off, or alert style
     /// "None"), the Dock icon bounces and a sound plays so it isn't lost silently.
+    /// Without an `origin`, the one `link` points at is used (a card's agent, a mission, the mate or the inbox).
     static func deliverNotification(title: String, body: String, id: String, link: DeepLink?, urgent: Bool,
-                                    t3Link: String? = nil, rexSession: String? = nil, rexBlock: String? = nil) {
+                                    t3Link: String? = nil, rexSession: String? = nil, rexBlock: String? = nil,
+                                    origin: NotificationOrigin? = nil) {
+        let origin = origin ?? link.flatMap { l in Navigator.store.flatMap { NotificationOrigin.of(l, in: $0) } }
         let content = notificationContent(title: title, body: body, link: link, urgent: urgent,
-                                          t3Link: t3Link, rexSession: rexSession, rexBlock: rexBlock)
+                                          t3Link: t3Link, rexSession: rexSession, rexBlock: rexBlock, origin: origin)
         let center = UNUserNotificationCenter.current()
         center.add(UNNotificationRequest(identifier: id + "-\(Date.now.timeIntervalSince1970)",
                                          content: content, trigger: nil)) { error in
