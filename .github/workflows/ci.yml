@@ -60,23 +60,6 @@ jobs:
           tail -n 30 build/test.log
           exit $status
 
-      - name: Build Release
-        run: |
-          xcodebuild -project Clawban.xcodeproj -scheme Clawban -configuration Release \
-            -derivedDataPath build/DerivedData build -quiet \
-            CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
-
-      - name: Zip the app
-        run: |
-          cd build/DerivedData/Build/Products/Release
-          ditto -c -k --keepParent Clawban.app "$GITHUB_WORKSPACE/Clawban-ci.zip"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Clawban-ci
-          path: Clawban-ci.zip
-          retention-days: 14
-
   release:
     needs: build-and-test
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
