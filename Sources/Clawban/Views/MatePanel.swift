@@ -1148,7 +1148,7 @@ struct MateConversation: View {
             if dropTargeted {
                 RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6]))
                     .background(Theme.accent.opacity(0.06))
-                    .overlay(Label("Drop images to attach", systemImage: "photo.on.rectangle").foregroundStyle(Theme.accent))
+                    .overlay(Label("Drop files to attach", systemImage: "paperclip").foregroundStyle(Theme.accent))
                     .padding(6)
                     .allowsHitTesting(false)
             }
@@ -1374,7 +1374,7 @@ struct MateConversation: View {
                 }
                 ZStack(alignment: .topLeading) {
                     if chat.draft.isEmpty {
-                        Text(!chat.draftImages.isEmpty ? "Add a message, or just send the images"
+                        Text(!chat.draftImages.isEmpty ? "Add a message, or just send the files"
                              : chat.needsInput ? "Message the \(who) (waits until you've answered)…"
                              : (chat.isActive && chat.runtime != .rex) ? "Message the \(who) (queued until this turn ends)…" : "Message the \(who), @ for a card…")
                             .uiFont(size: 12.5).foregroundStyle(Theme.textFaint)
@@ -1396,12 +1396,12 @@ struct MateConversation: View {
                 }
             }
             HStack(spacing: 10) {
-                Button(action: pickImages) {
+                Button(action: pickFiles) {
                     Image(systemName: "paperclip").uiFont(size: 12.5).foregroundStyle(Theme.textDim)
                 }
                 .buttonStyle(.plain)
-                .help("Attach images (or paste ⌘V / drag them in)")
-                .accessibilityLabel("Attach images")
+                .help("Attach files (or paste ⌘V / drag them in)")
+                .accessibilityLabel("Attach files")
                 Button(action: copyDebug) {
                     Image(systemName: copiedDebug ? "checkmark" : "ladybug").uiFont(size: 10)
                         .foregroundStyle(copiedDebug ? Theme.green : Theme.textFaint)
@@ -1620,9 +1620,8 @@ struct MateConversation: View {
         MateAttachments.discard(img)
     }
 
-    private func pickImages() {
+    private func pickFiles() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = false
         panel.prompt = "Attach"
@@ -1637,9 +1636,9 @@ struct MateConversation: View {
             if p.canLoadObject(ofClass: URL.self) {
                 handled = true
                 _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url, url.isFileURL, MateAttachments.isImageFile(url) else { return }
+                    guard let url, let img = MateAttachments.copy(file: url) else { return }
                     Task { @MainActor in
-                        if let img = MateAttachments.copy(file: url) { chat.draftImages.append(img) }
+                        chat.draftImages.append(img)
                     }
                 }
             } else if p.hasItemConformingToTypeIdentifier(UTType.image.identifier) {
