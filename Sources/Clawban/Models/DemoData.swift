@@ -153,7 +153,9 @@ enum DemoData {
                 summary: "Run Clove setup hooks for demo-rex-repo?",
                 detail: "New Clove clones are currently running with `--no-setup`. Approve repo hooks in Board Settings if you trust `clove.toml`.",
                 options: [InboxItem.Option(label: "Keep --no-setup"), InboxItem.Option(label: "Approve repo hooks")],
-                pick: 0
+                pick: 0,
+                digestedAt: .now.addingTimeInterval(-120),
+                reviewedAt: .now.addingTimeInterval(-60)
             )
         ]
 

@@ -65,10 +65,10 @@ enum BoardPage {
             + " · Snapshot from \(esc(time))</p></header>"
     }
 
-    /// Cards whose agent waits on the user, then the open Inbox items the mate isn't already talking through.
+    /// Cards whose agent waits on the user, then the reviewed open Inbox items the mate isn't already talking through.
     private static func needsYou(_ board: Board, cards: [Card], now: Date) -> String {
         let waiting = board.cardsNeedingUser(cards)
-        let inbox = board.openInbox.filter { !$0.isHeld }
+        let inbox = board.openInbox.filter { !$0.isHeld && !board.isPendingMateReview($0) }
         guard !waiting.isEmpty || !inbox.isEmpty else { return "<p class=\"clear\">Nothing needs you right now.</p>" }
         var out = "<section class=\"need\"><h2>Needs you <span class=\"n\">\(waiting.count + inbox.count)</span></h2><ul>"
         for c in waiting {

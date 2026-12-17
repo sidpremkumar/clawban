@@ -50,9 +50,12 @@ struct InboxItem: Codable, Identifiable, Hashable {
     var resolvedAt: Date?
     /// What happened: the answer, or "Dismissed".
     var resolution: String?
-    /// When it went out in an `[Clawban] Inbox while it was quiet` digest to the mate.
+    /// When it went out in an `[Clawban] Inbox triage` digest (or busy note) to the mate.
     var digestedAt: Date?
-    /// When the user was notified about it (decisions and actions only, and only if the mate didn't settle it).
+    /// When the mate finished a clean run after receiving this item and left it open for the user.
+    /// Nil while the item hasn't reached the mate yet or the mate is still working on it.
+    var reviewedAt: Date?
+    /// When the user was notified about it (decisions and actions only, and only after the mate reviewed it).
     var notifiedAt: Date?
     /// When the user took it to the mate to talk through (or the mate raised it with them in chat). While set the
     /// item is still open, but the mate has it: it leaves the user's count and notifications until it's resolved.
@@ -83,6 +86,8 @@ struct InboxItem: Codable, Identifiable, Hashable {
     var isOpen: Bool { resolvedAt == nil }
     /// Open, and being talked through with the mate.
     var isHeld: Bool { resolvedAt == nil && discussedAt != nil }
+    /// True once the mate finished reviewing this item (or it was already notified on an older build).
+    var isReviewedByMate: Bool { reviewedAt != nil || notifiedAt != nil }
     var choices: [Option] { options ?? [] }
     /// Open and asking something of the user (a decision or an action).
     var isOpenAsk: Bool { isOpen && kind.needsUser }
@@ -103,11 +108,23 @@ extension Board {
     func openAsks(aboutCard cardID: UUID) -> [InboxItem] {
         (inbox ?? []).filter { $0.isOpenAsk && $0.linkedCardID == cardID }
     }
+    /// Whether open inbox items on this board wait for the mate to triage them before flagging the user.
+    /// Only boards with both a mate and a minion run the Inbox triage digest loop.
+    var inboxAwaitsMateReview: Bool { mate != nil && minion != nil }
+    /// True when `item` is open, not held by the mate, and still waiting for the mate to finish reviewing it.
+    func isPendingMateReview(_ item: InboxItem) -> Bool {
+        inboxAwaitsMateReview && item.isOpen && !item.isHeld && !item.isReviewedByMate
+    }
+    /// True when `item` should flag the user: open, not held, a decision or action, and reviewed by the mate
+    /// (or on a board that doesn't run mate triage).
+    func inboxItemNeedsUser(_ item: InboxItem) -> Bool {
+        item.isOpen && !item.isHeld && item.kind.needsUser && (!inboxAwaitsMateReview || item.isReviewedByMate)
+    }
     /// Open items the mate doesn't have, FYIs included.
     var openInboxCount: Int { inbox?.reduce(0) { $0 + ($1.isOpen && !$1.isHeld ? 1 : 0) } ?? 0 }
-    /// The sidebar's badge: the open decisions and actions, read from the board value the row already has. FYIs
-    /// wait in the tray without one, since they ask nothing of the user.
+    /// The sidebar's badge: the open decisions and actions the mate has reviewed and left for the user, read from
+    /// the board value the row already has. FYIs and items still waiting for mate review wait without a badge.
     var inboxNeedsUserCount: Int {
-        inbox?.reduce(0) { $0 + ($1.isOpen && !$1.isHeld && $1.kind.needsUser ? 1 : 0) } ?? 0
+        inbox?.reduce(0) { $0 + (inboxItemNeedsUser($1) ? 1 : 0) } ?? 0
     }
 }

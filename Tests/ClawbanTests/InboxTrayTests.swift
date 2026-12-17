@@ -39,4 +39,21 @@ final class InboxTrayTests: XCTestCase {
         XCTAssertEqual(r.count, 10)
         XCTAssertEqual(r.first?.id, items[0].id)
     }
+
+    func testUnreviewedItemsStayOutOfTrayCountsWhileAwaitingMateReview() {
+        let unreviewed = item(.decision)
+        let unreviewedFYI = item(.fyi)
+        var reviewed = item(.action)
+        reviewed.reviewedAt = Date(timeIntervalSince1970: 1010)
+        var held = item(.decision)
+        held.discussedAt = Date(timeIntervalSince1970: 1005)
+
+        XCTAssertNil(InboxTray.countsText([unreviewed, unreviewedFYI], awaitingMateReview: true))
+        XCTAssertNil(InboxTray.barText([unreviewed], waiting: 0, awaitingMateReview: true))
+        XCTAssertEqual(InboxTray.barText([unreviewed], waiting: 1, awaitingMateReview: true), "1 agent waiting")
+        XCTAssertTrue(InboxTray.visible([unreviewed, unreviewedFYI], awaitingMateReview: true).isEmpty)
+
+        XCTAssertEqual(InboxTray.countsText([unreviewed, reviewed, held], awaitingMateReview: true), "1 need you · 1 with mate")
+        XCTAssertEqual(InboxTray.visible([unreviewed, reviewed, held], awaitingMateReview: true).map(\.id), [reviewed.id, held.id])
+    }
 }

@@ -1073,6 +1073,21 @@ final class AppStore {
         save()
     }
 
+    /// Records that the mate finished a clean run after receiving these items and left them open for the user.
+    func markInboxReviewed(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
+        guard !itemIDs.isEmpty, let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              var items = live.boards[i].inbox else { return }
+        var changed = false
+        for j in items.indices where itemIDs.contains(items[j].id)
+            && items[j].isOpen && !items[j].isHeld && items[j].reviewedAt == nil {
+            items[j].reviewedAt = date
+            changed = true
+        }
+        guard changed else { return }
+        live.boards[i].inbox = items
+        save()
+    }
+
     func markInboxNotified(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }), var items = live.boards[i].inbox else { return }
         var changed = false

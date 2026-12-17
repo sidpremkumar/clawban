@@ -1794,6 +1794,7 @@ struct MateConversation: View {
         let note = who == "mate" || who == "mission mate"
             ? InboxActions.composerNote(board: current, threadID: chat.threadID, cards: store.cards(in: boardID))
             : InboxActions.ComposerNote()
+        let sentAt = Date.now
         Task {
             // If T3 refuses it, put the words back so nothing typed is lost.
             let ok = await chat.send(text, images: imgs, note: note.text)
@@ -1801,8 +1802,8 @@ struct MateConversation: View {
                 await agents.userMessaged(cardID: id, message: MateAttachments.messageText(text, images: imgs))
             }
             if ok {
-                store.markInboxDigested(note.firstTold, boardID: boardID)
-                store.markInboxUserSpoke(note.spokeAbout, boardID: boardID)
+                store.markInboxDigested(note.firstTold, boardID: boardID, at: sentAt)
+                store.markInboxUserSpoke(note.spokeAbout, boardID: boardID, at: sentAt)
             } else if chat.draft.isEmpty, chat.draftImages.isEmpty {
                 chat.draft = text
                 chat.draftImages = imgs
