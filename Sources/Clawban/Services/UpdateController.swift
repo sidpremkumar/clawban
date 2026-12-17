@@ -3,9 +3,10 @@ import Foundation
 import Observation
 import Sparkle
 
-/// Self-update through Sparkle. Release builds (`scripts/publish-update.sh`) check the appcast on this repo's latest
-/// GitHub release every 30 minutes, download in the background and offer to install; a local build never updates
-/// itself, so one installed with `scripts/install.sh` isn't replaced by an older published release.
+/// Self-update through Sparkle. Release builds (`scripts/publish-update.sh`) check the appcast of their track
+/// (`UpdateTrack`: stable releases, or beta builds when opted in) every 30 minutes, download in the background and
+/// offer to install; a local build never updates itself, so one installed with `scripts/install.sh` isn't replaced by
+/// an older published release.
 ///
 /// Sparkle has no way to cancel a session, and while one is open `canCheckForUpdates` is false (the greyed-out
 /// "Check for Updates"). A session that never ends (a hung request, a prompt window lost behind others) would block
@@ -44,6 +45,22 @@ struct StuckWatch: Equatable {
     }
 }
 
+/// Which builds this copy updates to. Stable (the default): releases, i.e. builds promoted by a PR labelled `release`,
+/// read from `SUFeedURL` (the appcast on the latest GitHub release). Beta: every build merged to main, read from the
+/// appcast on the rolling `beta-feed` release (`ClawbanBetaFeedURL`). See docs/releasing.md.
+enum UpdateTrack {
+    static let betaDefaultsKey = "ClawbanBetaUpdates"
+
+    static var isBeta: Bool { UserDefaults.standard.bool(forKey: betaDefaultsKey) }
+
+    /// The feed Sparkle should read: the beta feed for beta, nil (Sparkle's `SUFeedURL`) for stable or when the build
+    /// has no beta feed.
+    static func feedURL(beta: Bool, info: [String: Any]?) -> String? {
+        guard beta, let url = info?["ClawbanBetaFeedURL"] as? String, !url.isEmpty else { return nil }
+        return url
+    }
+}
+
 @Observable
 @MainActor
 final class UpdateController: NSObject {
@@ -60,6 +77,15 @@ final class UpdateController: NSObject {
         get { access(keyPath: \.automaticChecks); return controller?.updater.automaticallyChecksForUpdates ?? false }
         set {
             withMutation(keyPath: \.automaticChecks) { controller?.updater.automaticallyChecksForUpdates = newValue }
+        }
+    }
+    /// Opted in to beta builds (every merge to main) instead of releases only. Off by default. Turning it on checks
+    /// right away; turning it off keeps the current build until a release passes it (Sparkle never downgrades).
+    var betaUpdates: Bool {
+        get { access(keyPath: \.betaUpdates); return UpdateTrack.isBeta }
+        set {
+            withMutation(keyPath: \.betaUpdates) { UserDefaults.standard.set(newValue, forKey: UpdateTrack.betaDefaultsKey) }
+            if let updater = controller?.updater, updater.canCheckForUpdates { updater.checkForUpdatesInBackground() }
         }
     }
 
@@ -141,6 +167,11 @@ final class UpdateController: NSObject {
 }
 
 extension UpdateController: SPUUpdaterDelegate {
+    /// Beta copies read the beta feed; stable ones fall back to `SUFeedURL`. Asked before every check.
+    nonisolated func feedURLString(for updater: SPUUpdater) -> String? {
+        UpdateTrack.feedURL(beta: UpdateTrack.isBeta, info: Bundle.main.infoDictionary)
+    }
+
     /// Sparkle downloaded an update and will install it when the app quits. Keep the block that installs it now.
     nonisolated func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
                              immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
