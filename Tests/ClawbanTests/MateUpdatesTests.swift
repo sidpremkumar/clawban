@@ -33,6 +33,8 @@ final class MateUpdatesTests: XCTestCase {
         let clock = Clock(), sink = Sink()
         monitor.now = { clock.now }
         monitor.canMessageThreads = { true }
+        monitor.restartThread = { _ in 0 }
+        monitor.recentTranscript = { _ in [] }
         monitor.sendToThread = { id, text in
             try await MainActor.run {
                 if sink.fail { throw SendFailed() }

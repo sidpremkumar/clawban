@@ -421,6 +421,8 @@ final class InboxTests: XCTestCase {
         let clock = Clock(), run = RunBox(), box = Box()
         monitor.now = { clock.now }
         monitor.canMessageThreads = { true }
+        monitor.restartThread = { _ in 0 }
+        monitor.recentTranscript = { _ in [] }
         monitor.latestRun = { _ in run.run }
         monitor.sendToThread = { thread, text in
             if box.fail { throw SendFailed() }

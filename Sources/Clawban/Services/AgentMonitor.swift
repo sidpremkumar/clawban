@@ -242,7 +242,6 @@ final class AgentMonitor {
                 self?.lastError = "macOS notifications are off for Clawban. Turn them on in System Settings → Notifications → Clawban."
             }
         }
-        Task { [weak self] in await self?.restartCoordinatorSessionsForNewBuild() }
         startupPRs = Set(store.cardsWithAgents.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] })
         syncRexEventStreamState()
         loop?.cancel()
@@ -675,39 +674,115 @@ final class AgentMonitor {
         try await T3Server.restartSession(threadID: $0)
     }
 
-    static let restartedBuildKey = "mcpSessionsRestartedForBuild"
+    static let restartedBuildKey = "mcpSessionsRestartedForBuild.v2"
+    static let lastRestartKey = "mcpSessionLastRestartAt"
+    static let autoRestartsKey = "mcpSessionAutoRestarts"
 
-    /// This build's number (`CFBundleVersion`).
-    nonisolated static var currentBuild: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+    /// Where the per-thread restart bookkeeping is kept; replaced in tests.
+    @ObservationIgnored var restartDefaults: UserDefaults = .standard
+
+    /// This build's number (`CFBundleVersion`); replaced in tests.
+    @ObservationIgnored var currentBuild: String = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
+
+    private func lastRestartAt(_ threadID: String) -> Date? {
+        let all = restartDefaults.dictionary(forKey: Self.lastRestartKey) as? [String: Double] ?? [:]
+        return all[threadID].map { Date(timeIntervalSince1970: $0) }
     }
 
-    /// Ends the agent sessions of every open board's T3 mate and minion so their next message starts a fresh
-    /// session. Running sessions keep the MCP tool list they loaded at startup, so after an update that adds or
-    /// changes tools they would still see the old ones. Returns how many threads were restarted.
+    private func noteRestart(_ threadID: String) {
+        var all = restartDefaults.dictionary(forKey: Self.lastRestartKey) as? [String: Double] ?? [:]
+        all[threadID] = now().timeIntervalSince1970
+        restartDefaults.set(all, forKey: Self.lastRestartKey)
+    }
+
+    /// Ends the agent sessions of the board's T3 mate and minion once per build (per thread), so their next message
+    /// starts a fresh session. Running sessions keep the MCP tool list they loaded at startup, so after an update
+    /// that adds or changes tools they would still see the old ones. Done only for the board the user opens, never
+    /// for all boards at launch. Returns how many threads were restarted.
     @discardableResult
-    func restartCoordinatorSessions() async -> Int {
-        let threads = store.boards.filter { $0.completedAt == nil }
-            .flatMap { [$0.mate, $0.minion].compactMap { $0 } }
-            .filter { $0.effectiveRuntime == .t3 }
-            .map(\.threadID)
+    func restartStaleSessions(of board: Board) async -> Int {
+        guard canSettle() else { return 0 }
+        let build = currentBuild
+        var done = restartDefaults.dictionary(forKey: Self.restartedBuildKey) as? [String: String] ?? [:]
         var restarted = 0
-        for thread in Set(threads) {
-            do { if try await restartThread(thread) > 0 { restarted += 1 } } catch {
+        for link in [board.mate, board.minion].compactMap({ $0 }) where link.effectiveRuntime == .t3 {
+            let thread = link.threadID
+            guard done[thread] != build else { continue }
+            do {
+                if try await restartThread(thread) > 0 { restarted += 1 }
+                done[thread] = build
+                noteRestart(thread)
+            } catch {
                 AgentMonitor.log.notice("Couldn't restart session for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
+        restartDefaults.set(done, forKey: Self.restartedBuildKey)
         return restarted
     }
 
-    /// After an update, restarts mates and minions once for this build, as soon as T3 is reachable.
-    func restartCoordinatorSessionsForNewBuild(defaults: UserDefaults = .standard) async {
-        let build = Self.currentBuild
-        guard defaults.string(forKey: Self.restartedBuildKey) != build else { return }
-        for _ in 0..<24 where !canSettle() { try? await Task.sleep(for: .seconds(5)) }
-        guard canSettle() else { return }
-        await restartCoordinatorSessions()
-        defaults.set(build, forKey: Self.restartedBuildKey)
+    // MARK: Lost Clawban connection
+
+    @ObservationIgnored private var lastConnectionCheck: Date?
+    @ObservationIgnored private var connectionCheckRunning = false
+    nonisolated static let connectionCheckInterval: TimeInterval = 60
+    /// An agent whose Clawban tools failed to load is restarted at most once per this, and `autoRestartsPerDay` a day.
+    nonisolated static let autoRestartCooldown: TimeInterval = 10 * 60
+    nonisolated static let autoRestartsPerDay = 3
+
+    /// The thread's latest transcript items (read-only from T3's database); replaced in tests.
+    @ObservationIgnored var recentTranscript: @Sendable (_ threadID: String) async -> [TranscriptItem] = { id in
+        let reader = T3TurnItemReader(threadID: id, limit: 40)
+        guard let batch = try? await reader.read() else { return [] }
+        var items: [TranscriptItem] = []
+        MateTranscript.merge(batch.rows, into: &items)
+        return items
+    }
+
+    /// An agent whose chat shows Clawban's MCP server failed to start (so its `clawban_*` tools are gone for the life
+    /// of that process) gets its session detached and one message, so a fresh process with a working bridge starts
+    /// right away. Checked at most every minute, for every open board's T3 mate, minion and mission mates; at most
+    /// once per `autoRestartCooldown` and `autoRestartsPerDay` per thread; failures older than the thread's last
+    /// restart are ignored.
+    func recoverLostConnections() async {
+        let t = now()
+        if let last = lastConnectionCheck, t.timeIntervalSince(last) < Self.connectionCheckInterval { return }
+        guard !connectionCheckRunning, canMessageThreads(), t3Reachable != false else { return }
+        lastConnectionCheck = t
+        connectionCheckRunning = true
+        defer { connectionCheckRunning = false }
+        var threads: [String] = []
+        for board in store.boards where !board.isCompleted {
+            let missionMates = board.allMissions.filter(\.isOpen).compactMap(\.mate).filter { !$0.isSettled }
+            for link in [board.mate, board.minion].compactMap({ $0 }) + missionMates where link.effectiveRuntime == .t3 {
+                if !threads.contains(link.threadID) { threads.append(link.threadID) }
+            }
+        }
+        for thread in threads {
+            var times = (restartDefaults.dictionary(forKey: Self.autoRestartsKey) as? [String: [Double]] ?? [:])[thread] ?? []
+            times = times.filter { t.timeIntervalSince1970 - $0 < 24 * 3600 }
+            if let last = times.max(), t.timeIntervalSince1970 - last < Self.autoRestartCooldown { continue }
+            if times.count >= Self.autoRestartsPerDay { continue }
+            let items = await recentTranscript(thread)
+            if items.contains(where: \.streaming) { continue }   // mid-turn: don't cut it off
+            guard ClawbanConnection.lostIn(items, since: lastRestartAt(thread)) else { continue }
+            do {
+                let n = try await restartThread(thread)
+                AgentMonitor.log.notice("Clawban MCP server failed in \(thread, privacy: .public); restarted its session (\(n) detached)")
+            } catch {
+                AgentMonitor.log.notice("Couldn't restart session for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                continue
+            }
+            noteRestart(thread)
+            times.append(t.timeIntervalSince1970)
+            var all = restartDefaults.dictionary(forKey: Self.autoRestartsKey) as? [String: [Double]] ?? [:]
+            all[thread] = times
+            restartDefaults.set(all, forKey: Self.autoRestartsKey)
+            do {
+                try await sendToThread(thread, ClawbanConnection.restartMessage)
+            } catch {
+                AgentMonitor.log.error("Couldn't message \(thread, privacy: .public) after restarting it: \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     /// Cards Clawban is unsettling right now: `setSettled` moves them, so the poll doesn't.
@@ -1083,6 +1158,7 @@ final class AgentMonitor {
         await reportUserMessages()
         await reconcileMateTitles()
         await sendInstructionUpdates()
+        await recoverLostConnections()
         await sendInboxDigests()
         sendNudges()
         await settleDoneCards()
@@ -1120,15 +1196,23 @@ final class AgentMonitor {
         }
     }
 
+    /// The board whose agents were last woken; when the user opens another, the check runs at once.
+    @ObservationIgnored private var lastShownBoard: UUID?
+
     /// Mates and minions started before the instructions last changed get one `[Clawban]` message with what changed
-    /// for their role (`MateUpdates`); then their link records the new version, so it's never sent twice. Checked at
-    /// most every minute; a failed send is retried after `instructionRetry`. A thread nothing applies to is just
-    /// marked current. Completed boards are skipped until they're reopened.
+    /// for their role (`MateUpdates`); then their link records the new version, so it's never sent twice. Only the
+    /// board the user has open is messaged (after an update, a board's agents wake when it's opened, not all at once);
+    /// the others keep their old version until shown. Opening a board runs the check at once; otherwise it's checked
+    /// at most every minute. A failed send is retried after `instructionRetry`. Sends go one at a time. A thread
+    /// nothing applies to is just marked current, on any board. Completed boards are skipped until reopened.
     func sendInstructionUpdates() async {
         let t = now()
-        if let last = lastInstructionCheck, t.timeIntervalSince(last) < Self.instructionCheckInterval { return }
+        let shown = store.selectedBoardID
+        let switched = shown != lastShownBoard
+        if !switched, let last = lastInstructionCheck, t.timeIntervalSince(last) < Self.instructionCheckInterval { return }
         lastInstructionCheck = t
         guard canMessageThreads(), t3Reachable != false else { return }
+        lastShownBoard = shown
         let current = MateUpdates.currentVersion
         var due: [(boardID: UUID, threadID: String, message: String)] = []
         for board in store.boards where !board.isCompleted {
@@ -1140,32 +1224,22 @@ final class AgentMonitor {
                     store.setInstructionsVersion(current, threadID: link.threadID, boardID: board.id)
                     continue
                 }
+                guard board.id == shown else { continue }
                 if let last = instructionAttempts[link.threadID], t.timeIntervalSince(last) < Self.instructionRetry { continue }
                 instructionAttempts[link.threadID] = t
                 due.append((board.id, link.threadID, message))
             }
         }
-        guard !due.isEmpty else { return }
-        let send = sendToThread
-        let sent = await withTaskGroup(of: (Int, Bool).self) { group in
-            for (i, item) in due.enumerated() {
-                group.addTask {
-                    do {
-                        try await send(item.threadID, item.message)
-                        return (i, true)
-                    } catch {
-                        Self.log.error("Couldn't send updated instructions to \(item.threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                        return (i, false)
-                    }
-                }
+        // A shown board's sessions that predate this build restart first, so the message below starts the fresh one.
+        if let board = store.board(shown), !board.isCompleted { await restartStaleSessions(of: board) }
+        for item in due {
+            do {
+                try await sendToThread(item.threadID, item.message)
+                store.setInstructionsVersion(current, threadID: item.threadID, boardID: item.boardID)
+                instructionAttempts[item.threadID] = nil
+            } catch {
+                Self.log.error("Couldn't send updated instructions to \(item.threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
-            var ok: Set<Int> = []
-            for await (i, success) in group where success { ok.insert(i) }
-            return ok
-        }
-        for i in sent.sorted() {
-            store.setInstructionsVersion(current, threadID: due[i].threadID, boardID: due[i].boardID)
-            instructionAttempts[due[i].threadID] = nil
         }
     }
 
