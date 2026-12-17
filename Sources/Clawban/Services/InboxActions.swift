@@ -128,8 +128,10 @@ enum InboxActions {
             }.joined(separator: "\n")
         }
         return text + discussHintMarker + " (item \(item.id), from the board's minion) to talk it through with you. Help "
-            + "them decide; once they have, call clawban_inbox_resolve {item: \"\(item.id)\", answer} and Clawban passes "
-            + "the answer to the minion.)"
+            + "them decide (post the short decision brief first — what it's about with a link, what happened, what's at "
+            + "stake, your pick and why, and what's waiting; check the card or agent first if anything is missing — "
+            + "before opening a picker); once they have, call clawban_inbox_resolve {item: \"\(item.id)\", answer} and "
+            + "Clawban passes the answer to the minion.)"
     }
 
     /// What the mate hears when items come in and it's quiet: one line each with its id. It settles what it can
