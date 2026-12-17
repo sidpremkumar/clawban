@@ -13,6 +13,8 @@ struct ClawbanApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
 
+    /// `-second-copy`: run beside another Clawban on throwaway data (see `SingleCopyLock`).
+    static let isSecondCopy = ProcessInfo.processInfo.arguments.contains("-second-copy")
     static let isDemoRex = ProcessInfo.processInfo.arguments.contains("-demo-rex")
     static let isDemo = ProcessInfo.processInfo.arguments.contains("-demo") || isDemoRex
     /// `-demo -demo-big`: demo data plus four boards of ~60 cards, for profiling scrolling.
@@ -46,7 +48,13 @@ struct ClawbanApp: App {
             DemoAgentChurn.startIfRequested(store: store)
             DemoFactory.startIfRequested(store: store)
             DemoHang.startIfRequested()
+        } else if Self.isSecondCopy {
+            // A dev build next to the running app: its own throwaway data, never the real store file.
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("clawban-second-copy.json")
+            store = AppStore(fileURL: url)
         } else {
+            // One running copy per store file: a second would overwrite the first's saves.
+            if !Self.isTesting { SingleCopyLock.exitIfAnotherCopyIsRunning() }
             store = AppStore()
         }
         _store = State(initialValue: store)
