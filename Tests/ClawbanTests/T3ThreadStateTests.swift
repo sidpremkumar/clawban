@@ -1,3 +1,4 @@
+import SQLite3
 import XCTest
 @testable import Clawban
 
@@ -43,6 +44,55 @@ final class T3ThreadStateTests: XCTestCase {
 
     func testMissingDatabaseReadsNil() {
         XCTAssertNil(T3ThreadState.snapshot(threadID: "x", dbPath: "/nonexistent/statev2.sqlite"))
+        XCTAssertNil(T3ThreadState.modelSelection(threadID: "x", dbPath: "/nonexistent/statev2.sqlite"))
+    }
+
+    func testModelSelectionReadsThreadAndReportedProviderMetadata() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("t3-model-db-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let dbPath = dir.appendingPathComponent("statev2.sqlite").path
+
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(dbPath, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let sql = """
+        CREATE TABLE orchestration_v2_projection_threads (
+            thread_id TEXT PRIMARY KEY,
+            active_provider_thread_id TEXT,
+            deleted_at TEXT,
+            payload_json TEXT NOT NULL
+        );
+        CREATE TABLE orchestration_v2_projection_provider_threads (
+            provider_thread_id TEXT PRIMARY KEY,
+            payload_json TEXT NOT NULL
+        );
+        INSERT INTO orchestration_v2_projection_provider_threads VALUES (
+            'pt-1',
+            '{"nativeMetadata":{"modelSelection":{"instanceId":"antigravity","model":"gemini-4-neon","options":[{"id":"thought_level","value":"medium"}]}}}'
+        );
+        INSERT INTO orchestration_v2_projection_threads VALUES (
+            'th-1',
+            'pt-1',
+            NULL,
+            '{"modelSelection":{"instanceId":"antigravity","model":"gemini-4-neon","options":[{"id":"thought_level","value":"xhigh"}]}}'
+        );
+        INSERT INTO orchestration_v2_projection_threads VALUES (
+            'th-deleted',
+            NULL,
+            '2026-01-01T00:00:00Z',
+            '{"modelSelection":{"instanceId":"antigravity","model":"gemini-4-neon"}}'
+        );
+        """
+        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+
+        let state = try XCTUnwrap(T3ThreadState.modelSelection(threadID: "th-1", dbPath: dbPath))
+        XCTAssertEqual(state.selection, T3ThreadModelSelection(provider: "antigravity", model: "gemini-4-neon",
+                                                               options: [.init(id: "thought_level", value: .string("xhigh"))]))
+        XCTAssertEqual(state.reported, T3ThreadModelSelection(provider: "antigravity", model: "gemini-4-neon",
+                                                              options: [.init(id: "thought_level", value: .string("medium"))]))
+        XCTAssertNil(T3ThreadState.modelSelection(threadID: "th-deleted", dbPath: dbPath))
+        XCTAssertNil(T3ThreadState.modelSelection(threadID: "th-missing", dbPath: dbPath))
     }
 
     private func snap(_ status: AgentStatus) -> T3ThreadSnapshot {
