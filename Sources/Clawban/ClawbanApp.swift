@@ -135,6 +135,12 @@ struct ClawbanApp: App {
                     Button("Restart to Update to \(version)") { UpdateController.shared.installWaitingUpdate() }
                 }
             }
+            CommandGroup(replacing: .help) {
+                Button("Getting Started") {
+                    openWindow(id: "main")
+                    NotificationCenter.default.post(name: .showGettingStarted, object: nil)
+                }
+            }
             CommandGroup(after: .newItem) {
                 Button("New Board…") { NotificationCenter.default.post(name: .newBoard, object: nil) }
                     .keyboardShortcut("n", modifiers: [.command, .shift])
@@ -265,4 +271,6 @@ extension Notification.Name {
     static let editBoard = Notification.Name("clawban.editBoard")
     /// Toggle the ⌘K agent search in the main window.
     static let findAgent = Notification.Name("clawban.findAgent")
+    /// Open the Getting Started tour (Help → Getting Started).
+    static let showGettingStarted = Notification.Name("clawban.showGettingStarted")
 }
