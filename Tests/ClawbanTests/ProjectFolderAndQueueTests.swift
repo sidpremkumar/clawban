@@ -34,6 +34,14 @@ final class ProjectFolderAndQueueTests: XCTestCase {
         XCTAssertEqual(c["commandId"] as? String, "c1")
     }
 
+    func testStopCommandHoldsTheQueue() {
+        let c = T3Server.interruptCommand(threadID: "t1", runID: "r1", reason: "Stopped by the user", holdQueue: true, commandID: "c1")
+        XCTAssertEqual(c["type"] as? String, "run.interrupt")
+        XCTAssertEqual(c["runId"] as? String, "r1")
+        XCTAssertEqual(c["holdQueue"] as? Bool, true)
+        XCTAssertNil(T3Server.interruptCommand(threadID: "t1", runID: "r1")["holdQueue"])
+    }
+
     func testNewestMatchingFindsTheJustSentMessage() {
         let runs = [T3QueuedRuns.Run(runID: "a", text: "from T3"), .init(runID: "b", text: "one"),
                     .init(runID: "c", text: "one\n"), .init(runID: "d", text: nil)]
