@@ -4,8 +4,9 @@ import Foundation
 /// GraphQL API. Gives the same answers as `LinearClient`'s GraphQL queries, built from the tools' JSON replies.
 ///
 /// What the tools can't do, and what happens instead:
-/// - Workflow states come without position or color: columns follow Linear's state types (triage → backlog →
-///   unstarted → started → completed → canceled) and keep the server's order within a type.
+/// - Workflow states come without position (and sometimes without color): columns follow Linear's state types
+///   (triage → backlog → unstarted → started → completed → canceled) and keep the server's order within a type.
+///   Colors are picked up whenever `list_issue_statuses` includes them.
 /// - Issues have no `sortOrder`: new cards land at the top of their column.
 /// - There's no archive tool: deleting a card moves its issue to the team's Canceled state.
 struct LinearMCPClient {
@@ -145,7 +146,7 @@ struct LinearMCPClient {
         let rows = reply as? [J] ?? (reply as? J)?["statuses"] as? [J] ?? []
         return Self.orderedStates(rows.compactMap { s in
             guard let id = s["id"] as? String, let name = s["name"] as? String, let type = s["type"] as? String else { return nil }
-            return LinearState(id: id, name: name, type: type, position: 0, color: s["color"] as? String)
+            return LinearState(id: id, name: name, type: type, position: 0, color: HexColor.normalize(s["color"] as? String))
         })
     }
 

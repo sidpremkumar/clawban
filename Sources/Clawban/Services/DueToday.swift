@@ -52,10 +52,20 @@ enum DueToday {
     /// so the caller keeps the personal columns.
     static func columns(from teamStates: [[LinearState]]) -> [BoardColumn] {
         let typeOrder = ["triage", "backlog", "unstarted", "started", "completed", "canceled"]
-        var seen = Set<String>()
+        var seen: [String: Int] = [:]
         var states: [LinearState] = []
         for team in teamStates {
-            for s in team where seen.insert(s.name.lowercased()).inserted { states.append(s) }
+            for s in team {
+                let key = s.name.lowercased()
+                if let idx = seen[key] {
+                    if HexColor.normalize(states[idx].color) == nil, let hex = HexColor.normalize(s.color) {
+                        states[idx].color = hex
+                    }
+                } else {
+                    seen[key] = states.count
+                    states.append(s)
+                }
+            }
         }
         states.sort {
             let a = typeOrder.firstIndex(of: $0.type) ?? typeOrder.count
@@ -64,7 +74,9 @@ enum DueToday {
         }
         return states.map { s in
             let role = ColumnRole(linearType: s.type, name: s.name)
-            return BoardColumn(name: s.name, role: role, colorHex: s.color, hidden: role == .canceled)
+            let hex = HexColor.normalize(s.color)
+            return BoardColumn(name: s.name, role: role, colorHex: hex, hidden: role == .canceled,
+                               colorFromLinear: hex != nil ? true : nil)
         }
     }
 

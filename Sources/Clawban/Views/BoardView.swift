@@ -525,6 +525,7 @@ struct ColumnView: View {
     @State private var newTitle = ""
     /// Non-nil while the column's name is edited: the store to save to (see `CardTitle.editing`).
     @State private var renaming: AppStore?
+    @State private var editingColor = false
     @FocusState private var fieldFocused: Bool
 
     private var isTarget: Bool { drag.isDragging && drag.targetColumn == column.id }
@@ -540,7 +541,7 @@ struct ColumnView: View {
             if req == column.id { adding = true; addRequest = nil }
         }
         // A hidden canvas can't keep a text field focused.
-        .background(CancelWhenInactive { adding = false; newTitle = "" })
+        .background(CancelWhenInactive { adding = false; newTitle = ""; editingColor = false })
     }
 
     private var expanded: some View {
@@ -594,7 +595,20 @@ struct ColumnView: View {
 
     private var header: some View {
         HStack(spacing: 7) {
-            HeaderBlock(column: column, flights: drag.flights)
+            Button { editingColor.toggle() } label: {
+                HeaderBlock(column: column, flights: drag.flights)
+                    .padding(2)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(-2)
+            .help("Change column color")
+            .accessibilityLabel("Change \(column.name) color")
+            .popover(isPresented: $editingColor, arrowEdge: .bottom) {
+                ColumnColorPopover(column: column) { hex in
+                    store.setColumnColor(column.id, boardID: board.id, hex: hex)
+                }
+            }
             if let target = renaming {
                 InlineNameField(placeholder: "Column name", name: column.name) { name in
                     renaming = nil
@@ -659,6 +673,8 @@ struct ColumnView: View {
 
     @ViewBuilder
     private var columnMenu: some View {
+        Button("Change Color…", systemImage: "paintpalette") { editingColor = true }
+        Divider()
         Button("Move Left", systemImage: "arrow.left") { move(by: -1) }
             .disabled(!store.canMoveColumn(boardID: board.id, columnID: column.id, by: -1, among: Set(shownColumnIDs)))
         Button("Move Right", systemImage: "arrow.right") { move(by: 1) }
@@ -681,6 +697,11 @@ struct ColumnView: View {
         VStack(spacing: 10) {
             HeaderIconButton(symbol: "arrow.left.and.line.vertical.and.arrow.right", help: "Expand column") { setCollapsed(false) }
             HeaderBlock(column: column, flights: drag.flights)
+                .popover(isPresented: $editingColor, arrowEdge: .trailing) {
+                    ColumnColorPopover(column: column) { hex in
+                        store.setColumnColor(column.id, boardID: board.id, hex: hex)
+                    }
+                }
             Text("\(cardIDs.count)").uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.textDim)
             Text(column.name)
                 .uiFont(size: 13, weight: .semibold)

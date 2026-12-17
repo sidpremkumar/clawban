@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Clawban
 
@@ -37,16 +38,24 @@ final class QuietCardTests: XCTestCase {
         XCTAssertEqual(CardDetails.text(c), "High · feature · large")
     }
 
-    /// Amber and red mean "you're needed", so no column wears them, not even one Linear colors that way.
+    /// Built-in role defaults leave amber and red for "you're needed", while Linear-synced columns use Linear's color when available.
     @MainActor
-    func testColumnColorsLeaveAmberAndRedAlone() {
+    func testDefaultRoleColorsLeaveAmberAndRedAlone() {
+        let suite = "QuietCardTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let themeStore = ThemeStore(defaults: defaults, readInitial: false)
         for role in ColumnRole.allCases {
-            var column = BoardColumn(name: "C", role: role, colorHex: "#F2994A")
-            column.linearStateID = "state"
-            XCTAssertEqual(Theme.accent(for: column), Theme.roleColor(role))
-            XCTAssertFalse([Theme.amber, Theme.red, .orange].contains(Theme.roleColor(role)), "\(role)")
+            let def = Theme.defaultRoleColor(role, palette: themeStore.palette)
+            XCTAssertFalse([Theme.amber, Theme.red, .orange].contains(def), "\(role)")
+
+            var uncoloredLinear = BoardColumn(name: "C", role: role, linearStateID: "state", colorHex: nil)
+            XCTAssertEqual(Theme.accent(for: uncoloredLinear, store: themeStore), Theme.roleColor(role, store: themeStore))
+
+            uncoloredLinear.colorHex = "#F2994A"
+            XCTAssertEqual(Theme.accent(for: uncoloredLinear, store: themeStore), Color(hex: "#F2994A"))
         }
-        XCTAssertEqual(Theme.roleColor(.inProgress), Theme.working)
+        XCTAssertEqual(Theme.defaultRoleColor(.inProgress), Theme.working)
     }
 
     func testPRLineNamesWhatMatters() {
