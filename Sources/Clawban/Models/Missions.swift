@@ -828,7 +828,45 @@ extension AppStore {
             approved = list[i]
         }
         setLiveMission(missionID, boardID: boardID)
+        deliverMissionBoardDrops(made, boardID: boardID)
         return (approved, made)
+    }
+
+    /// Relocations that drop newly created stage cards down from the top gantry claw (`old.boardID != boardID`).
+    static func boardArrivalRelocations(for cards: [Card]) -> [CardRelocation] {
+        let offBoard = UUID()
+        return cards.map { card in
+            var ghost = card
+            ghost.boardID = offBoard
+            return CardRelocation(old: ghost, new: card, following: [])
+        }
+    }
+
+    /// Drops approved stage cards onto the board by claw right away when the board is visible, or queues them briefly
+    /// while full view covers the board so returning via `Show on board` / `Esc` plays the claw drop.
+    func deliverMissionBoardDrops(_ cards: [Card], boardID: UUID, now: Date = .now, ttl: TimeInterval = 20) {
+        guard !cards.isEmpty else { return }
+        if matePanel(for: boardID).fullView {
+            pendingMissionBoardDrops[boardID] = (cards.map(\.id), now.addingTimeInterval(ttl))
+        } else {
+            pendingMissionBoardDrops.removeValue(forKey: boardID)
+            cardMoveObservers[boardID]?(Self.boardArrivalRelocations(for: cards))
+        }
+    }
+
+    /// Plays any freshly approved stage cards queued while the Workbench covered the board.
+    @discardableResult
+    func flushPendingMissionBoardDrops(for boardID: UUID, now: Date = .now) -> [CardRelocation] {
+        guard let pending = pendingMissionBoardDrops.removeValue(forKey: boardID),
+              pending.expiresAt >= now else { return [] }
+        let liveCards = pending.cardIDs.compactMap { id -> Card? in
+            guard let c = card(id), c.boardID == boardID, !c.pendingArchive else { return nil }
+            return c
+        }
+        guard !liveCards.isEmpty else { return [] }
+        let drops = Self.boardArrivalRelocations(for: liveCards)
+        cardMoveObservers[boardID]?(drops)
+        return drops
     }
 
     /// The user sent the plan back: the mission returns to Plan, keeping its stages for the mate to revise.

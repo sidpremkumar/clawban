@@ -105,6 +105,8 @@ final class AppStore {
     @ObservationIgnored var cardSignals: [UUID: StoreSignal] = [:]
     /// Told when cards on a board (by its id) change column, before the views update.
     @ObservationIgnored var cardMoveObservers: [UUID: ([CardRelocation]) -> Void] = [:]
+    /// Newly approved mission stage cards waiting to drop onto the board by claw once full view closes.
+    @ObservationIgnored var pendingMissionBoardDrops: [UUID: (cardIDs: [UUID], expiresAt: Date)] = [:]
     @ObservationIgnored var boardSignals: [UUID: StoreSignal] = [:]
     @ObservationIgnored var layoutSignals: [UUID: StoreSignal] = [:]
     @ObservationIgnored var summaries: [UUID: BoardSummary] = [:]

@@ -67,4 +67,46 @@ final class MissionWorkbenchTests: XCTestCase {
         XCTAssertNil(dispatcher.statusNote)
         XCTAssertNil(dispatcher.flight)
     }
+
+    @MainActor
+    func testApproveDropsStageCardsImmediatelyWhenDockedAndOnReturnWhenInFullView() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("workbench-approve-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let store = AppStore(fileURL: url)
+        let board = store.addBoard(Board(name: "Work", columns: Board.projectColumns()))
+        var moves: [CardRelocation] = []
+        store.cardMoveObservers[board.id] = { moves += $0 }
+
+        // 1. Docked approve: stage cards drop onto the board via claw immediately.
+        var m1 = Mission(title: "M1", goal: "Ship stages")
+        m1.phase = .approve
+        m1.stages = [MissionStage(title: "S1", brief: "b1"), MissionStage(title: "S2", brief: "b2")]
+        store.updateMissions(boardID: board.id) { $0.append(m1) }
+
+        let approved1 = try XCTUnwrap(store.approveMission(m1.id, boardID: board.id))
+        XCTAssertEqual(moves.map(\.new.id), approved1.cards.map(\.id))
+        XCTAssertTrue(moves.allSatisfy { $0.old.boardID != board.id && $0.new.boardID == board.id },
+                      "Off-board ghost source tells CardFlights to drop from above the board")
+
+        // 2. Full-view approve: queued while Workbench covers the board, flushed once on return.
+        moves.removeAll()
+        store.updateMatePanel(for: board.id) { $0.fullView = true }
+        var m2 = Mission(title: "M2", goal: "Ship more stages")
+        m2.phase = .approve
+        m2.stages = [MissionStage(title: "S1", brief: "b1"), MissionStage(title: "S2", brief: "b2"), MissionStage(title: "S3", brief: "b3")]
+        store.updateMissions(boardID: board.id) { $0.append(m2) }
+
+        let approved2 = try XCTUnwrap(store.approveMission(m2.id, boardID: board.id))
+        XCTAssertTrue(moves.isEmpty, "Hidden board waits until the user returns from full view")
+
+        let flushed = store.flushPendingMissionBoardDrops(for: board.id)
+        XCTAssertEqual(flushed.map(\.new.id), approved2.cards.map(\.id))
+        XCTAssertEqual(moves.map(\.new.id), approved2.cards.map(\.id))
+        XCTAssertTrue(store.flushPendingMissionBoardDrops(for: board.id).isEmpty, "Flushes once")
+
+        // 3. Expired pending drops stay silent.
+        let now = Date.now
+        store.deliverMissionBoardDrops(approved2.cards, boardID: board.id, now: now, ttl: 5)
+        XCTAssertTrue(store.flushPendingMissionBoardDrops(for: board.id, now: now.addingTimeInterval(10)).isEmpty)
+    }
 }

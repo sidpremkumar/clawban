@@ -209,7 +209,7 @@ The mate gets a full-window view (Esc or the Board button toggles back to the bo
 - **Left (collapsible)**: the mate's threads: Board chat, Mates message board, each open mission with its progress and "asks" / "approve" badge, and recently done missions.
 - **Blueprint pane**: a compact decision lock strip (`D1 ✓`, `D2 ✓`, …, active `D# ●`, assumptions, and mission settings) over the mission's full-height live canvas (or a structured goal/decisions draft with a button to draw one).
 - **Action rail (resizable)**: one focused decision at a time with full-width stacked option rows (`1`–`4` keyboard shortcuts, `(Recommended)` badge, collapsible long context), or the Approve / Build / Checks card, plus a collapsible Mission Mate chat drawer at the bottom (which shows compact 1-line blueprint pills instead of duplicating the canvas).
-- **Claw delivery**: locking a decision or approving the plan dispatches a tagged crate from the option button to the **Mate Bay** in the Workbench header using the gantry claw (`CarryingClaw` + `DentedCardShape` + `DoneSpark`).
+- **Claw delivery**: locking a decision or approving the plan dispatches a tagged crate from the option button to the **Mate Bay** in the Workbench header using the gantry claw (`CarryingClaw` + `DentedCardShape` + `DoneSpark`). Approving also drops the newly created stage cards (`S1..Sn`) down onto the board by claw (`CardFlights`) — right away when docked, or as soon as you return to the board from the Workbench.
 
 ![Full view: the mate chat, with missions as threads](missions/mate-home.png)
 

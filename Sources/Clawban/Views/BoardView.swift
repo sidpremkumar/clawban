@@ -81,6 +81,9 @@ struct BoardView: View {
             .overlay {
                 if showsFullView { MateFullView(board: board).transition(.opacity) }
             }
+            .onChange(of: showsFullView) { wasFull, nowFull in
+                if wasFull && !nowFull { store.flushPendingMissionBoardDrops(for: board.id) }
+            }
             .task(id: store.matePanelOpen) {
                 // Closed: keep the room until the panel has slid out of it.
                 guard !store.matePanelOpen, mateRoom.room != nil else { return }
