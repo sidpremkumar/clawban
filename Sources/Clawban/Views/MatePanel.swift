@@ -43,14 +43,16 @@ final class MateChat {
         return chat
     }
 
+    /// A message typed here, shown until T3 has it: in its queue (`t3Queue`) or recorded in the transcript.
     struct PendingSend: Equatable, Identifiable {
         var id = UUID()
         var text: String
         var images: [ComposerImage]
+        /// What went to T3 (the text plus any image paths), to find it in T3's queue.
+        var message = ""
         /// Highest ordinal before sending; the send is shown until a newer user message appears.
         var afterOrdinal: Int
-        /// True once T3 accepted it. A busy thread keeps it as its next turn, so it stays listed as queued until the
-        /// agent records it as a user message (T3 never interrupts the running turn).
+        /// True once T3 accepted it.
         var delivered = false
     }
 
@@ -74,8 +76,15 @@ final class MateChat {
     private(set) var runState: MateRunState = .idle
     private(set) var error: String?
     private(set) var loaded = false
-    /// Messages being sent or waiting for the agent's next turn, shown as optimistic bubbles in send order.
+    /// Messages typed here that T3 doesn't show yet, as optimistic bubbles in send order.
     private(set) var queue: [PendingSend] = []
+    /// T3's own queue for the thread: every message waiting for the agent, whoever sent it (the user here or in T3,
+    /// Clawban's event messages, a mate or minion). Read from T3's database on every poll.
+    private(set) var t3Queue: [T3QueuedRuns.Run] = []
+    /// The run a steer goes into; nil while the thread is idle.
+    private(set) var activeRunID: String?
+    /// Queued runs being steered, sent now or removed, so their buttons don't fire twice.
+    private(set) var pushing: Set<String> = []
     /// Half-typed composer draft, kept on the cached thread model so switching tabs doesn't need hidden chat views alive.
     var draft = ""
     var draftImages: [ComposerImage] = []
@@ -269,6 +278,7 @@ final class MateChat {
             if MateTranscript.merge(batch.rows, into: &copy) { items = copy }
             let state = MateTranscript.runState(latestRunStatus: batch.latestRunStatus, items: items)
             if state != runState { runState = state }
+            await refreshQueue()
             dropRecorded()
         } catch {
             usingCLIFallback = true
@@ -327,8 +337,30 @@ final class MateChat {
         loaded = true
     }
 
-    /// Removes queued messages the agent has recorded: the n-th new user message belongs to the n-th queued send.
+    /// Reads T3's queue for the thread.
+    func refreshQueue() async {
+        guard !ClawbanApp.isTesting else { return }
+        let thread = threadID
+        let snap = await Task.detached { T3QueuedRuns.snapshot(threadID: thread) }.value
+        if snap.queued != t3Queue { t3Queue = snap.queued }
+        if snap.activeRunID != activeRunID { activeRunID = snap.activeRunID }
+    }
+
+    /// Shows T3's queue as it is (tests).
+    func loadQueue(_ runs: [T3QueuedRuns.Run], activeRunID: String?) {
+        t3Queue = runs
+        self.activeRunID = activeRunID
+    }
+
+    /// Removes local sends T3 now shows: one in T3's queue, or recorded as a user message (the n-th new user message
+    /// belongs to the n-th send).
     private func dropRecorded() {
+        var unclaimed = t3Queue
+        queue.removeAll { entry in
+            guard entry.delivered, let i = unclaimed.firstIndex(where: { Self.sameText($0.text, entry.message) }) else { return false }
+            unclaimed.remove(at: i)
+            return true
+        }
         guard let base = queue.first?.afterOrdinal else { return }
         let recorded = items.filter { $0.ordinal > base && $0.isUserMessage }
         let n = min(recorded.count, queue.prefix { $0.delivered }.count)
@@ -338,26 +370,37 @@ final class MateChat {
         for i in queue.indices { queue[i].afterOrdinal = recorded[n - 1].ordinal }
     }
 
-    /// Takes a queued message back before the agent gets to it. Unsupported on Rex (no T3Server call).
-    func cancelQueued(_ entry: PendingSend) async {
-        guard runtime == .t3 else { return }
-        let delivered = queue.filter(\.delivered)
-        guard entry.delivered, let index = delivered.firstIndex(where: { $0.id == entry.id }) else { return }
-        let thread = threadID
-        let runs = await Task.detached { T3QueuedRuns.queued(threadID: thread) }.value
-        guard let runID = T3QueuedRuns.match(index: index, sentTexts: delivered.map(\.text), runs: runs) else {
-            // T3 has nothing queued for it: the turn already started (or the message was taken back in T3).
-            error = "That message isn't queued any more: the agent has already picked it up."
-            return
+    static func sameText(_ a: String?, _ b: String) -> Bool {
+        let want = b.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !want.isEmpty && a?.trimmingCharacters(in: .whitespacesAndNewlines) == want
+    }
+
+    /// Takes a queued message back before the agent gets to it (T3's "Cancel" on a queued message).
+    func cancelQueued(_ run: T3QueuedRuns.Run) async {
+        await act(on: run, failure: "Couldn't remove the queued message") {
+            try await T3Server.cancelQueued(runID: run.runID, threadID: $0)
         }
+    }
+
+    /// Pushes a queued message through now: into the running turn (`.steer`), or in place of it (`.interrupt`).
+    func push(_ how: T3QueuedRuns.Push, _ queued: T3QueuedRuns.Run) async {
+        await act(on: queued, failure: how == .steer ? "Couldn't steer the message in" : "Couldn't send the message now") {
+            try await T3Server.push(how, runID: queued.runID, threadID: $0)
+        }
+    }
+
+    private func act(on run: T3QueuedRuns.Run, failure: String, _ body: (String) async throws -> Void) async {
+        guard !pushing.contains(run.runID) else { return }
+        pushing.insert(run.runID)
+        defer { pushing.remove(run.runID) }
         do {
             if !T3Server.hasToken { try await T3Server.connect() }
-            try await T3Server.cancelQueued(runID: runID, threadID: threadID)
-            queue.removeAll { $0.id == entry.id }
+            try await body(threadID)
             error = nil
         } catch {
-            self.error = "Couldn't remove the queued message: \(error.localizedDescription)"
+            self.error = "\(failure): \(error.localizedDescription)"
         }
+        await pollTranscript()
     }
 
     /// The question, approval or secret request the agent is blocked on, if it can be answered here.
@@ -384,7 +427,7 @@ final class MateChat {
         guard !typed.isEmpty else { return false }
         let message = typed + note
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let entry = PendingSend(text: trimmed, images: images,
+        let entry = PendingSend(text: trimmed, images: images, message: message,
                                 afterOrdinal: queue.first?.afterOrdinal ?? items.last?.ordinal ?? -1)
         queue.append(entry)
 
@@ -1077,7 +1120,7 @@ struct MateConversation: View {
             }
             // The form has its own header, so the bar would only repeat it.
             if form == nil {
-                RunStateBar(state: chat.runState, sending: chat.isSending, queued: chat.runtime == .rex ? 0 : chat.queue.filter(\.delivered).count,
+                RunStateBar(state: chat.runState, sending: chat.isSending, queued: chat.runtime == .rex ? 0 : chat.t3Queue.count,
                             answerLabel: pending != nil ? "Answer" : (chat.runtime == .rex ? "Open in Rex" : "Answer in T3"),
                             answerRuntime: pending != nil ? nil : chat.runtime,
                             onAnswer: pending != nil ? { chat.setAsideRequestID = nil } : openInRuntime)
@@ -1174,7 +1217,7 @@ struct MateConversation: View {
                                 .frame(maxWidth: .infinity, alignment: i == 1 ? .trailing : .leading)
                                 .shimmer()
                         }
-                    } else if chat.items.isEmpty && chat.queue.isEmpty {
+                    } else if chat.items.isEmpty && chat.queue.isEmpty && chat.t3Queue.isEmpty {
                         Text(chat.status == .missing
                              ? (chat.runtime == .rex ? "Rex can't find this pane any more." : "T3 can't find this thread any more.")
                              : "No messages yet.")
@@ -1211,28 +1254,17 @@ struct MateConversation: View {
                             }
                         }
                     }
+                    // T3's queue first (what really waits on the thread, whoever sent it), then sends T3 doesn't show yet.
+                    ForEach(chat.t3Queue) { run in
+                        QueuedMessageRow(run: run, chat: chat, who: who,
+                                         onOpenImage: { img in preview = PreviewTarget(url: img.url, name: img.name) })
+                    }
                     ForEach(chat.queue) { p in
-                        VStack(alignment: .trailing, spacing: 3) {
-                            MessageBubble(text: p.text, isUser: true,
-                                          images: p.images.map { TranscriptImage(id: $0.id.uuidString, name: $0.url.lastPathComponent,
-                                                                                 url: $0.url, sentAsPath: true) })
-                                .shimmer(!p.delivered).opacity(0.8)
-                            if p.delivered && chat.runtime == .t3 {
-                                HStack(spacing: 6) {
-                                    Label(chat.needsInput ? "Queued, waits until you've answered the \(who)"
-                                          : "Queued, sends when the agent finishes this turn", systemImage: "clock")
-                                        .uiFont(.caption2).foregroundStyle(Theme.textFaint)
-                                    Button {
-                                        Task { await chat.cancelQueued(p) }
-                                    } label: {
-                                        Label("Remove", systemImage: "xmark.circle").uiFont(.caption2)
-                                    }
-                                    .buttonStyle(.plain).foregroundStyle(Theme.textDim)
-                                    .help("Take this message back before the \(who) gets to it")
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        MessageBubble(text: p.text, isUser: true,
+                                      images: p.images.map { TranscriptImage(id: $0.id.uuidString, name: $0.url.lastPathComponent,
+                                                                             url: $0.url, sentAsPath: true) })
+                            .shimmer().opacity(0.8)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                     }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 12)
@@ -1255,7 +1287,7 @@ struct MateConversation: View {
             .onChange(of: chat.items.last) { _, _ in
                 if pinnedToBottom { scheduleScrollToBottom(proxy) }
             }
-            .onChange(of: chat.queue.count) { old, new in
+            .onChange(of: chat.queue.count + chat.t3Queue.count) { old, new in
                 if new > old { setPinned(true); withAnimation { proxy.scrollTo("bottom", anchor: .bottom) } }
             }
             .onChange(of: chat.threadID) {
@@ -1619,6 +1651,56 @@ struct MateConversation: View {
             }
         }
         return handled
+    }
+}
+
+/// A message waiting in T3's queue for the thread, with what can be done about it: steer it into the running turn
+/// (T3's "Send now"), stop the turn and send it now, or take it back.
+struct QueuedMessageRow: View {
+    var run: T3QueuedRuns.Run
+    var chat: MateChat
+    var who: String
+    var onOpenImage: (TranscriptImage) -> Void
+
+    var body: some View {
+        let (text, images) = MateTranscript.extractPathImages(run.text ?? "")
+        let busy = chat.pushing.contains(run.runID)
+        let active = chat.activeRunID != nil
+        VStack(alignment: .trailing, spacing: 3) {
+            MessageBubble(text: text.isEmpty && images.isEmpty ? "(message)" : text, isUser: true, images: images,
+                          onOpenImage: onOpenImage)
+                .opacity(0.8)
+                .shimmer(busy)
+            HStack(spacing: 10) {
+                Label(run.isClawbanEvent ? "Queued from Clawban" : chat.needsInput ? "Queued, waits until you've answered the \(who)"
+                      : active ? "Queued, sends when this turn ends" : "Queued", systemImage: "clock")
+                    .font(.caption2).foregroundStyle(Theme.textFaint)
+                if !run.automatic {
+                    if active {
+                        action("Steer", "arrow.turn.down.right",
+                               "Send it into the \(who)'s current turn now, without stopping it (T3's Send now)") {
+                            await chat.push(.steer, run)
+                        }
+                    }
+                    action("Send now", "bolt.fill",
+                           active ? "Stop the \(who)'s current turn and start this message right away, ahead of the rest of the queue"
+                                  : "Start this message now") {
+                        await chat.push(.interrupt, run)
+                    }
+                }
+                action("Remove", "xmark.circle", "Take this message back before the \(who) gets to it") {
+                    await chat.cancelQueued(run)
+                }
+            }
+            .disabled(busy)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private func action(_ title: String, _ symbol: String, _ help: String, _ run: @escaping () async -> Void) -> some View {
+        Button { Task { await run() } } label: { Label(title, systemImage: symbol).font(.caption2) }
+            .buttonStyle(.plain).foregroundStyle(Theme.textDim)
+            .help(help)
     }
 }
 

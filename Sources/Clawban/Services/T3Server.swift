@@ -119,6 +119,31 @@ enum T3Server {
         ["type": "queued-run.cancel", "commandId": commandID, "threadId": threadID, "runId": runID]
     }
 
+    /// Moves a queued message into the running turn `targetRunID` (T3's "Send now" on a queued message).
+    static func promoteToSteerCommand(threadID: String, queuedRunID: String, targetRunID: String,
+                                      commandID: String = UUID().uuidString.lowercased()) -> [String: Any] {
+        ["type": "queued-message.promote-to-steer", "commandId": commandID, "threadId": threadID,
+         "queuedRunId": queuedRunID, "targetRunId": targetRunID]
+    }
+
+    /// Starts a queued run now. T3 refuses it while another run is active.
+    static func startQueuedCommand(threadID: String, runID: String, commandID: String = UUID().uuidString.lowercased()) -> [String: Any] {
+        ["type": "queued-run.start", "commandId": commandID, "threadId": threadID, "runId": runID]
+    }
+
+    /// Moves a queued run in front of `beforeRunID` (nil: to the back of the queue).
+    static func reorderQueuedCommand(threadID: String, runID: String, beforeRunID: String?,
+                                     commandID: String = UUID().uuidString.lowercased()) -> [String: Any] {
+        ["type": "queued-run.reorder", "commandId": commandID, "threadId": threadID, "runId": runID,
+         "beforeRunId": beforeRunID.map { $0 as Any } ?? NSNull()]
+    }
+
+    /// Stops the running turn, like T3's Stop button. The queue isn't held, so T3 goes on to the next queued message.
+    static func interruptCommand(threadID: String, runID: String, reason: String = "Interrupted to send a message now",
+                                 commandID: String = UUID().uuidString.lowercased()) -> [String: Any] {
+        ["type": "run.interrupt", "commandId": commandID, "threadId": threadID, "runId": runID, "reason": reason]
+    }
+
     static func dispatchFrame(command: [String: Any], requestID: String) throws -> String {
         try rpcFrame(tag: "orchestration.dispatchCommand", payload: command, requestID: requestID)
     }
@@ -201,6 +226,58 @@ enum T3Server {
 
     static func cancelQueued(runID: String, threadID: String) async throws {
         try await dispatch(cancelQueuedCommand(threadID: threadID, runID: runID))
+    }
+
+    private static func queueSnapshot(_ threadID: String) async -> T3QueuedRuns.Snapshot {
+        await Task.detached { T3QueuedRuns.snapshot(threadID: threadID) }.value
+    }
+
+    /// Pushes queued run `runID` through now: steered into the running turn, or started in its place (`.interrupt`).
+    static func push(_ push: T3QueuedRuns.Push, runID: String, threadID: String) async throws {
+        let snap = await queueSnapshot(threadID)
+        guard snap.queued.contains(where: { $0.runID == runID }) else {
+            throw T3Error(message: "That message isn't queued any more: the agent has already picked it up.")
+        }
+        for command in T3QueuedRuns.commands(push, threadID: threadID, runID: runID, snapshot: snap) {
+            try await dispatch(command)
+        }
+        guard push == .interrupt, snap.activeRunID != nil else { return }
+        // T3 starts the head of the queue once the stop lands. If it holds the queue instead, start the run here.
+        for _ in 0..<40 {
+            try await Task.sleep(for: .milliseconds(250))
+            let now = await queueSnapshot(threadID)
+            guard now.queued.contains(where: { $0.runID == runID }) else { return }
+            if now.activeRunID == nil {
+                try await dispatch(startQueuedCommand(threadID: threadID, runID: runID))
+                return
+            }
+        }
+        throw T3Error(message: "The agent's turn hasn't stopped yet; the message stays first in the queue.")
+    }
+
+    /// `sendInterrupting` couldn't send the message at all (as opposed to sending it and failing to stop the turn).
+    struct NotSent: LocalizedError {
+        var underlying: Error
+        var errorDescription: String? { underlying.localizedDescription }
+    }
+
+    /// Sends `message` and, if the thread is busy, stops its turn so the message runs next, ahead of anything queued.
+    static func sendInterrupting(threadID: String, message: String) async throws {
+        let before = await queueSnapshot(threadID)
+        do { try await T3Client.send(threadID: threadID, message: message) } catch { throw NotSent(underlying: error) }
+        // An idle thread with nothing waiting starts the message at once.
+        if before.activeRunID == nil && before.queued.isEmpty { return }
+        for _ in 0..<12 {
+            let snap = await queueSnapshot(threadID)
+            if let run = T3QueuedRuns.newest(matching: message, in: snap.queued) {
+                try await push(.interrupt, runID: run.runID, threadID: threadID)
+                return
+            }
+            // Nothing queued and nothing running: the thread was idle and has started it already.
+            if snap.activeRunID == nil { return }
+            try await Task.sleep(for: .milliseconds(250))
+        }
+        // Started already (it was the only thing waiting) or T3 is slow to record it: either way it isn't lost.
     }
 
     static func setTitle(_ title: String, threadID: String) async throws {
