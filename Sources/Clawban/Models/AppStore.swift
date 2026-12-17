@@ -121,21 +121,43 @@ final class AppStore {
     @ObservationIgnored var editingTitleCardID: UUID?
     /// Each board's mate panel: open or closed, its tab, its width. Boards not listed have a new board's (closed,
     /// Chat). Saved to `panelDefaults` on every change (see `MatePanelStates`).
-    private(set) var matePanels: [UUID: MatePanelState] = [:]
+    /// Observed in two parts: the widths (`matePanelWidth(for:)`) and the rest (`matePanel(for:)`), so a new width
+    /// doesn't re-evaluate every view that asks whether the panel is open (each card on the board does).
+    @ObservationIgnored private(set) var matePanels: [UUID: MatePanelState] = [:]
+    /// Observation keys for the two parts of `matePanels` (not empty types: two of those would share an offset, and
+    /// with it a key path).
+    @ObservationIgnored private let matePanelStatesKey = 0
+    @ObservationIgnored private let matePanelWidthsKey = 0
     /// Where `matePanels` is saved; nil keeps it in memory only.
     @ObservationIgnored private let panelDefaults: UserDefaults?
 
-    /// The board's mate panel state.
-    func matePanel(for boardID: UUID) -> MatePanelState { matePanels[boardID] ?? MatePanelState() }
+    /// The board's mate panel state. Its width isn't observed through this: read `matePanelWidth(for:)`.
+    func matePanel(for boardID: UUID) -> MatePanelState {
+        access(keyPath: \.matePanelStatesKey)
+        return matePanels[boardID] ?? MatePanelState()
+    }
 
     /// Changes the board's mate panel state and saves it (only when something changed).
     func updateMatePanel(for boardID: UUID, _ change: (inout MatePanelState) -> Void) {
-        var state = matePanel(for: boardID)
+        let old = matePanels[boardID] ?? MatePanelState()
+        var state = old
         change(&state)
         if !state.isOpen, !state.fullView { state.agentCardID = nil }   // the Mate button opens the mate again
-        guard state != matePanel(for: boardID) else { return }
-        matePanels[boardID] = state
+        guard state != old else { return }
+        var rest = state
+        rest.width = old.width
+        changeMatePanels(widths: state.width != old.width, rest: rest != old) { matePanels[boardID] = state }
         if let panelDefaults { MatePanelStates.save(matePanels, to: panelDefaults) }
+    }
+
+    /// Applies `change` to `matePanels`, notifying the observers of the parts it changes.
+    private func changeMatePanels(widths: Bool = true, rest: Bool = true, _ change: () -> Void) {
+        switch (widths, rest) {
+        case (true, true): withMutation(keyPath: \.matePanelWidthsKey) { withMutation(keyPath: \.matePanelStatesKey, change) }
+        case (true, false): withMutation(keyPath: \.matePanelWidthsKey, change)
+        case (false, true): withMutation(keyPath: \.matePanelStatesKey, change)
+        case (false, false): change()
+        }
     }
 
     /// Opens the board's mate panel on `tab`.
@@ -146,7 +168,8 @@ final class AppStore {
     /// The board's mate panel width: the one the user dragged it to, else the width saved before widths were per
     /// board, else the ideal. Clamped to the panel's limits (not to the window; the view does that).
     func matePanelWidth(for boardID: UUID) -> CGFloat {
-        if let w = matePanel(for: boardID).width { return PanelWidth.mate.clamp(CGFloat(w)) }
+        access(keyPath: \.matePanelWidthsKey)
+        if let w = matePanels[boardID]?.width { return PanelWidth.mate.clamp(CGFloat(w)) }
         return panelDefaults.map { PanelWidth.mate.saved(in: $0) } ?? PanelWidth.mate.ideal
     }
 
@@ -1080,7 +1103,7 @@ final class AppStore {
         }
         if selectedBoardID == id { selectedBoardID = boards.first?.id }
         if matePanels[id] != nil {
-            matePanels[id] = nil
+            changeMatePanels { matePanels[id] = nil }
             if let panelDefaults { MatePanelStates.save(matePanels, to: panelDefaults) }
         }
         save()
