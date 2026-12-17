@@ -136,15 +136,27 @@ enum InboxActions {
 
     /// What the mate hears when items come in and it's quiet: one line each with its id. It settles what it can
     /// and tells the user in a line or two about the rest.
-    static func digestMessage(_ items: [InboxItem], boardID: UUID, cards: [Card]) -> String {
-        let lines = items.map { item -> String in
+    static func digestMessage(_ items: [InboxItem], withdrawn: [InboxItem] = [], boardID: UUID, cards: [Card]) -> String {
+        func line(_ item: InboxItem) -> String {
             let card = item.linkedCardID.flatMap { id in cards.first { $0.id == id } }
             return "- \(item.id) [\(item.kind.label)] \(stripKindTag(item.summary))"
                 + (card.map { " (\(label($0)) \(DeepLink.card($0.id).string))" } ?? "")
         }
-        let count = items.count == 1 ? "1 new item" : "\(items.count) new items"
-        return "[Clawban] Inbox triage: \(count) from the minion.\n" + lines.joined(separator: "\n")
-            + "\n\n" + MateSession.inboxTriage(inboxLink: DeepLink.inbox(boardID).string)
+        var parts: [String] = []
+        if !items.isEmpty {
+            let count = items.count == 1 ? "1 new item" : "\(items.count) new items"
+            parts.append("[Clawban] Inbox triage: \(count) from the minion.\n" + items.map(line).joined(separator: "\n")
+                         + "\n\n" + MateSession.inboxTriage(inboxLink: DeepLink.inbox(boardID).string))
+        }
+        if !withdrawn.isEmpty {
+            let lines = withdrawn.map { line($0) + " — " + ($0.resolution ?? "Withdrawn by the minion") }
+            parts.append("[Clawban] Inbox update: the minion withdrew \(withdrawn.count == 1 ? "an item" : "\(withdrawn.count) items") "
+                         + "you had heard about; it's resolved, nothing is waiting on the user for it.\n"
+                         + lines.joined(separator: "\n")
+                         + "\n\nNo action needed. If you told the user it was still waiting, say it's settled next time you talk; "
+                         + "don't message them just for this.")
+        }
+        return parts.joined(separator: "\n\n")
     }
 
     /// The first line of the inbox note Clawban appends to a message the user sends the mate. The chat hides it from

@@ -1189,23 +1189,24 @@ final class AgentMonitor {
         for board in store.boards where !board.isCompleted && board.minion != nil {
             guard let mateLink = board.mate else { continue }
             let items = board.openInbox.filter { $0.digestedAt == nil }
-            guard !items.isEmpty else { continue }
+            let withdrawn = board.unheardWithdrawals
+            guard !items.isEmpty || !withdrawn.isEmpty else { continue }
             if let last = digestAttempts[board.id], t.timeIntervalSince(last) < InboxActions.digestSpacing { continue }
 
             if mateLink.effectiveRuntime == .rex {
                 guard let rexRuntime, let run = rexRuntime.telemetry.latestRun(for: mateLink),
                       InboxActions.isLull(run, now: t) else { continue }
                 digestAttempts[board.id] = t
-                let message = InboxActions.digestMessage(items, boardID: board.id, cards: store.cards(in: board.id))
-                dueRex.append((board.id, mateLink, Set(items.map(\.id)), message))
+                let message = InboxActions.digestMessage(items, withdrawn: withdrawn, boardID: board.id, cards: store.cards(in: board.id))
+                dueRex.append((board.id, mateLink, Set((items + withdrawn).map(\.id)), message))
             } else {
                 guard canMessageThreads(), t3Reachable != false else { continue }
                 let mate = mateLink.threadID
                 guard let run = await Task.detached(operation: { read(mate) }).value,
                       InboxActions.isLull(run, now: t) else { continue }
                 digestAttempts[board.id] = t
-                let message = InboxActions.digestMessage(items, boardID: board.id, cards: store.cards(in: board.id))
-                dueT3.append((board.id, mate, Set(items.map(\.id)), message))
+                let message = InboxActions.digestMessage(items, withdrawn: withdrawn, boardID: board.id, cards: store.cards(in: board.id))
+                dueT3.append((board.id, mate, Set((items + withdrawn).map(\.id)), message))
             }
         }
         if !dueT3.isEmpty {
