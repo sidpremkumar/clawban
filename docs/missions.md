@@ -143,20 +143,47 @@ notes sync to a Linear document so teammates can read them (see open questions).
 ## Missions live in the mate chat
 
 The mate chat is where you spend most of your time, so that is where missions
-live. Each mission is a thread in the board's mate chat, next to the general
-"Board" thread. There is no separate mission page to go to.
+live. Each mission gets its own mate: a T3 thread started when you press Start
+planning, with only that mission in its context. The board's mate stays the
+overview: it keeps track of every mission and the rest of the board, and talks
+with you about anything else while a mission is running.
 
-A mission's thread has:
+A mission's tab shows that mission's own chat, not the board mate's:
 
-- **A pinned header**: the goal, the mission's cards as status chips, how many
-  are done, the Linear milestone and its owner, the autonomy setting, and Pause
-  and Details. Details opens the decisions and the full activity log.
+- **A compact header you can fold**: the goal, the phase, the mission's cards
+  as status chips and how many are done, the autonomy setting, and Pause and
+  Details. Details opens the decisions and the full activity log. The plan
+  itself lives on the mission's canvas.
 - **Updates as quiet rows**: a card moving column, a PR merging, an agent
-  failing. They come from the same polling Clawban already does.
+  failing. They go to the mission's mate, not the board's.
 - **Questions as cards you answer in place**: a question names the card it
   blocks and offers the likely answers as buttons, plus Reply. Your answer
   unblocks the mate and is saved as a decision if it is one.
-- **A composer tied to the mission**, so whatever you type goes to that mission.
+- **A composer tied to the mission**, so whatever you type goes to its mate.
+
+### The message board
+
+Mates talk through a message board per board. A mission's mate posts status,
+hand-offs and questions for the board's mate with `clawban_post_to_board`; the
+board's mate writes to a mission's mate with `clawban_tell_mission_mate`. The
+board's mate hears how missions are going from the board, not from every card
+event. The "Mates" chip opens the board, where you read what the mates said
+and can message any of them.
+
+### Missions from before mission mates
+
+Missions started on an older build have no mate of their own. They load as
+they were and keep going to the board's mate until you open their tab, which
+hands the mission to a new mate of its own (briefed with the mission's state).
+While that runs the tab says "handing off…"; if the start fails it says "with
+board mate" and tries again the next time you open the tab, a few minutes
+later.
+
+### When a mission ends
+
+A mission's mate is settled 10 minutes after the mission finishes or is
+cancelled, so a last question can still be answered. Completing a board settles
+the mates of its open missions too, and reopening the board brings them back.
 
 ### What a click opens
 
@@ -190,10 +217,11 @@ board's sidebar lists the same missions, and clicking one opens its tab.
 
 ## Switching
 
-One mission is live per board, and the board's one mate works on it. Picking a
-mission's thread or tab is the switch, and the switch is a change of focus: the mate writes the live mission's state to its canvas,
-then picks up the next mission from that mission's canvas. Events a paused
-mission waits on are held and replayed when you switch back to it.
+Each mission has its own mate, so switching is just picking a tab: the board
+filters to that mission's cards and nothing is handed over, so several missions
+can run at once. Only a mission still run by the board's mate (one from before
+mission mates whose hand-off failed) gets the old switch, where the board's
+mate saves where the last mission stands and reads the next one's canvas.
 
 ![Switching missions](missions/switching.png)
 
@@ -205,11 +233,14 @@ mission waits on are held and replayed when you switch back to it.
   for missions the user opts in.
 - **Plan first, then build** (from Joi's workflow): decisions, then an
   approved plan, then cards. The mate starts missions, with a confirm card.
-- **Missions live in the mate chat.** Each mission is a thread with a pinned
-  header, its questions answered in place. The board and the canvas are views
-  of the same mission, not separate places you have to go.
-- **One mate per board, clean switching.** One mission is live per board. No
-  parallel threads.
+- **Missions live in the mate chat.** Each mission's tab is its own mate's
+  chat, with a compact header and its questions answered in place. The plan is
+  on the canvas. The board and the canvas are views of the same mission, not
+  separate places you have to go.
+- **One mate per mission, plus the board's mate.** A mission's mate starts at
+  Start planning and is settled 10 minutes after the mission ends. The board's
+  mate is the overview; mates talk through the board's message board. Missions
+  from older builds are handed to their own mate on first tab open.
 - **Ask first by default**: pause after each stage. Merging and anything outward-facing is always the
   user's call, whatever the autonomy setting is.
 
@@ -386,9 +417,7 @@ run in parallel), and a token and time budget per card.
 - Where should the mission live for teammates: a Linear project (Joi), a
   milestone (Tanner), or either? The plan and decisions would sync there so it
   works for more than one person.
-- **Should missions be mates that talk to each other on a message board?** Each
-  mission would have its own mate (and context), and mates would post to a
-  shared board to hand off or ask each other. It fixes context limits and
-  allows parallel missions, but it breaks "one mate per board, one mission
-  live", and it needs rules for who may ask whom and what a human sees. This
-  doc keeps one mate per board for the first version and revisits this after.
+- **Mission mates and the message board** (now built, see "The message
+  board"): should mission mates be able to talk to each other directly, not
+  only through the board's mate? And how much of the board should a human see
+  by default?

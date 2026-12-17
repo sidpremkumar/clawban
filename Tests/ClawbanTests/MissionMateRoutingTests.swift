@@ -569,31 +569,76 @@ final class MissionMateRoutingTests: XCTestCase {
 
     // MARK: Missions from before mission mates
 
-    /// The mission is written the way a build from before mission mates saved it (no `mate`, autonomy by raw value,
-    /// ISO-8601 dates) and goes through the real store load.
-    func pendingLegacyStoreWithAnInBuildMissionDecodesAndRoutesToTheBoardMate() async throws {
-        let (store, b) = newStore()
-        store.saveNow()
+    /// A mission the way a build from before mission mates saved it: encoded by the store's own encoder, then every
+    /// `mate` key stripped (dc52555's `Mission` had none). It goes on the board under test, which is not the first
+    /// board in the file (a fresh store seeds "Chores" first), through the real store load.
+    private func writeLegacyMission(_ mission: Mission, toBoard boardID: UUID) throws {
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fileURL)) as? [String: Any])
         var boards = try XCTUnwrap(root["boards"] as? [[String: Any]])
-        let missionID = "6F9619FF-8B86-D011-B42D-00C04FC964FF"
-        let legacy = #"""
-        {"id":"\#(missionID)","title":"Offline mode","goal":"Saved trails work offline","phase":"build",
-         "autonomy":"pause_each_stage","agentDefaults":[],"questions":[],"checks":[],"syncToLinear":false,
+        let i = try XCTUnwrap(boards.firstIndex { ($0["id"] as? String) == boardID.uuidString })
+        XCTAssertGreaterThan(i, 0, "The board under test is not the first board in the file")
+        var encoded = try XCTUnwrap(JSONSerialization.jsonObject(with: AppStore.encoder.encode(mission)) as? [String: Any])
+        encoded.removeValue(forKey: "mate")
+        boards[i]["missions"] = [encoded]
+        boards[i]["liveMissionID"] = mission.id.uuidString
+        root["boards"] = boards
+        try JSONSerialization.data(withJSONObject: root).write(to: fileURL)
+    }
+
+    private func legacyMission() -> Mission {
+        var m = Mission(title: "Offline mode", goal: "Saved trails work offline")
+        m.phase = .build
+        m.autonomy = .runToEnd
+        m.plan = "Cache tiles, then sync."
+        m.notes = "Started before mission mates"
+        m.agentDefaults = ["opus"]
+        m.canvasID = "canvas-1"
+        m.decisions = [MissionDecision(number: 1, question: "Cache size?", answer: "50 MB",
+                                       answeredAt: Date(timeIntervalSince1970: 1_793_000_000))]
+        m.stages = [MissionStage(title: "Stage 1", brief: Self.brief), MissionStage(title: "Stage 2", brief: Self.brief)]
+        m.createdAt = Date(timeIntervalSince1970: 1_792_900_000)
+        m.updatedAt = Date(timeIntervalSince1970: 1_793_000_000)
+        return m
+    }
+
+    /// Regression: the legacy-store test once put its mission on `boards[0]`, the seeded "Chores" board, so the board
+    /// under test loaded with no missions. Old missions decode on their own, hand-written as dc52555 wrote them.
+    func testHandWrittenLegacyMissionDecodesWithoutAMate() throws {
+        let json = #"""
+        {"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","title":"Offline mode","goal":"Saved trails work offline",
+         "phase":"build","autonomy":"pause_each_stage","agentDefaults":[],"questions":[],"checks":[],"syncToLinear":false,
          "decisions":[{"number":1,"question":"Cache size?","answer":"50 MB","answeredAt":"2026-11-02T10:00:00Z"}],
          "stages":[{"id":"7F9619FF-8B86-D011-B42D-00C04FC964FF","title":"Stage 1","brief":"b"}],
          "createdAt":"2026-11-01T09:00:00Z","updatedAt":"2026-11-02T10:00:00Z"}
         """#
-        boards[0]["missions"] = [try JSONSerialization.jsonObject(with: Data(legacy.utf8))]
-        boards[0]["liveMissionID"] = missionID
-        root["boards"] = boards
-        try JSONSerialization.data(withJSONObject: root).write(to: fileURL)
+        let m = try AppStore.decoder.decode(Mission.self, from: Data(json.utf8))
+        XCTAssertEqual(m.phase, .build)
+        XCTAssertEqual(m.autonomy, .pauseEachStage)
+        XCTAssertEqual(m.decisions.first?.answer, "50 MB")
+        XCTAssertEqual(m.stages.map(\.title), ["Stage 1"])
+        XCTAssertNil(m.mate)
+        XCTAssertTrue(MissionMates.needsHandOff(m))
+        // The bare minimum an early build wrote still loads, as a proposed mission.
+        let bare = try AppStore.decoder.decode(Mission.self, from: Data(#"{"title":"t","goal":"g"}"#.utf8))
+        XCTAssertEqual(bare.phase, .proposed)
+        XCTAssertNil(bare.mate)
+    }
+
+    func testLegacyStoreWithAnInBuildMissionDecodesAndRoutesToTheBoardMate() async throws {
+        let (store, b) = newStore()
+        store.saveNow()
+        let original = legacyMission()
+        try writeLegacyMission(original, toBoard: b)
 
         let reloaded = AppStore(fileURL: fileURL)
         let board = try XCTUnwrap(reloaded.board(b))
         let m = try XCTUnwrap(board.allMissions.first)
+        XCTAssertEqual(m, original, "Every field survives the load")
         XCTAssertEqual(m.phase, .build)
+        XCTAssertEqual(m.stages.map(\.title), ["Stage 1", "Stage 2"])
+        XCTAssertEqual(board.liveMissionID, m.id)
         XCTAssertNil(m.mate)
+        XCTAssertTrue(reloaded.boards.filter { $0.id != b }.allSatisfy { $0.allMissions.isEmpty })
         XCTAssertEqual(board.mateLink(for: m)?.threadID, "mate-1")
         XCTAssertEqual(board.mateLink(forMission: m.id)?.threadID, "mate-1")
         XCTAssertTrue(MissionMates.needsHandOff(m), "It is handed to its own mate when its tab opens")
