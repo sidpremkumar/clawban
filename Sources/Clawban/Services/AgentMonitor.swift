@@ -626,11 +626,43 @@ final class AgentMonitor {
             updated.updatedAt = now()
             store.setAgent(updated, for: cardID)
         }
-        if let card = store.card(cardID), let agent = card.agent,
-           let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) {
-            queueForMate(mate, MateNotifications.line(for: card, .userMessaged(message, via: "Clawban")))
-        }
+        if let card = store.card(cardID) { tellUserMessaged(card, message, via: "Clawban") }
         if agent.effectiveRuntime == .t3 { await refresh(cardID: cardID) }
+    }
+
+    /// The user wrote to `card`'s agent themselves: the card's minion (or mate) hears it, with the Inbox items about
+    /// the card that are still open so it can clear one the message answers. A hands-off card (or a board whose mate
+    /// isn't told about cards) still tells the board's minion when it has items about the card, and nothing else.
+    func tellUserMessaged(_ card: Card, _ text: String, via: String) {
+        guard let agent = card.agent else { return }
+        let board = store.board(card.boardID)
+        if let mate = MateNotifications.mateThread(for: card, board: board, agent: agent) {
+            let event = MateEvent.userMessaged(text, via: via)
+            queueForMate(mate, MateNotifications.line(for: card, text: MateNotifications.describe(event, runtime: agent.effectiveRuntime)
+                                                      + answeredElsewhereHint(for: card)))
+        } else if let board, !board.isCompleted, let owner = board.eventsThreadID, !board.isCoordinator(agent.threadID),
+                  !board.openAsks(aboutCard: card.id).isEmpty {
+            let words = "the user wrote to the agent directly (in \(via)) — \"\(MateNotifications.oneLine(text, limit: 600))\". "
+                + "This card isn't yours to steer; this is only about your Inbox items"
+            queueForMate(owner, MateNotifications.line(for: card, text: words + answeredElsewhereHint(for: card)))
+        }
+    }
+
+    /// The user answered the agent's question: told with the Inbox items about the card still open.
+    private func answeredLine(_ card: Card, reply: String?) -> String {
+        let runtime = card.agent?.effectiveRuntime ?? .t3
+        return MateNotifications.line(for: card, text: MateNotifications.describe(.answered(reply), runtime: runtime)
+                                      + answeredElsewhereHint(for: card))
+    }
+
+    /// `InboxActions.answeredElsewhereHint` for the open decisions and actions about `card`, which are marked as
+    /// possibly answered (their notification waits). Empty when there are none.
+    func answeredElsewhereHint(for card: Card) -> String {
+        guard let board = store.board(card.boardID) else { return "" }
+        let asks = board.openAsks(aboutCard: card.id)
+        guard !asks.isEmpty else { return "" }
+        store.markInboxUserSpoke(Set(asks.map(\.id)), boardID: board.id, at: now())
+        return InboxActions.answeredElsewhereHint(asks)
     }
 
     /// Settles or unsettles the card's T3 thread; replaced in tests.
@@ -1146,10 +1178,36 @@ final class AgentMonitor {
         AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: $3, urgent: true)
     }
 
+    /// Takes back an inbox item's delivered notification (its id prefix, "inbox-<item>"); replaced in tests.
+    @ObservationIgnored var inboxNotificationWithdrawer: @MainActor (_ idPrefix: String) -> Void = {
+        AgentMonitor.removeDeliveredNotifications(prefix: $0)
+    }
+    /// Resolved items whose notification has been taken back since launch.
+    @ObservationIgnored private var withdrawnInboxNotifications: Set<String> = []
+
+    /// Removes the delivered notifications whose id starts with `prefix` (ids get a timestamp suffix when posted).
+    static func removeDeliveredNotifications(prefix: String) {
+        let center = UNUserNotificationCenter.current()
+        center.getDeliveredNotifications { delivered in
+            let ids = delivered.map(\.request.identifier).filter { $0.hasPrefix(prefix) }
+            if !ids.isEmpty { center.removeDeliveredNotifications(withIdentifiers: ids) }
+        }
+    }
+
     /// What the mate chat's "copy debug info" button reports about digests.
     func digestDebug(boardID: UUID) -> (check: Date?, attempt: Date?) { (lastDigestCheck, digestAttempts[boardID]) }
 
     func notifyUnsettledInbox(at t: Date) {
+        // An item answered anywhere (the tray, a mate, the minion withdrawing it) takes its notification back, so
+        // nothing still asks for an answer the user already gave.
+        for board in store.boards {
+            for item in board.inbox ?? [] where !item.isOpen && item.notifiedAt != nil
+                && !withdrawnInboxNotifications.contains(item.id)
+                && t.timeIntervalSince(item.resolvedAt ?? t) < 86_400 {
+                withdrawnInboxNotifications.insert(item.id)
+                inboxNotificationWithdrawer("inbox-\(item.id)-")
+            }
+        }
         for board in store.boards where !board.isCompleted {
             let due = board.openInbox.filter { InboxActions.shouldNotify($0, now: t) }
             guard !due.isEmpty else { continue }
@@ -1728,8 +1786,15 @@ final class AgentMonitor {
                        t3Link: n.id == "done" && agent.finishedAwaitingUser ? agent.link : nil)
             }
         }
-        guard !events.isEmpty,
-              let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) else { return }
+        guard !events.isEmpty else { return }
+        guard let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) else {
+            // Nobody hears about this card, but an answer to its agent can still settle what the Inbox asks about it.
+            if events.contains(where: { if case .answered = $0 { true } else { false } }) {
+                answeredAt[agent.threadID] = now()
+                tellUserMessaged(card, "(answered the agent's question)", via: agent.effectiveRuntime == .rex ? "Rex" : "T3")
+            }
+            return
+        }
         let asker = takeAsker(for: agent.threadID, events: events, eventsThread: mate)
         var lines: [String] = []
         for event in events {
@@ -1740,10 +1805,11 @@ final class AgentMonitor {
                     let read = lastUserReply, threadID = agent.threadID
                     Task { [weak self] in
                         let reply = await read(threadID)
-                        self?.queueForMate(mate, MateNotifications.line(for: card, .answered(reply)))
+                        guard let self else { return }
+                        self.queueForMate(mate, self.answeredLine(card, reply: reply))
                     }
                 } else {
-                    lines.append(MateNotifications.line(for: card, .answered(nil)))
+                    lines.append(answeredLine(card, reply: nil))
                 }
             } else if case .prMerged(let pr) = event, isWatched(pr.url, by: mate) {
                 continue
@@ -1868,11 +1934,14 @@ final class AgentMonitor {
     /// Messages the user typed to a card's agent themselves (in T3, not through the mate or minion) go to the board's
     /// minion (or mate), so it isn't working blind around them. Answers to an agent's question are told as `.answered`.
     func reportUserMessages() async {
-        var targets: [String: (card: Card, mate: String)] = [:]
+        var targets: [String: Card] = [:]
         for card in store.cardsWithAgents {
-            guard let agent = card.agent, agent.effectiveRuntime == .t3,
-                  let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent) else { continue }
-            targets[agent.threadID] = (card, mate)
+            guard let agent = card.agent, agent.effectiveRuntime == .t3 else { continue }
+            let board = store.board(card.boardID)
+            // Cards whose agent nobody is told about are still read when the Inbox asks something about them.
+            guard MateNotifications.mateThread(for: card, board: board, agent: agent) != nil
+                    || board?.openAsks(aboutCard: card.id).isEmpty == false else { continue }
+            targets[agent.threadID] = card
         }
         guard !targets.isEmpty else { return }
         let read = userMessages, ids = Array(targets.keys)
@@ -1882,7 +1951,7 @@ final class AgentMonitor {
         for (thread, message) in fresh.sorted(by: { $0.key < $1.key }) {
             guard let target = targets[thread] else { continue }
             if let answered = answeredAt[thread], at.timeIntervalSince(answered) < 120 { continue }
-            queueForMate(target.mate, MateNotifications.line(for: target.card, .userMessaged(message.text, via: "T3")))
+            tellUserMessaged(store.card(target.id) ?? target, message.text, via: "T3")
         }
     }
 

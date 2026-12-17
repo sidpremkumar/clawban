@@ -654,6 +654,34 @@ enum Missions {
         "[Clawban] Decision \(d.tag) on mission \"\(m.title)\" (the user's words): \(d.question) -> \(d.answer)"
     }
 
+    /// A pending question's tag for the mate: Q1, Q2, ... by position.
+    static func questionTag(_ index: Int) -> String { "Q\(index + 1)" }
+
+    /// The pending question `ref` names: its tag (Q1), its id, or its exact text (case and spacing ignored).
+    static func findQuestion(_ ref: String, in m: Mission) -> MissionQuestion? {
+        let raw = ref.trimmingCharacters(in: .whitespacesAndNewlines)
+        if raw.uppercased().hasPrefix("Q"), let n = Int(raw.dropFirst()), m.questions.indices.contains(n - 1) {
+            return m.questions[n - 1]
+        }
+        if let id = UUID(uuidString: raw) { return m.questions.first { $0.id == id } }
+        let key = normalize(raw)
+        return m.questions.first { normalize($0.question) == key }
+    }
+
+    /// The first line of the note Clawban appends to what the user sends a mission's mate while question cards wait
+    /// on them. The chat hides it from the user's bubble (`MateTranscript.stripInboxNote`).
+    static let questionsNoteMarker = "[Clawban] Question cards still waiting"
+
+    /// The mission's pending question cards, appended to the user's message to its mate, so an answer typed in the
+    /// chat (instead of on the card) clears the card. Empty when none wait.
+    static func questionsNote(_ m: Mission) -> String {
+        guard !m.questions.isEmpty else { return "" }
+        let lines = m.questions.enumerated().map { i, q in "- \(questionTag(i)) \(MateNotifications.oneLine(q.question, limit: 200))" }
+        return "\n\n\(questionsNoteMarker) on the user (don't re-ask them. If the message above answers one, record it "
+            + "with clawban_update_mission {decided: [{question: \"Q1\", answer: their words}]}: it becomes the next "
+            + "decision and the card goes away):\n" + lines.joined(separator: "\n")
+    }
+
     /// The stages as the mate and the reviewer read them.
     static func stageList(_ m: Mission) -> String {
         m.stages.enumerated().map { i, st in "\(Mission.stageTag(i)) \(st.title)" }.joined(separator: "; ")

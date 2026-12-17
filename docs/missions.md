@@ -159,6 +159,9 @@ A mission's tab shows that mission's own chat, not the board mate's:
 - **Questions as cards you answer in place**: a question names the card it
   blocks and offers the likely answers as buttons, plus Reply. Your answer
   unblocks the mate and is saved as a decision if it is one.
+  Answering by typing in the chat works too: Clawban reminds the mate which
+  cards still wait, and it records your words (`clawban_update_mission
+  {decided}`), which clears the card.
 - **A composer tied to the mission**, so whatever you type goes to its mate.
 
 ### The message board
@@ -256,6 +259,26 @@ A mission's questions appear in its thread first, and the thread gets an "asks"
 badge. They also go to the inbox the app already has, with the mission named on
 each item; answering in either place answers both. A finished mission files an item there too, with a link to
 its canvas.
+
+### Answered somewhere else
+
+You shouldn't be asked twice for something you already answered. Whenever your
+words reach a thread, Clawban passes along what's still open, so the thread
+that heard you can clear it:
+
+- **To a card's agent** (typed in T3, or sent from Clawban, or an answer to
+  the agent's question): the minion (or the card's mission mate) hears your
+  message with the Inbox decisions and actions about that card, and withdraws
+  or resolves the ones it settles. A hands-off card still tells the minion,
+  only about its items.
+- **In a mission mate's chat**: your message carries the board's open
+  decisions and actions (the mission's own cards first) and the mission's
+  question cards still waiting; the mission mate resolves what you answered.
+- **In the board mate's chat**: the same, for the decisions it already has.
+
+While that happens an item's notification waits (10 minutes after you last
+wrote about it), and once an item is resolved anywhere its notification is
+taken out of Notification Center.
 
 ## Wake-ups
 

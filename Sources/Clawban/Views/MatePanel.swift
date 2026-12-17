@@ -1780,20 +1780,23 @@ struct MateConversation: View {
         chat.draft = ""
         chat.draftImages = []
         setPinned(true)
-        // Inbox items the mate hasn't heard about ride along, so it sees them now, not after a quiet minute.
+        // Inbox items the mate hasn't heard about ride along, so it sees them now, not after a quiet minute; so do the
+        // decisions still open (and a mission's question cards), so an answer typed here settles them wherever they were asked.
         let boardID = board.id
-        let pending = who == "mate" && board.minion != nil && board.mate?.threadID == chat.threadID
-            ? (store.board(boardID)?.openInbox ?? []).filter { $0.digestedAt == nil } : []
-        let note = InboxActions.busyNote(pending, boardID: boardID, cards: store.cards(in: boardID))
+        let current = store.board(boardID) ?? board
+        let note = who == "mate" || who == "mission mate"
+            ? InboxActions.composerNote(board: current, threadID: chat.threadID, cards: store.cards(in: boardID))
+            : InboxActions.ComposerNote()
         Task {
             // If T3 refuses it, put the words back so nothing typed is lost.
-            let ok = await chat.send(text, images: imgs, note: note)
+            let ok = await chat.send(text, images: imgs, note: note.text)
             if ok, let id = agentCard?.id {
                 await agents.userMessaged(cardID: id, message: MateAttachments.messageText(text, images: imgs))
             }
-            if ok, !pending.isEmpty {
-                store.markInboxDigested(Set(pending.map(\.id)), boardID: boardID)
-            } else if !ok, chat.draft.isEmpty, chat.draftImages.isEmpty {
+            if ok {
+                store.markInboxDigested(note.firstTold, boardID: boardID)
+                store.markInboxUserSpoke(note.spokeAbout, boardID: boardID)
+            } else if chat.draft.isEmpty, chat.draftImages.isEmpty {
                 chat.draft = text
                 chat.draftImages = imgs
             }

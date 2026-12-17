@@ -143,9 +143,10 @@ enum MateTranscript {
         return (kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), images)
     }
 
-    /// `text` without the inbox note Clawban appended (it's for the mate, not the user's bubble).
+    /// `text` without the notes Clawban appended (they're for the mate, not the user's bubble).
     static func stripInboxNote(_ text: String) -> String {
-        guard let r = text.range(of: "\n\n" + InboxActions.busyNoteMarker) else { return text }
+        let starts = InboxActions.composerNoteMarkers.compactMap { text.range(of: "\n\n" + $0) }
+        guard let r = starts.min(by: { $0.lowerBound < $1.lowerBound }) else { return text }
         let kept = String(text[..<r.lowerBound])
         // Image markers go before the note; keep any that follow it.
         let after = text[r.upperBound...].split(separator: "\n").filter { $0.hasPrefix(pathMarkerPrefix) }
