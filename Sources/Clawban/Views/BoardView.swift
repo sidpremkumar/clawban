@@ -96,7 +96,7 @@ struct BoardView: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.safe"); panelLayout.safe = $0 }
         .safeAreaInset(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
-                NextBar(board: board)
+                NextBar(board: board, onSelectCard: revealAndSelect)
                 banners
             }
         }
@@ -326,6 +326,48 @@ struct BoardView: View {
             NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
         }
     }
+
+    /// Makes sure `card` is visible on the canvas (turning on Show Done or clearing filters/full view that hide it)
+    /// and selects it so its detail popover opens.
+    private func revealAndSelect(_ card: Card) {
+        var f = currentFilter
+        var changed = false
+        if board.isClosedColumn(card.columnID), !f.showDone {
+            f.showDone = true
+            changed = true
+        }
+        let q = f.search.trimmingCharacters(in: .whitespaces)
+        if !q.isEmpty,
+           !card.title.localizedCaseInsensitiveContains(q),
+           !card.notes.localizedCaseInsensitiveContains(q),
+           !(card.linearIssue?.identifier.localizedCaseInsensitiveContains(q) ?? false),
+           !card.labels.contains(where: { $0.localizedCaseInsensitiveContains(q) }) {
+            f.search = ""
+            changed = true
+        }
+        if changed { filter = f }
+
+        let panel = store.matePanel(for: board.id)
+        let leavingFull = panel.fullView
+        let clearingMission = panel.filterMissionID != nil && card.missionID != panel.filterMissionID
+        if leavingFull || clearingMission {
+            store.updateMatePanel(for: board.id) { state in
+                if leavingFull { state.fullView = false }
+                if clearingMission { state.filterMissionID = nil }
+            }
+            changed = true
+        }
+
+        if changed {
+            let id = card.id
+            Task { @MainActor in
+                await Task.yield()
+                store.selectedCardID = id
+            }
+        } else {
+            store.selectedCardID = card.id
+        }
+    }
 }
 
 /// The room a board's mate panel takes beside it: the panel's measured width, divider included.
@@ -371,11 +413,17 @@ struct Banner: View {
 
 // MARK: Mission filter
 
-/// "Mission: <title> · N cards ✕" while the board shows only one mission's cards; ✕ shows them all again. Its own
-/// view, reading only the board's layout, so the next bar doesn't re-evaluate for it.
+/// "Mission: <title> · N cards, M done ✕" while the board shows only one mission's cards; ✕ shows them all again.
+/// Its own view, reading only the board's layout, so the next bar doesn't re-evaluate for it.
 struct MissionFilterChip: View {
+    private enum PopoverTrigger { case cards, done }
+
     @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
+    @Environment(ThemeStore.self) private var themes
     var board: Board
+    var onSelectCard: ((Card) -> Void)? = nil
+    @State private var activePopover: PopoverTrigger?
 
     var body: some View {
         let state = store.matePanel(for: board.id)
@@ -384,11 +432,30 @@ struct MissionFilterChip: View {
             let counts = board.columns.map { ($0.id, store.cardIDs(in: board.id, column: $0.id, mission: m.id).count) }
             let total = counts.reduce(0) { $0 + $1.1 }
             let finished = counts.filter { done.contains($0.0) }.reduce(0) { $0 + $1.1 }
-            HStack(spacing: 6) {
+            let cardsFilter: BoardCardRefFilter = (total > 0 && finished == total) ? .done : .open
+            HStack(spacing: 4) {
                 Image(systemName: "line.3.horizontal.decrease.circle.fill")
                 Text("Mission: \(m.title)").fontWeight(.semibold)
-                Text("· \(total) card\(total == 1 ? "" : "s")" + (finished > 0 ? ", \(finished) done" : ""))
+                Text("·")
+                missionCountButton(
+                    "\(total) card\(total == 1 ? "" : "s")",
+                    trigger: .cards,
+                    initialFilter: cardsFilter,
+                    missionID: m.id,
+                    help: "Show this mission's cards"
+                )
+                if finished > 0 {
+                    Text(",")
+                    missionCountButton(
+                        "\(finished) done",
+                        trigger: .done,
+                        initialFilter: .done,
+                        missionID: m.id,
+                        help: "Show this mission's done cards"
+                    )
+                }
                 Button {
+                    activePopover = nil
                     store.updateMatePanel(for: board.id) { $0.filterMissionID = nil }
                 } label: {
                     Image(systemName: "xmark").uiFont(size: 9, weight: .bold)
@@ -398,9 +465,37 @@ struct MissionFilterChip: View {
                 .accessibilityLabel("Clear mission filter")
             }
             .foregroundStyle(Theme.green)
-            .padding(.horizontal, 8).padding(.vertical, 3)
+            .padding(.horizontal, 8).padding(.vertical, 2)
             .background(RoundedRectangle(cornerRadius: 6).fill(Theme.green.opacity(0.12)))
             .help("The board shows only this mission's cards")
+            .onChange(of: board.id) { activePopover = nil }
+        }
+    }
+
+    private func missionCountButton(
+        _ text: String,
+        trigger: PopoverTrigger,
+        initialFilter: BoardCardRefFilter,
+        missionID: UUID,
+        help: String
+    ) -> some View {
+        CountRefButton(text: text, help: help, isActive: activePopover == trigger,
+                       tint: Theme.green, hoverTint: Theme.green) {
+            activePopover = activePopover == trigger ? nil : trigger
+        }
+        .popover(
+            isPresented: Binding(
+                get: { activePopover == trigger },
+                set: { if !$0, activePopover == trigger { activePopover = nil } }
+            ),
+            arrowEdge: .bottom
+        ) {
+            BoardCardRefsPopover(board: board, initialFilter: initialFilter, missionID: missionID, onSelectCard: onSelectCard) {
+                activePopover = nil
+            }
+            .environment(store)
+            .environment(agents)
+            .environment(themes)
         }
     }
 }
