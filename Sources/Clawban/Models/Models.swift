@@ -223,6 +223,28 @@ struct MateLink: Codable, Hashable {
     var effectiveRuntime: AgentRuntimeKind { runtime ?? (rex != nil ? .rex : .t3) }
 }
 
+/// One note on a board's message board: a mission mate posting to the board's mate, or the board's mate (or the user)
+/// writing to a mission mate. Kept so both sides, and the user, can read the thread.
+struct MateMessage: Codable, Hashable, Identifiable {
+    var id: UUID = UUID()
+    /// "board mate", "mission mate: <title>" or "user".
+    var from: String
+    /// The mission this is about (the mission mate that wrote it, or the one it was written to).
+    var missionID: UUID?
+    /// Who it was for: "board mate" or "mission mate: <title>". nil when it isn't addressed.
+    var to: String?
+    var text: String
+    var createdAt: Date = .now
+
+    /// Most messages a board keeps.
+    static let keep = 200
+    /// Longest text a post or message keeps.
+    static let textLimit = 4000
+    static let boardMate = "board mate"
+    static let user = "user"
+    static func missionMate(_ title: String) -> String { "mission mate: \(title)" }
+}
+
 /// A board's custom icon. Optional on Board so older store files decode; nil falls back to `symbol`.
 enum BoardIcon: Codable, Hashable {
     case emoji(String)
@@ -371,6 +393,9 @@ struct Board: Codable, Identifiable, Hashable {
     var watchedPRs: [PRWatch]?
     /// Goals the mate plans with the user and builds as cards (docs/missions.md).
     var missions: [Mission]?
+    /// The message board: what mission mates posted to the board's mate and what it told them (and the user's notes to
+    /// them). Newest last, capped (`MateMessage.keep`). Optional so older store files decode.
+    var mateMessages: [MateMessage]?
     /// The mission the mate is working on: one is live per board.
     var liveMissionID: UUID?
     var createdAt: Date = .now
@@ -380,7 +405,7 @@ struct Board: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey {
         case id, name, symbol, columns, linear, t3, rex, minion, icon, prLabels, prLabelError, lastTaskProjectID
         case createTicketForSessions, autoSettleOnDone, canvases, localCanvases, dueToday, sectionID, completedAt
-        case inbox, models, watchedPRs, missions, liveMissionID, createdAt, sortOrder
+        case inbox, models, watchedPRs, missions, mateMessages, liveMissionID, createdAt, sortOrder
         case mate = "master", notifyMate = "notifyMaster", mateInstructions = "masterInstructions"
     }
 
@@ -395,10 +420,23 @@ struct Board: Codable, Identifiable, Hashable {
     var notifiesMate: Bool { notifyMate ?? true }
     /// The thread that gets the board's `[Clawban]` events: the minion when there is one, else the mate.
     var eventsThreadID: String? { minion?.threadID ?? mate?.threadID }
-    /// True for the board's mate or minion thread.
-    func isCoordinator(_ threadID: String) -> Bool { mate?.threadID == threadID || minion?.threadID == threadID }
-    /// The mate's and minion's thread ids, mate first.
-    var coordinatorThreadIDs: [String] { [mate?.threadID, minion?.threadID].compactMap { $0 } }
+    /// True for the board's mate or minion thread, or the mate of one of its open missions.
+    func isCoordinator(_ threadID: String) -> Bool { coordinatorThreadIDs.contains(threadID) }
+    /// The mate's and minion's thread ids, mate first, then the open missions' mates.
+    var coordinatorThreadIDs: [String] {
+        [mate?.threadID, minion?.threadID].compactMap { $0 } + allMissions.filter(\.isOpen).compactMap { $0.mate?.threadID }
+    }
+    /// The open mission whose own mate is `threadID` (a T3 thread id, or a Rex agent or block id).
+    func mission(withMateThread threadID: String) -> Mission? {
+        allMissions.first { $0.isOpen && $0.mate.map { $0.threadID == threadID || $0.rex?.agentID == threadID || $0.rex?.blockID == threadID } == true }
+    }
+    /// Adds `message` to the message board, keeping the newest `MateMessage.keep`.
+    mutating func appendMateMessage(_ message: MateMessage) {
+        var list = mateMessages ?? []
+        list.append(message)
+        if list.count > MateMessage.keep { list.removeFirst(list.count - MateMessage.keep) }
+        mateMessages = list
+    }
     var agentPRLabels: [String] { prLabels ?? [] }
     /// New sessions on this Linear board get a Linear issue unless the user turned that off.
     var createsTicketsForSessions: Bool { createTicketForSessions ?? true }

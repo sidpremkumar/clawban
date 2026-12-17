@@ -202,6 +202,10 @@ struct Mission: Codable, Hashable, Identifiable {
     /// The mission's canvas (a `MateCanvas` id on the board): the high-level plan the mate keeps current. The chat
     /// shows only a compact list and links to it.
     var canvasID: String?
+    /// The mission's own mate: a thread started at Start planning (or handed the mission when its tab first opens) that
+    /// holds the whole conversation about this mission, so the board's mate stays free for the rest of the board. nil
+    /// until one is started; older saved missions have none and the board mate keeps them until handed off.
+    var mate: MateLink?
     var createdAt: Date = .now
     var updatedAt: Date = .now
 
@@ -280,6 +284,7 @@ extension Mission {
         syncToLinear = try c.decodeIfPresent(Bool.self, forKey: .syncToLinear) ?? false
         linearNote = try c.decodeIfPresent(String.self, forKey: .linearNote)
         canvasID = try c.decodeIfPresent(String.self, forKey: .canvasID)
+        mate = try c.decodeIfPresent(MateLink.self, forKey: .mate)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? .now
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? .now
     }

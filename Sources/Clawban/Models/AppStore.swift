@@ -917,6 +917,22 @@ final class AppStore {
         save()
     }
 
+    /// Adds a note to a board's message board (mission mates and the board mate).
+    func appendMateMessage(_ message: MateMessage, to boardID: UUID) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
+        live.boards[i].appendMateMessage(message)
+        save()
+    }
+
+    /// Records the mate a mission got (nil clears it). A rebuilt link for the same thread keeps its instructions version.
+    func setMissionMate(_ mate: MateLink?, missionID: UUID, boardID: UUID) {
+        guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              var list = live.boards[i].missions, let k = list.firstIndex(where: { $0.id == missionID }) else { return }
+        list[k].mate = Self.keepingVersion(mate, of: list[k].mate)
+        live.boards[i].missions = list
+        save()
+    }
+
     func setMinion(_ minion: MateLink?, for boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
         live.boards[i].minion = Self.keepingVersion(minion, of: live.boards[i].minion)
@@ -938,6 +954,13 @@ final class AppStore {
         var changed = false
         if live.boards[i].mate?.threadID == threadID { live.boards[i].mate?.instructionsVersion = version; changed = true }
         if live.boards[i].minion?.threadID == threadID { live.boards[i].minion?.instructionsVersion = version; changed = true }
+        if var list = live.boards[i].missions {
+            for k in list.indices where list[k].mate?.threadID == threadID {
+                list[k].mate?.instructionsVersion = version
+                live.boards[i].missions = list
+                changed = true
+            }
+        }
         if changed { save() }
     }
 
