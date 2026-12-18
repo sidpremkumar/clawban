@@ -433,7 +433,7 @@ private struct PRReviewBar: View {
                         Text("Request changes").tag(PRReviewVerdict.requestChanges)
                     }
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(width: isMine ? 120 : 300)
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
                 Button("Submit review") {
                     let body = reviewBody
