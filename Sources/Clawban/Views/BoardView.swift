@@ -36,7 +36,7 @@ struct BoardView: View {
         MateInset(board: board.id, room: mateRoom, layout: panelLayout, active: active)
     }
     /// The mate takes the window instead of the board (`MatePanelState.fullView`), once the board has a mate.
-    private var showsFullView: Bool { board.mate != nil && store.matePanel(for: board.id).fullView }
+    private var showsFullView: Bool { board.mate != nil && store.matePanelFullView(for: board.id) }
     /// About when `Theme.springy` (the toggle's animation) has landed.
     private static let mateSlide: Duration = .milliseconds(400)
 
@@ -513,8 +513,8 @@ struct MissionFilterChip: View {
     @State private var activePopover: PopoverTrigger?
 
     var body: some View {
-        let state = store.matePanel(for: board.id)
-        if !state.fullView, let m = Missions.boardFilter(state.filterMissionID, in: board.allMissions) {
+        if !store.matePanelFullView(for: board.id),
+           let m = Missions.boardFilter(store.matePanelFilterMissionID(for: board.id), in: board.allMissions) {
             let prog = store.summary(for: board.id).missionProgress[m.id] ?? BoardSummary.MissionProgress(done: 0, total: 0)
             let total = prog.total
             let finished = prog.done
@@ -1679,7 +1679,7 @@ private struct AliveCanvasSlot: View {
         let resolvedBoard: Board? = activeBoard ?? store.boardIndex(for: boardID).map { store.storage.boards[$0] }
         if let b = resolvedBoard {
             let mission: UUID? = active
-                ? Missions.boardFilter(store.matePanel(for: boardID).filterMissionID, in: b.allMissions)?.id
+                ? Missions.boardFilter(store.matePanelFilterMissionID(for: boardID), in: b.allMissions)?.id
                 : nil
             IsolatedCanvasHost(active: active, content:
                 BoardCanvas(board: b, drag: drag,
