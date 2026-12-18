@@ -18,6 +18,37 @@ final class SketchRendererTests: XCTestCase {
         XCTAssertFalse(h.contains("<plan>"))
         XCTAssertTrue(h.contains("then") && h.contains("#FAB838"))
         XCTAssertFalse(h.contains("<script"))
+        XCTAssertEqual(h.components(separatedBy: "class=\"nk-node\"").count - 1, 3, "a group per node, for ⌘-click")
+        XCTAssertTrue(h.contains("data-ask=\"Studio RBAC to Terraform — needs your OK on apply\""))
+    }
+
+    private func walkSpec() -> [String: Any] {
+        ["blocks": [[
+            "type": "flow",
+            "nodes": [["id": "b", "label": "Browser"], ["id": "g", "label": "Gateway"], ["id": "o", "label": "Orders"]],
+            "edges": [["from": "b", "to": "g"], ["from": "g", "to": "o"]],
+            "steps": [["from": "b", "to": "g", "say": "POST <orders>", "payload": "{\"cart\":1}"],
+                      ["from": "g", "to": "o", "say": "Forward"],
+                      ["node": "o", "say": "Orders owns it"],
+                      ["from": "g", "to": "nope", "say": "dropped"], ["from": "b", "to": "g"], ["node": "zzz", "say": "dropped too"]],
+        ]]]
+    }
+
+    func testStepsAddAWalkthroughBarAndPlayer() throws {
+        let h = try SketchRenderer.html(walkSpec())
+        XCTAssertTrue(h.contains("data-walk") && h.contains("class=\"nk-walk\" hidden"))
+        XCTAssertEqual(h.components(separatedBy: "<li").count - 1, 3, "unknown ids and steps without `say` are dropped")
+        XCTAssertEqual(h.components(separatedBy: "class=\"nk-badge\"").count - 1, 2, "a number on each walked arrow")
+        XCTAssertTrue(h.contains("data-from=\"b\" data-to=\"g\"") && h.contains("data-id=\"o\""))
+        XCTAssertTrue(h.contains("POST &lt;orders&gt;") && !h.contains("<orders>"), "spec text is escaped")
+        XCTAssertEqual(h.components(separatedBy: "<script>").count - 1, 1)
+        XCTAssertTrue(h.contains("nk-arrow-on"))
+        XCTAssertTrue(h.contains("filterUnits=\"userSpaceOnUse\""), "a one-row flow's flat arrows still draw (a zero-height box has no filter region)")
+    }
+
+    func testNoStepsMeansNoScript() throws {
+        let h = try SketchRenderer.html(flow)
+        XCTAssertFalse(h.contains("<script") || h.contains("data-walk") || h.contains("nk-walk\""))
     }
 
     func testOtherBlocks() throws {

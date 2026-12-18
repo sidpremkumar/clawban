@@ -9,6 +9,8 @@ struct MateCanvasSurface: View {
     /// The canvas to show; nil picks the board's newest favorite, else its most recently updated canvas.
     var preferredID: String? = nil
     var showsPicker = true
+    /// A part of the canvas was ⌘-clicked. Without it the part is quoted in the board's mate chat.
+    var onPick: ((CanvasPicker.Pick, MateCanvas) -> Void)? = nil
     @State private var chosenID: String?
 
     /// Favorites first, then the most recently updated first.
@@ -41,7 +43,8 @@ struct MateCanvasSurface: View {
                               boardJSON: CanvasBoardData.jsonString(CanvasBoardData.snapshot(
                                   board: board, cards: store.cards(in: board.id), pr: { agents.prs.details($0) })),
                               palette: Theme.palette,
-                              onOpen: { open($0) })
+                              onOpen: { open($0) },
+                              onPick: { pick in ask(pick, canvas: canvas) })
             }
         } else {
             VStack(spacing: 10) {
@@ -53,6 +56,12 @@ struct MateCanvasSurface: View {
             .padding(30)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    private func ask(_ pick: CanvasPicker.Pick, canvas: MateCanvas) {
+        if let onPick { return onPick(pick, canvas) }
+        let quote = CanvasPicker.quote(pick, source: CanvasPicker.source(canvas: canvas.title, version: canvas.version))
+        Navigator.ask(quote: quote, boardID: board.id, store: store)
     }
 
     private func open(_ link: String) {
@@ -117,6 +126,7 @@ struct CanvasWebView: NSViewRepresentable {
     var boardJSON: String
     var palette: ThemePalette
     var onOpen: (String) -> Void
+    var onPick: (CanvasPicker.Pick) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -124,6 +134,8 @@ struct CanvasWebView: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.userContentController.add(WeakHandler(context.coordinator), name: "clawban")
+        CanvasPicker.install(in: config.userContentController, handler: WeakHandler(context.coordinator),
+                             accent: palette.accentColor.cssString)
         let web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         web.setValue(false, forKey: "drawsBackground")
@@ -137,6 +149,8 @@ struct CanvasWebView: NSViewRepresentable {
         let c = context.coordinator
         c.canvas = canvas
         c.onOpen = onOpen
+        c.onPick = onPick
+        c.syncCommandKey(CommandKey.shared.isDown)
         let key = "\(canvas.id)#\(canvas.version)|\(palette.id):\(palette.appearance.rawValue)"
         if c.loadedKey != key {
             c.loadedKey = key
@@ -150,6 +164,7 @@ struct CanvasWebView: NSViewRepresentable {
 
     static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
         web.configuration.userContentController.removeScriptMessageHandler(forName: "clawban")
+        CanvasPicker.uninstall(from: web.configuration.userContentController)
     }
 
     private final class WeakHandler: NSObject, WKScriptMessageHandler {
@@ -157,6 +172,11 @@ struct CanvasWebView: NSViewRepresentable {
         init(_ t: Coordinator) { target = t }
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
             let body = m.body
+            if m.name == CanvasPicker.handlerName {
+                guard let pick = CanvasPicker.Pick(message: body) else { return }
+                Task { @MainActor in target?.onPick(pick) }
+                return
+            }
             Task { @MainActor in target?.handle(body) }
         }
     }
@@ -166,10 +186,19 @@ struct CanvasWebView: NSViewRepresentable {
         weak var web: WKWebView?
         var canvas: MateCanvas?
         var onOpen: (String) -> Void = { _ in }
+        var onPick: (CanvasPicker.Pick) -> Void = { _ in }
+        private var commandDown = false
         var loadedKey: String?
         var lastBoard: String?
         var pendingBoard: String?
         private var cache: [String: (at: Date, json: String)] = [:]
+
+        /// ⌘ pressed or let go while the page doesn't have keyboard focus, so it never sees the key itself.
+        func syncCommandKey(_ down: Bool) {
+            guard down != commandDown else { return }
+            commandDown = down
+            web?.evaluateJavaScript("window.__clawbanCommand && window.__clawbanCommand(\(down))")
+        }
 
         func push(_ json: String) {
             lastBoard = json
@@ -223,6 +252,8 @@ struct CanvasWebView: NSViewRepresentable {
 /// outside), but the page keeps its own styling and gets no board data.
 struct InlineHTMLCard: View {
     var page: TranscriptHTMLPage
+    /// A part of the page was ⌘-clicked.
+    var onPick: ((CanvasPicker.Pick) -> Void)?
     @State private var tall = false
     /// The page's real height once loaded (T3's `height` is for its own width).
     @State private var measured: CGFloat?
@@ -247,7 +278,9 @@ struct InlineHTMLCard: View {
                 Rectangle().fill(Theme.hairline).frame(height: 1)
             }
             if let url = page.url, let html = try? String(contentsOf: url, encoding: .utf8) {
-                PlainHTMLView(html: html, key: page.attachmentID, onHeight: { measured = $0 }).frame(height: CGFloat(height))
+                PlainHTMLView(html: html, key: page.attachmentID, palette: Theme.palette, onHeight: { measured = $0 },
+                              onPick: onPick)
+                    .frame(height: CGFloat(height))
             } else {
                 Text("This page is no longer available.").uiFont(.caption).foregroundStyle(Theme.textDim).padding(12)
             }
@@ -293,6 +326,8 @@ struct PlainHTMLView: NSViewRepresentable {
     var palette: ThemePalette = .classic
     /// The page's content height after it loads.
     var onHeight: (CGFloat) -> Void = { _ in }
+    /// A part of the page was ⌘-clicked. With it the page gets the picker; without it, none.
+    var onPick: ((CanvasPicker.Pick) -> Void)? = nil
 
     /// Sized by the card, never scrolled inside: the scroll wheel goes on to the chat around it.
     final class PassthroughWebView: WKWebView {
@@ -304,13 +339,35 @@ struct PlainHTMLView: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        if onPick != nil {
+            CanvasPicker.install(in: config.userContentController, handler: PickHandler(context.coordinator),
+                                 accent: palette.accentColor.cssString)
+        }
         let web = PassthroughWebView(frame: .zero, configuration: config)
         web.navigationDelegate = context.coordinator
         return web
     }
 
+    static func dismantleNSView(_ web: WKWebView, coordinator: Coordinator) {
+        CanvasPicker.uninstall(from: web.configuration.userContentController)
+    }
+
+    private final class PickHandler: NSObject, WKScriptMessageHandler {
+        weak var target: Coordinator?
+        init(_ t: Coordinator) { target = t }
+        func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+            guard let pick = CanvasPicker.Pick(message: m.body) else { return }
+            DispatchQueue.main.async { self.target?.onPick?(pick) }
+        }
+    }
+
     func updateNSView(_ web: WKWebView, context: Context) {
         context.coordinator.onHeight = onHeight
+        context.coordinator.onPick = onPick
+        if onPick != nil, context.coordinator.commandDown != CommandKey.shared.isDown {
+            context.coordinator.commandDown = CommandKey.shared.isDown
+            web.evaluateJavaScript("window.__clawbanCommand && window.__clawbanCommand(\(CommandKey.shared.isDown))")
+        }
         // ⌘+ / ⌘−; part of the key so the page is measured again at the new size.
         let zoom = CGFloat(context.environment.uiTextScale)
         web.pageZoom = zoom
@@ -323,6 +380,8 @@ struct PlainHTMLView: NSViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         var loaded: String?
         var onHeight: (CGFloat) -> Void = { _ in }
+        var onPick: ((CanvasPicker.Pick) -> Void)?
+        var commandDown = false
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             let js = "Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)"

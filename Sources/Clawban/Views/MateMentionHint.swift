@@ -8,8 +8,13 @@ struct MateMentionRequest: Equatable {
     var missionID: UUID?
     /// A GitHub PR link no card holds: the chat gets the link itself.
     var pullRequestURL: String?
+    /// A ⌘-clicked part of a canvas or page, as a quote line (`CanvasPicker.quote`).
+    var quote: String?
+    /// The one chat that should take it (the chat the page sits in); nil for whichever chat of the board is showing.
+    var chat: ObjectIdentifier?
 
     init(pullRequestURL: String) { self.pullRequestURL = pullRequestURL }
+    init(quote: String, chat: ObjectIdentifier? = nil) { self.quote = quote; self.chat = chat }
     init(cardID: UUID) { self.cardID = cardID }
     init(missionID: UUID) { self.missionID = missionID }
 }
@@ -114,6 +119,13 @@ extension Navigator {
     static func mention(missionID: UUID, boardID: UUID, store: AppStore) {
         showChat(boardID: boardID, store: store)
         store.mateMentionRequest = MateMentionRequest(missionID: missionID)
+    }
+
+    /// A ⌘-clicked part of a canvas shown outside a chat (the Canvas tab, a mission's blueprint): quote it in the
+    /// board's mate chat.
+    static func ask(quote: String, boardID: UUID, store: AppStore) {
+        showChat(boardID: boardID, store: store)
+        store.mateMentionRequest = MateMentionRequest(quote: quote)
     }
 
     private static func showChat(boardID: UUID, store: AppStore) {

@@ -1362,9 +1362,15 @@ private struct MateTranscriptView: View {
     var pinToBottomRequest: Int
     var onPreview: (PreviewTarget) -> Void
 
+    @Environment(AppStore.self) private var store
     @State private var pinnedToBottom = true
     @State private var window = TranscriptWindow()
     @State private var scrollCoalescer = ScrollToBottomCoalescer()
+
+    /// A ⌘-clicked part of a page in this transcript: quote it in this chat's composer, not another one.
+    private func askHere(_ quote: String) {
+        store.mateMentionRequest = MateMentionRequest(quote: quote, chat: ObjectIdentifier(chat))
+    }
 
     private func setPinned(_ pinned: Bool) {
         pinnedToBottom = pinned
@@ -1443,13 +1449,19 @@ private struct MateTranscriptView: View {
                                 TranscriptRow(item: item, onOpenImage: { img in onPreview(PreviewTarget(url: img.url, name: img.name)) })
                                     .equatable()
                                 if case .tool(let t) = item.kind, let page = t.page {
-                                    InlineHTMLCard(page: page)
+                                    InlineHTMLCard(page: page, onPick: { pick in
+                                        askHere(CanvasPicker.quote(pick, source: CanvasPicker.source(page: page.title)))
+                                    })
                                 }
                                 if let canvasID = inline[item.id] {
                                     if compactCanvases {
                                         CompactCanvasPill(board: board, canvasID: canvasID, openCanvas: openCanvas)
                                     } else {
-                                        InlineCanvasCard(board: board, canvasID: canvasID, openCanvas: openCanvas)
+                                        InlineCanvasCard(board: board, canvasID: canvasID, openCanvas: openCanvas,
+                                                         onPick: { pick, canvas in
+                                            askHere(CanvasPicker.quote(pick, source: CanvasPicker.source(
+                                                canvas: canvas.title, version: canvas.version)))
+                                        })
                                     }
                                 }
                             }
@@ -1895,6 +1907,18 @@ private struct MateComposerSection: View {
     /// A card or mission ⌘-clicked: mention it where the cursor was.
     private func insertClickedCard(_ request: MateMentionRequest?) {
         guard let request else { return }
+        if let target = request.chat, target != ObjectIdentifier(chat) { return }
+        if let quote = request.quote {
+            store.mateMentionRequest = nil
+            let result = CanvasPicker.insert(quote: quote, into: chat.draft, at: lastCursor)
+            chat.draft = result.text
+            lastCursor = result.cursor
+            cursorRequest = .init(location: result.cursor)
+            mention = nil
+            mentionMatches = []
+            focusRequest += 1
+            return
+        }
         let reference: String
         if let id = request.cardID, let card = store.card(id) {
             reference = CardMentions.reference(for: card)
@@ -2338,6 +2362,8 @@ struct InlineCanvasCard: View {
     var board: Board
     var canvasID: String
     var openCanvas: () -> Void
+    /// A part of the canvas was ⌘-clicked.
+    var onPick: ((CanvasPicker.Pick, MateCanvas) -> Void)?
     @State private var tall = false
 
     var body: some View {
@@ -2355,7 +2381,7 @@ struct InlineCanvasCard: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             Rectangle().fill(Theme.hairline).frame(height: 1)
-            MateCanvasSurface(board: board, preferredID: canvasID, showsPicker: false)
+            MateCanvasSurface(board: board, preferredID: canvasID, showsPicker: false, onPick: onPick)
                 .frame(height: tall ? 640 : 340)
         }
         .background(Theme.column, in: RoundedRectangle(cornerRadius: 10))
