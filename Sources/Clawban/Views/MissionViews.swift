@@ -131,7 +131,8 @@ struct MissionTray: View {
             // are looking; the answer still goes to the mission's own mate.
             let proposals = board.allMissions.filter { $0.phase == .proposed }
             let asks = Missions.waitingAsks(on: board)
-            if !proposals.isEmpty || !asks.isEmpty {
+            let continues = Missions.continueAsks(on: board, cards: store.cards(in: board.id))
+            if !proposals.isEmpty || !asks.isEmpty || !continues.isEmpty {
                 ScrollView {
                     VStack(spacing: 8) {
                         ForEach(asks) { a in
@@ -139,6 +140,10 @@ struct MissionTray: View {
                             DecisionCard(board: board, mission: a.mission, question: a.question,
                                          queueBadge: a.waiting > 1 ? "1 of \(a.waiting)" : nil,
                                          openMission: { openMission(id) }, send: missionSend(a.mission))
+                        }
+                        ForEach(continues) { c in
+                            let id = c.mission.id
+                            ContinueAskCard(board: board, ask: c, openMission: { openMission(id) }, send: missionSend(c.mission))
                         }
                         ForEach(proposals) { m in ProposalCard(board: board, mission: m, send: send) }
                     }
@@ -497,6 +502,50 @@ struct ShowOnBoardToggle: View {
         .buttonStyle(.plain)
         .help(inFullView ? "Back to the board, showing only this mission's cards"
               : on ? "The board shows only this mission's cards. Click to show them all." : "Show only this mission's cards on the board")
+    }
+}
+
+/// A paused mission's next stage, waiting on the user's Continue: asked on the Board tab where the user is looking, so
+/// the mate never has to say "I'd press Continue". Pressing it tells the mission's mate to start the stage.
+struct ContinueAskCard: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var ask: Missions.ContinueAsk
+    var openMission: () -> Void
+    var send: (String) -> Void
+
+    var body: some View {
+        let m = ask.mission, i = ask.stageIndex
+        let tag = Mission.stageTag(i), prev = Mission.stageTag(i - 1)
+        VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 6) {
+                Image(systemName: "flag.fill").uiFont(size: 9).foregroundStyle(Theme.accent)
+                Text(m.title).uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
+                Text("is paused").uiFont(size: 11).foregroundStyle(Theme.textDim)
+                Spacer(minLength: 4)
+                Button("Open mission", action: openMission)
+                    .buttonStyle(.plain)
+                    .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textDim)
+                    .help("Switch to the mission's own chat, to talk it through with its mate")
+            }
+            Text("\(prev) is \(ask.previousMerged ? "merged" : "up for review"). Continue to \(tag)?")
+                .uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
+            Text("\(tag): \(m.stages[i].title)").uiFont(size: 12).foregroundStyle(Theme.textDim)
+                .fixedSize(horizontal: false, vertical: true)
+            if !ask.previousMerged {
+                Text("\(tag) builds on \(prev), so its agent starts once \(prev)'s PR is merged. Merging stays your call.")
+                    .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Button("Continue to \(tag)") {
+                if let message = store.continueMission(m.id, boardID: board.id) { send(message) }
+            }
+            .buttonStyle(CardButtonStyle(prominent: true))
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.accent.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.45), lineWidth: 1))
     }
 }
 

@@ -384,6 +384,7 @@ final class MissionTests: XCTestCase {
 
     private final class Recorder: @unchecked Sendable {
         var items: [(thread: String, text: String)] = []
+        var notes: [(title: String, body: String, link: DeepLink)] = []
         var failing = false
         struct Down: Error {}
     }
@@ -414,6 +415,7 @@ final class MissionTests: XCTestCase {
             if rec.failing { throw Recorder.Down() }
             rec.items.append((thread, text))
         }
+        monitor.missionNotifier = { title, body, _, link in rec.notes.append((title, body, link)) }
         monitor.now = { Date(timeIntervalSince1970: 2_000_000) }
         return Build(store: store, board: b.id, router: r, monitor: monitor, rec: rec, mission: id)
     }
@@ -526,6 +528,59 @@ final class MissionTests: XCTestCase {
         XCTAssertTrue(p.contains("pause after each stage") && p.contains("STOP"), p)
         XCTAssertTrue(r.contains("run to the end") && r.contains("ready for them to merge") && !r.contains("STOP"), r)
         XCTAssertTrue(r.contains("don't start it yet"), "S2 builds on S1: not before S1 merges")
+    }
+
+    func testAPausedStageIsAskedAsAContinueCardWithANotification() async throws {
+        let t = try await building(.pauseEachStage)
+        func asks() -> [Missions.ContinueAsk] { Missions.continueAsks(on: t.store.board(t.board)!, cards: t.cards) }
+        XCTAssertTrue(asks().isEmpty, "S1 has no PR yet")
+        t.pr(0, "open")
+        XCTAssertEqual(asks().map(\.stageIndex), [1])
+        XCTAssertEqual(asks().first?.previousMerged, false)
+
+        await t.deliver()
+        await t.deliver()
+        XCTAssertEqual(t.rec.notes.count, 1, "Notified once, with the checkpoint")
+        let note = try XCTUnwrap(t.rec.notes.first)
+        XCTAssertEqual(note.link, .mission(t.mission))
+        XCTAssertTrue(note.body.contains("S1") && note.body.contains("Continue to S2"), note.body)
+        let checkpoint = try XCTUnwrap(t.rec.items.first?.text)
+        XCTAssertTrue(checkpoint.contains("\"Continue to S2\" card") && checkpoint.contains("never just tell them to go press Continue")
+                      && checkpoint.contains("clawban_update_mission"), checkpoint)
+
+        // Whichever mate the user writes to hears that the card waits.
+        let composer = InboxActions.composerNote(board: t.store.board(t.board)!, threadID: "mate-1", cards: t.cards)
+        XCTAssertTrue(composer.text.contains(Missions.continueNoteMarker) && composer.text.contains("Continue to S2"), composer.text)
+        XCTAssertTrue(InboxActions.composerNoteMarkers.contains(Missions.continueNoteMarker), "Hidden from the user's bubble")
+
+        t.store.continueMission(t.mission, boardID: t.board)
+        XCTAssertTrue(asks().isEmpty, "Pressed: the card goes away")
+        XCTAssertFalse(InboxActions.composerNote(board: t.store.board(t.board)!, threadID: "mate-1", cards: t.cards)
+            .text.contains(Missions.continueNoteMarker))
+
+        // Run to the end never waits on Continue.
+        let run = try await building(.runToEnd)
+        run.pr(0, "open")
+        await run.deliver()
+        XCTAssertTrue(Missions.continueAsks(on: run.store.board(run.board)!, cards: run.cards).isEmpty)
+        XCTAssertTrue(run.rec.notes.isEmpty)
+    }
+
+    func testTheMateCanPressContinueWhenTheUserSaysToGoOn() async throws {
+        let t = try await building(.pauseEachStage)
+        let early = await t.router.call(name: "clawban_update_mission", arguments: ["continue": "S2"], context: mate)
+        XCTAssertTrue(early.isError, "Nothing waits on Continue before S1's PR is up")
+        t.pr(0, "merged")
+        let wrong = await t.router.call(name: "clawban_update_mission", arguments: ["continue": "S3"], context: mate)
+        XCTAssertTrue(wrong.isError && wrong.text.contains("S2"), wrong.text)
+        XCTAssertNil(t.current.stages[1].continuedAt)
+
+        let ok = await t.router.call(name: "clawban_update_mission", arguments: ["continue": "s2"], context: mate)
+        XCTAssertFalse(ok.isError, ok.text)
+        XCTAssertNotNil(t.current.stages[1].continuedAt)
+        XCTAssertTrue(ok.text.contains("Pressed Continue to S2") && ok.text.contains("start S2's agent now"), ok.text)
+        let again = await t.router.call(name: "clawban_update_mission", arguments: ["continue": "S2"], context: mate)
+        XCTAssertTrue(again.isError, "Pressed once per stage")
     }
 
     func testContinueAsksTheMateToStartTheNextStageAfterTheMerge() async throws {

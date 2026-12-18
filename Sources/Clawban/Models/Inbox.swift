@@ -229,7 +229,9 @@ extension Board {
     var openInboxCount: Int { inbox?.reduce(0) { $0 + ($1.isOpen && !$1.isHeld ? 1 : 0) } ?? 0 }
     /// The sidebar's badge: the open decisions and actions the mate has reviewed and left for the user, read from
     /// the board value the row already has. FYIs and items still waiting for mate review wait without a badge.
+    /// Mission decisions waiting on the user count too: they're asked in the chat as cards, not as inbox items.
     var inboxNeedsUserCount: Int {
-        inbox?.reduce(0) { $0 + (inboxItemNeedsUser($1) ? 1 : 0) } ?? 0
+        let inboxCount = inbox?.reduce(0) { $0 + (inboxItemNeedsUser($1) ? 1 : 0) } ?? 0
+        return inboxCount + Missions.waitingAsks(on: self).reduce(0) { $0 + $1.waiting }
     }
 }
