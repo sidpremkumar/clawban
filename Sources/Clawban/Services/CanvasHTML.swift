@@ -116,7 +116,7 @@ enum CanvasHTML {
     static let runtime = #"""
     (function(){
     var post=function(m){try{window.webkit.messageHandlers.clawban.postMessage(m)}catch(e){}};
-    var pending={},seq=0,listeners=[];
+    var pending={},seq=0,listeners=[],refreshers=[];
     var PAL=['#5C85FF','#4DCC85','#FAB838','#B37AFA','#40C7E0','#F56161','#6B73F2','#E0A458'];
     var esc=function(s){return String(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
     var num=function(n){n=+n;if(!isFinite(n))return'–';var a=Math.abs(n);if(a>=1e9)return(n/1e9).toFixed(1)+'B';if(a>=1e6)return(n/1e6).toFixed(1)+'M';if(a>=1e4)return(n/1e3).toFixed(1)+'k';return a>=100?String(Math.round(n)):String(+n.toFixed(2))};
@@ -128,13 +128,14 @@ enum CanvasHTML {
       onBoard:function(fn){listeners.push(fn);if(cb.board)fn(cb.board)},
       query:function(name,opts){return new Promise(function(res,rej){var id=++seq;pending[id]={res:res,rej:rej};post({type:'query',id:id,name:name,range:(opts&&opts.range)||'1h'})})},
       live:function(name,opts,fn){if(typeof opts==='function'){fn=opts;opts={}}opts=opts||{};var every=Math.max(15,opts.every||60)*1000;
-        var run=function(){cb.query(name,opts).then(function(r){fn(r,null)},function(e){fn(null,e)})};run();var t=setInterval(function(){if(!document.hidden)run()},every);return function(){clearInterval(t)}},
+        var run=function(){cb.query(name,opts).then(function(r){fn(r,null)},function(e){fn(null,e)})};refreshers.push(run);run();var t=setInterval(function(){if(!document.hidden)run()},every);return function(){clearInterval(t)}},
       open:function(link){post({type:'open',link:String(link)})},
       fmt:{num:num,time:timeFmt},
       esc:esc,
       chart:{},
     };
     window.__clawbanBoard=function(b){cb.board=b;listeners.forEach(function(f){try{f(b)}catch(e){console.error(e)}})};
+    window.__clawbanRefresh=function(){refreshers.forEach(function(f){f()})};
     window.__clawbanBusy=function(){return Object.keys(pending).length};
     window.__clawbanReply=function(id,ok,payload){var p=pending[id];if(!p)return;delete pending[id];ok?p.res(payload):p.rej(new Error(payload))};
     document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href');
