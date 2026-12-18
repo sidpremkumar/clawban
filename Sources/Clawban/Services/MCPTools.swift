@@ -836,7 +836,9 @@ final class ToolRouter {
                  + "attach cards the board already has to the mission (a card belongs to at most one mission). `decided` "
                  + "records answers the user gave in the chat to question cards still waiting (Q1, Q2, ... in the mission's "
                  + "`waiting_on_user`): each becomes the next numbered decision and its card goes away (the board's mate may record "
-                 + "one for any mission, by `mission`; Clawban passes it to that mission's mate). Without "
+                 + "one for any mission, by `mission`; Clawban passes it to that mission's mate). `continue` presses a paused "
+                 + "mission's Continue for the user (its next stage, e.g. \"S4\"), only when the user told you in the chat to go "
+                 + "on; Clawban also asks them with a card in the chat, so otherwise point them at it. Without "
                  + "arguments, returns the mission: goal, phase, numbered decisions, defaults, questions, notes.",
                  ["mission": str("The mission (id or name). Default: the live one."),
                   "goal": str("A corrected goal."),
@@ -851,6 +853,7 @@ final class ToolRouter {
                                                        "answer": str("What the user said, in their words.")],
                                         "required": ["question", "answer"]],
                               "description": "Question cards the user answered in the chat instead of on the card."],
+                  "continue": str("The stage to continue to (e.g. \"S4\"), when the user told you in the chat to go on."),
                   "board": boardArg]),
             tool("clawban_submit_plan",
                  "Mate only: submit a mission's plan for approval once its decisions are in. Each stage becomes one card and one "
@@ -3400,6 +3403,9 @@ final class ToolRouter {
         store.updateMissions(boardID: b.id) { list in
             if let i = list.firstIndex(where: { $0.id == m.id }) { list[i].questions.append(q); list[i].updatedAt = .now }
         }
+        AgentMonitor.deliverNotification(title: "Decision for \"\(m.title)\"",
+                                         body: MateNotifications.oneLine(question, limit: 200),
+                                         id: "mission-question-\(q.id.uuidString)", link: .mission(m.id), urgent: false)
         return result("Asked. It shows in the chat as a card; their answer comes back as a [Clawban] \"Decision D\(m.nextDecisionNumber)\" "
                       + "message. Don't continue past it on a guess.", ["mission": m.title, "question": question])
     }
@@ -3446,8 +3452,19 @@ final class ToolRouter {
                 if !decided.contains(where: { $0.id == q.id }) { decided.append((q.id, answer)) }
             }
         }
+        var continueTo: Int?
+        if let ref = text("continue"), !ref.isEmpty {
+            guard let i = Missions.continueAsks(on: b, cards: store.cards(in: b.id)).first(where: { $0.mission.id == m.id })?.stageIndex else {
+                throw ToolError("\"\(m.title)\" has no stage waiting on Continue"
+                                + (m.autonomy == .pauseEachStage ? "." : " (it runs to the end; Clawban starts each stage itself)."))
+            }
+            guard ref.uppercased() == Mission.stageTag(i) || ref == m.stages[i].title else {
+                throw ToolError("The stage waiting on Continue is \(Mission.stageTag(i)) \"\(m.stages[i].title)\", not \"\(ref)\".")
+            }
+            continueTo = i
+        }
         let changes = args["goal"] != nil || args["title"] != nil || args["notes"] != nil || args["agent_defaults"] != nil
-            || !attach.isEmpty || !detach.isEmpty || !decided.isEmpty
+            || !attach.isEmpty || !detach.isEmpty || !decided.isEmpty || continueTo != nil
         guard changes else { return result("Mission \"\(m.title)\".", infoWithBuild(m, board: b)) }
         var made: [MissionDecision] = []
         store.updateMissions(boardID: b.id) { list in
@@ -3478,7 +3495,22 @@ final class ToolRouter {
             recorded += told ? " Passed on to the mission's mate."
                 : " Couldn't reach the mission's mate; tell it with clawban_tell_mission_mate."
         }
-        return result("Updated mission \"\(now.title)\"." + recorded, infoWithBuild(now, board: b))
+        if let i = continueTo, let message = store.continueMission(now.id, boardID: b.id) {
+            let tag = Mission.stageTag(i)
+            if caller.missionID != now.id, let own = now.mate, !own.isSettled {
+                do {
+                    try await sendCoordinatorMessage(own, message)
+                    recorded += " Pressed Continue to \(tag); the mission's mate has been told to start it."
+                } catch {
+                    recorded += " Pressed Continue to \(tag), but couldn't reach the mission's mate; tell it with "
+                        + "clawban_tell_mission_mate: \(message)"
+                }
+            } else {
+                recorded += " Pressed Continue to \(tag). " + message
+            }
+        }
+        let after = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? now
+        return result("Updated mission \"\(after.title)\"." + recorded, infoWithBuild(after, board: b))
     }
 
     /// `clawban_submit_plan`: the stages wait for the user's approval; the minion is asked to vet them.

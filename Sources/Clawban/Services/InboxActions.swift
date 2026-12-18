@@ -250,17 +250,19 @@ enum InboxActions {
                 note.firstTold = Set(fresh.map(\.id))
             }
             // Missions' decisions show on the Board tab too, so the board's mate may hear the answer.
-            note.text += Missions.boardQuestionsNote(board)
+            note.text += Missions.boardQuestionsNote(board) + Missions.continueAsksNote(board, cards: cards)
         } else if let mission = board.mission(withMateThread: threadID) {
             let own = Set(cards.filter { $0.missionID == mission.id }.map(\.id))
             note.text = stillOpenNote(open, cards: cards, ownCards: own) + Missions.questionsNote(mission)
+                + Missions.continueAsksNote(board, cards: cards, only: mission.id)
             note.spokeAbout = Set(open.filter { $0.isOpenAsk && $0.linkedCardID.map(own.contains) == true }.map(\.id))
         }
         return note
     }
 
     /// The notes Clawban may append to a user's message, by their first line.
-    static var composerNoteMarkers: [String] { [busyNoteMarker, stillOpenMarker, Missions.questionsNoteMarker, Missions.boardQuestionsNoteMarker] }
+    static var composerNoteMarkers: [String] { [busyNoteMarker, stillOpenMarker, Missions.questionsNoteMarker, Missions.boardQuestionsNoteMarker,
+                                                    Missions.continueNoteMarker] }
 
     static func label(_ card: Card) -> String {
         card.linearIssue.map { "\($0.identifier) \(card.title)" } ?? card.title

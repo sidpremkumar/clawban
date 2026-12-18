@@ -448,6 +448,8 @@ enum Missions {
         var missionID: UUID
         var kind: Kind
         var message: String
+        /// A notification for the user when the build now waits on them (a paused stage asks them to Continue).
+        var userNote: String? = nil
     }
 
     /// Pure: the notes due for `board`'s missions in Build. Each is due once.
@@ -484,8 +486,10 @@ enum Missions {
                     if st[i] == .prOpen, card?.agent?.status.isActive == true { continue }
                     // A stage found already merged only needs a checkpoint when the user must press Continue for the next one.
                     if st[i] == .merged, !(m.autonomy == .pauseEachStage && nextStatus == .notStarted) { continue }
+                    let asksContinue = m.autonomy == .pauseEachStage && nextStatus == .notStarted && next?.continuedAt == nil
                     notes.append(BuildNote(missionID: m.id, kind: .checkpoint(stageID: stage.id),
-                                           message: checkpointMessage(m, stageIndex: i, card: card, merged: st[i] == .merged)))
+                                           message: checkpointMessage(m, stageIndex: i, card: card, merged: st[i] == .merged),
+                                           userNote: asksContinue ? continueNote(m, stageIndex: i, merged: st[i] == .merged) : nil))
                 }
             }
         }
@@ -545,7 +549,10 @@ enum Missions {
         case (.pauseEachStage, let next?):
             s += "Autonomy is pause after each stage: STOP here and tell the user \(tag) is ready for them"
                 + (merged ? "" : " to review and merge")
-                + ". Don't start \(next) until they press Continue (you'll get a [Clawban] message)."
+                + ". Clawban asks them in the chat with a \"Continue to \(next)\" card and a notification, so point them at "
+                + "that card; never just tell them to go press Continue. If they tell you in the chat to go on, call "
+                + "`clawban_update_mission` {continue: \"\(next)\"} for them. Don't start \(next) until it's pressed "
+                + "(you'll get a [Clawban] message)."
         case (.runToEnd, let next?):
             s += "Autonomy is run to the end: tell the user \(tag)'s PR is ready for them to merge. \(next) builds on \(tag), so "
                 + "don't start it yet; Clawban tells you when \(tag) is merged."
@@ -553,6 +560,13 @@ enum Missions {
             s += "That is the last stage: tell the user it is ready for them to merge. The closing checks start once every stage is merged."
         }
         return s + " Never merge; merging is the user's call."
+    }
+
+    /// The notification for a paused stage: what's ready, and that the next one waits on their Continue.
+    static func continueNote(_ m: Mission, stageIndex i: Int, merged: Bool) -> String {
+        let tag = Mission.stageTag(i), next = Mission.stageTag(i + 1)
+        return "\(tag) \"\(MateNotifications.oneLine(m.stages[i].title, limit: 80))\" is "
+            + (merged ? "merged" : "ready to review and merge") + ". Continue to \(next) when you're ready."
     }
 
     /// Run to the end (or Continue already pressed): a stage merged, so the next one can start.
@@ -773,6 +787,48 @@ enum Missions {
             guard m.isOpen, m.phase != .proposed, let q = m.questions.first else { return nil }
             return WaitingAsk(mission: m, question: q, waiting: m.questions.count)
         }
+    }
+
+    /// A paused mission whose next stage waits on the user's Continue, as the Board tab asks it.
+    struct ContinueAsk: Identifiable, Equatable {
+        var mission: Mission
+        /// The stage Continue starts.
+        var stageIndex: Int
+        /// Whether the stage before it has merged: if not, the next stage starts once it does.
+        var previousMerged: Bool
+        var id: UUID { mission.id }
+    }
+
+    /// Each paused mission (autonomy "pause after each stage") whose next stage the user can start now and hasn't: the
+    /// Board tab asks it as a card, so the user is prompted where they're looking instead of hunting for the Build card.
+    static func continueAsks(on board: Board, cards: [Card]) -> [ContinueAsk] {
+        continueAsks(on: board, cardsByID: activeCardsByID(cards), doneColumns: doneColumnIDs(in: board))
+    }
+
+    static func continueAsks(on board: Board, cardsByID: [UUID: Card], doneColumns: Set<UUID>) -> [ContinueAsk] {
+        board.allMissions.compactMap { m in
+            guard m.isOpen, m.phase == .build, !m.isReplanning else { return nil }
+            let st = statuses(of: m, cardsByID: cardsByID, doneColumns: doneColumns)
+            guard let i = continuable(m, statuses: st), m.stages[i].continuedAt == nil else { return nil }
+            return ContinueAsk(mission: m, stageIndex: i, previousMerged: st[i - 1] == .merged)
+        }
+    }
+
+    /// The first line of the note Clawban appends to what the user sends a mate while a paused mission's Continue waits.
+    static let continueNoteMarker = "[Clawban] Missions waiting on Continue"
+
+    /// Paused missions waiting on the user's Continue, appended to what the user sends the board's mate (every mission)
+    /// or a mission's own mate (`only` its mission): the user is asked with a card in the chat, and may say "go on" instead.
+    static func continueAsksNote(_ board: Board, cards: [Card], only missionID: UUID? = nil) -> String {
+        let asks = continueAsks(on: board, cards: cards).filter { missionID == nil || $0.mission.id == missionID }
+        guard !asks.isEmpty else { return "" }
+        let lines = asks.map { a in
+            "- mission \"\(a.mission.title)\" (id \(a.mission.id.uuidString)): Continue to \(Mission.stageTag(a.stageIndex)) "
+                + "\"\(MateNotifications.oneLine(a.mission.stages[a.stageIndex].title, limit: 120))\""
+        }
+        return "\n\n\(continueNoteMarker) on the user, shown as a \"Continue to S…\" card on the Board tab (don't tell them "
+            + "to go press Continue: point them at the card, or ask them. If the message above tells you to go on, press it "
+            + "for them with clawban_update_mission {mission: \"<id>\", continue: \"S…\"}):\n" + lines.joined(separator: "\n")
     }
 
     /// The first line of the note Clawban appends to what the user sends the board's mate while missions' question

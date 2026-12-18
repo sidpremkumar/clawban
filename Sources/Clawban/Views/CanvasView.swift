@@ -12,6 +12,7 @@ struct MateCanvasSurface: View {
     /// A part of the canvas was ⌘-clicked. Without it the part is quoted in the board's mate chat.
     var onPick: ((CanvasPicker.Pick, MateCanvas) -> Void)? = nil
     @State private var chosenID: String?
+    @State private var refreshToken = 0
 
     /// Favorites first, then the most recently updated first.
     private var canvases: [MateCanvas] { MateCanvas.ordered(board.boardCanvases) }
@@ -44,7 +45,21 @@ struct MateCanvasSurface: View {
                                   board: board, cards: store.cards(in: board.id), pr: { agents.prs.details($0) })),
                               palette: Theme.palette,
                               onOpen: { open($0) },
-                              onPick: { pick in ask(pick, canvas: canvas) })
+                              onPick: { pick in ask(pick, canvas: canvas) },
+                              refreshToken: refreshToken)
+                    .overlay(alignment: .topTrailing) {
+                        if !(canvas.queries ?? [:]).isEmpty {
+                            Button { refreshToken += 1 } label: {
+                                Image(systemName: "arrow.clockwise").uiFont(size: 11, weight: .semibold)
+                                    .foregroundStyle(Theme.textDim).padding(6)
+                                    .background(Theme.cardHover, in: Circle())
+                                    .overlay(Circle().strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+                            }
+                            .buttonStyle(.plain)
+                            .help("Refresh the Grafana data on this canvas")
+                            .padding(8)
+                        }
+                    }
             }
         } else {
             VStack(spacing: 10) {
@@ -127,6 +142,8 @@ struct CanvasWebView: NSViewRepresentable {
     var palette: ThemePalette
     var onOpen: (String) -> Void
     var onPick: (CanvasPicker.Pick) -> Void = { _ in }
+    /// Bumped by the refresh button; each change re-runs the page's Grafana queries now.
+    var refreshToken = 0
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -151,6 +168,7 @@ struct CanvasWebView: NSViewRepresentable {
         c.onOpen = onOpen
         c.onPick = onPick
         c.syncCommandKey(CommandKey.shared.isDown)
+        if c.lastRefreshToken != refreshToken { c.lastRefreshToken = refreshToken; c.refresh() }
         let key = "\(canvas.id)#\(canvas.version)|\(palette.id):\(palette.appearance.rawValue)"
         if c.loadedKey != key {
             c.loadedKey = key
@@ -192,6 +210,13 @@ struct CanvasWebView: NSViewRepresentable {
         var lastBoard: String?
         var pendingBoard: String?
         private var cache: [String: (at: Date, json: String)] = [:]
+        var lastRefreshToken = 0
+
+        /// Forget cached Grafana answers and have the page re-run its live queries.
+        func refresh() {
+            cache.removeAll()
+            web?.evaluateJavaScript("window.__clawbanRefresh && window.__clawbanRefresh()")
+        }
 
         /// ⌘ pressed or let go while the page doesn't have keyboard focus, so it never sees the key itself.
         func syncCommandKey(_ down: Bool) {

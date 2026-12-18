@@ -106,6 +106,10 @@ final class AgentMonitor {
     @ObservationIgnored var postNotification: @MainActor (_ title: String, _ body: String, _ id: String, _ cardID: UUID, _ t3Link: String?) -> Void = {
         AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: .card($3), urgent: false, t3Link: $4)
     }
+    /// Shows a macOS notification that a paused mission waits on the user's Continue; replaced in tests.
+    @ObservationIgnored var missionNotifier: @MainActor (_ title: String, _ body: String, _ id: String, _ link: DeepLink) -> Void = {
+        AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: $3, urgent: false)
+    }
     /// Shows a macOS notification for a Rex card needing input, attaching `rexSession`/`rexBlock` to `userInfo`.
     @ObservationIgnored var postRexNotification: @MainActor (_ title: String, _ body: String, _ id: String, _ cardID: UUID, _ rexSession: String, _ rexBlock: String) -> Void = {
         AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: .card($3), urgent: false,
@@ -2661,6 +2665,11 @@ final class AgentMonitor {
                 do { try await sendToCoordinator(mate, note.message) } catch {
                     Self.log.error("Couldn't tell the mate about a mission stage: \(error.localizedDescription, privacy: .public)")
                     continue
+                }
+                if let userNote = note.userNote, let m = board.allMissions.first(where: { $0.id == note.missionID }) {
+                    // The build now waits on the user: say so where they'll see it, not only in the mate's reply.
+                    missionNotifier("Continue \"\(MateNotifications.oneLine(m.title, limit: 60))\"?", userNote,
+                                    "mission-continue-\(note.missionID.uuidString)|\(note.kind)", .mission(note.missionID))
                 }
                 store.updateMissions(boardID: board.id) { list in
                     guard let i = list.firstIndex(where: { $0.id == note.missionID }) else { return }
