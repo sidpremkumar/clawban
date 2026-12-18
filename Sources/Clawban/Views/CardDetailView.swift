@@ -176,6 +176,7 @@ struct CardDetailView: View {
     @ViewBuilder
     private func agentBlock(_ card: Card, _ a: CardAgent, _ board: Board, expanded: Bool) -> some View {
         let yourTurn = board.awaitsUser(card)
+        let withMate = board.mateHasIt(card)
         let isRex = a.effectiveRuntime == .rex
         let rexPaneGone = isRex && (a.status == .missing || a.isSettled)
         HStack(spacing: 8) {
@@ -258,6 +259,10 @@ struct CardDetailView: View {
             Text("Finished without a PR — your turn.")
                 .uiFont(size: 11.5).foregroundStyle(Theme.amber)
                 .help(YourTurn.help)
+        } else if withMate {
+            Text("Finished without a PR — the mate has it and will bring it to you if it needs you.")
+                .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                .help(YourTurn.withMateHelp)
         }
         if a.status == .failed || (isRex && a.status == .missing) {
             VStack(alignment: .leading, spacing: 6) {

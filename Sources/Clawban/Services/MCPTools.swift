@@ -2305,6 +2305,7 @@ final class ToolRouter {
         var running: [Card] = []
         var waiting: [Card] = []
         var yourTurn: [Card] = []
+        var withMate: [Card] = []
         var failed: [Card] = []
         var openPRs: [(Card, PullRequestRef)] = []
         var mergedPRs: [(Card, PullRequestRef)] = []
@@ -2326,7 +2327,7 @@ final class ToolRouter {
                     else if pr.state == "merged" { mergedPRs.append((c, pr)) }
                 }
             }
-            if b.awaitsUser(c) { yourTurn.append(c) }
+            if b.awaitsUser(c) { yourTurn.append(c) } else if b.mateHasIt(c) { withMate.append(c) }
             if !doneIDs.contains(c.columnID) {
                 if c.labels.contains(where: { $0.localizedCaseInsensitiveContains("block") }) { blocked.append(c) }
                 if let due = c.dueDate, due < today { overdue.append(c) }
@@ -2348,6 +2349,13 @@ final class ToolRouter {
         section("Your turn (the agent finished and handed the work back; it is idle until someone messages it)", yourTurn.map { c in
             let covered = openInboxCardIDs.contains(c.id)
             return "\(label(c)) [\(colName(c))]" + (covered ? " (in the Inbox)" : " (not in the Inbox)")
+                + (c.agent?.lastFinishedAt.map { ", finished \(InboxActions.duration(Date.now.timeIntervalSince($0))) ago" } ?? "")
+                + " \(DeepLink.card(c.id).string)"
+        })
+        section("Finished and handed back, yours (mate/minion) before the user's: not shown to the user as their turn "
+                + "until you raise it in the Inbox or the nudges run out. Read the agent, then send it on, settle it, "
+                + "move it to Done, or raise what the user must decide", withMate.map { c in
+            "\(label(c)) [\(colName(c))]"
                 + (c.agent?.lastFinishedAt.map { ", finished \(InboxActions.duration(Date.now.timeIntervalSince($0))) ago" } ?? "")
                 + " \(DeepLink.card(c.id).string)"
         })
@@ -2380,7 +2388,7 @@ final class ToolRouter {
             "\(msg.from)" + (msg.to.map { " -> \($0)" } ?? "") + ": " + MateNotifications.oneLine(msg.text, limit: 240)
         })
         section("Hands-off (the user handles these; do not act on them)", handsOff.map { "\(label($0)) [\(colName($0))] \(DeepLink.card($0.id).string)" })
-        if running.isEmpty && waiting.isEmpty && yourTurn.isEmpty && failed.isEmpty { lines.append("No agents running.") }
+        if running.isEmpty && waiting.isEmpty && yourTurn.isEmpty && withMate.isEmpty && failed.isEmpty { lines.append("No agents running.") }
         if let e = b.linear?.lastSyncError { lines.append("Linear sync error: \(e)") }
         if !b.linkedCanvases.isEmpty {
             lines.append("Board canvas (the tracking page; keep it current): "
@@ -2398,6 +2406,7 @@ final class ToolRouter {
             "counts": Dictionary(counts, uniquingKeysWith: { a, _ in a }),
             "running": running.map(\.id.uuidString), "waiting": waiting.map(\.id.uuidString),
             "your_turn": yourTurn.map(\.id.uuidString),
+            "with_mate": withMate.map(\.id.uuidString),
             "failed": failed.map(\.id.uuidString), "open_prs": openPRs.count, "merged_prs": mergedPRs.count,
             "blocked": blocked.map(\.id.uuidString), "overdue": overdue.map(\.id.uuidString),
             "hands_off": handsOff.map(\.id.uuidString), "hands_off_note": Self.handsOffNote,

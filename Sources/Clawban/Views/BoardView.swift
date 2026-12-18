@@ -1350,6 +1350,11 @@ struct CardView: View, Equatable {
                      : "Agent stopped (\(a.status.rawValue))")
                     .uiFont(size: 12)
                     .foregroundStyle(Theme.textDim)
+            } else if board.mateHasIt(card) {
+                Text("Agent finished, the mate has it")
+                    .uiFont(size: 12)
+                    .foregroundStyle(Theme.textDim)
+                    .help(YourTurn.withMateHelp)
             } else if a.pullRequests.isEmpty {
                 Text("Agent finished\(a.updatedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "")")
                     .uiFont(size: 12)

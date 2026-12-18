@@ -30,9 +30,25 @@ enum Nudger {
     /// user is notified, and the question is asked and answered through the mate).
     static func waiting(_ card: Card, on board: Board) -> (reason: Reason, since: Date)? {
         guard let agent = card.agent else { return nil }
-        if board.awaitsUser(card), let since = agent.lastFinishedAt ?? agent.updatedAt { return (.yourTurn, since) }
+        if board.agentHandedBack(card), let since = agent.lastFinishedAt ?? agent.updatedAt { return (.yourTurn, since) }
         if board.hasFailedAgent(card), let since = agent.failedAt ?? agent.updatedAt { return (.failed, since) }
         return nil
+    }
+
+    /// The board's mate (or minion, or the card's mission mate) has the card and the person isn't to act on it yet:
+    /// its agent handed the work back, the coordinator hears about that card, and it hasn't brought the card to the
+    /// person (no reviewed open decision or action about it). It is the mate's to read, answer, send on or raise,
+    /// and the nudger keeps asking it to. Ends when the mate raises an ask the person is to answer, or gives up: all
+    /// `maxNudges` nudges were sent for this wait, or the wait outlived `maxAge`. Until then the card isn't the
+    /// person's turn (`Board.awaitsUser`) and their reminders wait (`YourTurnFocus.reminderDue`).
+    static func mateHasIt(_ card: Card, on board: Board, now: Date) -> Bool {
+        guard let agent = card.agent, board.agentHandedBack(card),
+              MateNotifications.mateThread(for: card, board: board, agent: agent) != nil else { return false }
+        if board.openAsks(aboutCard: card.id).contains(where: { board.inboxItemNeedsUser($0) }) { return false }
+        guard let since = agent.lastFinishedAt ?? agent.updatedAt else { return false }
+        if now.timeIntervalSince(since) > maxAge { return false }
+        if let spent = agent.nudge, spent.since == since, spent.count >= maxNudges { return false }
+        return true
     }
 
     /// Precomputed per-board inbox coverage so checking many cards is O(1) per card instead of O(I).

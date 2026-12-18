@@ -989,6 +989,13 @@ final class AppStore {
         return list
     }
 
+    /// The card's board's mate (or minion) has its handed-back work, read without observation tracking (for the
+    /// index-driven passes that already track `data`).
+    func mateHasIt(_ card: Card, now: Date) -> Bool {
+        guard let bi = boardIndexByID[card.boardID] else { return false }
+        return Nudger.mateHasIt(card, on: storage.boards[bi], now: now)
+    }
+
     /// The card's agent finished and handed the work back (see `Board.awaitsUser(_:)`).
     func awaitsUser(_ card: Card) -> Bool {
         board(card.boardID)?.awaitsUser(card) ?? false
@@ -1047,7 +1054,7 @@ final class AppStore {
 
     /// What an in-flight agent is up to, in the order the sidebar groups them (most urgent first).
     enum AgentGroup: Int, CaseIterable, Identifiable {
-        case failed, needsInput, yourTurn, toReview, running, background, recentlyFinished
+        case failed, needsInput, yourTurn, toReview, withMate, running, background, recentlyFinished
         var id: Int { rawValue }
         var title: String {
             switch self {
@@ -1055,6 +1062,7 @@ final class AppStore {
             case .needsInput: "Needs Input"
             case .yourTurn: "Your Turn"
             case .toReview: "To Review"
+            case .withMate: "With the Mate"
             case .running: "Running"
             case .background: "Waiting in Background"
             case .recentlyFinished: "Recently Finished"
@@ -1071,6 +1079,7 @@ final class AppStore {
         if a.needsInput { return .needsInput }
         if board?.awaitsUser(card) ?? false { return .yourTurn }
         if isToReview(card, on: board) { return .toReview }
+        if board?.mateHasIt(card) ?? false { return .withMate }
         if a.status.isActive { return .running }
         if a.isBackgroundWorking { return .background }
         if a.hasUnreadFinish() { return .recentlyFinished }
@@ -1155,7 +1164,7 @@ final class AppStore {
             } else if a.needsInput {
                 group = .needsInput
             } else if isOpenOnBoard && a.finishedAwaitingUser {
-                group = .yourTurn
+                group = mateHasIt(card, now: now) ? .withMate : .yourTurn
             } else if isOpenOnBoard && a.hasOpenPR && !a.isWorking && !a.isSettled {
                 group = .toReview
             } else if a.status.isActive {
@@ -1188,7 +1197,7 @@ final class AppStore {
             } else if a.needsInput {
                 input.append(card)
             }
-            if isOpenOnBoard && a.finishedAwaitingUser {
+            if isOpenOnBoard && a.finishedAwaitingUser && !mateHasIt(card, now: .now) {
                 turn.append(card)
             }
         }

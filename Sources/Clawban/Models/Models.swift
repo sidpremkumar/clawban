@@ -519,12 +519,25 @@ struct Board: Codable, Identifiable, Hashable {
         return role == .done || role == .canceled
     }
 
-    /// "Your turn": the card's agent finished and handed the work back (no PR, idle, not settled) and the card
-    /// isn't in a Done/Canceled column. Clears when the user replies, a PR opens, the card moves to Done, or the
-    /// thread is settled. Never true while the agent needs input (that state wins).
-    func awaitsUser(_ card: Card) -> Bool {
+    /// The card's agent finished and handed the work back (no PR, idle, not settled) and the card isn't in a
+    /// Done/Canceled column. Clears when the user replies, a PR opens, the card moves to Done, or the thread is
+    /// settled. Never true while the agent needs input (that state wins). Whose turn it is then: `awaitsUser`.
+    func agentHandedBack(_ card: Card) -> Bool {
         guard card.boardID == id, card.agent?.finishedAwaitingUser == true else { return false }
         return !isClosedColumn(card.columnID)
+    }
+
+    /// "Your turn": the agent handed the work back (`agentHandedBack`) and the board's mate (or minion) doesn't
+    /// have it: it isn't told about the card, or it brought the card to the person, or it gave up (`Nudger.mateHasIt`).
+    /// While the mate has it, the person isn't asked to act: the mate reads the agent and answers, sends it on,
+    /// settles it or raises it in the Inbox.
+    func awaitsUser(_ card: Card, now: Date = .now) -> Bool {
+        agentHandedBack(card) && !Nudger.mateHasIt(card, on: self, now: now)
+    }
+
+    /// The agent handed the work back and the board's mate (or minion) has it, not the person.
+    func mateHasIt(_ card: Card, now: Date = .now) -> Bool {
+        agentHandedBack(card) && Nudger.mateHasIt(card, on: self, now: now)
     }
 
     /// The card's agent failed (and isn't settled) and the card isn't in a Done/Canceled column.
@@ -552,7 +565,7 @@ struct Board: Codable, Identifiable, Hashable {
             } else if agent.needsInput {
                 input.append(card)
             }
-            if openBoardCard && agent.finishedAwaitingUser {
+            if openBoardCard && agent.finishedAwaitingUser && !Nudger.mateHasIt(card, on: self, now: .now) {
                 turn.append(card)
             }
         }
