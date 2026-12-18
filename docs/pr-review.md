@@ -58,3 +58,11 @@ between a PR's own chat and any buddy. Removing a buddy only forgets it here: it
 Under the labels, every reviewer is a chip: asked (clock), approved, asked for changes, or commented. Click a chip to
 re-request a review (or ask again), remove a pending request, or open the profile. The plus asks someone new: pick from
 the people who can review in that repo, or type a GitHub login and press return.
+
+## Files tab
+
+All the changed files scroll in one column, like GitHub's review: each file is a card whose header folds it. Files start
+unfolded from the top until about 1,500 lines, so a huge PR doesn't build everything at once; the rest open on click.
+Clicking a file in the tree opens it and scrolls to it. "Viewed" on a file folds it (unticking opens it); the circle on a
+folder row marks every file under it viewed, or clears them when all already are. The chat column's left edge drags to resize
+it (double-click resets), and the width is kept.
