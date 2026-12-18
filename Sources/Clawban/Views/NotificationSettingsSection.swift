@@ -7,6 +7,8 @@ struct NotificationSettingsSection: View {
     @State private var status: UNAuthorizationStatus?
     @State private var alertStyle: UNAlertStyle?
     @State private var sentTest = false
+    @AppStorage(YourTurnFocus.enabledKey) private var remindWaiting = true
+    @AppStorage(YourTurnFocus.hoursKey) private var remindHours = YourTurnFocus.defaultHours
 
     static let systemSettingsURL = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!
 
@@ -39,6 +41,12 @@ struct NotificationSettingsSection: View {
                 .disabled(status == .denied)
                 Spacer()
                 if sentTest { Text("Sent").uiFont(.caption).foregroundStyle(.secondary) }
+            }
+            Toggle("Remind me about threads waiting on me", isOn: $remindWaiting)
+            if remindWaiting {
+                Picker("Remind after", selection: $remindHours) {
+                    ForEach([2, 4, 8, 24], id: \.self) { Text("\($0) hours").tag($0) }
+                }
             }
         } header: {
             Text("Notifications")
