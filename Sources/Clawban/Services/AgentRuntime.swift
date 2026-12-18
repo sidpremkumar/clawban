@@ -179,7 +179,10 @@ final class RuntimeRegistry: @unchecked Sendable {
     }
 
     /// Whether Rex runtime support is enabled. Always defaults to `false` until explicitly enabled (D1).
-    static func rexEnabled(defaults: UserDefaults = .standard, t3Installed: Bool = T3Client.isInstalled) -> Bool {
+    /// Views and the runtime lookup ask this on every update, so it reads one preference and nothing else: it once
+    /// took a `t3Installed` default of `T3Client.isInstalled`, a sandbox-checked file lookup evaluated on every call
+    /// and never used, which a profile of a board switch put at about a sixth of the main thread's busy time.
+    static func rexEnabled(defaults: UserDefaults = .standard) -> Bool {
         if defaults.object(forKey: rexEnabledKey) != nil {
             return defaults.bool(forKey: rexEnabledKey)
         }
@@ -188,11 +191,10 @@ final class RuntimeRegistry: @unchecked Sendable {
 
     /// Unified interactive runtime choice for a board (or unlinked board) across QuickTask, CardDetail, BoardView,
     /// and BoardSettingsSheet.
-    static func interactiveRuntime(for board: Board?, defaults: UserDefaults = .standard,
-                                   t3Installed: Bool = T3Client.isInstalled) -> AgentRuntimeKind {
+    static func interactiveRuntime(for board: Board?, defaults: UserDefaults = .standard) -> AgentRuntimeKind {
         if board?.rex != nil { return .rex }
         if board?.t3 != nil { return .t3 }
-        return rexEnabled(defaults: defaults, t3Installed: t3Installed) ? .rex : .t3
+        return rexEnabled(defaults: defaults) ? .rex : .t3
     }
 }
 
