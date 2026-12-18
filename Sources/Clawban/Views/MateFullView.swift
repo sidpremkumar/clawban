@@ -148,18 +148,23 @@ private struct MateThreadList: View {
                     ForEach(open) { m in
                         let p = Missions.progress(of: m, cards: cards, board: board)
                         let asks = !m.questions.isEmpty
-                        row(title: m.title, color: asks || m.phase == .approve ? Theme.amber : Theme.green,
+                        let waiting = YourTurnFocus.waitingCount(for: m, cards: cards, board: board)
+                        row(title: m.title, color: asks || m.phase == .approve || waiting > 0 ? Theme.amber : Theme.green,
                             detail: m.shownPhase.label + (p.total > 0 ? "  ·  \(p.done)/\(p.total)" : ""),
-                            badge: asks ? "asks" : m.phase == .approve ? "approve" : nil,
+                            badge: asks ? "asks" : m.phase == .approve ? "approve" : waiting > 0 ? "\(waiting) waiting" : nil,
                             isSelected: selected == m.id && agentCard == nil && !matesOpen,
                             mention: { Navigator.mention(missionID: m.id, boardID: board.id, store: store) }) { select(m.id) }
                     }
                     ForEach(store.agentChats(for: board.id), id: \.group) { entry in
                         section(entry.group.title).padding(.top, 10)
-                        ForEach(entry.ids, id: \.self) { id in
+                        let yourTurn = entry.group == .yourTurn
+                        let ids = yourTurn ? YourTurnFocus.order(entry.ids, card: { store.card($0) }, board: board) : entry.ids
+                        ForEach(ids, id: \.self) { id in
                             if let card = store.card(id), let agent = card.agent, agent.canChat {
                                 row(title: card.title, color: agent.tint(awaitingUser: board.awaitsUser(card)),
-                                    detail: card.linearIssue?.identifier, badge: nil, isSelected: agentCard == id,
+                                    detail: yourTurn ? YourTurnFocus.detail(for: card, on: board, now: .now)
+                                                     : card.linearIssue?.identifier,
+                                    badge: nil, isSelected: agentCard == id,
                                     mention: { Navigator.mention(id, boardID: board.id, store: store) }) {
                                     store.openAgentChat(cardID: id)
                                 }

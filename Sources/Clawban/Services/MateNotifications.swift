@@ -235,7 +235,9 @@ struct MateNotifications {
             let last = m.map { " — \"\(oneLine($0, limit: 1500))\"" } ?? ""
             return "agent finished" + last + ". Its run has ended, so it is doing nothing until someone messages it. "
                 + "Read it (`clawban_read_agent`) before deciding: the quote may be cut. If it ends with a plan, a proposal or "
-                + "questions for the user, it is waiting on them: bring it to them. If it stopped partway, saying what it "
+                + "questions for the user, it is waiting on them: bring it to them as an Inbox item whose summary is the one "
+                + "concrete thing they do next (\"Run terraform apply in monitoring/\"), since that line is what their "
+                + "\"Your Turn\" list shows. If it stopped partway, saying what it "
                 + "would do next, send it on with `clawban_send_to_agent`. Otherwise move the plan on"
         case .stopped(let s): return s == .missing ? "agent's thread is missing" : "agent stopped (\(s.rawValue))"
         case .prReady(let pr, let title):

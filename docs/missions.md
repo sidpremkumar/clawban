@@ -286,6 +286,22 @@ While that happens an item's notification waits (10 minutes after you last
 wrote about it), and once an item is resolved anywhere its notification is
 taken out of Notification Center.
 
+## Your Turn: what to do, and a nudge
+
+The sidebar's "Your Turn" group only says an agent finished and handed the work back (`Board.awaitsUser`). The mission
+and its mate say what to do about it (`YourTurnFocus`):
+
+- In the mate view, cards of missions come first, in mission order, then the rest; within each, the longest wait first.
+  A mission's row shows "N waiting" while any of its cards waits.
+- A row's second line is the stage ("S3"), the summary of the mate's open decision or action about the card, and how
+  long it has waited. With no ask yet it says "waiting for the mate's summary". The finish event tells the mate to make
+  that summary the one concrete thing the person does next.
+- The person gets their own macOS notification once a card has waited the chosen time (Settings → Notifications:
+  2, 4 (default), 8 or 24 hours) since the mate's ask, or the agent's finish when there is none, then daily, three at
+  most per wait, for up to a week. It stops when the agent runs again, the item is resolved or taken to the mate
+  (`discussedAt`, `userSpokeAt`), or the card moves to Done. Hands-off cards are left alone. What was sent is kept on the
+  agent (`CardAgent.reminder`). This is separate from `Nudger`, which only raises the wait with the mate.
+
 ## Wake-ups
 
 Clawban already polls PRs and watches threads, so the wake-up reuses that: when

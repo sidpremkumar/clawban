@@ -1238,6 +1238,7 @@ final class AgentMonitor {
         await recoverLostConnections()
         await sendInboxDigests()
         sendNudges()
+        sendUserReminders()
         await settleDoneCards()
         await settleFinishedMissionMates()
         if t3Targets.isEmpty, t3Reachable == nil, T3Client.isInstalled {
@@ -1533,6 +1534,39 @@ final class AgentMonitor {
             queueForMate(mate, Nudger.line(for: card, reason: due.reason, state: due.state,
                                            hasMinion: board.minion != nil, now: t))
             agent.nudge = due.state
+            updates.append((card.id, agent))
+        }
+        if !updates.isEmpty {
+            store.batch {
+                for (id, agent) in updates { store.setAgent(agent, for: id) }
+            }
+        }
+    }
+
+    @ObservationIgnored private var lastReminderCheck: Date?
+    /// Whether to remind the person about threads waiting on them, and after how long (Settings → Notifications).
+    @ObservationIgnored var userReminderDelay: () -> TimeInterval? = {
+        let d = UserDefaults.standard
+        guard d.object(forKey: YourTurnFocus.enabledKey) as? Bool ?? true else { return nil }
+        let hours = d.object(forKey: YourTurnFocus.hoursKey) as? Int ?? YourTurnFocus.defaultHours
+        return TimeInterval(max(1, hours)) * 3600
+    }
+
+    /// A macOS notification for each "Your Turn" card that has sat with the person too long (`YourTurnFocus`). Checked
+    /// at most every `Nudger.checkInterval`; each reminder is recorded on the card's agent.
+    func sendUserReminders() {
+        let t = now()
+        if let last = lastReminderCheck, t.timeIntervalSince(last) < Nudger.checkInterval { return }
+        lastReminderCheck = t
+        guard let after = userReminderDelay() else { return }
+        var updates: [(UUID, CardAgent)] = []
+        for card in store.cardsWithAgents {
+            guard var agent = card.agent, let bi = store.boardIndex(for: card.boardID) else { continue }
+            let board = store.storage.boards[bi]
+            guard let state = YourTurnFocus.reminderDue(card, on: board, now: t, after: after) else { continue }
+            let text = YourTurnFocus.reminderText(for: card, on: board, state: state, now: t)
+            postNotification(text.title, text.body, "your-turn-reminder-\(card.id.uuidString)", card.id, nil)
+            agent.reminder = state
             updates.append((card.id, agent))
         }
         if !updates.isEmpty {
