@@ -202,19 +202,19 @@ final class T3StoreBackwardCompatibilityTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let unlinked = Board(name: "Chores", columns: Board.personalColumns())
-        XCTAssertFalse(RuntimeRegistry.rexEnabled(defaults: defaults, t3Installed: true))
-        XCTAssertEqual(RuntimeRegistry.interactiveRuntime(for: unlinked, defaults: defaults, t3Installed: true), .t3)
+        XCTAssertFalse(RuntimeRegistry.rexEnabled(defaults: defaults))
+        XCTAssertEqual(RuntimeRegistry.interactiveRuntime(for: unlinked, defaults: defaults), .t3)
 
         defaults.set(true, forKey: RuntimeRegistry.rexEnabledKey)
-        XCTAssertEqual(RuntimeRegistry.interactiveRuntime(for: unlinked, defaults: defaults, t3Installed: true), .rex)
+        XCTAssertEqual(RuntimeRegistry.interactiveRuntime(for: unlinked, defaults: defaults), .rex)
 
         var t3Board = Board(name: "T3", columns: Board.personalColumns())
         t3Board.t3 = T3Link(projectID: "p1", projectTitle: "p", workspaceRoot: "/tmp")
-        XCTAssertEqual(RuntimeRegistry.interactiveRuntime(for: t3Board, defaults: defaults, t3Installed: true), .t3)
+        XCTAssertEqual(RuntimeRegistry.interactiveRuntime(for: t3Board, defaults: defaults), .t3)
 
         var rexBoard = Board(name: "Rex", columns: Board.personalColumns())
         rexBoard.rex = RexWorkspaceLink(repoPath: "/tmp", repoTitle: "tmp")
         defaults.set(false, forKey: RuntimeRegistry.rexEnabledKey)
-        XCTAssertEqual(RuntimeRegistry.interactiveRuntime(for: rexBoard, defaults: defaults, t3Installed: true), .rex)
+        XCTAssertEqual(RuntimeRegistry.interactiveRuntime(for: rexBoard, defaults: defaults), .rex)
     }
 }
