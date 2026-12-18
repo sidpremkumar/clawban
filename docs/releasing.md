@@ -30,6 +30,7 @@ Any of these promotes the newest beta on the next run of the release job:
 
 If the labelled PR changed the app, its own build is published first and then released. If it didn't (docs only),
 the newest existing beta is released. Check with `./scripts/ci-promote-plan.sh -v`.
+So a docs-only PR labelled `release` is the way to just bump stable to the newest beta without building anything.
 
 ## What happens on a push to main
 
