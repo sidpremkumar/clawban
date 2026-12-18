@@ -221,20 +221,24 @@ enum InboxActions {
         var spokeAbout: Set<String> = []
     }
 
-    /// The board's mate gets the items it hasn't heard about (`busyNote`) and the decisions and actions still open
-    /// (`stillOpenNote`); a mission's own mate gets every open decision and action, its mission's cards first, and
-    /// its question cards still waiting (`Missions.questionsNote`). So whichever mate the user answers in can settle
+    /// The board's mate gets the items it hasn't heard about (`busyNote`), the decisions and actions still open
+    /// (`stillOpenNote`), and every mission's waiting decisions (`Missions.boardQuestionsNote`, with or without a
+    /// minion); a mission's own mate gets every open decision and action, its mission's cards first, and its question
+    /// cards still waiting (`Missions.questionsNote`). So whichever mate the user answers in can settle
     /// what's asked elsewhere. Other threads get nothing.
     static func composerNote(board: Board, threadID: String?, cards: [Card]) -> ComposerNote {
         guard let threadID, !threadID.isEmpty else { return ComposerNote() }
         var note = ComposerNote()
         let open = board.openInbox
         if board.mate?.threadID == threadID {
-            guard board.minion != nil else { return note }
-            let fresh = open.filter { $0.digestedAt == nil }
-            note.text = busyNote(fresh, boardID: board.id, cards: cards)
-                + stillOpenNote(open.filter { $0.digestedAt != nil }, cards: cards)
-            note.firstTold = Set(fresh.map(\.id))
+            if board.minion != nil {
+                let fresh = open.filter { $0.digestedAt == nil }
+                note.text = busyNote(fresh, boardID: board.id, cards: cards)
+                    + stillOpenNote(open.filter { $0.digestedAt != nil }, cards: cards)
+                note.firstTold = Set(fresh.map(\.id))
+            }
+            // Missions' decisions show on the Board tab too, so the board's mate may hear the answer.
+            note.text += Missions.boardQuestionsNote(board)
         } else if let mission = board.mission(withMateThread: threadID) {
             let own = Set(cards.filter { $0.missionID == mission.id }.map(\.id))
             note.text = stillOpenNote(open, cards: cards, ownCards: own) + Missions.questionsNote(mission)
@@ -244,7 +248,7 @@ enum InboxActions {
     }
 
     /// The notes Clawban may append to a user's message, by their first line.
-    static var composerNoteMarkers: [String] { [busyNoteMarker, stillOpenMarker, Missions.questionsNoteMarker] }
+    static var composerNoteMarkers: [String] { [busyNoteMarker, stillOpenMarker, Missions.questionsNoteMarker, Missions.boardQuestionsNoteMarker] }
 
     static func label(_ card: Card) -> String {
         card.linearIssue.map { "\($0.identifier) \(card.title)" } ?? card.title

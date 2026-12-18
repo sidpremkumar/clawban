@@ -682,6 +682,48 @@ enum Missions {
             + "decision and the card goes away):\n" + lines.joined(separator: "\n")
     }
 
+    /// One mission's next waiting decision, as the Board tab shows it: where the user is looking is where they're asked.
+    struct WaitingAsk: Identifiable, Equatable {
+        var mission: Mission
+        var question: MissionQuestion
+        /// How many of the mission's decisions wait, this one included.
+        var waiting: Int
+        var id: UUID { question.id }
+    }
+
+    /// Each open mission's first waiting decision, in board order: the Board tab asks these in place, so a user in
+    /// the board's chat is asked there instead of having to find the mission's tab. One per mission, since a mission
+    /// asks one decision at a time.
+    static func waitingAsks(on board: Board) -> [WaitingAsk] {
+        board.allMissions.compactMap { m in
+            guard m.isOpen, m.phase != .proposed, let q = m.questions.first else { return nil }
+            return WaitingAsk(mission: m, question: q, waiting: m.questions.count)
+        }
+    }
+
+    /// The first line of the note Clawban appends to what the user sends the board's mate while missions' question
+    /// cards wait on them. The chat hides it from the user's bubble (`MateTranscript.stripInboxNote`).
+    static let boardQuestionsNoteMarker = "[Clawban] Mission decisions waiting"
+
+    /// Every open mission's waiting decisions, appended to the user's message to the board's mate: they're shown on
+    /// the Board tab too, so the user may answer one there in their own words, or ask the board's mate about it.
+    static func boardQuestionsNote(_ board: Board) -> String {
+        let open = board.allMissions.filter { $0.isOpen && $0.phase != .proposed && !$0.questions.isEmpty }
+        guard !open.isEmpty else { return "" }
+        var lines: [String] = []
+        for m in open {
+            for (i, q) in m.questions.enumerated() {
+                lines.append("- mission \"\(m.title)\" (id \(m.id.uuidString)) \(questionTag(i)) "
+                             + MateNotifications.oneLine(q.question, limit: 200))
+            }
+        }
+        return "\n\n\(boardQuestionsNoteMarker) on the user, shown as cards in this chat (don't re-ask them. If the "
+            + "message above answers one, record it with clawban_update_mission {mission: \"<id>\", decided: [{question: "
+            + "\"Q1\", answer: their words}]}: Clawban passes it to that mission's mate and the card goes away. If they "
+            + "ask about one, help them decide; the mission's mate has the detail, reach it with "
+            + "clawban_tell_mission_mate):\n" + lines.joined(separator: "\n")
+    }
+
     /// The stages as the mate and the reviewer read them.
     static func stageList(_ m: Mission) -> String {
         m.stages.enumerated().map { i, st in "\(Mission.stageTag(i)) \(st.title)" }.joined(separator: "; ")
