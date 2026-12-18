@@ -135,4 +135,21 @@ final class MatePanelStateTests: XCTestCase {
         store.deleteBoard(board.id)
         XCTAssertTrue(stateFired && widthFired, "Deleting a board notifies both parts")
     }
+
+    func testMentionShowsAChatWithAComposer() {
+        var onMates = MatePanelState(); onMates.matesOpen = true
+        onMates.showComposerForMention()
+        XCTAssertFalse(onMates.matesOpen, "The message board has no mention composer: the chat replaces it")
+
+        for tab in [MatePanelTab.canvas, .inbox] {
+            var state = MatePanelState(); state.tab = tab
+            state.showComposerForMention()
+            XCTAssertEqual(state.tab, .chat)
+        }
+
+        var minion = MatePanelState(); minion.tab = .minion; minion.matesOpen = true
+        minion.showComposerForMention()
+        XCTAssertEqual(minion.tab, .minion, "The Minion tab has its own composer")
+        XCTAssertTrue(minion.matesOpen, "The Chat tab's Mates view is left as it was")
+    }
 }

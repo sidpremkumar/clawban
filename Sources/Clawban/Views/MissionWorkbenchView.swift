@@ -91,6 +91,10 @@ struct MissionWorkbenchView: View {
             activeQuestionID = nil
             userChatExpanded = nil
         }
+        // A mention is waiting (⌘-click in the sidebar): the drawer's composer takes it once the chat is open.
+        .onChange(of: store.mateMentionRequest, initial: true) { _, request in
+            if request != nil, !chatExpanded { withAnimation(Theme.snappy) { userChatExpanded = true } }
+        }
         .onAppear { installNumberKeyShortcuts() }
         .onDisappear {
             removeNumberKeyShortcuts()

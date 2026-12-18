@@ -38,6 +38,7 @@ final class CommandKey {
 /// Holding ⌘ over a card while the mate panel is open fades in "Click to add to the chat".
 struct MateMentionHint: ViewModifier {
     var active: Bool
+    var cornerRadius: CGFloat = 9
     @State private var hovering = false
 
     func body(content: Content) -> some View {
@@ -48,8 +49,8 @@ struct MateMentionHint: ViewModifier {
             .overlay {
                 if show {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 9).fill(Theme.card.opacity(0.88))
-                        RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.accent.opacity(0.7), lineWidth: 1.5)
+                        RoundedRectangle(cornerRadius: cornerRadius).fill(Theme.card.opacity(0.88))
+                        RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(Theme.accent.opacity(0.7), lineWidth: 1.5)
                         Label("Click to add to the chat", systemImage: "at")
                             .uiFont(size: 12.5, weight: .semibold)
                             .foregroundStyle(Theme.accent)
@@ -116,9 +117,7 @@ extension Navigator {
     }
 
     private static func showChat(boardID: UUID, store: AppStore) {
-        if store.matePanel(for: boardID).tab == .canvas {
-            store.updateMatePanel(for: boardID) { $0.tab = .chat }
-        }
+        store.updateMatePanel(for: boardID) { $0.showComposerForMention() }
     }
 }
 

@@ -36,6 +36,13 @@ struct MatePanelState: Codable, Equatable {
         if filterMissionID != nil { filterMissionID = id }
     }
 
+    /// Puts a conversation with a composer on show, so a ⌘-clicked card or mission can be mentioned in it: the Canvas
+    /// and Inbox tabs and the Mates message board have none (the Minion tab does).
+    mutating func showComposerForMention() {
+        if tab == .canvas || tab == .inbox { tab = .chat }
+        if tab == .chat { matesOpen = false }
+    }
+
     /// Clears the filter when its mission isn't one of `open` any more (done, cancelled or gone).
     mutating func dropFilter(unlessIn open: Set<UUID>) {
         if let f = filterMissionID, !open.contains(f) { filterMissionID = nil }
