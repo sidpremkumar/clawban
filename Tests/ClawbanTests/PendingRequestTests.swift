@@ -176,6 +176,39 @@ final class PendingRequestTests: XCTestCase {
         ])
     }
 
+    func testAnswerFallsBackToAMessageWhenT3ClosedTheSession() async throws {
+        let sent = Sent()
+        var r = responder(sent)
+        r.answer = { _, _, _ in
+            throw T3Error(message: "Provider session provider-session:x:thread:mcp%3Aabc:1 was not found.")
+        }
+        r.message = { t, m in sent.calls.append("message \(t) \(m)") }
+        try await r.send(.answers(["q1": "dev"]), to: try request("user_input_request", question), threadID: "t-1")
+        XCTAssertEqual(sent.calls, ["message t-1 My answer to your question \"Deploy to which env?\": dev"])
+    }
+
+    func testOtherAnswerFailuresStillThrowAndSendNoMessage() async throws {
+        let sent = Sent()
+        var r = responder(sent)
+        r.answer = { _, _, _ in throw T3Error(message: "T3 Code isn't running.") }
+        r.message = { t, m in sent.calls.append("message \(t) \(m)") }
+        do {
+            try await r.send(.answers(["q1": "dev"]), to: try request("user_input_request", question), threadID: "t-1")
+            XCTFail("error swallowed")
+        } catch {}
+        XCTAssertEqual(sent.calls, [])
+    }
+
+    func testFallbackMessageListsEveryQuestionWithItsAnswer() throws {
+        let q = try XCTUnwrap(UserQuestions(payload: [
+            "requestId": "r", "questions": [
+                ["id": "a", "question": "Which steps?", "multiSelect": true, "options": [["label": "x"], ["label": "y"]]],
+                ["id": "b", "question": "Drop cut 1?", "multiSelect": false, "options": [["label": "no"]]],
+            ]]))
+        XCTAssertEqual(T3RequestResponder.fallbackMessage(q, answers: ["a": ["x", "y"], "b": "no"]),
+                       "My answers to your questions:\n\nQ: Which steps?\nA: x, y\n\nQ: Drop cut 1?\nA: no")
+    }
+
     func testEmptySecretAndMismatchedAnswersAreRefused() async throws {
         let sent = Sent()
         let r = responder(sent)

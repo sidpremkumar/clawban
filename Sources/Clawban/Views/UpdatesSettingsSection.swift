@@ -33,7 +33,7 @@ struct UpdatesSettingsSection: View {
                     .uiFont(.caption).foregroundStyle(.secondary)
             }
         } header: {
-            Text("Updates")
+            SettingsHeader(.updates)
         }
     }
 }
