@@ -285,6 +285,12 @@ final class AppStore {
         return matePanels[boardID]?.fullView ?? false
     }
 
+    /// Whether the Shipping Yard covers the board: its mate takes the window (`MatePanelState.fullView`), which it
+    /// only can once the board has a mate.
+    func showsShippingYard(_ board: Board) -> Bool {
+        board.mate != nil && matePanelFullView(for: board.id)
+    }
+
     /// The mission the board shows only the cards of, if any (read by the canvas slots and the next bar).
     func matePanelFilterMissionID(for boardID: UUID) -> UUID? {
         panelSignals(for: boardID).filter.track()

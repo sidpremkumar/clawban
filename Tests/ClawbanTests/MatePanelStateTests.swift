@@ -180,4 +180,17 @@ final class MatePanelStateTests: XCTestCase {
         XCTAssertTrue(store.matePanelIsOpen(for: one.id))
         XCTAssertFalse(store.matePanelIsOpen(for: two.id))
     }
+
+    /// The board under the Shipping Yard isn't built, so this must say exactly when the Yard covers it.
+    func testTheShippingYardCoversABoardOnlyInFullViewWithAMate() {
+        let store = makeStore()
+        var b = store.addBoard(Board(name: "Yard", columns: Board.personalColumns()))
+        store.updateMatePanel(for: b.id) { $0.fullView = true }
+        XCTAssertFalse(store.showsShippingYard(b), "no mate: the board shows")
+        b.mate = MateLink(threadID: "mate")
+        store.updateBoard(b)
+        XCTAssertTrue(store.showsShippingYard(b))
+        store.updateMatePanel(for: b.id) { $0.fullView = false }
+        XCTAssertFalse(store.showsShippingYard(b), "back to the board")
+    }
 }
