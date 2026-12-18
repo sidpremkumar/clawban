@@ -166,4 +166,18 @@ final class MatePanelStateTests: XCTestCase {
         store.matePanelOpen = false
         XCTAssertFalse(store.matePanelIsSlidingIn(board.id))
     }
+
+    func testABoardsOwnOpenStateDoesNotDependOnTheSelectedBoard() {
+        let store = makeStore()
+        let one = store.addBoard(Board(name: "One", columns: Board.personalColumns()))
+        let two = store.addBoard(Board(name: "Two", columns: Board.personalColumns()))
+        store.selectedBoardID = one.id
+        store.matePanelOpen = true
+        var changed = false
+        withObservationTracking { _ = store.matePanelIsOpen(for: one.id) } onChange: { changed = true }
+        store.selectedBoardID = two.id
+        XCTAssertFalse(changed, "switching boards must not invalidate a card's read of its own board's panel")
+        XCTAssertTrue(store.matePanelIsOpen(for: one.id))
+        XCTAssertFalse(store.matePanelIsOpen(for: two.id))
+    }
 }
