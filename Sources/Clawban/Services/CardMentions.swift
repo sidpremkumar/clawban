@@ -165,3 +165,71 @@ enum MissionMentions {
         return "[\(safe)](\(DeepLink.mission(mission.id).string))"
     }
 }
+
+/// `@`-mentions of another board or one of its canvases, for chats whose agent can ask that board's mate
+/// (`clawban_ask_board_mate`) or read the canvas (`clawban_canvas_get`).
+/// References are `[Board: Name](clawban://board/<id>)` and `[Canvas: Title](clawban://canvas/<board id>/<canvas id>)`.
+enum BoardMentions {
+    struct Match: Identifiable {
+        enum Kind { case board, canvas }
+        var kind: Kind
+        var board: Board
+        var canvas: MateCanvas?
+        var id: String { kind == .board ? "board-\(board.id)" : "canvas-\(board.id)-\(canvas?.id ?? "")" }
+        var reference: String {
+            if let canvas { return BoardMentions.reference(for: canvas, on: board) }
+            return BoardMentions.reference(for: board)
+        }
+    }
+
+    /// Boards (other than `excluding`) and their canvases matching `query`, boards first. An empty query lists nothing:
+    /// these rows only appear once the user types something, so they don't crowd out cards and missions.
+    static func search(_ boards: [Board], query: String, excluding: UUID? = nil, limit: Int = 3) -> [Match] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !q.isEmpty else { return [] }
+        let words = q.split(separator: " ").map(String.init)
+        func score(_ title: String) -> Int? {
+            let t = title.lowercased()
+            if t.hasPrefix(q) { return 1 }
+            if words.allSatisfy({ t.contains($0) }) { return 2 }
+            return nil
+        }
+        var boardHits: [(Int, Match)] = []
+        var canvasHits: [(Int, Match)] = []
+        for b in boards where b.id != excluding {
+            if let s = score(b.name) { boardHits.append((s, Match(kind: .board, board: b))) }
+            for c in b.boardCanvases {
+                if let s = score(c.title) { canvasHits.append((s, Match(kind: .canvas, board: b, canvas: c))) }
+            }
+        }
+        let sort = { (a: (Int, Match), b: (Int, Match)) in a.0 < b.0 }
+        return (boardHits.sorted(by: sort).prefix(limit) + canvasHits.sorted(by: sort).prefix(limit)).map(\.1)
+    }
+
+    private static func label(_ kind: String, _ name: String) -> String {
+        let one = MateNotifications.oneLine(name, limit: 60)
+        return (kind + ": " + one).replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
+    }
+
+    static func reference(for board: Board) -> String {
+        "[\(label("Board", board.name))](\(DeepLink.board(board.id).string))"
+    }
+
+    static func reference(for canvas: MateCanvas, on board: Board) -> String {
+        "[\(label("Canvas", canvas.title))](\(canvasURL(canvasID: canvas.id, boardID: board.id)))"
+    }
+
+    static func canvasURL(canvasID: String, boardID: UUID) -> String {
+        let enc = canvasID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? canvasID
+        return "clawban://canvas/\(boardID.uuidString)/\(enc)"
+    }
+
+    /// The board and canvas ids in a `clawban://canvas/<board id>/<canvas id>` link.
+    static func parseCanvasLink(_ raw: String) -> (boardID: UUID, canvasID: String)? {
+        guard let url = URL(string: raw.trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme?.lowercased() == DeepLink.scheme,
+              url.host?.lowercased() == "canvas" else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard parts.count == 2, let board = UUID(uuidString: parts[0]) else { return nil }
+        return (board, parts[1])
+    }
+}
