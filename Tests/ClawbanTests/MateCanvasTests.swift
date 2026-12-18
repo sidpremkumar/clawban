@@ -225,6 +225,31 @@ final class MateCanvasTests: XCTestCase {
         withExtendedLifetime(delegate) {}
     }
 
+    func testLineChartDrawsAtItsRealWidthAndShowsAHoverTooltip() async throws {
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let html = """
+        <div id="c" style="width:300px"></div>
+        <script>clawban.chart.line('#c',{columns:['time','a','b'],rows:[[1000,1,5],[2000,3,6],[3000,2,4]]});</script>
+        """
+        let loaded = expectation(description: "loaded")
+        let delegate = LoadDelegate { loaded.fulfill() }
+        web.navigationDelegate = delegate
+        web.loadHTMLString(CanvasHTML.document(for: html), baseURL: nil)
+        await fulfillment(of: [loaded], timeout: 10)
+        try await Task.sleep(for: .milliseconds(300))
+        let width = try await web.evaluateJavaScript("document.querySelector('#c svg').viewBox.baseVal.width") as? Double
+        XCTAssertEqual(try XCTUnwrap(width), 300, accuracy: 1, "Drawn at the card's width, not scaled down from 720")
+        _ = try await web.evaluateJavaScript("""
+        (function(){var s=document.querySelector('#c svg'),r=s.getBoundingClientRect();
+        s.dispatchEvent(new MouseEvent('mousemove',{clientX:r.left+r.width/2,clientY:r.top+20}));return 1})()
+        """)
+        let shown = try await web.evaluateJavaScript("document.querySelector('#c .cb-tip').style.display") as? String
+        XCTAssertEqual(shown, "", "Hovering shows the tooltip")
+        let rows = try await web.evaluateJavaScript("document.querySelectorAll('#c .cb-tip div').length") as? Int
+        XCTAssertEqual(rows, 2, "One row per series")
+        withExtendedLifetime(delegate) {}
+    }
+
     private final class LoadDelegate: NSObject, WKNavigationDelegate {
         let done: () -> Void
         init(_ done: @escaping () -> Void) { self.done = done }
