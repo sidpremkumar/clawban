@@ -17,6 +17,9 @@ struct T3RequestResponder {
     var answer: (_ threadID: String, _ requestID: String, _ answers: [String: Any]) async throws -> Void
     /// `secret` nil declines. Implementations must never log or keep the value.
     var secret: (_ threadID: String, _ turnItemID: String, _ secret: String?) async throws -> Void
+    /// Sends the thread a plain message. Used when T3 has already closed the session a question belongs to, so the
+    /// answer can't be delivered as an answer.
+    var message: (_ threadID: String, _ message: String) async throws -> Void = { _, _ in }
 
     /// T3 itself, connecting Clawban to T3 first if it isn't (as Settings → T3 Code does).
     static let live = T3RequestResponder(
@@ -31,6 +34,10 @@ struct T3RequestResponder {
         secret: { thread, item, secret in
             try await connectIfNeeded()
             try await T3Server.answerSecret(threadID: thread, turnItemID: item, secret: secret)
+        },
+        message: { thread, text in
+            try await connectIfNeeded()
+            try await T3Server.sendNow(threadID: thread, message: text)
         })
 
     /// `-demo`: nothing leaves the app.
@@ -45,7 +52,13 @@ struct T3RequestResponder {
         case (.approval(let a), .decision(let option, let feedback)):
             try await decide(threadID, a.requestID, option.decision, option.declines ? feedback : nil)
         case (.question(let q), .answers(let answers)):
-            try await answer(threadID, q.requestID, answers)
+            do {
+                try await answer(threadID, q.requestID, answers)
+            } catch where Self.isSessionGone(error) {
+                // T3 closed the agent's session (idle release, restart) while the question was open, so the
+                // question can no longer be answered. A message starts a fresh session and carries the same answer.
+                try await message(threadID, Self.fallbackMessage(q, answers: answers))
+            }
         case (.secret(let s), .secret(let secret)):
             let value = secret?.trimmingCharacters(in: .whitespacesAndNewlines)
             if let value, value.isEmpty { throw T3Error(message: "Enter the secret first.") }
@@ -53,6 +66,29 @@ struct T3RequestResponder {
         default:
             throw T3Error(message: "This request can only be answered in T3.")
         }
+    }
+
+    /// T3's refusal when the session a request belongs to has been closed: "Provider session … was not found."
+    static func isSessionGone(_ error: Error) -> Bool {
+        let text = error.localizedDescription.lowercased()
+        return text.contains("provider session") && text.contains("not found")
+    }
+
+    /// The answer as a message: each question with what was picked or typed, in the order asked.
+    static func fallbackMessage(_ q: UserQuestions, answers: [String: Any]) -> String {
+        let lines = q.questions.compactMap { question -> String? in
+            let value: String
+            if let list = answers[question.id] as? [String] { value = list.joined(separator: ", ") }
+            else if let text = answers[question.id] as? String { value = text }
+            else { return nil }
+            return "Q: \(question.text)\nA: \(value)"
+        }
+        if lines.count == 1, q.questions.count == 1 {
+            let only = q.questions[0]
+            let a = lines[0].components(separatedBy: "\nA: ").dropFirst().joined(separator: "\nA: ")
+            return "My answer to your question \"\(only.text)\": \(a)"
+        }
+        return "My answers to your questions:\n\n" + lines.joined(separator: "\n\n")
     }
 
     private static func connectIfNeeded() async throws {
