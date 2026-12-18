@@ -344,6 +344,14 @@ final class AppStore {
     }
 
     /// Whether the selected board's mate panel is open. Tracks only `isOpen` for the selected board.
+    /// Whether `boardID`'s mate panel is open. Tracks only that board's open state, not which board is selected: a
+    /// card reads this for its own board, so switching boards doesn't re-evaluate every card on screen (it cut card
+    /// row re-evaluations during switches to a third).
+    func matePanelIsOpen(for boardID: UUID) -> Bool {
+        panelSignals(for: boardID).isOpen.track()
+        return matePanels[boardID]?.isOpen ?? false
+    }
+
     var matePanelOpen: Bool {
         get {
             guard let id = selectedBoardID else { return false }

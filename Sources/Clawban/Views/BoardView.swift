@@ -1026,7 +1026,7 @@ struct CardRowView: View {
                 .padding(.bottom, isDragged ? 0 : BoardDragController.spacing)
                 .transition(.asymmetric(insertion: .scale(scale: 0.94).combined(with: .opacity),
                                         removal: .scale(scale: 0.94).combined(with: .opacity)))
-                .modifier(MateMentionHint(active: !floating && store.matePanelOpen))
+                .modifier(MateMentionHint(active: !floating && store.matePanelIsOpen(for: board.id)))
                 .onTapGesture {
                     guard store.editingTitleCardID != cardID else { return }
                     // ⌘-click with the mate panel open: mention the card in the chat instead of opening it.
