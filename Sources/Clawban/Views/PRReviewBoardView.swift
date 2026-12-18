@@ -154,6 +154,7 @@ private struct PRQueueSidebar: View {
         return Dictionary(grouping: shown, by: { $0.key.repo }).map { repo, rows in
             (repo, rows.sorted {
                 let a = order.firstIndex(of: PRQueueSection.of($0)) ?? 0, b = order.firstIndex(of: PRQueueSection.of($1)) ?? 0
+                if $0.viewerReviewed != $1.viewerReviewed { return !$0.viewerReviewed }
                 return a != b ? a < b : ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast)
             })
         }.sorted { $0.repo.lowercased() < $1.repo.lowercased() }
@@ -318,6 +319,7 @@ private struct PRQueueRow: View {
                 HStack(spacing: 6) {
                     Text("\(pr.key.name) #\(pr.key.number)").lineLimit(1)
                     Spacer(minLength: 0)
+                    if pr.viewerReviewed { Label("Reviewed", systemImage: "checkmark").labelStyle(.titleAndIcon) }
                     if pr.comments > 0 {
                         Label("\(pr.comments)", systemImage: "text.bubble").labelStyle(.titleAndIcon)
                     }
@@ -342,6 +344,7 @@ private struct PRQueueRow: View {
                 }
             }
         }
+        .opacity(pr.viewerReviewed && !isSelected ? 0.45 : 1)
         .padding(.horizontal, 10).padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 7).fill(isSelected ? Theme.sidebarRowSelected : hovering ? Theme.sidebarRowHover : .clear))

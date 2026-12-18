@@ -48,6 +48,8 @@ enum PRReviewClient {
         repository { nameWithOwner }
         comments { totalCount }
         labels(first: 6) { nodes { name color } }
+        viewerLatestReview { state }
+        viewerLatestReviewRequest { id }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
     """
 
@@ -69,6 +71,8 @@ enum PRReviewClient {
           author { login avatarUrl }
           labels(first: 20) { nodes { name color } }
           reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login avatarUrl } ... on Team { name } } } }
+          viewerLatestReview { state }
+          viewerLatestReviewRequest { id }
           latestReviews(first: 30) { nodes { state author { login avatarUrl } } }
           comments(first: 100) { totalCount nodes { id body bodyHTML createdAt url author { login avatarUrl } } }
           reviews(first: 100) { nodes { id state body bodyHTML submittedAt url author { login avatarUrl } } }
