@@ -168,6 +168,16 @@ struct PRCheck: Identifiable, Hashable {
     var duration: TimeInterval?
 }
 
+/// One reviewer on a PR: still asked (`REQUESTED`), or what their latest review said (`APPROVED`, `CHANGES_REQUESTED`,
+/// `COMMENTED`, `DISMISSED`).
+struct PRReviewerState: Hashable, Identifiable {
+    var person: PRPerson
+    var state: String
+    var isTeam = false
+    var id: String { (isTeam ? "team:" : "") + person.login }
+    var isRequested: Bool { state == "REQUESTED" }
+}
+
 struct PRLabel: Hashable {
     var name: String
     var colorHex: String
@@ -222,6 +232,8 @@ struct PRDetail: Hashable {
     var threads: [PRThread]
     var checks: [PRCheck]
     var viewer: String
+    /// Everyone asked to review or who has: a pending request, else their latest verdict.
+    var reviewerStates: [PRReviewerState] = []
     var fetchedAt: Date = .now
 
     var failing: Int { checks.filter { $0.outcome == .failed }.count }
@@ -347,6 +359,16 @@ enum PRReviewParsing {
             if let p = person(r) { return p }
             return (r["name"] as? String).map { PRPerson(login: $0, avatarURL: nil) }
         }
+        var states: [PRReviewerState] = nodes(pr["reviewRequests"]).compactMap {
+            guard let r = $0["requestedReviewer"] as? [String: Any] else { return nil }
+            if let p = person(r) { return PRReviewerState(person: p, state: "REQUESTED") }
+            return (r["name"] as? String).map { PRReviewerState(person: PRPerson(login: $0, avatarURL: nil), state: "REQUESTED", isTeam: true) }
+        }
+        for r in nodes(pr["latestReviews"]) {
+            guard let p = person(r["author"]), let st = r["state"] as? String, st != "PENDING",
+                  !states.contains(where: { $0.person.login == p.login }) else { continue }
+            states.append(PRReviewerState(person: p, state: st))
+        }
         let labels = nodes(pr["labels"]).compactMap { l -> PRLabel? in
             guard let n = l["name"] as? String else { return nil }
             return PRLabel(name: n, colorHex: (l["color"] as? String) ?? "888888")
@@ -357,7 +379,7 @@ enum PRReviewParsing {
             headRef: (pr["headRefName"] as? String) ?? "", headSHA: (pr["headRefOid"] as? String) ?? "",
             mergeable: (pr["mergeable"] as? String) ?? "UNKNOWN", mergeState: (pr["mergeStateStatus"] as? String) ?? "UNKNOWN",
             canMergeAsAdmin: (pr["viewerCanMergeAsAdmin"] as? Bool) ?? false, labels: labels, reviewers: reviewers,
-            timeline: timeline, threads: threads, checks: checks, viewer: viewer)
+            timeline: timeline, threads: threads, checks: checks, viewer: viewer, reviewerStates: states)
     }
 
     /// One entry of `statusCheckRollup.contexts`: a check run or a legacy commit status (both kinds count).

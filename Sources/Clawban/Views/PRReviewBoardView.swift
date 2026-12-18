@@ -59,14 +59,15 @@ struct PRReviewBoardView: View {
                 PRDetailView(board: board, key: key, model: model)
                     .id(key.id)
                     .frame(maxWidth: .infinity)
-                if config.showsChat {
-                    Rectangle().fill(Theme.hairline).frame(width: 1)
-                    PRChatPane(board: board, key: key, model: model, openBoardSettings: openBoardSettings)
-                        .id(key.id)
-                        .frame(width: 400)
-                }
             } else {
                 emptyState.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            // A review buddy is a chat in its own right, so the column stays when no PR is open.
+            if config.showsChat, selected != nil || config.shownBuddy != nil {
+                Rectangle().fill(Theme.hairline).frame(width: 1)
+                PRChatPane(board: board, key: selected, model: model, openBoardSettings: openBoardSettings)
+                    .id(config.shownBuddy?.id.uuidString ?? selected?.id ?? "chat")
+                    .frame(width: 400)
             }
         }
         .background(Theme.canvas)
@@ -155,7 +156,7 @@ private struct PRQueueSidebar: View {
                         Text(b.emoji)
                         Text(b.name).lineLimit(1)
                         Spacer()
-                        Text("\(b.prs.count) PR\(b.prs.count == 1 ? "" : "s")").uiFont(.caption).foregroundStyle(Theme.textFaint)
+                        Text(b.prs.isEmpty ? "" : "\(b.prs.count) PR\(b.prs.count == 1 ? "" : "s")").uiFont(.caption).foregroundStyle(Theme.textFaint)
                     }
                     .uiFont(.callout)
                     .padding(.horizontal, 10).padding(.vertical, 5)

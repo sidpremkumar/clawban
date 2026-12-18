@@ -42,12 +42,19 @@ Try it without touching real data: `open Clawban.app --args -demo -demo-review` 
 Syntax highlighting, split diffs, mermaid diagrams in descriptions, a worktree at the PR's head for the chat, and
 clickable `path:line` citations in the chat.
 
-## Review buddies
+## Chat and review buddies
 
-A review buddy is a named T3 thread (with an emoji) you keep for a whole project's reviews instead of starting a thread per PR.
-Make one from the chat column's ⋯ menu → New Review Buddy…, or switch between "this PR's own thread" and any buddy in the same menu.
-Buddies are listed under "Review buddies" in the queue sidebar; click one to talk to it.
+The chat column never starts anything on its own. With no chat chosen it asks: keep going with a review buddy, make a new
+one, or start a chat just for the open PR (its prompt buttons send the PR to T3 with your question).
 
-- A buddy can be attached to many PRs, and a PR can have several buddies. Attaching sends the buddy a one-time message with the PR's
-  description, files and open threads; "Attach" appears above the chat when the buddy hasn't seen the open PR.
-- Detach, or remove a buddy from the board, from the ⋯ menu. Removing only forgets it here: the T3 thread stays in T3 Code.
+A **review buddy** is a named T3 thread (with an emoji) you keep for a whole project's reviews instead of a thread per PR.
+It follows you from PR to PR and also works with no PR open: just talk to it. Creating one only names the chat; it reviews
+nothing. "Bring it into this chat" puts a link to the open PR in the message box (you press send), so one buddy can discuss
+many PRs and a PR can come up in many buddies. Buddies are listed in the queue sidebar; the chat column's ⋯ menu switches
+between a PR's own chat and any buddy. Removing a buddy only forgets it here: its T3 thread stays in T3 Code.
+
+## Reviewers
+
+Under the labels, every reviewer is a chip: asked (clock), approved, asked for changes, or commented. Click a chip to
+re-request a review (or ask again), remove a pending request, or open the profile. The plus asks someone new: pick from
+the people who can review in that repo, or type a GitHub login and press return.

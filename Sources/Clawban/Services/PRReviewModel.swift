@@ -200,6 +200,28 @@ final class PRReviewModel {
     }
 
     @discardableResult
+    func requestReviewers(_ key: PRKey, logins: [String]) async -> Bool {
+        await perform(key, success: logins.count == 1 ? "Review requested from \(logins[0])." : "Review requested.") {
+            try await PRReviewClient.requestReviewers(key, logins: logins, gh: gh)
+        }
+    }
+
+    @discardableResult
+    func removeReviewer(_ key: PRKey, login: String) async -> Bool {
+        await perform(key, success: "Removed the request to \(login).") {
+            try await PRReviewClient.removeReviewers(key, logins: [login], gh: gh)
+        }
+    }
+
+    /// Who can be asked, per repo, read once and kept.
+    private(set) var assignable: [String: [PRPerson]] = [:]
+
+    func loadAssignable(_ repo: String) async {
+        guard assignable[repo] == nil else { return }
+        assignable[repo] = (try? await PRReviewClient.assignableUsers(repo: repo, gh: gh)) ?? []
+    }
+
+    @discardableResult
     func rerun(_ key: PRKey, check: PRCheck) async -> Bool {
         guard let url = check.url else { return false }
         return await perform(key, success: "Rerunning the failed jobs.") { try await PRReviewClient.rerunFailed(runURL: url, gh: gh) }
@@ -246,21 +268,19 @@ enum PRReviewChat {
         return p
     }
 
-    /// The first message of a review buddy's thread: who it is, with no PR yet (PRs are attached afterwards).
+    /// The first message of a review buddy's thread. It names the chat and sets the ground rules, and starts no review:
+    /// PRs come in only when I bring one in.
     static func buddyOpening(name: String, repo: String?) -> String {
         """
-        You are "\(name)", my long-running review buddy\(repo.map { " for \($0)" } ?? ""). I'll attach pull requests to you one at a \
-        time, sometimes several at once; each arrives as a message starting "Attached PR". Remember what you learn about \
-        the project, its conventions and earlier PRs, and say which PR you mean when more than one is attached. \
-        Read-only: do not edit files, commit, push, or comment on a PR yourself; tell me what you find and I'll act on it.
-        When you point at code, write it as `path:line` so I can jump to it. Reply "Ready." to this message.
+        This is a long-running chat called "\(name)"\(repo.map { ", mostly for reviewing PRs in \($0)" } ?? ""). \
+        I'll bring PRs in when I want to, and sometimes just talk. Don't start reviewing anything until I ask. \
+        Read-only: don't edit files, commit, push, or comment on a PR yourself. Reply with just "Ready."
         """
     }
 
-    /// The message that attaches a PR to a buddy that is already running.
-    static func attachMessage(detail: PRDetail, files: [PRFile]) -> String {
-        "Attached PR. " + opening(detail: detail, files: files, question: "Note it for now; I'll ask about it next.")
-            .replacingOccurrences(of: "You are helping me review a GitHub pull request. ", with: "")
+    /// What "Bring this PR into the chat" puts in the composer (I send it myself).
+    static func pullReference(_ s: PRSummary) -> String {
+        "\(s.key.repo)#\(s.key.number) “\(MateNotifications.oneLine(s.title, limit: 80))” (\(s.key.url))"
     }
 
     static func fileReference(_ path: String) -> String { "`\(path)`" }
