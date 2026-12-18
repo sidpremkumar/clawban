@@ -47,13 +47,18 @@ final class CommandKey {
 struct MateMentionHint: ViewModifier {
     var active: Bool
     var cornerRadius: CGFloat = 9
+    /// Lets a view that also wants to know about hover share this one tracker instead of adding a second.
+    var onHoverChange: ((Bool) -> Void)? = nil
     @State private var hovering = false
 
     func body(content: Content) -> some View {
         // `hovering` first: cards the pointer isn't on never read the ⌘ state, so pressing ⌘ redraws one card.
         let show = active && hovering && CommandKey.shared.isDown
         return content
-            .onHover { h in if active || !h { hovering = h } }
+            .onHover { h in
+                onHoverChange?(h)
+                if active || !h { hovering = h }
+            }
             .overlay {
                 if show {
                     ZStack {

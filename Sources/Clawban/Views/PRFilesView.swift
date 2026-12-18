@@ -17,7 +17,9 @@ struct PRFilesView: View {
     private struct ScrollRequest: Equatable { var path: String; var token = UUID() }
     /// A plain VStack builds every row it is given (LazyVStack is banned in this app), so only this many diff lines
     /// start unfolded; the rest of the files start folded and open on click.
-    private static let initialLineBudget = 1500
+    private static let initialLineBudget = 600
+    /// A file bigger than this never opens by itself (a huge or wholly deleted file would build thousands of rows at once).
+    private static let maxAutoOpenLines = 300
 
     private var files: [PRFile] { model.files(key) }
     private var viewed: Set<String> { Set(board.review?.viewed?[key.id] ?? []) }
@@ -85,7 +87,7 @@ struct PRFilesView: View {
         var budget = Self.initialLineBudget
         for f in files where !viewed.contains(f.path) {
             let size = f.additions + f.deletions + 12
-            guard budget - size >= 0 || open.isEmpty else { continue }
+            guard size <= Self.maxAutoOpenLines, budget - size >= 0 else { continue }
             budget -= size
             open.insert(f.path)
         }
@@ -295,7 +297,8 @@ private struct PRFileDiffView: View {
     @State private var lastClicked: (side: String, line: Int)?
 
     /// A plain VStack builds every row it is given (LazyVStack is banned in this app), so a long diff shows in steps.
-    private static let initialLimit = 500
+    private static let initialLimit = 200
+    private static let step = 300
 
     private var threads: [PRThread] { detail.threads.filter { $0.path == file.path } }
     private var drafts: [PRDraftComment] { (model.drafts[key.id] ?? []).filter { $0.path == file.path } }
@@ -315,7 +318,11 @@ private struct PRFileDiffView: View {
         .task(id: "\(file.path)\(file.patch?.count ?? 0)\(isOpen)") {
             guard isOpen else { return }
             if lines.isEmpty || file.patch?.count != nil {
-                lines = PRDiff.parse(file.patch ?? "")
+                // Parsing a big patch is off the main thread, so opening a PR never freezes the window.
+                let patch = file.patch ?? ""
+                let parsed = await Task.detached(priority: .userInitiated) { PRDiff.parse(patch) }.value
+                guard !Task.isCancelled else { return }
+                lines = parsed
                 limit = Self.initialLimit
                 composing = nil
             }
@@ -333,7 +340,7 @@ private struct PRFileDiffView: View {
 
     private func jump(to line: Int) {
         if let row = lines.first(where: { $0.anchor?.side == "RIGHT" && $0.anchor?.line == line }) {
-            if row.id >= limit { limit = row.id + 200 }
+            if row.id >= limit { limit = row.id + Self.step }
             scrollTo(rowID(row))
         }
         model.jumpLine[key.id] = nil
@@ -351,6 +358,9 @@ private struct PRFileDiffView: View {
             }
             .uiFont(.callout).padding(14)
         } else {
+            // Looked up once per render, not once per row (a row searched every thread and draft before).
+            let threadsAt = Dictionary(grouping: threads.filter { $0.line != nil }, by: { "\($0.side)\($0.line ?? 0)" })
+            let draftsAt = Dictionary(grouping: drafts, by: { "\($0.side)\($0.line)" })
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(outdatedThreads) { t in
                     PRThreadView(board: board, key: key, thread: t, model: model).padding(10)
@@ -361,11 +371,11 @@ private struct PRFileDiffView: View {
                               comment: { shift in startComment(row, extend: shift) })
                         .id(rowID(row))
                     if let a = row.anchor {
-                        ForEach(threads(at: a)) { t in
+                        ForEach(threadsAt["\(a.side)\(a.line)"] ?? []) { t in
                             PRThreadView(board: board, key: key, thread: t, model: model)
                                 .padding(.horizontal, 12).padding(.vertical, 6)
                         }
-                        ForEach(drafts.filter { $0.side == a.side && $0.line == a.line }) { d in
+                        ForEach(draftsAt["\(a.side)\(a.line)"] ?? []) { d in
                             PRDraftRow(draft: d, remove: { model.removeDraft(key, id: d.id) })
                                 .padding(.horizontal, 12).padding(.vertical, 4)
                         }
@@ -387,7 +397,7 @@ private struct PRFileDiffView: View {
                     }
                 }
                 if lines.count > limit {
-                    Button("Show \(min(800, lines.count - limit)) more lines (\(lines.count - limit) hidden)") { limit += 800 }
+                    Button("Show \(min(Self.step, lines.count - limit)) more lines (\(lines.count - limit) hidden)") { limit += Self.step }
                         .padding(12)
                 }
             }
@@ -396,9 +406,6 @@ private struct PRFileDiffView: View {
 
     private var outdatedThreads: [PRThread] { threads.filter { $0.line == nil } }
 
-    private func threads(at a: (side: String, line: Int)) -> [PRThread] {
-        threads.filter { $0.line == a.line && $0.side == a.side }
-    }
 
     private func isSelected(_ row: PRDiffLine) -> Bool {
         guard let c = composing, let a = row.anchor, a.side == c.side else { return false }
@@ -503,8 +510,7 @@ private struct PRDiffRow: View {
         .padding(.vertical, 0.5)
         .background(selected ? Theme.accent.opacity(0.2) : tint)
         .contentShape(Rectangle())
-        .modifier(MateMentionHint(active: row.anchor != nil, cornerRadius: 0))
-        .onHover { hovering = $0 }
+        .modifier(MateMentionHint(active: row.anchor != nil, cornerRadius: 0, onHoverChange: { hovering = $0 }))
         .onTapGesture {
             guard let a = row.anchor else { return }
             _ = PRMention.ifCommandHeld(PRReviewChat.lineReference(path: file.path, from: a.line, to: a.line), board: board, store: store)
