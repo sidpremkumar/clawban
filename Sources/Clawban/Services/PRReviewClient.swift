@@ -51,6 +51,7 @@ enum PRReviewClient {
         viewerLatestReview { state }
         viewerLatestReviewRequest { id }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        reviewThreads(first: 50) { nodes { isResolved comments(first: 1) { nodes { author { login } } } } }
     """
 
     static let searchQuery = """

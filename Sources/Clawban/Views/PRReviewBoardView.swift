@@ -188,8 +188,8 @@ private struct PRQueueSidebar: View {
 
     private var config: PRReviewConfig { board.review ?? PRReviewConfig() }
 
-    /// The shown PRs by repo (the user's order first, then A to Z); inside a repo: not reviewed first, then updated, then
-    /// those with a chat, then by section, then the newest.
+    /// The shown PRs by repo (the user's order first, then A to Z); inside a repo: not reviewed first, then by section, then
+    /// the newest. Nothing you do in the list (opening a PR, starting a chat) reorders it: updated PRs are only flagged.
     private var repoGroups: [(repo: String, rows: [PRSummary])] {
         let order = PRQueueSection.allCases
         let byRepo = Dictionary(grouping: shown, by: { $0.key.repo })
@@ -197,10 +197,6 @@ private struct PRQueueSidebar: View {
             (repo, (byRepo[repo] ?? []).sorted {
                 let a = order.firstIndex(of: PRQueueSection.of($0)) ?? 0, b = order.firstIndex(of: PRQueueSection.of($1)) ?? 0
                 if $0.viewerReviewed != $1.viewerReviewed { return !$0.viewerReviewed }
-                let u0 = config.isUpdated($0), u1 = config.isUpdated($1)
-                if u0 != u1 { return u0 }
-                let c0 = config.hasChat($0.key), c1 = config.hasChat($1.key)
-                if c0 != c1 { return c0 }
                 return a != b ? a < b : ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast)
             })
         }
@@ -421,13 +417,28 @@ private struct PRLabelChip: View {
     }
 }
 
+enum PRTimeAgo {
+    /// "now", "5m ago", "3h ago", "2d ago", then the date, as in the Claude Code session list.
+    static func short(_ date: Date?, now: Date = .now) -> String? {
+        guard let date else { return nil }
+        let s = Int(now.timeIntervalSince(date))
+        if s < 60 { return "now" }
+        if s < 3600 { return "\(s / 60)m ago" }
+        if s < 86400 { return "\(s / 3600)h ago" }
+        if s < 7 * 86400 { return "\(s / 86400)d ago" }
+        return date.formatted(.dateTime.month(.abbreviated).day())
+    }
+}
+
 private struct PRQueueRow: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var pr: PRSummary
     var isSelected: Bool
     @State private var hovering = false
+    @AppStorage(ReviewBots.storageKey) private var botsRaw = ReviewBots.defaultRaw
     private var updated: Bool { (board.review ?? PRReviewConfig()).isUpdated(pr) }
+    private var botThreads: Int { ReviewBots.unresolved(pr, bots: ReviewBots.decode(botsRaw)) }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
@@ -440,8 +451,14 @@ private struct PRQueueRow: View {
                 HStack(spacing: 6) {
                     Text("\(pr.key.name) #\(pr.key.number)").lineLimit(1)
                     Spacer(minLength: 0)
+                    if let ago = PRTimeAgo.short(pr.updatedAt) { Text(ago).help("Last updated \(pr.updatedAt?.formatted() ?? "")") }
                     if (board.review ?? PRReviewConfig()).hasChat(pr.key) {
                         Image(systemName: "bubble.left.fill").foregroundStyle(Theme.accent).help("You have a chat about this PR")
+                    }
+                    if botThreads > 0 {
+                        Label("\(botThreads)", systemImage: "ladybug.fill").labelStyle(.titleAndIcon)
+                            .foregroundStyle(Theme.amber)
+                            .help("\(botThreads) unresolved thread\(botThreads == 1 ? "" : "s") from \(ReviewBots.decode(botsRaw).sorted().map(ReviewBots.name).joined(separator: ", "))")
                     }
                     if pr.viewerReviewed { Label("Reviewed", systemImage: "checkmark").labelStyle(.titleAndIcon) }
                     if pr.comments > 0 {
@@ -579,6 +596,7 @@ private struct PRReviewSettingsSheet: View {
     @State private var actions: [ReviewAction] = []
     @State private var loaded = false
     @State private var confirmOff = false
+    @AppStorage(ReviewBots.storageKey) private var botsRaw = ReviewBots.defaultRaw
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -595,6 +613,19 @@ private struct PRReviewSettingsSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong))
             }
             Toggle("Also show PRs I wrote when a search finds them", isOn: $showsOwn)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Flag unresolved comments from").uiFont(size: 12, weight: .semibold)
+                HStack(spacing: 6) {
+                    ForEach(ReviewBots.known, id: \.login) { bot in
+                        let on = ReviewBots.decode(botsRaw).contains(bot.login)
+                        Button(bot.name) { botsRaw = ReviewBots.toggled(botsRaw, bot.login) }
+                            .buttonStyle(.bordered).tint(on ? Theme.accent : nil)
+                            .controlSize(.small)
+                    }
+                }
+                Text("A bug icon and a count show on each PR in the queue that has unresolved threads these bots opened.")
+                    .uiFont(.caption).foregroundStyle(Theme.textDim)
+            }
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("Review bar buttons").uiFont(size: 12, weight: .semibold)
