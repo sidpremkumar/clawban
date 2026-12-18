@@ -237,7 +237,20 @@ enum T3Server {
     // MARK: Network
 
     static func setSettled(_ settled: Bool, threadID: String) async throws {
+        if settled, let message = runningRefusal(threadID: threadID) {
+            throw T3Error(message: message)
+        }
         try await dispatch(settleCommand(threadID: threadID, settled: settled))
+    }
+
+    /// Why a thread can't be settled right now, read live from T3's state database rather than Clawban's cached
+    /// agent state (which can lag a thread that just started running). Nil when it's idle or the state can't be
+    /// read, in which case T3 itself decides.
+    static func runningRefusal(threadID: String, dbPath: String = T3Client.stateDBPath) -> String? {
+        guard let snapshot = T3ThreadState.snapshot(threadID: threadID, dbPath: dbPath) else { return nil }
+        return snapshot.status.isActive
+            ? "T3 thread \(threadID) is still running. Settle it once the agent has finished."
+            : nil
     }
 
     /// Ends the thread's live agent sessions so its next message starts fresh (reloading MCP tools, skills and
