@@ -58,6 +58,15 @@ struct BoardView: View {
         // Only the selected canvas makes room, so opening or closing it never changes the size the hidden
         // canvases are offered.
         canvases
+            // A PR review board shows its review view over the kanban (kept alive underneath, so switching is instant).
+            .overlay {
+                if board.showsReview {
+                    PRReviewBoardView(board: board, openBoardSettings: { editingBoard = board })
+                        .id(board.id)
+                        .modifier(mateInset())
+                        .transition(.opacity)
+                }
+            }
             // The canvas's ScrollView stretches under the next bar (safe-area expansion), so its own frame
             // is too big; the card panel docks to this area (minus the mate panel), clipped to the safe frame.
             .background {
@@ -121,10 +130,13 @@ struct BoardView: View {
         .toolbar {
             // Left to right: everything about the board itself, its PRs, the main action, then the side panel.
             ToolbarItem { boardMenu }
-            if showsPRButton {
+            if board.isReviewBoard {
+                ToolbarItem { reviewToggle }
+            }
+            if showsPRButton && !board.showsReview {
                 ToolbarItem { BoardPRButton(board: board, isPresented: $prPanelOpen) }
             }
-            ToolbarItem { newMenu }
+            if !board.showsReview { ToolbarItem { newMenu } }
             ToolbarItem {
                 Toggle(isOn: Binding(get: { store.matePanelOpen || showsFullView }, set: { v in
                     withAnimation(Theme.springy) {
@@ -196,6 +208,19 @@ struct BoardView: View {
             onLinkCanvas: { canvasSheetOpen = true },
             onEditBoard: { editingBoard = board }
         )
+    }
+
+    /// A review board's switch between the review view and its kanban cards.
+    private var reviewToggle: some View {
+        Picker("View", selection: Binding(
+            get: { board.showsReview },
+            set: { v in withAnimation(Theme.snappy) { store.updateReview(board.id) { $0.showsKanban = v ? nil : true } } }
+        )) {
+            Label("Review", systemImage: "arrow.triangle.pull").tag(true)
+            Label("Cards", systemImage: "square.grid.3x1.below.line.grid.1x2").tag(false)
+        }
+        .pickerStyle(.segmented)
+        .help("Switch between reviewing pull requests and this board's cards")
     }
 
     /// The main action: a click starts a session, the arrow has the other ways to add a card.
@@ -1581,6 +1606,7 @@ private struct CardChrome: ViewModifier {
 /// Isolated "⋯" board menu so `linear.isSyncing` doesn't re-evaluate `BoardView.body` or its active `BoardCanvas`.
 private struct BoardOptionsMenu: View {
     @Environment(LinearSync.self) private var linear
+    @Environment(AppStore.self) private var store
     var board: Board
     var showDoneBinding: Binding<Bool>
     var linearURL: URL?
@@ -1608,6 +1634,9 @@ private struct BoardOptionsMenu: View {
             }
             BoardCanvasMenu(board: board, link: onLinkCanvas)
             Divider()
+            Button { store.setReviewBoard(board.id, enabled: !board.isReviewBoard) } label: {
+                Label(board.isReviewBoard ? "Stop Reviewing PRs on This Board" : "Use as a PR Review Board", systemImage: "arrow.triangle.pull")
+            }
             Button(action: onEditBoard) { Label("Board Settings…", systemImage: "slider.horizontal.3") }
         } label: {
             Label("Board Options", systemImage: "ellipsis")

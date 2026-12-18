@@ -428,6 +428,9 @@ struct Board: Codable, Identifiable, Hashable {
     var mateMessages: [MateMessage]?
     /// The mission the mate is working on: one is live per board.
     var liveMissionID: UUID?
+    /// Set on PR review boards (docs/pr-review.md): where the board's PRs come from and how it was left.
+    /// Optional so older store files decode.
+    var review: PRReviewConfig?
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
@@ -435,7 +438,7 @@ struct Board: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey, CaseIterable {
         case id, name, symbol, columns, linear, t3, rex, minion, icon, prLabels, prLabelError, lastTaskProjectID
         case createTicketForSessions, autoSettleOnDone, canvases, localCanvases, dueToday, sectionID, completedAt
-        case inbox, models, watchedPRs, missions, mateMessages, liveMissionID, createdAt, sortOrder
+        case inbox, models, watchedPRs, missions, mateMessages, liveMissionID, review, createdAt, sortOrder
         case mate = "master", notifyMate = "notifyMaster", mateInstructions = "masterInstructions"
     }
 

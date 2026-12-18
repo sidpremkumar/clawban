@@ -8,8 +8,11 @@ struct MateMentionRequest: Equatable {
     var missionID: UUID?
     /// A GitHub PR link no card holds: the chat gets the link itself.
     var pullRequestURL: String?
+    /// Words to put in as they are: a file, a line or a comment ⌘-clicked in a PR review board.
+    var text: String?
 
     init(pullRequestURL: String) { self.pullRequestURL = pullRequestURL }
+    init(text: String) { self.text = text }
     init(cardID: UUID) { self.cardID = cardID }
     init(missionID: UUID) { self.missionID = missionID }
 }

@@ -42,6 +42,8 @@ struct BoardSettingsSheet: View {
     @State private var notifyMate = true
     @State private var mateInstructions = ""
     @State private var kind: Kind = .personal
+    /// The board is a PR review board (its review view, queue and chat).
+    @State private var reviewBoard = false
     @State private var dueDate = Date()
     @State private var dueOverdue = false
     @State private var dueInstructions = DueTodaySettings.instructions ?? ""
@@ -131,6 +133,7 @@ struct BoardSettingsSheet: View {
 
                 if kind == .linear { linearSection }
                 if kind == .dueDay && isNew { dueDaySection }
+                reviewSection
                 t3Section
                 if isNew && kind == .linear { newMateSection }
                 if showsModels { modelsSection }
@@ -725,6 +728,18 @@ struct BoardSettingsSheet: View {
 
     private var parsedPRLabels: [String] { PRLabelLogic.parse(prLabelsText) }
 
+    /// Makes the board a PR review board, new or existing: its cards stay, and the toolbar switches between them.
+    private var reviewSection: some View {
+        Section("Pull request review") {
+            Toggle("Review pull requests on this board", isOn: $reviewBoard)
+            Text(reviewBoard
+                 ? "The board opens on a queue of GitHub PRs (the ones you're asked to review and the ones you wrote) with their "
+                   + "description, CI, files and comments, and a chat about the open one. Your cards stay under Cards in the toolbar."
+                 : "Turn this on to use the board as a code review inbox. Works on a new board or an existing one.")
+                .uiFont(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     @ViewBuilder
     private var prLabelsSection: some View {
         let gh = agents.prs.gh
@@ -932,6 +947,7 @@ struct BoardSettingsSheet: View {
         providers = loaded.1
         localRepos = loaded.2
         if let b = existing {
+            reviewBoard = b.isReviewBoard
             models = b.models ?? BoardModels()
             name = b.name
             symbol = b.symbol
@@ -1107,6 +1123,7 @@ struct BoardSettingsSheet: View {
             }
             b.columns = columns
             store.updateBoard(b)
+            store.setReviewBoard(b.id, enabled: reviewBoard)
             saveImage(image, for: b.id)
             dismiss()
             return
@@ -1159,6 +1176,7 @@ struct BoardSettingsSheet: View {
             settleOnDone: settleOnDone
         )
         let created = store.addBoard(board)
+        if reviewBoard { store.setReviewBoard(created.id, enabled: true) }
         saveImage(image, for: created.id)
         if created.isLinear { await linear.sync(boardID: created.id) }
         if kind == .linear, startMate, created.hasAgentWorkspace {

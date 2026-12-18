@@ -1,0 +1,378 @@
+import Foundation
+
+/// A pull request on GitHub: "owner/repo" and its number.
+struct PRKey: Codable, Hashable, Identifiable {
+    var repo: String
+    var number: Int
+
+    var id: String { "\(repo)#\(number)" }
+    var owner: String { String(repo.split(separator: "/").first ?? "") }
+    var name: String { String(repo.split(separator: "/").last ?? "") }
+    var url: String { "https://github.com/\(repo)/pull/\(number)" }
+
+    init(repo: String, number: Int) {
+        self.repo = repo
+        self.number = number
+    }
+
+    /// From a PR URL or `owner/repo#12`; nil for anything else (a bare number or repo name has no repo to read).
+    init?(_ raw: String) {
+        guard case .pullRequest(let repo?, let n)? = GitHubRef.parse(raw), repo.split(separator: "/").count == 2 else { return nil }
+        self.init(repo: repo, number: n)
+    }
+}
+
+/// A button in the review footer that runs a shell command for the open PR (e.g. "Admin Approve").
+/// `{url}`, `{number}` and `{repo}` in the command are replaced by the PR's, shell-quoted.
+struct ReviewAction: Codable, Hashable, Identifiable {
+    var id = UUID()
+    var title: String
+    var symbol: String?
+    var command: String
+
+    func resolved(for key: PRKey) -> String {
+        func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        return command
+            .replacingOccurrences(of: "{url}", with: q(key.url))
+            .replacingOccurrences(of: "{number}", with: q(String(key.number)))
+            .replacingOccurrences(of: "{repo}", with: q(key.repo))
+    }
+}
+
+/// What makes a board a PR review board: where its PRs come from and how the user left it. Optional on `Board`, so
+/// older store files decode; setting it is how a board becomes one, and clearing it gives the board back.
+struct PRReviewConfig: Codable, Hashable {
+    /// GitHub search queries that fill the queue (the PR search syntax; `is:pr` is added when missing).
+    var queries: [String] = PRReviewConfig.defaultQueries
+    /// PRs added by link, or from the board's cards, on top of the searches.
+    var pinned: [PRKey] = []
+    /// PRs the user hid from the queue (they stay out even when a search finds them).
+    var hidden: [PRKey]?
+    /// The PR on show.
+    var selected: PRKey?
+    /// The board shows its kanban cards instead of the review view.
+    var showsKanban: Bool?
+    /// The chat column is hidden. nil means shown.
+    var chatHidden: Bool?
+    /// One T3 thread per PR (keyed by `PRKey.id`), started on the first message.
+    var threads: [String: MateLink]?
+    var actions: [ReviewAction]?
+    /// Files marked viewed, per PR (`PRKey.id`).
+    var viewed: [String: [String]]?
+
+    static let defaultQueries = ["is:pr is:open review-requested:@me", "is:pr is:open author:@me"]
+
+    var isShowingKanban: Bool { showsKanban == true }
+    var showsChat: Bool { chatHidden != true }
+    func thread(for key: PRKey) -> MateLink? { threads?[key.id] }
+}
+
+extension Board {
+    /// The board is a PR review board (showing its review view, or its kanban for now).
+    var isReviewBoard: Bool { review != nil }
+    /// The review view is what the board shows.
+    var showsReview: Bool { review.map { !$0.isShowingKanban } ?? false }
+
+    /// PR URLs of the cards' agents on this board, newest first: what "Add PRs from Cards" would pin.
+    static func cardPRKeys(_ cards: [Card]) -> [PRKey] {
+        var seen = Set<String>()
+        var out: [PRKey] = []
+        for card in cards.sorted(by: { $0.updatedAt > $1.updatedAt }) {
+            for pr in card.agent?.pullRequests ?? [] {
+                guard let key = PRKey(pr.url), seen.insert(key.id).inserted else { continue }
+                out.append(key)
+            }
+        }
+        return out
+    }
+}
+
+// MARK: Data read from GitHub
+
+/// The author of a PR, comment or review.
+struct PRPerson: Hashable {
+    var login: String
+    var avatarURL: String?
+}
+
+/// One row of the review queue.
+struct PRSummary: Identifiable, Hashable {
+    var key: PRKey
+    var title: String
+    var author: PRPerson?
+    var state: String
+    var isDraft: Bool
+    var reviewDecision: String?
+    var ci: String?
+    var additions: Int
+    var deletions: Int
+    var changedFiles: Int
+    var comments: Int
+    var updatedAt: Date?
+
+    var id: String { key.id }
+}
+
+/// Where a PR sits in the queue.
+enum PRQueueSection: String, CaseIterable, Identifiable {
+    case toReview = "To review", changes = "Changes requested", approved = "Approved", drafts = "Drafts", done = "Done"
+    var id: String { rawValue }
+
+    static func of(_ pr: PRSummary) -> PRQueueSection {
+        if pr.state != "OPEN" { return .done }
+        if pr.isDraft { return .drafts }
+        switch pr.reviewDecision {
+        case "CHANGES_REQUESTED": return .changes
+        case "APPROVED": return .approved
+        default: return .toReview
+        }
+    }
+}
+
+struct PRCheck: Identifiable, Hashable {
+    enum Outcome { case passed, failed, pending, skipped }
+    var id: String
+    var name: String
+    var source: String
+    var outcome: Outcome
+    var url: String?
+    var required: Bool
+    var duration: TimeInterval?
+}
+
+struct PRLabel: Hashable {
+    var name: String
+    var colorHex: String
+}
+
+/// A conversation comment, or a review with its summary.
+struct PRTimelineItem: Identifiable, Hashable {
+    enum Kind: Hashable { case comment, review(state: String) }
+    var id: String
+    var kind: Kind
+    var author: PRPerson?
+    var body: String
+    var bodyHTML: String
+    var date: Date?
+    var url: String?
+}
+
+struct PRThreadComment: Identifiable, Hashable {
+    var id: String
+    var author: PRPerson?
+    var body: String
+    var date: Date?
+    var url: String?
+}
+
+/// A review thread on a line of a file.
+struct PRThread: Identifiable, Hashable {
+    var id: String
+    var path: String
+    var line: Int?
+    var startLine: Int?
+    var side: String
+    var resolved: Bool
+    var outdated: Bool
+    var comments: [PRThreadComment]
+}
+
+struct PRDetail: Hashable {
+    var nodeID: String
+    var summary: PRSummary
+    var body: String
+    var bodyHTML: String
+    var baseRef: String
+    var headRef: String
+    var headSHA: String
+    var mergeable: String
+    var mergeState: String
+    var canMergeAsAdmin: Bool
+    var labels: [PRLabel]
+    var reviewers: [PRPerson]
+    var timeline: [PRTimelineItem]
+    var threads: [PRThread]
+    var checks: [PRCheck]
+    var viewer: String
+    var fetchedAt: Date = .now
+
+    var failing: Int { checks.filter { $0.outcome == .failed }.count }
+    var passed: Int { checks.filter { $0.outcome == .passed }.count }
+    var pendingChecks: Int { checks.filter { $0.outcome == .pending }.count }
+    var skipped: Int { checks.filter { $0.outcome == .skipped }.count }
+    var isOpen: Bool { summary.state == "OPEN" }
+}
+
+struct PRFile: Identifiable, Hashable {
+    var path: String
+    var previousPath: String?
+    var status: String
+    var additions: Int
+    var deletions: Int
+    var patch: String?
+
+    var id: String { path }
+    var statusLetter: String {
+        switch status {
+        case "added": return "A"
+        case "removed": return "D"
+        case "renamed": return "R"
+        default: return "M"
+        }
+    }
+}
+
+// MARK: Parsing GitHub's JSON
+
+enum PRReviewParsing {
+    static func date(_ s: Any?) -> Date? {
+        guard let s = s as? String else { return nil }
+        return ISO8601DateFormatter().date(from: s)
+    }
+
+    static func person(_ v: Any?) -> PRPerson? {
+        guard let d = v as? [String: Any], let login = d["login"] as? String else { return nil }
+        return PRPerson(login: login, avatarURL: d["avatarUrl"] as? String)
+    }
+
+    static func nodes(_ v: Any?) -> [[String: Any]] {
+        ((v as? [String: Any])?["nodes"] as? [[String: Any]]) ?? []
+    }
+
+    /// One PR from a search or detail query.
+    static func summary(_ d: [String: Any]) -> PRSummary? {
+        guard let number = d["number"] as? Int, let title = d["title"] as? String else { return nil }
+        let repo = ((d["repository"] as? [String: Any])?["nameWithOwner"] as? String) ?? repoFromURL(d["url"] as? String)
+        guard let repo else { return nil }
+        let rollup = nodes(d["commits"]).first
+            .flatMap { ($0["commit"] as? [String: Any])?["statusCheckRollup"] as? [String: Any] }
+        return PRSummary(
+            key: PRKey(repo: repo, number: number), title: title, author: person(d["author"]),
+            state: (d["state"] as? String) ?? "OPEN", isDraft: (d["isDraft"] as? Bool) ?? false,
+            reviewDecision: d["reviewDecision"] as? String, ci: rollup?["state"] as? String,
+            additions: (d["additions"] as? Int) ?? 0, deletions: (d["deletions"] as? Int) ?? 0,
+            changedFiles: (d["changedFiles"] as? Int) ?? 0,
+            comments: ((d["comments"] as? [String: Any])?["totalCount"] as? Int) ?? 0,
+            updatedAt: date(d["updatedAt"]))
+    }
+
+    private static func repoFromURL(_ url: String?) -> String? {
+        guard let url, case .pullRequest(let repo?, _)? = GitHubRef.parse(url) else { return nil }
+        return repo
+    }
+
+    /// The queue from a search response (`viewer` and `search.nodes`).
+    static func searchResults(_ data: Data) -> (viewer: String, prs: [PRSummary]) {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let d = root["data"] as? [String: Any] else { return ("", []) }
+        let viewer = ((d["viewer"] as? [String: Any])?["login"] as? String) ?? ""
+        let prs = nodes(d["search"]).compactMap(summary)
+        return (viewer, prs)
+    }
+
+    static func detail(_ data: Data, key: PRKey) -> PRDetail? {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let d = root["data"] as? [String: Any],
+              let pr = (d["repository"] as? [String: Any])?["pullRequest"] as? [String: Any],
+              var summary = summary(pr.merging(["repository": ["nameWithOwner": key.repo]]) { a, _ in a }) else { return nil }
+        let viewer = ((d["viewer"] as? [String: Any])?["login"] as? String) ?? ""
+        if (pr["merged"] as? Bool) == true { summary.state = "MERGED" }
+
+        var timeline: [PRTimelineItem] = nodes(pr["comments"]).map {
+            PRTimelineItem(id: ($0["id"] as? String) ?? UUID().uuidString, kind: .comment, author: person($0["author"]),
+                           body: ($0["body"] as? String) ?? "", bodyHTML: ($0["bodyHTML"] as? String) ?? "",
+                           date: date($0["createdAt"]), url: $0["url"] as? String)
+        }
+        for r in nodes(pr["reviews"]) {
+            let state = (r["state"] as? String) ?? "COMMENTED"
+            let body = (r["body"] as? String) ?? ""
+            // A review that only holds line comments says nothing in the conversation (its threads show on the files).
+            if state == "COMMENTED", body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { continue }
+            if state == "PENDING" { continue }
+            timeline.append(PRTimelineItem(id: (r["id"] as? String) ?? UUID().uuidString, kind: .review(state: state),
+                                           author: person(r["author"]), body: body, bodyHTML: (r["bodyHTML"] as? String) ?? "",
+                                           date: date(r["submittedAt"]), url: r["url"] as? String))
+        }
+        timeline.sort { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }
+
+        let threads: [PRThread] = nodes(pr["reviewThreads"]).compactMap { t in
+            guard let id = t["id"] as? String, let path = t["path"] as? String else { return nil }
+            let comments = nodes(t["comments"]).map {
+                PRThreadComment(id: ($0["id"] as? String) ?? UUID().uuidString, author: person($0["author"]),
+                                body: ($0["body"] as? String) ?? "", date: date($0["createdAt"]), url: $0["url"] as? String)
+            }
+            return PRThread(id: id, path: path, line: (t["line"] as? Int) ?? (t["originalLine"] as? Int),
+                            startLine: t["startLine"] as? Int, side: (t["diffSide"] as? String) ?? "RIGHT",
+                            resolved: (t["isResolved"] as? Bool) ?? false, outdated: (t["isOutdated"] as? Bool) ?? false,
+                            comments: comments)
+        }
+
+        let commit = nodes(pr["commits"]).first?["commit"] as? [String: Any]
+        let rollup = commit?["statusCheckRollup"] as? [String: Any]
+        let checks = nodes(rollup?["contexts"]).compactMap(check)
+
+        let reviewers: [PRPerson] = nodes(pr["reviewRequests"]).compactMap {
+            guard let r = $0["requestedReviewer"] as? [String: Any] else { return nil }
+            if let p = person(r) { return p }
+            return (r["name"] as? String).map { PRPerson(login: $0, avatarURL: nil) }
+        }
+        let labels = nodes(pr["labels"]).compactMap { l -> PRLabel? in
+            guard let n = l["name"] as? String else { return nil }
+            return PRLabel(name: n, colorHex: (l["color"] as? String) ?? "888888")
+        }
+        return PRDetail(
+            nodeID: (pr["id"] as? String) ?? "", summary: summary, body: (pr["body"] as? String) ?? "",
+            bodyHTML: (pr["bodyHTML"] as? String) ?? "", baseRef: (pr["baseRefName"] as? String) ?? "",
+            headRef: (pr["headRefName"] as? String) ?? "", headSHA: (pr["headRefOid"] as? String) ?? "",
+            mergeable: (pr["mergeable"] as? String) ?? "UNKNOWN", mergeState: (pr["mergeStateStatus"] as? String) ?? "UNKNOWN",
+            canMergeAsAdmin: (pr["viewerCanMergeAsAdmin"] as? Bool) ?? false, labels: labels, reviewers: reviewers,
+            timeline: timeline, threads: threads, checks: checks, viewer: viewer)
+    }
+
+    /// One entry of `statusCheckRollup.contexts`: a check run or a legacy commit status (both kinds count).
+    static func check(_ n: [String: Any]) -> PRCheck? {
+        let required = (n["isRequired"] as? Bool) ?? false
+        switch n["__typename"] as? String {
+        case "CheckRun":
+            guard let name = n["name"] as? String else { return nil }
+            let status = (n["status"] as? String) ?? ""
+            let conclusion = (n["conclusion"] as? String) ?? ""
+            let outcome: PRCheck.Outcome
+            if status != "COMPLETED" {
+                outcome = .pending
+            } else {
+                switch conclusion {
+                case "SUCCESS": outcome = .passed
+                case "SKIPPED", "NEUTRAL": outcome = .skipped
+                default: outcome = .failed
+                }
+            }
+            var duration: TimeInterval?
+            if let s = date(n["startedAt"]), let e = date(n["completedAt"]), e >= s { duration = e.timeIntervalSince(s) }
+            return PRCheck(id: "run:" + name, name: name, source: "Check", outcome: outcome,
+                           url: n["detailsUrl"] as? String, required: required, duration: duration)
+        case "StatusContext":
+            guard let name = n["context"] as? String else { return nil }
+            let outcome: PRCheck.Outcome
+            switch n["state"] as? String {
+            case "SUCCESS": outcome = .passed
+            case "PENDING", "EXPECTED": outcome = .pending
+            default: outcome = .failed
+            }
+            return PRCheck(id: "status:" + name, name: name, source: (n["description"] as? String) ?? "Commit status",
+                           outcome: outcome, url: n["targetUrl"] as? String, required: required, duration: nil)
+        default:
+            return nil
+        }
+    }
+
+    static func files(_ data: Data) -> [PRFile] {
+        guard let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return [] }
+        return arr.compactMap { f in
+            guard let path = f["filename"] as? String else { return nil }
+            return PRFile(path: path, previousPath: f["previous_filename"] as? String,
+                          status: (f["status"] as? String) ?? "modified", additions: (f["additions"] as? Int) ?? 0,
+                          deletions: (f["deletions"] as? Int) ?? 0, patch: f["patch"] as? String)
+        }
+    }
+}
