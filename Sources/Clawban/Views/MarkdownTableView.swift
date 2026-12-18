@@ -1,3 +1,6 @@
+import AppKit
+import Darwin
+import ImageIO
 import SwiftUI
 
 /// Inline markdown (bold, code, links) with the text's own line breaks kept.
@@ -144,6 +147,8 @@ struct RichMarkdownView: View {
         switch block {
         case .paragraph(let s):
             paragraph(s)
+        case .image(let img):
+            ChatMarkdownImageView(image: img)
         case .heading(let level, let s):
             InlineMarkdown.text(s, size: headingSize(level) * textScale, pr: prSource)
                 .uiFont(size: headingSize(level), weight: .semibold)
@@ -158,12 +163,7 @@ struct RichMarkdownView: View {
         case .code(let language, let code):
             CodeBlockView(language: language, code: code)
         case .quote(let s):
-            InlineMarkdown.text(s, size: size * textScale, pr: prSource)
-                .uiFont(size: size)
-                .foregroundStyle(Theme.textDim)
-                .lineSpacing(MarkdownMessageText.lineSpacing)
-                .fixedSize(horizontal: false, vertical: true)
-                .prHoverCard()
+            richInline(s, color: Theme.textDim)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 1.25).fill(Theme.accent.opacity(0.55)).frame(width: 2.5)
@@ -180,6 +180,35 @@ struct RichMarkdownView: View {
             .lineSpacing(MarkdownMessageText.lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
             .prHoverCard()
+    }
+
+    @ViewBuilder
+    private func richInline(_ s: String, color: Color) -> some View {
+        let pieces = RichMarkdown.mayContainImage(s) ? RichMarkdown.splitImages(in: s) : [.text(s)]
+        if pieces.count == 1, case .text(let only) = pieces[0] {
+            InlineMarkdown.text(only, size: size * textScale, pr: prSource)
+                .uiFont(size: size)
+                .foregroundStyle(color)
+                .lineSpacing(MarkdownMessageText.lineSpacing)
+                .fixedSize(horizontal: false, vertical: true)
+                .prHoverCard()
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
+                    switch piece {
+                    case .text(let t):
+                        InlineMarkdown.text(t, size: size * textScale, pr: prSource)
+                            .uiFont(size: size)
+                            .foregroundStyle(color)
+                            .lineSpacing(MarkdownMessageText.lineSpacing)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .prHoverCard()
+                    case .image(let img):
+                        ChatMarkdownImageView(image: img)
+                    }
+                }
+            }
+        }
     }
 
     private func headingSize(_ level: Int) -> CGFloat {
@@ -203,15 +232,184 @@ struct RichMarkdownView: View {
                 .uiFont(size: size, weight: numbered ? .medium : .bold) { $0.monospacedDigit() }
                 .foregroundStyle(Theme.textDim)
                 .frame(width: numbered ? 20 : 12, alignment: numbered ? .trailing : .center)
-            InlineMarkdown.text(item.text, size: size * textScale, pr: prSource)
-                .uiFont(size: size)
-                .foregroundStyle(Theme.text)
-                .lineSpacing(MarkdownMessageText.lineSpacing)
-                .fixedSize(horizontal: false, vertical: true)
-                .prHoverCard()
+            richInline(item.text, color: Theme.text)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.leading, CGFloat(item.level) * 16)
+    }
+}
+
+/// Bounded in-memory cache of downsampled local images shown inline in chat messages, decoded off the main thread
+/// and revalidated by file stat (mtime, size, inode) so overwritten screenshots refresh cleanly.
+@MainActor
+final class ChatLocalImageCache {
+    static let shared = ChatLocalImageCache()
+
+    private struct FileStamp: Equatable {
+        var sec: Int
+        var nsec: Int
+        var size: Int64
+        var inode: UInt64
+
+        static func read(path: String) -> FileStamp? {
+            var st = stat()
+            guard stat(path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return nil }
+            return FileStamp(sec: st.st_mtimespec.tv_sec, nsec: st.st_mtimespec.tv_nsec,
+                             size: Int64(st.st_size), inode: UInt64(st.st_ino))
+        }
+    }
+
+    private final class Entry {
+        let image: NSImage
+        let stamp: FileStamp
+        init(image: NSImage, stamp: FileStamp) {
+            self.image = image
+            self.stamp = stamp
+        }
+    }
+
+    private let cache: NSCache<NSString, Entry> = {
+        let c = NSCache<NSString, Entry>()
+        c.countLimit = 80
+        return c
+    }()
+    private var inFlight: [String: Task<Entry?, Never>] = [:]
+
+    private func cacheKey(for url: URL, maxPixel: CGFloat) -> String {
+        "\(url.path)#\(Int(maxPixel))"
+    }
+
+    func cached(_ url: URL, maxPixel: CGFloat) -> NSImage? {
+        cache.object(forKey: cacheKey(for: url, maxPixel: maxPixel) as NSString)?.image
+    }
+
+    func load(_ url: URL, maxPixel: CGFloat) async -> NSImage? {
+        let key = cacheKey(for: url, maxPixel: maxPixel)
+        let existing = cache.object(forKey: key as NSString)
+        if let task = inFlight[key] { return await task.value?.image }
+
+        let prevStamp = existing?.stamp
+        let prevImage = existing?.image
+        let task = Task.detached(priority: .userInitiated) { () -> Entry? in
+            guard let stamp = FileStamp.read(path: url.path) else { return nil }
+            if let prevImage, prevStamp == stamp {
+                return Entry(image: prevImage, stamp: stamp)
+            }
+            if url.pathExtension.lowercased() != "svg",
+               let src = CGImageSourceCreateWithURL(url as CFURL, nil) {
+                let opts: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+                ]
+                if let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) {
+                    let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                    return Entry(image: img, stamp: stamp)
+                }
+            }
+            // Fallback for formats ImageIO doesn't thumbnail (e.g. SVG).
+            guard let img = NSImage(contentsOf: url) else { return nil }
+            return Entry(image: img, stamp: stamp)
+        }
+        inFlight[key] = task
+        let entry = await task.value
+        inFlight[key] = nil
+        if let entry {
+            cache.setObject(entry, forKey: key as NSString)
+            return entry.image
+        }
+        cache.removeObject(forKey: key as NSString)
+        return nil
+    }
+}
+
+/// An inline image rendered inside a chat message (local file path or remote HTTP(S) URL); click to preview/zoom.
+struct ChatMarkdownImageView: View {
+    var image: RichImage
+    var maxWidth: CGFloat = 760
+    var maxHeight: CGFloat = 460
+    @State private var loaded: NSImage?
+    @State private var loadedFor: RichImage?
+    @State private var failedFor: RichImage?
+    @State private var showingPreview = false
+
+    private var maxPixel: CGFloat { max(maxWidth, maxHeight) * 2 }
+
+    private var syncCached: NSImage? {
+        switch image.source {
+        case .local(let url): ChatLocalImageCache.shared.cached(url, maxPixel: maxPixel)
+        case .remote(let url): PRImageCache.shared.cached(url.absoluteString)
+        }
+    }
+
+    private var accessibleTitle: String {
+        if !image.alt.isEmpty { return image.alt }
+        switch image.source {
+        case .local(let url): return url.lastPathComponent
+        case .remote(let url): return url.lastPathComponent.isEmpty ? "Image" : url.lastPathComponent
+        }
+    }
+
+    private var sourceDescription: String {
+        switch image.source {
+        case .local(let url): url.path
+        case .remote(let url): url.absoluteString
+        }
+    }
+
+    var body: some View {
+        let shown = (loadedFor == image ? loaded : nil) ?? syncCached
+        Group {
+            if let shown {
+                Button { showingPreview = true } label: {
+                    Image(nsImage: shown)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: min(shown.size.width, maxWidth), maxHeight: maxHeight, alignment: .leading)
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+                }
+                .buttonStyle(.plain)
+                .help(image.alt.isEmpty ? "Click to view full size" : "\(image.alt) — click to view full size")
+                .accessibilityLabel(accessibleTitle)
+            } else if failedFor == image {
+                Label(image.alt.isEmpty ? "Image unavailable" : image.alt, systemImage: "photo.badge.exclamationmark")
+                    .uiFont(.caption)
+                    .foregroundStyle(Theme.textFaint)
+                    .help(sourceDescription)
+            } else {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Theme.card)
+                    .frame(width: min(220, maxWidth), height: min(120, maxHeight))
+                    .overlay(ProgressView().controlSize(.small))
+            }
+        }
+        .task(id: image) {
+            let target = image
+            let result: NSImage?
+            switch target.source {
+            case .local(let url):
+                result = await ChatLocalImageCache.shared.load(url, maxPixel: maxPixel)
+            case .remote(let url):
+                if let hit = PRImageCache.shared.cached(url.absoluteString) {
+                    result = hit
+                } else {
+                    result = await PRImageCache.shared.load(url.absoluteString)
+                }
+            }
+            guard !Task.isCancelled else { return }
+            loaded = result
+            loadedFor = result == nil ? nil : target
+            failedFor = result == nil ? target : nil
+        }
+        .sheet(isPresented: $showingPreview) {
+            switch image.source {
+            case .local(let url):
+                ImagePreviewSheet(url: url, name: accessibleTitle)
+            case .remote:
+                if let shown { PRZoomSheet(image: shown, title: accessibleTitle) }
+            }
+        }
     }
 }
 
@@ -294,22 +492,41 @@ struct MarkdownTableView: View {
 
     private func cell(_ s: String, row: Int, column: Int) -> some View {
         let align = table.alignments[column]
-        return InlineMarkdown.text(s, size: 12.5 * textScale, pr: prSource)
+        let hAlign: HorizontalAlignment = align == .center ? .center : align == .trailing ? .trailing : .leading
+        let pieces = RichMarkdown.mayContainImage(s) ? RichMarkdown.splitImages(in: s) : [.text(s)]
+        return Group {
+            if pieces.count == 1, case .text(let only) = pieces[0] {
+                cellText(only, row: row, align: align)
+            } else {
+                VStack(alignment: hAlign, spacing: 4) {
+                    ForEach(Array(pieces.enumerated()), id: \.offset) { _, piece in
+                        switch piece {
+                        case .text(let t): cellText(t, row: row, align: align)
+                        case .image(let img): ChatMarkdownImageView(image: img, maxWidth: 260, maxHeight: 200)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity,
+               alignment: align == .center ? .top : align == .trailing ? .topTrailing : .topLeading)
+        .background(row == 0 ? Theme.ink.opacity(0.04) : .clear)
+        .overlay(alignment: .top) {
+            if row > 0 { Rectangle().fill(row == 1 ? Theme.hairlineStrong : Theme.hairline).frame(height: 0.75) }
+        }
+        .overlay(alignment: .leading) {
+            if column > 0 { Rectangle().fill(Theme.hairline).frame(width: 0.75) }
+        }
+    }
+
+    private func cellText(_ s: String, row: Int, align: MarkdownTable.Alignment) -> some View {
+        InlineMarkdown.text(s, size: 12.5 * textScale, pr: prSource)
             .uiFont(size: 12.5, weight: row == 0 ? .semibold : .regular)
             .foregroundStyle(Theme.text)
             .multilineTextAlignment(align == .center ? .center : align == .trailing ? .trailing : .leading)
             .prHoverCard()
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .frame(maxWidth: .infinity, maxHeight: .infinity,
-                   alignment: align == .center ? .top : align == .trailing ? .topTrailing : .topLeading)
-            .background(row == 0 ? Theme.ink.opacity(0.04) : .clear)
-            .overlay(alignment: .top) {
-                if row > 0 { Rectangle().fill(row == 1 ? Theme.hairlineStrong : Theme.hairline).frame(height: 0.75) }
-            }
-            .overlay(alignment: .leading) {
-                if column > 0 { Rectangle().fill(Theme.hairline).frame(width: 0.75) }
-            }
     }
 }
 

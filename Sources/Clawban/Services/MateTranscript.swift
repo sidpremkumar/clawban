@@ -172,10 +172,12 @@ enum MateTranscript {
         switch row.type {
         case "user_message":
             let raw = p["text"] as? String ?? ""
-            let (text, pathImages) = extractPathImages(raw)
+            let (afterPaths, pathImages) = extractPathImages(raw)
             let attached = (p["attachments"] as? [[String: Any]] ?? []).compactMap(t3Attachment)
+            let (text, contextImages) = extractContextImages(afterPaths, payload: p,
+                                                             existingAttachmentIDs: Set(attached.map(\.id)))
             let fromAgent = (p["createdBy"] as? String).map { $0 != "user" } ?? false
-            return make(.message(isUser: true, text: text, images: attached + pathImages, fromAgent: fromAgent))
+            return make(.message(isUser: true, text: text, images: attached + contextImages + pathImages, fromAgent: fromAgent))
         case "assistant_message":
             return make(.message(isUser: false, text: p["text"] as? String ?? "", images: [], fromAgent: false))
         case "reasoning":
@@ -347,11 +349,70 @@ enum MateTranscript {
 
     // MARK: Helpers
 
+    private static let t3ContextImagePattern = try! NSRegularExpression(
+        pattern: #"!\[[^\]]*\]\(t3-context://v1/image/([^)\s]+)\)"#
+    )
+
+    /// Resolves `![name](t3-context://v1/image/<contextId>)` tokens that T3 embeds in `user_message` text.
+    /// Images referenced in `context.records` are added when not already in `existingAttachmentIDs` (from
+    /// `attachments`), and matched tokens are stripped from the text so the bubble doesn't show stray filenames.
+    static func extractContextImages(
+        _ text: String,
+        payload p: [String: Any],
+        existingAttachmentIDs: Set<String>
+    ) -> (text: String, images: [TranscriptImage]) {
+        guard text.contains("t3-context://v1/image/") else { return (text, []) }
+        let records = ((p["context"] as? [String: Any])?["records"] as? [[String: Any]]) ?? []
+        var byContextID: [String: TranscriptImage] = [:]
+        for record in records where (record["kind"] as? String) == "image" {
+            guard let contextID = record["contextId"] as? String,
+                  let attachmentID = record["attachmentId"] as? String,
+                  !attachmentID.isEmpty else { continue }
+            let name = (record["name"] as? String) ?? (record["label"] as? String) ?? "image"
+            let url = t3AttachmentURL(id: attachmentID, name: name, mimeType: record["mimeType"] as? String)
+            byContextID[contextID] = TranscriptImage(id: attachmentID, name: name, url: url, sentAsPath: false)
+        }
+
+        let ns = text as NSString
+        let matches = t3ContextImagePattern.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return (text, []) }
+
+        var extra: [TranscriptImage] = []
+        var seenIDs = existingAttachmentIDs
+        var out = ""
+        var cursor = 0
+        for m in matches {
+            let contextID = ns.substring(with: m.range(at: 1))
+            if let img = byContextID[contextID] {
+                if seenIDs.insert(img.id).inserted { extra.append(img) }
+                out += ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
+                cursor = m.range.location + m.range.length
+            } else if !existingAttachmentIDs.isEmpty {
+                out += ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
+                cursor = m.range.location + m.range.length
+            }
+        }
+        guard cursor > 0 else { return (text, extra) }
+        out += ns.substring(from: cursor)
+        let cleaned = out
+            .components(separatedBy: "\n")
+            .map { $0.trimmingCharacters(in: .whitespaces).isEmpty ? "" : $0 }
+            .joined(separator: "\n")
+            .replacingOccurrences(of: "\n{3,}", with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (cleaned, extra)
+    }
+
     private static func t3Attachment(_ a: [String: Any]) -> TranscriptImage? {
         guard (a["type"] as? String) == "image", let id = a["id"] as? String else { return nil }
         let name = a["name"] as? String ?? "image"
-        var ext = (name as NSString).pathExtension
-        if ext.isEmpty, let mime = a["mimeType"] as? String, let sub = mime.split(separator: "/").last { ext = String(sub) }
+        let url = t3AttachmentURL(id: id, name: name, mimeType: a["mimeType"] as? String)
+        return TranscriptImage(id: id, name: name, url: url, sentAsPath: false)
+    }
+
+    private static func t3AttachmentURL(id: String, name: String, mimeType: String?) -> URL {
+        var ext = (name as NSString).pathExtension.lowercased()
+        if ext.isEmpty, let mime = mimeType, let sub = mime.split(separator: "/").last { ext = String(sub).lowercased() }
         if ext == "jpeg" { ext = "jpg" }
         var url = t3AttachmentsDir.appendingPathComponent(id).appendingPathExtension(ext.isEmpty ? "png" : ext)
         if !FileManager.default.fileExists(atPath: url.path) {
@@ -360,7 +421,7 @@ enum MateTranscript {
                 .first { $0.hasPrefix(id + ".") }
             if let alt { url = t3AttachmentsDir.appendingPathComponent(alt) }
         }
-        return TranscriptImage(id: id, name: name, url: url, sentAsPath: false)
+        return url
     }
 
     /// The page an `html_render` result points at. The result is `{content: "<json>", structuredContent: {htmlRender}}`.

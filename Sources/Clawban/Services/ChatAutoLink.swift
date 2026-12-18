@@ -152,6 +152,7 @@ enum ChatAutoLink {
     private static let tokenPattern = [
         #"(?:`+)[^`]*(?:`+)"#,                                  // inline code
         #"\[[^\]\n]*\]\([^)\n]*\)"#,                            // [text](url)
+        #"(?i)<img\b[^>]*>"#,                                   // <img ...>
         #"<[A-Za-z][A-Za-z0-9+.-]*:[^>\s]*>"#,                  // <https://…>
         #"((?:https?|ftp)://[^\s<>)\]]+)"#,                     // bare URL (group 1)
         #"(clawban://[^\s<>)\]]+)"#,                            // bare clawban:// link (group 2)
