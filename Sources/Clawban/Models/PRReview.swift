@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// A pull request on GitHub: "owner/repo" and its number.
@@ -23,19 +24,86 @@ struct PRKey: Codable, Hashable, Identifiable {
 }
 
 /// A button in the review footer that runs a shell command for the open PR (e.g. "Admin Approve").
-/// `{url}`, `{number}` and `{repo}` in the command are replaced by the PR's, shell-quoted.
+/// Placeholders in the command are replaced by the PR's values, shell-quoted: `{url}` `{number}` `{repo}` `{owner}`
+/// `{name}` `{head}` `{base}` `{title}`, or the same as `$PR_URL` `$PR_NUMBER` `$REPO` `$OWNER` `$REPO_NAME`
+/// `$HEAD_BRANCH` `$BASE_BRANCH` `$PR_TITLE` (the names Donzo uses, so a command moves across unchanged).
 struct ReviewAction: Codable, Hashable, Identifiable {
     var id = UUID()
     var title: String
     var symbol: String?
     var command: String
 
-    func resolved(for key: PRKey) -> String {
+    /// What a command can mention. Branch names and the title need the loaded PR; without it they expand to "".
+    struct Context {
+        var key: PRKey
+        var head = ""
+        var base = ""
+        var title = ""
+
+        init(key: PRKey, detail: PRDetail? = nil) {
+            self.key = key
+            head = detail?.headRef ?? ""
+            base = detail?.baseRef ?? ""
+            title = detail?.summary.title ?? ""
+        }
+
+        /// (brace name, dollar name, value). Longest dollar name first so `$REPO_NAME` is never read as `$REPO` + `_NAME`.
+        var tokens: [(brace: String, dollar: String, value: String)] {
+            [("url", "PR_URL", key.url), ("number", "PR_NUMBER", String(key.number)), ("repo", "REPO", key.repo),
+             ("owner", "OWNER", key.owner), ("name", "REPO_NAME", key.name), ("head", "HEAD_BRANCH", head),
+             ("base", "BASE_BRANCH", base), ("title", "PR_TITLE", title)]
+                .sorted { $0.1.count > $1.1.count }
+        }
+    }
+
+    static let placeholderHelp: [(token: String, meaning: String)] = [
+        ("{url}", "the PR's web address"), ("{number}", "its number"), ("{repo}", "owner/name"), ("{owner}", "the owner"),
+        ("{name}", "the repo's name"), ("{head}", "the PR's branch"), ("{base}", "the branch it merges into"), ("{title}", "its title"),
+    ]
+
+    func resolved(for key: PRKey, detail: PRDetail? = nil) -> String {
+        Self.expand(command, context: Context(key: key, detail: detail))
+    }
+
+    static func expand(_ template: String, context: Context) -> String {
         func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        return command
-            .replacingOccurrences(of: "{url}", with: q(key.url))
-            .replacingOccurrences(of: "{number}", with: q(String(key.number)))
-            .replacingOccurrences(of: "{repo}", with: q(key.repo))
+        var out = template
+        for t in context.tokens {
+            out = out.replacingOccurrences(of: "{" + t.brace + "}", with: q(t.value))
+            out = out.replacingOccurrences(of: "${" + t.dollar + "}", with: q(t.value))
+            out = out.replacingOccurrences(of: "$" + t.dollar, with: q(t.value))
+        }
+        return out
+    }
+
+    /// Icons the settings menu offers; any other SF Symbol name can be typed.
+    static let iconChoices = ["terminal", "checkmark.circle", "checkmark.seal", "hand.thumbsup", "paperplane", "play.fill",
+                              "arrow.triangle.merge", "arrow.triangle.branch", "arrow.clockwise", "ladybug", "wand.and.stars",
+                              "sparkles", "bolt.fill", "flag", "star", "tag", "bell", "eye", "doc.text", "hammer"]
+
+    /// A symbol name that exists on this Mac, else the terminal glyph.
+    static func symbol(_ name: String?) -> String {
+        let n = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return !n.isEmpty && NSImage(systemSymbolName: n, accessibilityDescription: nil) != nil ? n : "terminal"
+    }
+
+    /// The buttons are kept once for the Mac, so "My PRs" and "Needs My Review" show the same ones. Until they're saved
+    /// there, a board's own list (from before) is used.
+    static let storageKey = "review.actions"
+
+    static func stored(_ defaults: UserDefaults = .standard) -> [ReviewAction]? {
+        guard let raw = defaults.string(forKey: storageKey), let data = raw.data(using: .utf8) else { return nil }
+        return try? JSONDecoder().decode([ReviewAction].self, from: data)
+    }
+
+    static func save(_ list: [ReviewAction], _ defaults: UserDefaults = .standard) {
+        guard let data = try? JSONEncoder().encode(list) else { return }
+        defaults.set(String(decoding: data, as: UTF8.self), forKey: storageKey)
+    }
+
+    /// What the footer shows: the shared list, else this board's old one.
+    static func effective(boardActions: [ReviewAction]?, _ defaults: UserDefaults = .standard) -> [ReviewAction] {
+        stored(defaults) ?? boardActions ?? []
     }
 }
 
@@ -81,6 +149,12 @@ struct PRReviewConfig: Codable, Hashable {
     var activeBuddy: UUID?
     /// Files marked viewed, per PR (`PRKey.id`).
     var viewed: [String: [String]]?
+    /// Repos the user put at the top of the queue, in order; the rest follow A to Z.
+    var repoOrder: [String]?
+    /// Repos folded in the queue (kept, so they stay folded next time).
+    var collapsedRepos: [String]?
+    /// When each PR was last looked at: the `updatedAt` it had then. A PR updated since (or never seen) is flagged.
+    var seen: [String: Date]?
 
     static let defaultQueries = ["is:pr is:open review-requested:@me"]
 
@@ -88,6 +162,22 @@ struct PRReviewConfig: Codable, Hashable {
     var showsChat: Bool { chatHidden != true }
     func thread(for key: PRKey) -> MateLink? { threads?[key.id] }
     var allBuddies: [PRReviewBuddy] { buddies ?? [] }
+    /// The buddies still in use; retired ones are kept (their threads aren't deleted) but out of the way.
+    var liveBuddies: [PRReviewBuddy] { allBuddies.filter { $0.retiredAt == nil } }
+    var retiredBuddies: [PRReviewBuddy] { allBuddies.filter { $0.retiredAt != nil } }
+    /// Updated since I last looked: its `updatedAt` is newer than what I saw, or I never saw it. Before the first read
+    /// nothing is flagged (`seen` is nil).
+    func isUpdated(_ pr: PRSummary) -> Bool {
+        guard let seen else { return false }
+        guard let at = seen[pr.id] else { return true }
+        return (pr.updatedAt ?? .distantPast) > at
+    }
+    /// The repos in the order the queue shows them: the user's first, then the rest A to Z.
+    func orderedRepos(_ repos: [String]) -> [String] {
+        let mine = (repoOrder ?? []).filter { repos.contains($0) }
+        let rest = repos.filter { !mine.contains($0) }.sorted { $0.lowercased() < $1.lowercased() }
+        return mine + rest
+    }
     func buddy(_ id: UUID?) -> PRReviewBuddy? { id.flatMap { id in allBuddies.first { $0.id == id } } }
     /// The buddy on show, if it still exists.
     var shownBuddy: PRReviewBuddy? { buddy(activeBuddy) }
@@ -106,6 +196,8 @@ struct PRReviewBuddy: Codable, Hashable, Identifiable {
     /// `PRKey.id` of every PR it has been told about.
     var prs: [String] = []
     var createdAt: Date = .now
+    /// Set when the buddy is retired: hidden from the lists and pickers until restored.
+    var retiredAt: Date?
 
     var title: String { "\(emoji) \(name)" }
 }
@@ -133,13 +225,13 @@ extension Board {
 // MARK: Data read from GitHub
 
 /// The author of a PR, comment or review.
-struct PRPerson: Hashable {
+struct PRPerson: Codable, Hashable {
     var login: String
     var avatarURL: String?
 }
 
 /// One row of the review queue.
-struct PRSummary: Identifiable, Hashable {
+struct PRSummary: Codable, Identifiable, Hashable {
     var key: PRKey
     var title: String
     var author: PRPerson?
@@ -196,7 +288,7 @@ struct PRReviewerState: Hashable, Identifiable {
     var isRequested: Bool { state == "REQUESTED" }
 }
 
-struct PRLabel: Hashable {
+struct PRLabel: Codable, Hashable {
     var name: String
     var colorHex: String
 }

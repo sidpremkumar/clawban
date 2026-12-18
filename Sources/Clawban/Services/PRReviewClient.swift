@@ -115,7 +115,7 @@ enum PRReviewClient {
     }
 
     /// Runs a GraphQL document; a response that holds errors and no data is a failure.
-    private static func graphql(_ query: String, strings: [String: String] = [:], ints: [String: Int] = [:],
+    static func graphql(_ query: String, strings: [String: String] = [:], ints: [String: Int] = [:],
                                 gh: GH) async throws -> Data {
         var args = ["api", "graphql"]
         for (k, v) in strings.sorted(by: { $0.key < $1.key }) { args += ["-f", "\(k)=\(v)"] }
@@ -292,5 +292,46 @@ enum PRReviewClient {
         guard !id.isEmpty else { throw fail }
         let repo = "\(host.pathComponents[1])/\(host.pathComponents[2])"
         _ = try await run(["run", "rerun", String(id), "--failed", "--repo", repo], gh: gh)
+    }
+}
+
+/// A Linear review link (`linear.app/<workspace>/review/<title-slug>-<12 hex>`). Linear builds the slug from the PR's
+/// title, so the GitHub PR is found by searching for those words and keeping the one whose title makes the same slug.
+enum LinearReviewRef {
+    static func slug(_ text: String) -> String? {
+        guard let u = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), let host = u.host?.lowercased(),
+              host == "linear.app" || host == "www.linear.app" else { return nil }
+        let c = u.pathComponents.filter { $0 != "/" }
+        guard c.count >= 3, c[1] == "review" else { return nil }
+        let s = c[2].replacingOccurrences(of: #"-[0-9a-f]{12}$"#, with: "", options: .regularExpression)
+        return s.isEmpty ? nil : s
+    }
+
+    static func slugify(_ title: String) -> String {
+        title.lowercased().replacingOccurrences(of: #"[^a-z0-9]+"#, with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    }
+
+    /// Equal slugs, or one a cut-off of the other (Linear shortens long titles).
+    static func matches(title: String, slug: String) -> Bool {
+        let t = slugify(title)
+        if t == slug { return true }
+        let short = min(t.count, slug.count)
+        return short >= 24 && (t.hasPrefix(slug) || slug.hasPrefix(t))
+    }
+}
+
+extension PRReviewClient {
+    /// The GitHub PR behind a Linear review link: searched among the PRs you are involved in, then everywhere you can see.
+    static func resolveLinearReview(url: String, gh: GH = live) async throws -> PRKey {
+        guard let slug = LinearReviewRef.slug(url) else { throw PRReviewError("That isn't a Linear review link.") }
+        let words = slug.split(separator: "-").prefix(8).joined(separator: " ")
+        for scope in ["involves:@me ", ""] {
+            let data = try await graphql(searchQuery, strings: ["q": "is:pr \(scope)\(words) in:title"], gh: gh)
+            if let hit = PRReviewParsing.searchResults(data).prs.first(where: { LinearReviewRef.matches(title: $0.title, slug: slug) }) {
+                return hit.key
+            }
+        }
+        throw PRReviewError("Couldn't find the GitHub PR for that Linear review. Paste its GitHub link instead.")
     }
 }
