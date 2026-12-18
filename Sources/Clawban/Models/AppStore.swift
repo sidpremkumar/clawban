@@ -184,11 +184,57 @@ final class AppStore {
     var needingUserIDs: [UUID] = []
     var selectedBoardID: UUID? {
         didSet {
+            // Anything but a sidebar click (a link, back/forward, a new board) settles which board it is.
+            if !applyingBoardClick, boardClickTarget != nil {
+                boardClickTask?.cancel()
+                boardClickTarget = nil
+            }
             if PerfTimings.enabled, selectedBoardID != oldValue, let id = selectedBoardID {
                 PerfTimings.mark(.boardSwitch) { [weak self] in self?.perfShownCardCount(id) ?? -1 }
             }
         }
     }
+    /// The board a sidebar click asked for while the switch to it is still held back (see `selectBoardFromClick`);
+    /// the sidebar highlights it at once, the board follows.
+    private(set) var boardClickTarget: UUID?
+    @ObservationIgnored private var boardClickTask: Task<Void, Never>?
+    @ObservationIgnored private var lastBoardClickApplied: ContinuousClock.Instant?
+    @ObservationIgnored private var applyingBoardClick = false
+    /// Boards switched to by sidebar clicks (tests count them).
+    @ObservationIgnored private(set) var boardClicksApplied = 0
+    /// A click this soon after the last switch waits for the clicks to stop (`boardClickQuiet`) and shows only the
+    /// last board. A switch costs 250 to 1000 ms of main thread, so clicking through boards quickly otherwise ran
+    /// every one of them in turn and the app trailed the pointer by seconds.
+    @ObservationIgnored static var boardClickWindow: Duration = .milliseconds(600)
+    @ObservationIgnored static var boardClickQuiet: Duration = .milliseconds(120)
+
+    /// A click on a board in the sidebar. The first shows at once; the rest of a quick run only show the last.
+    func selectBoardFromClick(_ id: UUID) {
+        let now = ContinuousClock.now
+        boardClickTask?.cancel()
+        if boardClickTarget == nil, selectedBoardID == id { return }
+        if let last = lastBoardClickApplied, now - last < Self.boardClickWindow {
+            boardClickTarget = id
+            boardClickTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: Self.boardClickQuiet)
+                guard !Task.isCancelled else { return }
+                self?.applyBoardClick(id)
+            }
+        } else {
+            applyBoardClick(id)
+        }
+    }
+
+    private func applyBoardClick(_ id: UUID) {
+        lastBoardClickApplied = .now
+        boardClickTarget = nil
+        guard selectedBoardID != id else { return }
+        applyingBoardClick = true
+        selectedBoardID = id
+        applyingBoardClick = false
+        boardClicksApplied += 1
+    }
+
     var selectedCardID: UUID?
     /// The card whose title is being edited on the board: a click or drag in its text field isn't one on the card.
     @ObservationIgnored var editingTitleCardID: UUID?
