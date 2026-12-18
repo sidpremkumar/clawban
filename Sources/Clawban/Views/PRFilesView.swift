@@ -9,6 +9,15 @@ struct PRFilesView: View {
     var model: PRReviewModel
     @State private var filter = ""
     @State private var folded: Set<String> = []
+    /// The files whose diff is unfolded. Viewed files fold themselves, like GitHub.
+    @State private var open: Set<String> = []
+    @State private var openedInitially = false
+    @State private var scrollRequest: ScrollRequest?
+
+    private struct ScrollRequest: Equatable { var path: String; var token = UUID() }
+    /// A plain VStack builds every row it is given (LazyVStack is banned in this app), so only this many diff lines
+    /// start unfolded; the rest of the files start folded and open on click.
+    private static let initialLineBudget = 1500
 
     private var files: [PRFile] { model.files(key) }
     private var viewed: Set<String> { Set(board.review?.viewed?[key.id] ?? []) }
@@ -18,26 +27,73 @@ struct PRFilesView: View {
         HStack(spacing: 0) {
             tree.frame(width: 270)
             Rectangle().fill(Theme.hairline).frame(width: 1)
-            Group {
-                if let path = selectedPath, let file = files.first(where: { $0.path == path }) {
-                    PRFileDiffView(board: board, key: key, detail: detail, file: file, model: model,
-                                   isViewed: viewed.contains(file.path),
-                                   toggleViewed: { toggleViewed(file.path) },
-                                   step: { step($0) })
-                        .id(file.path)
-                } else if model.loadingFiles.contains(key.id) {
-                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let e = model.fileErrors[key.id] {
-                    VStack(spacing: 8) {
-                        Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber)
-                        Button("Try Again") { Task { await model.loadFiles(key, force: true) } }
+            diffs
+        }
+        .task(id: files.count) { openInitialFiles() }
+        .onChange(of: selectedPath) { _, path in
+            guard let path else { return }
+            open.insert(path)
+            scrollRequest = ScrollRequest(path: path)
+        }
+    }
+
+    /// Every file's diff in one scrolling column, each folding by its header.
+    private var diffs: some View {
+        Group {
+            if !files.isEmpty {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(files) { file in
+                                PRFileDiffView(board: board, key: key, detail: detail, file: file, model: model,
+                                               isOpen: open.contains(file.path),
+                                               toggleOpen: { toggleOpen(file.path) },
+                                               isViewed: viewed.contains(file.path),
+                                               toggleViewed: { toggleViewed(file.path) },
+                                               step: { step(file.path, $0) },
+                                               scrollTo: { id in withAnimation { proxy.scrollTo(id, anchor: .center) } })
+                                    .id(Self.headerID(file.path))
+                            }
+                        }
+                        .padding(12)
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    Text("Pick a file").foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .onChange(of: scrollRequest) { _, r in
+                        guard let r else { return }
+                        proxy.scrollTo(Self.headerID(r.path), anchor: .top)
+                    }
                 }
+            } else if model.loadingFiles.contains(key.id) {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if let e = model.fileErrors[key.id] {
+                VStack(spacing: 8) {
+                    Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber)
+                    Button("Try Again") { Task { await model.loadFiles(key, force: true) } }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                Text("No changed files").foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+    }
+
+    static func headerID(_ path: String) -> String { "file:" + path }
+
+    /// Unfold files from the top until the line budget is spent; viewed files stay folded.
+    private func openInitialFiles() {
+        guard !openedInitially, !files.isEmpty else { return }
+        openedInitially = true
+        var budget = Self.initialLineBudget
+        for f in files where !viewed.contains(f.path) {
+            let size = f.additions + f.deletions + 12
+            guard budget - size >= 0 || open.isEmpty else { continue }
+            budget -= size
+            open.insert(f.path)
+        }
+        if let p = selectedPath { open.insert(p); scrollRequest = ScrollRequest(path: p) }
+    }
+
+    private func toggleOpen(_ path: String) {
+        if open.contains(path) { open.remove(path) } else { open.insert(path) }
     }
 
     // MARK: Tree
@@ -77,11 +133,18 @@ struct PRFilesView: View {
                             isSelected: row.node.file?.path == selectedPath,
                             isFolded: folded.contains(row.node.id),
                             isViewed: row.node.file.map { viewed.contains($0.path) } ?? false,
+                            folderViewed: row.node.isFolder ? folderCount(row.node.id) : nil,
+                            toggleFolderViewed: { toggleFolderViewed(row.node.id) },
                             threads: row.node.file.map { threadsByPath[$0.path]?.count ?? 0 } ?? 0,
                             toggleFold: {
                                 if folded.contains(row.node.id) { folded.remove(row.node.id) } else { folded.insert(row.node.id) }
                             },
-                            select: { model.selectedFile[key.id] = row.node.id }
+                            select: {
+                                let path = row.node.id
+                                open.insert(path)
+                                if model.selectedFile[key.id] == path { scrollRequest = ScrollRequest(path: path) }
+                                else { model.selectedFile[key.id] = path }
+                            }
                         )
                     }
                 }
@@ -89,6 +152,27 @@ struct PRFilesView: View {
             }
         }
         .background(Theme.sidebar)
+    }
+
+    /// How many of the files under a folder are viewed, and how many there are.
+    private func folderCount(_ folder: String) -> (viewed: Int, total: Int) {
+        let under = files.filter { $0.path.hasPrefix(folder + "/") }
+        return (under.filter { viewed.contains($0.path) }.count, under.count)
+    }
+
+    /// Mark every file under a folder viewed (folding them), or, when all already are, clear them.
+    private func toggleFolderViewed(_ folder: String) {
+        let paths = files.map(\.path).filter { $0.hasPrefix(folder + "/") }
+        guard !paths.isEmpty else { return }
+        let allViewed = paths.allSatisfy { viewed.contains($0) }
+        store.updateReview(board.id) {
+            var all = $0.viewed ?? [:]
+            var set = Set(all[key.id] ?? [])
+            if allViewed { set.subtract(paths) } else { set.formUnion(paths) }
+            all[key.id] = set.sorted()
+            $0.viewed = all
+        }
+        if allViewed { open.formUnion(paths) } else { open.subtract(paths) }
     }
 
     private func toggleViewed(_ path: String) {
@@ -99,12 +183,17 @@ struct PRFilesView: View {
             all[key.id] = set.sorted()
             $0.viewed = all
         }
+        // Marking a file viewed folds it; unmarking opens it again.
+        if viewed.contains(path) { open.remove(path) } else { open.insert(path) }
     }
 
-    private func step(_ delta: Int) {
-        guard let path = selectedPath, let i = files.firstIndex(where: { $0.path == path }) else { return }
+    private func step(_ from: String, _ delta: Int) {
+        guard let i = files.firstIndex(where: { $0.path == from }) else { return }
         let j = i + delta
-        if files.indices.contains(j) { model.selectedFile[key.id] = files[j].path }
+        guard files.indices.contains(j) else { return }
+        let path = files[j].path
+        open.insert(path)
+        if model.selectedFile[key.id] == path { scrollRequest = ScrollRequest(path: path) } else { model.selectedFile[key.id] = path }
     }
 }
 
@@ -116,6 +205,9 @@ private struct PRFileTreeRow: View {
     var isSelected: Bool
     var isFolded: Bool
     var isViewed: Bool
+    /// For a folder: the viewed and total files under it.
+    var folderViewed: (viewed: Int, total: Int)?
+    var toggleFolderViewed: () -> Void
     var threads: Int
     var toggleFold: () -> Void
     var select: () -> Void
@@ -142,6 +234,18 @@ private struct PRFileTreeRow: View {
                 Image(systemName: "folder.fill").foregroundStyle(Theme.textFaint)
                 Text(node.name).lineLimit(1).truncationMode(.head).foregroundStyle(Theme.textDim)
                 Spacer(minLength: 4)
+                if let c = folderViewed, c.total > 0 {
+                    let all = c.viewed == c.total
+                    if c.viewed > 0 && !all { Text("\(c.viewed)/\(c.total)").uiFont(size: 10).foregroundStyle(Theme.textFaint) }
+                    if all || c.viewed > 0 || hovering {
+                        Button(action: toggleFolderViewed) {
+                            Image(systemName: all ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(all ? Theme.green : Theme.textFaint)
+                        }
+                        .buttonStyle(.plain)
+                        .help(all ? "Mark the files in this folder not viewed" : "Mark every file in this folder viewed")
+                    }
+                }
             }
         }
         .uiFont(size: 12)
@@ -170,6 +274,7 @@ private struct LineSelection: Equatable {
     var hi: Int { max(start, end) }
 }
 
+/// One file in the scrolling diff: a header that folds it, then its diff with the review threads.
 private struct PRFileDiffView: View {
     @Environment(AppStore.self) private var store
     var board: Board
@@ -177,9 +282,12 @@ private struct PRFileDiffView: View {
     var detail: PRDetail
     var file: PRFile
     var model: PRReviewModel
+    var isOpen: Bool
+    var toggleOpen: () -> Void
     var isViewed: Bool
     var toggleViewed: () -> Void
     var step: (Int) -> Void
+    var scrollTo: (String) -> Void
 
     @State private var lines: [PRDiffLine] = []
     @State private var limit = 500
@@ -191,80 +299,98 @@ private struct PRFileDiffView: View {
 
     private var threads: [PRThread] { detail.threads.filter { $0.path == file.path } }
     private var drafts: [PRDraftComment] { (model.drafts[key.id] ?? []).filter { $0.path == file.path } }
+    private func rowID(_ row: PRDiffLine) -> String { "\(file.path)#\(row.id)" }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            Rectangle().fill(Theme.hairline).frame(height: 1)
-            if file.patch == nil || file.patch?.isEmpty == true {
-                VStack(spacing: 8) {
-                    Image(systemName: "doc.badge.ellipsis").uiFont(size: 26).foregroundStyle(Theme.textFaint)
-                    Text(file.additions + file.deletions == 0 ? "No content changes (renamed or mode change)."
-                         : "GitHub doesn't show this diff (binary, or too large).").foregroundStyle(Theme.textDim)
-                    Button("Open on GitHub") {
-                        if let u = URL(string: "\(key.url)/files") { NSWorkspace.shared.open(u) }
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 0) {
-                            ForEach(outdatedThreads) { t in
-                                PRThreadView(board: board, key: key, thread: t, model: model).padding(10)
-                            }
-                            ForEach(lines.prefix(limit)) { row in
-                                PRDiffRow(board: board, file: file, row: row,
-                                          selected: isSelected(row),
-                                          comment: { shift in startComment(row, extend: shift) })
-                                    .id(row.id)
-                                if let a = row.anchor {
-                                    ForEach(threads(at: a)) { t in
-                                        PRThreadView(board: board, key: key, thread: t, model: model)
-                                            .padding(.horizontal, 12).padding(.vertical, 6)
-                                    }
-                                    ForEach(drafts.filter { $0.side == a.side && $0.line == a.line }) { d in
-                                        PRDraftRow(draft: d, remove: { model.removeDraft(key, id: d.id) })
-                                            .padding(.horizontal, 12).padding(.vertical, 4)
-                                    }
-                                    if let c = composing, c.side == a.side, c.hi == a.line {
-                                        PRLineComposer(path: file.path, selection: c,
-                                                       cancel: { composing = nil },
-                                                       queue: { body in
-                                                           model.queueComment(key, draft(c, body))
-                                                           composing = nil
-                                                       },
-                                                       post: { body in
-                                                           let ok = await model.postLineComment(key, draft(c, body))
-                                                           if ok { composing = nil }
-                                                           return ok
-                                                       },
-                                                       error: model.actionMessage[key.id].flatMap { $0.isError ? $0.text : nil })
-                                            .padding(.horizontal, 12).padding(.vertical, 6)
-                                    }
-                                }
-                            }
-                            if lines.count > limit {
-                                Button("Show \(min(800, lines.count - limit)) more lines (\(lines.count - limit) hidden)") { limit += 800 }
-                                    .padding(12)
-                            }
-                        }
-                    }
-                    .onChange(of: model.jumpLine[key.id]) { _, line in
-                        guard let line else { return }
-                        if let row = lines.first(where: { $0.anchor?.side == "RIGHT" && $0.anchor?.line == line }) {
-                            if row.id >= limit { limit = row.id + 200 }
-                            withAnimation { proxy.scrollTo(row.id, anchor: .center) }
-                        }
-                        model.jumpLine[key.id] = nil
-                    }
-                }
+            if isOpen {
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+                content
             }
         }
-        .task(id: file.path + (file.patch?.count.description ?? "")) {
-            lines = PRDiff.parse(file.patch ?? "")
-            limit = Self.initialLimit
-            composing = nil
+        .background(Theme.canvas)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong))
+        .task(id: "\(file.path)\(file.patch?.count ?? 0)\(isOpen)") {
+            guard isOpen else { return }
+            if lines.isEmpty || file.patch?.count != nil {
+                lines = PRDiff.parse(file.patch ?? "")
+                limit = Self.initialLimit
+                composing = nil
+            }
+            // A citation from the chat can arrive before the diff is read: finish the jump now.
+            if let line = model.jumpLine[key.id], model.selectedFile[key.id] == file.path {
+                try? await Task.sleep(for: .milliseconds(80))
+                jump(to: line)
+            }
+        }
+        .onChange(of: model.jumpLine[key.id]) { _, line in
+            guard let line, model.selectedFile[key.id] == file.path, isOpen, !lines.isEmpty else { return }
+            jump(to: line)
+        }
+    }
+
+    private func jump(to line: Int) {
+        if let row = lines.first(where: { $0.anchor?.side == "RIGHT" && $0.anchor?.line == line }) {
+            if row.id >= limit { limit = row.id + 200 }
+            scrollTo(rowID(row))
+        }
+        model.jumpLine[key.id] = nil
+    }
+
+    @ViewBuilder private var content: some View {
+        if file.patch == nil || file.patch?.isEmpty == true {
+            HStack(spacing: 10) {
+                Image(systemName: "doc.badge.ellipsis").foregroundStyle(Theme.textFaint)
+                Text(file.additions + file.deletions == 0 ? "No content changes (renamed or mode change)."
+                     : "GitHub doesn't show this diff (binary, or too large).").foregroundStyle(Theme.textDim)
+                Button("Open on GitHub") {
+                    if let u = URL(string: "\(key.url)/files") { NSWorkspace.shared.open(u) }
+                }
+            }
+            .uiFont(.callout).padding(14)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(outdatedThreads) { t in
+                    PRThreadView(board: board, key: key, thread: t, model: model).padding(10)
+                }
+                ForEach(lines.prefix(limit)) { row in
+                    PRDiffRow(board: board, file: file, row: row,
+                              selected: isSelected(row),
+                              comment: { shift in startComment(row, extend: shift) })
+                        .id(rowID(row))
+                    if let a = row.anchor {
+                        ForEach(threads(at: a)) { t in
+                            PRThreadView(board: board, key: key, thread: t, model: model)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                        }
+                        ForEach(drafts.filter { $0.side == a.side && $0.line == a.line }) { d in
+                            PRDraftRow(draft: d, remove: { model.removeDraft(key, id: d.id) })
+                                .padding(.horizontal, 12).padding(.vertical, 4)
+                        }
+                        if let c = composing, c.side == a.side, c.hi == a.line {
+                            PRLineComposer(path: file.path, selection: c,
+                                           cancel: { composing = nil },
+                                           queue: { body in
+                                               model.queueComment(key, draft(c, body))
+                                               composing = nil
+                                           },
+                                           post: { body in
+                                               let ok = await model.postLineComment(key, draft(c, body))
+                                               if ok { composing = nil }
+                                               return ok
+                                           },
+                                           error: model.actionMessage[key.id].flatMap { $0.isError ? $0.text : nil })
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                        }
+                    }
+                }
+                if lines.count > limit {
+                    Button("Show \(min(800, lines.count - limit)) more lines (\(lines.count - limit) hidden)") { limit += 800 }
+                        .padding(12)
+                }
+            }
         }
     }
 
@@ -294,11 +420,17 @@ private struct PRFileDiffView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
+            Image(systemName: "chevron.right").uiFont(size: 10, weight: .bold).foregroundStyle(Theme.textFaint)
+                .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 12)
             Text(file.path).font(.system(size: 12.5, weight: .semibold, design: .monospaced)).lineLimit(1).truncationMode(.head)
+                .foregroundStyle(isViewed ? Theme.textDim : Theme.text)
                 .textSelection(.enabled)
             if let old = file.previousPath { Text("← \(old)").uiFont(.caption).foregroundStyle(Theme.textFaint).lineLimit(1) }
             Text("+\(file.additions)").foregroundStyle(Theme.green)
             Text("−\(file.deletions)").foregroundStyle(Theme.red)
+            if !threads.isEmpty {
+                Label("\(threads.count)", systemImage: "text.bubble.fill").labelStyle(.titleAndIcon).foregroundStyle(Theme.accent)
+            }
             Spacer()
             Button { step(-1) } label: { Image(systemName: "chevron.up") }.help("Previous file")
             Button { step(1) } label: { Image(systemName: "chevron.down") }.help("Next file")
@@ -307,11 +439,17 @@ private struct PRFileDiffView: View {
             } label: { Image(systemName: "at") }.help("Mention this file in the chat")
             Toggle(isOn: Binding(get: { isViewed }, set: { _ in toggleViewed() })) { Text("Viewed") }
                 .toggleStyle(.checkbox)
+                .help("Mark as viewed, which folds the file")
         }
         .uiFont(size: 12)
         .buttonStyle(.borderless)
-        .padding(.horizontal, 14).padding(.vertical, 8)
+        .padding(.horizontal, 12).padding(.vertical, 8)
         .background(Theme.column)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if PRMention.ifCommandHeld(PRReviewChat.fileReference(file.path), board: board, store: store) { return }
+            toggleOpen()
+        }
     }
 }
 

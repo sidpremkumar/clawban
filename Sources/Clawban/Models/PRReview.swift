@@ -137,6 +137,8 @@ struct PRSummary: Identifiable, Hashable {
     var comments: Int
     var updatedAt: Date?
     var labels: [PRLabel] = []
+    /// I already reviewed it and nobody has asked me again: it can drop to the bottom and go grey.
+    var viewerReviewed = false
 
     var id: String { key.id }
 }
@@ -296,7 +298,14 @@ enum PRReviewParsing {
             updatedAt: date(d["updatedAt"]),
             labels: nodes(d["labels"]).compactMap { l in
                 (l["name"] as? String).map { PRLabel(name: $0, colorHex: (l["color"] as? String) ?? "888888") }
-            })
+            },
+            viewerReviewed: viewerReviewed(d))
+    }
+
+    /// I reviewed it (not just a pending draft) and no new request for me is open.
+    static func viewerReviewed(_ d: [String: Any]) -> Bool {
+        guard let state = (d["viewerLatestReview"] as? [String: Any])?["state"] as? String, state != "PENDING" else { return false }
+        return !(d["viewerLatestReviewRequest"] is [String: Any])
     }
 
     private static func repoFromURL(_ url: String?) -> String? {

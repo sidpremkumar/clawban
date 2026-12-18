@@ -439,4 +439,14 @@ final class PRReviewQueueRulesTests: XCTestCase {
                                 "labels": ["nodes": [["name": "bug", "color": "d73a4a"]]]]
         XCTAssertEqual(PRReviewParsing.summary(d)?.labels, [PRLabel(name: "bug", colorHex: "d73a4a")])
     }
+
+    func testReviewedByMeNeedsAReviewAndNoOpenRequest() {
+        func pr(_ extra: [String: Any]) -> PRSummary? {
+            PRReviewParsing.summary(["number": 1, "title": "x", "url": "https://github.com/o/r/pull/1"].merging(extra) { $1 })
+        }
+        XCTAssertEqual(pr([:])?.viewerReviewed, false)
+        XCTAssertEqual(pr(["viewerLatestReview": ["state": "APPROVED"]])?.viewerReviewed, true)
+        XCTAssertEqual(pr(["viewerLatestReview": ["state": "PENDING"]])?.viewerReviewed, false)
+        XCTAssertEqual(pr(["viewerLatestReview": ["state": "COMMENTED"], "viewerLatestReviewRequest": ["id": "r"]])?.viewerReviewed, false)
+    }
 }

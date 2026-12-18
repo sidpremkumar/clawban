@@ -14,6 +14,7 @@ struct PRChatPane: View {
     @State private var starting = false
     @State private var startError: String?
     @State private var newBuddyOpen = false
+    @State private var ownQuestion = ""
 
     private var config: PRReviewConfig { board.review ?? PRReviewConfig() }
     private var buddy: PRReviewBuddy? { config.shownBuddy }
@@ -165,6 +166,14 @@ struct PRChatPane: View {
                                     .buttonStyle(.bordered).controlSize(.large)
                                     .disabled(starting || model.detail(key) == nil)
                             }
+                            HStack(spacing: 6) {
+                                TextField("Or ask your own question…", text: $ownQuestion, axis: .vertical)
+                                    .textFieldStyle(.roundedBorder).lineLimit(1...5)
+                                    .onSubmit(startOwn)
+                                Button("Start", action: startOwn)
+                                    .disabled(starting || model.detail(key) == nil
+                                              || ownQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            }
                             if starting { HStack { ProgressView().controlSize(.small); Text("Starting the thread…").uiFont(.caption) } }
                         }
                     }
@@ -182,6 +191,13 @@ struct PRChatPane: View {
         var list = ["Walk me through what this PR does", "What are the risks? Look for bugs", "What should I look at first?"]
         if let key, (model.detail(key)?.failing ?? 0) > 0 { list.append("Why is CI failing?") }
         return list
+    }
+
+    private func startOwn() {
+        let q = ownQuestion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, !starting else { return }
+        ownQuestion = ""
+        begin(question: q)
     }
 
     private func begin(question: String) {

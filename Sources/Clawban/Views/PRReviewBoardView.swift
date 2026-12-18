@@ -34,6 +34,10 @@ struct PRReviewBoardView: View {
     var openBoardSettings: () -> Void = {}
     @State private var model: PRReviewModel
     @State private var addOpen = false
+    /// How wide the chat column is: dragged by its left edge, kept between launches.
+    @AppStorage("review.chatWidth") private var chatWidth = 400.0
+    @State private var dragStartWidth: Double?
+    @State private var totalWidth: CGFloat = 0
     @State private var settingsOpen = false
 
     init(board: Board, openBoardSettings: @escaping () -> Void = {}) {
@@ -64,13 +68,14 @@ struct PRReviewBoardView: View {
             }
             // A review buddy is a chat in its own right, so the column stays when no PR is open.
             if config.showsChat, selected != nil || config.shownBuddy != nil {
-                Rectangle().fill(Theme.hairline).frame(width: 1)
+                chatResizeHandle
                 PRChatPane(board: board, key: selected, model: model, openBoardSettings: openBoardSettings)
                     .id(config.shownBuddy?.id.uuidString ?? selected?.id ?? "chat")
-                    .frame(width: 400)
+                    .frame(width: shownChatWidth)
             }
         }
         .background(Theme.canvas)
+        .background(GeometryReader { g in Color.clear.onAppear { totalWidth = g.size.width }.onChange(of: g.size.width) { totalWidth = $1 } })
         .task(id: board.id) {
             // The queue is read again every minute while the board is on screen.
             while !Task.isCancelled {
@@ -86,6 +91,27 @@ struct PRReviewBoardView: View {
         .onChange(of: config.pinned) { Task { await model.refreshQueue(config: config, force: true) } }
         .sheet(isPresented: $addOpen) { PRAddSheet(board: board, model: model) }
         .sheet(isPresented: $settingsOpen) { PRReviewSettingsSheet(boardID: board.id) }
+    }
+
+    /// The chat can grow until the PR keeps 360 points beside the queue.
+    private var maxChatWidth: Double { max(320, Double(totalWidth) - 290 - 360) }
+    private var shownChatWidth: Double { min(max(chatWidth, 320), maxChatWidth) }
+
+    private var chatResizeHandle: some View {
+        Rectangle().fill(Theme.hairline).frame(width: 1)
+            .overlay {
+                Color.clear.frame(width: 9).contentShape(Rectangle())
+                    .onHover { inside in if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() } }
+                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                        .onChanged { v in
+                            let start = dragStartWidth ?? shownChatWidth
+                            dragStartWidth = start
+                            chatWidth = min(max(start - v.translation.width, 320), maxChatWidth)
+                        }
+                        .onEnded { _ in dragStartWidth = nil })
+                    .onTapGesture(count: 2) { chatWidth = 400 }
+                    .help("Drag to resize the chat. Double-click to reset.")
+            }
     }
 
     private var emptyState: some View {
@@ -128,6 +154,7 @@ private struct PRQueueSidebar: View {
         return Dictionary(grouping: shown, by: { $0.key.repo }).map { repo, rows in
             (repo, rows.sorted {
                 let a = order.firstIndex(of: PRQueueSection.of($0)) ?? 0, b = order.firstIndex(of: PRQueueSection.of($1)) ?? 0
+                if $0.viewerReviewed != $1.viewerReviewed { return !$0.viewerReviewed }
                 return a != b ? a < b : ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast)
             })
         }.sorted { $0.repo.lowercased() < $1.repo.lowercased() }
@@ -292,6 +319,7 @@ private struct PRQueueRow: View {
                 HStack(spacing: 6) {
                     Text("\(pr.key.name) #\(pr.key.number)").lineLimit(1)
                     Spacer(minLength: 0)
+                    if pr.viewerReviewed { Label("Reviewed", systemImage: "checkmark").labelStyle(.titleAndIcon) }
                     if pr.comments > 0 {
                         Label("\(pr.comments)", systemImage: "text.bubble").labelStyle(.titleAndIcon)
                     }
@@ -316,6 +344,7 @@ private struct PRQueueRow: View {
                 }
             }
         }
+        .opacity(pr.viewerReviewed && !isSelected ? 0.45 : 1)
         .padding(.horizontal, 10).padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 7).fill(isSelected ? Theme.sidebarRowSelected : hovering ? Theme.sidebarRowHover : .clear))
