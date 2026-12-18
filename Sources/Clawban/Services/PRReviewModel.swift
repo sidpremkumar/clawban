@@ -12,6 +12,9 @@ final class PRReviewModel {
     static func forBoard(_ id: UUID) -> PRReviewModel {
         if let m = models[id] { return m }
         let m = PRReviewModel()
+        m.boardID = id
+        // The last queue read is shown at once while the real one loads.
+        if let cached = PRQueueCache.load(board: id) { m.queue = cached; m.queueLoaded = true }
         models[id] = m
         return m
     }
@@ -26,6 +29,7 @@ final class PRReviewModel {
     private(set) var loadingQueue = false
     private(set) var queueLoaded = false
     @ObservationIgnored private var queueFetchedAt: Date?
+    @ObservationIgnored var boardID: UUID?
 
     // The PRs opened.
     private(set) var details: [String: PRDetail] = [:]
@@ -66,8 +70,9 @@ final class PRReviewModel {
         do {
             let result = try await PRReviewClient.queue(queries: config.queries, pinned: config.pinned, gh: gh)
             if !result.viewer.isEmpty { viewer = result.viewer }
-            queue = Self.withoutOwn(result.prs, viewer: result.viewer, pinned: config.pinned, showsOwn: config.showsOwn == true)
+            queue = Self.openOnly(Self.withoutOwn(result.prs, viewer: result.viewer, pinned: config.pinned, showsOwn: config.showsOwn == true))
             queueError = nil
+            if let id = boardID { PRQueueCache.save(queue, board: id) }
         } catch {
             queueError = error.localizedDescription
         }
@@ -81,6 +86,9 @@ final class PRReviewModel {
         let pins = Set(pinned.map(\.id))
         return prs.filter { $0.author?.login.lowercased() != viewer.lowercased() || pins.contains($0.id) }
     }
+
+    /// Merged and closed PRs never belong in a review queue, even when a search or a pin still finds them.
+    nonisolated static func openOnly(_ prs: [PRSummary]) -> [PRSummary] { prs.filter { $0.state == "OPEN" } }
 
     /// The queue the board shows: hidden PRs and hidden repos left out.
     func visibleQueue(config: PRReviewConfig) -> [PRSummary] {
@@ -317,5 +325,27 @@ enum PRReviewChat {
         guard !path.isEmpty, path.contains("/") || path.contains("."),
               let line = Int(tail.split(separator: "-").first ?? "") else { return nil }
         return (path, line)
+    }
+}
+
+/// The last queue read per board, on disk, so the board opens with its PRs instead of a spinner.
+enum PRQueueCache {
+    static var directory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Clawban/PRQueue", isDirectory: true)
+    }
+    static func file(_ board: UUID, in dir: URL = directory) -> URL { dir.appendingPathComponent("\(board.uuidString).json") }
+
+    static func save(_ prs: [PRSummary], board: UUID, in dir: URL = directory) {
+        let enc = JSONEncoder(); enc.dateEncodingStrategy = .iso8601
+        guard let data = try? enc.encode(prs) else { return }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: file(board, in: dir), options: .atomic)
+    }
+
+    static func load(board: UUID, in dir: URL = directory) -> [PRSummary]? {
+        guard let data = try? Data(contentsOf: file(board, in: dir)) else { return nil }
+        let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
+        return try? dec.decode([PRSummary].self, from: data)
     }
 }

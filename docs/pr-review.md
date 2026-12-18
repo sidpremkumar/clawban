@@ -86,3 +86,16 @@ They are the same review view with different searches. A review board made earli
 first one that reads review requests becomes Needs My Review, the first that reads only your own PRs becomes My PRs, and its
 name, cards, searches and chats stay as they were. A PR you have a chat about (its own thread, or one a buddy discussed)
 shows a chat bubble in the queue and rises above the other PRs in its repo.
+
+## Keeping the queue the way you want it
+
+- **Only open PRs.** Merged and closed PRs never show in the queue, even when a search or a pin still finds them.
+- **Repo order.** Right-click a repo heading: Move to Top, Move Up/Down, Stop Keeping at the Top. Kept repos sit first (with a pin), the rest follow A to Z.
+- **Folds are kept.** A repo you fold stays folded next time, per board.
+- **Updates are flagged.** A PR that changed since you last looked (or is new) is bold with a dot, rises within its repo, and its repo heading says "n updated". Opening it clears the flag. The first read flags nothing. The queue is read every 45 seconds and the last read is cached on disk (`Application Support/Clawban/PRQueue`), so a board opens with its PRs at once.
+- **Retire a buddy.** A buddy's ⋯ menu has Retire This Buddy: it leaves the lists and pickers but keeps its thread; "Retired" in the sidebar brings it back.
+- **Linear links.** "Add a PR" also takes a `linear.app/<workspace>/review/…` link. Linear builds that slug from the PR's title, so Clawban searches GitHub for those words and keeps the PR whose title makes the same slug.
+
+## Review bar buttons
+
+Settings → Review bar buttons. A button runs a shell command (login shell, five-minute limit) for the open PR, with a spinner of its own and a banner with the exit status and the tail of the output. Fill-ins, quoted for you: `{url} {number} {repo} {owner} {name} {head} {base} {title}`, or Donzo's `$PR_URL $PR_NUMBER $REPO $OWNER $REPO_NAME $HEAD_BRANCH $BASE_BRANCH $PR_TITLE`. Pick an icon from the menu. The list is kept once per Mac, so "Needs My Review" and "My PRs" share it; a board's older list is used until you save.

@@ -493,3 +493,109 @@ final class PRChatBubbleTests: XCTestCase {
         XCTAssertTrue(cfg.hasChat(a)); XCTAssertTrue(cfg.hasChat(b)); XCTAssertFalse(cfg.hasChat(c))
     }
 }
+
+final class PRReviewBoardPolishTests: XCTestCase {
+    private func pr(_ repo: String, _ n: Int, state: String = "OPEN", updated: TimeInterval = 100) -> PRSummary {
+        PRSummary(key: PRKey(repo: repo, number: n), title: "t\(n)", author: nil, state: state, isDraft: false, reviewDecision: nil,
+                  ci: nil, additions: 0, deletions: 0, changedFiles: 0, comments: 0, updatedAt: Date(timeIntervalSince1970: updated))
+    }
+
+    func testMergedAndClosedNeverShow() {
+        let kept = PRReviewModel.openOnly([pr("a/b", 1), pr("a/b", 2, state: "MERGED"), pr("a/b", 3, state: "CLOSED")])
+        XCTAssertEqual(kept.map(\.key.number), [1])
+    }
+
+    func testRepoOrderPutsMineFirstThenAtoZ() {
+        var c = PRReviewConfig()
+        c.repoOrder = ["z/last", "gone/repo", "m/mid"]
+        XCTAssertEqual(c.orderedRepos(["b/b", "m/mid", "a/a", "z/last"]), ["z/last", "m/mid", "a/a", "b/b"])
+    }
+
+    func testUpdatedFlag() {
+        var c = PRReviewConfig()
+        XCTAssertFalse(c.isUpdated(pr("a/b", 1)), "nothing is flagged before the first read")
+        c.seen = ["a/b#1": Date(timeIntervalSince1970: 100)]
+        XCTAssertFalse(c.isUpdated(pr("a/b", 1, updated: 100)))
+        XCTAssertTrue(c.isUpdated(pr("a/b", 1, updated: 200)))
+        XCTAssertTrue(c.isUpdated(pr("a/b", 2)), "a PR never seen is new")
+    }
+
+    func testRetireHidesBuddyButKeepsIt() {
+        var c = PRReviewConfig()
+        var b = PRReviewBuddy(name: "x", emoji: "🐙", thread: MateLink(threadID: "t"))
+        c.buddies = [b]
+        XCTAssertEqual(c.liveBuddies.count, 1)
+        b.retiredAt = .now
+        c.buddies = [b]
+        XCTAssertTrue(c.liveBuddies.isEmpty)
+        XCTAssertEqual(c.retiredBuddies.count, 1)
+        XCTAssertEqual(c.allBuddies.count, 1)
+    }
+
+    func testCollapsedAndOrderRoundTrip() throws {
+        var c = PRReviewConfig()
+        c.collapsedRepos = ["a/b"]; c.repoOrder = ["c/d"]; c.seen = ["a/b#1": Date(timeIntervalSince1970: 5)]
+        let back = try JSONDecoder().decode(PRReviewConfig.self, from: JSONEncoder().encode(c))
+        XCTAssertEqual(back, c)
+    }
+
+    func testQueueCacheRoundTrip() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("prq-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = UUID()
+        XCTAssertNil(PRQueueCache.load(board: id, in: dir))
+        PRQueueCache.save([pr("a/b", 1)], board: id, in: dir)
+        XCTAssertEqual(PRQueueCache.load(board: id, in: dir)?.map(\.key.number), [1])
+    }
+
+    func testActionPlaceholdersBothStyles() {
+        var ctx = ReviewAction.Context(key: PRKey(repo: "o/r", number: 7))
+        ctx.head = "feat/x"; ctx.base = "main"; ctx.title = "it's"
+        let out = ReviewAction.expand("a {repo} $REPO_NAME ${PR_NUMBER} {head} $BASE_BRANCH {title} {owner}", context: ctx)
+        XCTAssertEqual(out, "a 'o/r' 'r' '7' 'feat/x' 'main' 'it'\\''s' 'o'")
+    }
+
+    func testActionOutcomeReportsStatusAndTail() {
+        let a = ReviewAction(title: "Go", symbol: nil, command: "x")
+        let bad = ReviewActionRunner.outcome(a, prID: "o/r#1", result: ProcessOutput(status: 2, stdout: "", stderr: "boom"))
+        XCTAssertFalse(bad.succeeded); XCTAssertEqual(bad.failure, "exited with status 2"); XCTAssertEqual(bad.output, "boom")
+        let ok = ReviewActionRunner.outcome(a, prID: "o/r#1", result: ProcessOutput(status: 0, stdout: "done", stderr: ""))
+        XCTAssertTrue(ok.succeeded); XCTAssertNil(ok.failure)
+    }
+
+    func testSharedActionsFallBackToBoardList() {
+        let d = UserDefaults(suiteName: "prq-\(UUID().uuidString)")!
+        let old = [ReviewAction(title: "Old", symbol: nil, command: "x")]
+        XCTAssertEqual(ReviewAction.effective(boardActions: old, d).map(\.title), ["Old"])
+        ReviewAction.save([ReviewAction(title: "New", symbol: nil, command: "y")], d)
+        XCTAssertEqual(ReviewAction.effective(boardActions: old, d).map(\.title), ["New"])
+        ReviewAction.save([], d)
+        XCTAssertTrue(ReviewAction.effective(boardActions: old, d).isEmpty)
+    }
+}
+
+final class LinearReviewLinkTests: XCTestCase {
+    private let url = "https://linear.app/vitalize/review/fixci-run-the-argo-cd-render-check-as-its-own-step-when-k8s-changes-0e69d18e2464"
+
+    func testParsesTheSlugWithoutItsId() {
+        XCTAssertEqual(LinearReviewRef.slug(url), "fixci-run-the-argo-cd-render-check-as-its-own-step-when-k8s-changes")
+        XCTAssertNil(LinearReviewRef.slug("https://linear.app/vitalize/issue/ABC-12/something"))
+        XCTAssertNil(LinearReviewRef.slug("https://github.com/o/r/pull/1"))
+    }
+
+    func testMatchesATitleBySlug() {
+        let slug = LinearReviewRef.slug(url)!
+        XCTAssertTrue(LinearReviewRef.matches(title: "FixCI: run the Argo CD render check as its own step when k8s changes", slug: slug))
+        XCTAssertFalse(LinearReviewRef.matches(title: "Something else entirely", slug: slug))
+    }
+
+    func testResolvesThroughASearch() async throws {
+        let json = """
+        {"data":{"viewer":{"login":"me"},"search":{"nodes":[
+          {"number":9,"title":"Unrelated","state":"OPEN","isDraft":false,"url":"https://github.com/o/x/pull/9","repository":{"nameWithOwner":"o/x"}},
+          {"number":42,"title":"FixCI: run the Argo CD render check as its own step when k8s changes","state":"OPEN","isDraft":false,"url":"https://github.com/o/infra/pull/42","repository":{"nameWithOwner":"o/infra"}}]}}}
+        """
+        let key = try await PRReviewClient.resolveLinearReview(url: url, gh: { _, _ in GHOutput(status: 0, stdout: json, stderr: "") })
+        XCTAssertEqual(key, PRKey(repo: "o/infra", number: 42))
+    }
+}

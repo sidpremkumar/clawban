@@ -63,7 +63,7 @@ struct PRChatPane: View {
                             if buddy == nil { Label("A chat just for this PR", systemImage: "checkmark") } else { Text("A chat just for this PR") }
                         }
                     }
-                    ForEach(config.allBuddies) { b in
+                    ForEach(config.liveBuddies) { b in
                         Button { setBuddy(b.id) } label: {
                             if b.id == buddy?.id { Label("\(b.emoji) \(b.name)", systemImage: "checkmark") } else { Text("\(b.emoji) \(b.name)") }
                         }
@@ -74,6 +74,7 @@ struct PRChatPane: View {
                     Button("Open in T3 Code") { AgentOpener.openT3Link(url.absoluteString) }
                 }
                 if buddy != nil {
+                    Button("Retire This Buddy") { retireBuddy() }
                     Button("Remove This Buddy From the Board", role: .destructive) { removeBuddy() }
                 } else if prThread != nil {
                     Button("Start a Different Chat for This PR") { forget() }
@@ -112,6 +113,16 @@ struct PRChatPane: View {
     private func setBuddy(_ id: UUID?) { store.updateReview(board.id) { $0.activeBuddy = id } }
 
     /// Forget the buddy here; its T3 thread is left alone (open it in T3 Code to archive it).
+    /// Retiring keeps the buddy and its thread but takes it out of the lists; the sidebar can bring it back.
+    private func retireBuddy() {
+        guard let id = buddy?.id else { return }
+        store.updateReview(board.id) { r in
+            guard let i = r.buddies?.firstIndex(where: { $0.id == id }) else { return }
+            r.buddies?[i].retiredAt = .now
+            if r.activeBuddy == id { r.activeBuddy = nil }
+        }
+    }
+
     private func removeBuddy() {
         guard let id = buddy?.id else { return }
         store.updateReview(board.id) { r in
@@ -137,10 +148,10 @@ struct PRChatPane: View {
                     Text("Install T3 Code to talk through pull requests with an agent.").uiFont(.callout).foregroundStyle(Theme.textDim)
                 } else {
                     Text("Who do you want to talk to?").uiFont(size: 14, weight: .semibold)
-                    if !config.allBuddies.isEmpty {
+                    if !config.liveBuddies.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Keep going with a review buddy").uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textFaint)
-                            ForEach(config.allBuddies) { b in
+                            ForEach(config.liveBuddies) { b in
                                 Button { setBuddy(b.id) } label: {
                                     HStack { Text("\(b.emoji) \(b.name)"); Spacer(); Text("resume").foregroundStyle(Theme.textFaint) }
                                         .frame(maxWidth: .infinity)

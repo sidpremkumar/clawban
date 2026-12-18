@@ -330,8 +330,13 @@ private struct PRReviewBar: View {
     @State private var verdict: PRReviewVerdict = .comment
     @State private var reviewBody = ""
     @State private var armed = false
-    @State private var runningAction: UUID?
-    @State private var actionOutput: String?
+    @State private var runner = ReviewActionRunner.shared
+    @AppStorage(ReviewAction.storageKey) private var actionsRaw = ""
+    /// `actionsRaw` is read so the bar redraws when the shared list is saved.
+    private var actions: [ReviewAction] {
+        _ = actionsRaw
+        return ReviewAction.effective(boardActions: board.review?.actions)
+    }
 
     private var method: PRMergeMethod { PRMergeMethod(rawValue: methodRaw) ?? .squash }
     private var drafts: [PRDraftComment] { model.drafts[key.id] ?? [] }
@@ -350,23 +355,29 @@ private struct PRReviewBar: View {
                 .padding(.horizontal, 16).padding(.vertical, 6)
                 .background((m.isError ? Theme.red : Theme.green).opacity(0.08))
             }
-            if let out = actionOutput {
-                HStack {
-                    Text(out).uiFont(.caption).foregroundStyle(Theme.textDim).lineLimit(3).textSelection(.enabled)
+            ForEach(runner.outcomes(for: key.id), id: \.actionID) { o in
+                HStack(alignment: .top) {
+                    Image(systemName: o.succeeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(o.succeeded ? "\(o.label): done" : "\(o.label) \(o.failure ?? "failed")").uiFont(size: 12, weight: .semibold)
+                        if !o.output.isEmpty { Text(o.output).font(.system(size: 11, design: .monospaced)).lineLimit(6).textSelection(.enabled) }
+                    }
                     Spacer()
-                    Button { actionOutput = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                    Button { runner.dismiss(key.id, o.actionID) } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
                 }
+                .uiFont(.caption).foregroundStyle(o.succeeded ? Theme.green : Theme.red)
                 .padding(.horizontal, 16).padding(.vertical, 6)
+                .background((o.succeeded ? Theme.green : Theme.red).opacity(0.08))
             }
             if reviewOpen { reviewForm }
             HStack(spacing: 8) {
-                ForEach(board.review?.actions ?? []) { a in
+                ForEach(actions) { a in
                     Button { run(a) } label: {
-                        if runningAction == a.id { ProgressView().controlSize(.mini) }
-                        else { Label(a.title, systemImage: a.symbol ?? "terminal") }
+                        if runner.isRunning(key.id, a.id) { ProgressView().controlSize(.mini) }
+                        else { Label(a.title, systemImage: ReviewAction.symbol(a.symbol)) }
                     }
-                    .disabled(runningAction != nil)
-                    .help(a.resolved(for: key))
+                    .disabled(runner.isRunning(key.id, a.id))
+                    .help(a.resolved(for: key, detail: detail))
                 }
                 Spacer()
                 if !drafts.isEmpty {
@@ -422,7 +433,7 @@ private struct PRReviewBar: View {
                         Text("Request changes").tag(PRReviewVerdict.requestChanges)
                     }
                 }
-                .pickerStyle(.segmented).labelsHidden().frame(width: isMine ? 120 : 300)
+                .pickerStyle(.segmented).labelsHidden().fixedSize()
                 Spacer()
                 Button("Submit review") {
                     let body = reviewBody
@@ -484,17 +495,6 @@ private struct PRReviewBar: View {
     }
 
     private func run(_ a: ReviewAction) {
-        runningAction = a.id
-        actionOutput = nil
-        let command = a.resolved(for: key)
-        Task {
-            let out = await ProcessRunner.run("/bin/zsh", arguments: ["-lc", command], timeout: 120)
-            runningAction = nil
-            let text = (out.status == 0 ? out.stdout : out.stderr.isEmpty ? out.stdout : out.stderr)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            actionOutput = "\(a.title): " + (out.timedOut ? "timed out." : out.status == 0 ? (text.isEmpty ? "done." : String(text.prefix(300)))
-                                                : "failed. " + String(text.prefix(300)))
-            await model.loadDetail(key, force: true)
-        }
+        runner.run(a, key: key, detail: detail) { await model.loadDetail(key, force: true) }
     }
 }
