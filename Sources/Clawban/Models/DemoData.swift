@@ -80,7 +80,7 @@ enum DemoData {
             addMissions(to: store, boardID: project.id)
         }
         if args.contains("-demo-chat") {
-            // The mate panel on a staged board chat, without missions. Add `-demo-full` for the full view.
+            // The mate panel on a staged board chat, without missions. Add `-demo-full` for the Shipping Yard.
             store.setMate(MateLink(threadID: mateThreadID), for: project.id)
             store.updateMatePanel(for: project.id) {
                 $0.isOpen = true; $0.tab = .chat; $0.fullView = args.contains("-demo-full")
@@ -244,7 +244,7 @@ enum DemoData {
     /// one waiting for approval). `-demo-approve` opens the panel on the one waiting for approval; `-demo-build` adds a
     /// fourth mission in Build (S1 merged with proof taken from its PR, S2 with its PR open and no proof, S3 not started) and opens on it;
     /// `-demo-checks` adds one in Checks (every stage merged, the performance sweep passed, the bug sweep failed) and opens on it.
-    /// `-demo-filter` filters the board to the mission it opens on; `-demo-full` opens the mate's full view.
+    /// `-demo-filter` filters the board to the mission it opens on; `-demo-full` opens the Shipping Yard.
     /// `-demo-missions-linear` (implies `-demo-missions` and the Build mission) makes Trailhead a Linear board with a
     /// project and the Build mission synced to a milestone.
     static func addMissions(to store: AppStore, boardID: UUID) {
@@ -346,7 +346,7 @@ enum DemoData {
         let args = ProcessInfo.processInfo.arguments
         store.updateMatePanel(for: boardID) {
             $0.isOpen = true; $0.tab = .chat; $0.missionID = open
-            // `-demo-filter`: the board shows only that mission's cards. `-demo-full`: the mate's full view.
+            // `-demo-filter`: the board shows only that mission's cards. `-demo-full`: the Shipping Yard.
             $0.filterMissionID = args.contains("-demo-filter") ? open : nil
             $0.fullView = args.contains("-demo-full")
         }

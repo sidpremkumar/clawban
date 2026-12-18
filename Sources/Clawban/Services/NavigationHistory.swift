@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// What the board's mate view is on: the chat of a mission (nil: the board's own), the Mates message board, or an
-/// agent's chat, in the docked panel or the full view.
+/// agent's chat, in the docked panel or the Shipping Yard.
 struct MateSpot: Equatable {
     var missionID: UUID?
     var matesOpen = false
@@ -21,7 +21,7 @@ struct MateSpot: Equatable {
                   fullView: state.fullView)
     }
 
-    /// Whether `state` shows a different conversation than this (the full view and the docked panel aside).
+    /// Whether `state` shows a different conversation than this (the Shipping Yard and the docked panel aside).
     func differsInChat(from state: MatePanelState) -> Bool {
         missionID != state.missionID || matesOpen != state.matesOpen || agentCardID != state.agentCardID
     }
@@ -137,7 +137,7 @@ final class NavigationHistory {
     }
 
     /// Puts the board's mate view back on `spot`. A conversation that wasn't on show is opened in the docked panel
-    /// (unless the full view shows it), so going back or forward is always seen.
+    /// (unless the Shipping Yard shows it), so going back or forward is always seen.
     static func show(_ spot: MateSpot, boardID: UUID, in store: AppStore) {
         store.updateMatePanel(for: boardID) { state in
             let differs = spot.differsInChat(from: state)

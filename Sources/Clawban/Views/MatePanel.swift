@@ -629,7 +629,7 @@ final class MateChat {
 }
 
 extension AppStore {
-    /// Picking a mission's tab (or its row in the full view) makes it the board's live one. A mission started before
+    /// Picking a mission's tab (or its row in the Shipping Yard) makes it the board's live one. A mission started before
     /// mission mates is handed to its own mate the first time its tab opens (`MissionMates.handOffIfNeeded`). The
     /// board's mate is told about the switch only while it still runs the mission itself (so it saves where the old one
     /// stands and reads the new one); a mission with its own mate needs no focus message. The board's general chat
@@ -942,12 +942,12 @@ struct MatePanel: View {
                 Button {
                     withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.fullView = true } }
                 } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right").uiFont(size: 11, weight: .semibold)
+                    Image(systemName: ShippingYard.symbol).uiFont(size: 11, weight: .semibold)
                         .foregroundStyle(Theme.textDim)
                 }
                 .buttonStyle(.plain)
-                .help("Full view: the mate takes the window, with every mission listed (Esc returns to the board)")
-                .accessibilityLabel("Full view")
+                .help(ShippingYard.help + ". Esc returns to the board")
+                .accessibilityLabel(ShippingYard.title)
                 let c = chat(for: m)
                 AgentOpenIconButton(runtime: m.effectiveRuntime) {
                     let fallback = c.snapshot?.link
@@ -1892,7 +1892,7 @@ private struct MateComposerSection: View {
         }
         guard mentionOpen else {
             guard key == .escape else { return false }
-            // In the full view Esc goes back to the board and leaves the docked panel as it was.
+            // In the Shipping Yard Esc goes back to the board and leaves the docked panel as it was.
             if store.matePanel(for: board.id).fullView {
                 withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.fullView = false } }
             } else {

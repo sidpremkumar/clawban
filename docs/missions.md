@@ -58,7 +58,7 @@ The big picture lives on the mission's canvas: the mate publishes it with
 (goal, a diagram of the stages, decisions, assumptions, where each stage
 stands). A mission without one shows **Make canvas**, which asks the mate for it.
 
-The **Board chat** has the same thing in the full view: the board's own canvas
+The **Board chat** has the same thing in the Shipping Yard: the board's own canvas
 (the newest favorite that isn't a mission's plan, else the newest) sits beside
 the chat, with when it was last drawn and **Ask mate to refresh**. The mate keeps
 it current after every `[Clawban]` event (MateUpdates v23); a board without one
@@ -208,16 +208,28 @@ agent is its own T3 thread, which the mate starts and retries. You reach a
 card's agent from the card, or from "Open in T3" on an update row in the
 thread.
 
-### Full view (Mission Workbench)
+### Shipping Yard
 
-The mate gets a full-window view (Esc or the Board button toggles back to the board). Selecting an open mission opens the **Mission Workbench** split studio:
+The Shipping Yard is the mate's full-window view (it was called the "full view"). Open it from the
+**Shipping Yard** button in the board's toolbar, the shipping-box button in the docked mate panel's header, or
+**⌥⌘Y**; the same button, **Board**, **Show board** or Esc goes back to the board. The toolbar button shows how
+many things wait on you (for example "Shipping Yard · 3", in amber), so it's worth a look from the board.
 
-- **Left (collapsible)**: the mate's threads: Board chat, Mates message board, each open mission with its progress and "asks" / "approve" badge, and recently done missions.
-- **Blueprint pane**: a compact decision lock strip (`D1 ✓`, `D2 ✓`, …, active `D# ●`, assumptions, and mission settings) over the mission's full-height live canvas (or a structured goal/decisions draft with a button to draw one).
-- **Action rail (resizable)**: one focused decision at a time with full-width stacked option rows (`1`–`4` keyboard shortcuts, `(Recommended)` badge, collapsible long context), or the Approve / Build / Checks card, plus a collapsible Mission Mate chat drawer at the bottom (which shows compact 1-line blueprint pills instead of duplicating the canvas).
-- **Claw delivery**: locking a decision or approving the plan dispatches a tagged crate from the option button to the **Mate Bay** in the Workbench header using the gantry claw (`CarryingClaw` + `DentedCardShape` + `DoneSpark`).
+- **Left (collapsible)**: what to do next, then the mate's threads.
+  - **Up next**: the one thing that waits on you, as a button that opens it: "Answer 2 questions" on a
+    mission, "Approve the plan", or a card's agent that failed, needs input or handed the work back. "+N more"
+    counts the rest. With nothing waiting it says "Nothing waits on you" and how many missions are shipping.
+  - Board chat, the Mates message board, each open mission (the ones waiting on you first) with its progress and
+    "asks" / "approve" badge, the board's agents, and recently done missions. Section headers show counts.
+- Selecting an open mission opens its **workbench** split studio:
+  - **Blueprint pane**: a compact decision lock strip (`D1 ✓`, `D2 ✓`, …, active `D# ●`, assumptions, and mission settings) over the mission's full-height live canvas (or a structured goal/decisions draft with a button to draw one).
+  - **Action rail (resizable)**: one focused decision at a time with full-width stacked option rows (`1`–`4` keyboard shortcuts, `(Recommended)` badge, collapsible long context), or the Approve / Build / Checks card, plus a collapsible Mission Mate chat drawer at the bottom (which shows compact 1-line blueprint pills instead of duplicating the canvas).
+  - **Claw delivery**: locking a decision or approving the plan dispatches a tagged crate from the option button to the **Mate Bay** in the workbench header using the gantry claw (`CarryingClaw` + `DentedCardShape` + `DoneSpark`).
 
-![Full view: the mate chat, with missions as threads](missions/mate-home.png)
+The order of "Up next" is `ShippingYard.nextSteps`: mission questions, then plans to approve, then cards in
+the board's own "needs you" order (failed, needs input, your turn).
+
+![Shipping Yard: the mate chat, with missions as threads](missions/mate-home.png)
 
 ### Docked beside the board
 
@@ -412,18 +424,16 @@ confirmation) closes the mission and tells the mate, which confirms it to the
 user. `-demo-checks` seeds a mission in Checks (stages merged, performance
 passed with two findings, bug sweep failed with three).
 
-**Board filter and full view.** In a mission's header in the mate panel, **Show on
+**Board filter and Shipping Yard.** In a mission's header in the mate panel, **Show on
 board** makes the board show only that mission's cards; the status row under the
 toolbar then shows a chip "Mission: <title> · N cards, D done" and its ✕ (or
 **Showing on board** in the header) turns the filter off. The filter follows you
 when you switch to another mission's tab; the Board tab, or the mission
-finishing or being cancelled, clears it. The mate's **full view** is opt-in: the
-expand button in the docked panel's header makes the mate cover the board, with
-the Board chat, the open missions (phase, done/total, "asks" and "approve"
-badges) and the recently done ones on the left, and the selected mission's tray
-and chat on the right. Esc (also from the composer), **Show board**, the header
-button or the toolbar Mate button go back to the board with the docked panel as
-it was.
+finishing or being cancelled, clears it. The **Shipping Yard** (see above) covers
+the board with the mate: the toolbar's Shipping Yard button, ⌥⌘Y or the docked
+panel's shipping-box button open it. Esc (also from the composer), **Show board**,
+the header button, the Shipping Yard button again or the toolbar Mate button go
+back to the board with the docked panel as it was.
 
 **Linear milestones (opt-in).** Built as described under "Linear" above: the
 **Sync to Linear** switch in the mission header, the milestone made and kept in
@@ -443,7 +453,7 @@ Proof section only, with no screenshots or app runs of Clawban's own. `-demo -de
 look at; add `-demo-approve` to open on the one waiting for approval,
 `-demo-build` for one in Build, `-demo-checks` for one in Checks, `-demo-filter`
 to start with the board filtered to the mission it opens on, or `-demo-full` to
-start in the full view.
+start in the Shipping Yard.
 
 ## Suggested first version
 
@@ -453,7 +463,7 @@ start in the full view.
 3. Approve step: the five-lens review, then creating the cards.
 4. Mission threads in the mate chat: tabs when docked, a pinned header with
    the phase, updates as rows.
-5. The mate's full view, and filtering the board to one mission.
+5. The Shipping Yard, and filtering the board to one mission.
 6. The canvas behind each thread, written by the mate, and the switch.
 7. Build: proof before each PR, pause per stage, wake-ups on PR changes.
 8. Closing checks (built), then Linear milestone sync (built, opt-in).
@@ -469,7 +479,7 @@ run in parallel), and a token and time budget per card.
 - When a Linear milestone gains an issue, does the card join the mission on its
   own, or does the mate ask?
 - What happens to a mission's cards when the mission is cancelled?
-- Should the full view be the default when you open a board that has missions,
+- Should the Shipping Yard be the default when you open a board that has missions,
   or should the board stay the default?
 - Where should the mission live for teammates: a Linear project (Joi), a
   milestone (Tanner), or either? The plan and decisions would sync there so it

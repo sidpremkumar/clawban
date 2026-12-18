@@ -27,7 +27,7 @@ final class AgentChatTests: XCTestCase {
         let (bare, b1, c1) = makeStore(mate: false)
         bare.updateMatePanel(for: b1.id) { $0.fullView = true }
         bare.openAgentChat(cardID: c1.id)
-        XCTAssertTrue(bare.matePanel(for: b1.id).isOpen, "no mate: there is no full view to show it in")
+        XCTAssertTrue(bare.matePanel(for: b1.id).isOpen, "no mate: there is no Shipping Yard to show it in")
 
         let (store, b2, c2) = makeStore()
         store.updateMatePanel(for: b2.id) { $0.fullView = true }

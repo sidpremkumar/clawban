@@ -12,7 +12,7 @@ extension CardAgent {
 }
 
 extension AppStore {
-    /// Shows the card's agent chat in its board's mate panel (or full view), without leaving for T3 or Rex. Returns
+    /// Shows the card's agent chat in its board's mate panel (or Shipping Yard), without leaving for T3 or Rex. Returns
     /// false when there is no chat to show.
     @discardableResult
     func openAgentChat(cardID: UUID) -> Bool {
@@ -95,7 +95,7 @@ struct AgentChatPane: View {
     var board: Board
     var card: Card
     var agent: CardAgent
-    /// Closes the panel; nil in the full view, which has its own way out.
+    /// Closes the panel; nil in the Shipping Yard, which has its own way out.
     var close: (() -> Void)?
 
     private var workspaceRoot: String? { agent.worktreePath ?? board.rex?.repoPath }
@@ -108,7 +108,7 @@ struct AgentChatPane: View {
             Rectangle().fill(Theme.hairline).frame(height: 1)
             MateConversation(board: board, chat: chat, who: "agent", agentCard: card)
                 .id(agent.threadID)
-                .frame(maxWidth: MateFullView.readableWidth)
+                .frame(maxWidth: ShippingYardView.readableWidth)
                 .frame(maxWidth: .infinity)
         }
         .modifier(MateThreadPolling(boardID: board.id, mateLink: agent.chatLink, workspaceRoot: workspaceRoot, updateMateLink: false))
@@ -135,7 +135,7 @@ struct AgentChatPane: View {
                 AgentChatPRButton(card: card, pullRequests: agent.pullRequests)
             }
             AgentPill(agent: agent, awaitingUser: board.awaitsUser(card)).fixedSize()
-            if close != nil {   // the full view covers the board
+            if close != nil {   // the Shipping Yard covers the board
                 Button { store.selectedCardID = card.id } label: { Image(systemName: "rectangle.on.rectangle") }
                     .buttonStyle(CompactIconButtonStyle())
                     .help("Show the card")

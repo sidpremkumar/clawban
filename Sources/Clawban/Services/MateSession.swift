@@ -387,9 +387,9 @@ enum MateSession {
         info) so it updates in place. Keep chat replies short and point to the canvas for the whole plan.
         """
 
-    /// The board's own canvas sits beside the board chat in the full view. `MateUpdates` v23.
+    /// The board's own canvas sits beside the board chat in the Shipping Yard. `MateUpdates` v23.
     static let boardCanvas = """
-        **The board's canvas sits beside the chat.** In the full view the user's Board chat shows your main canvas (the \
+        **The board's canvas sits beside the chat.** In the Shipping Yard (the full-window view) the user's Board chat shows your main canvas (the \
         newest `favorite: true` one that isn't a mission's) next to the conversation, the way a mission shows its plan, so \
         it is what they look at while you talk. Keep that one canvas current: update it in place (same `id`) after every \
         meaningful change and every `[Clawban]` event, with what's running, what waits on the user, what's blocked and \

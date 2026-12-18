@@ -106,7 +106,7 @@ final class NavigationHistoryTests: XCTestCase {
         let board = store.addBoard(Board(name: "One", columns: Board.personalColumns()))
         let place = NavLocation(boardID: board.id, cardID: nil, mate: MateSpot(missionID: UUID(), agentCardID: UUID(), fullView: true))
         let resolved = NavigationHistory.resolve(place, in: store)
-        XCTAssertEqual(resolved?.mate, MateSpot(), "No mission, no agent; no mate, so no full view")
+        XCTAssertEqual(resolved?.mate, MateSpot(), "No mission, no agent; no mate, so no Shipping Yard")
     }
 }
 
