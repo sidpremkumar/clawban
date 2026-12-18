@@ -2,7 +2,8 @@ import AppKit
 import SwiftUI
 
 /// ⌘V on the board (no text field focused) with a GitHub PR link or a Linear issue on the clipboard: opens the one
-/// T3 session that has it, else opens ⌘K with the link filled in. Anything else pastes as usual.
+/// session that has it (its chat in Clawban, or the T3 thread / Rex pane, as Settings → Links says), else opens ⌘K
+/// with the link filled in. Anything else pastes as usual.
 struct PastedLinkRouter: NSViewRepresentable {
     var store: AppStore
     /// Opens ⌘K with this text in it.
@@ -19,6 +20,8 @@ struct PastedLinkRouter: NSViewRepresentable {
 
     /// What a paste does: the T3 thread or Rex pane to open, the card to show (no open target), or ⌘K with the text.
     enum Action: Equatable {
+        /// The card's agent chat in Clawban's own panel.
+        case openChat(UUID)
         case openThread(String)
         case openRex(sessionID: String, blockID: String)
         case showCard(UUID)
@@ -26,10 +29,11 @@ struct PastedLinkRouter: NSViewRepresentable {
     }
 
     /// Pure, so it's testable: nil when the clipboard isn't a PR or Linear link (paste as usual).
-    static func action(for text: String, cards: [Card]) -> Action? {
+    static func action(for text: String, cards: [Card], target: SessionLinkTarget = .current) -> Action? {
         guard let ref = AgentSearch.PastedReference.parse(text) else { return nil }
         let matches = AgentSearch.agentCards(for: ref, in: cards)
         if matches.count == 1, let card = matches.first {
+            if target == .clawban, card.agent?.canChat == true { return .openChat(card.id) }
             if card.agent?.effectiveRuntime == .rex, let rex = card.agent?.rex {
                 return .openRex(sessionID: rex.sessionID, blockID: rex.blockID)
             }
@@ -94,6 +98,11 @@ struct PastedLinkRouter: NSViewRepresentable {
                   let store, let text = NSPasteboard.general.string(forType: .string),
                   let action = PastedLinkRouter.action(for: text, cards: store.cardsWithAgents) else { return false }
             switch action {
+            case .openChat(let id):
+                if !store.openAgentChat(cardID: id), let card = store.card(id) {
+                    store.selectedBoardID = card.boardID
+                    store.selectedCardID = card.id
+                }
             case .openThread(let link):
                 if let card = store.cardsWithAgents.first(where: { $0.agent?.link == link }),
                    card.agent?.hasUnreadFinish() == true {

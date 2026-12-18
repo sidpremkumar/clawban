@@ -697,7 +697,7 @@ struct GettingStartedSettingsSection: View {
                 GettingStarted.request()
             }
         } header: {
-            Text("Getting Started")
+            SettingsHeader(.gettingStarted)
         } footer: {
             Text("The tour explains boards, the mate, the minion and missions. It only opens by itself the first time.")
                 .uiFont(.caption).foregroundStyle(.secondary)

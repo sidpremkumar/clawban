@@ -135,7 +135,7 @@ struct AppearanceSettingsSection: View {
                 .pickerStyle(.segmented)
             }
         } header: {
-            Text("Appearance")
+            SettingsHeader(.appearance)
         } footer: {
             Text("Sync with T3 Code follows your active T3 theme, light/dark appearance, split light/dark halves, "
                  + "and custom themes in ~/.t3/userdata/themes.")
