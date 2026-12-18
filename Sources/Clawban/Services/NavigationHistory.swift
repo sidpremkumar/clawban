@@ -1,10 +1,37 @@
 import AppKit
 import SwiftUI
 
-/// Where the user is: the board on show and the card panel open on it, if any.
+/// What the board's mate view is on: the chat of a mission (nil: the board's own), the Mates message board, or an
+/// agent's chat, in the docked panel or the full view.
+struct MateSpot: Equatable {
+    var missionID: UUID?
+    var matesOpen = false
+    var agentCardID: UUID?
+    var fullView = false
+
+    init(missionID: UUID? = nil, matesOpen: Bool = false, agentCardID: UUID? = nil, fullView: Bool = false) {
+        self.missionID = missionID
+        self.matesOpen = matesOpen
+        self.agentCardID = agentCardID
+        self.fullView = fullView
+    }
+
+    init(_ state: MatePanelState) {
+        self.init(missionID: state.missionID, matesOpen: state.matesOpen, agentCardID: state.agentCardID,
+                  fullView: state.fullView)
+    }
+
+    /// Whether `state` shows a different conversation than this (the full view and the docked panel aside).
+    func differsInChat(from state: MatePanelState) -> Bool {
+        missionID != state.missionID || matesOpen != state.matesOpen || agentCardID != state.agentCardID
+    }
+}
+
+/// Where the user is: the board on show, the card panel open on it, if any, and what the board's mate view is on.
 struct NavLocation: Equatable {
     var boardID: UUID?
     var cardID: UUID?
+    var mate: MateSpot?
 }
 
 /// A browser's back/forward list over `NavLocation`s. Pure, so it's testable.
@@ -93,12 +120,34 @@ final class NavigationHistory {
         guard let boardID = place.boardID, store.board(boardID) != nil else { return nil }
         var place = place
         if let cardID = place.cardID, store.card(cardID)?.boardID != boardID { place.cardID = nil }
+        if var mate = place.mate, let board = store.board(boardID) {
+            // A mission that's gone reads as the board's chat; an agent that's gone as the mate.
+            if let id = mate.missionID, !board.allMissions.contains(where: { $0.id == id }) { mate.missionID = nil }
+            if let id = mate.agentCardID, store.card(id)?.boardID != boardID { mate.agentCardID = nil }
+            if board.mate == nil { mate.fullView = false }
+            place.mate = mate
+        }
         return place
     }
 
     private func show(_ place: NavLocation, in store: AppStore) {
         store.selectedBoardID = place.boardID
         store.selectedCardID = place.cardID
+        if let boardID = place.boardID, let spot = place.mate { Self.show(spot, boardID: boardID, in: store) }
+    }
+
+    /// Puts the board's mate view back on `spot`. A conversation that wasn't on show is opened in the docked panel
+    /// (unless the full view shows it), so going back or forward is always seen.
+    static func show(_ spot: MateSpot, boardID: UUID, in store: AppStore) {
+        store.updateMatePanel(for: boardID) { state in
+            let differs = spot.differsInChat(from: state)
+            state.missionID = spot.missionID
+            state.matesOpen = spot.matesOpen
+            state.agentCardID = spot.agentCardID
+            state.fullView = spot.fullView
+            if state.filterMissionID != nil { state.filterMissionID = spot.missionID }
+            if differs, !spot.fullView { state.isOpen = true }
+        }
     }
 }
 

@@ -226,6 +226,19 @@ final class AppStore {
         return matePanels[boardID] ?? MatePanelState()
     }
 
+    /// Whether the board's mate takes the window. Read by the board view, which mustn't re-evaluate (and with it the
+    /// canvas) when the chat switches mission, tab or agent: those change `matePanel(for:)` only.
+    func matePanelFullView(for boardID: UUID) -> Bool {
+        panelSignals(for: boardID).fullView.track()
+        return matePanels[boardID]?.fullView ?? false
+    }
+
+    /// The mission the board shows only the cards of, if any (read by the canvas slots and the next bar).
+    func matePanelFilterMissionID(for boardID: UUID) -> UUID? {
+        panelSignals(for: boardID).filter.track()
+        return matePanels[boardID]?.filterMissionID
+    }
+
     /// Changes the board's mate panel state and saves it (only when something changed).
     func updateMatePanel(for boardID: UUID, _ change: (inout MatePanelState) -> Void) {
         let old = matePanels[boardID] ?? MatePanelState()
@@ -244,11 +257,15 @@ final class AppStore {
             if widthChanged { signals.width.bump() }
             if restChanged { signals.state.bump() }
             if openChanged { signals.isOpen.bump() }
+            if state.fullView != old.fullView { signals.fullView.bump() }
+            if state.filterMissionID != old.filterMissionID { signals.filter.bump() }
         }
         if let panelDefaults { MatePanelStates.save(matePanels, to: panelDefaults) }
         if PerfTimings.enabled {
+            let selectionChanged = state.missionID != old.missionID || state.matesOpen != old.matesOpen
+                || state.agentCardID != old.agentCardID || state.tab != old.tab
             let event: PerfTimings.Event? = openChanged ? (state.isOpen ? .panelOpen : .panelClose)
-                : widthChanged ? .panelWidth : nil
+                : widthChanged ? .panelWidth : selectionChanged ? .mateSelect : nil
             if let event { PerfTimings.mark(event) { [weak self] in self?.perfShownCardCount(boardID) ?? -1 } }
         }
     }

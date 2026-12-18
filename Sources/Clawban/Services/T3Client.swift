@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SQLite3
 
 struct T3Error: LocalizedError {
@@ -62,7 +63,19 @@ struct T3Client {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".t3/bin/t3").path
     }
 
-    static var isInstalled: Bool { FileManager.default.isExecutableFile(atPath: launcherPath) }
+    /// Whether the `t3` launcher exists. Views ask this from `body` (every column header of a Rex board, on every
+    /// switch to it), and each answer is a sandbox-checked file lookup that showed up in a 7 s hang's stack, so the
+    /// answer is kept for a few seconds.
+    static var isInstalled: Bool {
+        installCache.withLock { cache in
+            let now = ContinuousClock.now
+            if let hit = cache, now < hit.until { return hit.value }
+            let value = FileManager.default.isExecutableFile(atPath: launcherPath)
+            cache = (value, now + .seconds(5))
+            return value
+        }
+    }
+    private static let installCache = OSAllocatedUnfairLock<(value: Bool, until: ContinuousClock.Instant)?>(initialState: nil)
 
     static var stateDBPath: String {
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".t3/userdata/statev2.sqlite").path

@@ -67,4 +67,46 @@ final class NavigationHistoryTests: XCTestCase {
         XCTAssertEqual(s.entries.count, NavStack.limit)
         XCTAssertFalse(s.canGoForward)
     }
+
+    // MARK: - The mate view
+
+    @MainActor private func makeStore() -> AppStore {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("nav-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return AppStore(fileURL: dir.appendingPathComponent("store.json"), panelDefaults: UserDefaults(suiteName: "nav-\(UUID().uuidString)"))
+    }
+
+    func testSwitchingTheMateChatIsAPlaceToGoBackTo() {
+        var s = NavStack()
+        let board = UUID(), mission = UUID()
+        s.visit(NavLocation(boardID: board, cardID: nil, mate: MateSpot()))
+        s.visit(NavLocation(boardID: board, cardID: nil, mate: MateSpot(missionID: mission)))
+        XCTAssertTrue(s.canGoBack)
+        XCTAssertEqual(s.back { $0 }?.mate, MateSpot())
+    }
+
+    @MainActor func testGoingBackRestoresTheMissionAndOpensTheChat() {
+        let store = makeStore()
+        let board = store.addBoard(Board(name: "One", columns: Board.personalColumns()))
+        store.selectedBoardID = board.id
+        let spot = MateSpot(matesOpen: true)
+        NavigationHistory.show(spot, boardID: board.id, in: store)
+        XCTAssertTrue(store.matePanel(for: board.id).matesOpen)
+        XCTAssertTrue(store.matePanelOpen, "A chat that wasn't on show is opened")
+        store.matePanelOpen = false
+        NavigationHistory.show(spot, boardID: board.id, in: store)
+        XCTAssertFalse(store.matePanelOpen, "The same chat leaves a closed panel closed")
+        NavigationHistory.show(MateSpot(fullView: true), boardID: board.id, in: store)
+        XCTAssertTrue(store.matePanel(for: board.id).fullView)
+        XCTAssertFalse(store.matePanel(for: board.id).matesOpen)
+    }
+
+    @MainActor func testAMissionThatIsGoneResolvesToTheBoardChat() {
+        let store = makeStore()
+        let board = store.addBoard(Board(name: "One", columns: Board.personalColumns()))
+        let place = NavLocation(boardID: board.id, cardID: nil, mate: MateSpot(missionID: UUID(), agentCardID: UUID(), fullView: true))
+        let resolved = NavigationHistory.resolve(place, in: store)
+        XCTAssertEqual(resolved?.mate, MateSpot(), "No mission, no agent; no mate, so no full view")
+    }
 }
+

@@ -857,15 +857,20 @@ private struct WindowThemeBridge: NSViewRepresentable {
     }
 }
 
-/// Records `(selectedBoardID, selectedCardID)` into `NavigationHistory` without subscribing `ContentView.body`
-/// to `selectedCardID`.
+/// Records the board, card panel and mate view's chat into `NavigationHistory` without subscribing `ContentView.body`
+/// to any of them.
 private struct NavigationHistoryRecorder: View {
     @Environment(AppStore.self) private var store
     var history: NavigationHistory
 
+    private var location: NavLocation {
+        NavLocation(boardID: store.selectedBoardID, cardID: store.selectedCardID,
+                    mate: store.selectedBoardID.map { MateSpot(store.matePanel(for: $0)) })
+    }
+
     var body: some View {
         Color.clear
-            .onChange(of: NavLocation(boardID: store.selectedBoardID, cardID: store.selectedCardID), initial: true) { _, place in
+            .onChange(of: location, initial: true) { _, place in
                 history.record(place)
             }
     }

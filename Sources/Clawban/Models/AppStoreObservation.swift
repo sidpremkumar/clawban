@@ -16,6 +16,9 @@ final class MatePanelSignals {
     let state = StoreSignal()
     let width = StoreSignal()
     let isOpen = StoreSignal()
+    /// `fullView` alone, and the mission filter alone: what the board view and its canvases read.
+    let fullView = StoreSignal()
+    let filter = StoreSignal()
 }
 
 /// What the board chrome (sidebar row, next bar, toolbar, mission tabs) needs from a board's cards. Every field is

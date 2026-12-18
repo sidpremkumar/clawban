@@ -25,6 +25,7 @@ enum PerfTimings {
         case panelClose = "panel.close"
         case panelWidth = "panel.width"
         case panelDrag = "panel.drag"
+        case mateSelect = "mate.select"
         case sidebar = "sidebar.toggle"
     }
 
