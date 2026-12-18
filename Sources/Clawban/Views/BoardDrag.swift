@@ -49,6 +49,10 @@ final class BoardDragController {
     @ObservationIgnored private var columnGrabX: CGFloat = 0
     @ObservationIgnored private var shownColumns: [UUID] = []
     @ObservationIgnored private var columnLocation: CGPoint = .zero
+    /// The card drag's last pointer location, and the card lists it retargets against, kept so an auto-scroll tick
+    /// can retarget while the pointer stands still.
+    @ObservationIgnored private var cardLocation: CGPoint = .zero
+    @ObservationIgnored private var cardVisibleCards: ((UUID) -> [Card])?
     @ObservationIgnored private var columnGestureStart: CGPoint?
     @ObservationIgnored private var columnCancelled = false
     @ObservationIgnored private var scrollStartX: CGFloat = 0
@@ -81,10 +85,21 @@ final class BoardDragController {
         }
     }
 
-    func move(to location: CGPoint, visibleCards: (UUID) -> [Card]) {
-        guard let id = cardID, !settling else { return }
-        origin = CGPoint(x: location.x - grabOffset.width, y: location.y - grabOffset.height)
+    func move(to location: CGPoint, visibleCards: @escaping (UUID) -> [Card]) {
+        guard cardID != nil, !settling else { return }
+        cardLocation = location
+        cardVisibleCards = visibleCards
         lean(x: location.x)
+        retargetCard()
+        updateAutoScroll()
+    }
+
+    /// Places the card under the pointer's last location and retargets its column and slot. Also runs on each
+    /// auto-scroll tick: the columns move under a pointer that hasn't.
+    private func retargetCard() {
+        guard let id = cardID, !settling, let visibleCards = cardVisibleCards else { return }
+        let location = cardLocation
+        origin = CGPoint(x: location.x - grabOffset.width, y: location.y - grabOffset.height)
         let center = CGPoint(x: origin.x + cardSize.width / 2, y: origin.y + cardSize.height / 2)
 
         // Column under the card's center, or the nearest one within reach.
@@ -149,6 +164,8 @@ final class BoardDragController {
     /// Springs the card into its gap (or back home), then commits.
     func end(commit: @escaping (UUID, UUID, Int) -> Void) {
         guard let id = cardID else { return }
+        autoScroll?.invalidate()
+        autoScroll = nil
         let landing = targetColumn != nil ? (placeholderFrame ?? startFrame) : startFrame
         swingRest?.cancel()
         tilt = 0
@@ -303,9 +320,16 @@ extension BoardDragController {
     // Edge auto-scroll: within `edge` points of either side, scroll faster the closer the pointer is.
     private static let edge: CGFloat = 56
 
+    /// Where the dragged column or card's pointer is, or nil once it has let go and is settling into place.
+    private var dragPointer: CGPoint? {
+        if columnID != nil { return columnSettling ? nil : columnLocation }
+        if cardID != nil { return settling ? nil : cardLocation }
+        return nil
+    }
+
     private func autoScrollSpeed() -> CGFloat {
-        guard let sv = scrollView, columnID != nil, !columnSettling, !isOutsideBoard(columnLocation) else { return 0 }
-        let x = columnLocation.x, width = sv.frame.width
+        guard let sv = scrollView, let p = dragPointer, !isOutsideBoard(p) else { return 0 }
+        let x = p.x, width = sv.frame.width
         if x < Self.edge { return -18 * (Self.edge - max(x, 0)) / Self.edge }
         if x > width - Self.edge { return 18 * (min(x, width) - (width - Self.edge)) / Self.edge }
         return 0
@@ -333,7 +357,7 @@ extension BoardDragController {
         guard x != clip.bounds.minX else { return }
         clip.scroll(to: NSPoint(x: x, y: clip.bounds.minY))
         sv.reflectScrolledClipView(clip)
-        retargetColumn()
+        if columnID != nil { retargetColumn() } else { retargetCard() }
     }
 }
 
