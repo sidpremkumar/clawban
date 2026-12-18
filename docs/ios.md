@@ -1,7 +1,7 @@
 # Clawban for iPhone
 
 A SwiftUI app in `Sources/ClawbanIOS`, target and scheme `ClawbanIOS` in `project.yml`, bundle ID
-`com.sidpremkumar.clawban.ios`. It's a starter: replace `ContentView` with the real app.
+`com.sidpremkumar.clawban.ios`. The Yard-first UI runs on mock data for now (no networking or sync): `HomeView` is the Shipping Yard, and `RootView` splits it into two panes at 600pt wide or more (iPhone Duo open screen, landscape).
 
 **Merging or pushing to `main` uploads a TestFlight build** when the iOS app changed. Testers in the App Store
 Connect internal group get it once Apple finishes processing (usually 5–15 min).
