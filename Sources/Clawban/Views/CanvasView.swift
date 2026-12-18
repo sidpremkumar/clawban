@@ -13,6 +13,8 @@ struct MateCanvasSurface: View {
     var onPick: ((CanvasPicker.Pick, MateCanvas) -> Void)? = nil
     @State private var chosenID: String?
     @State private var refreshToken = 0
+    /// Grafana queries are out, so the refresh button spins.
+    @State private var loading = false
 
     /// Favorites first, then the most recently updated first.
     private var canvases: [MateCanvas] { MateCanvas.ordered(board.boardCanvases) }
@@ -46,17 +48,21 @@ struct MateCanvasSurface: View {
                               palette: Theme.palette,
                               onOpen: { open($0) },
                               onPick: { pick in ask(pick, canvas: canvas) },
-                              refreshToken: refreshToken)
+                              refreshToken: refreshToken,
+                              onBusy: { loading = $0 })
                     .overlay(alignment: .topTrailing) {
                         if !(canvas.queries ?? [:]).isEmpty {
                             Button { refreshToken += 1 } label: {
                                 Image(systemName: "arrow.clockwise").uiFont(size: 11, weight: .semibold)
+                                    .rotationEffect(.degrees(loading ? 360 : 0))
+                                    .animation(loading ? .linear(duration: 0.9).repeatForever(autoreverses: false) : nil, value: loading)
                                     .foregroundStyle(Theme.textDim).padding(6)
                                     .background(Theme.cardHover, in: Circle())
                                     .overlay(Circle().strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
                             }
                             .buttonStyle(.plain)
-                            .help("Refresh the Grafana data on this canvas")
+                            .disabled(loading)
+                            .help(loading ? "Loading Grafana data…" : "Refresh the Grafana data on this canvas")
                             .padding(8)
                         }
                     }
@@ -144,6 +150,8 @@ struct CanvasWebView: NSViewRepresentable {
     var onPick: (CanvasPicker.Pick) -> Void = { _ in }
     /// Bumped by the refresh button; each change re-runs the page's Grafana queries now.
     var refreshToken = 0
+    /// Called with true when the page's Grafana queries start going out and false when the last one answers.
+    var onBusy: (Bool) -> Void = { _ in }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -167,6 +175,7 @@ struct CanvasWebView: NSViewRepresentable {
         c.canvas = canvas
         c.onOpen = onOpen
         c.onPick = onPick
+        c.onBusy = onBusy
         c.syncCommandKey(CommandKey.shared.isDown)
         if c.lastRefreshToken != refreshToken { c.lastRefreshToken = refreshToken; c.refresh() }
         let key = "\(canvas.id)#\(canvas.version)|\(palette.id):\(palette.appearance.rawValue)"
@@ -211,6 +220,10 @@ struct CanvasWebView: NSViewRepresentable {
         var pendingBoard: String?
         private var cache: [String: (at: Date, json: String)] = [:]
         var lastRefreshToken = 0
+        var onBusy: (Bool) -> Void = { _ in }
+        private var inflight = 0 {
+            didSet { if (oldValue == 0) != (inflight == 0) { onBusy(inflight > 0) } }
+        }
 
         /// Forget cached Grafana answers and have the page re-run its live queries.
         func refresh() {
@@ -266,7 +279,9 @@ struct CanvasWebView: NSViewRepresentable {
             // 20 s cache per canvas version, query and range, so a refreshing page stays cheap.
             let key = "\(canvas.id)#\(canvas.version)|\(name)|\(range)"
             if let hit = cache[key], Date().timeIntervalSince(hit.at) < 20 { return reply(id, ok: true, payload: hit.json) }
+            inflight += 1
             let r = await CanvasQueries.run(canvas.queries, name: name, range: range, client: GrafanaClient.current())
+            inflight -= 1
             if r.ok { cache[key] = (.now, r.json) }
             reply(id, ok: r.ok, payload: r.json)
         }

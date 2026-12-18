@@ -250,6 +250,45 @@ final class MateCanvasTests: XCTestCase {
         withExtendedLifetime(delegate) {}
     }
 
+    func testLoadingStatesShowWhileQueriesAreOutAndClearWhenTheyAnswer() async throws {
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        let html = """
+        <div id="a"></div><div id="b"></div><div id="n"></div>
+        <script>
+        clawban.chart.line('#n', null);
+        clawban.live('q1',{el:'#a'},function(){});
+        clawban.live('q2',{el:'#b'},function(){});
+        </script>
+        """
+        let loaded = expectation(description: "loaded")
+        let delegate = LoadDelegate { loaded.fulfill() }
+        web.navigationDelegate = delegate
+        web.loadHTMLString(CanvasHTML.document(for: html), baseURL: nil)
+        await fulfillment(of: [loaded], timeout: 10)
+        try await Task.sleep(for: .milliseconds(200))
+        func int(_ js: String) async throws -> Int { try await web.evaluateJavaScript(js) as? Int ?? -1 }
+
+        let noData = try await int("document.querySelectorAll('#n .cb-skel').length")
+        XCTAssertEqual(noData, 1, "A chart given null while waiting draws a skeleton, not 'No data'")
+        let skeletons = try await int("document.querySelectorAll('#a .cb-skel, #b .cb-skel').length")
+        XCTAssertEqual(skeletons, 2, "live() with el shows a skeleton until the first answer")
+        let busy = try await int("window.__clawbanBusy()")
+        XCTAssertEqual(busy, 2)
+        let bar = try await int("document.documentElement.classList.contains('cb-busy') ? 1 : 0")
+        XCTAssertEqual(bar, 1, "The top bar is on while queries are out")
+
+        _ = try await web.evaluateJavaScript("window.__clawbanReply(1, true, {columns:['time','x'], rows:[[1,2]]})")
+        _ = try await web.evaluateJavaScript("window.__clawbanReply(2, false, 'boom')")
+        try await Task.sleep(for: .milliseconds(100))
+        let cleared = try await int("document.querySelectorAll('#a .cb-skel').length")
+        XCTAssertEqual(cleared, 0, "The skeleton goes once the data is in")
+        let failure = try await web.evaluateJavaScript("document.querySelector('#b .cb-empty') && document.querySelector('#b .cb-empty').textContent") as? String
+        XCTAssertEqual(failure, "Couldn't load: boom", "A failed query says so instead of staying a skeleton")
+        let done = try await int("document.documentElement.classList.contains('cb-busy') ? 1 : 0")
+        XCTAssertEqual(done, 0, "The bar clears when the last query answers")
+        withExtendedLifetime(delegate) {}
+    }
+
     private final class LoadDelegate: NSObject, WKNavigationDelegate {
         let done: () -> Void
         init(_ done: @escaping () -> Void) { self.done = done }

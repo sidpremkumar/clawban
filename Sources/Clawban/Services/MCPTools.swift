@@ -4378,7 +4378,10 @@ enum CanvasGuide {
         + ".donut(el, [{label,value}], {center}) draw SVG charts. clawban.fmt.num(n). Links to cards (clawban://card/<id>) "
         + "and https URLs open normally. You can also write raw inline <svg> to draw anything. "
         + "Grafana: declare named queries in `data`, then in the page `clawban.query(name, {range:'1h'})` returns a promise "
-        + "of {columns, rows, series, kind} and `clawban.live(name, {range, every}, (result, err) => …)` refreshes it. "
+        + "of {columns, rows, series, kind} and `clawban.live(name, {range, every, el:'#chart'}, (result, err) => …)` refreshes it; "
+        + "`el` is the chart's container, which shows a loading skeleton until the first answer (or the error). "
+        + "clawban.chart.line/bar/donut(el, null) also draw that skeleton, so call them with null while waiting; an empty result "
+        + "draws 'No data'. clawban.skeleton(el, {height}) draws one by hand (for a number tile, say). "
         + "Check queries first with clawban_grafana_query. Updating keeps the id and bumps the version."
 
     static let descriptionArg: [String: Any] = [
