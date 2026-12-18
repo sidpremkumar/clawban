@@ -3,6 +3,7 @@ options:
   bundleIdPrefix: com.sidpremkumar
   deploymentTarget:
     macOS: "15.0"
+    iOS: "18.0"
   createIntermediateGroups: true
 packages:
   Sparkle:
@@ -88,6 +89,42 @@ targets:
       base:
         PRODUCT_NAME: clawban-rex-hook
         PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.rexhook
+  # Clawban for iPhone (starter). Every push to main that changes it uploads a TestFlight build: docs/ios.md.
+  ClawbanIOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/ClawbanIOS
+    info:
+      path: Sources/ClawbanIOS/Info.plist
+      properties:
+        CFBundleDisplayName: Clawban
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.productivity
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+    settings:
+      base:
+        PRODUCT_NAME: ClawbanIOS
+        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.ios
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        # Bump for a new App Store version. The build number is the commit count (scripts/testflight.sh).
+        MARKETING_VERSION: "1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        # The project-wide Mac signing identity doesn't apply here. Debug: Xcode signs automatically for your
+        # own team/phone. Release: the App Store profile scripts/ios-signing.py makes on the build Mac.
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_IDENTITY: Apple Development
+      configs:
+        Release:
+          CODE_SIGN_STYLE: Manual
+          CODE_SIGN_IDENTITY: Apple Distribution
+          PROVISIONING_PROFILE_SPECIFIER: Clawban iOS App Store
   ClawbanTests:
     type: bundle.unit-test
     platform: macOS
@@ -109,3 +146,11 @@ schemes:
     test:
       targets:
         - ClawbanTests
+  ClawbanIOS:
+    build:
+      targets:
+        ClawbanIOS: all
+    run:
+      config: Debug
+    archive:
+      config: Release
