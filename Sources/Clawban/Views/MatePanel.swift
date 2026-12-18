@@ -1469,6 +1469,9 @@ private struct MateTranscriptView: View {
                     }
                 }
                 .padding(.horizontal, 14).padding(.vertical, 12)
+                // One selectable container for the whole transcript, so a drag runs across paragraphs, list items,
+                // tool rows and messages. Marking each `Text` on its own left every selection stuck inside one line.
+                .textSelection(.enabled)
                 // On the padded stack, so scrolling to its bottom edge reaches the real end of the content.
                 .id("bottom")
             }
