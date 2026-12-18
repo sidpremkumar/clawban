@@ -31,6 +31,8 @@ enum DeepLink: Equatable {
             }
         case "card": self = parts.count >= 3 && parts[2].lowercased() == "chat" ? .agentChat(id) : .card(id)
         case "mission": self = .mission(id)
+        // clawban://canvas/<board id>/<canvas id>: a canvas of a board; opening it opens the board.
+        case "canvas": self = .board(id)
         default: return nil
         }
     }

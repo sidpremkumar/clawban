@@ -1774,18 +1774,22 @@ private struct MateComposerSection: View {
                                             columnsByBoard[card.boardID] = map
                                             return map[card.columnID]
                                         }).map(MentionRow.card)
-        mentionMatches = missions + cards
+        let boards = BoardMentions.search(store.boards, query: token.query, excluding: board.id).map(MentionRow.board)
+        mentionMatches = missions + cards + boards
     }
 
     /// One line of the `@` picker: a mission of this board, or a card.
     enum MentionRow: Identifiable {
         case mission(Mission)
         case card(CardMentions.Match)
+        /// Another board, or one of its canvases.
+        case board(BoardMentions.Match)
 
-        var id: UUID {
+        var id: String {
             switch self {
-            case .mission(let m): m.id
-            case .card(let m): m.card.id
+            case .mission(let m): m.id.uuidString
+            case .card(let m): m.card.id.uuidString
+            case .board(let m): m.id
             }
         }
 
@@ -1793,6 +1797,7 @@ private struct MateComposerSection: View {
             switch self {
             case .mission(let m): MissionMentions.reference(for: m)
             case .card(let m): CardMentions.reference(for: m.card)
+            case .board(let m): m.reference
             }
         }
     }
@@ -1958,6 +1963,7 @@ private struct MateComposerSection: View {
                     switch row {
                     case .mission(let mission): missionRow(mission)
                     case .card(let m): cardRow(m)
+                    case .board(let m): boardRow(m)
                     }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
@@ -1985,6 +1991,18 @@ private struct MateComposerSection: View {
             .uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.textDim).lineLimit(1)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(Theme.textDim.opacity(0.16), in: Capsule())
+    }
+
+    @ViewBuilder private func boardRow(_ m: BoardMentions.Match) -> some View {
+        Text(m.kind == .board ? "board" : "canvas")
+            .uiFont(size: 11, weight: .medium, design: .monospaced)
+            .foregroundStyle(Theme.accent)
+            .frame(minWidth: 52, alignment: .leading)
+        Text(m.canvas?.title ?? m.board.name).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
+        Spacer(minLength: 0)
+        if m.kind == .canvas {
+            Text(m.board.name).uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
+        }
     }
 
     @ViewBuilder private func cardRow(_ m: CardMentions.Match) -> some View {
