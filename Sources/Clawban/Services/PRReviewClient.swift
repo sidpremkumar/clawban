@@ -47,6 +47,7 @@ enum PRReviewClient {
         author { login avatarUrl }
         repository { nameWithOwner }
         comments { totalCount }
+        labels(first: 6) { nodes { name color } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
     """
 

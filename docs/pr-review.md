@@ -7,9 +7,11 @@ Review / Cards switch moves between the two views. Turning it off leaves the car
 
 ## What it shows
 
-- **Queue (left).** GitHub searches (default: `review-requested:@me` and `author:@me`, editable in the sliders menu)
-  plus PRs added by link. Grouped as To review, Changes requested, Approved, Drafts and Done. Each row has the author's
-  avatar, the CI state, the review decision and the comment count. The queue is read again every minute.
+- **Queue (left).** GitHub searches (default: `review-requested:@me`, editable in the sliders menu) plus PRs added by link.
+  PRs you wrote stay out unless you added them by link (or turn on "Also show PRs I wrote" in the settings). Grouped by repo:
+  click a repo to fold it, or its eye to hide the whole repo (a "hidden repos" link at the bottom brings them back). Each row
+  has the author's avatar, the CI state, the review decision, the comment count and the PR's labels. The queue is read again
+  every minute.
 - **PR (middle).** Title, state, branches, labels and requested reviewers; the CI checks (each CheckRun *and* each legacy
   commit status, required ones marked, failing ones first, "Rerun failed" on Actions jobs), refreshed every 20 s while the
   PR is open. The **Conversation** tab renders the description as markdown (tables, code, HTML, and pictures that open in

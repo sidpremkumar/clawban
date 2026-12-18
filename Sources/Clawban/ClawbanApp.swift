@@ -48,7 +48,7 @@ struct ClawbanApp: App {
                 store.setReviewBoard(id, enabled: true)
                 store.updateReview(id) {
                     $0.queries = ["repo:sidpremkumar/clawban sort:updated-desc"]
-                    $0.pinned = []
+                    $0.pinned = []; $0.showsOwn = true
                 }
             }
             DemoAutoScroll.startIfRequested()

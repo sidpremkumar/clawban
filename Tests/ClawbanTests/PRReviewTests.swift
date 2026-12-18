@@ -391,3 +391,31 @@ final class PRReviewBuddyTests: XCTestCase {
         XCTAssertTrue(PRReviewChat.buddyOpening(name: "Owl", repo: "o/r").contains("\"Owl\""))
     }
 }
+
+final class PRReviewQueueRulesTests: XCTestCase {
+    private func pr(_ n: Int, by: String) -> PRSummary {
+        PRSummary(key: PRKey(repo: "o/r", number: n), title: "t", author: PRPerson(login: by, avatarURL: nil), state: "OPEN",
+                  isDraft: false, reviewDecision: nil, ci: nil, additions: 0, deletions: 0, changedFiles: 0, comments: 0, updatedAt: nil)
+    }
+
+    @MainActor func testOwnPRsStayOutUnlessPinnedOrAsked() {
+        let all = [pr(1, by: "me"), pr(2, by: "Other"), pr(3, by: "ME")]
+        let pinned = [PRKey(repo: "o/r", number: 3)]
+        XCTAssertEqual(PRReviewModel.withoutOwn(all, viewer: "me", pinned: pinned, showsOwn: false).map(\.key.number), [2, 3])
+        XCTAssertEqual(PRReviewModel.withoutOwn(all, viewer: "me", pinned: [], showsOwn: true).count, 3)
+    }
+
+    @MainActor func testHiddenReposLeaveTheQueue() {
+        let model = PRReviewModel()
+        var cfg = PRReviewConfig()
+        cfg.hiddenRepos = ["o/r"]
+        XCTAssertTrue(model.visibleQueue(config: cfg).isEmpty)
+    }
+
+    func testDefaultQueryIsReviewRequestsOnlyAndSummaryReadsLabels() {
+        XCTAssertEqual(PRReviewConfig.defaultQueries, ["is:pr is:open review-requested:@me"])
+        let d: [String: Any] = ["number": 4, "title": "x", "url": "https://github.com/o/r/pull/4",
+                                "labels": ["nodes": [["name": "bug", "color": "d73a4a"]]]]
+        XCTAssertEqual(PRReviewParsing.summary(d)?.labels, [PRLabel(name: "bug", colorHex: "d73a4a")])
+    }
+}

@@ -46,6 +46,10 @@ struct PRReviewConfig: Codable, Hashable {
     var queries: [String] = PRReviewConfig.defaultQueries
     /// PRs added by link, or from the board's cards, on top of the searches.
     var pinned: [PRKey] = []
+    /// Repos (`owner/name`) the user hid from the queue.
+    var hiddenRepos: [String]?
+    /// Keep PRs the viewer wrote when a search finds them. nil: they stay out (only PRs added by hand, or review requests, show).
+    var showsOwn: Bool?
     /// PRs the user hid from the queue (they stay out even when a search finds them).
     var hidden: [PRKey]?
     /// The PR on show.
@@ -64,7 +68,7 @@ struct PRReviewConfig: Codable, Hashable {
     /// Files marked viewed, per PR (`PRKey.id`).
     var viewed: [String: [String]]?
 
-    static let defaultQueries = ["is:pr is:open review-requested:@me", "is:pr is:open author:@me"]
+    static let defaultQueries = ["is:pr is:open review-requested:@me"]
 
     var isShowingKanban: Bool { showsKanban == true }
     var showsChat: Bool { chatHidden != true }
@@ -132,6 +136,7 @@ struct PRSummary: Identifiable, Hashable {
     var changedFiles: Int
     var comments: Int
     var updatedAt: Date?
+    var labels: [PRLabel] = []
 
     var id: String { key.id }
 }
@@ -276,7 +281,10 @@ enum PRReviewParsing {
             additions: (d["additions"] as? Int) ?? 0, deletions: (d["deletions"] as? Int) ?? 0,
             changedFiles: (d["changedFiles"] as? Int) ?? 0,
             comments: ((d["comments"] as? [String: Any])?["totalCount"] as? Int) ?? 0,
-            updatedAt: date(d["updatedAt"]))
+            updatedAt: date(d["updatedAt"]),
+            labels: nodes(d["labels"]).compactMap { l in
+                (l["name"] as? String).map { PRLabel(name: $0, colorHex: (l["color"] as? String) ?? "888888") }
+            })
     }
 
     private static func repoFromURL(_ url: String?) -> String? {

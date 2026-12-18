@@ -65,8 +65,8 @@ final class PRReviewModel {
         defer { loadingQueue = false }
         do {
             let result = try await PRReviewClient.queue(queries: config.queries, pinned: config.pinned, gh: gh)
-            queue = result.prs
             if !result.viewer.isEmpty { viewer = result.viewer }
+            queue = Self.withoutOwn(result.prs, viewer: result.viewer, pinned: config.pinned, showsOwn: config.showsOwn == true)
             queueError = nil
         } catch {
             queueError = error.localizedDescription
@@ -75,10 +75,17 @@ final class PRReviewModel {
         queueFetchedAt = .now
     }
 
-    /// The queue the board shows: the hidden PRs left out.
-    func visibleQueue(hidden: [PRKey]?) -> [PRSummary] {
-        let skip = Set((hidden ?? []).map(\.id))
-        return queue.filter { !skip.contains($0.id) }
+    /// A search finds the viewer's own PRs too; they stay out unless added by hand (pinned) or `showsOwn`.
+    nonisolated static func withoutOwn(_ prs: [PRSummary], viewer: String, pinned: [PRKey], showsOwn: Bool) -> [PRSummary] {
+        guard !showsOwn, !viewer.isEmpty else { return prs }
+        let pins = Set(pinned.map(\.id))
+        return prs.filter { $0.author?.login.lowercased() != viewer.lowercased() || pins.contains($0.id) }
+    }
+
+    /// The queue the board shows: hidden PRs and hidden repos left out.
+    func visibleQueue(config: PRReviewConfig) -> [PRSummary] {
+        let skip = Set((config.hidden ?? []).map(\.id)), repos = Set(config.hiddenRepos ?? [])
+        return queue.filter { !skip.contains($0.id) && !repos.contains($0.key.repo) }
     }
 
     // MARK: A PR
