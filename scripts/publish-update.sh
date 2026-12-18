@@ -72,14 +72,22 @@ else
 fi
 case "$ATTRS" in *edSignature*) ;; *) die "Sparkle signing gave no signature" ;; esac
 
-# Notes: the commits since the last build, beta or release (its commit rides in the release body as "Built from `sha`").
-LAST=""
-[ "$DRY_RUN" = 1 ] || LAST=$(gh api "repos/$REPO/releases?per_page=30" 2>/dev/null \
-  --jq '[.[] | select(.draft | not) | select(.tag_name | startswith("v"))][0].body // ""' \
-  | sed -n 's/.*Built from `\([0-9a-f]*\)`.*/\1/p' | head -1 || true)
+# Notes: every commit since the last stable release, not just since the last beta. The appcast lists only this
+# build, and Sparkle shows only its notes, so a copy that skipped betas would otherwise miss their changes. The
+# stable release's commit rides in its body as "Built from `sha`". Falls back to the last build when there is none.
+built_from() { sed -n 's/.*Built from `\([0-9a-f]*\)`.*/\1/p' | head -1; }
+BASE=""
+if [ "$DRY_RUN" = 0 ]; then
+  BASE=$(gh api "repos/$REPO/releases?per_page=100" 2>/dev/null \
+    --jq '[.[] | select(.draft | not) | select(.prerelease | not) | select(.tag_name | startswith("v"))][0].body // ""' \
+    | built_from || true)
+  [ -n "$BASE" ] || BASE=$(gh api "repos/$REPO/releases?per_page=30" 2>/dev/null \
+    --jq '[.[] | select(.draft | not) | select(.tag_name | startswith("v"))][0].body // ""' \
+    | built_from || true)
+fi
 RANGE="HEAD~1..HEAD"
-[ -n "$LAST" ] && git merge-base --is-ancestor "$LAST" HEAD 2>/dev/null && RANGE="$LAST..HEAD"
-NOTES=${CLAWBAN_RELEASE_NOTES:-$(git log -n 25 --no-merges --pretty='- %s' "$RANGE")}
+[ -n "$BASE" ] && git merge-base --is-ancestor "$BASE" HEAD 2>/dev/null && RANGE="$BASE..HEAD"
+NOTES=${CLAWBAN_RELEASE_NOTES:-$(git log -n 100 --no-merges --pretty='- %s' "$RANGE")}
 [ -n "$NOTES" ] || NOTES="- Rebuilt from $SHA"
 NOTES_HTML=$(printf '%s\n' "$NOTES" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's|^- \(.*\)|<li>\1</li>|')
 
