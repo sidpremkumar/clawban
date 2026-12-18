@@ -438,7 +438,7 @@ final class ToolRouter {
             case "clawban_watch_pr": return try await watchPR(arguments, context: context, caller: caller)
             case "clawban_start_mission": return try startMission(arguments, context: context, caller: caller)
             case "clawban_mission_ask": return try missionAsk(arguments, context: context, caller: caller)
-            case "clawban_update_mission": return try updateMission(arguments, context: context, caller: caller)
+            case "clawban_update_mission": return try await updateMission(arguments, context: context, caller: caller)
             case "clawban_submit_plan": return try await submitPlan(arguments, context: context, caller: caller)
             case "clawban_review_plan": return try await reviewPlan(arguments, context: context, caller: caller)
             case "clawban_stage_proof": return try stageProof(arguments, context: context, caller: caller)
@@ -835,7 +835,8 @@ final class ToolRouter {
                  + "comes off it). `notes` is your working notes for resuming (replaces them). `add_cards` / `remove_cards` "
                  + "attach cards the board already has to the mission (a card belongs to at most one mission). `decided` "
                  + "records answers the user gave in the chat to question cards still waiting (Q1, Q2, ... in the mission's "
-                 + "`waiting_on_user`): each becomes the next numbered decision and its card goes away. Without "
+                 + "`waiting_on_user`): each becomes the next numbered decision and its card goes away (the board's mate may record "
+                 + "one for any mission, by `mission`; Clawban passes it to that mission's mate). Without "
                  + "arguments, returns the mission: goal, phase, numbered decisions, defaults, questions, notes.",
                  ["mission": str("The mission (id or name). Default: the live one."),
                   "goal": str("A corrected goal."),
@@ -3404,7 +3405,9 @@ final class ToolRouter {
     }
 
     /// `clawban_update_mission`: notes, agent defaults, goal and cards; with nothing to change, the mission.
-    private func updateMission(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
+    /// Answers the board's mate records for a mission with its own mate are passed on to that mate, the way a tap on
+    /// the card would be (the Board tab shows every mission's decisions, so the user may answer there).
+    private func updateMission(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
         let b = try missionMate(args, context: context, caller: caller, tool: "clawban_update_mission")
         let m = try pickMission(args, on: b, caller: caller)
         func strings(_ key: String) -> [String]? {
@@ -3465,8 +3468,16 @@ final class ToolRouter {
             }
         }
         let now = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? m
-        let recorded = made.isEmpty ? "" : " Recorded " + made.map { "\($0.tag) (\($0.question) -> \($0.answer))" }
+        var recorded = made.isEmpty ? "" : " Recorded " + made.map { "\($0.tag) (\($0.question) -> \($0.answer))" }
             .joined(separator: ", ") + "; their cards are gone."
+        if !made.isEmpty, caller.missionID != now.id, let own = now.mate, !own.isSettled {
+            var told = true
+            for d in made {
+                do { try await sendCoordinatorMessage(own, Missions.answerMessage(now, d)) } catch { told = false }
+            }
+            recorded += told ? " Passed on to the mission's mate."
+                : " Couldn't reach the mission's mate; tell it with clawban_tell_mission_mate."
+        }
         return result("Updated mission \"\(now.title)\"." + recorded, infoWithBuild(now, board: b))
     }
 

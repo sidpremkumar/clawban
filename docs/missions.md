@@ -254,7 +254,13 @@ mate saves where the last mission stands and reads the next one's canvas.
 ## Inbox
 
 A mission's questions appear in its thread first, and the thread gets an "asks"
-badge. They also go to the inbox the app already has, with the mission named on
+badge. They are asked where you are looking, too: the Board tab's chat shows
+each open mission's next waiting decision as the same card, named by its
+mission, with Open mission to jump to its chat. Answering it there goes to the
+mission's own mate, exactly as on the mission's tab. If you answer in your own
+words in the board's chat instead, the board's mate hears which decisions wait
+(`Missions.boardQuestionsNote`), records the answer with `clawban_update_mission
+{mission, decided}`, and Clawban passes it on to the mission's mate. They also go to the inbox the app already has, with the mission named on
 each item; answering in either place answers both. A finished mission files an item there too, with a link to
 its canvas.
 
@@ -272,7 +278,9 @@ that heard you can clear it:
 - **In a mission mate's chat**: your message carries the board's open
   decisions and actions (the mission's own cards first) and the mission's
   question cards still waiting; the mission mate resolves what you answered.
-- **In the board mate's chat**: the same, for the decisions it already has.
+- **In the board mate's chat**: the same, for the decisions it already has,
+  plus every mission's question cards still waiting; one it records is passed
+  on to that mission's mate.
 
 While that happens an item's notification waits (10 minutes after you last
 wrote about it), and once an item is resolved anywhere its notification is

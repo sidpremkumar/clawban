@@ -97,6 +97,8 @@ struct MissionTray: View {
     var inFullView = false
     /// The most the scrolling part may take (about a third of the panel).
     var maxBodyHeight: CGFloat = 300
+    /// Switches the chat to a mission's tab (from a decision card on the Board tab).
+    var openMission: (UUID) -> Void = { _ in }
     var send: (String) -> Void
 
     var body: some View {
@@ -125,10 +127,19 @@ struct MissionTray: View {
                 Rectangle().fill(Theme.hairline).frame(height: 1)
             }
         } else if mission == nil {
+            // The Board tab: the mate's proposals, and every mission's waiting decision. The user is asked where they
+            // are looking; the answer still goes to the mission's own mate.
             let proposals = board.allMissions.filter { $0.phase == .proposed }
-            if !proposals.isEmpty {
+            let asks = Missions.waitingAsks(on: board)
+            if !proposals.isEmpty || !asks.isEmpty {
                 ScrollView {
                     VStack(spacing: 8) {
+                        ForEach(asks) { a in
+                            let id = a.mission.id
+                            DecisionCard(board: board, mission: a.mission, question: a.question,
+                                         queueBadge: a.waiting > 1 ? "1 of \(a.waiting)" : nil,
+                                         openMission: { openMission(id) }, send: missionSend(a.mission))
+                        }
                         ForEach(proposals) { m in ProposalCard(board: board, mission: m, send: send) }
                     }
                     .padding(12)
@@ -499,6 +510,8 @@ struct DecisionCard: View {
     var question: MissionQuestion
     /// Optional "1 of 2" badge shown when several decisions are queued in the workbench.
     var queueBadge: String? = nil
+    /// Set on the Board tab, where any mission's decision may show: the mission it's for, with a way to open it.
+    var openMission: (() -> Void)? = nil
     /// Coordinate space used to capture the tapped option's center for the claw pick-up (nil outside Workbench).
     var clawSpaceName: String? = nil
     /// Reports each option row's center in `clawSpaceName` so keyboard 1–4 picks launch the claw from the exact button.
@@ -517,6 +530,7 @@ struct DecisionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
+            if let openMission { missionLine(openMission) }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text("DECISION D\(mission.nextDecisionNumber)" + (question.blocks.map { "  ·  blocks \($0)" } ?? ""))
                     .uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.amber)
@@ -568,6 +582,20 @@ struct DecisionCard: View {
             showFullContext = false
             typed = ""
             optionCenters = [:]
+        }
+    }
+
+    /// "Mission <title> asks", and Open: on the Board tab the card says which mission it's for.
+    private func missionLine(_ open: @escaping () -> Void) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "flag.fill").uiFont(size: 9).foregroundStyle(Theme.amber)
+            Text(mission.title).uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
+            Text("asks").uiFont(size: 11).foregroundStyle(Theme.textDim)
+            Spacer(minLength: 4)
+            Button("Open mission", action: open)
+                .buttonStyle(.plain)
+                .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textDim)
+                .help("Switch to the mission's own chat, to talk it through with its mate")
         }
     }
 

@@ -290,6 +290,74 @@ final class AnsweredElsewhereTests: XCTestCase {
         XCTAssertTrue(blank.isError)
     }
 
+    // MARK: Mission decisions asked in the board's chat
+
+    func testBoardTabAsksEachMissionsFirstWaitingDecision() {
+        var b = Board(name: "Work", columns: Board.projectColumns())
+        var lake = Mission(title: "Lake", goal: "g"); lake.phase = .planning
+        let q1 = MissionQuestion(question: "Cap?"), q2 = MissionQuestion(question: "Region?")
+        lake.questions = [q1, q2]
+        var quiet = Mission(title: "Quiet", goal: "g"); quiet.phase = .build
+        var proposed = Mission(title: "Proposed", goal: "g"); proposed.questions = [MissionQuestion(question: "Not yet?")]
+        var done = Mission(title: "Done", goal: "g"); done.phase = .done; done.questions = [MissionQuestion(question: "Old?")]
+        b.missions = [lake, quiet, proposed, done]
+
+        let asks = Missions.waitingAsks(on: b)
+        XCTAssertEqual(asks.map(\.question.id), [q1.id], "One per open mission past its proposal, its first decision")
+        XCTAssertEqual(asks.first?.waiting, 2)
+        XCTAssertEqual(Missions.boardQuestionsNote(Board(name: "Empty", columns: [])), "")
+    }
+
+    func testTheBoardMateHearsMissionDecisionsWithOrWithoutAMinion() throws {
+        let f = try make()
+        var mission = Mission(title: "Lake", goal: "CDC to the lake")
+        mission.phase = .planning
+        mission.mate = MateLink(threadID: "mission-mate-1")
+        mission.questions = [MissionQuestion(question: "What cap should prod get?")]
+        f.store.updateMissions(boardID: f.board.id) { $0.append(mission) }
+
+        for minion in [true, false] {
+            if !minion { f.store.setMinion(nil, for: f.board.id) }
+            let board = try XCTUnwrap(f.store.board(f.board.id))
+            let note = InboxActions.composerNote(board: board, threadID: "mate-1", cards: f.store.cards(in: board.id))
+            XCTAssertTrue(note.text.contains(Missions.boardQuestionsNoteMarker), note.text)
+            XCTAssertTrue(note.text.contains("Q1 What cap should prod get?") && note.text.contains(mission.id.uuidString), note.text)
+            XCTAssertEqual(MateTranscript.stripInboxNote("16GB." + note.text), "16GB.")
+            let toMission = InboxActions.composerNote(board: board, threadID: "mission-mate-1", cards: f.store.cards(in: board.id))
+            XCTAssertFalse(toMission.text.contains(Missions.boardQuestionsNoteMarker), "Its own note says it already")
+        }
+    }
+
+    func testBoardMateRecordsAMissionsDecisionAndItsMateHearsIt() async throws {
+        let f = try make()
+        var mission = Mission(title: "Lake", goal: "CDC to the lake")
+        mission.phase = .planning
+        mission.mate = MateLink(threadID: "mission-mate-1")
+        let q = MissionQuestion(question: "What cap should prod get?")
+        mission.questions = [q, MissionQuestion(question: "Which region?")]
+        f.store.updateMissions(boardID: f.board.id) { $0.append(mission) }
+        let r = ToolRouter(store: f.store, linear: nil, agents: f.monitor)
+        let sent = Sent()
+        r.t3Send = { thread, text in sent.add(thread, text) }
+
+        let res = await r.call(name: "clawban_update_mission",
+                               arguments: ["mission": mission.id.uuidString, "decided": [["question": "Q1", "answer": "16GB"]]],
+                               context: ToolContext(t3ThreadID: "mate-1"))
+        XCTAssertFalse(res.isError, res.text)
+        XCTAssertTrue(res.text.contains("Passed on to the mission's mate"), res.text)
+        XCTAssertEqual(sent.items.map(\.thread), ["mission-mate-1"])
+        XCTAssertEqual(sent.items.first?.text, "[Clawban] Decision D1 on mission \"Lake\" (the user's words): What cap should prod get? -> 16GB")
+        let m = try XCTUnwrap(f.store.board(f.board.id)?.allMissions.first)
+        XCTAssertEqual(m.questions.map(\.question), ["Which region?"])
+
+        // The mission's own mate recording an answer is told nothing: it made the record.
+        let own = await r.call(name: "clawban_update_mission", arguments: ["decided": [["question": "Q1", "answer": "us-east-1"]]],
+                               context: ToolContext(t3ThreadID: "mission-mate-1"))
+        XCTAssertFalse(own.isError, own.text)
+        XCTAssertFalse(own.text.contains("Passed on"), own.text)
+        XCTAssertEqual(sent.items.count, 1)
+    }
+
     func testFindQuestion() {
         var m = Mission(title: "t", goal: "g")
         let a = MissionQuestion(question: "First?"), b = MissionQuestion(question: "Second?")
