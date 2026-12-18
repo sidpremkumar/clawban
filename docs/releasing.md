@@ -3,6 +3,8 @@
 **Merging or pushing to `main` publishes a beta.** Copies opted in to beta updates (Settings → Updates → Beta
 updates, off by default) offer it within 30 min. **Merging a PR labelled `release` also releases it to everyone.**
 
+This page is the Mac app. The iPhone app ships to TestFlight from its own workflow: `docs/ios.md`.
+
 ## Two tracks
 
 | Track | Who | Gets | Feed |

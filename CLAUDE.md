@@ -18,6 +18,13 @@ labelled `release`, the same job then runs `scripts/promote-release.sh` and ever
 
 Details (the two tracks, promoting), the runner setup and the Sparkle key: `docs/releasing.md`. For Rex Runtime architecture and setup, see `docs/rex-runtime.md`.
 
+## Clawban for iPhone: pushing to `main` uploads a TestFlight build
+
+`Sources/ClawbanIOS` (target/scheme `ClawbanIOS`) is the iPhone app. `.github/workflows/ios.yml` builds it on PRs that
+touch it and, on `main`, uploads a TestFlight build when it changed (`scripts/ci-ios-plan.sh -v`; opt out with
+`[skip testflight]`). iOS-only commits don't build a Mac beta. Don't run `scripts/testflight.sh` by hand after pushing;
+check `gh run list --workflow ios.yml -L 3`. Details: `docs/ios.md`.
+
 ## Getting Started tour
 
 The first-run tour (Help → Getting Started) is `Models/GettingStarted.swift` (the words) and `Views/GettingStartedView.swift`
