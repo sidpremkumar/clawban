@@ -57,6 +57,10 @@ struct PRReviewConfig: Codable, Hashable {
     /// One T3 thread per PR (keyed by `PRKey.id`), started on the first message.
     var threads: [String: MateLink]?
     var actions: [ReviewAction]?
+    /// Long-lived review buddies: one T3 thread that follows several PRs (a whole project's reviews).
+    var buddies: [PRReviewBuddy]?
+    /// The buddy the chat column shows; nil shows the PR's own thread.
+    var activeBuddy: UUID?
     /// Files marked viewed, per PR (`PRKey.id`).
     var viewed: [String: [String]]?
 
@@ -65,6 +69,25 @@ struct PRReviewConfig: Codable, Hashable {
     var isShowingKanban: Bool { showsKanban == true }
     var showsChat: Bool { chatHidden != true }
     func thread(for key: PRKey) -> MateLink? { threads?[key.id] }
+    var allBuddies: [PRReviewBuddy] { buddies ?? [] }
+    func buddy(_ id: UUID?) -> PRReviewBuddy? { id.flatMap { id in allBuddies.first { $0.id == id } } }
+    /// The buddy on show, if it still exists.
+    var shownBuddy: PRReviewBuddy? { buddy(activeBuddy) }
+    func buddies(attachedTo key: PRKey) -> [PRReviewBuddy] { allBuddies.filter { $0.prs.contains(key.id) } }
+}
+
+/// A review buddy: a named T3 thread kept around across PRs. It can be attached to many PRs at once, and a PR can have
+/// several buddies; attaching tells the thread about the PR once, then it keeps its memory of it.
+struct PRReviewBuddy: Codable, Hashable, Identifiable {
+    var id = UUID()
+    var name: String
+    var emoji: String
+    var thread: MateLink
+    /// `PRKey.id` of every PR it has been told about.
+    var prs: [String] = []
+    var createdAt: Date = .now
+
+    var title: String { "\(emoji) \(name)" }
 }
 
 extension Board {

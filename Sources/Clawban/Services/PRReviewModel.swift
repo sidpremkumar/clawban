@@ -239,6 +239,23 @@ enum PRReviewChat {
         return p
     }
 
+    /// The first message of a review buddy's thread: who it is, with no PR yet (PRs are attached afterwards).
+    static func buddyOpening(name: String, repo: String?) -> String {
+        """
+        You are "\(name)", my long-running review buddy\(repo.map { " for \($0)" } ?? ""). I'll attach pull requests to you one at a \
+        time, sometimes several at once; each arrives as a message starting "Attached PR". Remember what you learn about \
+        the project, its conventions and earlier PRs, and say which PR you mean when more than one is attached. \
+        Read-only: do not edit files, commit, push, or comment on a PR yourself; tell me what you find and I'll act on it.
+        When you point at code, write it as `path:line` so I can jump to it. Reply "Ready." to this message.
+        """
+    }
+
+    /// The message that attaches a PR to a buddy that is already running.
+    static func attachMessage(detail: PRDetail, files: [PRFile]) -> String {
+        "Attached PR. " + opening(detail: detail, files: files, question: "Note it for now; I'll ask about it next.")
+            .replacingOccurrences(of: "You are helping me review a GitHub pull request. ", with: "")
+    }
+
     static func fileReference(_ path: String) -> String { "`\(path)`" }
 
     static func lineReference(path: String, from: Int, to: Int) -> String {

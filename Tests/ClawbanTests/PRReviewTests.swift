@@ -365,3 +365,29 @@ final class PRReviewTests: XCTestCase {
         XCTAssertNil(model.drafts[key.id])
     }
 }
+
+final class PRReviewBuddyTests: XCTestCase {
+    func testBuddyRoundTripAndAttachment() throws {
+        let a = PRKey("o/r#1")!, b = PRKey("o/r#2")!
+        var buddy = PRReviewBuddy(name: "Reviewer", emoji: "🦉", thread: MateLink(threadID: "t1", link: nil))
+        buddy.prs = [a.id, b.id]
+        var cfg = PRReviewConfig()
+        cfg.buddies = [buddy]
+        cfg.activeBuddy = buddy.id
+        let back = try JSONDecoder().decode(PRReviewConfig.self, from: JSONEncoder().encode(cfg))
+        XCTAssertEqual(back, cfg)
+        XCTAssertEqual(back.shownBuddy?.name, "Reviewer")
+        XCTAssertEqual(back.buddies(attachedTo: a).count, 1)
+        XCTAssertTrue(back.buddies(attachedTo: PRKey("o/r#3")!).isEmpty)
+    }
+
+    func testOlderConfigWithoutBuddiesDecodes() throws {
+        let cfg = try JSONDecoder().decode(PRReviewConfig.self, from: Data("{\"queries\":[],\"pinned\":[]}".utf8))
+        XCTAssertTrue(cfg.allBuddies.isEmpty)
+        XCTAssertNil(cfg.shownBuddy)
+    }
+
+    func testBuddyOpeningNamesTheBuddy() {
+        XCTAssertTrue(PRReviewChat.buddyOpening(name: "Owl", repo: "o/r").contains("\"Owl\""))
+    }
+}

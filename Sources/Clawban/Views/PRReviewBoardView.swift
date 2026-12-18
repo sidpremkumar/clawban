@@ -131,6 +131,35 @@ private struct PRQueueSidebar: View {
         }
     }
 
+    /// The review buddies, one row each: click to talk to one (it opens the chat column).
+    private var buddies: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("Review buddies").uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textFaint)
+                .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 2)
+            ForEach(config.allBuddies) { b in
+                let on = config.activeBuddy == b.id
+                Button {
+                    store.updateReview(board.id) { $0.activeBuddy = b.id; $0.chatHidden = nil }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(b.emoji)
+                        Text(b.name).lineLimit(1)
+                        Spacer()
+                        Text("\(b.prs.count) PR\(b.prs.count == 1 ? "" : "s")").uiFont(.caption).foregroundStyle(Theme.textFaint)
+                    }
+                    .uiFont(.callout)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(on ? Theme.card : .clear))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 6)
+                .help("Talk to \(b.name)")
+            }
+            Rectangle().fill(Theme.hairline).frame(height: 1).padding(.top, 6)
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
@@ -162,6 +191,7 @@ private struct PRQueueSidebar: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
             }
+            if !config.allBuddies.isEmpty { buddies }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(PRQueueSection.allCases) { section in
