@@ -450,3 +450,46 @@ final class PRReviewQueueRulesTests: XCTestCase {
         XCTAssertEqual(pr(["viewerLatestReview": ["state": "COMMENTED"], "viewerLatestReviewRequest": ["id": "r"]])?.viewerReviewed, false)
     }
 }
+
+final class PRPresetTests: XCTestCase {
+    func testPresetQueriesAndNames() {
+        XCTAssertEqual(PRPreset.needsReview.queries, ["is:pr is:open review-requested:@me"])
+        XCTAssertEqual(PRPreset.mine.queries, ["is:pr is:open author:@me"])
+        var cfg = PRReviewConfig()
+        cfg.preset = .mine
+        let back = try? JSONDecoder().decode(PRReviewConfig.self, from: JSONEncoder().encode(cfg))
+        XCTAssertEqual(back?.preset, .mine)
+    }
+}
+
+@MainActor final class PRAdoptTests: XCTestCase {
+    func testOldReviewBoardMovesIntoThePRSection() {
+        let store = AppStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("adopt-\(UUID()).json"))
+        var a = Board(name: "Reviews", symbol: "eye", columns: Board.personalColumns())
+        a.review = PRReviewConfig()
+        var b = Board(name: "Second", symbol: "eye", columns: Board.personalColumns())
+        b.review = PRReviewConfig()
+        var mine = Board(name: "Mine", symbol: "eye", columns: Board.personalColumns())
+        var mr = PRReviewConfig(); mr.queries = ["is:pr is:open author:@me"]; mine.review = mr
+        for x in [a, b, mine] { store.addBoardQuietly(x) }
+        store.adoptExistingReviewBoards()
+        XCTAssertEqual(store.board(a.id)?.review?.preset, .needsReview)
+        XCTAssertNil(store.board(b.id)?.review?.preset, "only one board per slot")
+        XCTAssertEqual(store.board(mine.id)?.review?.preset, .mine)
+        XCTAssertEqual(store.board(a.id)?.name, "Reviews")
+        store.adoptExistingReviewBoards()
+        XCTAssertNil(store.board(b.id)?.review?.preset, "stable on a second run")
+    }
+}
+
+final class PRChatBubbleTests: XCTestCase {
+    func testHasChatForOwnThreadOrBuddy() {
+        let a = PRKey(repo: "o/r", number: 1), b = PRKey(repo: "o/r", number: 2), c = PRKey(repo: "o/r", number: 3)
+        var cfg = PRReviewConfig()
+        cfg.threads = [a.id: MateLink(threadID: "t", link: nil)]
+        var buddy = PRReviewBuddy(name: "x", emoji: "🦉", thread: MateLink(threadID: "u", link: nil))
+        buddy.prs = [b.id]
+        cfg.buddies = [buddy]
+        XCTAssertTrue(cfg.hasChat(a)); XCTAssertTrue(cfg.hasChat(b)); XCTAssertFalse(cfg.hasChat(c))
+    }
+}

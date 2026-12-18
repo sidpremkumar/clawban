@@ -582,6 +582,7 @@ struct SidebarView: View {
             VStack(alignment: .leading, spacing: 2) {
                 listContent
             }
+            .task { store.adoptExistingReviewBoards() }
             .padding(.horizontal, 8)
             .padding(.top, 6)
             .padding(.bottom, 12)
@@ -670,8 +671,10 @@ struct SidebarView: View {
     /// which is too slow to type-check with them inline.
     @ViewBuilder
     private var listContent: some View {
-        let personal = store.boardIDs(linked: false)
-        let linked = store.boardIDs(linked: true)
+        let isPRBoard: (UUID) -> Bool = { store.board($0)?.review?.preset != nil }
+        let personal = store.boardIDs(linked: false).filter { !isPRBoard($0) }
+        let linked = store.boardIDs(linked: true).filter { !isPRBoard($0) }
+        let prBoards = (store.boardIDs(linked: false) + store.boardIDs(linked: true)).filter(isPRBoard)
 
         dropHeader("Boards", section: nil)
         ForEach(personal, id: \.self) { id in
@@ -686,6 +689,8 @@ struct SidebarView: View {
                          confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
             }
         }
+
+        prReviewSection(prBoards)
 
         ForEach(store.sections) { section in
             let ids = store.boardIDs(inSection: section.id)
@@ -703,6 +708,26 @@ struct SidebarView: View {
         }
 
         SidebarAgentsSection()
+    }
+
+    /// The PR Review section: the review board and My PRs, each a button until it exists.
+    @ViewBuilder
+    private func prReviewSection(_ boards: [UUID]) -> some View {
+        dropHeader("PR Review", section: nil).padding(.top, 10)
+        ForEach(boards, id: \.self) { id in
+            BoardRow(boardID: id, sectionID: nil, editingBoard: $editingBoard,
+                     confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
+        }
+        ForEach(PRPreset.allCases.filter { p in !boards.contains { store.board($0)?.review?.preset == p } }, id: \.self) { p in
+            Button { store.addPRBoard(p) } label: {
+                Label(p.buttonTitle, systemImage: "plus").uiFont(size: 12).foregroundStyle(Theme.textDim)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).padding(.vertical, 5).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(p == .needsReview ? "A board of the PRs people asked you to review"
+                                    : "A board of your own open PRs: CI, reviewers, comments")
+        }
     }
 
     /// Pinned under the scrolling rows: completed boards, then Linear projects the user is on that have no board yet.

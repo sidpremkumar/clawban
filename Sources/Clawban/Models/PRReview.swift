@@ -39,6 +39,18 @@ struct ReviewAction: Codable, Hashable, Identifiable {
     }
 }
 
+/// The two boards the sidebar offers: PRs waiting on me, and my own open PRs.
+enum PRPreset: String, Codable, CaseIterable {
+    case needsReview, mine
+
+    var boardName: String { self == .needsReview ? "Needs My Review" : "My PRs" }
+    var symbol: String { self == .needsReview ? "eye" : "person.crop.circle" }
+    var queries: [String] {
+        self == .needsReview ? ["is:pr is:open review-requested:@me"] : ["is:pr is:open author:@me"]
+    }
+    var buttonTitle: String { self == .needsReview ? "Create a PR review board" : "Create My PRs board" }
+}
+
 /// What makes a board a PR review board: where its PRs come from and how the user left it. Optional on `Board`, so
 /// older store files decode; setting it is how a board becomes one, and clearing it gives the board back.
 struct PRReviewConfig: Codable, Hashable {
@@ -61,6 +73,8 @@ struct PRReviewConfig: Codable, Hashable {
     /// One T3 thread per PR (keyed by `PRKey.id`), started on the first message.
     var threads: [String: MateLink]?
     var actions: [ReviewAction]?
+    /// Set on the boards made from the sidebar's PR Review section; they sit there instead of under Boards.
+    var preset: PRPreset?
     /// Long-lived review buddies: one T3 thread that follows several PRs (a whole project's reviews).
     var buddies: [PRReviewBuddy]?
     /// The buddy the chat column shows; nil shows the PR's own thread.
@@ -77,6 +91,8 @@ struct PRReviewConfig: Codable, Hashable {
     func buddy(_ id: UUID?) -> PRReviewBuddy? { id.flatMap { id in allBuddies.first { $0.id == id } } }
     /// The buddy on show, if it still exists.
     var shownBuddy: PRReviewBuddy? { buddy(activeBuddy) }
+    /// I have a chat about this PR: its own thread, or a buddy it was brought into.
+    func hasChat(_ key: PRKey) -> Bool { threads?[key.id] != nil || allBuddies.contains { $0.prs.contains(key.id) } }
     func buddies(attachedTo key: PRKey) -> [PRReviewBuddy] { allBuddies.filter { $0.prs.contains(key.id) } }
 }
 

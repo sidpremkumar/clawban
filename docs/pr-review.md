@@ -77,3 +77,12 @@ unfolded from the top until about 1,500 lines, so a huge PR doesn't build everyt
 Clicking a file in the tree opens it and scrolls to it. "Viewed" on a file folds it (unticking opens it); the circle on a
 folder row marks every file under it viewed, or clears them when all already are. The chat column's left edge drags to resize
 it (double-click resets), and the width is kept.
+
+## The PR Review section
+
+The sidebar has a "PR Review" section under Boards for everyone. It holds two boards, each made with one click:
+**Needs My Review** (PRs people asked you to review) and **My PRs** (your own open PRs, with CI, reviewers and comments).
+They are the same review view with different searches. A review board made earlier moves into the section on its own: the
+first one that reads review requests becomes Needs My Review, the first that reads only your own PRs becomes My PRs, and its
+name, cards, searches and chats stay as they were. A PR you have a chat about (its own thread, or one a buddy discussed)
+shows a chat bubble in the queue and rises above the other PRs in its repo.
