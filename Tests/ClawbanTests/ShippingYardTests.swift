@@ -1,0 +1,52 @@
+import XCTest
+@testable import Clawban
+
+/// The Shipping Yard's "Up next" and mission order (docs/missions.md, "Shipping Yard").
+@MainActor
+final class ShippingYardTests: XCTestCase {
+    private func store() -> AppStore {
+        AppStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("claw-yard-\(UUID()).json"))
+    }
+
+    private func mission(_ title: String, _ phase: MissionPhase, questions: Int = 0) -> Mission {
+        var m = Mission(title: title, goal: title)
+        m.phase = phase
+        m.questions = (0..<questions).map { MissionQuestion(question: "Q\($0)") }
+        return m
+    }
+
+    func testQuestionsThenApprovalsThenCards() throws {
+        let store = store()
+        var b = Board(name: "Work", columns: Board.projectColumns())   // no mate: a finished card is the user's turn
+        b.missions = [mission("Search", .build), mission("Sharing", .approve), mission("Offline", .planning, questions: 2),
+                      mission("Idea", .proposed, questions: 1), mission("Shipped", .done)]
+        let board = store.addBoard(b)
+        let col = try XCTUnwrap(board.column(for: .inProgress)).id
+        let c = try XCTUnwrap(store.addCard(title: "Fix the mini", boardID: board.id, columnID: col))
+        store.setAgent(CardAgent(threadID: "agent-1", status: .completed, lastFinishedAt: .now.addingTimeInterval(-60)),
+                       for: c.id)
+        let saved = try XCTUnwrap(store.board(board.id))
+
+        let steps = ShippingYard.nextSteps(board: saved, cards: store.cards(in: board.id))
+        XCTAssertEqual(steps.map(\.action), ["Answer 2 questions", "Approve the plan", "Agent finished, your turn"])
+        XCTAssertEqual(steps.map(\.subject), ["Offline", "Sharing", "Fix the mini"], "proposed and done missions aren't in the yard")
+    }
+
+    func testNothingWaitingIsEmpty() {
+        var b = Board(name: "Work", columns: Board.projectColumns())
+        b.missions = [mission("Search", .build), mission("Checks", .checks)]
+        XCTAssertTrue(ShippingYard.nextSteps(board: b, cards: []).isEmpty)
+    }
+
+    func testMissionsWaitingOnYouComeFirstInBoardOrder() {
+        var b = Board(name: "Work", columns: Board.projectColumns())
+        b.missions = [mission("A build", .build), mission("B approve", .approve), mission("C checks", .checks),
+                      mission("D replan", .build, questions: 1), mission("E proposed", .proposed)]
+        XCTAssertEqual(ShippingYard.orderedMissions(board: b, cards: []).map(\.title),
+                       ["B approve", "D replan", "A build", "C checks"])
+    }
+
+    func testOneQuestionReadsSingular() {
+        XCTAssertEqual(ShippingYard.Step.answer(missionID: UUID(), title: "X", count: 1).action, "Answer 1 question")
+    }
+}

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The Chat tab under the mission tabs, docked or in the full view: the Mates section when it is open, else the
+/// The Chat tab under the mission tabs, docked or in the Shipping Yard: the Mates section when it is open, else the
 /// selected tab's tray and conversation. A mission with its own mate shows that mate's chat (the composer talks to it);
 /// the Board tab, and a mission still on the board's mate, show the board's mate (`MissionMates.chatRoute`).
 struct MissionChatArea: View {
@@ -12,7 +12,7 @@ struct MissionChatArea: View {
     /// The selected mission; nil is the Board tab.
     var mission: Mission?
     var inFullView = false
-    /// How wide the tray and transcript may get (the full view keeps lines readable); nil fills the panel.
+    /// How wide the tray and transcript may get (the Shipping Yard keeps lines readable); nil fills the panel.
     var readableWidth: CGFloat?
     var openCanvas: () -> Void
 

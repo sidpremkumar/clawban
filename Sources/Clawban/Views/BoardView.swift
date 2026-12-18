@@ -86,9 +86,9 @@ struct BoardView: View {
                         .transition(.move(edge: .trailing))
                 }
             }
-            // The mate's full view covers the board (kept alive and as wide as before, so going back is instant).
+            // The Shipping Yard covers the board (kept alive and as wide as before, so going back is instant).
             .overlay {
-                if showsFullView { MateFullView(board: board).transition(.opacity) }
+                if showsFullView { ShippingYardView(board: board).transition(.opacity) }
             }
             .task(id: store.matePanelOpen) {
                 // Opened: the board holds its width until the panel has slid in (see `MateInset`).
@@ -147,7 +147,7 @@ struct BoardView: View {
             ToolbarItem {
                 Toggle(isOn: Binding(get: { store.matePanelOpen || showsFullView }, set: { v in
                     withAnimation(Theme.springy) {
-                        // In the full view the button goes back to the board.
+                        // In the Shipping Yard the button goes back to the board.
                         if !v, showsFullView { store.updateMatePanel(for: board.id) { $0.fullView = false } } else { store.matePanelOpen = v }
                     }
                 })) {
@@ -155,6 +155,17 @@ struct BoardView: View {
                 }
                 .help("Mate: show or hide the chat with the agent that runs this board (⌥⌘M)")
                 .keyboardShortcut("m", modifiers: [.command, .option])
+            }
+            if board.mate != nil {
+                ToolbarItem {
+                    Toggle(isOn: Binding(get: { showsFullView }, set: { v in
+                        withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.fullView = v } }
+                    })) {
+                        ShippingYardToolbarLabel(board: board, isOpen: showsFullView)
+                    }
+                    .help(ShippingYard.help)
+                    .keyboardShortcut("y", modifiers: [.command, .option])
+                }
             }
         }
         // These handlers exist once, so they only ever act on the selected board.
@@ -349,7 +360,7 @@ struct BoardView: View {
         store.spotlight = CardSpotlight(cardID: card.id, boardID: board.id)
     }
 
-    /// Makes sure `card` is visible on the canvas (turning on Show Done or clearing filters/full view that hide it)
+    /// Makes sure `card` is visible on the canvas (turning on Show Done or clearing filters/Shipping Yard that hide it)
     /// and selects it so its detail popover opens.
     private func revealAndSelect(_ card: Card) {
         var f = currentFilter

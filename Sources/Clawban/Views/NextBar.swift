@@ -31,7 +31,7 @@ struct NextBar: View {
     @Environment(AgentMonitor.self) private var agents
     @Environment(ThemeStore.self) private var themes
     var board: Board
-    /// Reveals (if hidden by Show Done / filter / full view) and selects a card clicked in a count popover.
+    /// Reveals (if hidden by Show Done / filter / Shipping Yard) and selects a card clicked in a count popover.
     var onSelectCard: ((Card) -> Void)? = nil
     /// Shows a card that waits on the user: reveals it, scrolls the board to it and pulses it. Falls back to selecting.
     var onJumpToCard: ((Card) -> Void)? = nil

@@ -82,7 +82,7 @@ enum MateUpdates {
               text: "**The mate's own questions.** " + MateSession.minionLeavesMateAnswers),
         // Mates brief the user in chat before every decision question (including Inbox items), so they can answer cold.
         Entry(version: 22, applies: { _, role in role == .mate || role == .mateWithMinion }, text: MateSession.decisionBrief),
-        // The board's main canvas is shown beside the Board chat in the full view, so it has to stay current.
+        // The board's main canvas is shown beside the Board chat in the Shipping Yard, so it has to stay current.
         Entry(version: 23, applies: { _, role in role == .mate || role == .mateWithMinion }, text: MateSession.boardCanvas),
     ]
 

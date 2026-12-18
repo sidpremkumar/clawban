@@ -1054,7 +1054,7 @@ final class MissionTests: XCTestCase {
         XCTAssertTrue(MateUpdates.entries.contains { $0.version == 14 })
     }
 
-    // MARK: Board filter and full view
+    // MARK: Board filter and Shipping Yard
 
     func testFilterKeepsOnlyThatMissionsCardsAndNilKeepsAll() {
         let board = Board(name: "B", columns: Board.personalColumns())

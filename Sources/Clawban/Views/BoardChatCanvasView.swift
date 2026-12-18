@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The full view's Board chat with the board's own canvas beside it, the way a mission shows its plan beside its
+/// The Shipping Yard's Board chat with the board's own canvas beside it, the way a mission shows its plan beside its
 /// chat: the mate keeps one main canvas current (what's running, what waits on the user, where each mission stands),
 /// and the user reads it while they talk. The canvas is on the left, the chat on a resizable rail on the right.
 /// A board without one shows a button that asks the mate to draw it.

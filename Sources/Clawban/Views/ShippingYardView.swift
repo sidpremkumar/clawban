@@ -1,11 +1,12 @@
 import AppKit
 import SwiftUI
 
-/// The mate's full view (docs/missions.md, "Full view"): the mate takes the window instead of the board. On the left
-/// the board's chat and every open mission (phase, "asks", progress), recently done ones below; on the right the
-/// selected one's chat (its own mate's, once it has one) or the Mates message board, through the same `MissionChatArea`
-/// the docked panel shows. Opt-in per board (`MatePanelState.fullView`); Esc or the button goes back to the board.
-struct MateFullView: View {
+/// The Shipping Yard (docs/missions.md, "Shipping Yard"): the mate takes the window instead of the board. On the left
+/// what waits on the person ("Up next"), the board's chat and every open mission (phase, "asks", progress), recently
+/// done ones below; on the right the selected one's chat (its own mate's, once it has one) or the Mates message board,
+/// through the same `MissionChatArea` the docked panel shows. Per board (`MatePanelState.fullView`); the toolbar's
+/// Shipping Yard button or ⌥⌘Y toggles it, Esc or the Board button goes back to the board.
+struct ShippingYardView: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     var board: Board
@@ -128,8 +129,9 @@ struct MateFullView: View {
     }
 }
 
-/// The full view's left column: the board's chat, each open mission, recently done ones. Its own view, since it reads
-/// every card of the board for progress; the chat beside it doesn't re-evaluate for that.
+/// The Shipping Yard's left column: what's up next, the board's chat, each open mission (waiting on you first), recently
+/// done ones. Its own view, since it reads every card of the board for progress; the chat beside it doesn't re-evaluate
+/// for that.
 private struct MateThreadList: View {
     @Environment(AppStore.self) private var store
     var board: Board
@@ -139,17 +141,25 @@ private struct MateThreadList: View {
     var select: (UUID?) -> Void
 
     var body: some View {
-        let open = board.allMissions.filter { $0.isOpen && $0.phase != .proposed }
+        let cards = store.cards(in: board.id)
+        let open = ShippingYard.orderedMissions(board: board, cards: cards)
+        let steps = ShippingYard.nextSteps(board: board, cards: cards)
         let done = board.allMissions.filter { $0.phase == .done }.sorted { $0.updatedAt > $1.updatedAt }.prefix(5)
-        let cards = open.isEmpty ? [] : store.cards(in: board.id)
         let agentCard = store.agentChatCard(for: board.id)?.id
         let matesOpen = store.matePanel(for: board.id).matesOpen && agentCard == nil
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "sailboat.fill").foregroundStyle(Theme.amber)
-                Text("\(board.name) mate").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
+            HStack(spacing: 8) {
+                Image(systemName: ShippingYard.symbol).uiFont(size: 13).foregroundStyle(Theme.amber)
+                    .frame(width: 26, height: 26)
+                    .background(RoundedRectangle(cornerRadius: 7).fill(Theme.amber.opacity(0.14)))
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(ShippingYard.title).uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
+                    Text(board.name).uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
+                }
             }
-            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
+            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
+            UpNextCard(steps: steps, shipping: open.count, act: act)
+                .padding(.horizontal, 10).padding(.bottom, 8)
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
                     section("Board")
@@ -160,7 +170,7 @@ private struct MateThreadList: View {
                     let posts = board.mateMessages?.count ?? 0
                     row(title: "Mates", color: Theme.textFaint, detail: "Message board" + (posts > 0 ? "  ·  \(posts)" : ""),
                         badge: nil, isSelected: matesOpen, action: openMates)
-                    section("Missions").padding(.top, 10)
+                    section("Missions", count: open.count).padding(.top, 10)
                     if open.isEmpty {
                         Text("No open missions. Ask the mate for one when a job is big.")
                             .uiFont(size: 11).foregroundStyle(Theme.textFaint)
@@ -177,7 +187,7 @@ private struct MateThreadList: View {
                             mention: { Navigator.mention(missionID: m.id, boardID: board.id, store: store) }) { select(m.id) }
                     }
                     ForEach(store.agentChats(for: board.id), id: \.group) { entry in
-                        section(entry.group.title).padding(.top, 10)
+                        section(entry.group.title, count: entry.ids.count).padding(.top, 10)
                         let yourTurn = entry.group == .yourTurn
                         let ids = yourTurn ? YourTurnFocus.order(entry.ids, card: { store.card($0) }, board: board) : entry.ids
                         ForEach(ids, id: \.self) { id in
@@ -227,9 +237,24 @@ private struct MateThreadList: View {
         .background(Theme.canvas)
     }
 
-    private func section(_ title: String) -> some View {
-        Text(title).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textFaint)
-            .padding(.horizontal, 10).padding(.bottom, 2)
+    private func section(_ title: String, count: Int = 0) -> some View {
+        HStack(spacing: 5) {
+            Text(title).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textFaint)
+            if count > 0 {
+                Text("\(count)").uiFont(size: 10, weight: .medium).monospacedDigit().foregroundStyle(Theme.textFaint)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(Capsule().fill(Theme.cardHover))
+            }
+        }
+        .padding(.horizontal, 10).padding(.bottom, 2)
+    }
+
+    /// Opens what a step is about: the mission's chat (where its questions and Approve live) or the card's agent chat.
+    private func act(_ step: ShippingYard.Step) {
+        switch step {
+        case let .answer(id, _, _), let .approve(id, _): select(id)
+        case let .card(id, _, _): _ = store.openAgentChat(cardID: id)
+        }
     }
 
     /// ⌘-click runs `mention` instead of `action`: the chat on the right gets the mission or card, and stays as it is.
@@ -261,5 +286,84 @@ private struct MateThreadList: View {
         }
         .buttonStyle(.plain)
         .modifier(MateMentionHint(active: mention != nil, cornerRadius: 7))
+    }
+}
+
+/// The top of the yard's left column: the one thing to do next, as a button that opens it, and how many more wait.
+/// With nothing waiting it says so, so an empty yard reads as "all good" rather than "nothing here".
+private struct UpNextCard: View {
+    var steps: [ShippingYard.Step]
+    /// Open missions, for the all-clear line.
+    var shipping: Int
+    var act: (ShippingYard.Step) -> Void
+
+    var body: some View {
+        if let next = steps.first {
+            Button { act(next) } label: {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        Text("UP NEXT").uiFont(size: 9.5, weight: .bold).tracking(0.6).foregroundStyle(Theme.amber)
+                        Spacer(minLength: 4)
+                        if steps.count > 1 {
+                            Text("+\(steps.count - 1) more").uiFont(size: 10, weight: .medium).foregroundStyle(Theme.textFaint)
+                        }
+                    }
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: next.symbol).uiFont(size: 13).foregroundStyle(Theme.amber)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(next.action).uiFont(size: 12.5, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
+                            Text(next.subject).uiFont(size: 11).foregroundStyle(Theme.textDim).lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.right").uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.amber)
+                            .padding(.top, 2)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Theme.amber.opacity(0.10)))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.amber.opacity(0.35), lineWidth: 1))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Open it: \(next.action.lowercased()), \(next.subject)")
+            .accessibilityLabel("Up next: \(next.action), \(next.subject)")
+        } else {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill").uiFont(size: 13).foregroundStyle(Theme.green)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Nothing waits on you").uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.text)
+                    Text(shipping == 0 ? "Ask the mate for a mission to start one"
+                         : shipping == 1 ? "1 mission shipping" : "\(shipping) missions shipping")
+                        .uiFont(size: 11).foregroundStyle(Theme.textFaint)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 9).fill(Theme.green.opacity(0.08)))
+            .accessibilityElement(children: .combine)
+        }
+    }
+}
+
+/// The toolbar's Shipping Yard button: the name, and how many things in the yard wait on the person, so the yard is
+/// worth a look from the board. Its own view, since it reads every card of the board.
+struct ShippingYardToolbarLabel: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    /// The yard is on show: the button is filled, so it keeps the toolbar's own color (amber on the fill is unreadable).
+    var isOpen: Bool
+
+    var body: some View {
+        let waiting = ShippingYard.nextSteps(board: board, cards: store.cards(in: board.id)).count
+        Label {
+            Text(waiting > 0 ? "\(ShippingYard.title) · \(waiting)" : ShippingYard.title)
+        } icon: {
+            Image(systemName: ShippingYard.symbol)
+        }
+        .labelStyle(.titleAndIcon)
+        .foregroundColor(waiting > 0 && !isOpen ? Theme.amber : nil)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(waiting > 0 ? "\(ShippingYard.title), \(waiting) waiting on you" : ShippingYard.title)
     }
 }

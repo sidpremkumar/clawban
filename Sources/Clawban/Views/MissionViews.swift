@@ -93,7 +93,7 @@ struct MissionTray: View {
     var mission: Mission?
     /// Which conversation the chat below shows; its note ("handing off…") goes in the header.
     var route: MissionMates.ChatRoute = .board
-    /// In the full view "Show on board" goes back to the board.
+    /// In the Shipping Yard "Show on board" goes back to the board.
     var inFullView = false
     /// The most the scrolling part may take (about a third of the panel).
     var maxBodyHeight: CGFloat = 300
@@ -160,7 +160,7 @@ struct MissionTray: View {
     }
 }
 
-/// Opens the mission's full-screen Mission Workbench (live blueprint canvas + decision deck side-by-side).
+/// Opens the mission's workbench in the Shipping Yard (live blueprint canvas + decision deck side-by-side).
 /// Falls back to the docked Canvas tab when the board has no mate.
 @MainActor
 private func openMissionWorkbench(missionID: UUID, canvasID: String?, boardID: UUID, hasMate: Bool, store: AppStore) {
@@ -336,7 +336,7 @@ private struct MissionHeader: View {
                     .background(RoundedRectangle(cornerRadius: 5).fill(Theme.accent.opacity(0.12)))
             }
             .buttonStyle(.plain)
-            .help("Open Mission Workbench: \"\(canvas.title)\" and decisions side by side")
+            .help("Open its workbench in the Shipping Yard: \"\(canvas.title)\" and decisions side by side")
         } else {
             Button { send(Missions.canvasRequest(mission)) } label: {
                 Label("Make plan canvas", systemImage: "rectangle.badge.plus")
@@ -462,7 +462,7 @@ struct MissionLinearRow: View {
     }
 }
 
-/// "Show on board": filters the board to the mission's cards, or stops. In the full view it also goes back to the
+/// "Show on board": filters the board to the mission's cards, or stops. In the Shipping Yard it also goes back to the
 /// board, to show them.
 struct ShowOnBoardToggle: View {
     @Environment(AppStore.self) private var store

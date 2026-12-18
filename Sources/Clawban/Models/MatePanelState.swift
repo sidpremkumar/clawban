@@ -16,7 +16,8 @@ struct MatePanelState: Codable, Equatable {
     /// "Show on board": the board shows only this mission's cards. Follows the chat to another mission, and is
     /// cleared by the Board chat or when the mission is done or cancelled.
     var filterMissionID: UUID?
-    /// The mate takes the window instead of the board (the board stays the default).
+    /// The Shipping Yard: the mate takes the window instead of the board (the board stays the default). Named for the
+    /// view's old name, "full view", so saved state still decodes.
     var fullView = false
     /// The mission panel above the chat is folded to one line.
     var missionCollapsed = false
@@ -26,7 +27,7 @@ struct MatePanelState: Codable, Equatable {
     var agentCardID: UUID?
     /// The Chat tab shows the board's message board (the Mates section) instead of a conversation.
     var matesOpen = false
-    /// The full view's Board chat keeps the board's canvas beside the chat; this hides it.
+    /// The Shipping Yard's Board chat keeps the board's canvas beside the chat; this hides it.
     var boardCanvasHidden = false
 
     /// Shows `id`'s chat (nil: the board's chat). A board filter moves with it to the new mission; the Board chat
