@@ -606,3 +606,27 @@ final class LinearReviewLinkTests: XCTestCase {
         XCTAssertEqual(key, PRKey(repo: "o/infra", number: 42))
     }
 }
+
+
+final class PRQueueRowFlagTests: XCTestCase {
+    func testOpenThreadsCountsOnlyUnresolvedByOpener() {
+        func thread(_ resolved: Bool, _ login: String) -> [String: Any] {
+            ["isResolved": resolved, "comments": ["nodes": [["author": ["login": login]]]]]
+        }
+        let d: [String: Any] = ["reviewThreads": ["nodes": [thread(false, "cursor"), thread(false, "cursor"), thread(true, "cursor"), thread(false, "Alice")]]]
+        let counts = PRReviewParsing.openThreads(d)
+        XCTAssertEqual(counts["cursor"], 2)
+        XCTAssertEqual(counts["alice"], 1)
+        var pr = PRSummary(key: PRKey(repo: "o/r", number: 1), title: "t", state: "OPEN", isDraft: false, additions: 0, deletions: 0, changedFiles: 0, comments: 0)
+        pr.openThreads = counts
+        XCTAssertEqual(ReviewBots.unresolved(pr, bots: ["cursor"]), 2)
+        XCTAssertEqual(ReviewBots.unresolved(pr, bots: ["coderabbitai"]), 0)
+    }
+
+    func testShortAgo() {
+        let now = Date()
+        XCTAssertEqual(PRTimeAgo.short(now.addingTimeInterval(-300), now: now), "5m ago")
+        XCTAssertEqual(PRTimeAgo.short(now.addingTimeInterval(-7200), now: now), "2h ago")
+        XCTAssertEqual(PRTimeAgo.short(now.addingTimeInterval(-3 * 86400), now: now), "3d ago")
+    }
+}

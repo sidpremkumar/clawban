@@ -254,8 +254,38 @@ struct PRSummary: Codable, Identifiable, Hashable {
     var labels: [PRLabel] = []
     /// I already reviewed it and nobody has asked me again: it can drop to the bottom and go grey.
     var viewerReviewed = false
+    /// Unresolved review threads by who opened them (lowercased login, no `[bot]`): lets the list flag bot findings.
+    var openThreads: [String: Int]? = nil
 
     var id: String { key.id }
+}
+
+/// The review bots whose unresolved threads the queue flags. The choice is shared across boards, in UserDefaults.
+enum ReviewBots {
+    static let storageKey = "review.bots"
+    static let defaultRaw = "cursor"
+    static let known: [(login: String, name: String)] = [
+        ("cursor", "Bugbot"), ("coderabbitai", "CodeRabbit"), ("copilot-pull-request-reviewer", "Copilot"),
+        ("chatgpt-codex-connector", "Codex"), ("claude", "Claude"), ("greptile-apps", "Greptile"),
+        ("gemini-code-assist", "Gemini"), ("sourcery-ai", "Sourcery"), ("graphite-app", "Graphite"),
+    ]
+
+    static func normalize(_ login: String?) -> String {
+        var l = (login ?? "").lowercased().trimmingCharacters(in: .whitespaces)
+        if l.hasSuffix("[bot]") { l.removeLast(5) }
+        return l
+    }
+    static func decode(_ raw: String) -> Set<String> { Set(raw.split(separator: ",").map { normalize(String($0)) }.filter { !$0.isEmpty }) }
+    static func toggled(_ raw: String, _ login: String) -> String {
+        var set = decode(raw)
+        if set.contains(login) { set.remove(login) } else { set.insert(login) }
+        return set.sorted().joined(separator: ",")
+    }
+    static func name(_ login: String) -> String { known.first { $0.login == login }?.name ?? login }
+    /// Unresolved threads the chosen bots opened on this PR.
+    static func unresolved(_ pr: PRSummary, bots: Set<String>) -> Int {
+        bots.reduce(0) { $0 + (pr.openThreads?[$1] ?? 0) }
+    }
 }
 
 /// Where a PR sits in the queue.
@@ -414,7 +444,17 @@ enum PRReviewParsing {
             labels: nodes(d["labels"]).compactMap { l in
                 (l["name"] as? String).map { PRLabel(name: $0, colorHex: (l["color"] as? String) ?? "888888") }
             },
-            viewerReviewed: viewerReviewed(d))
+            viewerReviewed: viewerReviewed(d), openThreads: openThreads(d))
+    }
+
+    /// Unresolved review threads by opener.
+    static func openThreads(_ d: [String: Any]) -> [String: Int] {
+        var out: [String: Int] = [:]
+        for t in nodes(d["reviewThreads"]) where (t["isResolved"] as? Bool) != true {
+            let login = ReviewBots.normalize((nodes(t["comments"]).first?["author"] as? [String: Any])?["login"] as? String)
+            if !login.isEmpty { out[login, default: 0] += 1 }
+        }
+        return out
     }
 
     /// I reviewed it (not just a pending draft) and no new request for me is open.
