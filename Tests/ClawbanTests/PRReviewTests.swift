@@ -73,6 +73,7 @@ final class PRReviewTests: XCTestCase {
       "labels":{"nodes":[{"name":"datalake","color":"fbca04"}]},
       "reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"rev","avatarUrl":"https://a/2"}},{"requestedReviewer":{"__typename":"Team","name":"core"}}]},
       "comments":{"totalCount":1,"nodes":[{"id":"C1","body":"hi","bodyHTML":"<p>hi</p>","createdAt":"2026-12-18T11:00:00Z","url":"u","author":{"login":"x","avatarUrl":null}}]},
+      "latestReviews":{"nodes":[{"state":"APPROVED","author":{"login":"ann","avatarUrl":"https://a/3"}},{"state":"COMMENTED","author":{"login":"rev","avatarUrl":"https://a/2"}}]},
       "reviews":{"nodes":[
         {"id":"R1","state":"COMMENTED","body":"","submittedAt":"2026-12-18T11:30:00Z","author":{"login":"x"}},
         {"id":"R2","state":"APPROVED","body":"lgtm","submittedAt":"2026-12-18T09:00:00Z","author":{"login":"y"}},
@@ -97,6 +98,10 @@ final class PRReviewTests: XCTestCase {
         XCTAssertTrue(d.canMergeAsAdmin)
         XCTAssertEqual(d.labels.map(\.name), ["datalake"])
         XCTAssertEqual(d.reviewers.map(\.login), ["rev", "core"])
+        // Asked people first; someone who reviewed and was asked again counts as asked.
+        XCTAssertEqual(d.reviewerStates.map(\.person.login), ["rev", "core", "ann"])
+        XCTAssertEqual(d.reviewerStates.map(\.state), ["REQUESTED", "REQUESTED", "APPROVED"])
+        XCTAssertTrue(d.reviewerStates[1].isTeam)
         // Both kinds of check count (a legacy commit status is not a check run).
         XCTAssertEqual(d.checks.count, 5)
         XCTAssertEqual(d.failing, 2)
@@ -267,6 +272,7 @@ final class PRReviewTests: XCTestCase {
         var all: [(args: [String], stdin: String?)] = []
         func add(_ a: [String], _ s: Data?) { all.append((a, s.flatMap { String(data: $0, encoding: .utf8) })) }
         func first() -> (args: [String], stdin: String?)? { all.first }
+        func count() -> Int { all.count }
         func queries() -> [String] { all.compactMap { $0.args.first { $0.hasPrefix("q=") } } }
     }
 
@@ -311,6 +317,19 @@ final class PRReviewTests: XCTestCase {
         let firstCall = await calls.first()
         let args = try XCTUnwrap(firstCall).args
         XCTAssertEqual(args, ["pr", "merge", "https://github.com/o/r/pull/4", "--squash", "--admin"])
+    }
+
+    func testReviewerRequestArgs() async throws {
+        let calls = Calls()
+        let gh: PRReviewClient.GH = { args, stdin in await calls.add(args, stdin); return GHOutput(status: 0, stdout: "", stderr: "") }
+        try await PRReviewClient.requestReviewers(PRKey(repo: "o/r", number: 4), logins: ["ann"], gh: gh)
+        try await PRReviewClient.removeReviewers(PRKey(repo: "o/r", number: 4), logins: ["bob"], gh: gh)
+        try await PRReviewClient.requestReviewers(PRKey(repo: "o/r", number: 4), logins: [], gh: gh)
+        let first = await calls.first()
+        XCTAssertEqual(try XCTUnwrap(first).args, ["api", "-X", "POST", "repos/o/r/pulls/4/requested_reviewers", "--input", "-"])
+        XCTAssertTrue(try XCTUnwrap(first?.stdin).contains("\"ann\""))
+        let all = await calls.count()
+        XCTAssertEqual(all, 2, "asking nobody makes no call")
     }
 
     func testFailureCarriesGHsMessage() async {
@@ -387,7 +406,37 @@ final class PRReviewBuddyTests: XCTestCase {
         XCTAssertNil(cfg.shownBuddy)
     }
 
-    func testBuddyOpeningNamesTheBuddy() {
-        XCTAssertTrue(PRReviewChat.buddyOpening(name: "Owl", repo: "o/r").contains("\"Owl\""))
+    func testBuddyOpeningNamesTheBuddyAndStartsNoReview() {
+        let p = PRReviewChat.buddyOpening(name: "Owl", repo: "o/r")
+        XCTAssertTrue(p.contains("\"Owl\""))
+        XCTAssertTrue(p.contains("Don't start reviewing"))
+    }
+}
+
+final class PRReviewQueueRulesTests: XCTestCase {
+    private func pr(_ n: Int, by: String) -> PRSummary {
+        PRSummary(key: PRKey(repo: "o/r", number: n), title: "t", author: PRPerson(login: by, avatarURL: nil), state: "OPEN",
+                  isDraft: false, reviewDecision: nil, ci: nil, additions: 0, deletions: 0, changedFiles: 0, comments: 0, updatedAt: nil)
+    }
+
+    @MainActor func testOwnPRsStayOutUnlessPinnedOrAsked() {
+        let all = [pr(1, by: "me"), pr(2, by: "Other"), pr(3, by: "ME")]
+        let pinned = [PRKey(repo: "o/r", number: 3)]
+        XCTAssertEqual(PRReviewModel.withoutOwn(all, viewer: "me", pinned: pinned, showsOwn: false).map(\.key.number), [2, 3])
+        XCTAssertEqual(PRReviewModel.withoutOwn(all, viewer: "me", pinned: [], showsOwn: true).count, 3)
+    }
+
+    @MainActor func testHiddenReposLeaveTheQueue() {
+        let model = PRReviewModel()
+        var cfg = PRReviewConfig()
+        cfg.hiddenRepos = ["o/r"]
+        XCTAssertTrue(model.visibleQueue(config: cfg).isEmpty)
+    }
+
+    func testDefaultQueryIsReviewRequestsOnlyAndSummaryReadsLabels() {
+        XCTAssertEqual(PRReviewConfig.defaultQueries, ["is:pr is:open review-requested:@me"])
+        let d: [String: Any] = ["number": 4, "title": "x", "url": "https://github.com/o/r/pull/4",
+                                "labels": ["nodes": [["name": "bug", "color": "d73a4a"]]]]
+        XCTAssertEqual(PRReviewParsing.summary(d)?.labels, [PRLabel(name: "bug", colorHex: "d73a4a")])
     }
 }

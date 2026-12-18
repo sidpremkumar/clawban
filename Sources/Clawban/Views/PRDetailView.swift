@@ -93,17 +93,14 @@ struct PRDetailView: View {
                 if s.reviewDecision == "CHANGES_REQUESTED" { PRPill(text: "Changes requested", symbol: "exclamationmark", tint: Theme.red, filled: false) }
                 Text(PRStyle.ago(s.updatedAt)).uiFont(.caption).foregroundStyle(Theme.textFaint)
             }
-            if !d.labels.isEmpty || !d.reviewers.isEmpty {
+            if !d.labels.isEmpty {
                 HStack(spacing: 6) {
                     ForEach(d.labels, id: \.name) { l in
                         PRPill(text: l.name, symbol: nil, tint: PRStyle.color(hex: l.colorHex), filled: false)
                     }
-                    if !d.reviewers.isEmpty {
-                        Image(systemName: "eye").foregroundStyle(Theme.textFaint).help("Review requested from")
-                        HStack(spacing: -6) { ForEach(d.reviewers, id: \.login) { PRAvatar(person: $0, size: 18) } }
-                    }
                 }
             }
+            PRReviewersRow(key: s.key, detail: d, model: model)
             checks(d)
             Picker("", selection: $tab) {
                 Text("Conversation").tag(Tab.conversation)

@@ -47,6 +47,7 @@ enum PRReviewClient {
         author { login avatarUrl }
         repository { nameWithOwner }
         comments { totalCount }
+        labels(first: 6) { nodes { name color } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
     """
 
@@ -68,6 +69,7 @@ enum PRReviewClient {
           author { login avatarUrl }
           labels(first: 20) { nodes { name color } }
           reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login avatarUrl } ... on Team { name } } } }
+          latestReviews(first: 30) { nodes { state author { login avatarUrl } } }
           comments(first: 100) { totalCount nodes { id body bodyHTML createdAt url author { login avatarUrl } } }
           reviews(first: 100) { nodes { id state body bodyHTML submittedAt url author { login avatarUrl } } }
           reviewThreads(first: 100) {
@@ -248,6 +250,34 @@ enum PRReviewClient {
         var args = ["pr", "merge", key.url, "--\(method.rawValue)"]
         if admin { args.append("--admin") }
         _ = try await run(args, gh: gh)
+    }
+
+    /// Ask people to review, or ask again (GitHub's re-request is the same call for someone who already reviewed).
+    static func requestReviewers(_ key: PRKey, logins: [String], gh: GH = live) async throws {
+        guard !logins.isEmpty else { return }
+        _ = try await run(["api", "-X", "POST", "repos/\(key.repo)/pulls/\(key.number)/requested_reviewers", "--input", "-"],
+                          stdin: json(["reviewers": logins]), gh: gh)
+    }
+
+    static func removeReviewers(_ key: PRKey, logins: [String], gh: GH = live) async throws {
+        guard !logins.isEmpty else { return }
+        _ = try await run(["api", "-X", "DELETE", "repos/\(key.repo)/pulls/\(key.number)/requested_reviewers", "--input", "-"],
+                          stdin: json(["reviewers": logins]), gh: gh)
+    }
+
+    /// People who can be asked to review in this repo (its collaborators and org members with access).
+    static func assignableUsers(repo: String, gh: GH = live) async throws -> [PRPerson] {
+        let k = PRKey(repo: repo, number: 1)
+        guard isSafe(k.owner), isSafe(k.name) else { return [] }
+        let data = try await graphql("""
+            query($owner: String!, $name: String!) {
+              repository(owner: $owner, name: $name) { assignableUsers(first: 100) { nodes { login avatarUrl } } }
+            }
+            """, strings: ["owner": k.owner, "name": k.name], gh: gh)
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let d = root["data"] as? [String: Any], let r = d["repository"] as? [String: Any],
+              let a = r["assignableUsers"] as? [String: Any], let nodes = a["nodes"] as? [[String: Any]] else { return [] }
+        return nodes.compactMap { n in (n["login"] as? String).map { PRPerson(login: $0, avatarURL: n["avatarUrl"] as? String) } }
     }
 
     static func rerunFailed(runURL: String, gh: GH = live) async throws {

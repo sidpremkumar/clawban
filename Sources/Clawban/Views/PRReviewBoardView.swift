@@ -17,8 +17,6 @@ extension AppStore {
         if enabled {
             guard b.review == nil else { return }
             var r = PRReviewConfig()
-            // PRs the board's agents already opened are the first things to review.
-            r.pinned = Board.cardPRKeys(cards(in: boardID))
             b.review = r
         } else {
             guard b.review != nil else { return }
@@ -49,7 +47,7 @@ struct PRReviewBoardView: View {
     /// The PR on show: the one picked, else the newest in the queue.
     private var selected: PRKey? {
         if let k = config.selected { return k }
-        return model.visibleQueue(hidden: config.hidden).first?.key
+        return model.visibleQueue(config: config).first?.key
     }
 
     var body: some View {
@@ -61,14 +59,15 @@ struct PRReviewBoardView: View {
                 PRDetailView(board: board, key: key, model: model)
                     .id(key.id)
                     .frame(maxWidth: .infinity)
-                if config.showsChat {
-                    Rectangle().fill(Theme.hairline).frame(width: 1)
-                    PRChatPane(board: board, key: key, model: model, openBoardSettings: openBoardSettings)
-                        .id(key.id)
-                        .frame(width: 400)
-                }
             } else {
                 emptyState.frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            // A review buddy is a chat in its own right, so the column stays when no PR is open.
+            if config.showsChat, selected != nil || config.shownBuddy != nil {
+                Rectangle().fill(Theme.hairline).frame(width: 1)
+                PRChatPane(board: board, key: selected, model: model, openBoardSettings: openBoardSettings)
+                    .id(config.shownBuddy?.id.uuidString ?? selected?.id ?? "chat")
+                    .frame(width: 400)
             }
         }
         .background(Theme.canvas)
@@ -77,7 +76,7 @@ struct PRReviewBoardView: View {
             while !Task.isCancelled {
                 await model.refreshQueue(config: store.board(board.id)?.review ?? config)
                 // The PR on show stays put when the queue reorders: the first one is picked once.
-                if store.board(board.id)?.review?.selected == nil, let first = model.visibleQueue(hidden: config.hidden).first {
+                if store.board(board.id)?.review?.selected == nil, let first = model.visibleQueue(config: config).first {
                     store.updateReview(board.id) { $0.selected = first.key }
                 }
                 try? await Task.sleep(for: .seconds(60))
@@ -119,11 +118,23 @@ private struct PRQueueSidebar: View {
     @Binding var addOpen: Bool
     @Binding var settingsOpen: Bool
     @State private var search = ""
+    @State private var collapsed: Set<String> = []
 
     private var config: PRReviewConfig { board.review ?? PRReviewConfig() }
 
+    /// The shown PRs by repo (A to Z); inside a repo, those that need you first, then the newest.
+    private var repoGroups: [(repo: String, rows: [PRSummary])] {
+        let order = PRQueueSection.allCases
+        return Dictionary(grouping: shown, by: { $0.key.repo }).map { repo, rows in
+            (repo, rows.sorted {
+                let a = order.firstIndex(of: PRQueueSection.of($0)) ?? 0, b = order.firstIndex(of: PRQueueSection.of($1)) ?? 0
+                return a != b ? a < b : ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast)
+            })
+        }.sorted { $0.repo.lowercased() < $1.repo.lowercased() }
+    }
+
     private var shown: [PRSummary] {
-        let all = model.visibleQueue(hidden: config.hidden)
+        let all = model.visibleQueue(config: config)
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return all }
         return all.filter {
@@ -145,7 +156,7 @@ private struct PRQueueSidebar: View {
                         Text(b.emoji)
                         Text(b.name).lineLimit(1)
                         Spacer()
-                        Text("\(b.prs.count) PR\(b.prs.count == 1 ? "" : "s")").uiFont(.caption).foregroundStyle(Theme.textFaint)
+                        Text(b.prs.isEmpty ? "" : "\(b.prs.count) PR\(b.prs.count == 1 ? "" : "s")").uiFont(.caption).foregroundStyle(Theme.textFaint)
                     }
                     .uiFont(.callout)
                     .padding(.horizontal, 10).padding(.vertical, 5)
@@ -164,7 +175,7 @@ private struct PRQueueSidebar: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Text("Pull requests").uiFont(size: 13, weight: .semibold)
-                Text("\(model.visibleQueue(hidden: config.hidden).count)").uiFont(.caption).foregroundStyle(Theme.textFaint)
+                Text("\(model.visibleQueue(config: config).count)").uiFont(.caption).foregroundStyle(Theme.textFaint)
                 Spacer()
                 if model.loadingQueue { ProgressView().controlSize(.mini) }
                 Button { Task { await model.refreshQueue(config: config, force: true) } } label: {
@@ -194,22 +205,75 @@ private struct PRQueueSidebar: View {
             if !config.allBuddies.isEmpty { buddies }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(PRQueueSection.allCases) { section in
-                        let rows = shown.filter { PRQueueSection.of($0) == section }
-                        if !rows.isEmpty {
-                            Text("\(section.rawValue)  \(rows.count)")
-                                .uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textFaint)
-                                .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 4)
-                            ForEach(rows) { pr in
+                    ForEach(repoGroups, id: \.repo) { group in
+                        PRRepoHeader(board: board, repo: group.repo, count: group.rows.count,
+                                     collapsed: collapsed.contains(group.repo)) {
+                            if collapsed.contains(group.repo) { collapsed.remove(group.repo) } else { collapsed.insert(group.repo) }
+                        }
+                        if !collapsed.contains(group.repo) {
+                            ForEach(group.rows) { pr in
                                 PRQueueRow(board: board, pr: pr, isSelected: pr.key == selected)
                             }
                         }
+                    }
+                    if let hidden = config.hiddenRepos, !hidden.isEmpty {
+                        Button("\(hidden.count) hidden repo\(hidden.count == 1 ? "" : "s"): show again") {
+                            store.updateReview(board.id) { $0.hiddenRepos = nil }
+                        }
+                        .buttonStyle(.borderless).uiFont(.caption).foregroundStyle(Theme.textDim)
+                        .padding(.horizontal, 12).padding(.top, 12)
                     }
                 }
                 .padding(.bottom, 12)
             }
         }
         .background(Theme.sidebar)
+    }
+}
+
+/// A repo's heading in the queue: click to fold it, the eye to hide the whole repo.
+private struct PRRepoHeader: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var repo: String
+    var count: Int
+    var collapsed: Bool
+    var toggle: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "chevron.right").uiFont(size: 9, weight: .bold).rotationEffect(.degrees(collapsed ? 0 : 90))
+            Text(repo).uiFont(size: 11.5, weight: .semibold).lineLimit(1)
+            Text("\(count)").uiFont(size: 11).foregroundStyle(Theme.textFaint)
+            Spacer()
+            if hovering {
+                Button {
+                    store.updateReview(board.id) { $0.hiddenRepos = ($0.hiddenRepos ?? []) + [repo] }
+                } label: { Image(systemName: "eye.slash") }
+                    .buttonStyle(.borderless).help("Hide \(repo) from the queue")
+            }
+        }
+        .foregroundStyle(Theme.textDim)
+        .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 4)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: toggle)
+        .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Hide \(repo)") { store.updateReview(board.id) { $0.hiddenRepos = ($0.hiddenRepos ?? []) + [repo] } }
+        }
+    }
+}
+
+/// A small label chip in a queue row, in the label's own GitHub color.
+private struct PRLabelChip: View {
+    var text: String
+    var tint: Color
+    var body: some View {
+        Text(text).uiFont(size: 10, weight: .medium).lineLimit(1)
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6).padding(.vertical, 1)
+            .background(Capsule().fill(tint.opacity(0.16)))
     }
 }
 
@@ -243,6 +307,13 @@ private struct PRQueueRow: View {
                     }
                 }
                 .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                if pr.isDraft || !pr.labels.isEmpty {
+                    HStack(spacing: 4) {
+                        if pr.isDraft { PRLabelChip(text: "Draft", tint: Theme.textDim) }
+                        ForEach(pr.labels.prefix(3), id: \.name) { PRLabelChip(text: $0.name, tint: PRStyle.color(hex: $0.colorHex)) }
+                        if pr.labels.count > 3 { Text("+\(pr.labels.count - 3)").uiFont(size: 10).foregroundStyle(Theme.textFaint) }
+                    }
+                }
             }
         }
         .padding(.horizontal, 10).padding(.vertical, 7)
@@ -331,6 +402,7 @@ private struct PRReviewSettingsSheet: View {
     @Environment(\.dismiss) private var dismiss
     var boardID: UUID
     @State private var queries = ""
+    @State private var showsOwn = false
     @State private var actions: [ReviewAction] = []
     @State private var loaded = false
     @State private var confirmOff = false
@@ -342,13 +414,14 @@ private struct PRReviewSettingsSheet: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Searches").uiFont(size: 12, weight: .semibold)
                 Text("One GitHub search per line, in the pull request search syntax (is:pr is added for you). "
-                     + "For example: review-requested:@me, author:@me, repo:owner/name label:needs-review.")
+                     + "For example: review-requested:@me, repo:owner/name label:needs-review.")
                     .uiFont(.caption).foregroundStyle(Theme.textDim)
                 TextEditor(text: $queries)
                     .font(.system(size: 12, design: .monospaced))
                     .frame(height: 84)
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong))
             }
+            Toggle("Also show PRs I wrote when a search finds them", isOn: $showsOwn)
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
                     Text("Review bar buttons").uiFont(size: 12, weight: .semibold)
@@ -388,6 +461,7 @@ private struct PRReviewSettingsSheet: View {
             guard !loaded, let r = store.board(boardID)?.review else { return }
             queries = r.queries.joined(separator: "\n")
             actions = r.actions ?? []
+            showsOwn = r.showsOwn == true
             loaded = true
         }
         .confirmationDialog("Turn this back into a regular board?", isPresented: $confirmOff) {
@@ -406,6 +480,7 @@ private struct PRReviewSettingsSheet: View {
         store.updateReview(boardID) {
             $0.queries = list.isEmpty ? PRReviewConfig.defaultQueries : list
             $0.actions = kept.isEmpty ? nil : kept
+            $0.showsOwn = showsOwn ? true : nil
         }
         dismiss()
     }

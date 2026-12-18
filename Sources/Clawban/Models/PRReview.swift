@@ -46,6 +46,10 @@ struct PRReviewConfig: Codable, Hashable {
     var queries: [String] = PRReviewConfig.defaultQueries
     /// PRs added by link, or from the board's cards, on top of the searches.
     var pinned: [PRKey] = []
+    /// Repos (`owner/name`) the user hid from the queue.
+    var hiddenRepos: [String]?
+    /// Keep PRs the viewer wrote when a search finds them. nil: they stay out (only PRs added by hand, or review requests, show).
+    var showsOwn: Bool?
     /// PRs the user hid from the queue (they stay out even when a search finds them).
     var hidden: [PRKey]?
     /// The PR on show.
@@ -64,7 +68,7 @@ struct PRReviewConfig: Codable, Hashable {
     /// Files marked viewed, per PR (`PRKey.id`).
     var viewed: [String: [String]]?
 
-    static let defaultQueries = ["is:pr is:open review-requested:@me", "is:pr is:open author:@me"]
+    static let defaultQueries = ["is:pr is:open review-requested:@me"]
 
     var isShowingKanban: Bool { showsKanban == true }
     var showsChat: Bool { chatHidden != true }
@@ -132,6 +136,7 @@ struct PRSummary: Identifiable, Hashable {
     var changedFiles: Int
     var comments: Int
     var updatedAt: Date?
+    var labels: [PRLabel] = []
 
     var id: String { key.id }
 }
@@ -161,6 +166,16 @@ struct PRCheck: Identifiable, Hashable {
     var url: String?
     var required: Bool
     var duration: TimeInterval?
+}
+
+/// One reviewer on a PR: still asked (`REQUESTED`), or what their latest review said (`APPROVED`, `CHANGES_REQUESTED`,
+/// `COMMENTED`, `DISMISSED`).
+struct PRReviewerState: Hashable, Identifiable {
+    var person: PRPerson
+    var state: String
+    var isTeam = false
+    var id: String { (isTeam ? "team:" : "") + person.login }
+    var isRequested: Bool { state == "REQUESTED" }
 }
 
 struct PRLabel: Hashable {
@@ -217,6 +232,8 @@ struct PRDetail: Hashable {
     var threads: [PRThread]
     var checks: [PRCheck]
     var viewer: String
+    /// Everyone asked to review or who has: a pending request, else their latest verdict.
+    var reviewerStates: [PRReviewerState] = []
     var fetchedAt: Date = .now
 
     var failing: Int { checks.filter { $0.outcome == .failed }.count }
@@ -276,7 +293,10 @@ enum PRReviewParsing {
             additions: (d["additions"] as? Int) ?? 0, deletions: (d["deletions"] as? Int) ?? 0,
             changedFiles: (d["changedFiles"] as? Int) ?? 0,
             comments: ((d["comments"] as? [String: Any])?["totalCount"] as? Int) ?? 0,
-            updatedAt: date(d["updatedAt"]))
+            updatedAt: date(d["updatedAt"]),
+            labels: nodes(d["labels"]).compactMap { l in
+                (l["name"] as? String).map { PRLabel(name: $0, colorHex: (l["color"] as? String) ?? "888888") }
+            })
     }
 
     private static func repoFromURL(_ url: String?) -> String? {
@@ -339,6 +359,16 @@ enum PRReviewParsing {
             if let p = person(r) { return p }
             return (r["name"] as? String).map { PRPerson(login: $0, avatarURL: nil) }
         }
+        var states: [PRReviewerState] = nodes(pr["reviewRequests"]).compactMap {
+            guard let r = $0["requestedReviewer"] as? [String: Any] else { return nil }
+            if let p = person(r) { return PRReviewerState(person: p, state: "REQUESTED") }
+            return (r["name"] as? String).map { PRReviewerState(person: PRPerson(login: $0, avatarURL: nil), state: "REQUESTED", isTeam: true) }
+        }
+        for r in nodes(pr["latestReviews"]) {
+            guard let p = person(r["author"]), let st = r["state"] as? String, st != "PENDING",
+                  !states.contains(where: { $0.person.login == p.login }) else { continue }
+            states.append(PRReviewerState(person: p, state: st))
+        }
         let labels = nodes(pr["labels"]).compactMap { l -> PRLabel? in
             guard let n = l["name"] as? String else { return nil }
             return PRLabel(name: n, colorHex: (l["color"] as? String) ?? "888888")
@@ -349,7 +379,7 @@ enum PRReviewParsing {
             headRef: (pr["headRefName"] as? String) ?? "", headSHA: (pr["headRefOid"] as? String) ?? "",
             mergeable: (pr["mergeable"] as? String) ?? "UNKNOWN", mergeState: (pr["mergeStateStatus"] as? String) ?? "UNKNOWN",
             canMergeAsAdmin: (pr["viewerCanMergeAsAdmin"] as? Bool) ?? false, labels: labels, reviewers: reviewers,
-            timeline: timeline, threads: threads, checks: checks, viewer: viewer)
+            timeline: timeline, threads: threads, checks: checks, viewer: viewer, reviewerStates: states)
     }
 
     /// One entry of `statusCheckRollup.contexts`: a check run or a legacy commit status (both kinds count).

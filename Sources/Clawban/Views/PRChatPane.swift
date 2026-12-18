@@ -1,12 +1,14 @@
 import SwiftUI
 
-/// The chat about the open PR: one T3 thread per PR, started with the PR's description, files and open threads. ⌘-click
-/// a file, a line, a comment or a check anywhere in the review view to put it in the composer.
+/// The chat column. It shows one T3 thread, and nothing is sent to an agent until you pick or write something:
+/// - **This PR's chat**: a thread just for the open PR, started from one of the prompt buttons.
+/// - **A review buddy**: a thread you keep and name; it follows you from PR to PR, and works with no PR open at all.
+/// With neither chosen it asks which. ⌘-click a file, a line, a comment or a check anywhere to put it in the composer.
 struct PRChatPane: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     var board: Board
-    var key: PRKey
+    var key: PRKey?
     var model: PRReviewModel
     var openBoardSettings: () -> Void
     @State private var starting = false
@@ -15,52 +17,14 @@ struct PRChatPane: View {
 
     private var config: PRReviewConfig { board.review ?? PRReviewConfig() }
     private var buddy: PRReviewBuddy? { config.shownBuddy }
-    private var thread: MateLink? { buddy?.thread ?? board.review?.thread(for: key) }
+    private var prThread: MateLink? { key.flatMap { config.thread(for: $0) } }
+    private var thread: MateLink? { buddy?.thread ?? prThread }
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                if let buddy { Text(buddy.emoji) } else {
-                    Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(Theme.accent)
-                }
-                Text(buddy?.name ?? "Talk through this PR").uiFont(size: 13, weight: .semibold).lineLimit(1)
-                Spacer()
-                Menu {
-                    Button { setBuddy(nil) } label: {
-                        if buddy == nil { Label("This PR's own thread", systemImage: "checkmark") } else { Text("This PR's own thread") }
-                    }
-                    if !config.allBuddies.isEmpty { Divider() }
-                    ForEach(config.allBuddies) { b in
-                        Button { setBuddy(b.id) } label: {
-                            let t = "\(b.emoji) \(b.name) (\(b.prs.count))"
-                            if b.id == buddy?.id { Label(t, systemImage: "checkmark") } else { Text(t) }
-                        }
-                    }
-                    Divider()
-                    Button("New Review Buddy…") { newBuddyOpen = true }
-                    if let buddy {
-                        if buddy.prs.contains(key.id) { Button("Detach This PR from \(buddy.name)") { detach(buddy) } }
-                    }
-                    if let link = thread?.link, let url = URL(string: link) {
-                        Button("Open in T3 Code") { AgentOpener.openT3Link(url.absoluteString) }
-                    }
-                    if buddy != nil {
-                        Divider()
-                        Button("Remove \(buddy?.name ?? "Buddy") From This Board", role: .destructive) { removeBuddy() }
-                    } else if thread != nil {
-                        Divider()
-                        Button("Start a New Thread") { forget() }
-                    }
-                } label: { Image(systemName: "ellipsis") }
-                    .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden)
-                Button {
-                    store.updateReview(board.id) { $0.chatHidden = true }
-                } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless).help("Hide the chat")
-            }
-            .padding(.horizontal, 12).padding(.vertical, 9)
+            header
             Rectangle().fill(Theme.hairline).frame(height: 1)
-            if let buddy, !buddy.prs.contains(key.id) { attachBar(buddy) }
+            if let buddy, let key, let detail = model.detail(key) { bringIn(buddy, key: key, summary: detail.summary) }
             if let thread {
                 let chat = MateChat.forThread(thread.threadID)
                 MateConversation(board: board, chat: chat, who: "agent")
@@ -68,59 +32,83 @@ struct PRChatPane: View {
                     .modifier(MateThreadPolling(boardID: board.id, mateLink: thread, workspaceRoot: board.t3?.workspaceRoot,
                                                 updateMateLink: false))
             } else {
-                start
+                choose
             }
         }
         .background(Theme.canvas)
-        .sheet(isPresented: $newBuddyOpen) {
-            PRNewBuddySheet(board: board, key: key, model: model)
-        }
+        .sheet(isPresented: $newBuddyOpen) { PRNewBuddySheet(board: board, key: key, model: model) }
     }
 
-    // MARK: Review buddies
+    // MARK: Header
 
-    private func attachBar(_ b: PRReviewBuddy) -> some View {
+    private var header: some View {
         HStack(spacing: 8) {
-            Text("\(b.name) hasn't seen this PR").uiFont(.caption).foregroundStyle(Theme.textDim)
+            if let buddy { Text(buddy.emoji) } else {
+                Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(Theme.accent)
+            }
+            VStack(alignment: .leading, spacing: 0) {
+                Text(buddy?.name ?? (prThread != nil ? "Chat about this PR" : "Chat")).uiFont(size: 13, weight: .semibold).lineLimit(1)
+                if buddy != nil {
+                    Text("Review buddy · kept across PRs").uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                } else if prThread != nil {
+                    Text("Just for this PR").uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                }
+            }
             Spacer()
-            if starting { ProgressView().controlSize(.mini) }
-            Button("Attach \(key.name)#\(key.number)") { attach(b) }
-                .controlSize(.small).disabled(starting || model.detail(key) == nil)
+            Menu {
+                Section("Chat with") {
+                    if key != nil {
+                        Button { setBuddy(nil) } label: {
+                            if buddy == nil { Label("A chat just for this PR", systemImage: "checkmark") } else { Text("A chat just for this PR") }
+                        }
+                    }
+                    ForEach(config.allBuddies) { b in
+                        Button { setBuddy(b.id) } label: {
+                            if b.id == buddy?.id { Label("\(b.emoji) \(b.name)", systemImage: "checkmark") } else { Text("\(b.emoji) \(b.name)") }
+                        }
+                    }
+                    Button("New Review Buddy…") { newBuddyOpen = true }
+                }
+                if let link = thread?.link, let url = URL(string: link) {
+                    Button("Open in T3 Code") { AgentOpener.openT3Link(url.absoluteString) }
+                }
+                if buddy != nil {
+                    Button("Remove This Buddy From the Board", role: .destructive) { removeBuddy() }
+                } else if prThread != nil {
+                    Button("Start a Different Chat for This PR") { forget() }
+                }
+            } label: { Image(systemName: "ellipsis") }
+                .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden)
+            Button {
+                store.updateReview(board.id) { $0.chatHidden = true }
+            } label: { Image(systemName: "xmark") }
+                .buttonStyle(.borderless).help("Hide the chat")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+    }
+
+    /// With a buddy open, the PR on show can be dropped into the composer. It only fills the box; you send it.
+    private func bringIn(_ b: PRReviewBuddy, key: PRKey, summary: PRSummary) -> some View {
+        let done = b.prs.contains(key.id)
+        return HStack(spacing: 8) {
+            Text("Open: \(key.name)#\(key.number)").uiFont(.caption).foregroundStyle(Theme.textDim).lineLimit(1)
+            Spacer()
+            Button(done ? "Mention it again" : "Bring it into this chat") {
+                PRMention.send(PRReviewChat.pullReference(summary), board: board, store: store)
+                let id = b.id, prID = key.id
+                store.updateReview(board.id) { r in
+                    guard let i = r.buddies?.firstIndex(where: { $0.id == id }), r.buddies?[i].prs.contains(prID) == false else { return }
+                    r.buddies?[i].prs.append(prID)
+                }
+            }
+            .controlSize(.small)
+            .help("Puts a link to this PR in the message box. Nothing is sent until you press send.")
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
         .background(Theme.toolbar)
     }
 
-    private func setBuddy(_ id: UUID?) {
-        store.updateReview(board.id) { $0.activeBuddy = id }
-    }
-
-    /// Tell the buddy's thread about this PR once; it keeps it after that, and the PR can sit on other buddies too.
-    private func attach(_ b: PRReviewBuddy) {
-        guard let detail = model.detail(key) else { return }
-        starting = true
-        startError = nil
-        let message = PRReviewChat.attachMessage(detail: detail, files: model.files(key))
-        let boardID = board.id, id = b.id, prID = key.id
-        Task {
-            do {
-                try await T3Client.send(threadID: b.thread.threadID, message: message)
-                store.updateReview(boardID) { r in
-                    guard let i = r.buddies?.firstIndex(where: { $0.id == id }), r.buddies?[i].prs.contains(prID) == false else { return }
-                    r.buddies?[i].prs.append(prID)
-                }
-            } catch { startError = error.localizedDescription }
-            starting = false
-        }
-    }
-
-    private func detach(_ b: PRReviewBuddy) {
-        let id = b.id, prID = key.id
-        store.updateReview(board.id) { r in
-            guard let i = r.buddies?.firstIndex(where: { $0.id == id }) else { return }
-            r.buddies?[i].prs.removeAll { $0 == prID }
-        }
-    }
+    private func setBuddy(_ id: UUID?) { store.updateReview(board.id) { $0.activeBuddy = id } }
 
     /// Forget the buddy here; its T3 thread is left alone (open it in T3 Code to archive it).
     private func removeBuddy() {
@@ -132,56 +120,78 @@ struct PRChatPane: View {
         }
     }
 
-    // MARK: Starting
+    // MARK: Choosing
 
-    private var start: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Spacer()
-            if board.t3 == nil {
-                Text("Link a T3 Code project to chat").uiFont(size: 14, weight: .semibold)
-                Text("The chat is a T3 Code thread. Pick the project (usually the repo this PR is in) in Board Settings.")
-                    .uiFont(.callout).foregroundStyle(Theme.textDim)
-                Button("Board Settings…", action: openBoardSettings)
-            } else if !T3Client.isInstalled {
-                Text("T3 Code isn't installed").uiFont(size: 14, weight: .semibold)
-                Text("Install T3 Code to talk through pull requests with an agent.").uiFont(.callout).foregroundStyle(Theme.textDim)
-            } else {
-                Text("Ask about this PR").uiFont(size: 14, weight: .semibold)
-                Text("A T3 thread starts with the title, description, changed files and open review threads. "
-                     + "⌘-click a file, a diff line, a comment or a failing check to bring it into the message.")
-                    .uiFont(.callout).foregroundStyle(Theme.textDim)
-                ForEach(prompts, id: \.self) { q in
-                    Button { begin(question: q) } label: {
-                        Text(q).frame(maxWidth: .infinity, alignment: .leading)
+    /// Nothing is running yet: ask which chat, and start none until a choice is made.
+    private var choose: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                if board.t3 == nil {
+                    Text("Link a T3 Code project to chat").uiFont(size: 14, weight: .semibold)
+                    Text("Chats are T3 Code threads. Pick the project (usually the repo you review) in Board Settings.")
+                        .uiFont(.callout).foregroundStyle(Theme.textDim)
+                    Button("Board Settings…", action: openBoardSettings)
+                } else if !T3Client.isInstalled {
+                    Text("T3 Code isn't installed").uiFont(size: 14, weight: .semibold)
+                    Text("Install T3 Code to talk through pull requests with an agent.").uiFont(.callout).foregroundStyle(Theme.textDim)
+                } else {
+                    Text("Who do you want to talk to?").uiFont(size: 14, weight: .semibold)
+                    if !config.allBuddies.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Keep going with a review buddy").uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textFaint)
+                            ForEach(config.allBuddies) { b in
+                                Button { setBuddy(b.id) } label: {
+                                    HStack { Text("\(b.emoji) \(b.name)"); Spacer(); Text("resume").foregroundStyle(Theme.textFaint) }
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.bordered).controlSize(.large)
+                            }
+                        }
                     }
-                    .buttonStyle(.bordered).controlSize(.large)
-                    .disabled(starting || model.detail(key) == nil)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Or start something new").uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textFaint)
+                        Button { newBuddyOpen = true } label: {
+                            Label("A new review buddy: a chat you keep across PRs", systemImage: "person.crop.circle.badge.plus")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .buttonStyle(.bordered).controlSize(.large)
+                    }
+                    if let key {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("A chat just for \(key.name)#\(key.number). Starting one sends the PR to T3 with your question.")
+                                .uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textFaint)
+                            ForEach(prompts, id: \.self) { q in
+                                Button { begin(question: q) } label: { Text(q).frame(maxWidth: .infinity, alignment: .leading) }
+                                    .buttonStyle(.bordered).controlSize(.large)
+                                    .disabled(starting || model.detail(key) == nil)
+                            }
+                            if starting { HStack { ProgressView().controlSize(.small); Text("Starting the thread…").uiFont(.caption) } }
+                        }
+                    }
                 }
-                if starting { HStack { ProgressView().controlSize(.small); Text("Starting the thread…").uiFont(.caption) } }
+                if let e = startError {
+                    Label(e, systemImage: "exclamationmark.triangle.fill").uiFont(.caption).foregroundStyle(Theme.amber)
+                }
             }
-            if let e = startError {
-                Label(e, systemImage: "exclamationmark.triangle.fill").uiFont(.caption).foregroundStyle(Theme.amber)
-            }
-            Spacer()
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
     private var prompts: [String] {
         var list = ["Walk me through what this PR does", "What are the risks? Look for bugs", "What should I look at first?"]
-        if (model.detail(key)?.failing ?? 0) > 0 { list.append("Why is CI failing?") }
+        if let key, (model.detail(key)?.failing ?? 0) > 0 { list.append("Why is CI failing?") }
         return list
     }
 
     private func begin(question: String) {
-        guard let detail = model.detail(key), let t3 = board.t3 else { return }
+        guard let key, let detail = model.detail(key), let t3 = board.t3 else { return }
         starting = true
         startError = nil
         let prompt = PRReviewChat.opening(detail: detail, files: model.files(key), question: question)
         let title = "[🔍 review] \(MateNotifications.oneLine(detail.summary.title, limit: 60)) (\(key.name)#\(key.number))"
         let model = T3Client.configuredModel(for: .agent, board: board)
-        let boardID = board.id, key = key
+        let boardID = board.id
         Task {
             do {
                 let result = try await T3Client.startThread(projectID: t3.projectID, title: title, prompt: prompt,
@@ -200,7 +210,7 @@ struct PRChatPane: View {
     }
 
     private func forget() {
-        let key = key
+        guard let key else { return }
         store.updateReview(board.id) {
             $0.threads?[key.id] = nil
             if $0.threads?.isEmpty == true { $0.threads = nil }
@@ -213,11 +223,10 @@ private struct PRNewBuddySheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     var board: Board
-    var key: PRKey
+    var key: PRKey?
     var model: PRReviewModel
     @State private var name = ""
     @State private var emoji = "🧐"
-    @State private var attachThis = true
     @State private var starting = false
     @State private var error: String?
 
@@ -226,11 +235,11 @@ private struct PRNewBuddySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("New review buddy").uiFont(size: 15, weight: .semibold)
-            Text("One T3 thread you keep around for a whole project's reviews. Attach it to as many PRs as you like.")
+            Text("A T3 thread you keep and name. It follows you from PR to PR, and you can also just talk to it. Creating it reviews nothing.")
                 .uiFont(.callout).foregroundStyle(Theme.textDim)
             HStack {
                 TextField("🧐", text: $emoji).frame(width: 44).multilineTextAlignment(.center)
-                TextField("Name, e.g. \(key.name) reviewer", text: $name)
+                TextField("Name, e.g. \(key?.name ?? "project") reviewer", text: $name)
             }
             .textFieldStyle(.roundedBorder)
             HStack(spacing: 4) {
@@ -239,7 +248,6 @@ private struct PRNewBuddySheet: View {
                         .background(RoundedRectangle(cornerRadius: 5).fill(emoji == e ? Theme.card : .clear))
                 }
             }
-            Toggle("Attach \(key.name)#\(key.number) now", isOn: $attachThis)
             if let error { Label(error, systemImage: "exclamationmark.triangle.fill").uiFont(.caption).foregroundStyle(Theme.amber) }
             HStack {
                 if board.t3 == nil { Text("Link a T3 Code project in Board Settings first.").uiFont(.caption).foregroundStyle(Theme.amber) }
@@ -260,22 +268,15 @@ private struct PRNewBuddySheet: View {
         error = nil
         let n = name.trimmingCharacters(in: .whitespaces)
         let e = String(emoji.trimmingCharacters(in: .whitespaces).prefix(2))
-        let detail = attachThis ? model.detail(key) : nil
-        let files = model.files(key)
         let agentModel = T3Client.configuredModel(for: .agent, board: board)
-        let boardID = board.id, key = key
+        let boardID = board.id, repo = key?.repo
         Task {
             do {
                 let result = try await T3Client.startThread(
                     projectID: t3.projectID, title: "[\(e) \(n)] review buddy",
-                    prompt: PRReviewChat.buddyOpening(name: n, repo: key.repo),
+                    prompt: PRReviewChat.buddyOpening(name: n, repo: repo),
                     baseBranch: nil, branch: nil, model: agentModel)
-                var buddy = PRReviewBuddy(name: n, emoji: e, thread: MateLink(threadID: result.id, link: result.link, startedAt: .now))
-                if let detail {
-                    try? await T3Client.send(threadID: result.id, message: PRReviewChat.attachMessage(detail: detail, files: files))
-                    buddy.prs = [key.id]
-                }
-                let made = buddy
+                let made = PRReviewBuddy(name: n, emoji: e, thread: MateLink(threadID: result.id, link: result.link, startedAt: .now))
                 store.updateReview(boardID) {
                     $0.buddies = ($0.buddies ?? []) + [made]
                     $0.activeBuddy = made.id

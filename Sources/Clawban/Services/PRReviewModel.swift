@@ -65,8 +65,8 @@ final class PRReviewModel {
         defer { loadingQueue = false }
         do {
             let result = try await PRReviewClient.queue(queries: config.queries, pinned: config.pinned, gh: gh)
-            queue = result.prs
             if !result.viewer.isEmpty { viewer = result.viewer }
+            queue = Self.withoutOwn(result.prs, viewer: result.viewer, pinned: config.pinned, showsOwn: config.showsOwn == true)
             queueError = nil
         } catch {
             queueError = error.localizedDescription
@@ -75,10 +75,17 @@ final class PRReviewModel {
         queueFetchedAt = .now
     }
 
-    /// The queue the board shows: the hidden PRs left out.
-    func visibleQueue(hidden: [PRKey]?) -> [PRSummary] {
-        let skip = Set((hidden ?? []).map(\.id))
-        return queue.filter { !skip.contains($0.id) }
+    /// A search finds the viewer's own PRs too; they stay out unless added by hand (pinned) or `showsOwn`.
+    nonisolated static func withoutOwn(_ prs: [PRSummary], viewer: String, pinned: [PRKey], showsOwn: Bool) -> [PRSummary] {
+        guard !showsOwn, !viewer.isEmpty else { return prs }
+        let pins = Set(pinned.map(\.id))
+        return prs.filter { $0.author?.login.lowercased() != viewer.lowercased() || pins.contains($0.id) }
+    }
+
+    /// The queue the board shows: hidden PRs and hidden repos left out.
+    func visibleQueue(config: PRReviewConfig) -> [PRSummary] {
+        let skip = Set((config.hidden ?? []).map(\.id)), repos = Set(config.hiddenRepos ?? [])
+        return queue.filter { !skip.contains($0.id) && !repos.contains($0.key.repo) }
     }
 
     // MARK: A PR
@@ -193,6 +200,28 @@ final class PRReviewModel {
     }
 
     @discardableResult
+    func requestReviewers(_ key: PRKey, logins: [String]) async -> Bool {
+        await perform(key, success: logins.count == 1 ? "Review requested from \(logins[0])." : "Review requested.") {
+            try await PRReviewClient.requestReviewers(key, logins: logins, gh: gh)
+        }
+    }
+
+    @discardableResult
+    func removeReviewer(_ key: PRKey, login: String) async -> Bool {
+        await perform(key, success: "Removed the request to \(login).") {
+            try await PRReviewClient.removeReviewers(key, logins: [login], gh: gh)
+        }
+    }
+
+    /// Who can be asked, per repo, read once and kept.
+    private(set) var assignable: [String: [PRPerson]] = [:]
+
+    func loadAssignable(_ repo: String) async {
+        guard assignable[repo] == nil else { return }
+        assignable[repo] = (try? await PRReviewClient.assignableUsers(repo: repo, gh: gh)) ?? []
+    }
+
+    @discardableResult
     func rerun(_ key: PRKey, check: PRCheck) async -> Bool {
         guard let url = check.url else { return false }
         return await perform(key, success: "Rerunning the failed jobs.") { try await PRReviewClient.rerunFailed(runURL: url, gh: gh) }
@@ -239,21 +268,19 @@ enum PRReviewChat {
         return p
     }
 
-    /// The first message of a review buddy's thread: who it is, with no PR yet (PRs are attached afterwards).
+    /// The first message of a review buddy's thread. It names the chat and sets the ground rules, and starts no review:
+    /// PRs come in only when I bring one in.
     static func buddyOpening(name: String, repo: String?) -> String {
         """
-        You are "\(name)", my long-running review buddy\(repo.map { " for \($0)" } ?? ""). I'll attach pull requests to you one at a \
-        time, sometimes several at once; each arrives as a message starting "Attached PR". Remember what you learn about \
-        the project, its conventions and earlier PRs, and say which PR you mean when more than one is attached. \
-        Read-only: do not edit files, commit, push, or comment on a PR yourself; tell me what you find and I'll act on it.
-        When you point at code, write it as `path:line` so I can jump to it. Reply "Ready." to this message.
+        This is a long-running chat called "\(name)"\(repo.map { ", mostly for reviewing PRs in \($0)" } ?? ""). \
+        I'll bring PRs in when I want to, and sometimes just talk. Don't start reviewing anything until I ask. \
+        Read-only: don't edit files, commit, push, or comment on a PR yourself. Reply with just "Ready."
         """
     }
 
-    /// The message that attaches a PR to a buddy that is already running.
-    static func attachMessage(detail: PRDetail, files: [PRFile]) -> String {
-        "Attached PR. " + opening(detail: detail, files: files, question: "Note it for now; I'll ask about it next.")
-            .replacingOccurrences(of: "You are helping me review a GitHub pull request. ", with: "")
+    /// What "Bring this PR into the chat" puts in the composer (I send it myself).
+    static func pullReference(_ s: PRSummary) -> String {
+        "\(s.key.repo)#\(s.key.number) “\(MateNotifications.oneLine(s.title, limit: 80))” (\(s.key.url))"
     }
 
     static func fileReference(_ path: String) -> String { "`\(path)`" }
