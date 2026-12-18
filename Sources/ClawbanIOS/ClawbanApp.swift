@@ -1,12 +1,16 @@
 import SwiftUI
 
-/// Clawban for iPhone. A starter: replace ContentView with the real app.
+/// Clawban for iPhone. Mock data only for now.
 /// Every push to main that changes Sources/ClawbanIOS ships a TestFlight build (docs/ios.md).
 @main
 struct ClawbanApp: App {
+    @State private var store = AppStore()
+
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            RootView()
+                .environment(store)
+                .preferredColorScheme(.dark)
         }
     }
 }
