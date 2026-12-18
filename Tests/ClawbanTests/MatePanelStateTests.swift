@@ -152,4 +152,18 @@ final class MatePanelStateTests: XCTestCase {
         XCTAssertEqual(minion.tab, .minion, "The Minion tab has its own composer")
         XCTAssertTrue(minion.matesOpen, "The Chat tab's Mates view is left as it was")
     }
+
+    func testPanelIsSlidingInOnlyRightAfterItOpens() async throws {
+        let store = makeStore()
+        let board = store.addBoard(Board(name: "One", columns: Board.personalColumns()))
+        XCTAssertFalse(store.matePanelIsSlidingIn(board.id), "A closed panel isn't sliding")
+        store.openMatePanel(for: board.id, tab: .chat)
+        XCTAssertTrue(store.matePanelIsSlidingIn(board.id), "The board holds its width while the panel slides in")
+        store.setMatePanelWidth(520, for: board.id)
+        XCTAssertTrue(store.matePanelIsSlidingIn(board.id), "A width change isn't an open")
+        try await Task.sleep(for: .seconds(AppStore.matePanelSlide + 0.1))
+        XCTAssertFalse(store.matePanelIsSlidingIn(board.id), "Once it has landed the board narrows")
+        store.matePanelOpen = false
+        XCTAssertFalse(store.matePanelIsSlidingIn(board.id))
+    }
 }

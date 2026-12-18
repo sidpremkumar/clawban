@@ -43,7 +43,7 @@ final class MatePanelColumnTests: XCTestCase {
         return try XCTUnwrap(nested(try XCTUnwrap(window.contentView)).map(\.frame.width).max())
     }
 
-    func testBoardNarrowsOnOpenAndWidensAfterTheSlide() throws {
+    func testBoardNarrowsAfterTheSlideInAndWidensAfterTheSlideOut() throws {
         let store = AppStore(fileURL: dir.appendingPathComponent("store.json"))
         let board = store.addBoard(Board(name: "Room", columns: Board.projectColumns()))
         store.selectedBoardID = board.id
@@ -55,9 +55,9 @@ final class MatePanelColumnTests: XCTestCase {
 
         withAnimation(Theme.springy) { store.matePanelOpen = true }
         spin(0.1)
-        XCTAssertEqual(try canvasWidth(), 799, accuracy: 1, "narrows at once, by the panel and its divider")
+        XCTAssertEqual(try canvasWidth(), 1200, accuracy: 1, "keeps its width while the panel slides in over it")
         spin(1)
-        XCTAssertEqual(try canvasWidth(), 799, accuracy: 1)
+        XCTAssertEqual(try canvasWidth(), 799, accuracy: 1, "narrows once the panel has landed, by it and its divider")
         withAnimation(Theme.springy) { store.matePanelOpen = false }
         spin(0.15)
         XCTAssertEqual(try canvasWidth(), 799, accuracy: 1, "keeps the room while the panel slides out")

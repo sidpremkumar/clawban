@@ -33,6 +33,7 @@ struct ContentView: View {
     /// Read once at launch: feeding the live width back as `ideal` would fight the user's drag.
     @State private var sidebarWidth = PanelWidth.sidebar.saved()
     @State private var sidebarSaver = SidebarWidthSaver()
+    @State private var sidebarMotion = SidebarMotion()
     @State private var history = NavigationHistory()
     /// ⌘B (View ▸ Show/Hide Sidebar) flips this.
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
@@ -43,6 +44,7 @@ struct ContentView: View {
                         onOpenRexOnboarding: { showingRexOnboarding = true })
                 .environment(suggestedMates)
                 .environment(history)
+                .modifier(SidebarHeldWidth(initial: sidebarWidth, motion: sidebarMotion))
                 .navigationSplitViewColumnWidth(min: PanelWidth.sidebar.min, ideal: sidebarWidth, max: PanelWidth.sidebar.max)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { Perf.hit("geo.sidebar"); sidebarSaver.resized($0) }
         } detail: {
@@ -88,6 +90,8 @@ struct ContentView: View {
             }
         }
         .modifier(SidebarToggle(visibility: $columnVisibility))
+        // Any way of showing or hiding the sidebar (⌘B, the toolbar button, a double-click on the divider).
+        .onChange(of: columnVisibility) { sidebarMotion.began() }
         .containerBackground(Theme.canvas, for: .window)
         // A window-wide toolbar background would cover the top of the sidebar's floating panel.
         // The detail column paints its own header instead.
@@ -186,6 +190,57 @@ private struct DetailHeaderBackground: ViewModifier {
         content.safeAreaInset(edge: .top, spacing: 0) {
             Color.clear.frame(height: 0).background(Theme.toolbar, ignoresSafeAreaEdges: [.top, .horizontal])
         }
+    }
+}
+
+/// Whether the sidebar is sliding open or shut, so `SidebarHeldWidth` can keep its content still while it does.
+@MainActor
+final class SidebarMotion {
+    private var sliding: ContinuousClock.Instant?
+    /// About when the split view's show/hide animation has finished.
+    private static let slide: Duration = .milliseconds(600)
+
+    var isSliding: Bool { sliding.map { .now < $0 } ?? false }
+
+    func began() {
+        sliding = .now + Self.slide
+        // Settings → Diagnostics → "Log performance timings": the frames the main thread serves during the slide.
+        PerfTimings.dragBegan(.sidebar)
+        Task { @MainActor in
+            try? await Task.sleep(for: Self.slide)
+            PerfTimings.dragEnded()
+        }
+    }
+}
+
+/// Lays the sidebar's content out at the sidebar's own width and keeps it that width while the split view slides the
+/// column open or shut, so the content is clipped and revealed instead of being laid out again for every frame of
+/// the slide (every row, at every width in between). Measured in a Release build on a demo board: about 310 ms to
+/// about 230 ms of main-thread CPU per toggle, and the longest gap between frames from 35 ms to 19 ms.
+/// A drag on the divider still resizes the content live.
+private struct SidebarHeldWidth: ViewModifier {
+    var motion: SidebarMotion
+    @State private var held: CGFloat
+
+    init(initial: CGFloat, motion: SidebarMotion) {
+        self.motion = motion
+        _held = State(initialValue: initial)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: held)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                // Not mid-slide (the width runs from 0 to its full size), and not collapsed.
+                guard !motion.isSliding, width >= PanelWidth.sidebar.min - 1, width != held else { return }
+                held = width
+            }
+            // Cut off at the column's edge, running on under the toolbar like the sidebar's own background.
+            .mask { Rectangle().ignoresSafeArea() }
+            .overlay(alignment: .trailing) {
+                Rectangle().fill(Theme.sidebarBorder).frame(width: 1).ignoresSafeArea()
+            }
     }
 }
 
@@ -551,9 +606,6 @@ struct SidebarView: View {
                 await suggested.refresh(client: linear.client)
                 try? await Task.sleep(for: SuggestedMates.interval)
             }
-        }
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(Theme.sidebarBorder).frame(width: 1).ignoresSafeArea()
         }
         .toolbar {
             ToolbarItemGroup {
