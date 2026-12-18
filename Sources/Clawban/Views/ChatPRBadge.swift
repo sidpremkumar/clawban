@@ -42,6 +42,24 @@ enum ChatPRBadge {
         return state == .unknown ? nil : state
     }
 
+    /// Longest a PR's title gets as link text in chat; the hover card has the whole title.
+    static let labelLimit = 36
+
+    /// The start of `title`, cut at a word when it's longer than `limit`, with an ellipsis.
+    static func shortTitle(_ title: String, limit: Int = labelLimit) -> String {
+        let t = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count > limit else { return t }
+        let head = String(t.prefix(limit))
+        let cut = head.lastIndex(of: " ").map { head.distance(from: head.startIndex, to: $0) } ?? 0
+        return (cut >= limit / 2 ? String(head.prefix(cut)) : head).trimmingCharacters(in: .whitespaces) + "…"
+    }
+
+    /// Whether link text is just a way of naming the PR (`#12`, `repo#12`, the URL), so a title can stand in for it.
+    /// Text a person or agent wrote on purpose ("the fix") stays.
+    static func isBareReference(_ text: String) -> Bool {
+        text.hasPrefix("https://") || text.range(of: #"^[\w./-]*#\d+$"#, options: .regularExpression) != nil
+    }
+
     /// `styled`, with a state icon after each PR link whose state is known.
     @MainActor static func text(_ out: AttributedString, _ source: ChatPRSource, size: CGFloat) -> Text {
         var found: [(range: Range<AttributedString.Index>, url: String, state: PRState)] = []
@@ -57,8 +75,14 @@ enum ChatPRBadge {
             let (symbol, color) = icon(state)
             // The link and its icon carry the PR's URL so hovering either finds it (see `prHoverCard`).
             let mark = PRLinkAttribute(url: url)
+            var label = AttributedString(out[range])
+            // A bare #number says little: show the start of the title, and the card gives the number and all of it.
+            if isBareReference(String(label.characters)), let title = source.details(url)?.title, !title.isEmpty,
+               let attributes = label.runs.first?.attributes {
+                label = AttributedString(shortTitle(title), attributes: attributes)
+            }
             result = result + Text(AttributedString(out[from..<range.lowerBound]))
-                + Text(AttributedString(out[range])).customAttribute(mark)
+                + Text(label).customAttribute(mark)
                 + Text(" ").customAttribute(mark)
                 + Text(Image(systemName: symbol)).font(.system(size: size * 0.9, weight: .semibold)).foregroundColor(color)
                     .customAttribute(mark)
