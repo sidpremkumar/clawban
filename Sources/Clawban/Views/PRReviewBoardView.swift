@@ -12,6 +12,35 @@ extension AppStore {
     }
 
     /// Makes the board a PR review board (its cards stay, and the toolbar switches to them), or gives it back.
+    /// The sidebar's PR boards: "Needs My Review" (review requests) and "My PRs" (what I opened). One of each.
+    @discardableResult
+    func addPRBoard(_ preset: PRPreset) -> Board {
+        if let have = data.boards.first(where: { $0.review?.preset == preset }) {
+            selectedBoardID = have.id
+            return have
+        }
+        var b = Board(name: preset.boardName, symbol: preset.symbol, columns: Board.personalColumns())
+        var r = PRReviewConfig()
+        r.queries = preset.queries
+        r.preset = preset
+        if preset == .mine { r.showsOwn = true }
+        b.review = r
+        return addBoard(b)
+    }
+
+    /// Review boards made before the sidebar had a PR Review section move into it: the first one that reads review
+    /// requests becomes "Needs My Review", the first that reads only my own PRs becomes "My PRs". Nothing else about the
+    /// board changes (name, cards, searches, chats), and a board that doesn't fit a free slot stays under Boards.
+    func adoptExistingReviewBoards() {
+        for b in data.boards {
+            guard let r = b.review, r.preset == nil else { continue }
+            let own = r.queries.contains { $0.contains("author:@me") } && !r.queries.contains { $0.contains("review-requested") }
+            let preset: PRPreset = own ? .mine : .needsReview
+            guard !data.boards.contains(where: { $0.review?.preset == preset }) else { continue }
+            updateReview(b.id) { $0.preset = preset }
+        }
+    }
+
     func setReviewBoard(_ boardID: UUID, enabled: Bool) {
         guard var b = board(boardID) else { return }
         if enabled {
@@ -155,6 +184,8 @@ private struct PRQueueSidebar: View {
             (repo, rows.sorted {
                 let a = order.firstIndex(of: PRQueueSection.of($0)) ?? 0, b = order.firstIndex(of: PRQueueSection.of($1)) ?? 0
                 if $0.viewerReviewed != $1.viewerReviewed { return !$0.viewerReviewed }
+                let c0 = config.hasChat($0.key), c1 = config.hasChat($1.key)
+                if c0 != c1 { return c0 }
                 return a != b ? a < b : ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast)
             })
         }.sorted { $0.repo.lowercased() < $1.repo.lowercased() }
@@ -319,6 +350,9 @@ private struct PRQueueRow: View {
                 HStack(spacing: 6) {
                     Text("\(pr.key.name) #\(pr.key.number)").lineLimit(1)
                     Spacer(minLength: 0)
+                    if (board.review ?? PRReviewConfig()).hasChat(pr.key) {
+                        Image(systemName: "bubble.left.fill").foregroundStyle(Theme.accent).help("You have a chat about this PR")
+                    }
                     if pr.viewerReviewed { Label("Reviewed", systemImage: "checkmark").labelStyle(.titleAndIcon) }
                     if pr.comments > 0 {
                         Label("\(pr.comments)", systemImage: "text.bubble").labelStyle(.titleAndIcon)
