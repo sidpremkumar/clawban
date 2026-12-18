@@ -86,6 +86,13 @@ enum CanvasHTML {
         svg text{font-family:var(--font)}.cb-chart{width:100%}.cb-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--dim);margin-top:6px}
         .cb-legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
         .cb-empty{color:var(--faint);font-size:12px;padding:14px 0;text-align:center}
+        .cb-skel{position:relative;overflow:hidden;border-radius:8px;background:var(--subtle);min-height:var(--h,120px)}
+        .cb-skel::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,rgba(127,127,127,.18),transparent);animation:cb-shimmer 1.3s ease-in-out infinite}
+        @keyframes cb-shimmer{to{transform:translateX(100%)}}
+        html::before{content:"";position:fixed;left:0;top:0;width:100%;height:2px;z-index:50;pointer-events:none;opacity:0;transition:opacity .15s;background:linear-gradient(90deg,transparent,var(--accent),transparent) no-repeat;background-size:40% 100%;animation:cb-bar 1.1s linear infinite}
+        html.cb-busy::before{opacity:1;transition-delay:.35s}
+        @keyframes cb-bar{from{background-position:-40% 0}to{background-position:140% 0}}
+        @media (prefers-reduced-motion:reduce){.cb-skel::after,html::before{animation:none}}
         .cb-tip{position:absolute;pointer-events:none;z-index:5;min-width:110px;padding:6px 9px;border-radius:7px;background:var(--panel2);border:1px solid var(--line2);box-shadow:0 4px 14px rgba(0,0,0,.25);font-size:11.5px;line-height:1.45;color:var(--text);white-space:nowrap}
         .cb-tip b{display:block;font-weight:600;color:var(--dim);margin-bottom:2px}.cb-tip div{display:flex;align-items:center;gap:6px}.cb-tip i{width:8px;height:8px;border-radius:2px;flex:none}.cb-tip span{margin-left:auto;padding-left:12px;font-variant-numeric:tabular-nums;font-weight:600}
         """
@@ -119,6 +126,9 @@ enum CanvasHTML {
     (function(){
     var post=function(m){try{window.webkit.messageHandlers.clawban.postMessage(m)}catch(e){}};
     var pending={},seq=0,listeners=[],refreshers=[];
+    // A thin bar across the top while any query is out (after a short delay, so cached answers don't flash it).
+    var busy=function(){document.documentElement.classList.toggle('cb-busy',Object.keys(pending).length>0)};
+    var skel=function(t,h){t.innerHTML='<div class="cb-skel" style="--h:'+(h||120)+'px"></div>'};
     var PAL=['#5C85FF','#4DCC85','#FAB838','#B37AFA','#40C7E0','#F56161','#6B73F2','#E0A458'];
     var esc=function(s){return String(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
     var num=function(n){n=+n;if(!isFinite(n))return'–';var a=Math.abs(n);if(a>=1e9)return(n/1e9).toFixed(1)+'B';if(a>=1e6)return(n/1e6).toFixed(1)+'M';if(a>=1e4)return(n/1e3).toFixed(1)+'k';return a>=100?String(Math.round(n)):String(+n.toFixed(2))};
@@ -128,18 +138,21 @@ enum CanvasHTML {
       board:window.__clawbanBoard||null,
       palette:PAL,
       onBoard:function(fn){listeners.push(fn);if(cb.board)fn(cb.board)},
-      query:function(name,opts){return new Promise(function(res,rej){var id=++seq;pending[id]={res:res,rej:rej};post({type:'query',id:id,name:name,range:(opts&&opts.range)||'1h'})})},
+      query:function(name,opts){return new Promise(function(res,rej){var id=++seq;pending[id]={res:res,rej:rej};busy();post({type:'query',id:id,name:name,range:(opts&&opts.range)||'1h'})})},
       live:function(name,opts,fn){if(typeof opts==='function'){fn=opts;opts={}}opts=opts||{};var every=Math.max(15,opts.every||60)*1000;
-        var run=function(){cb.query(name,opts).then(function(r){fn(r,null)},function(e){fn(null,e)})};refreshers.push(run);run();var t=setInterval(function(){if(!document.hidden)run()},every);return function(){clearInterval(t)}},
+        var run=function(){var host=opts.el&&el(opts.el);if(host&&!host.firstElementChild)skel(host,opts.height);
+          var done=function(){if(host&&host.querySelector('.cb-skel'))host.innerHTML=''};
+          cb.query(name,opts).then(function(r){fn(r,null);done()},function(e){if(host&&host.querySelector('.cb-skel'))empty(host,"Couldn't load: "+(e&&e.message||e));fn(null,e)})};refreshers.push(run);run();var t=setInterval(function(){if(!document.hidden)run()},every);return function(){clearInterval(t)}},
       open:function(link){post({type:'open',link:String(link)})},
       fmt:{num:num,time:timeFmt},
       esc:esc,
+      skeleton:function(target,o){var t=el(target);if(t)skel(t,o&&o.height)},
       chart:{},
     };
     window.__clawbanBoard=function(b){cb.board=b;listeners.forEach(function(f){try{f(b)}catch(e){console.error(e)}})};
     window.__clawbanRefresh=function(){refreshers.forEach(function(f){f()})};
     window.__clawbanBusy=function(){return Object.keys(pending).length};
-    window.__clawbanReply=function(id,ok,payload){var p=pending[id];if(!p)return;delete pending[id];ok?p.res(payload):p.rej(new Error(payload))};
+    window.__clawbanReply=function(id,ok,payload){var p=pending[id];if(!p)return;delete pending[id];busy();ok?p.res(payload):p.rej(new Error(payload))};
     document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[href]');if(!a)return;var h=a.getAttribute('href');
       if(/^(https?:|clawban:)/.test(h)){e.preventDefault();post({type:'open',link:h})}},true);
     var empty=function(t,msg){t.innerHTML='<div class="cb-empty">'+esc(msg||'No data')+'</div>'};
@@ -149,7 +162,7 @@ enum CanvasHTML {
     // Hovering shows a line that follows the mouse with each series' value at that time.
     var innerWidth=function(t){var cs=getComputedStyle(t);return t.clientWidth-parseFloat(cs.paddingLeft||0)-parseFloat(cs.paddingRight||0)};
     var fullTime=function(t){return new Date(t).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})};
-    cb.chart.line=function(target,data,o){var t=el(target);o=o||{};if(!t)return;var series=data&&data.series;
+    cb.chart.line=function(target,data,o){var t=el(target);o=o||{};if(!t)return;if(data==null)return skel(t,o.height||220);var series=data&&data.series;
       if(data&&data.rows&&data.columns){series=data.columns.slice(1).map(function(n,i){return{name:n,points:data.rows.map(function(r){return[r[0],r[i+1]]})}})}
       if(!series||!series.length||!series[0].points.length)return empty(t);
       var cw=innerWidth(t);t.__cbW=cw;
@@ -184,12 +197,12 @@ enum CanvasHTML {
         var px=sx/k,tw=tip.offsetWidth,left=svg.offsetLeft+px+12;if(px+12+tw>r.width)left=svg.offsetLeft+px-tw-12;
         tip.style.left=Math.max(0,left)+'px';tip.style.top=(svg.offsetTop+8)+'px'})};
     // chart.bar(el, [{label,value,color?}] | {rows:[[label,value]]})
-    cb.chart.bar=function(target,items,o){var t=el(target);o=o||{};if(!t)return;
+    cb.chart.bar=function(target,items,o){var t=el(target);o=o||{};if(!t)return;if(items==null)return skel(t,o.height||120);
       if(items&&items.rows)items=items.rows.map(function(r){return{label:r[0],value:r[1]}});
       if(!items||!items.length)return empty(t);var mx=Math.max.apply(null,items.map(function(i){return i.value}))||1;
       t.innerHTML=items.map(function(it,i){return'<div style="display:grid;grid-template-columns:minmax(80px,30%) 1fr 56px;gap:10px;align-items:center;margin:5px 0;font-size:12px"><span class="dim" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+esc(it.label)+'</span><div class="bar"><i style="width:'+Math.max(1,it.value/mx*100)+'%;background:'+(it.color||PAL[i%PAL.length])+'"></i></div><span class="mono" style="text-align:right">'+num(it.value)+'</span></div>'}).join('')};
     // chart.donut(el, [{label,value,color?}], {center})
-    cb.chart.donut=function(target,items,o){var t=el(target);o=o||{};if(!t)return;var tot=(items||[]).reduce(function(a,i){return a+i.value},0);if(!tot)return empty(t);
+    cb.chart.donut=function(target,items,o){var t=el(target);o=o||{};if(!t)return;if(items==null)return skel(t,o.height||160);var tot=(items||[]).reduce(function(a,i){return a+i.value},0);if(!tot)return empty(t);
       var r=52,c=2*Math.PI*r,off=0,g='';items.forEach(function(it,i){var f=it.value/tot*c;g+='<circle cx="70" cy="70" r="'+r+'" fill="none" stroke="'+(it.color||PAL[i%PAL.length])+'" stroke-width="16" stroke-dasharray="'+f+' '+(c-f)+'" stroke-dashoffset="'+(-off)+'" transform="rotate(-90 70 70)"/>';off+=f});
       t.innerHTML='<div class="row" style="gap:18px"><svg width="140" height="140" viewBox="0 0 140 140">'+g+'<text x="70" y="75" text-anchor="middle" font-size="20" font-weight="650" style="fill:var(--text)">'+esc(o.center!=null?o.center:num(tot))+'</text></svg><div>'+items.map(function(it,i){return'<div style="font-size:12px;margin:3px 0"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:7px;background:'+(it.color||PAL[i%PAL.length])+'"></i>'+esc(it.label)+' <span class="dim mono">'+num(it.value)+'</span></div>'}).join('')+'</div></div>'};
     // diagram(el, {nodes:[{id,label,status?,detail?}], edges:[[from,to,label?]], direction:'LR'|'TB'})
