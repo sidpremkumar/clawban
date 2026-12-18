@@ -704,6 +704,22 @@ enum Missions {
             + "stands. Keep it current from now on, and reply in one line."
     }
 
+    /// The user asked for the board's canvas (it has none yet), or for it to be brought up to date.
+    static func boardCanvasRequest(_ board: Board, refresh: Bool) -> String {
+        let main = board.mainCanvas
+        let how = "`clawban_canvas_publish` {board: \"\(board.name)\", " + (main.map { "id: \"\($0.id)\", " } ?? "")
+            + "title, description, favorite: true, html}"
+        if refresh, let main {
+            return "[Clawban] The user asked you to bring the board's canvas \"\(main.title)\" up to date. Read it with "
+                + "`clawban_canvas_get` {id: \"\(main.id)\"}, check `clawban_board_status`, and publish it again with \(how): "
+                + "what's running, what waits on the user, what's blocked, where each mission stands. Reply in one line."
+        }
+        return "[Clawban] The user asked for a canvas for the board: the page shown beside the board chat. Publish it with "
+            + "\(how): the board's goal in one line, what's running, what waits on the user, what's blocked and by what, "
+            + "where each mission stands, with a diagram of the plan. Keep it current after every `[Clawban]` event from "
+            + "now on, and reply in one line."
+    }
+
     static func declinedMessage(_ m: Mission) -> String {
         "[Clawban] The user said not now to mission \"\(m.title)\". Drop it; don't propose it again unless they ask."
     }

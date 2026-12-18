@@ -693,7 +693,7 @@ private struct MissionCaughtUpCard: View {
 
 // MARK: Resizable split divider
 
-private struct WorkbenchDivider: View {
+struct WorkbenchDivider: View {
     var currentWidth: CGFloat
     var totalWidth: CGFloat
     @Binding var liveWidth: CGFloat?

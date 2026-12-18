@@ -320,6 +320,12 @@ struct MateCanvas: Codable, Identifiable, Hashable {
     /// The canvas to show when none was picked: the newest favorite, else the newest canvas.
     static func preferred(in list: [MateCanvas]) -> MateCanvas? { list.min(by: comesBefore) }
 
+    /// The board's own canvas, the one the board chat shows beside it: the newest favorite, else the newest canvas,
+    /// leaving out the ones that belong to a mission (`missionCanvasIDs`), which have their own place.
+    static func main(in list: [MateCanvas], excluding missionCanvasIDs: Set<String> = []) -> MateCanvas? {
+        preferred(in: list.filter { !missionCanvasIDs.contains($0.id) })
+    }
+
     /// A description as stored: one line, at most 200 characters; nil when blank.
     static func cleanSummary(_ s: String) -> String? {
         let line = s.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
@@ -445,6 +451,10 @@ struct Board: Codable, Identifiable, Hashable {
     var isCompleted: Bool { completedAt != nil }
     var linkedCanvases: [LinkedCanvas] { canvases ?? [] }
     var boardCanvases: [MateCanvas] { localCanvases ?? [] }
+    /// The canvas the mate keeps for the whole board (shown beside the board chat); nil until it draws one.
+    var mainCanvas: MateCanvas? {
+        MateCanvas.main(in: boardCanvases, excluding: Set(allMissions.compactMap(\.canvasID)))
+    }
     var prWatches: [PRWatch] { watchedPRs ?? [] }
     var allMissions: [Mission] { missions ?? [] }
     var notifiesMate: Bool { notifyMate ?? true }
