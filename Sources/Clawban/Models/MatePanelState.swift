@@ -26,6 +26,8 @@ struct MatePanelState: Codable, Equatable {
     var agentCardID: UUID?
     /// The Chat tab shows the board's message board (the Mates section) instead of a conversation.
     var matesOpen = false
+    /// The full view's Board chat keeps the board's canvas beside the chat; this hides it.
+    var boardCanvasHidden = false
 
     /// Shows `id`'s chat (nil: the board's chat). A board filter moves with it to the new mission; the Board chat
     /// clears it.
@@ -64,6 +66,7 @@ extension MatePanelState {
         canvasID = try c.decodeIfPresent(String.self, forKey: .canvasID)
         agentCardID = try c.decodeIfPresent(UUID.self, forKey: .agentCardID)
         matesOpen = try c.decodeIfPresent(Bool.self, forKey: .matesOpen) ?? false
+        boardCanvasHidden = try c.decodeIfPresent(Bool.self, forKey: .boardCanvasHidden) ?? false
     }
 }
 

@@ -18,6 +18,10 @@ struct MateFullView: View {
         Missions.boardFilter(store.matePanel(for: board.id).missionID, in: board.allMissions)
     }
 
+    /// The Board chat (not a mission's, not the Mates board) keeps the board's canvas beside it, unless hidden.
+    private var isBoardChat: Bool { selectedMission == nil && !store.matePanel(for: board.id).matesOpen }
+    private var showsBoardCanvas: Bool { isBoardChat && !store.matePanel(for: board.id).boardCanvasHidden }
+
     private func close() {
         withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.fullView = false } }
     }
@@ -48,8 +52,12 @@ struct MateFullView: View {
                     VStack(spacing: 0) {
                         header(mate: m)
                         Rectangle().fill(Theme.hairline).frame(height: 1)
-                        MissionChatArea(board: board, mate: m, mission: selectedMission, inFullView: true,
-                                        readableWidth: Self.readableWidth, openCanvas: openCanvas)
+                        if showsBoardCanvas {
+                            BoardChatWorkbench(board: board, mate: m, openCanvas: openCanvas)
+                        } else {
+                            MissionChatArea(board: board, mate: m, mission: selectedMission, inFullView: true,
+                                            readableWidth: Self.readableWidth, openCanvas: openCanvas)
+                        }
                     }
                     .background(Theme.column)
                 }
@@ -78,6 +86,19 @@ struct MateFullView: View {
                 MateStatusChip(chat: chat)
             }
             Spacer()
+            if isBoardChat {
+                Button {
+                    withAnimation(Theme.snappy) {
+                        store.updateMatePanel(for: board.id) { $0.boardCanvasHidden.toggle() }
+                    }
+                } label: {
+                    Image(systemName: "rectangle.lefthalf.inset.filled").uiFont(size: 12)
+                        .foregroundStyle(showsBoardCanvas ? Theme.accent : Theme.textDim)
+                }
+                .buttonStyle(.plain)
+                .help(showsBoardCanvas ? "Hide the board's canvas" : "Show the board's canvas beside the chat")
+                .accessibilityLabel(showsBoardCanvas ? "Hide the board canvas" : "Show the board canvas")
+            }
             AgentOpenIconButton(runtime: mate.effectiveRuntime) {
                 let fallback = chat.snapshot?.link
                 Task { @MainActor in _ = await AgentOpener.open(mate: mate, fallbackLink: fallback, store: store) }

@@ -1,0 +1,106 @@
+import SwiftUI
+
+/// The full view's Board chat with the board's own canvas beside it, the way a mission shows its plan beside its
+/// chat: the mate keeps one main canvas current (what's running, what waits on the user, where each mission stands),
+/// and the user reads it while they talk. The canvas is on the left, the chat on a resizable rail on the right.
+/// A board without one shows a button that asks the mate to draw it.
+struct BoardChatWorkbench: View {
+    @Environment(AgentMonitor.self) private var agents
+    var board: Board
+    var mate: MateLink
+    var openCanvas: () -> Void
+
+    @State private var railWidth: CGFloat = 460
+    @State private var liveRailWidth: CGFloat?
+    @State private var dragStartRailWidth: CGFloat?
+
+    private var chat: MateChat {
+        MateChat.forAgent(mate.threadID, runtime: mate.effectiveRuntime, rex: mate.rex,
+                          workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
+    }
+
+    private func clampRail(_ proposed: CGFloat, totalWidth: CGFloat) -> CGFloat {
+        let maxRail = max(330, min(560, totalWidth * 0.48))
+        return min(max(proposed, 330), maxRail)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let rail = clampRail(liveRailWidth ?? railWidth, totalWidth: geo.size.width)
+            HStack(spacing: 0) {
+                BoardCanvasPane(board: board, send: send)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                WorkbenchDivider(currentWidth: rail, totalWidth: geo.size.width,
+                                 liveWidth: $liveRailWidth, dragStartWidth: $dragStartRailWidth) { railWidth = $0 }
+                MissionChatArea(board: board, mate: mate, mission: nil, inFullView: true, openCanvas: openCanvas)
+                    .frame(width: rail, height: geo.size.height)
+                    .background(Theme.column)
+            }
+        }
+    }
+
+    private func send(_ text: String) {
+        let chat = chat
+        Task { _ = await chat.send(text, images: []) }
+    }
+}
+
+/// The board's main canvas, under a one-line strip with when it was last drawn and a button asking the mate to bring
+/// it up to date.
+private struct BoardCanvasPane: View {
+    var board: Board
+    var send: (String) -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let canvas = board.mainCanvas {
+                strip(canvas)
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+                MateCanvasSurface(board: board, preferredID: canvas.id)
+                    .id(canvas.id)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                empty
+            }
+        }
+        .background(Theme.canvas)
+    }
+
+    private func strip(_ canvas: MateCanvas) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 11).foregroundStyle(Theme.textDim)
+            Text(canvas.title).uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
+            HStack(spacing: 3) {
+                Text("·  v\(canvas.version)  ·  updated")
+                Text(canvas.updatedAt, style: .relative)
+                Text("ago")
+            }
+            .uiFont(size: 11).foregroundStyle(Theme.textFaint).lineLimit(1)
+            Spacer(minLength: 4)
+            Button { send(Missions.boardCanvasRequest(board, refresh: true)) } label: {
+                Label("Ask mate to refresh", systemImage: "arrow.triangle.2.circlepath")
+                    .uiFont(size: 11, weight: .medium)
+            }
+            .buttonStyle(CardButtonStyle())
+            .help("Ask the mate to bring this canvas up to date")
+        }
+        .padding(.horizontal, 12).padding(.vertical, 7)
+    }
+
+    private var empty: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 28).foregroundStyle(Theme.textFaint)
+            Text("No board canvas yet").uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
+            Text("The mate keeps one page for the whole board here: what's running, what waits on you, where each mission stands.")
+                .uiFont(.callout).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+                .frame(maxWidth: 360)
+            Button { send(Missions.boardCanvasRequest(board, refresh: false)) } label: {
+                Label("Make canvas", systemImage: "rectangle.badge.plus").uiFont(size: 12, weight: .medium)
+            }
+            .buttonStyle(CardButtonStyle())
+            .help("Ask the mate to draw the board's canvas")
+        }
+        .padding(30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}

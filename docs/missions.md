@@ -58,6 +58,12 @@ The big picture lives on the mission's canvas: the mate publishes it with
 (goal, a diagram of the stages, decisions, assumptions, where each stage
 stands). A mission without one shows **Make canvas**, which asks the mate for it.
 
+The **Board chat** has the same thing in the full view: the board's own canvas
+(the newest favorite that isn't a mission's plan, else the newest) sits beside
+the chat, with when it was last drawn and **Ask mate to refresh**. The mate keeps
+it current after every `[Clawban]` event (MateUpdates v23); a board without one
+shows **Make canvas**. The button in the header hides it (remembered per board).
+
 ## Linear: milestones are missions
 
 A board already links to a Linear project, and Linear milestones live inside

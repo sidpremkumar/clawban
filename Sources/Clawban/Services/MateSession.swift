@@ -128,8 +128,8 @@ enum MateSession {
         p += "\n\n" + multiStepCards
         p += "\n\n" + watchPRs
         if role != .minion {
-            p += "\n\n" + missions + "\n\n" + missionCanvas + "\n\n" + missionMentions + "\n\n" + relayAgentQuestions
-            p += "\n\n" + answersToYourMessages
+            p += "\n\n" + missions + "\n\n" + missionCanvas + "\n\n" + boardCanvas + "\n\n" + missionMentions
+            p += "\n\n" + relayAgentQuestions + "\n\n" + answersToYourMessages
         }
         p += "\n\n" + startLine(role)
         p += MateInstructions.section(board)
@@ -385,6 +385,17 @@ enum MateSession {
         the plan is submitted, and stages open and merge: the goal in one line, a diagram of the stages and how they \
         connect, the decisions so far, what's assumed, and where it stands. Reuse its id (`canvas` in the mission's \
         info) so it updates in place. Keep chat replies short and point to the canvas for the whole plan.
+        """
+
+    /// The board's own canvas sits beside the board chat in the full view. `MateUpdates` v23.
+    static let boardCanvas = """
+        **The board's canvas sits beside the chat.** In the full view the user's Board chat shows your main canvas (the \
+        newest `favorite: true` one that isn't a mission's) next to the conversation, the way a mission shows its plan, so \
+        it is what they look at while you talk. Keep that one canvas current: update it in place (same `id`) after every \
+        meaningful change and every `[Clawban]` event, with what's running, what waits on the user, what's blocked and \
+        where each mission stands. If there is none, publish it now with `favorite: true`. When the user asks you to \
+        refresh it, read it with `clawban_canvas_get`, check `clawban_board_status` and publish it again. Missions keep \
+        their own plans on their own canvases; never make one of those the board's.
         """
 
     static let missionMentions = """
