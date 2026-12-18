@@ -984,11 +984,7 @@ struct CardRowView: View {
                     guard store.editingTitleCardID != cardID else { return }
                     // ⌘-click with the mate panel open: mention the card in the chat instead of opening it.
                     if store.matePanelOpen, NSEvent.modifierFlags.contains(.command) {
-                        // The Canvas tab has no composer: show the chat.
-                        if store.matePanel(for: board.id).tab == .canvas {
-                            store.updateMatePanel(for: board.id) { $0.tab = .chat }
-                        }
-                        store.mateMentionRequest = MateMentionRequest(cardID: cardID)
+                        Navigator.mention(cardID, boardID: board.id, store: store)
                     } else {
                         store.selectedCardID = cardID
                     }

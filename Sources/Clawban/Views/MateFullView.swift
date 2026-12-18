@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The mate's full view (docs/missions.md, "Full view"): the mate takes the window instead of the board. On the left
@@ -150,14 +151,16 @@ private struct MateThreadList: View {
                         row(title: m.title, color: asks || m.phase == .approve ? Theme.amber : Theme.green,
                             detail: m.shownPhase.label + (p.total > 0 ? "  ·  \(p.done)/\(p.total)" : ""),
                             badge: asks ? "asks" : m.phase == .approve ? "approve" : nil,
-                            isSelected: selected == m.id && agentCard == nil && !matesOpen) { select(m.id) }
+                            isSelected: selected == m.id && agentCard == nil && !matesOpen,
+                            mention: { Navigator.mention(missionID: m.id, boardID: board.id, store: store) }) { select(m.id) }
                     }
                     ForEach(store.agentChats(for: board.id), id: \.group) { entry in
                         section(entry.group.title).padding(.top, 10)
                         ForEach(entry.ids, id: \.self) { id in
                             if let card = store.card(id), let agent = card.agent, agent.canChat {
                                 row(title: card.title, color: agent.tint(awaitingUser: board.awaitsUser(card)),
-                                    detail: card.linearIssue?.identifier, badge: nil, isSelected: agentCard == id) {
+                                    detail: card.linearIssue?.identifier, badge: nil, isSelected: agentCard == id,
+                                    mention: { Navigator.mention(id, boardID: board.id, store: store) }) {
                                     store.openAgentChat(cardID: id)
                                 }
                             }
@@ -203,9 +206,12 @@ private struct MateThreadList: View {
             .padding(.horizontal, 10).padding(.bottom, 2)
     }
 
+    /// ⌘-click runs `mention` instead of `action`: the chat on the right gets the mission or card, and stays as it is.
     private func row(title: String, color: Color, detail: String?, badge: String?, isSelected: Bool,
-                     action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+                     mention: (() -> Void)? = nil, action: @escaping () -> Void) -> some View {
+        Button {
+            if let mention, NSEvent.modifierFlags.contains(.command) { mention() } else { action() }
+        } label: {
             HStack(spacing: 7) {
                 Circle().fill(color).frame(width: 7, height: 7)
                 VStack(alignment: .leading, spacing: 1) {
@@ -228,5 +234,6 @@ private struct MateThreadList: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .modifier(MateMentionHint(active: mention != nil, cornerRadius: 7))
     }
 }
