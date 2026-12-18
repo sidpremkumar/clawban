@@ -43,6 +43,14 @@ struct ClawbanApp: App {
             try? FileManager.default.removeItem(at: url)
             store = AppStore(fileURL: url)
             DemoData.load(into: store)
+            // `-demo-review`: the first board is a PR review board over this repo's PRs (needs `gh` signed in).
+            if ProcessInfo.processInfo.arguments.contains("-demo-review"), let id = store.data.boards.first?.id {
+                store.setReviewBoard(id, enabled: true)
+                store.updateReview(id) {
+                    $0.queries = ["repo:sidpremkumar/clawban sort:updated-desc"]
+                    $0.pinned = []
+                }
+            }
             DemoAutoScroll.startIfRequested()
             DemoPanelToggle.startIfRequested(store: store)
             DemoLanding.startIfRequested(store: store)

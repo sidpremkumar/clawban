@@ -1926,6 +1926,8 @@ private struct MateComposerSection: View {
             reference = MissionMentions.reference(for: mission)
         } else if let url = request.pullRequestURL {
             reference = url
+        } else if let text = request.text {
+            reference = text
         } else {
             return
         }
