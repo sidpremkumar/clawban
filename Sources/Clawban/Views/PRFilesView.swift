@@ -61,7 +61,11 @@ struct PRFilesView: View {
                     }
                     .onChange(of: scrollRequest) { _, r in
                         guard let r else { return }
-                        proxy.scrollTo(Self.headerID(r.path), anchor: .top)
+                        /* Wait one tick: a file opened by this click lays out before we scroll to its header. */
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(30))
+                            withAnimation { proxy.scrollTo(Self.headerID(r.path), anchor: .top) }
+                        }
                     }
                 }
             } else if model.loadingFiles.contains(key.id) {
@@ -144,8 +148,8 @@ struct PRFilesView: View {
                             select: {
                                 let path = row.node.id
                                 open.insert(path)
-                                if model.selectedFile[key.id] == path { scrollRequest = ScrollRequest(path: path) }
-                                else { model.selectedFile[key.id] = path }
+                                model.selectedFile[key.id] = path
+                                scrollRequest = ScrollRequest(path: path)
                             }
                         )
                     }
@@ -195,7 +199,8 @@ struct PRFilesView: View {
         guard files.indices.contains(j) else { return }
         let path = files[j].path
         open.insert(path)
-        if model.selectedFile[key.id] == path { scrollRequest = ScrollRequest(path: path) } else { model.selectedFile[key.id] = path }
+        model.selectedFile[key.id] = path
+        scrollRequest = ScrollRequest(path: path)
     }
 }
 
