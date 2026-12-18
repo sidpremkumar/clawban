@@ -5,6 +5,8 @@ import SwiftUI
 struct ChatPRSource: Equatable {
     var identity: ObjectIdentifier? = nil
     var state: (String) -> PRState?
+    /// The cached GitHub details, for the card that opens on hover.
+    var details: (String) -> PRDetails?
     var request: ([String]) -> Void
 
     static func == (lhs: ChatPRSource, rhs: ChatPRSource) -> Bool {
@@ -42,20 +44,25 @@ enum ChatPRBadge {
 
     /// `styled`, with a state icon after each PR link whose state is known.
     @MainActor static func text(_ out: AttributedString, _ source: ChatPRSource, size: CGFloat) -> Text {
-        var found: [(AttributedString.Index, PRState)] = []
+        var found: [(range: Range<AttributedString.Index>, url: String, state: PRState)] = []
         for run in out.runs {
             guard let link = run.link, PROpener.parse(link.absoluteString) != nil,
                   let state = source.state(link.absoluteString) else { continue }
-            found.append((run.range.upperBound, state))
+            found.append((run.range, link.absoluteString, state))
         }
         guard !found.isEmpty else { return Text(out) }
         var result = Text("")
         var from = out.startIndex
-        for (at, state) in found {
+        for (range, url, state) in found {
             let (symbol, color) = icon(state)
-            result = result + Text(AttributedString(out[from..<at]))
-                + Text(" ") + Text(Image(systemName: symbol)).font(.system(size: size * 0.9, weight: .semibold)).foregroundColor(color)
-            from = at
+            // The link and its icon carry the PR's URL so hovering either finds it (see `prHoverCard`).
+            let mark = PRLinkAttribute(url: url)
+            result = result + Text(AttributedString(out[from..<range.lowerBound]))
+                + Text(AttributedString(out[range])).customAttribute(mark)
+                + Text(" ").customAttribute(mark)
+                + Text(Image(systemName: symbol)).font(.system(size: size * 0.9, weight: .semibold)).foregroundColor(color)
+                    .customAttribute(mark)
+            from = range.upperBound
         }
         return result + Text(AttributedString(out[from...]))
     }

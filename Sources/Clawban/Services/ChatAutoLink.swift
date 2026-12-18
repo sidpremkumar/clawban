@@ -117,6 +117,7 @@ struct ChatLinkScope: ViewModifier {
             .environment(\.chatPRSource, ChatPRSource(
                 identity: ObjectIdentifier(agents.prs),
                 state: { ChatPRBadge.state(agents.prs.details($0)) },
+                details: { agents.prs.details($0) },
                 request: { urls in Task { await agents.prs.refresh(urls, force: false) } }))
             .task { await linear?.loadTeamKeys() }
     }
