@@ -184,6 +184,8 @@ final class AppStore {
     var needingUserIDs: [UUID] = []
     var selectedBoardID: UUID? {
         didSet {
+            // A hidden canvas's frozen copy sets this in its init, which runs this observer: that's no switch.
+            if isFrozenCopy { return }
             // Anything but a sidebar click (a link, back/forward, a new board) settles which board it is.
             if !applyingBoardClick, boardClickTarget != nil {
                 boardClickTask?.cancel()
@@ -200,6 +202,10 @@ final class AppStore {
     @ObservationIgnored private var boardClickTask: Task<Void, Never>?
     @ObservationIgnored private var lastBoardClickApplied: ContinuousClock.Instant?
     @ObservationIgnored private var applyingBoardClick = false
+    /// Set first thing by `init(frozenCopyOf:)`. Its copying of `selectedBoardID` went through the observer above
+    /// and started a second board-switch timing partway through every switch, so the logged idle and frame times
+    /// began late and each switch also logged a superseded line.
+    @ObservationIgnored private var isFrozenCopy = false
     /// Boards switched to by sidebar clicks (tests count them).
     @ObservationIgnored private(set) var boardClicksApplied = 0
     /// A click this soon after the last switch waits for the clicks to stop (`boardClickQuiet`) and shows only the
@@ -441,6 +447,7 @@ final class AppStore {
         canvasesDirectory = other.canvasesDirectory
         panelDefaults = nil
         storage = other.storage
+        isFrozenCopy = true
         selectedBoardID = other.selectedBoardID
         selectedCardID = other.selectedCardID
         agentGroups = other.agentGroups
