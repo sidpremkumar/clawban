@@ -300,6 +300,7 @@ private struct PRQueueSidebar: View {
                     ForEach(repoGroups, id: \.repo) { group in
                         PRRepoHeader(board: board, repo: group.repo, count: group.rows.count,
                                      updated: group.rows.filter { config.isUpdated($0) }.count,
+                                     shownRepos: repoGroups.map(\.repo),
                                      collapsed: collapsed.contains(group.repo)) {
                             store.updateReview(board.id) { r in
                                 var set = Set(r.collapsedRepos ?? [])
@@ -335,9 +336,19 @@ private struct PRRepoHeader: View {
     var repo: String
     var count: Int
     var updated = 0
+    /// The repos as the queue shows them now, top to bottom: a drag rewrites the order from this.
+    var shownRepos: [String] = []
     var collapsed: Bool
     var toggle: () -> Void
     @State private var hovering = false
+    @State private var dropTarget = false
+
+    /// `dragged` lands just above this repo. The whole shown order is saved, so the rest stay where they are.
+    private func drop(_ dragged: String) {
+        guard dragged != repo, shownRepos.contains(dragged) else { return }
+        let list = PRReviewConfig.moving(dragged, before: repo, in: shownRepos)
+        store.updateReview(board.id) { $0.repoOrder = list }
+    }
 
     private func move(_ change: (inout [String]) -> Void) {
         store.updateReview(board.id) { r in
@@ -352,9 +363,6 @@ private struct PRRepoHeader: View {
             Image(systemName: "chevron.right").uiFont(size: 9, weight: .bold).rotationEffect(.degrees(collapsed ? 0 : 90))
             Text(repo).uiFont(size: 11.5, weight: .semibold).lineLimit(1)
             Text("\(count)").uiFont(size: 11).foregroundStyle(Theme.textFaint)
-            if (board.review?.repoOrder ?? []).contains(repo) {
-                Image(systemName: "pin.fill").uiFont(size: 9).foregroundStyle(Theme.textFaint).help("Kept at the top")
-            }
             if updated > 0 {
                 Text("\(updated) updated").uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.accent)
             }
@@ -371,6 +379,19 @@ private struct PRRepoHeader: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: toggle)
         .onHover { hovering = $0 }
+        .overlay(alignment: .top) {
+            if dropTarget { Rectangle().fill(Theme.accent).frame(height: 2).padding(.horizontal, 8) }
+        }
+        .draggable(repo) {
+            Text(repo).uiFont(size: 12, weight: .semibold).padding(.horizontal, 10).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.card))
+        }
+        .dropDestination(for: String.self) { items, _ in
+            guard let first = items.first else { return false }
+            drop(first)
+            return true
+        } isTargeted: { dropTarget = $0 }
+        .help("Drag to move this repo")
         .contextMenu {
             Button("Move to Top") { move { $0.removeAll { $0 == repo }; $0.insert(repo, at: 0) } }
             if let order = board.review?.repoOrder, order.contains(repo) {
@@ -380,7 +401,7 @@ private struct PRRepoHeader: View {
                 if let i = order.firstIndex(of: repo), i < order.count - 1 {
                     Button("Move Down") { move { $0.swapAt(i, i + 1) } }
                 }
-                Button("Stop Keeping at the Top") { move { $0.removeAll { $0 == repo } } }
+                Button("Reset Repo Order to A to Z") { move { $0.removeAll() } }
             }
             Divider()
             Button("Hide \(repo)") { store.updateReview(board.id) { $0.hiddenRepos = ($0.hiddenRepos ?? []) + [repo] } }
