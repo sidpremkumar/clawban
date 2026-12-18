@@ -71,12 +71,14 @@ enum YourTurnFocus {
 
     /// The state to record if the person is due a reminder about the card now, else nil. Waits for `after` since the
     /// wait began, then repeats daily, three times at most per wait. Items the person is talking through with the mate,
-    /// or has answered elsewhere, and hands-off cards are left alone.
+    /// or has answered elsewhere, hands-off cards and cards the mate still has (`Nudger.mateHasIt`) are left alone.
     static func reminderDue(_ card: Card, on board: Board, now: Date, after: TimeInterval) -> Nudger.State? {
-        guard !board.isCompleted, !card.isHandsOff, board.awaitsUser(card),
+        guard !board.isCompleted, !card.isHandsOff, board.agentHandedBack(card),
               let since = waitingSince(card, on: board) else { return nil }
         let age = now.timeIntervalSince(since)
         guard age >= after, age <= maxAge else { return nil }
+        // The mate (or minion) has it and hasn't brought it to the person: let it try first.
+        if Nudger.mateHasIt(card, on: board, now: now) { return nil }
         let asks = board.openAsks(aboutCard: card.id)
         if asks.contains(where: { $0.discussedAt != nil || $0.userSpokeAt != nil }) { return nil }
         let previous = card.agent?.reminder.flatMap { $0.since == since ? $0 : nil }

@@ -7,6 +7,9 @@ final class YourTurnFocusTests: XCTestCase {
     private func fixture() throws -> (board: Board, mission: Mission, a: Card, b: Card, loose: Card) {
         var board = Board(name: "B", columns: Board.projectColumns())
         board.mate = MateLink(threadID: "mate-1")
+        // The mate doesn't hear this board's events, so a finished card is the person's (the mate-has-it cases
+        // below turn it back on).
+        board.notifyMate = false
         let col = try XCTUnwrap(board.column(for: .inProgress)).id
         func card(_ title: String, finished: TimeInterval, mission: UUID? = nil) -> Card {
             var c = Card(boardID: board.id, columnID: col, title: title)
@@ -95,5 +98,60 @@ final class YourTurnFocusTests: XCTestCase {
         let text = YourTurnFocus.reminderText(for: f.a, on: f.board, state: state, now: t0 + 5 * 3600)
         XCTAssertEqual(text.title, "Still waiting on you (5h)")
         XCTAssertEqual(text.body, "A — Run terraform apply")
+    }
+
+    // MARK: The mate gets the first try
+
+    func testReminderWaitsWhileTheMateHasIt() throws {
+        var f = try fixture()
+        f.board.notifyMate = true
+        let since = t0 + 100
+        let after: TimeInterval = 4 * 3600
+        XCTAssertTrue(Nudger.mateHasIt(f.a, on: f.board, now: since + 5 * 3600))
+        XCTAssertFalse(f.board.awaitsUser(f.a, now: since + 5 * 3600), "Not the person's turn while the mate has it")
+        XCTAssertTrue(f.board.mateHasIt(f.a, now: since + 5 * 3600))
+        XCTAssertNil(YourTurnFocus.reminderDue(f.a, on: f.board, now: since + 5 * 3600, after: after),
+                     "The mate is still on it: no ping")
+
+        // A mate decision the mate hasn't reviewed yet is still the mate's.
+        var item = InboxItem(kind: .decision, summary: "Pick", detail: "", cardID: f.a.id, createdAt: since + 60)
+        f.board.minion = MateLink(threadID: "minion-1")
+        f.board.inbox = [item]
+        XCTAssertTrue(Nudger.mateHasIt(f.a, on: f.board, now: since + 5 * 3600))
+
+        // Once the mate reviewed it and left it for the person, it's theirs.
+        item.reviewedAt = since + 120
+        f.board.inbox = [item]
+        XCTAssertFalse(Nudger.mateHasIt(f.a, on: f.board, now: since + 5 * 3600))
+        XCTAssertNotNil(YourTurnFocus.reminderDue(f.a, on: f.board, now: since + 5 * 3600, after: after))
+    }
+
+    func testTheMateLetsGoWhenItsNudgesAreSpentOrTheWaitIsOld() throws {
+        var f = try fixture()
+        f.board.notifyMate = true
+        let since = t0 + 100
+        var card = f.a
+        card.agent?.nudge = Nudger.State(since: since, count: Nudger.maxNudges - 1, lastAt: since + 2 * 3600)
+        XCTAssertTrue(Nudger.mateHasIt(card, on: f.board, now: since + 5 * 3600), "A nudge is still to come")
+        card.agent?.nudge = Nudger.State(since: since, count: Nudger.maxNudges, lastAt: since + 4 * 3600)
+        XCTAssertFalse(Nudger.mateHasIt(card, on: f.board, now: since + 5 * 3600), "Nudges spent: the person's turn")
+        XCTAssertTrue(f.board.awaitsUser(card, now: since + 5 * 3600))
+        card.agent?.nudge = Nudger.State(since: since - 999, count: Nudger.maxNudges, lastAt: since - 1)
+        XCTAssertTrue(Nudger.mateHasIt(card, on: f.board, now: since + 5 * 3600), "An older wait's nudges don't count")
+        XCTAssertFalse(Nudger.mateHasIt(f.a, on: f.board, now: since + Nudger.maxAge + 60), "Too old to be the mate's")
+    }
+
+    func testNobodyHasItWithoutAMateOrWhenHandsOffOrBusy() throws {
+        var f = try fixture()
+        f.board.notifyMate = true
+        let now = t0 + 100 + 5 * 3600
+        var hands = f.a
+        hands.mateHandsOff = true
+        XCTAssertFalse(Nudger.mateHasIt(hands, on: f.board, now: now))
+        var running = f.a
+        running.agent?.status = .running
+        XCTAssertFalse(Nudger.mateHasIt(running, on: f.board, now: now), "Not waiting any more")
+        f.board.mate = nil
+        XCTAssertFalse(Nudger.mateHasIt(f.a, on: f.board, now: now), "No mate on the board")
     }
 }

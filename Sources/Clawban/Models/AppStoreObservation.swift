@@ -92,7 +92,7 @@ final class BoardSummary {
                     } else if agent.needsInput {
                         input.append(c.id)
                     }
-                    if openBoardCard && agent.finishedAwaitingUser {
+                    if openBoardCard && agent.finishedAwaitingUser && !Nudger.mateHasIt(c, on: board, now: .now) {
                         turn.append(c.id)
                     }
                 } else if !hasAgentOrT3 && (c.t3 != nil || c.rex != nil) {
@@ -576,7 +576,9 @@ extension AppStore {
             let isOpenOnBoard = closed.map { !$0.contains(card.columnID) } ?? false
             let hasFailed = isOpenOnBoard && agent.hasFailed
             let needsInput = agent.needsInput
-            let awaits = isOpenOnBoard && agent.finishedAwaitingUser
+            let handedBack = isOpenOnBoard && agent.finishedAwaitingUser
+            let withMate = handedBack && mateHasIt(card, now: now)
+            let awaits = handedBack && !withMate
 
             if hasFailed {
                 failed.append(card.id)
@@ -587,6 +589,8 @@ extension AppStore {
             } else if awaits {
                 turn.append(card.id)
                 idsByGroup[.yourTurn, default: []].append(card.id)
+            } else if withMate {
+                idsByGroup[.withMate, default: []].append(card.id)
             } else if isOpenOnBoard && agent.hasOpenPR && !agent.isWorking && !agent.isSettled {
                 idsByGroup[.toReview, default: []].append(card.id)
             } else if agent.status.isActive {
