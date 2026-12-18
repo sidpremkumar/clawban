@@ -92,6 +92,9 @@ struct MarkdownMessageText: View {
     var body: some View {
         let parsed = MarkdownRenderCache.shared.entry(for: text, linkIndex: linkIndex)
         content(parsed.segments)
+            // Once on the whole message, not on each block: a selection can't cross from one `Text` to the next
+            // unless they share one selectable container, so per-block marks made a drag stop at a paragraph's end.
+            .textSelection(.enabled)
             // Ask for the state of any PR the message names that the cache doesn't have yet.
             .task(id: parsed.prURLs) {
                 if !parsed.prURLs.isEmpty { prSource?.request(parsed.prURLs) }
@@ -146,7 +149,6 @@ struct RichMarkdownView: View {
                 .uiFont(size: headingSize(level), weight: .semibold)
                 .foregroundStyle(level >= 4 ? Theme.text.opacity(0.85) : Theme.text)
                 .lineSpacing(2)
-                .textSelection(.enabled)
                 .padding(.top, first ? 0 : (level <= 2 ? 6 : 3))
         case .list(let items):
             VStack(alignment: .leading, spacing: 4) {
@@ -159,7 +161,6 @@ struct RichMarkdownView: View {
                 .uiFont(size: size)
                 .foregroundStyle(Theme.textDim)
                 .lineSpacing(MarkdownMessageText.lineSpacing)
-                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) {
@@ -175,7 +176,6 @@ struct RichMarkdownView: View {
             .uiFont(size: size)
             .foregroundStyle(Theme.text)
             .lineSpacing(MarkdownMessageText.lineSpacing)
-            .textSelection(.enabled)
             .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -204,7 +204,6 @@ struct RichMarkdownView: View {
                 .uiFont(size: size)
                 .foregroundStyle(Theme.text)
                 .lineSpacing(MarkdownMessageText.lineSpacing)
-                .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -232,7 +231,6 @@ struct CodeBlockView: View {
                     .uiFont(size: 12, design: .monospaced)
                     .foregroundStyle(Theme.text.opacity(0.9))
                     .lineSpacing(2)
-                    .textSelection(.enabled)
                     .fixedSize()
                     .padding(.horizontal, 10)
                     .padding(.top, language == nil ? 8 : 4)
@@ -296,7 +294,6 @@ struct MarkdownTableView: View {
             .uiFont(size: 12.5, weight: row == 0 ? .semibold : .regular)
             .foregroundStyle(Theme.text)
             .multilineTextAlignment(align == .center ? .center : align == .trailing ? .trailing : .leading)
-            .textSelection(.enabled)
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity,

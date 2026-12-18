@@ -28,7 +28,7 @@ struct TranscriptRow: View, Equatable {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle")
                     .foregroundStyle(isError ? Theme.red : Theme.textFaint)
-                Text(text).foregroundStyle(isError ? Theme.red.opacity(0.9) : Theme.textDim).textSelection(.enabled)
+                Text(text).foregroundStyle(isError ? Theme.red.opacity(0.9) : Theme.textDim)
             }
             .uiFont(size: 11)
             .padding(.leading, 4)
@@ -302,7 +302,6 @@ struct ReasoningRow: View {
                 Text(text)
                     .uiFont(size: 11.5)
                     .foregroundStyle(Theme.textDim)
-                    .textSelection(.enabled)
                     .modifier(FoldRail())
             }
         }
@@ -367,7 +366,6 @@ struct ToolRow: View {
             Text(s)
                 .uiFont(size: 10.5, design: .monospaced)
                 .foregroundStyle(dim ? Theme.textDim : Theme.text)
-                .textSelection(.enabled)
                 .fixedSize()
                 .padding(7)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -397,7 +395,7 @@ struct RequestRow: View {
                 Label(Self.answerBelow(pending), systemImage: "arrow.down")
                     .uiFont(size: 12).foregroundStyle(Theme.text)
             } else {
-                Text(text).uiFont(size: 12).foregroundStyle(Theme.text).textSelection(.enabled)
+                Text(text).uiFont(size: 12).foregroundStyle(Theme.text)
                 if waiting {
                     Text("This one can only be answered in T3.").uiFont(size: 10.5).foregroundStyle(Theme.textDim)
                 }
