@@ -511,6 +511,13 @@ final class PRReviewBoardPolishTests: XCTestCase {
         XCTAssertEqual(c.orderedRepos(["b/b", "m/mid", "a/a", "z/last"]), ["z/last", "m/mid", "a/a", "b/b"])
     }
 
+    func testDraggingARepoLandsItAboveTheTarget() {
+        let order = ["a", "b", "c", "d"]
+        XCTAssertEqual(PRReviewConfig.moving("d", before: "b", in: order), ["a", "d", "b", "c"])
+        XCTAssertEqual(PRReviewConfig.moving("a", before: "d", in: order), ["b", "c", "a", "d"])
+        XCTAssertEqual(PRReviewConfig.moving("b", before: "zzz", in: order), ["a", "c", "d", "b"])
+    }
+
     func testUpdatedFlag() {
         var c = PRReviewConfig()
         XCTAssertFalse(c.isUpdated(pr("a/b", 1)), "nothing is flagged before the first read")

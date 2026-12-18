@@ -172,6 +172,13 @@ struct PRReviewConfig: Codable, Hashable {
         guard let at = seen[pr.id] else { return true }
         return (pr.updatedAt ?? .distantPast) > at
     }
+    /// `repo` taken out of `order` and put just above `target` (at the end when `target` isn't there).
+    static func moving(_ repo: String, before target: String, in order: [String]) -> [String] {
+        var list = order.filter { $0 != repo }
+        list.insert(repo, at: list.firstIndex(of: target) ?? list.endIndex)
+        return list
+    }
+
     /// The repos in the order the queue shows them: the user's first, then the rest A to Z.
     func orderedRepos(_ repos: [String]) -> [String] {
         let mine = (repoOrder ?? []).filter { repos.contains($0) }
