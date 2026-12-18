@@ -103,7 +103,7 @@ final class AgentOpenerRoutingTests: XCTestCase {
         )
 
         XCTAssertEqual(
-            PastedLinkRouter.action(for: "https://github.com/org/repo/pull/42", cards: [rexCard]),
+            PastedLinkRouter.action(for: "https://github.com/org/repo/pull/42", cards: [rexCard], target: .agentApp),
             .openRex(sessionID: "session:1234", blockID: "block:cafe")
         )
 

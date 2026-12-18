@@ -45,7 +45,7 @@ struct ModelSettingsSection: View {
     }
 
     var body: some View {
-        Section("Models") {
+        Section {
             T3ModelPicker(title: "Default", unset: "Automatic", providers: providers, selection: Binding(
                 get: { provider.isEmpty || model.isEmpty ? nil : T3ModelChoice(provider: provider, model: model) },
                 set: { provider = $0?.provider ?? ""; model = $0?.model ?? "" }))
@@ -62,6 +62,8 @@ struct ModelSettingsSection: View {
                  + "project's default model, then the model last used in that project. A board can have its own models "
                  + "in Board Settings.")
                 .uiFont(.caption).foregroundStyle(.secondary)
+        } header: {
+            SettingsHeader(.models)
         }
         .onAppear { providers = T3Client.isInstalled ? T3Models.load() : [] }
     }

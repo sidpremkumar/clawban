@@ -41,7 +41,7 @@ struct NotificationSettingsSection: View {
                 if sentTest { Text("Sent").uiFont(.caption).foregroundStyle(.secondary) }
             }
         } header: {
-            Text("Notifications")
+            SettingsHeader(.notifications)
         } footer: {
             Text(NotificationStatusText.footer(status, alertStyle: alertStyle))
                 .uiFont(.caption).foregroundStyle(.secondary)

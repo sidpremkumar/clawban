@@ -31,10 +31,12 @@ struct SettingsView: View {
     @State private var registeringRexMCP = false
     @State private var rexMCPSteps: [MCPSetup.Step] = []
     @AppStorage(PerfTimings.enabledKey) private var perfTimings = false
+    @State private var nav = SettingsNav()
 
     var body: some View {
         ScrollViewReader { proxy in
-            form
+            form(proxy)
+                .environment(nav)
                 .onAppear { scrollToTarget(proxy) }
                 .onChange(of: SettingsTarget.shared.section) { scrollToTarget(proxy) }
         }
@@ -42,17 +44,24 @@ struct SettingsView: View {
 
     /// Opened for one integration (from the sidebar): show its section.
     private func scrollToTarget(_ proxy: ScrollViewProxy) {
-        guard let section = SettingsTarget.shared.section else { return }
+        guard let kind = SettingsTarget.shared.section else { return }
         SettingsTarget.shared.section = nil
         Task {
             // A window that just opened has no rows to scroll to yet.
             try? await Task.sleep(for: .milliseconds(150))
-            withAnimation { proxy.scrollTo(section, anchor: .top) }
+            jump(to: SettingsSection(kind), proxy: proxy)
         }
     }
 
-    private var form: some View {
+    private func jump(to section: SettingsSection, proxy: ScrollViewProxy) {
+        withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(section, anchor: .top) }
+        nav.flash(section)
+    }
+
+    private func form(_ proxy: ScrollViewProxy) -> some View {
         Form {
+            Section { SettingsFinder { jump(to: $0, proxy: proxy) } }
+
             AppearanceSettingsSection()
 
             Section {
@@ -102,7 +111,7 @@ struct SettingsView: View {
                         .foregroundStyle(checkOK ? .green : .red)
                 }
             } header: {
-                Text("Linear").id(IntegrationStatus.Kind.linear)
+                SettingsHeader(.linear)
             } footer: {
                 Text("Signs in through Linear's MCP server (mcp.linear.app) in your browser: no API key to create. "
                      + "Linear's MCP server can't archive, so deleting a card cancels its issue; an API key archives it. "
@@ -114,24 +123,11 @@ struct SettingsView: View {
             GrafanaSettingsSection()
 
             Section {
-                Picker("Open Linear links in", selection: $linearTarget) {
-                    Text(LinearOpener.linearAppInstalled ? "Linear app" : "Linear app (not installed)")
-                        .tag(LinearOpener.Target.linearApp.rawValue)
-                    Text(LinearOpener.donzoInstalled ? "Donzo" : "Donzo (not installed)")
-                        .tag(LinearOpener.Target.donzo.rawValue)
-                    Text("Browser").tag(LinearOpener.Target.browser.rawValue)
+                Picker("Pasted PR links open", selection: $sessionLinkTarget) {
+                    Text("In Clawban").tag(SessionLinkTarget.clawban.rawValue)
+                    Text("In T3 Code / Rex").tag(SessionLinkTarget.agentApp.rawValue)
                 }
-            } header: {
-                Text("Linear links")
-            } footer: {
-                Text(linearTarget == LinearOpener.Target.donzo.rawValue
-                     ? "Tickets Donzo tracks open as that task; anything else opens in the Linear app if installed, otherwise the browser. Right-click a card for \"Open on linear.app\"."
-                     : "Opens Linear tickets, projects and PR reviews directly in the Linear desktop app when installed, falling back to the browser. Right-click a card for \"Open on linear.app\".")
-                    .uiFont(.caption).foregroundStyle(.secondary)
-            }
-
-            Section {
-                Picker("Open pull requests in", selection: $prTarget) {
+                Picker("Pull requests (Review, Open)", selection: $prTarget) {
                     Text(LinearOpener.linearAppInstalled ? "Linear app" : "Linear app (not installed)")
                         .tag(PROpener.Target.linearApp.rawValue)
                     Text("Browser").tag(PROpener.Target.browser.rawValue)
@@ -143,26 +139,27 @@ struct SettingsView: View {
                     TextField("URL template", text: $prTemplate, prompt: Text("myapp://pr/{owner}/{repo}/{number}"))
                         .font(.system(.body, design: .monospaced))
                 }
-            } header: {
-                Text("Pull requests")
-            } footer: {
-                Text(prTarget == PROpener.Target.custom.rawValue
-                     ? "Placeholders: {owner} {repo} {number} {url} (URL-encoded). Falls back to GitHub if nothing handles the link."
-                     : "Used by Review and Open. Right-click a PR for \"Open on GitHub\".")
-                    .uiFont(.caption).foregroundStyle(.secondary)
-            }
-
-            Section {
-                Picker("Open an existing session in", selection: $sessionLinkTarget) {
-                    Text("Clawban").tag(SessionLinkTarget.clawban.rawValue)
-                    Text("T3 Code / Rex").tag(SessionLinkTarget.agentApp.rawValue)
+                Picker("Linear links", selection: $linearTarget) {
+                    Text(LinearOpener.linearAppInstalled ? "Linear app" : "Linear app (not installed)")
+                        .tag(LinearOpener.Target.linearApp.rawValue)
+                    Text(LinearOpener.donzoInstalled ? "Donzo" : "Donzo (not installed)")
+                        .tag(LinearOpener.Target.donzo.rawValue)
+                    Text("Browser").tag(LinearOpener.Target.browser.rawValue)
                 }
             } header: {
-                Text("New session with a PR link")
+                SettingsHeader(.links)
             } footer: {
-                Text("⌘N with a GitHub PR link, when a session already has that PR, opens it instead of starting another: "
-                     + "its chat in Clawban, or the thread in T3 Code (Rex for Rex agents).")
-                    .uiFont(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("⌘V or ⌘N with a GitHub PR link a session already has opens that session: its chat in Clawban, "
+                         + "or its thread in T3 Code (Rex for Rex agents). Any other PR link goes to ⌘K.")
+                    Text(prTarget == PROpener.Target.custom.rawValue
+                         ? "Placeholders: {owner} {repo} {number} {url} (URL-encoded). Falls back to GitHub if nothing handles the link."
+                         : "Review and Open use the pull request app above. Right-click a PR for \"Open on GitHub\".")
+                    Text(linearTarget == LinearOpener.Target.donzo.rawValue
+                         ? "Tickets Donzo tracks open as that task; anything else opens in the Linear app if installed, otherwise the browser."
+                         : "Linear tickets, projects and PR reviews open in the Linear desktop app when installed, falling back to the browser.")
+                }
+                .uiFont(.caption).foregroundStyle(.secondary)
             }
 
             Section {
@@ -173,7 +170,7 @@ struct SettingsView: View {
                     .padding(4)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
             } header: {
-                Text("Mate instructions (all boards)")
+                SettingsHeader(.mateInstructions, title: "Mate instructions (all boards)")
             } footer: {
                 Text("Standing instructions every board's mate follows, e.g. \"Once an agent is done and has a PR, make sure it is "
                      + "green, my PR bot has commented and no comments are left open.\" Each board can add its own in Board Settings. "
@@ -202,7 +199,7 @@ struct SettingsView: View {
                     }
                 }
             } header: {
-                Text("Due Today board")
+                SettingsHeader(.dueToday)
             } footer: {
                 Text(rexEnabled
                      ? "A board of the open Linear tickets assigned to you that are due today, made new each day and topped up as "
@@ -222,13 +219,13 @@ struct SettingsView: View {
                         t3SectionContent
                     }
                 } header: {
-                    Text("T3 Code").id(IntegrationStatus.Kind.t3)
+                    SettingsHeader(.t3)
                 }
             } else {
                 Section {
                     t3SectionContent
                 } header: {
-                    Text("T3 Code").id(IntegrationStatus.Kind.t3)
+                    SettingsHeader(.t3)
                 }
 
                 ModelSettingsSection()
@@ -243,7 +240,7 @@ struct SettingsView: View {
                 Toggle("Log performance timings", isOn: $perfTimings)
                     .onChange(of: perfTimings) { _, on in PerfTimings.configure(enabled: on) }
             } header: {
-                Text("Diagnostics")
+                SettingsHeader(.diagnostics)
             } footer: {
                 Text("Times board switches and the mate panel. Written to ~/Library/Logs/Clawban/perf.log: timings and card "
                      + "counts only, no card text.")
@@ -365,7 +362,7 @@ struct SettingsView: View {
             snippet("Codex (~/.codex/config.toml)", MCPSetup.codexSnippet(bridge: bridge))
             snippet("Other MCP clients (JSON)", MCPSetup.jsonSnippet(bridge: bridge))
         } header: {
-            Text("MCP")
+            SettingsHeader(.mcp)
         } footer: {
             Text(mcpFooter)
                 .uiFont(.caption)

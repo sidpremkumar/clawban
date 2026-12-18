@@ -30,16 +30,29 @@ final class PastedLinkTests: XCTestCase {
 
     func testOneMatchingSessionOpensItsThread() {
         let cards = [card("A", prs: [25699]), card("B", prs: [11])]
-        XCTAssertEqual(PastedLinkRouter.action(for: "https://github.com/vitalizecare/web-app/pull/25699", cards: cards),
+        XCTAssertEqual(PastedLinkRouter.action(for: "https://github.com/vitalizecare/web-app/pull/25699", cards: cards, target: .agentApp),
                        .openThread("https://app.t3.codes/threads/e/t"))
         let linear = [card("A", linear: "PLA-1745"), card("B", linear: "PLA-9")]
-        XCTAssertEqual(PastedLinkRouter.action(for: "https://linear.app/v/issue/PLA-1745/x", cards: linear),
+        XCTAssertEqual(PastedLinkRouter.action(for: "https://linear.app/v/issue/PLA-1745/x", cards: linear, target: .agentApp),
                        .openThread("https://app.t3.codes/threads/e/t"))
+    }
+
+    func testClawbanTargetOpensTheChatInstead() {
+        let a = card("A", prs: [25699])
+        let url = "https://github.com/vitalizecare/web-app/pull/25699"
+        XCTAssertEqual(PastedLinkRouter.action(for: url, cards: [a, card("B", prs: [11])], target: .clawban), .openChat(a.id))
+        XCTAssertEqual(PastedLinkRouter.action(for: url, cards: [a, card("B", prs: [11])], target: .agentApp), .openThread("https://app.t3.codes/threads/e/t"))
+        // No chat to show (agent gone): the card itself, never a dead end.
+        var gone = card("G", prs: [5], link: nil)
+        gone.agent?.status = .missing
+        XCTAssertEqual(PastedLinkRouter.action(for: "https://github.com/vitalizecare/web-app/pull/5", cards: [gone], target: .clawban), .showCard(gone.id))
+        // Nothing matched: still ⌘K.
+        XCTAssertEqual(PastedLinkRouter.action(for: url, cards: [], target: .clawban), .search(url))
     }
 
     func testOneMatchWithoutAThreadLinkShowsTheCard() {
         let c = card("A", prs: [5], link: nil)
-        XCTAssertEqual(PastedLinkRouter.action(for: "https://github.com/vitalizecare/web-app/pull/5", cards: [c]), .showCard(c.id))
+        XCTAssertEqual(PastedLinkRouter.action(for: "https://github.com/vitalizecare/web-app/pull/5", cards: [c], target: .agentApp), .showCard(c.id))
     }
 
     func testNoMatchOrSeveralOpenSearchWithTheText() {
@@ -69,5 +82,35 @@ final class PastedLinkTests: XCTestCase {
         XCTAssertFalse(PastedLinkRouter.clickReleasesTextFocus(hit: scroll))
         let field = NSTextField(); let child = NSView(); field.addSubview(child)
         XCTAssertFalse(PastedLinkRouter.clickReleasesTextFocus(hit: child))
+    }
+}
+
+final class SettingsCatalogTests: XCTestCase {
+    func testSearchFindsSectionsByTitleBlurbAndKeyword() {
+        XCTAssertEqual(SettingsSection.search("theme").first, .appearance)
+        XCTAssertEqual(SettingsSection.search("paste pr links").first, .links)
+        XCTAssertTrue(SettingsSection.search("pull request t3").contains(.links))
+        XCTAssertEqual(SettingsSection.search("beta").first, .updates)
+        XCTAssertTrue(SettingsSection.search("   ").isEmpty)
+        XCTAssertTrue(SettingsSection.search("zzzz nothing").isEmpty)
+    }
+
+    func testEveryIntegrationHasASection() {
+        for kind in IntegrationStatus.Kind.allCases {
+            XCTAssertEqual(SettingsSection(kind).rawValue, kind.rawValue == "t3" ? "t3" : kind.rawValue)
+        }
+    }
+
+    func testParsesClaudesReplyEvenWrappedInProse() {
+        let reply = "Sure!\n```json\n{\"sections\": [\"links\", \"bogus\", \"links\", \"t3\"], \"note\": \" Change it under Links. \"}\n```"
+        XCTAssertEqual(SettingsAsk.parse(reply), SettingsAsk.Answer(sections: [.links, .t3], note: "Change it under Links."))
+        XCTAssertEqual(SettingsAsk.parse("{\"sections\": [], \"note\": \"No such setting\"}")?.sections, [])
+        XCTAssertNil(SettingsAsk.parse("I could not tell"))
+    }
+
+    func testPromptListsEverySectionAndTheQuestion() {
+        let prompt = SettingsAsk.prompt(for: "where do PR links open")
+        for section in SettingsSection.allCases { XCTAssertTrue(prompt.contains("- \(section.rawValue):")) }
+        XCTAssertTrue(prompt.contains("where do PR links open"))
     }
 }
