@@ -1,8 +1,9 @@
 import AppKit
 import QuartzCore
 
-/// Settings → Diagnostics → "Log performance timings": times board switches and the mate panel (open, close, width,
-/// divider drags) in the installed app and appends one line per action to `~/Library/Logs/Clawban/perf.log`.
+/// Settings → Diagnostics → "Log performance timings" (or `-perf-timings` on the command line): times board switches
+/// and the mate panel (open, close, width, divider drags), and the sidebar's slide in the installed app and appends
+/// one line per action to `~/Library/Logs/Clawban/perf.log`.
 /// Lines hold only fixed labels and numbers (no titles, notes, paths or ids). Off by default; while off nothing is
 /// installed and a call is one bool check. (`Perf.hit` counts view bodies behind a launch flag; this times actions.)
 ///
@@ -24,6 +25,7 @@ enum PerfTimings {
         case panelClose = "panel.close"
         case panelWidth = "panel.width"
         case panelDrag = "panel.drag"
+        case sidebar = "sidebar.toggle"
     }
 
     private struct Pending {
@@ -37,6 +39,7 @@ enum PerfTimings {
     }
 
     private struct Drag {
+        var event: Event = .panelDrag
         var start: CFTimeInterval
         var cpuStart: UInt64
         var frames = 0
@@ -97,10 +100,10 @@ enum PerfTimings {
         }
     }
 
-    /// The mate panel's divider drag started: counts the frames the main thread serves until `dragEnded`.
-    static func dragBegan() {
+    /// A divider drag (or the sidebar's slide) started: counts the frames the main thread serves until `dragEnded`.
+    static func dragBegan(_ event: Event = .panelDrag) {
         guard enabled, drag == nil else { return }
-        drag = Drag(start: CACurrentMediaTime(), cpuStart: threadCPU())
+        drag = Drag(event: event, start: CACurrentMediaTime(), cpuStart: threadCPU())
         startLink()
     }
 
@@ -110,8 +113,8 @@ enum PerfTimings {
         let dur = CACurrentMediaTime() - d.start
         let cpu = Double(threadCPU() &- d.cpuStart) / 1e6
         let fps = dur > 0 ? Double(d.frames) / dur : 0
-        write(.panelDrag, [("dur_ms", dur * 1000), ("frames", Double(d.frames)), ("fps", fps),
-                           ("max_gap_ms", d.maxGap * 1000), ("cpu_ms", cpu)], cards: nil)
+        write(d.event, [("dur_ms", dur * 1000), ("frames", Double(d.frames)), ("fps", fps),
+                        ("max_gap_ms", d.maxGap * 1000), ("cpu_ms", cpu)], cards: nil)
         stopLinkIfIdle()
     }
 

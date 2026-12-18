@@ -200,6 +200,18 @@ final class AppStore {
     @ObservationIgnored private var matePanelSignals: [UUID: MatePanelSignals] = [:]
     /// Where `matePanels` is saved; nil keeps it in memory only.
     @ObservationIgnored private let panelDefaults: UserDefaults?
+    /// When each board's mate panel last went from closed to open, for `matePanelIsSlidingIn`.
+    @ObservationIgnored private var matePanelOpenedAt: [UUID: Date] = [:]
+    /// About when the open animation (`Theme.springy`) has landed.
+    static let matePanelSlide: TimeInterval = 0.4
+
+    /// True while the board's mate panel is sliding in. The board keeps its full width until it lands: narrowing it
+    /// at once leaves an empty strip of canvas color where the panel hasn't arrived yet. Not observed: whoever
+    /// reads it re-reads after `matePanelSlide`.
+    func matePanelIsSlidingIn(_ boardID: UUID) -> Bool {
+        guard let at = matePanelOpenedAt[boardID] else { return false }
+        return Date.now.timeIntervalSince(at) < Self.matePanelSlide
+    }
 
     private func panelSignals(for boardID: UUID) -> MatePanelSignals {
         if let s = matePanelSignals[boardID] { return s }
@@ -227,6 +239,7 @@ final class AppStore {
         let restChanged = rest != old
         let openChanged = state.isOpen != old.isOpen
         matePanels[boardID] = state
+        if openChanged { matePanelOpenedAt[boardID] = state.isOpen ? .now : nil }
         if let signals = matePanelSignals[boardID] {
             if widthChanged { signals.width.bump() }
             if restChanged { signals.state.bump() }

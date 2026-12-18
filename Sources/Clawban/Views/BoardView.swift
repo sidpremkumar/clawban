@@ -82,8 +82,15 @@ struct BoardView: View {
                 if showsFullView { MateFullView(board: board).transition(.opacity) }
             }
             .task(id: store.matePanelOpen) {
+                // Opened: the board holds its width until the panel has slid in (see `MateInset`).
+                if store.matePanelOpen {
+                    guard store.matePanelIsSlidingIn(board.id) else { return }
+                    try? await Task.sleep(for: Self.mateSlide)
+                    if !Task.isCancelled { mateRoom.landed += 1 }
+                    return
+                }
                 // Closed: keep the room until the panel has slid out of it.
-                guard !store.matePanelOpen, mateRoom.room != nil else { return }
+                guard mateRoom.room != nil else { return }
                 try? await Task.sleep(for: Self.mateSlide)
                 if !Task.isCancelled, !store.matePanelOpen { mateRoom.room = nil }
             }
@@ -396,13 +403,15 @@ struct ArrivalRing: View {
 @MainActor @Observable
 private final class MateRoomBox {
     var room: MateRoom?
+    /// Bumped once the panel has slid in, so the inset (which holds off until then) is read again.
+    var landed = 0
 }
 
 /// The room the selected canvas leaves on its trailing edge for the mate panel, which sits beside the board in it,
-/// never over it. The room never animates (that would re-lay out the board every frame): on open the board narrows
-/// at once and the panel slides into the room; on close the panel slides out of it and the board widens once it has
-/// gone. Before the panel is measured, the board's saved width, so the first open doesn't snap a frame late.
-/// A modifier, so the room changing (every step of a resize drag) re-evaluates this padding and not the board
+/// never over it. The room never animates (that would re-lay out the board every frame): on open the panel slides in
+/// over the board, which narrows once the panel has landed (narrowing it first leaves a bare strip of canvas color
+/// where the panel is still arriving); on close the panel slides out of it and the board widens once it has gone.
+/// Before the panel is measured, the board's saved width, so the first open doesn't snap a frame late./// A modifier, so the room changing (every step of a resize drag) re-evaluates this padding and not the board
 /// view's body, which would rebuild the selected canvas's columns and cards each time.
 private struct MateInset: ViewModifier {
     @Environment(AppStore.self) private var store
@@ -414,6 +423,8 @@ private struct MateInset: ViewModifier {
 
     private var inset: CGFloat {
         guard active else { return 0 }
+        _ = room.landed
+        if store.matePanelOpen, store.matePanelIsSlidingIn(board) { return 0 }
         if let room = room.room, room.board == board { return room.width }
         guard store.matePanelOpen else { return 0 }
         return PanelWidth.mate.clamp(store.matePanelWidth(for: board), available: layout.safe.width) + 1
