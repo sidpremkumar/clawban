@@ -230,7 +230,9 @@ private struct SidebarHeldWidth: ViewModifier {
     func body(content: Content) -> some View {
         content
             .frame(width: held)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // minWidth 0: the fixed frame above would otherwise be the column's minimum width, and the sidebar
+            // could be dragged wider but never narrower (it collapsed instead).
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
                 // Not mid-slide (the width runs from 0 to its full size), and not collapsed.
                 guard !motion.isSliding, width >= PanelWidth.sidebar.min - 1, width != held else { return }
