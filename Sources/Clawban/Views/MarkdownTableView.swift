@@ -149,6 +149,7 @@ struct RichMarkdownView: View {
                 .uiFont(size: headingSize(level), weight: .semibold)
                 .foregroundStyle(level >= 4 ? Theme.text.opacity(0.85) : Theme.text)
                 .lineSpacing(2)
+                .prHoverCard()
                 .padding(.top, first ? 0 : (level <= 2 ? 6 : 3))
         case .list(let items):
             VStack(alignment: .leading, spacing: 4) {
@@ -162,6 +163,7 @@ struct RichMarkdownView: View {
                 .foregroundStyle(Theme.textDim)
                 .lineSpacing(MarkdownMessageText.lineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
+                .prHoverCard()
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 1.25).fill(Theme.accent.opacity(0.55)).frame(width: 2.5)
@@ -177,6 +179,7 @@ struct RichMarkdownView: View {
             .foregroundStyle(Theme.text)
             .lineSpacing(MarkdownMessageText.lineSpacing)
             .fixedSize(horizontal: false, vertical: true)
+            .prHoverCard()
     }
 
     private func headingSize(_ level: Int) -> CGFloat {
@@ -205,6 +208,7 @@ struct RichMarkdownView: View {
                 .foregroundStyle(Theme.text)
                 .lineSpacing(MarkdownMessageText.lineSpacing)
                 .fixedSize(horizontal: false, vertical: true)
+                .prHoverCard()
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.leading, CGFloat(item.level) * 16)
@@ -294,6 +298,7 @@ struct MarkdownTableView: View {
             .uiFont(size: 12.5, weight: row == 0 ? .semibold : .regular)
             .foregroundStyle(Theme.text)
             .multilineTextAlignment(align == .center ? .center : align == .trailing ? .trailing : .leading)
+            .prHoverCard()
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity, maxHeight: .infinity,
