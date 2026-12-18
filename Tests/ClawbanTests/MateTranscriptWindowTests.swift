@@ -23,38 +23,52 @@ final class MateTranscriptWindowTests: XCTestCase {
         let w = TranscriptWindow()
         XCTAssertEqual(w.start(in: []), 0)
         XCTAssertEqual(w.start(in: items(1)), 0)
-        XCTAssertEqual(w.start(in: items(TranscriptWindow.step)), 0)
+        XCTAssertEqual(w.start(in: items(TranscriptWindow.initial)), 0)
     }
 
     func testLongThreadShowsTailAndSlides() {
         let w = TranscriptWindow()
-        XCTAssertEqual(w.start(in: items(121)), 1)
-        XCTAssertEqual(w.start(in: items(1200)), 1080)
+        XCTAssertEqual(w.start(in: items(31)), 1)
+        XCTAssertEqual(w.start(in: items(1200)), 1170)
+    }
+
+    /// A switch to a board builds its chat from scratch: only a short tail, so the switch stays quick.
+    func testANewWindowBuildsOnlyAShortTail() {
+        XCTAssertLessThanOrEqual(TranscriptWindow.initial, 40)
+        XCTAssertEqual(items(500).count - TranscriptWindow().start(in: items(500)), TranscriptWindow.initial)
     }
 
     func testShowEarlierExpandsUntilNothingIsHidden() {
         var w = TranscriptWindow()
         let all = items(300)
-        XCTAssertEqual(w.showEarlier(in: all), "i180", "the item that was first")
-        XCTAssertEqual(w.start(in: all), 60)
-        XCTAssertEqual(w.showEarlier(in: all), "i60")
+        XCTAssertEqual(w.showEarlier(in: all), "i270", "the item that was first")
+        XCTAssertEqual(w.start(in: all), 230)
+        var steps = 1
+        while w.showEarlier(in: all) != nil { steps += 1 }
         XCTAssertEqual(w.start(in: all), 0)
-        XCTAssertNil(w.showEarlier(in: all))
-        XCTAssertEqual(TranscriptWindow().start(in: all), 180, "a new thread's window starts over")
+        XCTAssertEqual(steps, 7, "270 hidden items, 40 a step")
+        XCTAssertEqual(TranscriptWindow().start(in: all), 270, "a new thread's window starts over")
     }
 
     func testHeldWindowKeepsItsFirstItemWhileTheThreadGrows() {
         var w = TranscriptWindow()
         w.hold(in: items(200))
-        XCTAssertEqual(w.start(in: items(200)), 80)
-        XCTAssertEqual(w.start(in: items(500)), 80)
+        XCTAssertEqual(w.start(in: items(200)), 170)
+        XCTAssertEqual(w.start(in: items(500)), 170)
         w.release()
-        XCTAssertEqual(w.start(in: items(500)), 380)
+        XCTAssertEqual(w.start(in: items(500)), 470)
         // The held item is gone (the transcript was replaced): back to the tail.
         w.hold(in: items(200))
-        XCTAssertEqual(w.start(in: (1000..<1300).map { tool($0) }), 180)
+        XCTAssertEqual(w.start(in: (1000..<1300).map { tool($0) }), 270)
         w.hold(in: [])
         XCTAssertNil(w.heldID)
+    }
+
+    func testNearTopOnlyWhenTheContentScrolls() {
+        typealias Pin = TranscriptScrollPin
+        XCTAssertTrue(Pin.Sample(offset: 100, content: 4000, container: 800).nearTop)
+        XCTAssertFalse(Pin.Sample(offset: 3200, content: 4000, container: 800).nearTop)
+        XCTAssertFalse(Pin.Sample(offset: 0, content: 600, container: 800).nearTop, "everything fits: nothing to scroll to")
     }
 
     func testOnlyScrollingUnpins() {
@@ -201,7 +215,7 @@ final class MateTranscriptLayoutTests: XCTestCase {
 
     func testOpensAtBottomAndFollowsNewItems() throws {
         let (model, s) = try mount(mixed(0..<240))
-        XCTAssertGreaterThan(s.documentView?.frame.height ?? 0, 2000)
+        XCTAssertGreaterThan(s.documentView?.frame.height ?? 0, s.contentView.bounds.height + 200, "it scrolls")
         XCTAssertEqual(gap(s), 0, accuracy: 2, "opens at the bottom")
 
         var items = model.chat.items
@@ -229,6 +243,9 @@ final class MateTranscriptLayoutTests: XCTestCase {
 
     func testScrolledUpStaysPutWhileItemsArrive() throws {
         let (model, s) = try mount(mixed(0..<240))
+        // At the top first, which builds earlier items, so there's room to read away from both ends.
+        scroll(s, to: 0)
+        spin(0.5)
         scroll(s, to: 900)
         let height = s.documentView?.frame.height ?? 0
         var items = model.chat.items
@@ -250,12 +267,11 @@ final class MateTranscriptLayoutTests: XCTestCase {
         XCTAssertEqual(gap(s), 0, accuracy: 2)
     }
 
-    func testShowEarlierKeepsThePlaceAndAnotherThreadStartsOver() throws {
+    func testScrollingToTheTopShowsEarlierKeepsThePlaceAndAnotherThreadStartsOver() throws {
         let (model, s) = try mount(mixed(0..<400))
-        scroll(s, to: 0)
         let before = s.documentView?.frame.height ?? 0
-        // The button is the first row, under the stack's 12-pt padding.
-        click(NSPoint(x: s.contentView.bounds.midX, y: 22), in: s)
+        // Near the top, the earlier items are built (as "Show earlier messages" does).
+        scroll(s, to: 0)
         spin(0.5)
         let added = (s.documentView?.frame.height ?? 0) - before
         XCTAssertGreaterThan(added, 1000, "earlier items were built")
@@ -270,16 +286,5 @@ final class MateTranscriptLayoutTests: XCTestCase {
         spin(0.5)
         XCTAssertEqual(s.documentView?.frame.height ?? 0, before, accuracy: 2, "default window again")
         XCTAssertEqual(gap(s), 0, accuracy: 2)
-    }
-
-    private func click(_ p: NSPoint, in s: NSScrollView) {
-        guard let doc = s.documentView else { return XCTFail("no document") }
-        let at = doc.convert(doc.isFlipped ? p : NSPoint(x: p.x, y: doc.bounds.height - p.y), to: nil)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                       windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-            window.sendEvent(e)
-            spin(0.05)
-        }
     }
 }

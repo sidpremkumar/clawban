@@ -3,10 +3,14 @@ import CoreGraphics
 /// The part of a chat's transcript that is built: its tail, since a minion thread can pass 1,200 items and the
 /// transcript's stack is not lazy (see `MateConversation.transcript`).
 struct TranscriptWindow: Equatable {
-    /// Items shown at first, and how many more each "Show earlier messages" adds.
-    static let step = 120
+    /// Items built when a chat opens. A board switch or a change of mate builds the window from scratch, and each
+    /// item costs a few ms of main thread (markdown, layout): 120 made every switch to a board with a long chat
+    /// ~300 ms slower. The chat opens at its bottom, so the older ones weren't on screen anyway.
+    static let initial = 30
+    /// How many more scrolling near the top (or "Show earlier messages") adds.
+    static let step = 40
 
-    private(set) var limit = TranscriptWindow.step
+    private(set) var limit = TranscriptWindow.initial
     /// The first item shown while the user reads away from the bottom. Without it each new item would push one off
     /// the top and move the text under the reader.
     private(set) var heldID: String?
@@ -41,6 +45,8 @@ struct TranscriptWindow: Equatable {
 /// Whether the transcript follows its bottom.
 enum TranscriptScrollPin {
     static let bottomThreshold: CGFloat = 60
+    /// Scrolled this close to the top, a transcript builds a step of earlier items.
+    static let topThreshold: CGFloat = 400
 
     static func isAtBottom(offset: CGFloat, content: CGFloat, container: CGFloat) -> Bool {
         guard content > 0, container > 0 else { return true }
@@ -51,11 +57,14 @@ enum TranscriptScrollPin {
     /// viewport is resized, but not on every scrolled point.
     struct Sample: Equatable {
         var atBottom: Bool
+        /// Near the top of content taller than the viewport: time to build earlier items.
+        var nearTop: Bool
         var content: CGFloat
         var container: CGFloat
 
         init(offset: CGFloat, content: CGFloat, container: CGFloat) {
             atBottom = isAtBottom(offset: offset, content: content, container: container)
+            nearTop = content > container && offset <= topThreshold
             self.content = content.rounded()
             self.container = container.rounded()
         }

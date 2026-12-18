@@ -1499,6 +1499,10 @@ private struct MateTranscriptView: View {
                 case .unpin: setPinned(false)
                 case .follow: scheduleScrollToBottom(proxy)
                 }
+                // Scrolled up to near the top: build the earlier items before the reader runs out of them.
+                if new.nearTop, !old.nearTop, !pinnedToBottom, window.start(in: chat.items) > 0 {
+                    showEarlier(proxy)
+                }
             }
             .onChange(of: chat.items.last) { _, _ in
                 if pinnedToBottom { scheduleScrollToBottom(proxy) }
