@@ -1,4 +1,22 @@
 import Foundation
+import UniformTypeIdentifiers
+
+/// An image embedded in a chat message (local file path or remote HTTP(S) URL).
+struct RichImage: Equatable, Hashable {
+    enum Source: Equatable, Hashable {
+        case local(URL)
+        case remote(URL)
+    }
+
+    var alt: String
+    var source: Source
+}
+
+/// One piece of text split around embedded images (used for paragraphs, list items, quotes and table cells).
+enum RichInlinePiece: Equatable {
+    case text(String)
+    case image(RichImage)
+}
 
 /// One item of a bullet or numbered list. `level` is the nesting depth (0 = outermost).
 struct RichListItem: Equatable {
@@ -17,6 +35,7 @@ struct RichListItem: Equatable {
 enum RichBlock: Equatable {
     case heading(level: Int, text: String)
     case paragraph(String)
+    case image(RichImage)
     case list([RichListItem])
     case code(language: String?, code: String)
     case quote(String)
@@ -37,8 +56,15 @@ enum RichMarkdown {
         var i = 0
 
         func flushParagraph() {
-            if !paragraph.isEmpty { blocks.append(.paragraph(paragraph.joined(separator: "\n"))) }
+            guard !paragraph.isEmpty else { return }
+            let joined = paragraph.joined(separator: "\n")
             paragraph = []
+            for piece in splitImages(in: joined) {
+                switch piece {
+                case .text(let s): blocks.append(.paragraph(s))
+                case .image(let img): blocks.append(.image(img))
+                }
+            }
         }
         func flushList() {
             if !items.isEmpty { blocks.append(.list(items)) }
@@ -257,5 +283,312 @@ enum RichMarkdown {
             indents.append(indent)
         }
         return min(indents.count - 1, 8)
+    }
+
+    // MARK: Images
+
+    private static let nonImageMediaExtensions: Set<String> = [
+        "mp4", "mov", "m4v", "webm", "mkv", "avi",
+        "mp3", "wav", "m4a", "ogg", "flac", "aac",
+        "pdf",
+    ]
+
+    /// Cheap pre-check so text without image syntax skips scanning completely.
+    static func mayContainImage(_ text: String) -> Bool {
+        text.contains("![") || text.range(of: "<img", options: .caseInsensitive) != nil
+    }
+
+    /// Splits `text` around embedded markdown images (`![alt](dest)`), linked images (`[![alt](dest)](link)`),
+    /// and HTML `<img ...>` tags, skipping inline backtick code spans and escaped `\![` markers.
+    /// Non-image destinations (videos, relative paths, `t3-context://`, templates) stay in text untouched.
+    static func splitImages(in text: String) -> [RichInlinePiece] {
+        guard mayContainImage(text) else { return [.text(text)] }
+
+        var pieces: [RichInlinePiece] = []
+        var textStart = text.startIndex
+        var foundImage = false
+        var i = text.startIndex
+
+        func flushText(upTo end: String.Index) {
+            let chunk = text[textStart..<end].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !chunk.isEmpty { pieces.append(.text(chunk)) }
+        }
+
+        while i < text.endIndex {
+            let c = text[i]
+            if c == "`" {
+                i = advancePastCodeSpan(in: text, from: i)
+                continue
+            }
+            if c == "\\" {
+                let next = text.index(after: i)
+                i = next < text.endIndex ? text.index(after: next) : next
+                continue
+            }
+            if c == "[", let linked = parseLinkedImage(in: text, from: i) {
+                flushText(upTo: i)
+                pieces.append(.image(linked.image))
+                foundImage = true
+                i = linked.end
+                textStart = i
+                continue
+            }
+            if c == "!", let parsed = parseMarkdownImage(in: text, from: i) {
+                flushText(upTo: i)
+                pieces.append(.image(parsed.image))
+                foundImage = true
+                i = parsed.end
+                textStart = i
+                continue
+            }
+            if c == "<", let html = parseHTMLImage(in: text, from: i) {
+                flushText(upTo: i)
+                pieces.append(.image(html.image))
+                foundImage = true
+                i = html.end
+                textStart = i
+                continue
+            }
+            i = text.index(after: i)
+        }
+
+        guard foundImage else { return [.text(text)] }
+        flushText(upTo: text.endIndex)
+        return pieces
+    }
+
+    /// Resolves a raw image destination string (local absolute/`~`/`file://` image path or `http(s)` URL) to a `RichImage.Source`.
+    static func imageSource(from raw: String) -> RichImage.Source? {
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return nil }
+
+        let dest: String
+        if trimmed.hasPrefix("<") {
+            guard let close = trimmed.firstIndex(of: ">") else { return nil }
+            let afterOpen = trimmed.index(after: trimmed.startIndex)
+            dest = String(trimmed[afterOpen..<close]).trimmingCharacters(in: .whitespaces)
+            let tail = trimmed[trimmed.index(after: close)...].trimmingCharacters(in: .whitespaces)
+            if !tail.isEmpty, !isQuotedTitle(tail) { return nil }
+        } else {
+            dest = stripOptionalTitle(trimmed)
+        }
+        guard !dest.isEmpty else { return nil }
+
+        let lower = dest.lowercased()
+        if lower.hasPrefix("https://") || lower.hasPrefix("http://") {
+            guard !dest.contains(where: \.isWhitespace),
+                  let url = URL(string: dest),
+                  let host = url.host, !host.isEmpty else { return nil }
+            let ext = url.pathExtension.lowercased()
+            if !ext.isEmpty, nonImageMediaExtensions.contains(ext) { return nil }
+            return .remote(url)
+        }
+
+        if lower.hasPrefix("file://") {
+            let url: URL?
+            if let direct = URL(string: dest), direct.isFileURL {
+                url = direct
+            } else {
+                let encoded = dest.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed)
+                url = encoded.flatMap(URL.init(string:)).flatMap { $0.isFileURL ? $0 : nil }
+            }
+            guard let url, isSupportedLocalImage(url) else { return nil }
+            return .local(url)
+        }
+
+        if dest.hasPrefix("/") || dest.hasPrefix("~/") {
+            let expanded = dest.hasPrefix("~/") ? (dest as NSString).expandingTildeInPath : dest
+            var url = URL(fileURLWithPath: expanded)
+            if !FileManager.default.fileExists(atPath: url.path),
+               expanded.contains("%"),
+               let decoded = expanded.removingPercentEncoding,
+               decoded != expanded {
+                let decodedURL = URL(fileURLWithPath: decoded)
+                if FileManager.default.fileExists(atPath: decodedURL.path) || isSupportedLocalImage(decodedURL) {
+                    url = decodedURL
+                }
+            }
+            guard isSupportedLocalImage(url) else { return nil }
+            return .local(url)
+        }
+
+        return nil
+    }
+
+    static func isSupportedLocalImage(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return false }
+        return type.conforms(to: .image)
+    }
+
+    private static func advancePastCodeSpan(in text: String, from start: String.Index) -> String.Index {
+        var openEnd = start
+        var run = 0
+        while openEnd < text.endIndex, text[openEnd] == "`" {
+            openEnd = text.index(after: openEnd)
+            run += 1
+        }
+        var j = openEnd
+        while j < text.endIndex {
+            if text[j] == "`" {
+                var closeEnd = j
+                var closeRun = 0
+                while closeEnd < text.endIndex, text[closeEnd] == "`" {
+                    closeEnd = text.index(after: closeEnd)
+                    closeRun += 1
+                }
+                if closeRun == run { return closeEnd }
+                j = closeEnd
+            } else {
+                j = text.index(after: j)
+            }
+        }
+        return openEnd
+    }
+
+    /// Parses `[![alt](imgDest)](linkDest)` when `imgDest` is a valid image source.
+    private static func parseLinkedImage(in text: String, from start: String.Index) -> (image: RichImage, end: String.Index)? {
+        let afterOpen = text.index(after: start)
+        guard afterOpen < text.endIndex, text[afterOpen] == "!" else { return nil }
+        guard let inner = parseMarkdownImage(in: text, from: afterOpen) else { return nil }
+        guard inner.end < text.endIndex, text[inner.end] == "]" else { return nil }
+        let afterCloseBracket = text.index(after: inner.end)
+        guard afterCloseBracket < text.endIndex, text[afterCloseBracket] == "(" else { return nil }
+        guard let closeParen = matchingParen(in: text, from: afterCloseBracket) else { return nil }
+        return (inner.image, text.index(after: closeParen))
+    }
+
+    /// Parses `![alt](dest)` on a single line when `dest` resolves to a valid image source.
+    private static func parseMarkdownImage(in text: String, from start: String.Index) -> (image: RichImage, end: String.Index)? {
+        let openBracket = text.index(after: start)
+        guard openBracket < text.endIndex, text[openBracket] == "[" else { return nil }
+
+        // Scan alt text up to matching `]` on the same line.
+        var j = text.index(after: openBracket)
+        var bracketDepth = 1
+        while j < text.endIndex {
+            let ch = text[j]
+            if ch == "\n" || ch == "\r" { return nil }
+            if ch == "\\" {
+                let next = text.index(after: j)
+                j = next < text.endIndex ? text.index(after: next) : next
+                continue
+            }
+            if ch == "[" { bracketDepth += 1 }
+            else if ch == "]" {
+                bracketDepth -= 1
+                if bracketDepth == 0 { break }
+            }
+            j = text.index(after: j)
+        }
+        guard j < text.endIndex, bracketDepth == 0 else { return nil }
+        let alt = String(text[text.index(after: openBracket)..<j])
+
+        let openParen = text.index(after: j)
+        guard openParen < text.endIndex, text[openParen] == "(" else { return nil }
+        guard let closeParen = matchingParen(in: text, from: openParen) else { return nil }
+        let rawDest = String(text[text.index(after: openParen)..<closeParen])
+        guard let source = imageSource(from: rawDest) else { return nil }
+        return (RichImage(alt: alt, source: source), text.index(after: closeParen))
+    }
+
+    /// Finds the closing `)` for `(` at `openParen` on the same line, respecting `<...>`, quoted titles and balanced `(...)`.
+    private static func matchingParen(in text: String, from openParen: String.Index) -> String.Index? {
+        var j = text.index(after: openParen)
+        var depth = 1
+        var seenNonSpace = false
+        var prevWasSpace = false
+        var inAngle = false
+        var quote: Character?
+        while j < text.endIndex {
+            let ch = text[j]
+            if ch == "\n" || ch == "\r" { return nil }
+            if ch == "\\" {
+                let next = text.index(after: j)
+                j = next < text.endIndex ? text.index(after: next) : next
+                seenNonSpace = true
+                prevWasSpace = false
+                continue
+            }
+            if let q = quote {
+                if ch == q { quote = nil }
+            } else if inAngle {
+                if ch == ">" { inAngle = false }
+            } else {
+                if !seenNonSpace && ch == "<" {
+                    inAngle = true
+                } else if prevWasSpace && (ch == "\"" || ch == "'") {
+                    quote = ch
+                } else if ch == "(" {
+                    depth += 1
+                } else if ch == ")" {
+                    depth -= 1
+                    if depth == 0 { return j }
+                }
+            }
+            if ch == " " || ch == "\t" {
+                prevWasSpace = true
+            } else {
+                seenNonSpace = true
+                prevWasSpace = false
+            }
+            j = text.index(after: j)
+        }
+        return nil
+    }
+
+    /// Parses `<img ... src="..." ...>` when `src` resolves to a valid image source.
+    private static func parseHTMLImage(in text: String, from start: String.Index) -> (image: RichImage, end: String.Index)? {
+        let rest = text[start...]
+        guard rest.count >= 5 else { return nil }
+        let prefix = rest.prefix(4).lowercased()
+        guard prefix == "<img" else { return nil }
+        let afterTag = text.index(start, offsetBy: 4)
+        guard afterTag < text.endIndex, text[afterTag].isWhitespace || text[afterTag] == "/" else { return nil }
+
+        var j = afterTag
+        var quote: Character?
+        while j < text.endIndex {
+            let ch = text[j]
+            if let q = quote {
+                if ch == q { quote = nil }
+            } else if ch == "\"" || ch == "'" {
+                quote = ch
+            } else if ch == ">" {
+                break
+            }
+            j = text.index(after: j)
+        }
+        guard j < text.endIndex, text[j] == ">" else { return nil }
+        let tag = String(text[start...j])
+        guard let src = PRBody.attribute("src", in: tag).map(PRBody.decodeEntities),
+              let source = imageSource(from: src) else { return nil }
+        let alt = PRBody.attribute("alt", in: tag).map(PRBody.decodeEntities) ?? ""
+        return (RichImage(alt: alt, source: source), text.index(after: j))
+    }
+
+    private static func isQuotedTitle(_ s: String) -> Bool {
+        guard s.count >= 2, let first = s.first, let last = s.last else { return false }
+        return (first == "\"" && last == "\"") || (first == "'" && last == "'")
+    }
+
+    private static func stripOptionalTitle(_ s: String) -> String {
+        guard let last = s.last, last == "\"" || last == "'", s.count >= 3 else { return s }
+        var idx = s.index(before: s.endIndex)
+        while idx > s.startIndex {
+            idx = s.index(before: idx)
+            if s[idx] == last {
+                // Skip escaped quote.
+                if idx > s.startIndex, s[s.index(before: idx)] == "\\" { continue }
+                if idx > s.startIndex {
+                    let prev = s[s.index(before: idx)]
+                    if prev == " " || prev == "\t" {
+                        return String(s[..<idx]).trimmingCharacters(in: .whitespaces)
+                    }
+                }
+                break
+            }
+        }
+        return s
     }
 }

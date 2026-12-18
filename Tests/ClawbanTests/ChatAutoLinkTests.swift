@@ -112,6 +112,8 @@ final class ChatAutoLinkTests: XCTestCase {
         for s in ["run `PLA-1868` and `fix #26209`",
                   "[PLA-1868](https://linear.app/x/issue/PLA-1868)",
                   "[the PR #26209](https://example.com)",
+                  "![PLA-1868](/tmp/PLA-1868/shot.png)",
+                  #"<img src="https://github.com/vitalizecare/web-app/pull/26209" alt="PLA-1868">"#,
                   "<https://github.com/vitalizecare/web-app/pull/26209#issuecomment-123456>",
                   "[PLA-1868](clawban://card/\(UUID().uuidString))"] {
             XCTAssertEqual(ChatAutoLink.link(s, index: index), s, s)

@@ -155,6 +155,70 @@ final class MateTranscriptTests: XCTestCase {
         XCTAssertEqual(MateAttachments.messageText("  ", images: []), "")
     }
 
+    func testUserMessageT3ContextImagesAreDedupedAndCleaned() {
+        // Real T3 payload shape: both `attachments` and `context.records` carry the image, and `text` embeds a
+        // `t3-context://v1/image/<contextId>` markdown marker.
+        let bothPayload = """
+        {
+          "type": "user_message",
+          "createdBy": "user",
+          "text": "what this part\\n![IMG_4901.png](t3-context://v1/image/ctx-1)",
+          "context": {
+            "version": 1,
+            "records": [{
+              "contextId": "ctx-1",
+              "kind": "image",
+              "attachmentId": "att-1",
+              "name": "IMG_4901.png",
+              "mimeType": "image/png"
+            }]
+          },
+          "attachments": [{
+            "type": "image",
+            "id": "att-1",
+            "name": "IMG_4901.png",
+            "mimeType": "image/png"
+          }]
+        }
+        """
+        let bothRow = T3TurnItemRow(turn_item_id: "u1", ordinal: 1, type: "user_message", status: "completed",
+                                    updated_at: "2026-12-18T15:00:00Z", payload_json: bothPayload)
+        guard case .message(true, let text1, let imgs1, false)? = MateTranscript.item(from: bothRow)?.kind else {
+            return XCTFail("expected user message")
+        }
+        XCTAssertEqual(text1, "what this part")
+        XCTAssertEqual(imgs1.map(\.id), ["att-1"])
+        XCTAssertEqual(imgs1.first?.name, "IMG_4901.png")
+
+        // When `attachments` is empty but `context.records` resolves the `t3-context://` marker, attach it.
+        let contextOnlyPayload = """
+        {
+          "type": "user_message",
+          "createdBy": "user",
+          "text": "check this\\n\\n![shot.jpg](t3-context://v1/image/ctx-2)",
+          "context": {
+            "version": 1,
+            "records": [{
+              "contextId": "ctx-2",
+              "kind": "image",
+              "attachmentId": "att-2",
+              "name": "shot.jpg",
+              "mimeType": "image/jpeg"
+            }]
+          },
+          "attachments": []
+        }
+        """
+        let ctxRow = T3TurnItemRow(turn_item_id: "u2", ordinal: 2, type: "user_message", status: "completed",
+                                   updated_at: "2026-12-18T15:01:00Z", payload_json: contextOnlyPayload)
+        guard case .message(true, let text2, let imgs2, false)? = MateTranscript.item(from: ctxRow)?.kind else {
+            return XCTFail("expected user message")
+        }
+        XCTAssertEqual(text2, "check this")
+        XCTAssertEqual(imgs2.map(\.id), ["att-2"])
+        XCTAssertTrue(imgs2.first?.url.path.hasSuffix(".t3/userdata/attachments/att-2.jpg") == true)
+    }
+
     func testRunState() {
         XCTAssertEqual(MateTranscript.runState(latestRunStatus: nil, items: []), .idle)
         XCTAssertEqual(MateTranscript.runState(latestRunStatus: "running", items: []), .running)

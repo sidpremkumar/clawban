@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Clawban
 
@@ -154,9 +156,199 @@ final class MarkdownRichTests: XCTestCase {
     }
 
     func testStreamingPrefixesNeverCrash() {
-        let text = "# T\n- a\n  1) b\n```py\nx = 1\n```\n> q\n---\n**x**"
+        let text = "# T\n- a\n  1) b\n```py\nx = 1\n```\n> q\n---\n**x**\n![Shot](/tmp/a.png)\n<img src=\"/tmp/b.png\" alt=\"B\">"
         for n in 0...text.count {
             _ = RichMarkdown.parse(String(text.prefix(n)))
         }
+    }
+
+    func testStandaloneAndAdjacentLocalImages() {
+        let text = """
+        **1. Shipping Yard**:
+
+        ![Shipping Yard](/tmp/yard-shots/yard.png)
+
+        Caption line
+        ![Board toolbar](/tmp/yard-shots/board-toolbar.png)
+        After line
+        """
+        XCTAssertEqual(RichMarkdown.parse(text), [
+            .paragraph("**1. Shipping Yard**:"),
+            .image(RichImage(alt: "Shipping Yard", source: .local(URL(fileURLWithPath: "/tmp/yard-shots/yard.png")))),
+            .paragraph("Caption line"),
+            .image(RichImage(alt: "Board toolbar", source: .local(URL(fileURLWithPath: "/tmp/yard-shots/board-toolbar.png")))),
+            .paragraph("After line"),
+        ])
+    }
+
+    func testLocalPathVariantsSpacesParensQuotesAndFileURL() {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let samples: [(String, String, String)] = [
+            ("![Shot](file:///tmp/my%20shot.png)", "Shot", "/tmp/my shot.png"),
+            ("![Home](~/Desktop/shot.webp)", "Home", "\(home)/Desktop/shot.webp"),
+            ("![Angle](</tmp/with spaces/shot.png> \"Caption\")", "Angle", "/tmp/with spaces/shot.png"),
+            ("![Parens](/tmp/Tanner's Shots/Screenshot (1).png)", "Parens", "/tmp/Tanner's Shots/Screenshot (1).png"),
+            ("![Encoded](/tmp/my%20folder/pic.jpeg)", "Encoded", "/tmp/my folder/pic.jpeg"),
+            ("![Titled](/tmp/a.png 'My title')", "Titled", "/tmp/a.png"),
+            ("![SVG](/tmp/diagram.svg)", "SVG", "/tmp/diagram.svg"),
+        ]
+        for (md, alt, expectedPath) in samples {
+            XCTAssertEqual(
+                RichMarkdown.parse(md),
+                [.image(RichImage(alt: alt, source: .local(URL(fileURLWithPath: expectedPath))))],
+                md
+            )
+        }
+    }
+
+    func testRemoteLinkedAndHTMLImages() {
+        let url1 = URL(string: "https://github.com/user-attachments/assets/abc-123")!
+        let url2 = URL(string: "https://github.com/org/repo/blob/clawban-assets/pr-1/shot.png?raw=true")!
+        let md = """
+        [![Badge](\(url1.absoluteString))](https://github.com/org/repo)
+
+        <img width="400" alt="Before &amp; After" src="\(url2.absoluteString)">
+
+        <img src="/tmp/local.png" alt="Local">
+        """
+        XCTAssertEqual(RichMarkdown.parse(md), [
+            .image(RichImage(alt: "Badge", source: .remote(url1))),
+            .image(RichImage(alt: "Before & After", source: .remote(url2))),
+            .image(RichImage(alt: "Local", source: .local(URL(fileURLWithPath: "/tmp/local.png")))),
+        ])
+    }
+
+    func testMultipleImagesOnOneLineAndInlineWithText() {
+        let md = "Before ![a](/tmp/a.png) middle ![b](/tmp/b.png) after"
+        XCTAssertEqual(RichMarkdown.parse(md), [
+            .paragraph("Before"),
+            .image(RichImage(alt: "a", source: .local(URL(fileURLWithPath: "/tmp/a.png")))),
+            .paragraph("middle"),
+            .image(RichImage(alt: "b", source: .local(URL(fileURLWithPath: "/tmp/b.png")))),
+            .paragraph("after"),
+        ])
+    }
+
+    func testNonImagesCodeSpansAndFencesStayText() {
+        let nonImages = [
+            "![Explainer](/Users/me/video.mp4)",
+            "![Clip](/tmp/demo.mov)",
+            "![Audio](/tmp/voice.mp3)",
+            "![Doc](/tmp/spec.pdf)",
+            "![NoExt](/tmp/somefile)",
+            "![RemoteVideo](https://example.com/demo.mp4)",
+            "![Relative](./shot.png)",
+            "![Placeholder](...)",
+            "![Context](t3-context://v1/image/abc)",
+            "Inline code `![Shot](/tmp/a.png)` and ``![Shot](/tmp/b.png)`` stays literal.",
+            #"Escaped \![Shot](/tmp/a.png) stays literal."#,
+            "Inline `<img src=\"/tmp/a.png\">` stays literal.",
+        ]
+        for s in nonImages {
+            XCTAssertEqual(RichMarkdown.parse(s), [.paragraph(s)], s)
+        }
+
+        let fenced = "```md\n![Shot](/tmp/a.png)\n```"
+        XCTAssertEqual(RichMarkdown.parse(fenced), [.code(language: "md", code: "![Shot](/tmp/a.png)")])
+    }
+
+    func testImagesInTableCellsAndListsSplitCleanly() {
+        let pieces = RichMarkdown.splitImages(in: "![Before](/tmp/before.png)")
+        XCTAssertEqual(pieces, [.image(RichImage(alt: "Before", source: .local(URL(fileURLWithPath: "/tmp/before.png"))))])
+    }
+}
+
+@MainActor
+final class ChatMarkdownImageTests: XCTestCase {
+    private var dir: URL!
+    private var window: NSWindow!
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("chat-img-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() {
+        window?.orderOut(nil)
+        window?.contentView = nil
+        window = nil
+        try? FileManager.default.removeItem(at: dir)
+        super.tearDown()
+    }
+
+    private func writePNG(to url: URL, width: Int, height: Int, color: NSColor) throws {
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: width,
+            pixelsHigh: height,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else { throw XCTSkip("couldn't create bitmap rep") }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        color.setFill()
+        NSBezierPath.fill(NSRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let png = rep.representation(using: .png, properties: [:]) else {
+            throw XCTSkip("couldn't encode png")
+        }
+        try png.write(to: url)
+    }
+
+    func testLocalImageCacheDecodesPNGSVGAndRefreshesOnModification() async throws {
+        let pngURL = dir.appendingPathComponent("shot.png")
+        try writePNG(to: pngURL, width: 64, height: 32, color: .systemBlue)
+
+        let first = await ChatLocalImageCache.shared.load(pngURL, maxPixel: 512)
+        XCTAssertNotNil(first)
+        XCTAssertEqual(first?.size.width, 64)
+        XCTAssertEqual(first?.size.height, 32)
+        XCTAssertNotNil(ChatLocalImageCache.shared.cached(pngURL, maxPixel: 512))
+
+        // Overwrite with a different size and bump mtime: cache reloads the new image.
+        try writePNG(to: pngURL, width: 120, height: 40, color: .systemRed)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(5)], ofItemAtPath: pngURL.path)
+        let updated = await ChatLocalImageCache.shared.load(pngURL, maxPixel: 512)
+        XCTAssertEqual(updated?.size.width, 120)
+        XCTAssertEqual(updated?.size.height, 40)
+
+        // SVG fallback (ImageIO returns nil for thumbnail, NSImage decodes it).
+        let svgURL = dir.appendingPathComponent("icon.svg")
+        try #"<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><rect width="30" height="20" fill="green"/></svg>"#
+            .write(to: svgURL, atomically: true, encoding: .utf8)
+        let svg = await ChatLocalImageCache.shared.load(svgURL, maxPixel: 512)
+        XCTAssertNotNil(svg)
+
+        // Missing file returns nil.
+        let missing = await ChatLocalImageCache.shared.load(dir.appendingPathComponent("missing.png"), maxPixel: 512)
+        XCTAssertNil(missing)
+    }
+
+    func testMarkdownMessageWithLocalImagesAndTableLaysOutCleanly() throws {
+        let aURL = dir.appendingPathComponent("a.png")
+        let bURL = dir.appendingPathComponent("b.png")
+        try writePNG(to: aURL, width: 160, height: 100, color: .systemTeal)
+        try writePNG(to: bURL, width: 160, height: 100, color: .systemOrange)
+
+        let md = """
+        Here is the shot:
+
+        ![Shot A](\(aURL.path))
+
+        | Before | After |
+        |---|---|
+        | ![A](\(aURL.path)) | ![B](\(bURL.path)) |
+        """
+        let host = NSHostingView(rootView: MarkdownMessageText(text: md).frame(width: 440))
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 600),
+                          styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(host.fittingSize.height, 80)
     }
 }
