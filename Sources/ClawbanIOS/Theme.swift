@@ -73,3 +73,21 @@ extension View {
             .overlay(RoundedRectangle(cornerRadius: radius).stroke(Theme.border, lineWidth: 0.5))
     }
 }
+
+/// A chat message: yours on the right in blue, the mate's or agent's on the left.
+struct ChatBubble: View {
+    let message: ChatMessage
+
+    var body: some View {
+        HStack {
+            if message.fromUser { Spacer(minLength: 40) }
+            Text(message.text)
+                .font(.system(size: 14)).foregroundStyle(Theme.text)
+                .padding(.horizontal, 12).padding(.vertical, 9)
+                .background(message.fromUser ? Theme.userBubble : Theme.card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14)
+                    .stroke(message.fromUser ? .clear : Theme.border, lineWidth: 0.5))
+            if !message.fromUser { Spacer(minLength: 40) }
+        }
+    }
+}

@@ -4,7 +4,38 @@ enum BoardSection: String, CaseIterable {
     case pinned = "Pinned", work = "Work", personal = "Personal"
 }
 
+/// A board's kanban columns, left to right.
+enum Column: String, CaseIterable, Identifiable {
+    case backlog = "Backlog", working = "Working", needsYou = "Needs you", review = "Review", done = "Done"
+    var id: Self { self }
+
+    var tint: Color {
+        switch self {
+        case .backlog: Theme.label
+        case .working: Theme.working
+        case .needsYou: Theme.needsYou
+        case .review: Theme.accent
+        case .done: Theme.green
+        }
+    }
+}
+
+/// What the Yard shows for a card: waiting on you (a question or a review) or an agent working. Nil when it's
+/// in Backlog or Done.
 enum ItemState { case waiting, working }
+
+struct PullRequest {
+    let number: Int
+    let additions: Int
+    let deletions: Int
+    let files: Int
+    var checksPass = true
+}
+
+struct AgentQuestion {
+    let prompt: String
+    let options: [String]
+}
 
 struct Board: Identifiable {
     let id: String
@@ -15,15 +46,31 @@ struct Board: Identifiable {
 
     var waitingCount: Int { items.filter { $0.state == .waiting }.count }
     var workingCount: Int { items.filter { $0.state == .working }.count }
+    func items(in column: Column) -> [WorkItem] { items.filter { $0.column == column } }
 }
 
 struct WorkItem: Identifiable {
     let id: String
     let title: String
-    let state: ItemState
-    let actionLabel: String
-    let summary: String
+    var column: Column
+    /// One line for the Yard row: the question, or what the agent is doing.
+    var summary: String
     let runtime: String
+    var priority: String? = nil
+    var pr: PullRequest? = nil
+    var question: AgentQuestion? = nil
+    /// The agent's latest message; seeds the card's chat.
+    var latest: String? = nil
+
+    var state: ItemState? {
+        switch column {
+        case .needsYou, .review: .waiting
+        case .working: .working
+        case .backlog, .done: nil
+        }
+    }
+
+    var actionLabel: String { column == .needsYou ? "Answer" : column == .review ? "Review" : "Open" }
 }
 
 struct ChatMessage: Identifiable {
@@ -35,31 +82,59 @@ struct ChatMessage: Identifiable {
 enum MockData {
     static let boards: [Board] = [
         Board(id: "clawban", name: "Clawban", color: Theme.accent, section: .pinned, items: [
-            WorkItem(id: "CLW-212", title: "Add review step to the ship flow", state: .waiting, actionLabel: "Answer",
-                     summary: "Should the review step block merging, or only warn?", runtime: "T3 Code"),
-            WorkItem(id: "CLW-208", title: "Canvas links open in the wrong board", state: .waiting, actionLabel: "Review",
-                     summary: "PR is ready: fixes the board lookup when a canvas is linked twice.", runtime: "Rex"),
-            WorkItem(id: "CLW-215", title: "Mate keeps stale context after a switch", state: .waiting, actionLabel: "Review",
-                     summary: "PR is ready: clears the thread cache on board change.", runtime: "T3 Code"),
-            WorkItem(id: "CLW-219", title: "Sparkle feed for the beta track", state: .working, actionLabel: "",
-                     summary: "Writing the appcast generator.", runtime: "Rex"),
+            WorkItem(id: "CLW-212", title: "Add review step to the ship flow", column: .needsYou,
+                     summary: "Should the review step block merging, or only warn?", runtime: "T3 Code", priority: "High",
+                     pr: PullRequest(number: 170, additions: 214, deletions: 38, files: 6),
+                     question: AgentQuestion(prompt: "Should the review step block merging, or only warn?",
+                                             options: ["Block the merge until it's reviewed",
+                                                       "Only warn, and let me merge anyway"]),
+                     latest: "I added the review step after the PR opens. Before I wire the merge gate I need to know which behaviour you want."),
+            WorkItem(id: "CLW-208", title: "Canvas links open in the wrong board", column: .review,
+                     summary: "PR is ready: fixes the board lookup when a canvas is linked twice.", runtime: "Rex",
+                     pr: PullRequest(number: 168, additions: 42, deletions: 11, files: 2),
+                     latest: "PR is up. The lookup now prefers the board the canvas was opened from. Added a test for the double link."),
+            WorkItem(id: "CLW-215", title: "Mate keeps stale context after a switch", column: .review,
+                     summary: "PR is ready: clears the thread cache on board change.", runtime: "T3 Code",
+                     pr: PullRequest(number: 172, additions: 18, deletions: 4, files: 1),
+                     latest: "Fixed: switching boards now clears the mate's thread cache. One-line change plus a test."),
+            WorkItem(id: "CLW-219", title: "Sparkle feed for the beta track", column: .working,
+                     summary: "Writing the appcast generator.", runtime: "Rex",
+                     latest: "Writing the appcast generator. Next I'll point the beta feed at it."),
+            WorkItem(id: "CLW-221", title: "Keyboard shortcuts for card moves", column: .backlog,
+                     summary: "Not started.", runtime: "T3 Code"),
+            WorkItem(id: "CLW-224", title: "Dark mode polish for the inbox", column: .backlog,
+                     summary: "Not started.", runtime: "Rex"),
+            WorkItem(id: "CLW-201", title: "Board icons in the switcher", column: .done,
+                     summary: "Merged.", runtime: "T3 Code", pr: PullRequest(number: 161, additions: 88, deletions: 12, files: 4),
+                     latest: "Merged. Icons show in the switcher and the menu bar."),
         ]),
         Board(id: "rex", name: "Rex Runtime", color: Theme.working, section: .pinned, items: [
-            WorkItem(id: "REX-31", title: "Stream tool output to the card", state: .working, actionLabel: "",
-                     summary: "Wiring the event bus.", runtime: "Rex"),
-            WorkItem(id: "REX-34", title: "Sandbox the shell tool", state: .working, actionLabel: "",
-                     summary: "Running the escape tests.", runtime: "Rex"),
+            WorkItem(id: "REX-31", title: "Stream tool output to the card", column: .working,
+                     summary: "Wiring the event bus.", runtime: "Rex", latest: "Wiring the event bus."),
+            WorkItem(id: "REX-34", title: "Sandbox the shell tool", column: .working,
+                     summary: "Running the escape tests.", runtime: "Rex", latest: "Running the escape tests."),
+            WorkItem(id: "REX-29", title: "Retry failed tool calls", column: .done,
+                     summary: "Merged.", runtime: "Rex"),
         ]),
         Board(id: "vitalize", name: "Vitalize Ops", color: Theme.green, section: .work, items: [
-            WorkItem(id: "OPS-77", title: "Rotate the staging credentials", state: .waiting, actionLabel: "Answer",
-                     summary: "Rotate now, or after tonight's deploy window?", runtime: "T3 Code"),
+            WorkItem(id: "OPS-77", title: "Rotate the staging credentials", column: .needsYou,
+                     summary: "Rotate now, or after tonight's deploy window?", runtime: "T3 Code",
+                     question: AgentQuestion(prompt: "Rotate now, or after tonight's deploy window?",
+                                             options: ["Rotate now", "After the deploy window"]),
+                     latest: "New credentials are staged. Rotating now would restart the staging API."),
         ]),
         Board(id: "studio", name: "Studio Workflows", color: Color(hex: 0x4DB8E6), section: .work, items: [
-            WorkItem(id: "STU-12", title: "Nightly digest workflow", state: .working, actionLabel: "",
-                     summary: "Drafting the digest template.", runtime: "T3 Code"),
+            WorkItem(id: "STU-12", title: "Nightly digest workflow", column: .working,
+                     summary: "Drafting the digest template.", runtime: "T3 Code", latest: "Drafting the digest template."),
         ]),
         Board(id: "personal", name: "Personal", color: Theme.needsYou, section: .personal, items: []),
         Board(id: "home", name: "House Projects", color: Theme.red, section: .personal, items: []),
+    ]
+
+    static let cardReplies = [
+        "Got it. I'll pick that up now.",
+        "On it. I'll post here when the change is pushed.",
+        "Makes sense. Updating the PR.",
     ]
 
     static let opening: [ChatMessage] = [
