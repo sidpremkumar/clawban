@@ -10,45 +10,76 @@ final class SketchRendererTests: XCTestCase {
             "edges": [["from": "a", "to": "b", "label": "then"], ["from": "b", "to": "c", "dashed": true], ["from": "c", "to": "a"]],
         ]]]
 
-    func testFlowDrawsBoxesArrowsAndEscapes() throws {
+    /// The spec the page's script receives: parsed back out of the `var s=…;` in the flow's script.
+    private func pageSpec(_ h: String) throws -> [String: Any] {
+        let start = try XCTUnwrap(h.range(of: "var s="))
+        let end = try XCTUnwrap(h.range(of: ";if(window.clawban", range: start.upperBound..<h.endIndex))
+        let data = Data(h[start.upperBound..<end.lowerBound].utf8)
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
+    func testFlowHandsTheRuntimeItsSpecAndKeepsAPlainFallback() throws {
         let h = try SketchRenderer.html(flow)
-        XCTAssertTrue(h.contains("<svg"))
-        XCTAssertEqual(h.components(separatedBy: "marker-end").count - 1, 3, "an arrow per edge, a cycle included")
-        XCTAssertTrue(h.contains("Cutover &lt;plan&gt;"))
-        XCTAssertFalse(h.contains("<plan>"))
-        XCTAssertTrue(h.contains("then") && h.contains("#FAB838"))
-        XCTAssertFalse(h.contains("<script"))
-        XCTAssertEqual(h.components(separatedBy: "class=\"nk-node\"").count - 1, 3, "a group per node, for ⌘-click")
-        XCTAssertTrue(h.contains("data-ask=\"Studio RBAC to Terraform — needs your OK on apply\""))
+        XCTAssertTrue(h.contains("clawban.diagram('#nkf0',s)"))
+        XCTAssertTrue(h.contains("Cutover &lt;plan&gt;") && !h.contains("<plan>"))
+        XCTAssertEqual(h.components(separatedBy: "<script>").count - 1, 1, "one call to the fixed runtime, no player of its own")
+        XCTAssertTrue(h.contains("<li>Studio RBAC to Terraform → Move all 36 apps (then)</li>"), "a plain list of the arrows for readers without script")
+        let spec = try pageSpec(h)
+        let nodes = try XCTUnwrap(spec["nodes"] as? [[String: Any]])
+        XCTAssertEqual(nodes.count, 3)
+        XCTAssertEqual(nodes[0]["status"] as? String, "warn", "tone warn")
+        XCTAssertEqual(nodes[1]["status"] as? String, "done", "tone good")
+        XCTAssertEqual(nodes[0]["sub"] as? String, "needs your OK on apply")
+        XCTAssertEqual((spec["edges"] as? [[String: Any]])?.count, 3, "a cycle's closing edge is kept")
     }
 
-    private func walkSpec() -> [String: Any] {
-        ["blocks": [[
-            "type": "flow",
-            "nodes": [["id": "b", "label": "Browser"], ["id": "g", "label": "Gateway"], ["id": "o", "label": "Orders"]],
-            "edges": [["from": "b", "to": "g"], ["from": "g", "to": "o"]],
-            "steps": [["from": "b", "to": "g", "say": "POST <orders>", "payload": "{\"cart\":1}"],
-                      ["from": "g", "to": "o", "say": "Forward"],
-                      ["node": "o", "say": "Orders owns it"],
-                      ["from": "g", "to": "nope", "say": "dropped"], ["from": "b", "to": "g"], ["node": "zzz", "say": "dropped too"]],
-        ]]]
+    func testFlowTakesStatusDetailGroupsAndHostileText() throws {
+        let h = try SketchRenderer.html(["blocks": [[
+            "type": "flow", "direction": "tb", "legend": ["done": "live already", "bogus": "x"],
+            "nodes": [["id": "a", "label": "</script><b>A", "status": "running", "detail": "Reads <!-- the topic", "group": "Prod"],
+                      ["id": "b", "label": "B", "status": "nonsense"], ["id": "a", "label": "dup"]],
+            "edges": [["from": "a", "to": "b", "live": true], ["from": "a", "to": "gone"]],
+        ]]])
+        XCTAssertEqual(h.components(separatedBy: "</script>").count - 1, 1, "spec text can't close the script early")
+        XCTAssertFalse(h.contains("<!--"))
+        let spec = try pageSpec(h)
+        let nodes = try XCTUnwrap(spec["nodes"] as? [[String: Any]])
+        XCTAssertEqual(nodes.count, 2, "a repeated id is ignored")
+        XCTAssertEqual(nodes[0]["label"] as? String, "</script><b>A")
+        XCTAssertEqual(nodes[0]["status"] as? String, "running")
+        XCTAssertEqual(nodes[0]["group"] as? String, "Prod")
+        XCTAssertNil(nodes[1]["status"])
+        XCTAssertEqual((spec["edges"] as? [[String: Any]])?.count, 1, "an edge to nowhere is dropped")
+        XCTAssertEqual(spec["direction"] as? String, "TB")
+        XCTAssertEqual((spec["legend"] as? [String: String]), ["done": "live already"])
     }
 
-    func testStepsAddAWalkthroughBarAndPlayer() throws {
-        let h = try SketchRenderer.html(walkSpec())
-        XCTAssertTrue(h.contains("data-walk") && h.contains("class=\"nk-walk\" hidden"))
-        XCTAssertEqual(h.components(separatedBy: "<li").count - 1, 3, "unknown ids and steps without `say` are dropped")
-        XCTAssertEqual(h.components(separatedBy: "class=\"nk-badge\"").count - 1, 2, "a number on each walked arrow")
-        XCTAssertTrue(h.contains("data-from=\"b\" data-to=\"g\"") && h.contains("data-id=\"o\""))
-        XCTAssertTrue(h.contains("POST &lt;orders&gt;") && !h.contains("<orders>"), "spec text is escaped")
-        XCTAssertEqual(h.components(separatedBy: "<script>").count - 1, 1)
-        XCTAssertTrue(h.contains("nk-arrow-on"))
-        XCTAssertTrue(h.contains("filterUnits=\"userSpaceOnUse\""), "a one-row flow's flat arrows still draw (a zero-height box has no filter region)")
+    func testStepsKeepOnlyWalkableOnes() throws {
+        let spec = try pageSpec(try SketchRenderer.html([
+            "blocks": [[
+                "type": "flow",
+                "nodes": [["id": "b", "label": "Browser"], ["id": "g", "label": "Gateway"], ["id": "o", "label": "Orders"]],
+                "edges": [["from": "b", "to": "g"], ["from": "g", "to": "o"]],
+                "steps": [["from": "b", "to": "g", "say": "POST /orders", "payload": "{\"cart\":1}"],
+                          ["from": "g", "to": "o", "say": "Forward"],
+                          ["node": "o", "say": "Orders owns it"],
+                          ["from": "g", "to": "nope", "say": "dropped"], ["from": "b", "to": "g"], ["node": "zzz", "say": "dropped too"]],
+            ]]]))
+        let steps = try XCTUnwrap(spec["steps"] as? [[String: Any]])
+        XCTAssertEqual(steps.count, 3, "unknown ids and steps without `say` are dropped")
+        XCTAssertEqual(steps[0]["payload"] as? String, "{\"cart\":1}")
+        XCTAssertEqual(steps[2]["node"] as? String, "o")
     }
 
-    func testNoStepsMeansNoScript() throws {
-        let h = try SketchRenderer.html(flow)
-        XCTAssertFalse(h.contains("<script") || h.contains("data-walk") || h.contains("nk-walk\""))
+    func testNoStepsMeansNoStepsKey() throws {
+        XCTAssertNil(try pageSpec(try SketchRenderer.html(flow))["steps"])
+    }
+
+    func testBigFlowsAreAllowed() throws {
+        let nodes = (0..<40).map { ["id": "n\($0)", "label": "Node \($0)"] }
+        let edges = (1..<40).map { ["from": "n\($0 - 1)", "to": "n\($0)"] }
+        let spec = try pageSpec(try SketchRenderer.html(["blocks": [["type": "flow", "nodes": nodes, "edges": edges]]]))
+        XCTAssertEqual((spec["nodes"] as? [Any])?.count, 40)
     }
 
     func testOtherBlocks() throws {

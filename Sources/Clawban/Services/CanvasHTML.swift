@@ -85,6 +85,7 @@ enum CanvasHTML {
         .callout.ok{border-color:var(--green);background:rgba(77,204,133,.08);color:var(--text)}
         svg text{font-family:var(--font)}.cb-chart{width:100%}.cb-legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--dim);margin-top:6px}
         .cb-legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:5px}
+        \(CanvasFlow.css)
         .cb-empty{color:var(--faint);font-size:12px;padding:14px 0;text-align:center}
         .cb-skel{position:relative;overflow:hidden;border-radius:8px;background:var(--subtle);min-height:var(--h,120px)}
         .cb-skel::after{content:"";position:absolute;top:0;right:0;bottom:0;left:0;transform:translateX(-100%);background:linear-gradient(90deg,transparent,rgba(127,127,127,.18),transparent);animation:cb-shimmer 1.3s ease-in-out infinite}
@@ -205,25 +206,8 @@ enum CanvasHTML {
     cb.chart.donut=function(target,items,o){var t=el(target);o=o||{};if(!t)return;if(items==null)return skel(t,o.height||160);var tot=(items||[]).reduce(function(a,i){return a+i.value},0);if(!tot)return empty(t);
       var r=52,c=2*Math.PI*r,off=0,g='';items.forEach(function(it,i){var f=it.value/tot*c;g+='<circle cx="70" cy="70" r="'+r+'" fill="none" stroke="'+(it.color||PAL[i%PAL.length])+'" stroke-width="16" stroke-dasharray="'+f+' '+(c-f)+'" stroke-dashoffset="'+(-off)+'" transform="rotate(-90 70 70)"/>';off+=f});
       t.innerHTML='<div class="row" style="gap:18px"><svg width="140" height="140" viewBox="0 0 140 140">'+g+'<text x="70" y="75" text-anchor="middle" font-size="20" font-weight="650" style="fill:var(--text)">'+esc(o.center!=null?o.center:num(tot))+'</text></svg><div>'+items.map(function(it,i){return'<div style="font-size:12px;margin:3px 0"><i style="display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:7px;background:'+(it.color||PAL[i%PAL.length])+'"></i>'+esc(it.label)+' <span class="dim mono">'+num(it.value)+'</span></div>'}).join('')+'</div></div>'};
-    // diagram(el, {nodes:[{id,label,status?,detail?}], edges:[[from,to,label?]], direction:'LR'|'TB'})
-    var SC={done:'#4DCC85',running:'#5C85FF',review:'#B37AFA',todo:'var(--dim)',blocked:'#F56161',warn:'#FAB838'};
-    cb.diagram=function(target,spec){var t=el(target);if(!t)return;var nodes=spec.nodes||[],edges=spec.edges||[],lr=(spec.direction||'LR')!=='TB';
-      if(!nodes.length)return empty(t,'Empty diagram');var by={};nodes.forEach(function(n){by[n.id]=n;n._in=[];n._out=[];n._l=0});
-      edges.forEach(function(e){if(by[e[0]]&&by[e[1]]){by[e[0]]._out.push(e[1]);by[e[1]]._in.push(e[0])}});
-      for(var pass=0;pass<nodes.length;pass++){var ch=false;nodes.forEach(function(n){n._in.forEach(function(p){if(by[p]._l+1>n._l&&by[p]._l<nodes.length){n._l=by[p]._l+1;ch=true}})});if(!ch)break}
-      var layers=[];nodes.forEach(function(n){(layers[n._l]=layers[n._l]||[]).push(n)});layers=layers.filter(Boolean);
-      var NW=function(n){return Math.max(96,Math.min(220,String(n.label||n.id).length*7+28))},NH=40,GX=lr?(edges.some(function(e){return e[2]})?120:64):28,GY=lr?18:54,pos={},W=0,H=0;
-      layers.forEach(function(L,li){var x=0;if(lr){var mw=Math.max.apply(null,L.map(NW));var px=0;for(var k=0;k<li;k++)px+=Math.max.apply(null,layers[k].map(NW))+GX;L.forEach(function(n,i){pos[n.id]={x:px,y:i*(NH+GY),w:mw,h:NH}});W=Math.max(W,px+mw);H=Math.max(H,L.length*(NH+GY)-GY)}
-        else{var tw=L.reduce(function(a,n){return a+NW(n)+GX},-GX),cx=0;L.forEach(function(n){pos[n.id]={x:cx,y:li*(NH+GY),w:NW(n),h:NH};cx+=NW(n)+GX});W=Math.max(W,tw);H=Math.max(H,li*(NH+GY)+NH)}});
-      var pad=14,g='<defs><marker id="cba" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--dim)"/></marker></defs>';
-      edges.forEach(function(e){var a=pos[e[0]],b=pos[e[1]];if(!a||!b)return;var x1,y1,x2,y2,d;
-        if(lr){x1=a.x+a.w;y1=a.y+a.h/2;x2=b.x;y2=b.y+b.h/2;var m=(x1+x2)/2;d='M'+x1+' '+y1+' C'+m+' '+y1+' '+m+' '+y2+' '+x2+' '+y2}
-        else{x1=a.x+a.w/2;y1=a.y+a.h;x2=b.x+b.w/2;y2=b.y;var m2=(y1+y2)/2;d='M'+x1+' '+y1+' C'+x1+' '+m2+' '+x2+' '+m2+' '+x2+' '+y2}
-        g+='<path d="'+d+'" fill="none" style="stroke:var(--line2)" stroke-width="1.4" marker-end="url(#cba)" transform="translate('+pad+' '+pad+')"/>';
-        if(e[2])g+='<text x="'+((x1+x2)/2+pad)+'" y="'+((y1+y2)/2+pad-4)+'" text-anchor="middle" font-size="10" style="fill:var(--dim)">'+esc(e[2])+'</text>'});
-      nodes.forEach(function(n){var p=pos[n.id],c=SC[n.status]||'var(--faint)',lab=String(n.label||n.id);
-        g+='<g transform="translate('+(p.x+pad)+' '+(p.y+pad)+')"><title>'+esc(n.detail||lab)+'</title><rect width="'+p.w+'" height="'+p.h+'" rx="9" style="fill:var(--panel);stroke:'+c+'" stroke-width="1.4"/><circle cx="12" cy="'+p.h/2+'" r="3.5" style="fill:'+c+'"/><text x="24" y="'+(p.h/2+4)+'" font-size="12" style="fill:var(--text)">'+esc(lab.length>30?lab.slice(0,29)+'…':lab)+'</text></g>'});
-      t.innerHTML='<svg class="cb-chart" style="max-width:'+(W+pad*2)+'px" viewBox="0 0 '+(W+pad*2)+' '+(H+pad*2)+'">'+g+'</svg>'};
+    // diagram(el, spec): the interactive flow in CanvasFlow.swift
+    \#(CanvasFlow.script)
     })();
     """#
 }

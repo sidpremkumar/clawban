@@ -214,14 +214,89 @@ final class MateCanvasTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(300))
         let svgs = try await web.evaluateJavaScript("document.querySelectorAll('svg').length") as? Int
         XCTAssertEqual(svgs, 2, "The diagram and the chart both drew")
-        let rects = try await web.evaluateJavaScript("document.querySelectorAll('#d rect').length") as? Int
-        XCTAssertEqual(rects, 2)
+        let cards = try await web.evaluateJavaScript("document.querySelectorAll('#d .cbf-n').length") as? Int
+        XCTAssertEqual(cards, 2)
         let fetched = try await web.evaluateJavaScript("window.__fetchResult") as? String
         XCTAssertEqual(fetched, "blocked", "The page can't reach the network")
         // Live board data.
         _ = try await web.evaluateJavaScript("window.__clawbanBoard({name:'Plans',columns:[]})")
         let name = try await web.evaluateJavaScript("clawban.board.name") as? String
         XCTAssertEqual(name, "Plans")
+        withExtendedLifetime(delegate) {}
+    }
+
+    func testFlowDiagramIsInteractiveAndWalkable() async throws {
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        let html = """
+        <div id="d"></div>
+        <script>
+        window.__errs=[];window.onerror=function(m){window.__errs.push(String(m))};
+        clawban.diagram('#d',{
+          nodes:[{id:'a',label:'Engineer',status:'done',group:'Edge'},{id:'b',label:'NLB',sub:'internal',status:'done',group:'Edge'},
+                 {id:'c',label:'Okta proxy',status:'running',detail:'Lets in Engineering only'},{id:'d',label:'Webserver'},
+                 {id:'e',label:'Daemon'},{id:'f',label:'Launcher'},{id:'g',label:'Pod',status:'blocked'}],
+          edges:[['a','b','HTTPS'],['b','c'],{from:'c',to:'d',live:true},['c','e'],['d','f'],['e','f'],['f','g','starts']],
+          legend:{done:'live already'},
+          steps:[{from:'a',to:'b',say:'Opens it',payload:'GET /'},{node:'c',say:'Checks the group'},{from:'f',to:'g',say:'Runs'}]});
+        </script>
+        """
+        let loaded = expectation(description: "loaded")
+        let delegate = LoadDelegate { loaded.fulfill() }
+        web.navigationDelegate = delegate
+        web.loadHTMLString(CanvasHTML.document(for: html), baseURL: nil)
+        await fulfillment(of: [loaded], timeout: 10)
+        try await Task.sleep(for: .milliseconds(300))
+        func js(_ s: String) async throws -> Any? { try await web.evaluateJavaScript(s) }
+
+        let errs = try await js("window.__errs.join('|')") as? String
+        XCTAssertEqual(errs, "")
+        let v2 = try await js("document.querySelectorAll('#d .cbf-n').length") as? Int
+        XCTAssertEqual(v2, 7)
+        let v3 = try await js("document.querySelectorAll('#d .cbf-e').length") as? Int
+        XCTAssertEqual(v3, 7)
+        let v4 = try await js("document.querySelectorAll('#d .cbf-g').length") as? Int
+        XCTAssertEqual(v4, 1, "one group box")
+        let v5 = try await js("document.querySelectorAll('#d .cbf-mini').length") as? Int
+        XCTAssertEqual(v5, 1, "a minimap for a big graph")
+        let v6 = try await js("document.querySelector('#d .cbf-lg').textContent") as? String
+        XCTAssertEqual(v6, "live alreadyRunningBlocked", "only the statuses in use, the author's words where given")
+        // Layers run left to right.
+        let xs = try await js("(function(){var n=document.querySelectorAll('#d .cbf-n');return [n[0].offsetLeft,n[1].offsetLeft,n[2].offsetLeft].join(',')})()") as? String
+        let xv = (xs ?? "").split(separator: ",").compactMap { Double($0) }
+        XCTAssertTrue(xv.count == 3 && xv[0] < xv[1] && xv[1] < xv[2], xs ?? "")
+        // Each node can be picked whole for the chat.
+        let ask = try await js("document.querySelector('#d .cbf-n').getAttribute('data-ask')") as? String ?? ""
+        XCTAssertTrue(ask.hasPrefix("Engineer"), ask)
+        // Selecting shows what it is, what feeds it, what it feeds.
+        _ = try await js("document.getElementById('d').__flow.select('c')")
+        let v7 = try await js("document.querySelector('#d .cbf-panel').hidden") as? Bool
+        XCTAssertEqual(v7, false)
+        let panel = try await js("document.querySelector('#d .cbf-panel').textContent") as? String ?? ""
+        XCTAssertTrue(panel.contains("Okta proxy") && panel.contains("Lets in Engineering only") && panel.contains("NLB") && panel.contains("Webserver"), panel)
+        let v8 = try await js("document.querySelectorAll('#d .cbf-n.on').length") as? Int
+        XCTAssertEqual(v8, 4, "the node and its three neighbours stay lit")
+        // Walkthrough: step 1 lights the hop, moves a packet, and puts words in the caption.
+        _ = try await js("document.querySelector('#d [data-a=next]').click()")
+        let v9 = try await js("document.querySelector('#d .cbf-say').textContent") as? String
+        XCTAssertEqual(v9, "Opens it")
+        let v10 = try await js("document.querySelector('#d .cbf-pay').textContent") as? String
+        XCTAssertEqual(v10, "GET /")
+        let v11 = try await js("document.querySelectorAll('#d .cbf-pkt').length") as? Int
+        XCTAssertEqual(v11, 1)
+        let v12 = try await js("document.querySelectorAll('#d .cbf-n.on').length") as? Int
+        XCTAssertEqual(v12, 2)
+        let v13 = try await js("document.querySelectorAll('#d .cbf-e.hot').length") as? Int
+        XCTAssertEqual(v13, 1)
+        let v14 = try await js("document.querySelector('#d .cbf-panel').hidden") as? Bool
+        XCTAssertEqual(v14, true, "stepping closes the node panel")
+        _ = try await js("document.querySelector('#d [data-a=next]').click();document.querySelector('#d [data-a=next]').click()")
+        let v15 = try await js("document.querySelector('#d [data-a=next]').disabled") as? Bool
+        XCTAssertEqual(v15, true)
+        _ = try await js("document.querySelector('#d [data-a=back]').click()")
+        let v16 = try await js("document.querySelector('#d .cbf-say').textContent") as? String
+        XCTAssertEqual(v16, "Checks the group")
+        let v17 = try await js("window.__errs.length") as? Int
+        XCTAssertEqual(v17, 0)
         withExtendedLifetime(delegate) {}
     }
 
