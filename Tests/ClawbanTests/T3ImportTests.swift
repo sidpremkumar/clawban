@@ -148,14 +148,14 @@ final class T3ImportTests: XCTestCase {
 
         let threads = [
             thread("taken-1", updated: 10),            // on a card under its mcp: id
-            thread("mcp:mate-1", updated: 50),       // the board's mate
+            thread("mcp:mate-1", updated: 50),       // the board's captain
             thread("free-1", updated: 30),
             thread("child-1", updated: 40, parent: "free-1"),
             thread("freed-1", updated: 20),            // its card is being deleted, so it's free again
             thread("other", updated: 5, project: "elsewhere"),
         ]
         let rows = T3Import.rows(threads: threads, projects: [project], data: store.data)
-        XCTAssertEqual(rows.map(\.id), ["free-1", "freed-1", "taken-1", "other"], "Newest first, mates and sub-threads hidden")
+        XCTAssertEqual(rows.map(\.id), ["free-1", "freed-1", "taken-1", "other"], "Newest first, captains and sub-threads hidden")
         XCTAssertEqual(rows.first { $0.id == "taken-1" }?.onCard, T3Import.OnCard(cardID: onCard.id, board: "Trailhead"))
         XCTAssertNil(rows.first { $0.id == "free-1" }?.onCard)
         XCTAssertNil(rows.first { $0.id == "freed-1" }?.onCard)
@@ -226,7 +226,7 @@ final class T3ImportTests: XCTestCase {
         let board = projectBoard(store)
         store.setMate(MateLink(threadID: "mcp:mate-1"), for: board.id)
         XCTAssertThrowsError(try store.importT3Thread(thread("mate-1"), t3: link, boardID: board.id)) {
-            XCTAssertTrue($0.localizedDescription.contains("mate"), $0.localizedDescription)
+            XCTAssertTrue($0.localizedDescription.contains("captain"), $0.localizedDescription)
         }
         _ = try store.importT3Thread(thread("abc-1"), t3: link, boardID: board.id)
         XCTAssertThrowsError(try store.importT3Thread(thread("mcp:abc-1"), t3: link, boardID: board.id)) {
@@ -306,7 +306,7 @@ final class T3ImportTests: XCTestCase {
         let mate = await r.call(name: "clawban_import_t3_thread", arguments: ["thread": "mate-1", "board": "plan"],
                                   context: ToolContext())
         XCTAssertTrue(mate.isError)
-        XCTAssertTrue(mate.text.contains("mate"), mate.text)
+        XCTAssertTrue(mate.text.contains("captain"), mate.text)
         XCTAssertEqual(counter.n, 1, "Refusals don't list T3")
         XCTAssertEqual(store.cards(in: board.id).count, 1)
 
@@ -325,11 +325,11 @@ final class T3ImportTests: XCTestCase {
         let card = try XCTUnwrap(store.cards(in: board.id).first)
         XCTAssertFalse(card.isHandsOff)
         XCTAssertNil(card.mateHandsOff)
-        XCTAssertTrue(res.text.contains("managed by the board's mate"), res.text)
+        XCTAssertTrue(res.text.contains("managed by the board's captain"), res.text)
 
         let move = await r.call(name: "clawban_update_card",
                                 arguments: ["board": "Misc", "card": card.id.uuidString, "column": "In Review"],
                                 context: ToolContext())
-        XCTAssertFalse(move.isError, "Managed imported card can be updated by the mate: \(move.text)")
+        XCTAssertFalse(move.isError, "Managed imported card can be updated by the captain: \(move.text)")
     }
 }

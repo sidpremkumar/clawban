@@ -227,7 +227,7 @@ final class AgentNotificationTests: XCTestCase {
         XCTAssertEqual(monitor.prs.requestCount, 0)
         monitor.flushMateOutbox()
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(rec.mateMessages, 0, "Hands-off: the mate hears nothing")
+        XCTAssertEqual(rec.mateMessages, 0, "Hands-off: the captain hears nothing")
     }
 
     func testFinishWhileWatchingNotifiesWhenTheRunEndsNotWhenTheWatchEnds() async throws {
@@ -411,10 +411,10 @@ final class AgentNotificationTests: XCTestCase {
         XCTAssertEqual(due.reason, .failed)
         let line = Nudger.line(for: card, reason: due.reason, state: due.state, hasMinion: false, now: failed + 15 * 60)
         XCTAssertTrue(line.contains("agent failed 15m ago"), line)
-        XCTAssertTrue(line.contains("`clawban_notify_user`"), "No minion: the mate tells the user itself")
+        XCTAssertTrue(line.contains("`clawban_notify_user`"), "No minion: the captain tells the user itself")
     }
 
-    /// A finished agent is idle: the event says so and has the mate read it rather than go on the cut quote.
+    /// A finished agent is idle: the event says so and has the captain read it rather than go on the cut quote.
     func testFinishedEventSaysTheAgentIsIdleAndToReadIt() {
         let text = MateNotifications.describe(.completed(lastMessage: "I'm checking one detail before writing the plan."))
         XCTAssertTrue(text.hasPrefix("agent finished — \"I'm checking one detail before writing the plan.\""))
@@ -463,7 +463,7 @@ final class AgentNotificationTests: XCTestCase {
         let agent = try XCTUnwrap(store.card(card.id)?.agent)
         XCTAssertEqual(agent.failure, branchExists)
         XCTAssertEqual(agent.failedAt, Date(timeIntervalSince1970: 1000))
-        XCTAssertEqual(rec.titles, [], "Failures reach the mate and the board, not a macOS notification")
+        XCTAssertEqual(rec.titles, [], "Failures reach the captain and the board, not a macOS notification")
         monitor.flushMateOutbox()
         try await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(rec.mateMessages, 1)

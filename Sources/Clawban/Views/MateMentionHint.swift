@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// A card or mission ⌘-clicked, for the open mate chat to mention at its cursor.
+/// A card or mission ⌘-clicked, for the open captain chat to mention at its cursor.
 struct MateMentionRequest: Equatable {
     var id = UUID()
     var cardID: UUID?
@@ -43,7 +43,7 @@ final class CommandKey {
     }
 }
 
-/// Holding ⌘ over a card while the mate panel is open fades in "Click to add to the chat".
+/// Holding ⌘ over a card while the captain panel is open fades in "Click to add to the chat".
 struct MateMentionHint: ViewModifier {
     var active: Bool
     var cornerRadius: CGFloat = 9
@@ -77,7 +77,7 @@ struct MateMentionHint: ViewModifier {
 }
 
 extension Navigator {
-    /// ⌘-click on a card, mission, Linear issue or PR link (in the chat, a canvas or the inbox) with the mate panel open: mention it in
+    /// ⌘-click on a card, mission, Linear issue or PR link (in the chat, a canvas or the inbox) with the captain panel open: mention it in
     /// the composer instead of opening it. Returns true when it did.
     @discardableResult
     static func mentionIfCommandHeld(_ url: URL, store: AppStore? = nil) -> Bool {
@@ -91,7 +91,7 @@ extension Navigator {
                 mention(card.id, boardID: card.boardID, store: store)
                 return true
             }
-            // A PR with no card on any board: put its link in the chat so the mate can read it.
+            // A PR with no card on any board: put its link in the chat so the captain can read it.
             guard PROpener.parse(url.absoluteString) != nil, let boardID = store.selectedBoardID else { return false }
             showChat(boardID: boardID, store: store)
             store.mateMentionRequest = MateMentionRequest(pullRequestURL: url.absoluteString)
@@ -159,14 +159,14 @@ extension Navigator {
         store.mateMentionRequest = MateMentionRequest(cardID: cardID)
     }
 
-    /// The same for a mission (a ⌘-clicked mission tab or link). Missions belong to one board's mate.
+    /// The same for a mission (a ⌘-clicked mission tab or link). Missions belong to one board's captain.
     static func mention(missionID: UUID, boardID: UUID, store: AppStore) {
         showChat(boardID: boardID, store: store)
         store.mateMentionRequest = MateMentionRequest(missionID: missionID)
     }
 
     /// A ⌘-clicked part of a canvas shown outside a chat (the Canvas tab, a mission's blueprint): quote it in the
-    /// board's mate chat.
+    /// board's captain chat.
     static func ask(quote: String, boardID: UUID, store: AppStore) {
         showChat(boardID: boardID, store: store)
         store.mateMentionRequest = MateMentionRequest(quote: quote)

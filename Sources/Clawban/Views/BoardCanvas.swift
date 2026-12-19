@@ -68,9 +68,9 @@ struct BoardCanvas: View, Equatable {
     var onImportT3Session: (UUID) -> Void = { _ in }
 
     /// The last size this canvas had while active. A hidden canvas keeps it as a fixed frame, so the
-    /// window or the mate panel changing the board's width never re-lays out its columns. Not observed: the
+    /// window or the captain panel changing the board's width never re-lays out its columns. Not observed: the
     /// body reads it only when it goes hidden (which re-evaluates it anyway), so a resize of the active canvas
-    /// (each step of a mate panel drag) doesn't re-evaluate its columns and cards.
+    /// (each step of a captain panel drag) doesn't re-evaluate its columns and cards.
     @State private var activeSize = ActiveSize()
     /// What a hidden canvas reads instead of the live store: a copy taken when it was hidden, so the
     /// agent polling that mutates `AppStore.data` every few seconds doesn't re-evaluate it.

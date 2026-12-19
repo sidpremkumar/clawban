@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "Canvas" in the board's ⋯ menu: shows the mate's canvas, opens the linked ones in the browser, and links
+/// "Canvas" in the board's ⋯ menu: shows the captain's canvas, opens the linked ones in the browser, and links
 /// or unlinks them.
 struct BoardCanvasMenu: View {
     @Environment(AppStore.self) private var store
@@ -15,7 +15,7 @@ struct BoardCanvasMenu: View {
         } else {
             Menu {
                 if !local.isEmpty {
-                    Button("Show the Mate's Canvas") { withAnimation(Theme.springy) { store.openMatePanel(for: board.id, tab: .canvas) } }
+                    Button("Show the Captain's Canvas") { withAnimation(Theme.springy) { store.openMatePanel(for: board.id, tab: .canvas) } }
                     Divider()
                 }
                 ForEach(list) { c in

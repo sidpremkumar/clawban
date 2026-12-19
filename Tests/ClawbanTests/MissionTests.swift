@@ -1,7 +1,7 @@
 import XCTest
 @testable import Clawban
 
-/// Missions (docs/missions.md): the model, the messages to the mate, and the tools it plans with.
+/// Missions (docs/missions.md): the model, the messages to the captain, and the tools it plans with.
 @MainActor
 final class MissionTests: XCTestCase {
     private var fileURL: URL!
@@ -205,7 +205,7 @@ final class MissionTests: XCTestCase {
         XCTAssertEqual(m.notes, "TRL-12 first")
         XCTAssertEqual(m.agentDefaults, ["50 trails", "Wi-Fi only"])
         XCTAssertEqual(store.data.cards.first { $0.id == card.id }?.missionID, m.id)
-        XCTAssertTrue(m.decisions.isEmpty, "The mate can't write the user's decisions")
+        XCTAssertTrue(m.decisions.isEmpty, "The captain can't write the user's decisions")
 
         let read = await r.call(name: "clawban_update_mission", arguments: [:], context: mate)
         XCTAssertTrue(read.text.contains("Saved trails work offline"), read.text)
@@ -319,7 +319,7 @@ final class MissionTests: XCTestCase {
 
         let stranger = await r.call(name: "clawban_review_plan", arguments: ["verdict": "pass", "summary": "ok", "board": "Trailhead"],
                                     context: ToolContext(t3ThreadID: "card-agent"))
-        XCTAssertTrue(stranger.isError, "Only the board's minion or mate vets")
+        XCTAssertTrue(stranger.isError, "Only the board's minion or captain vets")
         let bad = await r.call(name: "clawban_review_plan", arguments: ["verdict": "maybe", "summary": "?"], context: minion)
         XCTAssertTrue(bad.isError)
     }
@@ -366,7 +366,7 @@ final class MissionTests: XCTestCase {
         let back = try XCTUnwrap(store.keepPlanning(id, boardID: b.id))
         XCTAssertEqual(back.phase, .planning)
         XCTAssertNil(back.reviewRequestedAt)
-        XCTAssertEqual(back.stages.count, 2, "The mate revises its stages rather than starting over")
+        XCTAssertEqual(back.stages.count, 2, "The captain revises its stages rather than starting over")
         XCTAssertTrue(store.data.cards.filter { $0.boardID == b.id }.isEmpty)
         XCTAssertTrue(Missions.keepPlanningMessage(back, note: "Add an offline banner").contains("Add an offline banner"))
         XCTAssertNil(store.keepPlanning(id, boardID: b.id), "Only from Approve")
@@ -457,7 +457,7 @@ final class MissionTests: XCTestCase {
         let args: [String: Any] = ["stage": "S2", "proof": "  Opened the trail, pressed Export; GPX opened. /tmp/s2.png  "]
         let other = await t.router.call(name: "clawban_stage_proof", arguments: args.merging(["board": "Trailhead"]) { a, _ in a },
                                         context: ToolContext(t3ThreadID: "some-card-agent"))
-        XCTAssertTrue(other.isError, "Only the mate records proof")
+        XCTAssertTrue(other.isError, "Only the captain records proof")
         XCTAssertFalse(t.current.stages[1].hasProof)
 
         let ok = await t.router.call(name: "clawban_stage_proof", arguments: args, context: mate)
@@ -548,7 +548,7 @@ final class MissionTests: XCTestCase {
         XCTAssertTrue(checkpoint.contains("\"Continue to S2\" card") && checkpoint.contains("never just tell them to go press Continue")
                       && checkpoint.contains("clawban_update_mission"), checkpoint)
 
-        // Whichever mate the user writes to hears that the card waits.
+        // Whichever captain the user writes to hears that the card waits.
         let composer = InboxActions.composerNote(board: t.store.board(t.board)!, threadID: "mate-1", cards: t.cards)
         XCTAssertTrue(composer.text.contains(Missions.continueNoteMarker) && composer.text.contains("Continue to S2"), composer.text)
         XCTAssertTrue(InboxActions.composerNoteMarkers.contains(Missions.continueNoteMarker), "Hidden from the user's bubble")
@@ -596,7 +596,7 @@ final class MissionTests: XCTestCase {
         XCTAssertNotNil(t.current.stages[1].continuedAt)
         XCTAssertNil(t.store.continueMission(t.mission, boardID: t.board), "Continue is pressed once per stage")
 
-        // Not merged: nothing more to say. Merged: the mate hears it once, because the user already pressed Continue.
+        // Not merged: nothing more to say. Merged: the captain hears it once, because the user already pressed Continue.
         await t.deliver()
         XCTAssertEqual(t.rec.items.count, 1)
         t.pr(0, "merged")
@@ -620,7 +620,7 @@ final class MissionTests: XCTestCase {
         await t.deliver()
         t.pr(0, "merged")
         await t.deliver()
-        XCTAssertEqual(t.rec.items.count, 1, "The user hasn't pressed Continue: the mate isn't told to start S2")
+        XCTAssertEqual(t.rec.items.count, 1, "The user hasn't pressed Continue: the captain isn't told to start S2")
     }
 
     func testRunToEndStartsTheNextStageOnlyAfterTheMergeAndOnce() async throws {
@@ -653,7 +653,7 @@ final class MissionTests: XCTestCase {
         for i in 0..<3 { t.pr(i, "merged") }
         await t.deliver()
         await t.deliver()
-        XCTAssertEqual(t.rec.items.count, 2, "The move to Checks, then the one request for the sweeps (no minion: to the mate)")
+        XCTAssertEqual(t.rec.items.count, 2, "The move to Checks, then the one request for the sweeps (no minion: to the captain)")
         XCTAssertEqual(t.current.phase, .checks)
         let text = t.rec.items[0].text
         XCTAssertTrue(text.contains("moves to Checks") && text.contains("performance sweep") && text.contains("bug sweep"), text)
@@ -716,7 +716,7 @@ final class MissionTests: XCTestCase {
         let stages = try XCTUnwrap(info["stages"] as? [[String: Any]])
         XCTAssertEqual(stages[0]["status"] as? String, "prOpen")
         XCTAssertEqual(stages[0]["pr"] as? Int, 40)
-        XCTAssertEqual(stages[0]["proof"] as? String, "missing", "No proof yet: the mate sees it is missing")
+        XCTAssertEqual(stages[0]["proof"] as? String, "missing", "No proof yet: the captain sees it is missing")
         XCTAssertEqual(stages[2]["status"] as? String, "notStarted")
     }
 
@@ -738,7 +738,7 @@ final class MissionTests: XCTestCase {
         let st = try JSONDecoder().decode(MissionStage.self, from: Data(json.utf8))
         XCTAssertNil(st.proofSource)
         XCTAssertTrue(st.hasProof)
-        XCTAssertFalse(st.proofFromPR, "Proof saved before the source existed was the mate's, so it's never replaced")
+        XCTAssertFalse(st.proofFromPR, "Proof saved before the source existed was the captain's, so it's never replaced")
     }
 
     // MARK: Proof from the PR
@@ -781,7 +781,7 @@ final class MissionTests: XCTestCase {
         let res = await t.router.call(name: "clawban_update_mission", arguments: [:], context: mate)
         let stages = try XCTUnwrap((res.data as? [String: Any])?["stages"] as? [[String: Any]])
         XCTAssertEqual(stages[0]["proof"] as? String, text)
-        XCTAssertEqual(stages[0]["proof_source"] as? String, "pr", "The mate sees where the proof came from")
+        XCTAssertEqual(stages[0]["proof_source"] as? String, "pr", "The captain sees where the proof came from")
         XCTAssertNil(stages[1]["proof_source"])
     }
 
@@ -796,22 +796,22 @@ final class MissionTests: XCTestCase {
 
     func testTheMatesProofIsNeverReplaced() async throws {
         let t = try await building()
-        let rec = await t.router.call(name: "clawban_stage_proof", arguments: ["stage": "S1", "proof": "Mate saw it, /tmp/s1.png"],
+        let rec = await t.router.call(name: "clawban_stage_proof", arguments: ["stage": "S1", "proof": "Captain saw it, /tmp/s1.png"],
                                       context: mate)
         XCTAssertFalse(rec.isError, rec.text)
         XCTAssertEqual(t.current.stages[0].proofSource, MissionStage.fromMate)
         seedPR(t, 0, proof: "The agent's own words.")
         t.pr(0, "open")
         await t.deliver()
-        XCTAssertEqual(t.current.stages[0].proof, "Mate saw it, /tmp/s1.png")
+        XCTAssertEqual(t.current.stages[0].proof, "Captain saw it, /tmp/s1.png")
         XCTAssertEqual(t.current.stages[0].proofSource, "mate")
         let note = try XCTUnwrap(t.rec.items.first?.text)
         XCTAssertTrue(note.contains("proof is recorded") && !note.contains("taken from the PR"), note)
 
-        // Proof saved before the source existed (nil) is the mate's too.
+        // Proof saved before the source existed (nil) is the captain's too.
         t.store.updateMissions(boardID: t.board) { $0[0].stages[0].proofSource = nil }
         XCTAssertEqual(capture(t), 0)
-        XCTAssertEqual(t.current.stages[0].proof, "Mate saw it, /tmp/s1.png")
+        XCTAssertEqual(t.current.stages[0].proof, "Captain saw it, /tmp/s1.png")
     }
 
     func testTheMateCanReplaceProofTakenFromThePRAndItThenStays() async throws {
@@ -820,11 +820,11 @@ final class MissionTests: XCTestCase {
         t.pr(0, "open")
         await t.deliver()
         XCTAssertTrue(t.current.stages[0].proofFromPR)
-        _ = await t.router.call(name: "clawban_stage_proof", arguments: ["stage": "S1", "proof": "Mate's own, /tmp/s1.png"], context: mate)
+        _ = await t.router.call(name: "clawban_stage_proof", arguments: ["stage": "S1", "proof": "Captain's own, /tmp/s1.png"], context: mate)
         XCTAssertEqual(t.current.stages[0].proofSource, "mate")
         seedPR(t, 0, proof: "From the PR, edited.")
         XCTAssertEqual(capture(t), 0)
-        XCTAssertEqual(t.current.stages[0].proof, "Mate's own, /tmp/s1.png")
+        XCTAssertEqual(t.current.stages[0].proof, "Captain's own, /tmp/s1.png")
     }
 
     func testProofFromThePRFollowsEditsAndIsKeptWhenTheSectionGoes() async throws {
@@ -895,7 +895,7 @@ final class MissionTests: XCTestCase {
         XCTAssertEqual(t.current.phase, .checks)
         let toMinion = t.rec.items.filter { $0.thread == "minion-1" }
         XCTAssertEqual(toMinion.count, 1)
-        XCTAssertEqual(t.rec.items.filter { $0.thread == "mate-1" }.count, 1, "The mate hears the build merged")
+        XCTAssertEqual(t.rec.items.filter { $0.thread == "mate-1" }.count, 1, "The captain hears the build merged")
         let text = toMinion[0].text
         XCTAssertTrue(text.contains("clawban_check_result") && text.contains("Performance sweep") && text.contains("Bug sweep"), text)
         XCTAssertTrue(text.contains("fresh eyes") && text.contains("never open, merge or push"), text)
@@ -1030,7 +1030,7 @@ final class MissionTests: XCTestCase {
         let last = await record(t, mate, "bugs", "pass")
         XCTAssertEqual(t.current.phase, .done)
         XCTAssertTrue(last.text.contains("Tell the user"), last.text)
-        XCTAssertTrue(tools.items.isEmpty, "The mate is the caller, so Clawban doesn't message it")
+        XCTAssertTrue(tools.items.isEmpty, "The captain is the caller, so Clawban doesn't message it")
     }
 
     func testRunChecksAgainResetsAndResendsOnce() async throws {

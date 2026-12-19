@@ -61,7 +61,7 @@ struct NextBar: View {
                     .buttonStyle(.plain)
                     .fontWeight(.medium)
                     .foregroundStyle(Theme.text)
-                    .help("Decisions and actions the minion brought you. Opens the mate panel's Inbox tab.")
+                    .help("Decisions and actions the minion brought you. Opens the captain panel's Inbox tab.")
                 }
                 if waiting.isEmpty && inbox == 0 {
                     Text("Nothing needs you").foregroundStyle(Theme.text)

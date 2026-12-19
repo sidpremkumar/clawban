@@ -1,8 +1,8 @@
 import XCTest
 @testable import Clawban
 
-/// The mate asks a card's agent something for the user while the board's events go to the minion: the agent's answer
-/// comes back to the mate, so it can tell the user, instead of stopping at the minion as a "Noted".
+/// The captain asks a card's agent something for the user while the board's events go to the minion: the agent's answer
+/// comes back to the captain, so it can tell the user, instead of stopping at the minion as a "Noted".
 @MainActor
 final class MateAskedRepliesTests: XCTestCase {
     private var fileURL: URL!
@@ -125,7 +125,7 @@ final class MateAskedRepliesTests: XCTestCase {
         await monitor.refresh(cardID: card.id)
         _ = await r.call(name: "clawban_send_to_agent", arguments: ["card": card.id.uuidString, "message": "Check X"],
                          context: ToolContext(t3ThreadID: "mate-1"))
-        XCTAssertNil(monitor.awaitingReply["t-1"], "The mate gets the agent's events itself")
+        XCTAssertNil(monitor.awaitingReply["t-1"], "The captain gets the agent's events itself")
         thread.snap.status = .running
         await monitor.refresh(cardID: card.id)
         thread.snap.status = .completed
@@ -152,6 +152,6 @@ final class MateAskedRepliesTests: XCTestCase {
         let mate = MateUpdates.message(since: 20, board: board, role: .mateWithMinion) ?? ""
         XCTAssertTrue(mate.contains("Answers to what you ask agents come back to you"), mate)
         let minion = MateUpdates.message(since: 20, board: board, role: .minion) ?? ""
-        XCTAssertTrue(minion.contains("The mate's own questions"), minion)
+        XCTAssertTrue(minion.contains("The captain's own questions"), minion)
     }
 }

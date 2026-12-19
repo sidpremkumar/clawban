@@ -53,11 +53,11 @@ final class MCPToolsTests: XCTestCase {
         let asked = await call(r, "clawban_notify_user", ["message": "Ship the migration first?"], thread: "mate-thread")
         XCTAssertFalse(asked.isError, asked.text)
         XCTAssertEqual(sent.count, 1)
-        XCTAssertEqual(sent[0].title, "Mate has a question")
+        XCTAssertEqual(sent[0].title, "Captain has a question")
         XCTAssertEqual(sent[0].link, .mate(boardID))
         XCTAssertTrue(sent[0].urgent)
         XCTAssertEqual(sent[0].body, "Ship the migration first?", "The board is in the subtitle, not the body")
-        XCTAssertEqual(sent[0].origin?.subtitle, "Plans › ⛵ Mate")
+        XCTAssertEqual(sent[0].origin?.subtitle, "Plans › ⛵ Captain")
         XCTAssertTrue(asked.text.contains("AskUserQuestion"), "A question goes on to the picker")
 
         let fyi = await call(r, "clawban_notify_user", ["message": "Two PRs merged.", "kind": "update"], thread: "mate-thread")
@@ -85,7 +85,7 @@ final class MCPToolsTests: XCTestCase {
         let board = try XCTUnwrap(store.board(boardID))
         XCTAssertEqual(board.name, "MCP Plan")
         XCTAssertFalse(board.isLinear)
-        XCTAssertEqual(board.mate?.threadID, "thread-123", "The calling thread becomes mate by default")
+        XCTAssertEqual(board.mate?.threadID, "thread-123", "The calling thread becomes captain by default")
         XCTAssertTrue(created.text.contains("clawban://board/\(boardID.uuidString)"))
 
         let added = await call(r, "clawban_add_cards", ["board": "mcp plan", "cards": [
@@ -116,7 +116,7 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual((sd["counts"] as? [String: Int])?["In Progress"], 1)
         XCTAssertEqual(sd["blocked"] as? [String], [api.id.uuidString])
         XCTAssertEqual(sd["overdue"] as? [String], [api.id.uuidString])
-        XCTAssertTrue(status.text.contains("Mate thread: thread-123"))
+        XCTAssertTrue(status.text.contains("Captain thread: thread-123"))
 
         // Validation: a bad card rejects the whole batch.
         let bad = await call(r, "clawban_add_cards", ["board": boardID.uuidString, "cards": [["title": "ok"], ["title": "x", "priority": "huge"]]])
@@ -259,7 +259,7 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(decoded.name, "Old")
         XCTAssertNil(decoded.mate)
 
-        // A whole store file from before the mate feature loads without falling back to a fresh store.
+        // A whole store file from before the captain feature loads without falling back to a fresh store.
         let data = AppData(boards: [decoded], cards: [])
         var storeObj = try XCTUnwrap(JSONSerialization.jsonObject(with: AppStore.encoder.encode(data)) as? [String: Any])
         storeObj["boards"] = [obj]
@@ -404,7 +404,7 @@ final class MCPToolsTests: XCTestCase {
         var answered: [(String, String, [String: Any])] = []
         r.t3Answer = { answered.append(($0, $1, $2)) }
 
-        // read_agent shows the questions, with ids and options, so the mate can ask them word for word.
+        // read_agent shows the questions, with ids and options, so the captain can ask them word for word.
         let read = await call(r, "clawban_read_agent", ["card": "debezium s1"])
         XCTAssertFalse(read.isError, read.text)
         XCTAssertTrue(read.text.contains("clawban_answer_agent"), read.text)
@@ -477,7 +477,7 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(d["branch"] as? String, "clawban/build")
         XCTAssertTrue(read.text.contains("clawban://card/\(card.id.uuidString)"))
 
-        // The agent is waiting on the user's question: the mate can't answer it, and nothing is sent.
+        // The agent is waiting on the user's question: the captain can't answer it, and nothing is sent.
         let refused = await call(r, "clawban_send_to_agent", ["card": card.id.uuidString, "message": "Use option B"])
         XCTAssertTrue(refused.isError)
         XCTAssertTrue(refused.text.contains("waiting for the user's answer"), refused.text)
@@ -560,7 +560,7 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertEqual(store.card(card.id)?.agent?.settled, nil, "Not marked settled when T3 refuses")
     }
 
-    // MARK: Mate notifications
+    // MARK: Captain notifications
 
     func testMateNotificationsBaselineAndDedupe() {
         var n = MateNotifications()
@@ -619,7 +619,7 @@ final class MCPToolsTests: XCTestCase {
     }
 
     /// T3 marks a run "waiting" while it waits on CI or subagents. With no request for the user that's a status
-    /// update, not a question: the mate isn't told "agent needs your input" (it used to relay every one to the user).
+    /// update, not a question: the captain isn't told "agent needs your input" (it used to relay every one to the user).
     func testT3WaitingWithoutRequestIsNotAQuestion() {
         var n = MateNotifications()
         let card = UUID()

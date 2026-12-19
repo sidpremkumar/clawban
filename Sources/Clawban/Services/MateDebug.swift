@@ -1,6 +1,6 @@
 import Foundation
 
-/// The "copy debug info" report from the mate chat: what Clawban knows about a board's inbox and its mate/minion
+/// The "copy debug info" report from the captain chat: what Clawban knows about a board's inbox and its captain/minion
 /// threads, as plain text to paste into a bug report. Never includes tokens or keys; chat text is cut short.
 enum MateDebug {
     struct Context {
@@ -18,7 +18,7 @@ enum MateDebug {
         var rexHookUpdatedAt: Date? = nil
         var codexTrustStatus: RexHookInstaller.CodexTrustStatus? = nil
         var ghPausedUntil: Date? = nil
-        /// PR events Clawban sent to mates and minions since it started (`AgentMonitor.prEvents`).
+        /// PR events Clawban sent to captains and minions since it started (`AgentMonitor.prEvents`).
         var prEvents: PREventLog? = nil
     }
 
@@ -41,8 +41,8 @@ enum MateDebug {
     static func report(board: Board, chatItems: [TranscriptItem], context c: Context) -> String {
         let isRex = board.effectiveRuntime == .rex
         var out: [String] = ["Clawban debug · board \"\(board.name)\" · \(c.now.formatted(.iso8601))"]
-        out.append("instructions: current v\(MateUpdates.currentVersion); mate v\(board.mate?.instructionsVersion.map(String.init) ?? "nil"), minion v\(board.minion?.instructionsVersion.map(String.init) ?? "nil")")
-        out.append("mate thread: \(board.mate?.threadID ?? "none") · \(run(c.mateRun, c.now, isRex: isRex))")
+        out.append("instructions: current v\(MateUpdates.currentVersion); captain v\(board.mate?.instructionsVersion.map(String.init) ?? "nil"), minion v\(board.minion?.instructionsVersion.map(String.init) ?? "nil")")
+        out.append("captain thread: \(board.mate?.threadID ?? "none") · \(run(c.mateRun, c.now, isRex: isRex))")
         out.append("minion thread: \(board.minion?.threadID ?? "none") · \(run(c.minionRun, c.now, isRex: isRex))")
         out.append("T3 reachable: \(c.t3Reachable.map { $0 ? "yes" : "NO" } ?? "unknown") · can message threads: \(c.canMessage)")
         if board.effectiveRuntime == .rex || c.rexReachable != nil || c.rexTelemetryTier != nil {
@@ -51,7 +51,7 @@ enum MateDebug {
                 out.append("Rex Remote Control: \(clip(warn, 140))")
             }
             if let mateRex = board.mate?.rex {
-                out.append("Rex mate: session \(mateRex.sessionID) · block \(mateRex.blockID) · cli \(mateRex.cli.rawValue)")
+                out.append("Rex captain: session \(mateRex.sessionID) · block \(mateRex.blockID) · cli \(mateRex.cli.rawValue)")
             }
             if let minionRex = board.minion?.rex {
                 out.append("Rex minion: session \(minionRex.sessionID) · block \(minionRex.blockID) · cli \(minionRex.cli.rawValue)")
@@ -71,15 +71,15 @@ enum MateDebug {
         }
         let lull = c.mateRun.map { InboxActions.isLull($0, now: c.now) }
         out.append("digests: last check \(ago(c.lastDigestCheck, c.now)), last send attempt \(ago(c.lastDigestAttempt, c.now)); "
-                   + "spacing \(Int(InboxActions.digestSpacing / 60))m, needs the mate quiet \(Int(InboxActions.lull))s; mate quiet now: \(lull.map { $0 ? "yes" : "no" } ?? "unknown")")
+                   + "spacing \(Int(InboxActions.digestSpacing / 60))m, needs the captain quiet \(Int(InboxActions.lull))s; captain quiet now: \(lull.map { $0 ? "yes" : "no" } ?? "unknown")")
         let inbox = board.inbox ?? []
         out.append("")
         out.append("inbox (\(inbox.filter(\.isOpen).count) open, \(inbox.filter { !$0.isOpen }.count) resolved):")
         for item in inbox.sorted(by: { $0.createdAt < $1.createdAt }).suffix(15) {
             var state = !item.isOpen ? "RESOLVED" : item.isHeld ? "open/with-mate" : "open"
             if item.isOpen {
-                if item.digestedAt == nil { state += " · NOT digested to mate" }
-                else if board.isPendingMateReview(item) { state += " · awaiting mate review" }
+                if item.digestedAt == nil { state += " · NOT digested to captain" }
+                else if board.isPendingMateReview(item) { state += " · awaiting captain review" }
                 if InboxActions.shouldNotify(item, now: c.now, hasMate: board.inboxAwaitsMateReview) { state += " · due to notify user" }
             }
             out.append("- \(item.id) [\(item.kind.rawValue)] \(clip(item.displaySummary, 90)) · \(state)")
@@ -89,7 +89,7 @@ enum MateDebug {
         }
         if let log = c.prEvents {
             var roles: [String: String] = [:]
-            if let m = board.mate?.threadID { roles[m] = "mate" }
+            if let m = board.mate?.threadID { roles[m] = "captain" }
             if let n = board.minion?.threadID { roles[n] = "minion" }
             out.append("")
             out.append("PR events sent (newest first):")

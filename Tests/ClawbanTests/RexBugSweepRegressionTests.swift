@@ -102,7 +102,7 @@ final class RexBugSweepRegressionTests: XCTestCase {
         XCTAssertEqual(ev2.count, 1, "Second PermissionRequest with nil lastMessage must fire")
     }
 
-    /// Ph9 High #3: Rex mate started when minion exists receives the `.mateWithMinion` prompt (`clawban_tell_minion`).
+    /// Ph9 High #3: Rex captain started when minion exists receives the `.mateWithMinion` prompt (`clawban_tell_minion`).
     func testRexMateStartWithMinionUsesMateWithMinionPrompt() async throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ph9-mate-minion-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }
@@ -144,7 +144,7 @@ final class RexBugSweepRegressionTests: XCTestCase {
         let mateAgentID = try XCTUnwrap(mate.rex?.agentID)
         let promptFile = promptsDir.appendingPathComponent("\(mateAgentID).prompt.txt")
         let promptText = (try? String(contentsOf: promptFile, encoding: .utf8)) ?? capturedArgs.value
-        XCTAssertTrue(promptText.contains("clawban_tell_minion"), "Rex mate on board with minion must receive mateWithMinion prompt")
+        XCTAssertTrue(promptText.contains("clawban_tell_minion"), "Rex captain on board with minion must receive mateWithMinion prompt")
     }
 
     /// Ph9 High #4: `MateChat` deduplicates optimistic Rex sends on single-item capture transcripts (Codex/agy)

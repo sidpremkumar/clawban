@@ -1,6 +1,6 @@
 import Foundation
 
-/// A card agent change the board's mate thread should hear about.
+/// A card agent change the board's captain thread should hear about.
 enum MateEvent: Hashable {
     case needsInput(lastMessage: String?)
     /// The user answered the agent's question in T3; the text is their reply when it could be read.
@@ -13,11 +13,11 @@ enum MateEvent: Hashable {
     case failed(message: String, fix: String)
     /// A PR's checks went green and it's open and ready for someone to review. Sent from the PR cache, not by `observe`.
     case prReady(PullRequestRef, title: String?)
-    /// A PR's checks started failing. Told to the mate only. Sent from the PR cache, not by `observe`.
+    /// A PR's checks started failing. Told to the captain only. Sent from the PR cache, not by `observe`.
     case prChecksFailing(PullRequestRef, title: String?)
     /// GitHub reports a review or queue change on a PR its agent isn't watching. Sent from the PR cache.
     case prChanged(PullRequestRef, title: String?, PRChange)
-    /// The user messaged the card's agent themselves, not through the mate or minion (`via`: "T3", "Clawban").
+    /// The user messaged the card's agent themselves, not through the captain or minion (`via`: "T3", "Clawban").
     case userMessaged(String, via: String)
 }
 
@@ -69,7 +69,7 @@ struct PRChangeSet: Equatable {
     var changes: [PRChange] = []
 }
 
-/// What a change in a PR's GitHub details means for the card's agent and its mate.
+/// What a change in a PR's GitHub details means for the card's agent and its captain.
 enum PRTransition: Equatable {
     case ready, checksFailing
 
@@ -89,7 +89,7 @@ enum PRTransition: Equatable {
     }
 }
 
-/// Decides which agent changes notify the mate. Pure state: no I/O, so it is unit-tested directly.
+/// Decides which agent changes notify the captain. Pure state: no I/O, so it is unit-tested directly.
 ///
 /// - The first time a card is seen (the first poll after launch, or a new thread on the card) only records
 ///   a baseline, so state that already existed is never reported.
@@ -133,7 +133,7 @@ struct MateNotifications {
         let msg = new.lastMessage ?? ""
 
         // Only a real request is a question for the user: T3's "waiting" alone (on CI, subagents, background work) is
-        // a status update, and pinging the mate with it as "agent needs your input" had it relay every one.
+        // a status update, and pinging the captain with it as "agent needs your input" had it relay every one.
         if new.awaitsUser && !old.awaitsUser {
             let dedupDetail: String
             if new.effectiveRuntime == .rex {
@@ -307,7 +307,7 @@ struct MateNotifications {
     }
 
     /// Added to the events thread's line when the asker has been given the agent's answer.
-    static let askerHasTheReply = " The mate sent this agent that message and has been given its answer to pass to "
+    static let askerHasTheReply = " The captain sent this agent that message and has been given its answer to pass to "
         + "the user: don't put it in the Inbox; update the board and canvas if it changes anything"
 
     /// One line per card event, e.g. `[Clawban] PLA-1 "Title": agent needs your input — "…". Card: clawban://card/<id>.`
@@ -321,7 +321,7 @@ struct MateNotifications {
     }
 
     /// The thread to message about this card's agent: the own mate of the open mission the card is a stage of, else
-    /// the board's minion when it has one, else its mate. Nil when there is none, notifications are off, the board is
+    /// the board's minion when it has one, else its captain. Nil when there is none, notifications are off, the board is
     /// completed, the agent is one of them, or the card is hands-off.
     static func mateThread(for card: Card, board: Board?, agent: CardAgent) -> String? {
         guard !card.isHandsOff, let board, board.notifiesMate, !board.isCompleted,
@@ -330,7 +330,7 @@ struct MateNotifications {
         return board.eventsThreadID
     }
 
-    /// The thread that talks with the user about this card: its mission's own mate, else the board's mate.
+    /// The thread that talks with the user about this card: its mission's own mate, else the board's captain.
     static func talkerThread(for card: Card, board: Board?) -> String? {
         guard let board else { return nil }
         return board.missionMate(forCard: card)?.threadID ?? board.mate?.threadID
@@ -347,7 +347,7 @@ struct MateNotifications {
     }
 
     /// The macOS notifications for one look at a card's agent (`observe`'s events), for every card: hands-off only
-    /// keeps the mate out, never the user. At most one says the run ended:
+    /// keeps the captain out, never the user. At most one says the run ended:
     /// - a PR merged: "PR #N merged" (and nothing else about the run ending);
     /// - else the run ended: "Agent opened a PR" if a PR is open, "Your turn" if it handed the work back without
     ///   one (`finishedAwaitingUser`), else "Agent finished". A PR opened mid-run is told here, not on its own.
@@ -356,7 +356,7 @@ struct MateNotifications {
     static func userNotifications(for events: [MateEvent], agent: CardAgent)
         -> [(title: String, id: String, detail: String?)] {
         // Only an explicit request for the user's input interrupts them. Finished runs, merged PRs, opened PRs and
-        // failures stay on the board (and go to the mate).
+        // failures stay on the board (and go to the captain).
         var out: [(title: String, id: String, detail: String?)] = []
         for event in events {
             if agent.effectiveRuntime == .rex {
@@ -394,7 +394,7 @@ struct MateNotifications {
     static let replyHint = "Read more with clawban_read_agent; use clawban_send_to_agent only for feedback. An agent's question to the user goes to the user (your question tool), and their answer back with clawban_answer_agent: never answer it yourself. "
         + "Move the plan forward yourself; ask the user (clawban_notify_user) only when you're unsure."
 
-    /// How a mate should work, repeated in every `clawban_board_status` so mates started before it was added follow it too.
+    /// How a captain should work, repeated in every `clawban_board_status` so captains started before it was added follow it too.
     static let operatingReminder = "How to work: you are the user's minion. Act on your own for clear, reversible things "
         + "(plan and tighten cards, start agents on well-briefed cards, steer agents, keep the canvas current) and say what "
         + "you did. When you'd be guessing, or a step is costly or irreversible, first post a short brief in chat so the "
@@ -415,9 +415,9 @@ struct MateNotifications {
         + "the user: when they need to know, decide or do something, put it in their Inbox with clawban_tell_mate, one "
         + "item per decision (kind, a one-line summary, card, options and your pick; fyi only when really worth knowing), "
         + "never your built-in question tool (nobody reads your thread). "
-        + "Their answers arrive as [User] Re: … messages: act on them, and on the mate's [Mate] messages."
+        + "Their answers arrive as [User] Re: … messages: act on them, and on the captain's [Captain] messages."
 
-    /// `operatingReminder` for a mate that has a minion: it talks with the user and leaves the board to the minion.
+    /// `operatingReminder` for a captain that has a minion: it talks with the user and leaves the board to the minion.
     static let mateWithMinionReminder = "How to work: you talk with the user; the board's minion runs it day to day "
         + "and gets every [Clawban] event. Pass the user's direction to the minion with clawban_tell_minion. The minion "
         + "puts what the user needs into their Inbox, so keep your chat on what the user is discussing. For a [Clawban] "

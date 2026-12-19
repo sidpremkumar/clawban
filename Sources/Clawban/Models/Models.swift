@@ -165,7 +165,7 @@ struct T3Link: Codable, Hashable {
     }
 }
 
-/// Which runtime backs a board, card, mate, or agent. Optional on persisted structs so older store files decode as `.t3`.
+/// Which runtime backs a board, card, captain, or agent. Optional on persisted structs so older store files decode as `.t3`.
 enum AgentRuntimeKind: String, Codable, Hashable, Sendable {
     case t3, rex
 }
@@ -233,7 +233,7 @@ struct RexAgentRef: Codable, Hashable, Sendable {
     var paneCount: Int? = nil
 }
 
-/// The one thread (or Rex pane) that coordinates a board ("mate"). Optional on Board so older store files decode.
+/// The one thread (or Rex pane) that coordinates a board ("captain"). Optional on Board so older store files decode.
 struct MateLink: Codable, Hashable {
     var threadID: String
     var link: String?
@@ -251,15 +251,15 @@ struct MateLink: Codable, Hashable {
     var isSettled: Bool { settled == true }
 }
 
-/// One note on a board's message board: a mission mate posting to the board's mate, or the board's mate (or the user)
+/// One note on a board's message board: a mission mate posting to the board's captain, or the board's captain (or the user)
 /// writing to a mission mate. Kept so both sides, and the user, can read the thread.
 struct MateMessage: Codable, Hashable, Identifiable {
     var id: UUID = UUID()
-    /// "board mate", "mission mate: <title>" or "user".
+    /// "board captain", "mission mate: <title>" or "user".
     var from: String
     /// The mission this is about (the mission mate that wrote it, or the one it was written to).
     var missionID: UUID?
-    /// Who it was for: "board mate" or "mission mate: <title>". nil when it isn't addressed.
+    /// Who it was for: "board captain" or "mission mate: <title>". nil when it isn't addressed.
     var to: String?
     var text: String
     var createdAt: Date = .now
@@ -268,7 +268,7 @@ struct MateMessage: Codable, Hashable, Identifiable {
     static let keep = 200
     /// Longest text a post or message keeps.
     static let textLimit = 4000
-    static let boardMate = "board mate"
+    static let boardMate = "board captain"
     static let user = "user"
     static func missionMate(_ title: String) -> String { "mission mate: \(title)" }
 }
@@ -286,8 +286,8 @@ enum BoardIcon: Codable, Hashable {
 }
 
 /// A Vitalize canvas (a page published to Studio) linked to a board: the board's tracking page. Clawban only keeps
-/// the reference; agents and the mate read and update the canvas with Vitalize's `canvas__*` tools.
-/// A page the board's mate writes in HTML and Clawban shows inside the app (see `CanvasHTML`). The HTML itself lives
+/// the reference; agents and the captain read and update the canvas with Vitalize's `canvas__*` tools.
+/// A page the board's captain writes in HTML and Clawban shows inside the app (see `CanvasHTML`). The HTML itself lives
 /// in a file next to the store (`AppStore.canvasHTML`); this is what the store file keeps.
 struct MateCanvas: Codable, Identifiable, Hashable {
     var id: String
@@ -388,11 +388,11 @@ struct Board: Codable, Identifiable, Hashable {
     /// Optional: older store files have no `mate` key.
     var mate: MateLink?
     /// The board's minion: a second T3 thread that runs the board day to day and gets every `[Clawban]` event, so the
-    /// mate only talks with the user. Optional: older store files have no `minion` key, and most boards have none.
+    /// captain only talks with the user. Optional: older store files have no `minion` key, and most boards have none.
     var minion: MateLink?
     /// Optional: an emoji or image shown instead of `symbol`.
     var icon: BoardIcon?
-    /// Send agent updates (needs input, PRs, finished, failed) to the mate thread. nil means on.
+    /// Send agent updates (needs input, PRs, finished, failed) to the captain thread. nil means on.
     var notifyMate: Bool?
     /// GitHub labels added to every PR the board's agents open. Optional so older store files decode.
     var prLabels: [String]?
@@ -407,9 +407,9 @@ struct Board: Codable, Identifiable, Hashable {
     var autoSettleOnDone: Bool?
     /// Vitalize canvases the board tracks its work in. Optional so older store files decode.
     var canvases: [LinkedCanvas]?
-    /// Pages the mate draws in HTML inside Clawban. Optional so older store files decode.
+    /// Pages the captain draws in HTML inside Clawban. Optional so older store files decode.
     var localCanvases: [MateCanvas]?
-    /// The user's standing instructions for this board's mate, on top of the global ones. Optional so older
+    /// The user's standing instructions for this board's captain, on top of the global ones. Optional so older
     /// store files decode.
     var mateInstructions: String?
     /// Set on boards made from the tickets due on a day. Optional so older store files decode.
@@ -417,7 +417,7 @@ struct Board: Codable, Identifiable, Hashable {
     /// The sidebar section the user put this board in; nil (or a deleted section) leaves it under Boards / Linear.
     /// Optional so older store files decode.
     var sectionID: UUID?
-    /// When the user completed the board (Complete Board); nil while it's open. Its mate and minion hear nothing
+    /// When the user completed the board (Complete Board); nil while it's open. Its captain and minion hear nothing
     /// while it's set. Optional so older store files decode.
     var completedAt: Date?
     /// What the minion brought to the user (`clawban_tell_mate`): open items and the last resolved ones. Optional
@@ -425,14 +425,14 @@ struct Board: Codable, Identifiable, Hashable {
     var inbox: [InboxItem]?
     /// Models for this board's threads, instead of the ones in Settings. Optional so older store files decode.
     var models: BoardModels?
-    /// PRs the mate or minion asked Clawban to watch (`clawban_watch_pr`). Optional so older store files decode.
+    /// PRs the captain or minion asked Clawban to watch (`clawban_watch_pr`). Optional so older store files decode.
     var watchedPRs: [PRWatch]?
-    /// Goals the mate plans with the user and builds as cards (docs/missions.md).
+    /// Goals the captain plans with the user and builds as cards (docs/missions.md).
     var missions: [Mission]?
-    /// The message board: what mission mates posted to the board's mate and what it told them (and the user's notes to
+    /// The message board: what mission mates posted to the board's captain and what it told them (and the user's notes to
     /// them). Newest last, capped (`MateMessage.keep`). Optional so older store files decode.
     var mateMessages: [MateMessage]?
-    /// The mission the mate is working on: one is live per board.
+    /// The mission the captain is working on: one is live per board.
     var liveMissionID: UUID?
     /// Set on PR review boards (docs/pr-review.md): where the board's PRs come from and how it was left.
     /// Optional so older store files decode.
@@ -440,7 +440,7 @@ struct Board: Codable, Identifiable, Hashable {
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
-    /// The mate used to be called the master: store files keep the old keys.
+    /// The captain used to be called the master: store files keep the old keys.
     enum CodingKeys: String, CodingKey, CaseIterable {
         case id, name, symbol, columns, linear, t3, rex, minion, icon, prLabels, prLabelError, lastTaskProjectID
         case createTicketForSessions, autoSettleOnDone, canvases, localCanvases, dueToday, sectionID, completedAt
@@ -454,16 +454,16 @@ struct Board: Codable, Identifiable, Hashable {
     var isCompleted: Bool { completedAt != nil }
     var linkedCanvases: [LinkedCanvas] { canvases ?? [] }
     var boardCanvases: [MateCanvas] { localCanvases ?? [] }
-    /// The canvas the mate keeps for the whole board (shown beside the board chat); nil until it draws one.
+    /// The canvas the captain keeps for the whole board (shown beside the board chat); nil until it draws one.
     var mainCanvas: MateCanvas? {
         MateCanvas.main(in: boardCanvases, excluding: Set(allMissions.compactMap(\.canvasID)))
     }
     var prWatches: [PRWatch] { watchedPRs ?? [] }
     var allMissions: [Mission] { missions ?? [] }
     var notifiesMate: Bool { notifyMate ?? true }
-    /// The thread that gets the board's `[Clawban]` events: the minion when there is one, else the mate.
+    /// The thread that gets the board's `[Clawban]` events: the minion when there is one, else the captain.
     var eventsThreadID: String? { minion?.threadID ?? mate?.threadID }
-    /// True for the board's mate or minion thread, or the mate of one of its open missions.
+    /// True for the board's captain or minion thread, or the captain of one of its open missions.
     func isCoordinator(_ threadID: String) -> Bool {
         if mate?.threadID == threadID || minion?.threadID == threadID { return true }
         if let missions {
@@ -471,7 +471,7 @@ struct Board: Codable, Identifiable, Hashable {
         }
         return false
     }
-    /// The mate's and minion's thread ids, mate first, then the open missions' mates.
+    /// The captain's and minion's thread ids, captain first, then the open missions' mates.
     var coordinatorThreadIDs: [String] {
         [mate?.threadID, minion?.threadID].compactMap { $0 } + allMissions.filter(\.isOpen).compactMap { $0.mate?.threadID }
     }
@@ -479,13 +479,13 @@ struct Board: Codable, Identifiable, Hashable {
     func mission(withMateThread threadID: String) -> Mission? {
         allMissions.first { $0.isOpen && $0.mate.map { $0.threadID == threadID || $0.rex?.agentID == threadID || $0.rex?.blockID == threadID } == true }
     }
-    /// The thread to tell about one mission: its own mate while it has one that isn't settled, else the board's mate.
-    /// Missions started before mission mates (and those whose mate couldn't start) stay with the board's mate.
+    /// The thread to tell about one mission: its own mate while it has one that isn't settled, else the board's captain.
+    /// Missions started before mission mates (and those whose captain couldn't start) stay with the board's captain.
     func mateLink(for mission: Mission) -> MateLink? {
         if let own = mission.mate, !own.isSettled { return own }
         return mate
     }
-    /// `mateLink(for:)` by mission id; the board's mate when the mission isn't on the board.
+    /// `mateLink(for:)` by mission id; the board's captain when the mission isn't on the board.
     func mateLink(forMission id: UUID?) -> MateLink? {
         guard let id, let m = allMissions.first(where: { $0.id == id }) else { return mate }
         return mateLink(for: m)
@@ -527,15 +527,15 @@ struct Board: Codable, Identifiable, Hashable {
         return !isClosedColumn(card.columnID)
     }
 
-    /// "Your turn": the agent handed the work back (`agentHandedBack`) and the board's mate (or minion) doesn't
+    /// "Your turn": the agent handed the work back (`agentHandedBack`) and the board's captain (or minion) doesn't
     /// have it: it isn't told about the card, or it brought the card to the person, or it gave up (`Nudger.mateHasIt`).
-    /// While the mate has it, the person isn't asked to act: the mate reads the agent and answers, sends it on,
+    /// While the captain has it, the person isn't asked to act: the captain reads the agent and answers, sends it on,
     /// settles it or raises it in the Inbox.
     func awaitsUser(_ card: Card, now: Date = .now) -> Bool {
         agentHandedBack(card) && !Nudger.mateHasIt(card, on: self, now: now)
     }
 
-    /// The agent handed the work back and the board's mate (or minion) has it, not the person.
+    /// The agent handed the work back and the board's captain (or minion) has it, not the person.
     func mateHasIt(_ card: Card, now: Date = .now) -> Bool {
         agentHandedBack(card) && Nudger.mateHasIt(card, on: self, now: now)
     }
@@ -852,7 +852,7 @@ struct Card: Codable, Identifiable, Hashable {
     var dirty: Bool = false
     /// Deleted locally; the Linear issue still has to be archived.
     var pendingArchive: Bool = false
-    /// The user handles this card themselves: the board's mate must not touch it. nil means false, so
+    /// The user handles this card themselves: the board's captain must not touch it. nil means false, so
     /// older store.json files still decode. Only the user sets it, in the app.
     var mateHandsOff: Bool?
     /// URLs of this card's PRs that already got the board's PR labels, so each is labelled once (and a label
@@ -894,7 +894,7 @@ struct Card: Codable, Identifiable, Hashable {
     /// Optional so older store files decode.
     var rehome: CardRehome?
 
-    /// The mate used to be called the master: store files keep the old key.
+    /// The captain used to be called the master: store files keep the old key.
     enum CodingKeys: String, CodingKey, CaseIterable {
         case id, boardID, columnID, title, notes, priority, dueDate, labels, sortOrder, createdAt, updatedAt, linear
         case importedFrom, agent, t3, rex, allowSlashPassthrough, dirty, pendingArchive, labelledPRs, prLabels, prLabelOverride, pastThreadIDs
@@ -955,9 +955,9 @@ struct CardMove: Codable, Hashable {
     var at: Date = .now
 }
 
-/// How prompts describe a board's linked canvases to the mate and to agents.
-/// The user's standing instructions for mates: global (Settings) and per board (Board Settings). The mate gets them
-/// in its starting prompt and again with every `clawban_board_status`, so edits reach a running mate.
+/// How prompts describe a board's linked canvases to the captain and to agents.
+/// The user's standing instructions for captains: global (Settings) and per board (Board Settings). The captain gets them
+/// in its starting prompt and again with every `clawban_board_status`, so edits reach a running captain.
 enum MateInstructions {
     static let globalKey = "masterInstructions"
 

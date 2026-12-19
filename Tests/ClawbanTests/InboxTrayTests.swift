@@ -53,7 +53,7 @@ final class InboxTrayTests: XCTestCase {
         XCTAssertEqual(InboxTray.barText([unreviewed], waiting: 1, awaitingMateReview: true), "1 agent waiting")
         XCTAssertTrue(InboxTray.visible([unreviewed, unreviewedFYI], awaitingMateReview: true).isEmpty)
 
-        XCTAssertEqual(InboxTray.countsText([unreviewed, reviewed, held], awaitingMateReview: true), "1 need you · 1 with mate")
+        XCTAssertEqual(InboxTray.countsText([unreviewed, reviewed, held], awaitingMateReview: true), "1 need you · 1 with captain")
         XCTAssertEqual(InboxTray.visible([unreviewed, reviewed, held], awaitingMateReview: true).map(\.id), [reviewed.id, held.id])
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Draws a board as a static HTML page for T3's `html_render`, so the user can see it in the mate's thread on any
+/// Draws a board as a static HTML page for T3's `html_render`, so the user can see it in the captain's thread on any
 /// device T3 runs on. A snapshot: no script, no network. Colors are T3's theme variables (it defines them on `:root`).
 /// T3 only opens http(s) links from a page, so `clawban://` links are left out. Pure functions.
 enum BoardPage {
@@ -65,7 +65,7 @@ enum BoardPage {
             + " · Snapshot from \(esc(time))</p></header>"
     }
 
-    /// Cards whose agent waits on the user, then the reviewed open Inbox items the mate isn't already talking through.
+    /// Cards whose agent waits on the user, then the reviewed open Inbox items the captain isn't already talking through.
     private static func needsYou(_ board: Board, cards: [Card], now: Date) -> String {
         let waiting = board.cardsNeedingUser(cards)
         let inbox = board.openInbox.filter { !$0.isHeld && !board.isPendingMateReview($0) }

@@ -4,7 +4,7 @@ import SwiftUI
 /// Debug-only screenshot harness for scripts/ios-shots.sh: launch arguments open a screen and pick a device frame,
 /// so the UI can be checked (and iterated on) in the Simulator without a phone.
 ///
-///   -ClawbanShot mate | inbox | board | mission:review-gate (its mate thread) | card:CLW-212 | canvas | switcher | settings
+///   -ClawbanShot mate | inbox | board | mission:review-gate (its captain thread) | card:CLW-212 | canvas | switcher | settings
 ///   -ClawbanBoard rex           switch board first
 enum ShotHarness {
     private static var defaults: UserDefaults { .standard }

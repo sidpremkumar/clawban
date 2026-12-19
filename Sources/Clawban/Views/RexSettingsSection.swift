@@ -359,7 +359,7 @@ struct RexSettingsSection: View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Default Rex CLIs (all Rex boards)").font(.subheadline.weight(.medium))
             cliPicker(title: "Card", selection: $cardCLI)
-            cliPicker(title: "Mate", selection: $mateCLI)
+            cliPicker(title: "Captain", selection: $mateCLI)
             cliPicker(title: "Minion", selection: $minionCLI)
             Text("Used when a Rex board leaves a role on Use Settings. Individual boards can override each role in Board Settings.")
                 .font(.caption).foregroundStyle(.secondary)

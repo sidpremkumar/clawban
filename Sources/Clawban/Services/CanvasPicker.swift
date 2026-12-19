@@ -2,7 +2,7 @@ import Foundation
 import WebKit
 
 /// ⌘-click on any part of a canvas or of a page an agent drew in the chat: the part goes into the chat's composer as a
-/// quote, so the user can ask the mate (or the agent) about exactly that box, row or number.
+/// quote, so the user can ask the captain (or the agent) about exactly that box, row or number.
 ///
 /// The page gets a small user script (not part of its HTML, so the page's CSP doesn't apply and the PNG renderer never
 /// sees it). Holding ⌘ outlines the part under the pointer; ⌘-click posts it to `clawbanPick`. ⌘-click on a link still
@@ -14,7 +14,7 @@ enum CanvasPicker {
     struct Pick: Equatable {
         /// What it says (its `data-ask`, `aria-label` or visible text), cut to 280 characters.
         var text: String
-        /// A short CSS path to it, so the mate can find it in the page's HTML.
+        /// A short CSS path to it, so the captain can find it in the page's HTML.
         var selector: String
         var tag: String
 
@@ -47,7 +47,7 @@ enum CanvasPicker {
     }
 
     /// The composer line for a whole canvas (⌘-click on its tab or title): names it by title, version and id, so the
-    /// mate can read it with `clawban_canvas_get`.
+    /// captain can read it with `clawban_canvas_get`.
     static func reference(canvas title: String, version: Int, id: String) -> String {
         "> About the canvas \"\(title)\" (v\(version), id `\(id)`)"
     }

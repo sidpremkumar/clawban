@@ -12,7 +12,7 @@ final class MainThreadBudgetTests: XCTestCase {
         var prURLs: [String]
     }
 
-    /// 40 boards × 75 cards (3,000), two thirds with agents, ~500 PR refs, a mate and minion per board and a
+    /// 40 boards × 75 cards (3,000), two thirds with agents, ~500 PR refs, a captain and minion per board and a
     /// long inbox history on each.
     static func bigStore(boards nBoards: Int = 40, cardsPerBoard: Int = 75) -> Big {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("budget-\(UUID().uuidString).json")

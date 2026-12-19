@@ -150,7 +150,7 @@ struct AgentSearchSheet: View {
         highlighted = results[next].id
     }
 
-    /// Like the sidebar: the agent's chat in the mate panel, else in T3 or Rex, else the card.
+    /// Like the sidebar: the agent's chat in the captain panel, else in T3 or Rex, else the card.
     private func openThread(_ card: Card) {
         if store.openAgentChat(cardID: card.id) {
             dismiss()

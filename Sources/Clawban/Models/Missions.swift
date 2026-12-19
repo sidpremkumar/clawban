@@ -136,7 +136,13 @@ enum MissionCheckState: String, Codable {
     case pending, running, passed, failed
 }
 
-/// One closing check's state and what it found. Run by the board's minion, or the mate when there is none.
+/// How a stored `by` ("minion" or "mate") reads to people and agents: the board's mate is the captain now, but saved
+/// missions keep "mate".
+enum RunnerName {
+    static func shown(_ by: String) -> String { by == "mate" ? "captain" : by }
+}
+
+/// One closing check's state and what it found. Run by the board's minion, or the captain when there is none.
 struct MissionCheck: Codable, Hashable, Identifiable {
     var kind: MissionCheckKind
     var state: MissionCheckState = .pending
@@ -188,7 +194,7 @@ struct Mission: Codable, Hashable, Identifiable {
     var reviewRequestedAt: Date?
     /// The closing checks (performance sweep, bug sweep), once the mission reaches Checks.
     var checks: [MissionCheck] = []
-    /// When Clawban asked the minion (or mate) to run the checks; nil until the request has been sent, so a failed send
+    /// When Clawban asked the minion (or captain) to run the checks; nil until the request has been sent, so a failed send
     /// is tried again. Cleared by Run checks again.
     var checkRequestedAt: Date?
     /// The Linear milestone this mission mirrors, once made (see `MissionLinear`).
@@ -203,8 +209,8 @@ struct Mission: Codable, Hashable, Identifiable {
     /// shows only a compact list and links to it.
     var canvasID: String?
     /// The mission's own mate: a thread started at Start planning (or handed the mission when its tab first opens) that
-    /// holds the whole conversation about this mission, so the board's mate stays free for the rest of the board. nil
-    /// until one is started; older saved missions have none and the board mate keeps them until handed off.
+    /// holds the whole conversation about this mission, so the board's captain stays free for the rest of the board. nil
+    /// until one is started; older saved missions have none and the board captain keeps them until handed off.
     var mate: MateLink?
     var createdAt: Date = .now
     var updatedAt: Date = .now
@@ -598,9 +604,9 @@ enum Missions {
         return s
     }
 
-    /// Every stage merged: the mission moves to Checks, and Clawban asks `runner` (the minion, else the mate) for the sweeps.
+    /// Every stage merged: the mission moves to Checks, and Clawban asks `runner` (the minion, else the captain) for the sweeps.
     static func allMergedMessage(_ m: Mission, runner: String = "mate") -> String {
-        "[Clawban] Every stage of mission \"\(m.title)\" is merged; it moves to Checks. Clawban has asked the \(runner) "
+        "[Clawban] Every stage of mission \"\(m.title)\" is merged; it moves to Checks. Clawban has asked the \(RunnerName.shown(runner)) "
             + (runner == "mate" ? "(you) " : "")
             + "to run the closing checks: " + closingChecks.joined(separator: " and ").lowercased()
             + " (they are checks, not PRs; don't open cards or PRs for them yourself). "
@@ -636,7 +642,7 @@ enum Missions {
         }
     }
 
-    /// Asks the minion (else the mate) to run both closing checks, reading the build cold.
+    /// Asks the minion (else the captain) to run both closing checks, reading the build cold.
     static func checkRequest(_ m: Mission, cards: [Card], toMinion: Bool) -> String {
         var s = "[Clawban] Run the closing checks for mission \"\(m.title)\" (id \(m.id.uuidString)). Every stage is merged. "
         s += toMinion
@@ -661,9 +667,9 @@ enum Missions {
         return "\(c.kind.label) \(word)" + (c.summary.isEmpty ? "" : ": " + c.summary)
     }
 
-    /// Tells the mate what a sweep found (when the minion ran it).
+    /// Tells the captain what a sweep found (when the minion ran it).
     static func checkResultMessage(_ m: Mission, _ c: MissionCheck) -> String {
-        var s = "[Clawban] The \(c.by ?? "minion") ran the \(c.kind.label.lowercased()) for mission \"\(m.title)\": "
+        var s = "[Clawban] The \(RunnerName.shown(c.by ?? "minion")) ran the \(c.kind.label.lowercased()) for mission \"\(m.title)\": "
             + (c.state == .passed ? "PASS" : "FAIL") + ". \(c.summary)"
         if !c.findings.isEmpty { s += " Findings: " + c.findings.joined(separator: " | ") }
         if c.state == .failed {
@@ -697,7 +703,7 @@ enum Missions {
 
     /// The user pressed Run checks again.
     static func rerunMessage(_ m: Mission, runner: String) -> String {
-        "[Clawban] The user pressed Run checks again on mission \"\(m.title)\" (after fixes). Clawban has asked the \(runner) "
+        "[Clawban] The user pressed Run checks again on mission \"\(m.title)\" (after fixes). Clawban has asked the \(RunnerName.shown(runner)) "
             + (runner == "mate" ? "(you) " : "") + "to run both checks again from the start; earlier results are cleared. "
             + "Tell the user they are running."
     }
@@ -817,7 +823,7 @@ enum Missions {
     /// The first line of the note Clawban appends to what the user sends a mate while a paused mission's Continue waits.
     static let continueNoteMarker = "[Clawban] Missions waiting on Continue"
 
-    /// Paused missions waiting on the user's Continue, appended to what the user sends the board's mate (every mission)
+    /// Paused missions waiting on the user's Continue, appended to what the user sends the board's captain (every mission)
     /// or a mission's own mate (`only` its mission): the user is asked with a card in the chat, and may say "go on" instead.
     static func continueAsksNote(_ board: Board, cards: [Card], only missionID: UUID? = nil) -> String {
         let asks = continueAsks(on: board, cards: cards).filter { missionID == nil || $0.mission.id == missionID }
@@ -831,12 +837,12 @@ enum Missions {
             + "for them with clawban_update_mission {mission: \"<id>\", continue: \"S…\"}):\n" + lines.joined(separator: "\n")
     }
 
-    /// The first line of the note Clawban appends to what the user sends the board's mate while missions' question
+    /// The first line of the note Clawban appends to what the user sends the board's captain while missions' question
     /// cards wait on them. The chat hides it from the user's bubble (`MateTranscript.stripInboxNote`).
     static let boardQuestionsNoteMarker = "[Clawban] Mission decisions waiting"
 
-    /// Every open mission's waiting decisions, appended to the user's message to the board's mate: they're shown on
-    /// the Board tab too, so the user may answer one there in their own words, or ask the board's mate about it.
+    /// Every open mission's waiting decisions, appended to the user's message to the board's captain: they're shown on
+    /// the Board tab too, so the user may answer one there in their own words, or ask the board's captain about it.
     static func boardQuestionsNote(_ board: Board) -> String {
         let open = board.allMissions.filter { $0.isOpen && $0.phase != .proposed && !$0.questions.isEmpty }
         guard !open.isEmpty else { return "" }
@@ -879,7 +885,7 @@ enum Missions {
 
     /// Tells the mate what the reviewer found.
     static func reviewMessage(_ m: Mission, _ r: MissionReview) -> String {
-        var s = "[Clawban] The \(r.by) vetted the plan for \"\(m.title)\": \(r.verdict.label). \(r.summary)"
+        var s = "[Clawban] The \(RunnerName.shown(r.by)) vetted the plan for \"\(m.title)\": \(r.verdict.label). \(r.summary)"
         if !r.findings.isEmpty { s += " Findings: " + r.findings.joined(separator: " | ") }
         s += r.verdict == .pass
             ? " The user sees it on the approve card."

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Turns a small structured spec into a page: interactive flow diagrams (pan, zoom, drag, click a node for its detail,
-/// and a camera-led walkthrough: see `CanvasFlow`), napkin-sketch option columns, checklists and sticky notes. The mate
+/// and a camera-led walkthrough: see `CanvasFlow`), napkin-sketch option columns, checklists and sticky notes. The captain
 /// and the minion describe *what* to draw and never write markup, so a drawing is a few lines of JSON, not a page of HTML.
 /// Pure functions; no network. A flow's script is only a call to the runtime's fixed `clawban.diagram` with the spec as
 /// JSON; spec text reaches the page escaped or as JSON data.

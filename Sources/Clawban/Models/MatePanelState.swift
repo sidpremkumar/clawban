@@ -1,11 +1,11 @@
 import Foundation
 
-/// The mate panel's tabs.
+/// The captain panel's tabs.
 enum MatePanelTab: String, Codable, CaseIterable {
     case chat = "Chat", minion = "Minion", inbox = "Inbox", canvas = "Canvas"
 }
 
-/// How a board's mate panel was left: open or closed, which tab, how wide. Each board has its own.
+/// How a board's captain panel was left: open or closed, which tab, how wide. Each board has its own.
 struct MatePanelState: Codable, Equatable {
     var isOpen = false
     var tab: MatePanelTab = .chat
@@ -16,16 +16,16 @@ struct MatePanelState: Codable, Equatable {
     /// "Show on board": the board shows only this mission's cards. Follows the chat to another mission, and is
     /// cleared by the Board chat or when the mission is done or cancelled.
     var filterMissionID: UUID?
-    /// The Shipping Yard: the mate takes the window instead of the board (the board stays the default). Named for the
+    /// The Shipping Yard: the captain takes the window instead of the board (the board stays the default). Named for the
     /// view's old name, "full view", so saved state still decodes.
     var fullView = false
     /// The mission panel above the chat is folded to one line.
     var missionCollapsed = false
     /// The canvas the Canvas tab opens on (a mission's "Canvas" button sets it); nil picks the board's preferred one.
     var canvasID: String?
-    /// The card whose agent's chat is on show instead of the mate's; nil is the mate. Closing the panel clears it.
+    /// The card whose agent's chat is on show instead of the captain's; nil is the captain. Closing the panel clears it.
     var agentCardID: UUID?
-    /// The Chat tab shows the board's message board (the Mates section) instead of a conversation.
+    /// The Chat tab shows the board's message board (the Crew section) instead of a conversation.
     var matesOpen = false
     /// The Shipping Yard's Board chat keeps the board's canvas beside the chat; this hides it.
     var boardCanvasHidden = false
@@ -40,7 +40,7 @@ struct MatePanelState: Codable, Equatable {
     }
 
     /// Puts a conversation with a composer on show, so a ⌘-clicked card or mission can be mentioned in it: the Canvas
-    /// and Inbox tabs and the Mates message board have none (the Minion tab does).
+    /// and Inbox tabs and the Crew message board have none (the Minion tab does).
     mutating func showComposerForMention() {
         if tab == .canvas || tab == .inbox { tab = .chat }
         if tab == .chat { matesOpen = false }
@@ -71,7 +71,7 @@ extension MatePanelState {
     }
 }
 
-/// Where each board's mate panel state is saved: one JSON dictionary (board id to state) in UserDefaults.
+/// Where each board's captain panel state is saved: one JSON dictionary (board id to state) in UserDefaults.
 /// Not in store.json, so opening a panel doesn't count as a change to the boards.
 enum MatePanelStates {
     static let key = "masterPanelStates"

@@ -466,7 +466,7 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         }
 
         let sessionLabel = Self.boardSessionLabel(boardName: board.name, boardID: board.id, override: workspace.sessionName)
-        let winLabel = overrideWindowLabel ?? (role == .mate ? "mate" : "minion")
+        let winLabel = overrideWindowLabel ?? (role == .mate ? "captain" : "minion")
         let env: [String: String] = [
             "CLAWBAN_AGENT_ID": agentID,
             "CLAWBAN_TOKEN_FILE": tokenURL.path,

@@ -2,7 +2,7 @@ import AppKit
 import QuartzCore
 
 /// Settings → Diagnostics → "Log performance timings" (or `-perf-timings` on the command line): times board switches
-/// and the mate panel (open, close, width, divider drags), and the sidebar's slide in the installed app and appends
+/// and the captain panel (open, close, width, divider drags), and the sidebar's slide in the installed app and appends
 /// one line per action to `~/Library/Logs/Clawban/perf.log`.
 /// Lines hold only fixed labels and numbers (no titles, notes, paths or ids). Off by default; while off nothing is
 /// installed and a call is one bool check. (`Perf.hit` counts view bodies behind a launch flag; this times actions.)
@@ -25,7 +25,7 @@ enum PerfTimings {
         case panelClose = "panel.close"
         case panelWidth = "panel.width"
         case panelDrag = "panel.drag"
-        case mateSelect = "mate.select"
+        case mateSelect = "captain.select"
         case sidebar = "sidebar.toggle"
     }
 

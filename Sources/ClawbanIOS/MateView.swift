@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Home: the chat with the board's mate. The mate knows the missions, the inbox and the board, and brings them
+/// Home: the chat with the board's captain. The captain knows the missions, the inbox and the board, and brings them
 /// into the conversation as live cards (a mission's status, a question you can answer, a PR you can approve), so
 /// most things can be done right here. The strip at the top switches to a mission's own mate thread.
 struct MateView: View {
@@ -10,7 +10,7 @@ struct MateView: View {
     private var messages: [ChatMessage] { store.messages(in: store.thread) }
 
     private var placeholder: String {
-        store.threadMission == nil ? "Message the mate" : "Message this mission's mate"
+        store.threadMission == nil ? "Message the captain" : "Message this mission's mate"
     }
 
     var body: some View {
@@ -44,14 +44,14 @@ struct MateView: View {
     }
 }
 
-/// Board mate, then one chip per active mission. An amber dot means that mission needs you.
+/// Board captain, then one chip per active mission. An amber dot means that mission needs you.
 private struct ThreadStrip: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
-                chip(.board, label: "Board mate", icon: "sparkles", dot: nil)
+                chip(.board, label: "Board captain", icon: "sparkles", dot: nil)
                 ForEach(store.boardMissions.filter { $0.phase != .done }) { mission in
                     chip(.mission(mission.id), label: mission.title, icon: nil,
                          dot: store.waitingCount(of: mission) > 0 ? Theme.needsYou : mission.phase.tint.opacity(0.7))
@@ -162,7 +162,7 @@ private struct MessageView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 7) {
                     MateAvatar(size: 22)
-                    Text("Mate").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.label)
+                    Text("Captain").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.label)
                 }
                 Text(message.text).font(.system(size: 15)).foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)

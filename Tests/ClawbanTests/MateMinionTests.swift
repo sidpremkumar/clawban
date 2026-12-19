@@ -1,7 +1,7 @@
 import XCTest
 @testable import Clawban
 
-/// A board's mate talks with the user; its minion runs the board and gets the events.
+/// A board's captain talks with the user; its minion runs the board and gets the events.
 @MainActor
 final class MateMinionTests: XCTestCase {
     private var fileURL: URL!
@@ -50,14 +50,14 @@ final class MateMinionTests: XCTestCase {
         let up = await r.call(name: "clawban_tell_mate", arguments: ["message": "Need a prod login for PLA-1"],
                               context: ToolContext(t3ThreadID: "minion-1"))
         XCTAssertFalse(up.isError, up.text)
-        XCTAssertTrue(sent.items.isEmpty, "The mate isn't messaged: it goes to the inbox")
+        XCTAssertTrue(sent.items.isEmpty, "The captain isn't messaged: it goes to the inbox")
         XCTAssertEqual(store.board(b.id)?.openInbox.first?.summary, "Need a prod login for PLA-1")
 
         let down = await r.call(name: "clawban_tell_minion", arguments: ["message": "Focus on PLA-2 first"],
                                 context: ToolContext(t3ThreadID: "mate-1"))
         XCTAssertFalse(down.isError, down.text)
         XCTAssertEqual(sent.items.last?.0, "minion-1")
-        XCTAssertTrue(sent.items.last?.1.hasPrefix("[Mate] Focus on PLA-2") == true)
+        XCTAssertTrue(sent.items.last?.1.hasPrefix("[Captain] Focus on PLA-2") == true)
 
         let toSelf = await r.call(name: "clawban_tell_mate", arguments: ["message": "x"],
                                   context: ToolContext(t3ThreadID: "mate-1"))
@@ -111,10 +111,10 @@ final class MateMinionTests: XCTestCase {
         XCTAssertTrue(mate.contains("clawban_tell_minion"))
 
         let minion = MateSession.prompt(for: board, role: .minion)
-        XCTAssertTrue(minion.contains("You and the mate"))
+        XCTAssertTrue(minion.contains("You and the captain"))
         XCTAssertTrue(minion.contains("Run the board."))
         XCTAssertTrue(minion.contains("`clawban_notify_user` is refused for you"))
-        XCTAssertFalse(minion.contains("**Ask when you're not sure.**"), "The minion asks through the mate")
+        XCTAssertFalse(minion.contains("**Ask when you're not sure.**"), "The minion asks through the captain")
         XCTAssertTrue(minion.contains("[Clawban]"))
     }
 
@@ -191,7 +191,7 @@ final class MateMinionTests: XCTestCase {
         XCTAssertTrue(mate.contains("The `[Clawban]` events you do get are a card's agent asking"))
         let minion = MateSession.prompt(for: board, role: .minion)
         XCTAssertFalse(minion.contains(MateSession.relayAgentQuestions))
-        XCTAssertTrue(minion.contains("Clawban sends it to the mate"))
+        XCTAssertTrue(minion.contains("Clawban sends it to the captain"))
         XCTAssertFalse(minion.contains("the user answers it in T3 themselves"))
     }
 

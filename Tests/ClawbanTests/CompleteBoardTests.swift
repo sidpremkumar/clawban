@@ -35,7 +35,7 @@ final class CompleteBoardTests: XCTestCase {
         PullRequestRef(number: n, url: "https://github.com/o/r/pull/\(n)", state: state)
     }
 
-    /// A board with a mate and minion, and one card per agent kind, keyed by thread id.
+    /// A board with a captain and minion, and one card per agent kind, keyed by thread id.
     private func rig() throws -> Rig {
         let store = AppStore(fileURL: fileURL)
         let board = store.addBoard(Board(name: "Eng", columns: Board.projectColumns()))
@@ -75,7 +75,7 @@ final class CompleteBoardTests: XCTestCase {
         XCTAssertEqual(Set(plan.cardIDs), Set(["t-done", "t-idle", "t-merged"].compactMap { r.cards[$0] }))
         XCTAssertEqual(plan.skipped, 4, "Running, open PR, waiting, background work; the settled one isn't counted")
         let text = BoardCompletion.completeMessage(plan)
-        XCTAssertTrue(text.contains("Settles 5 T3 threads (the mate and minion and 3 finished agents)"), text)
+        XCTAssertTrue(text.contains("Settles 5 T3 threads (the captain and minion and 3 finished agents)"), text)
         XCTAssertTrue(text.contains("Skips 4 agents"), text)
     }
 

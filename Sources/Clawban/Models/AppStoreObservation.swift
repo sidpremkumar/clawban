@@ -10,7 +10,7 @@ final class StoreSignal {
     func bump() { version &+= 1 }
 }
 
-/// Per-board mate panel change tokens so resizing, tab switching, or opening/closing one board's panel never
+/// Per-board captain panel change tokens so resizing, tab switching, or opening/closing one board's panel never
 /// invalidates cards or unrelated views on this or other boards.
 final class MatePanelSignals {
     let state = StoreSignal()

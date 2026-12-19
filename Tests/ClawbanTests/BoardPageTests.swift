@@ -24,7 +24,7 @@ final class BoardPageTests: XCTestCase {
     func testShowsWhatNeedsTheUserWithLinksAndEscapes() {
         var b = board()
         b.inbox = [InboxItem(kind: .decision, summary: "Which region?", detail: "", options: [.init(label: "US"), .init(label: "EU")], pick: 1),
-                   InboxItem(kind: .decision, summary: "Already with mate", detail: "", discussedAt: .now)]
+                   InboxItem(kind: .decision, summary: "Already with captain", detail: "", discussedAt: .now)]
         let pr = PullRequestRef(number: 31, url: "https://github.com/a/b/pull/31", state: "open")
         let waiting = card(b, .inProgress, "Login <script>", agent: CardAgent(
             threadID: "t", link: "https://app.t3.codes/x", status: .waiting, waitingRequest: "Approve npm install", pullRequests: [pr]))
@@ -35,11 +35,11 @@ final class BoardPageTests: XCTestCase {
         XCTAssertTrue(h.contains("href=\"https://app.t3.codes/x\"") && h.contains("href=\"\(pr.url)\""))
         XCTAssertTrue(h.contains("#31 · checks failing · approved"))
         XCTAssertTrue(h.contains("EU (recommended)"))
-        XCTAssertFalse(h.contains("Already with mate"))
+        XCTAssertFalse(h.contains("Already with captain"))
         XCTAssertTrue(h.contains("Login &lt;script&gt;") && h.contains("Plans &lt;b&gt;"))
         XCTAssertFalse(h.contains("<script") || h.contains("clawban://"))
 
-        // With mate + minion, unreviewed items stay out of "Needs you" until the mate reviews them.
+        // With captain + minion, unreviewed items stay out of "Needs you" until the captain reviews them.
         b.mate = MateLink(threadID: "m-1")
         b.minion = MateLink(threadID: "n-1")
         let unreviewedHTML = BoardPage.html(board: b, cards: [])

@@ -1,7 +1,7 @@
 import XCTest
 @testable import Clawban
 
-/// Notifications say where they come from (the board, then the mate, a mission or a card's agent) and a click lands
+/// Notifications say where they come from (the board, then the captain, a mission or a card's agent) and a click lands
 /// on what they're about, in Clawban: a mission's question opens the mission's chat, "your turn" the agent's chat.
 @MainActor
 final class NotificationOriginTests: XCTestCase {
@@ -29,7 +29,7 @@ final class NotificationOriginTests: XCTestCase {
 
     func testSubtitleNamesTheBoardThenWhoIsAsking() {
         let board = Board(name: "OVH Migration", columns: Board.projectColumns())
-        XCTAssertEqual(NotificationOrigin.mate(board).subtitle, "OVH Migration › ⛵ Mate")
+        XCTAssertEqual(NotificationOrigin.mate(board).subtitle, "OVH Migration › ⛵ Captain")
         XCTAssertEqual(NotificationOrigin.inbox(board).subtitle, "OVH Migration › 📥 Inbox")
         let mission = Mission(title: "Debezium claim-check", goal: "g")
         XCTAssertEqual(NotificationOrigin.mission(mission, on: board).subtitle,
@@ -69,15 +69,15 @@ final class NotificationOriginTests: XCTestCase {
     func testContentCarriesSubtitleGroupAndOriginForTheClick() throws {
         let board = Board(name: "OVH Migration", columns: Board.projectColumns())
         let origin = NotificationOrigin.mate(board)
-        let content = AgentMonitor.notificationContent(title: "Mate has a question", body: "Ship it?",
+        let content = AgentMonitor.notificationContent(title: "Captain has a question", body: "Ship it?",
                                                        link: .mate(board.id), urgent: true, origin: origin)
-        XCTAssertEqual(content.subtitle, "OVH Migration › ⛵ Mate")
+        XCTAssertEqual(content.subtitle, "OVH Migration › ⛵ Captain")
         XCTAssertEqual(content.threadIdentifier, "board-\(board.id.uuidString)", "Grouped by board in Notification Center")
 
         let tap = NotificationTap(userInfo: content.userInfo, title: content.title)
         XCTAssertEqual(tap.link, .mate(board.id))
         XCTAssertEqual(tap.origin, origin)
-        XCTAssertEqual(tap.title, "Mate has a question")
+        XCTAssertEqual(tap.title, "Captain has a question")
     }
 
     func testContentWithoutOriginStaysAsBefore() {
@@ -187,7 +187,7 @@ final class NotificationOriginTests: XCTestCase {
                                   context: ToolContext(t3ThreadID: "mm-1"))
         XCTAssertFalse(result.isError, result.text)
         let n = try XCTUnwrap(sent.items.first)
-        XCTAssertEqual(n.link, .mission(m.id), "Not the board's mate chat: the question's picker is in the mission's")
+        XCTAssertEqual(n.link, .mission(m.id), "Not the board's captain chat: the question's picker is in the mission's")
         XCTAssertEqual(n.title, "Mission mate has a question")
         XCTAssertEqual(n.origin?.subtitle, "OVH Migration › 🎯 Mission: Debezium claim-check")
     }

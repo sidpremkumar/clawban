@@ -1,7 +1,7 @@
 import XCTest
 @testable import Clawban
 
-/// Which copy of Clawban owns `mcp.json`, and with it every mate's and minion's tools.
+/// Which copy of Clawban owns `mcp.json`, and with it every captain's and minion's tools.
 final class LocalAPIConfigTests: XCTestCase {
     private let prod = LocalAPIServer.productionBundleID
     private let alive: (Int) -> Bool = { _ in true }
@@ -29,7 +29,7 @@ final class LocalAPIConfigTests: XCTestCase {
     }
 }
 
-/// A new mate or minion starts quietly: its first words are never a question for the user.
+/// A new captain or minion starts quietly: its first words are never a question for the user.
 @MainActor
 final class MateStartupPromptTests: XCTestCase {
     func testStartupNeverAsksTheUser() {

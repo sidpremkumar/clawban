@@ -2,7 +2,7 @@ import AppKit
 import XCTest
 @testable import Clawban
 
-/// `@` and ⌘-click on missions in the mate chat: the `clawban://mission/<id>` link, the picker's search, and the pill.
+/// `@` and ⌘-click on missions in the captain chat: the `clawban://mission/<id>` link, the picker's search, and the pill.
 @MainActor
 final class MissionMentionTests: XCTestCase {
     private func mission(_ title: String, goal: String = "", phase: MissionPhase = .planning) -> Mission {
@@ -75,7 +75,7 @@ final class MissionMentionTests: XCTestCase {
             if v is ComposerPills.Attachment { pills += 1 }
         }
         XCTAssertEqual(pills, 1)
-        XCTAssertEqual(ComposerPills.markdown(from: attributed), md, "The draft stays the plain markdown the mate reads")
+        XCTAssertEqual(ComposerPills.markdown(from: attributed), md, "The draft stays the plain markdown the captain reads")
     }
 
     func testMissionInfoCarriesItsLink() {
@@ -88,6 +88,6 @@ final class MissionMentionTests: XCTestCase {
         XCTAssertTrue(MateSession.missionMentions.contains("clawban://mission/"))
         let board = Board(name: "B", columns: Board.personalColumns())
         XCTAssertEqual(MateUpdates.pending(since: 17, board: board, role: .mate).prefix(1).map(\.text), [MateSession.missionMentions])
-        XCTAssertEqual(MateUpdates.pending(since: 17, board: board, role: .minion).map(\.version), [19, 21], "Only the later entries that reach a minion")
+        XCTAssertEqual(MateUpdates.pending(since: 17, board: board, role: .minion).map(\.version), [19, 21, 24], "Only the later entries that reach a minion")
     }
 }

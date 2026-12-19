@@ -170,18 +170,18 @@ struct SettingsView: View {
                     .padding(4)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
             } header: {
-                SettingsHeader(.mateInstructions, title: "Mate instructions (all boards)")
+                SettingsHeader(.mateInstructions, title: "Captain instructions (all boards)")
             } footer: {
-                Text("Standing instructions every board's mate follows, e.g. \"Once an agent is done and has a PR, make sure it is "
+                Text("Standing instructions every board's captain follows, e.g. \"Once an agent is done and has a PR, make sure it is "
                      + "green, my PR bot has commented and no comments are left open.\" Each board can add its own in Board Settings. "
-                     + "Mates re-read them with every status check.")
+                     + "The captain re-reads them with every status check.")
                     .uiFont(.caption).foregroundStyle(.secondary)
             }
 
             Section {
                 Toggle("Build it automatically each day", isOn: $dueAuto)
                 Toggle("Include overdue tickets", isOn: $dueOverdue)
-                Toggle("Start a mate on it (when instructions are set)", isOn: $dueMate)
+                Toggle("Start a captain on it (when instructions are set)", isOn: $dueMate)
                 TextEditor(text: $dueInstructions)
                     .uiFont(size: 12)
                     .frame(minHeight: 80)
@@ -203,11 +203,11 @@ struct SettingsView: View {
             } footer: {
                 Text(rexEnabled
                      ? "A board of the open Linear tickets assigned to you that are due today, made new each day and topped up as "
-                       + "tickets come due. The instructions tell its mate how to triage and run the day. It inherits the agent workspace "
-                       + "of your last Due Today board (or your Misc board) so the mate can start."
+                       + "tickets come due. The instructions tell its captain how to triage and run the day. It inherits the agent workspace "
+                       + "of your last Due Today board (or your Misc board) so the captain can start."
                      : "A board of the open Linear tickets assigned to you that are due today, made new each day and topped up as "
-                       + "tickets come due. The instructions tell its mate how to triage and run the day. It takes the T3 project "
-                       + "of your last Due Today board (or your Misc board) so the mate can start.")
+                       + "tickets come due. The instructions tell its captain how to triage and run the day. It takes the T3 project "
+                       + "of your last Due Today board (or your Misc board) so the captain can start.")
                     .uiFont(.caption).foregroundStyle(.secondary)
             }
 
@@ -242,7 +242,7 @@ struct SettingsView: View {
             } header: {
                 SettingsHeader(.diagnostics)
             } footer: {
-                Text("Times board switches and the mate panel. Written to ~/Library/Logs/Clawban/perf.log: timings and card "
+                Text("Times board switches and the captain panel. Written to ~/Library/Logs/Clawban/perf.log: timings and card "
                      + "counts only, no card text.")
                     .uiFont(.caption).foregroundStyle(.secondary)
             }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A mission's phase, as on the Mac (docs/missions.md): the mate plans it with you, you approve the plan, agents
+/// A mission's phase, as on the Mac (docs/missions.md): the captain plans it with you, you approve the plan, agents
 /// build it one card per stage, then the closing checks run.
 enum Phase: String, CaseIterable {
     case plan = "Plan", approve = "Approve", build = "Build", checks = "Checks", done = "Done"
@@ -34,10 +34,10 @@ struct Mission: Identifiable {
     /// The cards that make up the work, in stage order.
     var cardIDs: [String]
     var decisions: [Decision]
-    /// A decision the mate needs from you before it can go on (planning questions mostly).
+    /// A decision the captain needs from you before it can go on (planning questions mostly).
     var question: AgentQuestion?
     var autonomy = "Pauses after each stage"
-    /// The mate's latest one-line status, shown on the mission's card.
+    /// The captain's latest one-line status, shown on the mission's card.
     var status: String
 }
 

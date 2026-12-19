@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// The row of tabs above the mate chat: the board's chat, each open mission, and, at the end, Mates (the board's
+/// The row of tabs above the mate chat: the board's chat, each open mission, and, at the end, Crew (the board's
 /// message board). Each mission's tab shows its own mate's chat once it has one (`MissionMates.chatRoute`); a mission
 /// from before mission mates is handed to its own mate the first time its tab opens. See docs/missions.md.
 struct MissionTabs: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var selected: UUID?
-    /// The Mates section is open (no conversation tab is selected then).
+    /// The Crew section is open (no conversation tab is selected then).
     var matesOpen = false
     var select: (UUID?) -> Void
     var openMates: () -> Void = {}
@@ -41,7 +41,7 @@ struct MissionTabs: View {
         Button(action: openMates) {
             HStack(spacing: 4) {
                 Image(systemName: "bubble.left.and.bubble.right").uiFont(size: 10)
-                Text("Mates")
+                Text("Crew")
                 if count > 0 {
                     Text("\(count)").uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.textFaint).monospacedDigit()
                 }
@@ -53,7 +53,7 @@ struct MissionTabs: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .help("The message board: what the mission mates and the board's mate tell each other. You can write to any of them.")
+        .help("The message board: what the mission mates and the board's captain tell each other. You can write to any of them.")
     }
 
     /// ⌘-click on a mission's tab mentions it in the chat instead of switching to it.
@@ -156,7 +156,7 @@ struct MissionTray: View {
         }
     }
 
-    /// What the selected mission's cards send goes to the mission's own mate, else to the board's mate (`send`).
+    /// What the selected mission's cards send goes to the mission's own mate, else to the board's captain (`send`).
     private func missionSend(_ m: Mission) -> (String) -> Void {
         let boardSend = send, boardID = board.id, store = store, missionID = m.id
         return { text in
@@ -239,7 +239,7 @@ private struct ProposalCard: View {
         }
     }
 
-    /// The mission gets its own mate, which is told the user started it (the board's mate is, if it can't start).
+    /// The mission gets its own mate, which is told the user started it (the board's captain is, if it can't start).
     private func start() {
         let boardSend = send, boardID = board.id, missionID = mission.id, autonomy = autonomy, store = store
         Task {
@@ -259,13 +259,13 @@ private struct ProposalCard: View {
 }
 
 /// The selected mission, pinned in one line: fold chevron, phase, title, progress, a "needs you" badge, the note while
-/// it is still on the board's mate, and "Open plan" (its canvas). Folding hides everything below the line.
+/// it is still on the board's captain, and "Open plan" (its canvas). Folding hides everything below the line.
 private struct MissionHeader: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var mission: Mission
     var inFullView = false
-    /// "handing off…" or "with board mate" while the mission has no mate of its own.
+    /// "handing off…" or "with board captain" while the mission has no mate of its own.
     var note: String?
     var send: (String) -> Void
 
@@ -307,8 +307,8 @@ private struct MissionHeader: View {
             if let note {
                 Text(note).uiFont(size: 10, weight: .medium).foregroundStyle(Theme.textFaint).fixedSize()
                     .help(note == "handing off…"
-                          ? "This mission is getting its own mate, briefed from its plan and decisions. Until then the board's mate has it."
-                          : "This mission has no mate of its own yet, so the board's mate runs it. Opening its tab again tries in a few minutes.")
+                          ? "This mission is getting its own mate, briefed from its plan and decisions. Until then the board's captain has it."
+                          : "This mission has no mate of its own yet, so the board's captain runs it. Opening its tab again tries in a few minutes.")
             }
             Spacer(minLength: 4)
             if folded { foldedAction(cards: cards).fixedSize() }
@@ -831,7 +831,7 @@ struct ApproveCard: View {
             }
             if let r = mission.review {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("REVIEW BY THE \(r.by.uppercased())").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
+                    Text("REVIEW BY THE \(RunnerName.shown(r.by).uppercased())").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
                     Text(r.summary).uiFont(size: 12, weight: .medium).foregroundStyle(Theme.text)
                     ForEach(r.findings, id: \.self) { f in
                         Text("•  \(f)").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
@@ -1089,7 +1089,7 @@ struct ChecksCard: View {
         }
     }
 
-    private var runnerLabel: String { "Run by the \(mission.checks.first?.by ?? (board.minion != nil ? "minion" : "mate"))" }
+    private var runnerLabel: String { "Run by the \(mission.checks.first?.by.map(RunnerName.shown) ?? (board.minion != nil ? "minion" : "captain"))" }
 
     private var footnote: String {
         if mission.anyCheckFailed {
@@ -1105,7 +1105,7 @@ struct ChecksCard: View {
                 Text(kind.label).uiFont(size: 12, weight: .medium).foregroundStyle(Theme.text)
                 Spacer(minLength: 4)
                 if let by = check?.by, state == .passed || state == .failed {
-                    Text("by the \(by)").uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                    Text("by the \(RunnerName.shown(by))").uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
                 }
                 chip(state)
             }
@@ -1134,7 +1134,7 @@ struct ChecksCard: View {
 
     private func rerun() {
         guard let m = store.rerunChecks(mission.id, boardID: board.id) else { return }
-        // With a minion the mate hears that it's running again; without one the request goes to the mate itself.
+        // With a minion the captain hears that it's running again; without one the request goes to the captain itself.
         if board.minion != nil { send(Missions.rerunMessage(m, runner: "minion")) }
         Task { await agents.deliverMissionChecks() }
     }

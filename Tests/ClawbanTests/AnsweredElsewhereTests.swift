@@ -2,7 +2,7 @@ import XCTest
 @testable import Clawban
 
 /// Prompts the user already answered somewhere else: an Inbox item answered to the card's agent or in a mission
-/// mate's chat, a mission question card answered by typing in the chat, and the notification of an item that is
+/// captain's chat, a mission question card answered by typing in the chat, and the notification of an item that is
 /// resolved. Every send and read is a fake.
 @MainActor
 final class AnsweredElsewhereTests: XCTestCase {
@@ -175,7 +175,7 @@ final class AnsweredElsewhereTests: XCTestCase {
         item.reviewedAt = t0 - 3400
         f.store.addInboxItem(item, to: f.board.id)
         await f.monitor.sendInboxDigests()
-        XCTAssertNotNil(f.store.inboxItem(item.id)?.item.notifiedAt, "Reviewed by the mate and left open")
+        XCTAssertNotNil(f.store.inboxItem(item.id)?.item.notifiedAt, "Reviewed by the captain and left open")
         XCTAssertTrue(withdrawn.isEmpty)
 
         f.store.resolveInboxItem(item.id, boardID: f.board.id, resolution: "Withdrawn: answered to the agent")
@@ -187,7 +187,7 @@ final class AnsweredElsewhereTests: XCTestCase {
         XCTAssertEqual(withdrawn.count, 1, "Once")
     }
 
-    // MARK: Answered in a mate's chat
+    // MARK: Answered in a captain's chat
 
     func testComposerNoteForTheBoardMateAndAMissionMate() throws {
         let f = try make()
@@ -220,7 +220,7 @@ final class AnsweredElsewhereTests: XCTestCase {
         XCTAssertTrue(toMate.spokeAbout.isEmpty)
 
         let toMission = InboxActions.composerNote(board: board, threadID: "mission-mate-1", cards: cards)
-        XCTAssertTrue(toMission.firstTold.isEmpty, "The board's mate still triages")
+        XCTAssertTrue(toMission.firstTold.isEmpty, "The board's captain still triages")
         XCTAssertEqual(toMission.spokeAbout, [s2s.id], "Its mission's cards")
         let text = toMission.text
         XCTAssertTrue(text.hasPrefix("\n\n" + InboxActions.stillOpenMarker), text)

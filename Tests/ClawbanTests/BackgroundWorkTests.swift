@@ -250,7 +250,7 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(fake.notifications.count, 0)
     }
 
-    // MARK: Mate notifications
+    // MARK: Captain notifications
 
     func testMateHearsFinishedAtRunEndAndHoldsPROpenedWhileWatching() {
         var n = MateNotifications()

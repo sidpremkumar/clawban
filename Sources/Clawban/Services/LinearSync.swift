@@ -519,7 +519,7 @@ final class LinearSync {
                         data.cards[i].parentIdentifier = issue.parent?.identifier
                         data.cards[i].parentCardID = nil
                     }
-                    // Likewise the assignee: it follows Linear, so the mate sees a reassignment even on a card with edits.
+                    // Likewise the assignee: it follows Linear, so the captain sees a reassignment even on a card with edits.
                     let assignee = CardAssignee(issue.assignee)
                     if data.cards[i].linear?.assignee != assignee { data.cards[i].linear?.assignee = assignee }
                     var c = data.cards[i]

@@ -16,7 +16,7 @@ struct ChatPRSource: Equatable {
 }
 
 extension EnvironmentValues {
-    /// Set on the mate chat transcript so PR links in messages can show their state, as T3 and Claude do.
+    /// Set on the captain chat transcript so PR links in messages can show their state, as T3 and Claude do.
     @Entry var chatPRSource: ChatPRSource? = nil
 }
 

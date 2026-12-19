@@ -6,12 +6,12 @@ import Foundation
 enum DeepLink: Equatable {
     case board(UUID)
     case mate(UUID)
-    /// The board's mate panel with its inbox tray open.
+    /// The board's captain panel with its inbox tray open.
     case inbox(UUID)
     case card(UUID)
-    /// A card's agent chat in its board's mate panel (the card itself when the agent has no chat to show).
+    /// A card's agent chat in its board's captain panel (the card itself when the agent has no chat to show).
     case agentChat(UUID)
-    /// A mission: opens its board's mate panel on the mission.
+    /// A mission: opens its board's captain panel on the mission.
     case mission(UUID)
 
     static let scheme = "clawban"
@@ -25,7 +25,7 @@ enum DeepLink: Equatable {
         switch parts[0].lowercased() {
         case "board":
             switch parts.count >= 3 ? parts[2].lowercased() : "" {
-            case "mate", "master": self = .mate(id)  // master: links from before the rename
+            case "mate", "captain", "master": self = .mate(id)  // master, mate: links from before the renames
             case "inbox": self = .inbox(id)
             default: self = .board(id)
             }
@@ -54,7 +54,7 @@ enum DeepLink: Equatable {
     var label: String {
         switch self {
         case .board: "Open board"
-        case .mate: "Open mate"
+        case .mate: "Open captain"
         case .inbox: "Open inbox"
         case .card: "Open card"
         case .agentChat: "Open agent chat"
@@ -122,7 +122,7 @@ enum Navigator {
                 store.selectedCardID = id
             }
         case .mission(let id):
-            // Open the mission's chat tab; the mate hears about the switch only when the user picks the tab themself.
+            // Open the mission's chat tab; the captain hears about the switch only when the user picks the tab themself.
             guard let board = store.board(containingMission: id) else { return false }
             store.selectedBoardID = board.id
             store.selectedCardID = nil

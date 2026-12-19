@@ -1,8 +1,8 @@
 import AppKit
 import WebKit
 
-/// Draws a canvas to a PNG: the same page, theme, live board data and Grafana queries the mate panel shows, loaded in
-/// an off-screen web view and snapshotted whole, or just the part a CSS selector names. This is how a mate, a minion or
+/// Draws a canvas to a PNG: the same page, theme, live board data and Grafana queries the captain panel shows, loaded in
+/// an off-screen web view and snapshotted whole, or just the part a CSS selector names. This is how a captain, a minion or
 /// a card agent turns a canvas into a picture for a pull request.
 @MainActor
 enum CanvasRenderer {

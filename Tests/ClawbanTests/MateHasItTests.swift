@@ -1,8 +1,8 @@
 import XCTest
 @testable import Clawban
 
-/// A finished card the board's mate (or minion) hears about is the mate's first: it isn't the person's "Your turn"
-/// (sidebar, next bar, card) until the mate raises it or stops following up.
+/// A finished card the board's captain (or minion) hears about is the captain's first: it isn't the person's "Your turn"
+/// (sidebar, next bar, card) until the captain raises it or stops following up.
 @MainActor
 final class MateHasItTests: XCTestCase {
     private func store() -> AppStore {

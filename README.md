@@ -11,16 +11,16 @@ A native macOS kanban app (SwiftUI) for running a fleet of coding agents. Claw +
 ## See it in 50 seconds
 
 <p align="center">
-  <a href="https://github.com/sidpremkumar/clawban/blob/main/docs/getting-started.mp4"><img src="docs/getting-started.gif" width="560" alt="The Getting Started tour, looping: the claw carries a card, a board is a Linear project, the mate and the minion, a mission's four steps, then setup"></a>
+  <a href="https://github.com/sidpremkumar/clawban/blob/main/docs/getting-started.mp4"><img src="docs/getting-started.gif" width="560" alt="The Getting Started tour, looping: the claw carries a card, a board is a Linear project, the captain and the minion, a mission's four steps, then setup"></a>
   <br><sub>Click for the full video with controls</sub>
 </p>
 
-It plays right here, and it's the app's own first-run tour (Help → Getting Started), drawn frame by frame from the real view: the claw, a board, the mate, the minion, a mission, then the setup steps (Linear, agents, notifications, updates). `scripts/render-tour-video.sh` re-renders it, so it stays in step with the app.
+It plays right here, and it's the app's own first-run tour (Help → Getting Started), drawn frame by frame from the real view: the claw, a board, the captain, the minion, a mission, then the setup steps (Linear, agents, notifications, updates). `scripts/render-tour-video.sh` re-renders it, so it stays in step with the app.
 
 ## How it works
 
 <p align="center">
-  <a href="https://github.com/sidpremkumar/clawban/blob/main/docs/how-it-works.mp4"><img src="docs/how-it-works.gif" width="640" alt="A 40-second walk through the mate, the minion and the agents on a board"></a>
+  <a href="https://github.com/sidpremkumar/clawban/blob/main/docs/how-it-works.mp4"><img src="docs/how-it-works.gif" width="640" alt="A 40-second walk through the captain, the minion and the agents on a board"></a>
   <br><sub>Click for the full video with controls</sub>
 </p>
 
@@ -28,26 +28,26 @@ Every card can get an **agent**: a [T3 Code](https://t3.codes) thread in its own
 
 Each board also has two long-lived T3 threads that coordinate it:
 
-- **Mate**: the thread you chat with, in the board's mate panel (⌥⌘M). As in first mate: you're the captain.
+- **Captain**: the thread you chat with, in the board's captain panel (⌥⌘M). It organizes the board for you: the board has one captain, and each mission has its own mate.
 - **Minion**: runs the board day to day. It gets every agent event, starts and steers agents, and keeps the canvas current.
 
-<p align="center"><img src="docs/overview.png" width="900" alt="You talk to the mate. The mate gives direction to the minion. The minion runs one agent per card. Clawban sits underneath, with the board, MCP and a local API."></p>
+<p align="center"><img src="docs/overview.png" width="900" alt="You talk to the captain. The captain gives direction to the minion. The minion runs one agent per card. Clawban sits underneath, with the board, MCP and a local API."></p>
 
 Both threads drive Clawban through its MCP server (`clawban-mcp`, bundled in the app), so everything they do shows up on the board.
 
 ### The Inbox
 
-The minion never talks to you. When it needs a decision, an action, or has something worth knowing, it files an **Inbox item** with a sketch, the options and its pick. The mate triages the Inbox, then you see what's left.
+The minion never talks to you. When it needs a decision, an action, or has something worth knowing, it files an **Inbox item** with a sketch, the options and its pick. The captain triages the Inbox, then you see what's left.
 
-<p align="center"><img src="docs/inbox.png" width="900" alt="Agent event goes to the minion, which files an Inbox item. The mate settles, holds or leaves it open. You are notified about open items. Your answer goes back to the minion."></p>
+<p align="center"><img src="docs/inbox.png" width="900" alt="Agent event goes to the minion, which files an Inbox item. The captain settles, holds or leaves it open. You are notified about open items. Your answer goes back to the minion."></p>
 
-- **Settled** by the mate: FYIs, and small reversible picks your standing instructions cover.
-- **Held** ("with mate"): taken to you in chat, or parked. Out of the count and the notifications.
+- **Settled** by the captain: FYIs, and small reversible picks your standing instructions cover.
+- **Held** ("with captain"): taken to you in chat, or parked. Out of the count and the notifications.
 - **Open**: money, merges, production, anything irreversible, and every action only you can do. You get a notification if it's still open a few minutes later.
 
-Pick the models in Settings → Models: a default, and one each for mates, minions and card agents. A board can override them in Board Settings. Left on Automatic, Clawban uses the T3 project's default model, then the one last used there.
+Pick the models in Settings → Models: a default, and one each for captains, minions and card agents. A board can override them in Board Settings. Left on Automatic, Clawban uses the T3 project's default model, then the one last used there.
 
-When an agent asks you a question, the mate asks it in its chat as a picker and passes your answer on. Approvals and secrets you answer yourself with the card's Answer button. Neither the mate nor the minion ever answers for you.
+When an agent asks you a question, the captain asks it in its chat as a picker and passes your answer on. Approvals and secrets you answer yourself with the card's Answer button. Neither the captain nor the minion ever answers for you.
 
 ### A card's life
 
@@ -57,7 +57,7 @@ Turn **Auto-move with agent** off on a card to keep it where you put it, for wor
 
 ### From your phone
 
-The mate's thread is a T3 thread, so you can open it on any device T3 reaches ([T3 Connect](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md), LAN, Tailscale). Say "show me the board" and it posts a page with what needs you, every column, and links to agents and PRs. The page is a snapshot; ask again for a fresh one. This Mac has to be awake with T3 Code and Clawban running.
+The captain's thread is a T3 thread, so you can open it on any device T3 reaches ([T3 Connect](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md), LAN, Tailscale). Say "show me the board" and it posts a page with what needs you, every column, and links to agents and PRs. The page is a snapshot; ask again for a fresh one. This Mac has to be awake with T3 Code and Clawban running.
 
 ## The ideas, in depth
 
@@ -66,40 +66,40 @@ Everything below belongs to **one board**. Nothing crosses boards: each has its 
 ```mermaid
 flowchart LR
     you(["You"])
-    mate["Board mate"]
+    captain["Board captain"]
     minion["Minion"]
-    mm["Mission mates"]
+    mm["Mates (one per mission)"]
     agents["Card agents"]
-    you <-->|chat| mate
-    mate -->|"direction (clawban_tell_minion)"| minion
-    minion -->|"Inbox items (clawban_tell_mate)"| mate
-    mate <-->|message board| mm
+    you <-->|chat| captain
+    captain -->|"direction (clawban_tell_minion)"| minion
+    minion -->|"Inbox items (clawban_tell_mate)"| captain
+    captain <-->|message board| mm
     minion -->|"starts, steers, watches"| agents
     mm -->|"runs its cards"| agents
     agents -->|"events: PRs, questions, done"| minion
-    agents -.->|"a question for you"| mate
+    agents -.->|"a question for you"| captain
 ```
 
 ### A board
 
 <img src="docs/tour/board.png" width="640" alt="A mini Clawban window: the sidebar lists boards, the first is highlighted, and a callout says each board is a Linear project">
 
-A board is a Linear project, or a personal board that never leaves this Mac. A card is an issue. The board is also the unit that owns the rest: its mate, its minion, its missions, its message board, its Inbox and its canvas.
+A board is a Linear project, or a personal board that never leaves this Mac. A card is an issue. The board is also the unit that owns the rest: its captain, its minion, its missions, its message board, its Inbox and its canvas.
 
-### The mate
+### The captain
 
-<img src="docs/tour/mate.png" width="640" alt="The mate panel open on the right of the board, with a chat: 'Add dark mode', and the reply 'On it. Making 3 cards.'">
+<img src="docs/tour/mate.png" width="640" alt="The captain panel open on the right of the board, with a chat: 'Add dark mode', and the reply 'On it. Making 3 cards.'">
 
-The mate is the one thread you talk to, behind the **Mate** button (⌥⌘M). You're the captain; it's first mate. It understands what you want, turns it into direction, and helps you decide what's in the Inbox.
+The captain is the one thread you talk to, behind the **Captain** button (⌥⌘M). The board has one captain, and each mission gets its own mate. The captain understands what you want, turns it into direction, and helps you decide what's in the Inbox.
 
-- **It stays out of board noise.** With a minion, the mate doesn't get card events. It hears only when a card's agent asks you a question, and when an agent answers a message the mate sent it. For status it reads the board and the canvas, not the minion.
+- **It stays out of board noise.** With a minion, the captain doesn't get card events. It hears only when a card's agent asks you a question, and when an agent answers a message the captain sent it. For status it reads the board and the canvas, not the minion.
 - **It hands work down.** Your requests, priorities and answers go to the minion with `clawban_tell_minion`. It drives agents itself only when you ask it to.
 - **It asks with pickers.** Questions come with options and its pick, and your answer is passed on. Approvals and secrets are never answered for you.
 - **It keeps replies short** and draws instead of writing walls of text (a canvas, a sketch).
 
 ### The minion
 
-<img src="docs/tour/minion.png" width="640" alt="The Minion tab of the mate panel, listing agents it started on three cards and a line saying it is watching their PRs">
+<img src="docs/tour/minion.png" width="640" alt="The Minion tab of the captain panel, listing agents it started on three cards and a line saying it is watching their PRs">
 
 The minion runs the board day to day and never talks to you. It hears every change a card's agent goes through:
 
@@ -113,28 +113,28 @@ Each change is told **once**: the first time Clawban sees a card it only records
 
 From there it plans and starts agents, steers them (`clawban_send_to_agent` refuses while an agent is waiting on you), watches PRs it promised to follow, vets plans with fresh eyes, runs the closing sweeps and keeps the canvas current. It doesn't ask what it can look up, and picks a sensible default for small, reversible choices. Routine progress goes on the canvas; only what you need to know, decide or do goes to the Inbox.
 
-The mate and minion don't double up. When the mate is already on something with you, it tells the minion in a line, and before filing an item the minion checks the mate isn't already handling it.
+The captain and minion don't double up. When the captain is already on something with you, it tells the minion in a line, and before filing an item the minion checks the captain isn't already handling it.
 
 ### Missions
 
 <img src="docs/tour/mission.png" width="640" alt="A mission tab named Dark mode with a 1/3 badge, listing its four steps: Plan, Approve, Build, Checks">
 
-A mission is a goal too big for one chat: "add dark mode", "audit security". It is **a slice of its board**: a goal plus a set of the board's cards, and it's done when its cards are done and the closing checks pass. One mate thread has one context window, and a big job fills it, so each mission gets **its own mate** with only that mission in its context. The board's mate stays the overview.
+A mission is a goal too big for one chat: "add dark mode", "audit security". It is **a slice of its board**: a goal plus a set of the board's cards, and it's done when its cards are done and the closing checks pass. One captain thread has one context window, and a big job fills it, so each mission gets **its own mate** with only that mission in its context. The board's captain stays the overview.
 
 1. **Plan.** You talk to the mission's mate. It asks one decision at a time (with background, an example and options) and records each answer in your words as **D1, D2, ...**. Anything it has to assume is tagged **agent default** and stays an open question until you decide it. No cards exist yet.
 2. **Approve.** Five reviews run on the plan in parallel (product, architecture, design, developer experience, security) and merge into one verdict (PASS, NEEDS_WORK or BLOCKED) that names where they disagree. You approve it, and **only then are the cards created**, one per stage.
 3. **Build.** One PR per card, and each agent proves the change in the running app before it opens the PR. By default the mission pauses after each stage; *run to the end* is the other autonomy setting. Merging and anything outward-facing is always your call.
 4. **Checks.** A performance sweep and a bug sweep. They're checks, not PRs.
 
-A finding that shows the plan was wrong sends the mission back to Plan and asks you the new decision. Blocking questions never run on a guessed default. The mission's working notes (goal, waiting on, decisions, what it tried, activity log) live on its own canvas, so the mate can resume from them. A mission's mate is settled 10 minutes after the mission ends, so a last question can still be answered.
+A finding that shows the plan was wrong sends the mission back to Plan and asks you the new decision. Blocking questions never run on a guessed default. The mission's working notes (goal, waiting on, decisions, what it tried, activity log) live on its own canvas, so the captain can resume from them. A mission's mate is settled 10 minutes after the mission ends, so a last question can still be answered.
 
 With **Sync to Linear** on (off by default, per mission), a mission mirrors a Linear milestone and its cards' issues. The phase, plan, checks and notes never sync. Full design: [docs/missions.md](docs/missions.md).
 
 ### The message board
 
-Mates talk through a message board per board. A mission's mate posts status, hand-offs and questions to the board's mate (`clawban_post_to_board`); the board's mate writes to a mission's mate (`clawban_tell_mission_mate`). The board's mate hears how missions are going from the board, not from every card event, so it stays an overview.
+The captain and the mates talk through a message board per board. A mission's mate posts status, hand-offs and questions to the board's captain (`clawban_post_to_board`); the board's captain writes to a mission's mate (`clawban_tell_mission_mate`). The board's captain hears how missions are going from the board, not from every card event, so it stays an overview.
 
-You can read the whole thread and message any mate yourself: it's the **Mates** chip beside the mission tabs, and the second page of the Inbox tab. Each board keeps the last 200 messages, up to 4,000 characters each.
+You can read the whole thread and message the captain or any mate yourself: it's the **Crew** chip beside the mission tabs, and the second page of the Inbox tab. Each board keeps the last 200 messages, up to 4,000 characters each.
 
 ### The Inbox
 
@@ -148,18 +148,18 @@ The minion's only way to reach you. Every item has a kind, a one-line summary, t
 
 What happens to an item:
 
-1. The minion files it. When the mate has been quiet for 15 seconds, it gets a **digest** of new items (at most one per board a minute), so it never lands mid-exchange.
-2. The mate **triages**: it settles what your standing instructions cover, holds what it'll talk through with you ("with mate": out of your count and notifications), and leaves the rest open.
-3. If a decision or action is still open 3 minutes after the mate got it, you get a notification. One the mate never got (it's busy, or T3 is down) notifies after 10 minutes.
-4. Your answer goes to the minion as `[User] Re: ...`, or `[Mate] Re: ...` when the mate settled it, and the minion acts on it.
+1. The minion files it. When the captain has been quiet for 15 seconds, it gets a **digest** of new items (at most one per board a minute), so it never lands mid-exchange.
+2. The captain **triages**: it settles what your standing instructions cover, holds what it'll talk through with you ("with captain": out of your count and notifications), and leaves the rest open.
+3. If a decision or action is still open 3 minutes after the captain got it, you get a notification. One the captain never got (it's busy, or T3 is down) notifies after 10 minutes.
+4. Your answer goes to the minion as `[User] Re: ...`, or `[Captain] Re: ...` when the captain settled it, and the minion acts on it.
 
-**You're never asked twice.** Whenever your words reach any thread (a card's agent, a mission mate, the board's mate), Clawban passes along what's still open, so that thread can clear what you already answered. While that happens a notification waits for 10 minutes after you last spoke, and once an item is resolved anywhere, its notification is removed from Notification Center. A mission's questions show in its own thread first, and also in the Inbox with the mission named; answering in either place answers both.
+**You're never asked twice.** Whenever your words reach any thread (a card's agent, a mission mate, the board's captain), Clawban passes along what's still open, so that thread can clear what you already answered. While that happens a notification waits for 10 minutes after you last spoke, and once an item is resolved anywhere, its notification is removed from Notification Center. A mission's questions show in its own thread first, and also in the Inbox with the mission named; answering in either place answers both.
 
 ### Where it lives in the code
 
 | Idea | Look in |
 |---|---|
-| What the mate, minion and mission mates are told | `Services/MateSession.swift`, `MateUpdates.swift` (how running threads get new instructions) |
+| What the captain, minion and mission mates are told | `Services/MateSession.swift`, `MateUpdates.swift` (how running threads get new instructions) |
 | What the minion hears, and when | `Services/MateNotifications.swift` |
 | Missions: phases, decisions, stages | `Models/Missions.swift`, `Services/MissionMates.swift`, `Views/MissionViews.swift` |
 | The message board | `MateMessage` in `Models/Models.swift`, `Views/MateBoardViews.swift` |
@@ -170,12 +170,12 @@ What happens to an item:
 
 - **Personal boards** stay on this Mac.
 - **Linear boards** mirror a team or project, both ways: create, edit, move, delete (archives in Linear). A full pass runs every 60 s and 1.5 s after a local edit. Cards with unpushed edits are never overwritten; otherwise the newer `updatedAt` wins. Card and column order stay local.
-- **Suggested mates**: pinned to the bottom of the sidebar, lists active Linear projects you're a member or the lead of that have no board yet. Click one to make its board and start its mate; × hides it, and the header folds the list.
+- **Suggested captains**: pinned to the bottom of the sidebar, lists active Linear projects you're a member or the lead of that have no board yet. Click one to make its board and start its captain; × hides it, and the header folds the list.
 - **Completed boards** (right-click a board > Complete Board…) move to a Completed section at the bottom of the sidebar, folded until you open it. Reopening puts a board back where it was.
 - **Edit on the board**: hover a card for its status menu and a pencil that edits the title in place (Return saves, Esc cancels). Column headers and the sidebar's boards have the same pencil for their names. Card edits sync to Linear; board names are Clawban's own, and a Linear board's column names come from Linear.
 - **Local-only cards** on a Linear board (Create Linear ticket off) never sync.
 - **New T3 Session** (⌘N): a chat-style composer. `/` lists the project's Claude skills. Switch to **Board** at the top to make a new board instead. **Import T3 Session** (⇧⌘T) adds a thread you started in T3 as a hands-off card.
-- **Hands-off cards**: the mate and minion stay out of them. You get macOS notifications instead.
+- **Hands-off cards**: the captain and minion stay out of them. You get macOS notifications instead.
 - **Pull requests**: every agent PR with review state, checks, merge queue and line counts. Optional auto-labels per board.
 - **PR review boards**: a review inbox with a chat about the open PR ([docs/pr-review.md](docs/pr-review.md)). Type `@` (`@captain-of-<board>`) or ⌘-click a board in the sidebar to pull that board's captain, or a mission's mate, into the chat; the review agent asks them and waits for the answer.
 - **Find** (⌘K) any agent by title, Linear id, board or PR. **Menu bar**: quick-add a card, see who's running or waiting.
@@ -185,7 +185,7 @@ What happens to an item:
 |---|---|
 | ⌘N / ⌥⌘N / ⇧⌘N | New T3 session or board / card / board |
 | ⇧⌘I / ⇧⌘T | Import Linear issue / T3 session |
-| ⌥⌘M | Mate panel |
+| ⌥⌘M | Captain panel |
 | ⌘K | Find an agent |
 
 ## Screenshots
@@ -207,7 +207,7 @@ Data lives in `~/Library/Application Support/Clawban/store.json`. Updates come t
 
 ## MCP
 
-The bridge forwards each call to the running app over `127.0.0.1` (port and per-launch token in `mcp.json`, mode 0600) and starts the app if needed. Tools cover boards, cards, agents (`read`, `send`, `settle`, `detach`), the Inbox, canvases, PR labels and opening the app. `clawban_canvas_png` draws any canvas, or one part of it (`selector`), as a PNG that the mate, the minion and card agents can call: write it to a `path` in a worktree to commit it with a PR, or pass `pr` to put it in a PR comment or description (stored on the repo's `clawban-assets` branch, needs `gh`). Settings → MCP registers the bridge with Claude Code / T3 Code and (when Rex Runtime is enabled) safely updates `~/.codex/config.toml` and `~/.gemini/config/mcp_config.json` with `0600` atomic backups.
+The bridge forwards each call to the running app over `127.0.0.1` (port and per-launch token in `mcp.json`, mode 0600) and starts the app if needed. Tools cover boards, cards, agents (`read`, `send`, `settle`, `detach`), the Inbox, canvases, PR labels and opening the app. `clawban_canvas_png` draws any canvas, or one part of it (`selector`), as a PNG that the captain, the minion and card agents can call: write it to a `path` in a worktree to commit it with a PR, or pass `pr` to put it in a PR comment or description (stored on the repo's `clawban-assets` branch, needs `gh`). Settings → MCP registers the bridge with Claude Code / T3 Code and (when Rex Runtime is enabled) safely updates `~/.codex/config.toml` and `~/.gemini/config/mcp_config.json` with `0600` atomic backups.
 
 Tool results carry links that open the app: `clawban://board/<id>`, `clawban://board/<id>/mate`, `clawban://board/<id>/inbox` and `clawban://card/<id>`.
 
@@ -219,7 +219,7 @@ xcodebuild -project Clawban.xcodeproj -scheme Clawban test \
   -derivedDataPath build/DerivedData \
   CODE_SIGN_IDENTITY="-" CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM=""
 open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo      # staged T3 demo board
-open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo -demo-chat  # … with a staged mate chat
+open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo -demo-chat  # … with a staged captain chat
 open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo-rex  # staged Rex demo board
 ```
 
@@ -227,7 +227,7 @@ Where things live:
 
 - `Models/`: data model and `AppStore`.
 - `Services/LinearSync.swift`: sync. `AgentMonitor.swift`: starts threads, polls status, moves cards. `MateNotifications.swift`: which events the minion hears about.
-- `Services/MateSession.swift`, `MateUpdates.swift`: the mate and minion instructions, and how existing threads get updates.
+- `Services/MateSession.swift`, `MateUpdates.swift`: the captain and minion instructions, and how existing threads get updates.
 - `Services/InboxActions.swift`: Inbox digests, notifications, holds.
 - `Services/MCPTools.swift`, `LocalAPIServer.swift`, `Sources/ClawbanMCP/`: MCP tools and the stdio bridge.
 - `Services/PullRequests.swift`: PR polling. `Views/`: SwiftUI.

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// What the board's mate view is on: the chat of a mission (nil: the board's own), the Mates message board, or an
+/// What the board's captain view is on: the chat of a mission (nil: the board's own), the Crew message board, or an
 /// agent's chat, in the docked panel or the Shipping Yard.
 struct MateSpot: Equatable {
     var missionID: UUID?
@@ -27,7 +27,7 @@ struct MateSpot: Equatable {
     }
 }
 
-/// Where the user is: the board on show, the card panel open on it, if any, and what the board's mate view is on.
+/// Where the user is: the board on show, the card panel open on it, if any, and what the board's captain view is on.
 struct NavLocation: Equatable {
     var boardID: UUID?
     var cardID: UUID?
@@ -121,7 +121,7 @@ final class NavigationHistory {
         var place = place
         if let cardID = place.cardID, store.card(cardID)?.boardID != boardID { place.cardID = nil }
         if var mate = place.mate, let board = store.board(boardID) {
-            // A mission that's gone reads as the board's chat; an agent that's gone as the mate.
+            // A mission that's gone reads as the board's chat; an agent that's gone as the captain.
             if let id = mate.missionID, !board.allMissions.contains(where: { $0.id == id }) { mate.missionID = nil }
             if let id = mate.agentCardID, store.card(id)?.boardID != boardID { mate.agentCardID = nil }
             if board.mate == nil { mate.fullView = false }
@@ -136,7 +136,7 @@ final class NavigationHistory {
         if let boardID = place.boardID, let spot = place.mate { Self.show(spot, boardID: boardID, in: store) }
     }
 
-    /// Puts the board's mate view back on `spot`. A conversation that wasn't on show is opened in the docked panel
+    /// Puts the board's captain view back on `spot`. A conversation that wasn't on show is opened in the docked panel
     /// (unless the Shipping Yard shows it), so going back or forward is always seen.
     static func show(_ spot: MateSpot, boardID: UUID, in store: AppStore) {
         store.updateMatePanel(for: boardID) { state in

@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-// Cards that change column without the user dragging them (auto-moves, Linear, the mate, "Move to") are carried there
+// Cards that change column without the user dragging them (auto-moves, Linear, the captain, "Move to") are carried there
 // by the claw: it comes down from the top of the board, takes the card, runs along and puts it in its new place.
 // The store has already moved the card; this only shows it. The card's real row waits, invisible, at the far end.
 

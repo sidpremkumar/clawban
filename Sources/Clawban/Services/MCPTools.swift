@@ -95,7 +95,7 @@ final class ToolRouter {
     var t3Answer: (_ threadID: String, _ requestID: String, _ answers: [String: Any]) async throws -> Void = {
         try await T3RequestResponder.current.answer($0, $1, $2)
     }
-    /// How long `clawban_ask_board_mate` waits for the mate's reply, and how often it looks; replaced in tests.
+    /// How long `clawban_ask_board_mate` waits for the captain's reply, and how often it looks; replaced in tests.
     var askMateTimeout: TimeInterval = 90
     var askMatePoll: TimeInterval = 2
     var opener: (DeepLink) -> Bool
@@ -123,13 +123,13 @@ final class ToolRouter {
     var fetchLinearIssue: ((_ identifier: String) async throws -> LinearIssueDetail)?
     /// Enabled T3 providers and their models; replaced in tests.
     var t3Providers: () -> [T3Provider] = { T3Models.load() }
-    /// Starts a board's mate and minion; replaced in tests.
+    /// Starts a board's captain and minion; replaced in tests.
     var startMateWithMinion: ((_ boardID: UUID) async throws -> (mate: MateLink, minionError: Error?))?
     /// Registered local repositories for Rex boards; replaced in tests.
     var localRepos: () -> [LocalRepo] = { LocalRepoDefaults.load() }
     /// Sends a message to a Rex card agent; replaced in tests.
     var rexSend: ((_ agent: CardAgent, _ message: String) async throws -> Void)?
-    /// Sends a message to a Rex coordinator (mate/minion); replaced in tests.
+    /// Sends a message to a Rex coordinator (captain/minion); replaced in tests.
     var rexSendCoordinator: ((_ link: MateLink, _ message: String) async throws -> Void)?
     /// Reads a Rex card agent's live snapshot + recent text output; replaced in tests.
     var rexRead: ((_ agent: CardAgent, _ messages: Int) async throws -> (status: AgentStatus, needsInput: Bool, lines: [String]))?
@@ -373,7 +373,7 @@ final class ToolRouter {
 
     // MARK: Dispatch
 
-    /// The mate used to be called the master. Threads started before the rename still call the old tool names and
+    /// The captain used to be called the master. Threads started before the rename still call the old tool names and
     /// pass the old argument names, so map them onto the new ones.
     static func renamedFromMaster(_ name: String, _ arguments: [String: Any]) -> (String, [String: Any]) {
         let tools = ["clawban_set_master": "clawban_set_mate", "clawban_tell_master": "clawban_tell_mate"]
@@ -382,7 +382,7 @@ final class ToolRouter {
         for (old, new) in keys where args[new] == nil {
             if let v = args.removeValue(forKey: old) { args[new] = v }
         }
-        if (args["by"] as? String) == "master" { args["by"] = "mate" }
+        if let by = args["by"] as? String, by == "master" || by == "captain" { args["by"] = "mate" }
         return (tools[name] ?? name, args)
     }
 
@@ -474,19 +474,19 @@ final class ToolRouter {
                                         "description": "GitHub labels added to every PR the board's agents open. They must exist in the repo."]
         let modelEntryDesc = "Model as \"provider/model\" (e.g. \"antigravity/gemini-4-neon\"), a model id/name, or {\"provider\", \"model\"}. Empty string clears back to Settings."
         let modelsArg = obj([
-            "all": str("Set mate, minion and card agents to this model at once. " + modelEntryDesc),
-            "mate": str("Model for the board's mate. " + modelEntryDesc),
+            "all": str("Set captain, minion and card agents to this model at once. " + modelEntryDesc),
+            "mate": str("Model for the board's captain. " + modelEntryDesc),
             "minion": str("Model for the board's minion. " + modelEntryDesc),
             "agent": str("Model for card agents on this board. " + modelEntryDesc),
-        ], required: [], "Per-role T3 models for this board (mate, minion, agent, or all).")
+        ], required: [], "Per-role T3 models for this board (captain, minion, agent, or all).")
         return [
             tool("clawban_list_boards",
                  "List every Clawban board: id, name, kind (personal or linear), linked Linear team/project, linked T3 "
-                 + "project, mate thread, card counts per column, and a clawban:// deep link.",
+                 + "project, captain thread, card counts per column, and a clawban:// deep link.",
                  [:]),
             tool("clawban_get_board",
                  "Get one board in full: its columns with their cards (id, title, Linear identifier, priority, column, "
-                 + "agent status, PRs), the mate thread, and deep links.",
+                 + "agent status, PRs), the captain thread, and deep links.",
                  ["board": boardArg], required: ["board"]),
             tool("clawban_list_linear_teams",
                  "List the Linear teams the user can see (id, key, name). Needs Linear connected in Clawban's Settings.",
@@ -504,7 +504,7 @@ final class ToolRouter {
                  "Create a Clawban board. kind \"personal\" stays on this Mac; kind \"linear\" mirrors a Linear team, "
                  + "optionally limited to one project (existing via linear_project_id, or a new one via "
                  + "create_linear_project). Link a T3 project so agents can be started on cards. By default the calling "
-                 + "T3 thread becomes the board's mate. Returns the board id and an Open in Clawban link.",
+                 + "T3 thread becomes the board's captain. Returns the board id and an Open in Clawban link.",
                  [
                     "name": str("Board name."),
                     "kind": enumStr(["personal", "linear"], "personal (local) or linear (two-way synced with Linear)."),
@@ -523,18 +523,18 @@ final class ToolRouter {
                     "move_to_review_on_finish": ["type": "boolean", "description":
                         "Move cards to In Review when an agent finishes without opening a PR (for review, triage or research boards). Default false."],
                     "models": modelsArg,
-                    "mate_instructions": str("Standing instructions for this board's mate and minion."),
+                    "mate_instructions": str("Standing instructions for this board's captain and minion."),
                     "start_mate": ["type": "boolean", "description":
-                        "Start a dedicated mate and minion on the new board (requires t3_project; sets make_me_mate to false). Default false."],
-                    "make_me_mate": ["type": "boolean", "description": "Make the calling T3 thread the board's mate. Default true (false when start_mate is true)."],
-                    "mate_thread_id": str("T3 thread id to use as mate, if not the calling thread."),
+                        "Start a dedicated captain and minion on the new board (requires t3_project; sets make_me_mate to false). Default false."],
+                    "make_me_mate": ["type": "boolean", "description": "Make the calling T3 thread the board's captain. Default true (false when start_mate is true)."],
+                    "mate_thread_id": str("T3 thread id to use as captain, if not the calling thread."),
                     "icon_emoji": str("Optional board icon: a single emoji character."),
                     "icon_image_url": str("Optional board icon: an https URL of a PNG, JPEG, GIF or WebP image (up to 5 MB)."),
                     "pr_labels": labelsArg,
                  ], required: ["name", "kind"]),
             tool("clawban_update_board",
                  "Update a board's settings: name, T3 project, base branch, auto-move toggles, per-role models, "
-                 + "mate instructions, mate notifications, or auto-settle on Done. Only the fields given change.",
+                 + "captain instructions, captain notifications, or auto-settle on Done. Only the fields given change.",
                  [
                     "board": boardArg,
                     "name": str("New board name."),
@@ -544,13 +544,13 @@ final class ToolRouter {
                     "move_to_review_on_finish": ["type": "boolean", "description":
                         "Move cards to In Review when an agent finishes cleanly without opening a PR."],
                     "models": modelsArg,
-                    "mate_instructions": str("Standing instructions for this board's mate and minion. Empty string clears them."),
-                    "notify_mate": ["type": "boolean", "description": "Send agent updates to the board's mate/minion."],
+                    "mate_instructions": str("Standing instructions for this board's captain and minion. Empty string clears them."),
+                    "notify_mate": ["type": "boolean", "description": "Send agent updates to the board's captain/minion."],
                     "auto_settle_on_done": ["type": "boolean", "description": "Settle a card's T3 thread when it moves to Done."],
                  ], required: ["board"]),
             tool("clawban_start_mate",
-                 "Start a dedicated mate and minion on a board linked to a T3 project, using the board's configured models "
-                 + "(else Settings). If the board already has both a mate and a minion, returns them unchanged.",
+                 "Start a dedicated captain and minion on a board linked to a T3 project, using the board's configured models "
+                 + "(else Settings). If the board already has both a captain and a minion, returns them unchanged.",
                  ["board": boardArg], required: ["board"]),
             tool("clawban_add_cards",
                  "Add up to 50 cards to a board. On Linear boards each card becomes a Linear issue on the next sync "
@@ -581,9 +581,9 @@ final class ToolRouter {
                  ], required: ["issue"]),
             tool("clawban_import_t3_thread",
                  "Import a T3 Code thread as a card that tracks it (status, PRs, title). By default the card is "
-                 + "hands-off (the user's own session: the mate must not act on it); pass `hands_off: false` to let "
-                 + "the board's mate and minion manage the card and receive its updates. The thread is not renamed or "
-                 + "messaged. Refused for a board's mate thread and for threads already on a card. "
+                 + "hands-off (the user's own session: the captain must not act on it); pass `hands_off: false` to let "
+                 + "the board's captain and minion manage the card and receive its updates. The thread is not renamed or "
+                 + "messaged. Refused for a board's captain thread and for threads already on a card. "
                  + "Without `column` the card goes where the thread's state fits: running or needing input → In "
                  + "Progress, open PR → In Review, all PRs merged → Done, else To Do. On a Linear board the card "
                  + "becomes a Linear issue unless `create_linear_issue` is false (then it's local-only and never syncs).",
@@ -592,13 +592,13 @@ final class ToolRouter {
                     "board": str("Board id or name. Default: the board open in the app."),
                     "column": str("Column name or role. Default: by the thread's state."),
                     "hands_off": ["type": "boolean", "description":
-                        "true (default): hands-off card (mate/minion leave it alone). false: mate/minion manage the card and hear its updates."],
+                        "true (default): hands-off card (captain/minion leave it alone). false: captain/minion manage the card and hear its updates."],
                     "create_linear_issue": ["type": "boolean", "description":
                         "Linear boards only: create a Linear issue for the card. Default: the board's choice from the "
                         + "app's New/Import T3 Session sheets (on unless the user turned it off)."],
                  ], required: ["thread"]),
             tool("clawban_import_rex_session",
-                 "Import an existing Rex session pane as a card that tracks it (always created with mate/minion excluded). "
+                 "Import an existing Rex session pane as a card that tracks it (always created with captain/minion excluded). "
                  + "Interactive callers only.",
                  [
                     "session_id": str("Rex session ID (session:...)."),
@@ -652,7 +652,7 @@ final class ToolRouter {
                  required: ["card"]),
             tool("clawban_board_status",
                  "Compact progress report for a board: cards per column, running agents, agents waiting on the user, "
-                 + "\"your turn\" cards (the agent finished and handed the work back), open and merged PRs, failed agents, blocked and overdue cards. Hands-off cards (the user handles them) are listed separately without agent details. The mate's main tool: follow up "
+                 + "\"your turn\" cards (the agent finished and handed the work back), open and merged PRs, failed agents, blocked and overdue cards. Hands-off cards (the user handles them) are listed separately without agent details. The captain's main tool: follow up "
                  + "with clawban_read_agent (an agent's status, PRs, recent messages and questions to the user), "
                  + "clawban_send_to_agent (steer a card's agent), clawban_answer_agent (pass on the user's answer to an "
                  + "agent's question), clawban_settle_thread and clawban_detach_agent.",
@@ -665,8 +665,8 @@ final class ToolRouter {
                  ["board": boardArg]),
             tool("clawban_set_mate",
                  "Set (or clear) the thread/pane that coordinates a board. Without thread_id on T3, the calling thread is used; "
-                 + "on Rex boards, spawns a Rex mate pane (optional cli and model). Interactive callers only. "
-                 + "The mate gets short [Clawban] messages when a card's agent needs input, opens or merges a PR, "
+                 + "on Rex boards, spawns a Rex captain pane (optional cli and model). Interactive callers only. "
+                 + "The captain gets short [Clawban] messages when a card's agent needs input, opens or merges a PR, "
                  + "finishes or fails (the user can turn this off in Board Settings). Follow up with "
                  + "clawban_send_to_agent (never to answer an agent's question to the user: ask the user, then "
                  + "clawban_answer_agent) and read more with clawban_read_agent.",
@@ -674,7 +674,7 @@ final class ToolRouter {
                   "thread_id": str("T3 thread id. Omit to use the calling thread."),
                   "cli": enumStr(["claude", "codex", "agy"], "For Rex boards: CLI provider override."),
                   "model": str("For Rex boards: optional allowlisted model slug."),
-                  "clear": ["type": "boolean", "description": "Remove the board's mate instead."]],
+                  "clear": ["type": "boolean", "description": "Remove the board's captain instead."]],
                  required: ["board"]),
             tool("clawban_open",
                  "Bring the Clawban app to the front on a board or card. Returns the deep link.",
@@ -682,16 +682,16 @@ final class ToolRouter {
             tool("clawban_create_due_today_board",
                  "Build today's board from the open Linear tickets assigned to the user that are due today: a personal "
                  + "board (not tied to a Linear project) with a card per ticket, most urgent first. If today's board "
-                 + "exists, adds any newly due tickets. Optionally gives its mate standing instructions (how to "
-                 + "triage and run the day) and starts the mate. Needs Linear connected in Clawban's Settings.",
+                 + "exists, adds any newly due tickets. Optionally gives its captain standing instructions (how to "
+                 + "triage and run the day) and starts the captain. Needs Linear connected in Clawban's Settings.",
                  ["include_overdue": ["type": "boolean", "description": "Also include open tickets due before today."],
-                  "instructions": str("Standing instructions for this board's mate. Defaults to the user's saved "
+                  "instructions": str("Standing instructions for this board's captain. Defaults to the user's saved "
                                       + "Due Today instructions."),
                   "runtime": enumStr(["t3", "rex"], "Optional runtime for a new board: t3 or rex."),
                   "repo": str("For runtime rex: registered local repository path or title (see clawban_list_repos)."),
                   "cli": enumStr(["claude", "codex", "agy"], "For runtime rex: default CLI provider."),
                   "model": str("For runtime rex: optional allowlisted model slug."),
-                  "start_mate": ["type": "boolean", "description": "Start a mate on a new board (needs a linked "
+                  "start_mate": ["type": "boolean", "description": "Start a captain on a new board (needs a linked "
                                    + "T3 project, inherited from the last Due Today or Misc board). Default true when "
                                    + "there are instructions."]]),
             tool("clawban_notify_user",
@@ -704,7 +704,7 @@ final class ToolRouter {
                  + "switching in cold can decide without opening the card, agent or PR (what it's about with a link, "
                  + "what happened and what was checked, what's at stake for each option including cost/risk/reversibility, "
                  + "your pick and why, and what's waiting; check the card, agent or Inbox item first if anything is "
-                 + "missing), then keep the picker short (Clawban shows its options in the mate chat, with a field for "
+                 + "missing), then keep the picker short (Clawban shows its options in the captain chat, with a field for "
                  + "the user's own answer). Without that tool, post the brief in chat and put the question, options and "
                  + "your pick in the notification. Use kind `update` when you finish a chunk of work they asked for or "
                  + "get blocked. Clawban already notifies them when an agent needs input and when a PR is green and "
@@ -720,7 +720,7 @@ final class ToolRouter {
                   "board": boardArg],
                  required: ["message"]),
             tool("clawban_tell_mate",
-                 "Minion only: put an item in the user's Inbox (a tray in the board's mate panel): a decision for them "
+                 "Minion only: put an item in the user's Inbox (a tray in the board's captain panel): a decision for them "
                  + "(`decision`), something they must do (`action`), or something worth knowing such as a finished chunk "
                  + "of work or a blocker (`fyi`). One item per decision. Write for someone switching in cold: a plain one-line "
                  + "`summary` (under about 80 characters, no [decision] tag, no ticket recital), a `message` of at most "
@@ -728,7 +728,7 @@ final class ToolRouter {
                  + "run them), and for a decision the `options` and your `pick`, so the user can answer in one click. Decisions and actions also notify the "
                  + "user. Their answer comes back to you as a `[User] Re: <summary> — <answer>` message; carry on with "
                  + "other work meanwhile. Skip routine progress: that goes on the canvas.",
-                 ["message": str("A plain-text version in one or two lines (it's what the mate and notifications read)."),
+                 ["message": str("A plain-text version in one or two lines (it's what the captain and notifications read)."),
                   "sketch": ["type": "object",
                              "description": "Preferred over `html`: draw the item as a napkin sketch. Same spec as "
                                  + "`clawban_sketch` ({title?, blocks:[flow|compare|steps|note]}): e.g. one `compare` block with a "
@@ -758,34 +758,34 @@ final class ToolRouter {
             tool("clawban_inbox",
                  "A board's Inbox: what its minion brought to the user (id, kind, summary, detail, card, options, pick, "
                  + "age). Open items by default; resolved ones too (with the answer) when include_resolved is true. Both the "
-                 + "mate and the minion read it: the minion before sending an item (don't duplicate or re-ask), the mate "
+                 + "captain and the minion read it: the minion before sending an item (don't duplicate or re-ask), the captain "
                  + "to triage.",
                  ["board": boardArg,
                   "include_resolved": ["type": "boolean", "description": "Also list resolved items, newest first."]]),
             tool("clawban_inbox_resolve",
                  "Minion: withdraw one of your own items that no longer needs the user (silently; `answer` is the reason). "
-                 + "Mate (the board's or a mission's): resolve an Inbox item once the user has decided in chat, or answered it "
+                 + "Captain or mate (the board's or a mission's): resolve an Inbox item once the user has decided in chat, or answered it "
                  + "somewhere Clawban shows you (it lists the items still open with the user's messages), or when you settled it yourself: Clawban passes their answer to the minion "
                  + "(as `[User] Re: <summary> — <answer>`) and clears the item. Without answer the item is dismissed "
                  + "(the minion hears \"dismissed\" for decisions and actions).",
                  ["item": str("The item's id (ib-…)."),
-                  "answer": str("The user's answer, in their words or the option they chose; or yours when by is mate."),
-                  "hold": ["type": "boolean", "description": "Mate: you're raising this item with the user in chat yourself "
+                  "answer": str("The user's answer, in their words or the option they chose; or yours when by is captain."),
+                  "hold": ["type": "boolean", "description": "Captain: you're raising this item with the user in chat yourself "
                            + "(or they're discussing it with you). Moves it out of their inbox count and notifications without "
                            + "resolving it or telling the minion; resolve it for real once they've decided."],
-                  "by": enumStr(["user", "mate"], "user (default): the user decided in chat. mate: you settled it "
+                  "by": enumStr(["user", "captain"], "user (default): the user decided in chat. captain: you settled it "
                                 + "yourself while triaging the Inbox; the minion is told it was you, not the user.")],
                  required: ["item"]),
             tool("clawban_tell_minion",
-                 "Mate only: send the board's minion (the thread running the board day to day) the user's direction or "
+                 "Captain only: send the board's minion (the thread running the board day to day) the user's direction or "
                  + "an answer to its question: what to work on, priorities, a decision. It does the work and reports back "
                  + "with [Minion] messages only when the user needs to know.",
                  ["message": str("What the minion should do or know."), "board": boardArg],
                  required: ["message"]),
             tool("clawban_post_to_board",
-                 "Mission mate only: post to the board's message board, which the board's mate reads. Use it to report where "
-                 + "your mission stands: status, a blocker, a stage done, something the board mate should know or pass on. "
-                 + "Keep each post short and specific. The board mate hears it as a message and may answer with "
+                 "Mission mate only: post to the board's message board, which the board's captain reads. Use it to report where "
+                 + "your mission stands: status, a blocker, a stage done, something the board captain should know or pass on. "
+                 + "Keep each post short and specific. The board captain hears it as a message and may answer with "
                  + "clawban_tell_mission_mate. Questions for the user go through clawban_mission_ask, not here.",
                  ["text": str("What to post: one or two plain sentences."), "board": boardArg],
                  required: ["text"]),
@@ -805,17 +805,17 @@ final class ToolRouter {
                   "question": str("The question, with the context the mate needs to answer it.")],
                  required: ["question"]),
             tool("clawban_tell_mission_mate",
-                 "Board mate only: send a mission's own mate a message (direction, an answer, something it should know) and "
+                 "Board captain only: send a mission's own mate a message (direction, an answer, something it should know) and "
                  + "keep it on the board's message board. Name the mission by id or title. A mission started before missions had "
                  + "their own mates has none until the user opens its tab; then answer or act on it yourself.",
                  ["mission": str("The mission (id or name)."), "text": str("What the mission mate should do or know."),
                   "board": boardArg],
                  required: ["mission", "text"]),
             tool("clawban_watch_pr",
-                 "Mate or minion: have Clawban watch a GitHub PR and message you (\"[Clawban] Watched PR update\") when it "
+                 "Captain or minion: have Clawban watch a GitHub PR and message you (\"[Clawban] Watched PR update\") when it "
                  + "changes in a way that matters: approved or changes requested, checks passing or failing, merge conflicts, "
                  + "merge queue, ready to merge, merged or closed. Changes are told once they settle, and a message for the "
-                 + "mate waits until its chat is quiet. Works for any PR, on a card or not. Use it whenever you tell the user "
+                 + "captain waits until its chat is quiet. Works for any PR, on a card or not. Use it whenever you tell the user "
                  + "you'll report back on a PR, instead of promising to check later. Watching ends when the PR merges or "
                  + "closes, after 14 days, or with stop: true. Without `pr`, lists the PRs you watch.",
                  ["pr": str("The PR: its GitHub URL, owner/repo#123, or a number (with `repo`, or when one card on the board has that PR)."),
@@ -824,7 +824,7 @@ final class ToolRouter {
                   "stop": ["type": "boolean", "description": "Stop watching this PR."],
                   "board": boardArg]),
             tool("clawban_start_mission",
-                 "Mate only: propose a mission to the user, for a job big enough that you'd lose track of it (many "
+                 "Captain only: propose a mission to the user, for a job big enough that you'd lose track of it (many "
                  + "cards, many decisions). A mission is a goal on this board that you plan with the user first and build "
                  + "after. Nothing starts: the user sees a card in the chat with Start planning and Not now, and you get a "
                  + "[Clawban] message with what they chose. Don't propose one for a small job, or one the user said not now to.",
@@ -836,7 +836,7 @@ final class ToolRouter {
                   "board": boardArg],
                  required: ["goal"]),
             tool("clawban_mission_ask",
-                 "Mate only: ask the user ONE decision for a mission in its Plan phase, or in Build when the build shows the plan is "
+                 "Captain or mission mate: ask the user ONE decision for a mission in its Plan phase, or in Build when the build shows the plan is "
                  + "wrong (stop that card first; the mission shows Plan again until they answer). It shows in the chat as a card with "
                  + "your options as buttons and a box to reply in their own words; their answer comes back as a "
                  + "[Clawban] message \"Decision D<n>\" and is saved with that number. Give background and a concrete "
@@ -849,12 +849,12 @@ final class ToolRouter {
                   "board": boardArg],
                  required: ["question"]),
             tool("clawban_update_mission",
-                 "Mate only: keep a mission's record current. `agent_defaults` is everything you had to assume and the user "
+                 "Captain or mission mate: keep a mission's record current. `agent_defaults` is everything you had to assume and the user "
                  + "hasn't decided (replaces the list: send it whole; an item you've asked about and got a decision on "
                  + "comes off it). `notes` is your working notes for resuming (replaces them). `add_cards` / `remove_cards` "
                  + "attach cards the board already has to the mission (a card belongs to at most one mission). `decided` "
                  + "records answers the user gave in the chat to question cards still waiting (Q1, Q2, ... in the mission's "
-                 + "`waiting_on_user`): each becomes the next numbered decision and its card goes away (the board's mate may record "
+                 + "`waiting_on_user`): each becomes the next numbered decision and its card goes away (the board's captain may record "
                  + "one for any mission, by `mission`; Clawban passes it to that mission's mate). `continue` presses a paused "
                  + "mission's Continue for the user (its next stage, e.g. \"S4\"), only when the user told you in the chat to go "
                  + "on; Clawban also asks them with a card in the chat, so otherwise point them at it. Without "
@@ -875,7 +875,7 @@ final class ToolRouter {
                   "continue": str("The stage to continue to (e.g. \"S4\"), when the user told you in the chat to go on."),
                   "board": boardArg]),
             tool("clawban_submit_plan",
-                 "Mate only: submit a mission's plan for approval once its decisions are in. Each stage becomes one card and one "
+                 "Captain or mission mate: submit a mission's plan for approval once its decisions are in. Each stage becomes one card and one "
                  + "PR, but only when the user approves: until then nothing is created. Clawban asks the board's minion to vet "
                  + "the plan (without a minion, you vet it yourself with clawban_review_plan), and the user sees an approve card "
                  + "with the stages and the verdict. Resubmitting replaces the stages and clears the old verdict. Write each "
@@ -890,7 +890,7 @@ final class ToolRouter {
                   "board": boardArg],
                  required: ["summary", "stages"]),
             tool("clawban_stage_proof",
-                 "Mate only, in a mission's Build phase: record the proof for a stage, what was shown working in the running app "
+                 "Captain or mission mate, in a mission's Build phase: record the proof for a stage, what was shown working in the running app "
                  + "before its PR (the steps run, what was seen, and a screenshot path). Clawban records it on its own from a "
                  + "PR description's `## Proof` section; call this for a stage whose PR has none. Clawban tells "
                  + "you when a stage's PR is up and the user sees on the Build card whether proof is missing. Recording again "
@@ -902,9 +902,9 @@ final class ToolRouter {
                   "board": boardArg],
                  required: ["proof"]),
             tool("clawban_review_plan",
-                 "The vet pass on a submitted mission plan, by the board's minion (or the mate when there's no minion). Call it "
+                 "The vet pass on a submitted mission plan, by the board's minion (or the captain when there's no minion). Call it "
                  + "with only `mission` to read the whole plan: goal, decisions, assumptions, every stage's brief. Then call it "
-                 + "once with your verdict. The user sees it on the approve card and the mate hears it.",
+                 + "once with your verdict. The user sees it on the approve card and the captain hears it.",
                  ["verdict": ["type": "string", "enum": ["pass", "needs_work", "blocked"],
                               "description": "blocked: it would build the wrong thing or break something. needs_work: fixable gaps."],
                   "summary": str("One line: the verdict's reason."),
@@ -913,11 +913,11 @@ final class ToolRouter {
                   "mission": str("The mission (id or name). Default: the live one."),
                   "board": boardArg]),
             tool("clawban_check_result",
-                 "A mission's closing checks, by the board's minion (or the mate when there's no minion). Clawban asks for them "
+                 "A mission's closing checks, by the board's minion (or the captain when there's no minion). Clawban asks for them "
                  + "once every stage is merged: a performance sweep and a bug sweep. They are checks, not PRs: change no code, "
                  + "and never open, merge or push anything. Call it with only `mission` to read everything the sweeps need "
                  + "(stages, cards, PRs, proof, decisions). Then call it once per check with `check`, `result` (pass or fail), "
-                 + "a one-line `summary` and `findings`. The user sees each result on the Checks card; the mate hears a failure "
+                 + "a one-line `summary` and `findings`. The user sees each result on the Checks card; the captain hears a failure "
                  + "and proposes fixes. The mission is done when both pass.",
                  ["check": enumStr(["performance", "bugs"], "Which sweep: performance (regressions, measured where possible) or bugs (every PR's diff read together, tests run)."),
                   "result": enumStr(["pass", "fail"], "fail only for something that should be fixed before the mission is called done."),
@@ -981,7 +981,7 @@ final class ToolRouter {
                  + "publish again. Without id: the board's most recently updated canvas.",
                  ["board": boardArg, "id": str("Canvas id.")]),
             tool("clawban_canvas_list",
-                 "The canvases the mate has drawn for a board, favorites first, then newest first (id, title, "
+                 "The canvases the captain has drawn for a board, favorites first, then newest first (id, title, "
                  + "description, favorite, version, updated).",
                  ["board": boardArg]),
             tool("clawban_canvas_png", CanvasPNGGuide.description,
@@ -1016,10 +1016,10 @@ final class ToolRouter {
                  "The Vitalize canvases linked to a board: its tracking pages (id, title, link). A linked canvas is the "
                  + "board's living status page: read it with Vitalize's canvas__get {id}, and keep it current with "
                  + "canvas__publish {id, ...} (same id: the link stays and the version goes up). Without board, the "
-                 + "calling agent's own board (or the board it is mate of) is used.",
+                 + "calling agent's own board (or the board it is captain of) is used.",
                  ["board": boardArg]),
             tool("clawban_link_canvas",
-                 "Link a Vitalize canvas to a board, so it shows on the board, in the mate's and agents' prompts and "
+                 "Link a Vitalize canvas to a board, so it shows on the board, in the captain's and agents' prompts and "
                  + "behind the board's Canvas button. Pass the canvas link (https://studio.vitalize.build/c/<id>) or its "
                  + "id, e.g. from canvas__publish. Linking one that's already linked just updates its title. Without "
                  + "board, the calling agent's own board is used.",
@@ -1261,7 +1261,7 @@ final class ToolRouter {
         return d
     }
 
-    /// A card's Linear issue as the mate reads it. `assignee` is who the issue is assigned to in Linear, and
+    /// A card's Linear issue as the captain reads it. `assignee` is who the issue is assigned to in Linear, and
     /// `is_you` says whether that's the user; "unassigned" when Linear has no assignee.
     static func linearInfo(_ l: CardLinear) -> [String: Any] {
         var d: [String: Any] = ["identifier": l.identifier, "url": l.url]
@@ -1271,7 +1271,7 @@ final class ToolRouter {
     }
 
     static let parentNote = "This card is a parent: the work happens on its subtasks and its column follows them. "
-        + "Don't start an agent on it (start them on the subtasks); the mate moves it as they progress."
+        + "Don't start an agent on it (start them on the subtasks); the captain moves it as they progress."
 
     func cardInfo(_ c: Card, board: Board, includeNotes: Bool = true, relations: [UUID: CardRelations]? = nil) -> [String: Any] {
         var d: [String: Any] = [
@@ -1653,22 +1653,22 @@ final class ToolRouter {
         if startMateFlag {
             if board.effectiveRuntime == .rex {
                 let started = try await startRexCoordinators(boardID: board.id)
-                notes.append("Started Rex mate (\(started.mate.threadID)).")
+                notes.append("Started Rex captain (\(started.mate.threadID)).")
                 if let err = started.minionError {
                     notes.append("Minion didn't start: \(err.localizedDescription)")
                 }
             } else {
                 let starter = startMateWithMinion ?? { id in try await MateSession.startWithMinion(boardID: id, store: self.store) }
                 let started = try await starter(board.id)
-                notes.append("Started mate (\(started.mate.threadID)).")
+                notes.append("Started captain (\(started.mate.threadID)).")
                 if let err = started.minionError {
                     notes.append("Minion didn't start: \(err.localizedDescription)")
                 }
             }
         } else if makeMate {
             notes.append(mateID == nil
-                         ? "No mate set: the calling thread's id is unknown. Use clawban_set_mate with a thread_id."
-                         : "Mate thread: \(mateID!).")
+                         ? "No captain set: the calling thread's id is unknown. Use clawban_set_mate with a thread_id."
+                         : "Captain thread: \(mateID!).")
         }
         if t3 == nil && rex == nil { notes.append("No T3 project linked, so agents can't be started on its cards yet.") }
         let b = store.board(board.id) ?? board
@@ -1772,12 +1772,12 @@ final class ToolRouter {
         let b = try resolveBoard(args["board"])
         if b.effectiveRuntime == .rex {
             if let mate = b.mate, let minion = b.minion {
-                return result("Board \"\(b.name)\" already has a mate (\(mate.threadID)) and minion (\(minion.threadID)). "
+                return result("Board \"\(b.name)\" already has a captain (\(mate.threadID)) and minion (\(minion.threadID)). "
                               + DeepLink.mate(b.id).markdown, boardInfo(b))
             }
             let started = try await startRexCoordinators(boardID: b.id)
             let now = store.board(b.id) ?? b
-            var msg = "Started Rex mate (\(started.mate.threadID)) on \"\(now.name)\"."
+            var msg = "Started Rex captain (\(started.mate.threadID)) on \"\(now.name)\"."
             if let m = now.minion { msg += " Minion: \(m.threadID)." }
             if let err = started.minionError { msg += " Minion didn't start: \(err.localizedDescription)" }
             return result("\(msg) \(DeepLink.mate(now.id).markdown)", boardInfo(now))
@@ -1786,13 +1786,13 @@ final class ToolRouter {
             throw ToolError("Board \"\(b.name)\" has no T3 project. Link one with clawban_update_board (t3_project) first.")
         }
         if let mate = b.mate, let minion = b.minion {
-            return result("Board \"\(b.name)\" already has a mate (\(mate.threadID)) and minion (\(minion.threadID)). "
+            return result("Board \"\(b.name)\" already has a captain (\(mate.threadID)) and minion (\(minion.threadID)). "
                           + DeepLink.mate(b.id).markdown, boardInfo(b))
         }
         let starter = startMateWithMinion ?? { id in try await MateSession.startWithMinion(boardID: id, store: self.store) }
         let started = try await starter(b.id)
         let now = store.board(b.id) ?? b
-        var msg = "Started mate (\(started.mate.threadID)) on \"\(now.name)\"."
+        var msg = "Started captain (\(started.mate.threadID)) on \"\(now.name)\"."
         if let m = now.minion { msg += " Minion: \(m.threadID)." }
         if let err = started.minionError { msg += " Minion didn't start: \(err.localizedDescription)" }
         return result("\(msg) \(DeepLink.mate(now.id).markdown)", boardInfo(now))
@@ -1809,12 +1809,13 @@ final class ToolRouter {
     /// Parses a board's `models` MCP object (`mate`, `minion`, `agent`, and optional `all` shorthand).
     static func parseBoardModels(_ value: Any?, existing: BoardModels?, providers: [T3Provider]) throws -> BoardModels? {
         guard let value, !(value is NSNull) else { return nil }
-        guard let dict = value as? [String: Any] else {
-            throw ToolError("`models` must be an object with keys `mate`, `minion`, `agent` or `all`.")
+        guard var dict = value as? [String: Any] else {
+            throw ToolError("`models` must be an object with keys `mate` (the captain), `minion`, `agent` or `all`.")
         }
+        if let c = dict.removeValue(forKey: "captain"), dict["mate"] == nil { dict["mate"] = c }  // the captain's key is `mate` on the wire
         let allowed: Set<String> = ["all", "mate", "minion", "agent"]
         for k in dict.keys where !allowed.contains(k) {
-            throw ToolError("Unknown key \"\(k)\" in `models`. Use mate, minion, agent or all.")
+            throw ToolError("Unknown key \"\(k)\" in `models`. Use mate (the captain), minion, agent or all.")
         }
         func resolveEntry(_ raw: Any?, key: String) throws -> T3ModelChoice? {
             if raw == nil || raw is NSNull { return nil }
@@ -1917,10 +1918,10 @@ final class ToolRouter {
         case let b as Bool: createIssue = b
         default: throw ToolError("`create_linear_issue` must be true or false.")
         }
-        // Refuse before listing T3: mates and threads already on a card.
+        // Refuse before listing T3: captains and threads already on a card.
         switch T3Import.claims(store.data)[T3Import.key(ref)] {
         case .mate(_, let name):
-            throw ToolError("Thread \(ref) is the mate of board \"\(name)\"; it can't be imported as a card.")
+            throw ToolError("Thread \(ref) is the captain of board \"\(name)\"; it can't be imported as a card.")
         case .card(let cardID, _, let name):
             throw ToolError("Thread \(ref) is already on board \"\(name)\" (card \(cardID.uuidString)). "
                             + DeepLink.card(cardID).markdown)
@@ -1954,7 +1955,7 @@ final class ToolRouter {
             : " It becomes a Linear issue on the next sync."
         let modeNote = handsOff
             ? "as a hands-off card (the thread wasn't renamed or messaged)"
-            : "managed by the board's mate (hands-off off; the thread wasn't renamed or messaged)"
+            : "managed by the board's captain (hands-off off; the thread wasn't renamed or messaged)"
         return result("Imported T3 thread \"\(now.title)\" to \"\(board.name)\" · \(columnName(now, board)) \(modeNote).\(linearNote) \(DeepLink.card(now.id).markdown)", info)
     }
 
@@ -2110,9 +2111,9 @@ final class ToolRouter {
         return result(summary, ["board": board.name, "cards": added.map { cardInfo($0, board: board, includeNotes: false, relations: relations) }])
     }
 
-    static let handsOffNote = "The user handles this card themselves; the mate must not act on it."
+    static let handsOffNote = "The user handles this card themselves; the captain must not act on it."
 
-    /// Refuses tools that would act on a card the user marked hands-off for the mate.
+    /// Refuses tools that would act on a card the user marked hands-off for the captain.
     private func refuseHandsOff(_ card: Card, tool: String) throws {
         guard card.isHandsOff else { return }
         throw ToolError("\"\(card.title)\" is marked hands-off: \(Self.handsOffNote) \(tool) is not allowed on it. "
@@ -2172,7 +2173,7 @@ final class ToolRouter {
             changed.append("auto-move \(on ? "on" : "off")")
         }
         if let target, target.id != card.columnID {
-            store.moveCard(card.id, toColumn: target.id, by: "a clawban_update_card tool call (an agent or the mate)")
+            store.moveCard(card.id, toColumn: target.id, by: "a clawban_update_card tool call (an agent or the captain)")
             changed.append("column → \(target.name)")
         }
         let now = store.card(card.id) ?? card
@@ -2374,7 +2375,7 @@ final class ToolRouter {
                 + (c.agent?.lastFinishedAt.map { ", finished \(InboxActions.duration(Date.now.timeIntervalSince($0))) ago" } ?? "")
                 + " \(DeepLink.card(c.id).string)"
         })
-        section("Finished and handed back, yours (mate/minion) before the user's: not shown to the user as their turn "
+        section("Finished and handed back, yours (captain/minion) before the user's: not shown to the user as their turn "
                 + "until you raise it in the Inbox or the nudges run out. Read the agent, then send it on, settle it, "
                 + "move it to Done, or raise what the user must decide", withMate.map { c in
             "\(label(c)) [\(colName(c))]"
@@ -2403,10 +2404,10 @@ final class ToolRouter {
         section("Missions (open)", openMissions.map { m in
             "\"\(m.title)\" \(DeepLink.mission(m.id).string) — \(m.shownPhase.label)"
                 + (m.isWaitingOnUser ? ", waiting on the user" : "")
-                + (m.mate != nil ? ", has its own mate" : ", no mate of its own (the board's mate runs it)")
+                + (m.mate != nil ? ", has its own mate" : ", no mate of its own (the board's captain runs it)")
         })
         let recentMessages = Array((b.mateMessages ?? []).suffix(Self.statusMessageCount))
-        section("Message board (oldest first; mission mates and the board's mate)", recentMessages.map { msg in
+        section("Message board (oldest first; mission mates and the board's captain)", recentMessages.map { msg in
             "\(msg.from)" + (msg.to.map { " -> \($0)" } ?? "") + ": " + MateNotifications.oneLine(msg.text, limit: 240)
         })
         section("Hands-off (the user handles these; do not act on them)", handsOff.map { "\(label($0)) [\(colName($0))] \(DeepLink.card($0.id).string)" })
@@ -2418,7 +2419,7 @@ final class ToolRouter {
         }
         let instructions = MateInstructions.text(board: b)
         if let instructions { lines.append("The user's standing instructions (follow them):\n" + instructions) }
-        if let m = b.mate { lines.append("Mate thread: \(m.threadID)") }
+        if let m = b.mate { lines.append("Captain thread: \(m.threadID)") }
         if let m = b.minion { lines.append("Minion thread: \(m.threadID)") }
         lines.append(MateNotifications.reminder(board: b, caller: context.t3ThreadID))
         lines.append(DeepLink.board(b.id).markdown)
@@ -2487,7 +2488,7 @@ final class ToolRouter {
                 rexRT.revokeCoordinator(oldMate)
             }
             store.setMate(nil, for: b.id)
-            return result("Removed the mate from \"\(b.name)\". \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
+            return result("Removed the captain from \"\(b.name)\". \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
         }
         if b.effectiveRuntime == .rex {
             guard isRexEnabled(), let rexRT = agents?.runtimes.runtime(for: .rex) as? RexRuntime else {
@@ -2507,7 +2508,7 @@ final class ToolRouter {
                 rexRT.revokeCoordinator(oldMate)
             }
             store.setMate(mate, for: b.id)
-            return result("Started Rex mate (\(mate.threadID)) for \"\(b.name)\". \(DeepLink.mate(b.id).markdown)",
+            return result("Started Rex captain (\(mate.threadID)) for \"\(b.name)\". \(DeepLink.mate(b.id).markdown)",
                           boardInfo(store.board(b.id) ?? b))
         }
         let given = (args["thread_id"] as? String)?.trimmingCharacters(in: .whitespaces)
@@ -2515,7 +2516,7 @@ final class ToolRouter {
             throw ToolError("Pass `thread_id`: this call didn't come from a T3 thread Clawban could identify.")
         }
         store.setMate(MateLink(threadID: id, link: b.mate?.threadID == id ? b.mate?.link : nil, startedAt: .now), for: b.id)
-        return result("Thread \(id) is now the mate of \"\(b.name)\". \(DeepLink.mate(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
+        return result("Thread \(id) is now the captain of \"\(b.name)\". \(DeepLink.mate(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
     }
 
     private func deleteBoard(_ args: [String: Any]) throws -> ToolResult {
@@ -2644,7 +2645,7 @@ final class ToolRouter {
 
     // MARK: Canvases
 
-    /// The board the call is about: the one named, else the calling agent's card's board, else the board it mates.
+    /// The board the call is about: the one named, else the calling agent's card's board, else the board it captains.
     private func callerBoard(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller? = nil, tool: String = "") throws -> Board {
         let resolved = caller ?? resolveCaller(context)
         if let named = args["board"] as? String, !named.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -2703,7 +2704,7 @@ final class ToolRouter {
         return canvasResult(b, "Unlinked the canvas from \"\(b.name)\".")
     }
 
-    // MARK: Board canvases (HTML the mate draws)
+    // MARK: Board canvases (HTML the captain draws)
 
     static func boardCanvasInfo(_ c: MateCanvas) -> [String: Any] {
         var d: [String: Any] = ["id": c.id, "title": c.title, "version": c.version,
@@ -2780,7 +2781,7 @@ final class ToolRouter {
             throw ToolError(error.localizedDescription)
         }
         var text = "Published canvas \"\(canvas.title)\" (id \(canvas.id), version \(canvas.version)) on \"\(b.name)\". "
-            + "The user sees it in the mate panel's Canvas tab and inline in this chat. Canvas id: \(canvas.id)"
+            + "The user sees it in the captain panel's Canvas tab and inline in this chat. Canvas id: \(canvas.id)"
         if let raw = (args["mission"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             if let m = Missions.find(raw, in: b.allMissions, live: nil) {
                 store.setMissionCanvas(canvas.id, missionID: m.id, boardID: b.id)
@@ -3056,7 +3057,7 @@ final class ToolRouter {
                       board.map { cardInfo(now, board: $0, includeNotes: false) } ?? ["id": now.id.uuidString])
     }
 
-    /// A message the board's mate (or another coordinator) sent an agent: its answer comes back to that thread.
+    /// A message the board's captain (or another coordinator) sent an agent: its answer comes back to that thread.
     private func noteAsked(_ card: Card, context: ToolContext, caller: ResolvedCaller) {
         guard let board = store.board(card.boardID) else { return }
         let asker = context.t3ThreadID ?? (caller.role == .mate && caller.boardID == board.id ? board.mate?.threadID : nil)
@@ -3070,7 +3071,7 @@ final class ToolRouter {
         }
     }
 
-    /// `clawban_tell_mate`: the minion puts an item in the user's Inbox (the mate isn't messaged). Decisions and
+    /// `clawban_tell_mate`: the minion puts an item in the user's Inbox (the captain isn't messaged). Decisions and
     /// actions also post a notification that opens the inbox.
     private func tellMate(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
         let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_tell_mate")
@@ -3078,7 +3079,7 @@ final class ToolRouter {
             throw ToolError("Missing `message`.")
         }
         guard b.mate != nil else {
-            throw ToolError("\"\(b.name)\" has no mate. Tell the user with clawban_notify_user instead.")
+            throw ToolError("\"\(b.name)\" has no captain. Tell the user with clawban_notify_user instead.")
         }
         guard let minion = b.minion else {
             throw ToolError("\"\(b.name)\" has no minion: clawban_tell_mate is for a board's minion.")
@@ -3086,7 +3087,7 @@ final class ToolRouter {
         let isBoardMinion = (caller.role == .minion && caller.boardID == b.id)
             || (!caller.enforcesStrictAllowlist && context.t3ThreadID != nil && context.t3ThreadID == minion.threadID)
         guard isBoardMinion else {
-            throw ToolError("clawban_tell_mate is for the board's minion; the mate talks with the user directly.")
+            throw ToolError("clawban_tell_mate is for the board's minion; the captain talks with the user directly.")
         }
         let card = args["card"] == nil || args["card"] is NSNull ? nil : try resolveCard(args["card"], board: b)
         let options = try InboxActions.options(args["options"])
@@ -3102,7 +3103,7 @@ final class ToolRouter {
         let html = htmlSource.map { String($0.prefix(InboxActions.htmlLimit)) }
         let item = InboxItem(kind: kind, summary: summary, detail: InboxActions.stripKindTag(message), cardID: card?.id, html: html, options: options, pick: pick)
         store.addInboxItem(item, to: b.id)
-        // No notification yet: the mate triages the Inbox and settles what it can. Clawban notifies the user later,
+        // No notification yet: the captain triages the Inbox and settles what it can. Clawban notifies the user later,
         // only for what is still open (`AgentMonitor.notifyUnsettledInbox`).
         return result("Added \(item.id) (\(kind.rawValue)) to the user's inbox on \"\(b.name)\". Their answer comes back as a "
                       + "[User] Re: … message; carry on with other work meanwhile.",
@@ -3217,7 +3218,7 @@ final class ToolRouter {
         return d
     }
 
-    /// `clawban_watch_pr`: the calling mate or minion (the board's mate when the caller is unknown) watches a PR.
+    /// `clawban_watch_pr`: the calling captain or minion (the board's captain when the caller is unknown) watches a PR.
     private func watchPR(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
         let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_watch_pr")
         let watcher: String
@@ -3229,13 +3230,13 @@ final class ToolRouter {
             watcher = minion
         } else if let t3Caller = context.t3ThreadID {
             guard b.isCoordinator(t3Caller) else {
-                throw ToolError("Only \"\(b.name)\"'s mate or minion can watch PRs (Clawban messages the thread that asked).")
+                throw ToolError("Only \"\(b.name)\"'s captain or minion can watch PRs (Clawban messages the thread that asked).")
             }
             watcher = t3Caller
         } else if let mate = b.mate?.threadID {
             watcher = mate
         } else {
-            throw ToolError("\"\(b.name)\" has no mate to tell about the PR.")
+            throw ToolError("\"\(b.name)\" has no captain to tell about the PR.")
         }
         guard let raw = (args["pr"] as? String) ?? (args["pr"] as? NSNumber)?.stringValue,
               !raw.trimmingCharacters(in: .whitespaces).isEmpty else {
@@ -3310,17 +3311,17 @@ final class ToolRouter {
         if caller.role == .mate, caller.missionID != nil {
             // A mission's own mate works on its mission only (`pickMission` holds it to that); it doesn't start others.
             if tool == "clawban_start_mission" {
-                throw ToolError("clawban_start_mission is for the board's mate. You own one mission; ask the board's mate "
+                throw ToolError("clawban_start_mission is for the board's captain. You own one mission; ask the board's captain "
                                 + "with clawban_post_to_board if the job needs another.")
             }
             return b
         }
-        guard let mate = b.mate else { throw ToolError("\"\(b.name)\" has no mate; missions run through it.") }
+        guard let mate = b.mate else { throw ToolError("\"\(b.name)\" has no captain; missions run through it.") }
         if caller.role == .minion || caller.role == .card {
-            throw ToolError("\(tool) is for \"\(b.name)\"'s mate: the thread the user talks to.")
+            throw ToolError("\(tool) is for \"\(b.name)\"'s captain: the thread the user talks to.")
         }
         if let t3Caller = context.t3ThreadID, t3Caller != mate.threadID {
-            throw ToolError("\(tool) is for \"\(b.name)\"'s mate: the thread the user talks to.")
+            throw ToolError("\(tool) is for \"\(b.name)\"'s captain: the thread the user talks to.")
         }
         return b
     }
@@ -3376,7 +3377,7 @@ final class ToolRouter {
             let raw = (args["mission"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if raw.isEmpty { return own }
             if let named = Missions.find(raw, in: list, live: nil), named.id != own.id {
-                throw ToolError("You are the mate for \"\(own.title)\" only; \"\(named.title)\" has its own mate or the board's mate. "
+                throw ToolError("You are the mate for \"\(own.title)\" only; \"\(named.title)\" has its own mate or the board's captain. "
                                 + "Post to the board with clawban_post_to_board if it concerns that one.")
             }
             return own
@@ -3388,7 +3389,7 @@ final class ToolRouter {
                                      : "Which mission? Pass `mission` (id or name). Open: \(names).")
     }
 
-    /// `clawban_start_mission`: the mate proposes; the user starts or declines from the chat.
+    /// `clawban_start_mission`: the captain proposes; the user starts or declines from the chat.
     private func startMission(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
         let b = try missionMate(args, context: context, caller: caller, tool: "clawban_start_mission")
         guard let goal = (args["goal"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !goal.isEmpty else {
@@ -3446,7 +3447,7 @@ final class ToolRouter {
     }
 
     /// `clawban_update_mission`: notes, agent defaults, goal and cards; with nothing to change, the mission.
-    /// Answers the board's mate records for a mission with its own mate are passed on to that mate, the way a tap on
+    /// Answers the board's captain records for a mission with its own mate are passed on to that mate, the way a tap on
     /// the card would be (the Board tab shows every mission's decisions, so the user may answer there).
     private func updateMission(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
         let b = try missionMate(args, context: context, caller: caller, tool: "clawban_update_mission")
@@ -3657,16 +3658,16 @@ final class ToolRouter {
                                 prs: m.stages.map { Missions.pullRequest(of: Missions.card(for: $0, in: cards)) })
     }
 
-    /// `clawban_check_result`: the minion (or the mate) runs a closing check, reading with fresh eyes, then records its result.
+    /// `clawban_check_result`: the minion (or the captain) runs a closing check, reading with fresh eyes, then records its result.
     private func checkResult(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
         let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_check_result")
         let isMinion = caller.role == .minion || (context.t3ThreadID != nil && context.t3ThreadID == b.minion?.threadID)
         if caller.role == .card {
-            throw ToolError("clawban_check_result is for \"\(b.name)\"'s minion or mate.")
+            throw ToolError("clawban_check_result is for \"\(b.name)\"'s minion or captain.")
         }
         let m = try pickMission(args, on: b, caller: caller)
         if let t3Caller = context.t3ThreadID, !isMinion, t3Caller != b.mate?.threadID, t3Caller != m.mate?.threadID {
-            throw ToolError("clawban_check_result is for \"\(b.name)\"'s minion or mate.")
+            throw ToolError("clawban_check_result is for \"\(b.name)\"'s minion or captain.")
         }
         guard m.phase == .checks else {
             throw ToolError("\"\(m.title)\" isn't in Checks (phase: \(m.phase.label)); the closing checks run once every stage is merged.")
@@ -3707,13 +3708,13 @@ final class ToolRouter {
             text += "; both checks passed, so the mission is done."
             if isMinion, let mate = now.mate ?? b.mate {
                 try? await sendCoordinatorMessage(mate, Missions.doneMessage(now))
-                text += " The mate was told."
+                text += " The captain was told."
             } else {
                 text += " Tell the user in the chat that it's done, with what each check found."
             }
         } else if isMinion, let mate = now.mate ?? b.mate {
             try? await sendCoordinatorMessage(mate, Missions.checkResultMessage(now, entry))
-            text += " and the mate was told."
+            text += " and the captain was told."
         } else if outcome == "fail" {
             text += ". Tell the user what it found and propose fixes as new cards (`clawban_add_cards`, then `clawban_update_mission` add_cards); never merge."
         } else {
@@ -3722,16 +3723,16 @@ final class ToolRouter {
         return result(text, Self.missionInfo(now))
     }
 
-    /// `clawban_review_plan`: the minion (or the mate) reads the plan, then records one verdict.
+    /// `clawban_review_plan`: the minion (or the captain) reads the plan, then records one verdict.
     private func reviewPlan(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
         let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_review_plan")
         let isMinion = caller.role == .minion || (context.t3ThreadID != nil && context.t3ThreadID == b.minion?.threadID)
         if caller.role == .card {
-            throw ToolError("clawban_review_plan is for \"\(b.name)\"'s minion or mate.")
+            throw ToolError("clawban_review_plan is for \"\(b.name)\"'s minion or captain.")
         }
         let m = try pickMission(args, on: b, caller: caller)
         if let t3Caller = context.t3ThreadID, !isMinion, t3Caller != b.mate?.threadID, t3Caller != m.mate?.threadID {
-            throw ToolError("clawban_review_plan is for \"\(b.name)\"'s minion or mate.")
+            throw ToolError("clawban_review_plan is for \"\(b.name)\"'s minion or captain.")
         }
         guard m.phase == .approve else {
             throw ToolError("\"\(m.title)\" has no plan waiting for approval (phase: \(m.phase.label)).")
@@ -3758,10 +3759,10 @@ final class ToolRouter {
             try? await sendCoordinatorMessage(mate, Missions.reviewMessage(m, review))
         }
         return result("Recorded \(verdict.label) on \"\(m.title)\". The user sees it on the approve card"
-                      + (isMinion ? " and the mate was told." : "."), ["mission": m.title, "verdict": verdict.rawValue])
+                      + (isMinion ? " and the captain was told." : "."), ["mission": m.title, "verdict": verdict.rawValue])
     }
 
-    /// `clawban_tell_minion` (from the mate).
+    /// `clawban_tell_minion` (from the captain).
     private func tellCoordinator(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller, toMinion: Bool) async throws -> ToolResult {
         let b = try callerBoard(args, context: context, caller: caller, tool: toMinion ? "clawban_tell_minion" : "clawban_tell_mate")
         guard let message = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty else {
@@ -3769,21 +3770,21 @@ final class ToolRouter {
         }
         let tool = toMinion ? "clawban_tell_minion" : "clawban_tell_mate"
         if toMinion && caller.role == .minion {
-            throw ToolError("\(tool) is for the board's mate; the minion cannot call it.")
+            throw ToolError("\(tool) is for the board's captain; the minion cannot call it.")
         }
         if toMinion && caller.role == .mate && caller.missionID != nil {
-            throw ToolError("\(tool) is for the board's mate. You're a mission mate: report to the board with clawban_post_to_board.")
+            throw ToolError("\(tool) is for the board's captain. You're a mission mate: report to the board with clawban_post_to_board.")
         }
 
         guard let target = toMinion ? b.minion : b.mate else {
             throw ToolError(toMinion
                 ? "\"\(b.name)\" has no minion: you run the board yourself."
-                : "\"\(b.name)\" has no mate. Tell the user with clawban_notify_user instead.")
+                : "\"\(b.name)\" has no captain. Tell the user with clawban_notify_user instead.")
         }
         if let t3Caller = context.t3ThreadID, t3Caller == target.threadID {
             throw ToolError("\(tool) comes from the other thread; this is the one it goes to.")
         }
-        let prefix = toMinion ? "[Mate] " : "[Minion] "
+        let prefix = toMinion ? "[Captain] " : "[Minion] "
         let hint = toMinion
             ? " (Do it; put only what the user needs in their inbox with clawban_tell_mate.)"
             : " (From the board's minion. Tell the user only what is theirs to know, decide or do; answer it with clawban_tell_minion.)"
@@ -3794,24 +3795,24 @@ final class ToolRouter {
         } catch {
             throw ToolError("Couldn't send to thread \(target.threadID): \(error.localizedDescription).")
         }
-        // A mate that answers an item in a plain message ("Re: ib-1a2b3c …") has settled it: clear it too, so the
+        // A captain that answers an item in a plain message ("Re: ib-1a2b3c …") has settled it: clear it too, so the
         // user isn't notified about something already handled.
         if toMinion {
             for id in InboxActions.settledItemIDs(in: message) where store.inboxItem(id)?.board.id == b.id {
-                store.resolveInboxItem(id, boardID: b.id, resolution: "Mate: " + InboxActions.cap(InboxActions.flatten(message), 160))
+                store.resolveInboxItem(id, boardID: b.id, resolution: "Captain: " + InboxActions.cap(InboxActions.flatten(message), 160))
             }
         }
-        return result("Sent to the \(toMinion ? "minion" : "mate") of \"\(b.name)\" (thread \(target.threadID)).",
+        return result("Sent to the \(toMinion ? "minion" : "captain") of \"\(b.name)\" (thread \(target.threadID)).",
                       ["board": b.id.uuidString, "thread_id": target.threadID])
     }
 
     // MARK: Message board
 
-    /// `clawban_post_to_board`: a mission mate tells the board's mate where its mission stands.
+    /// `clawban_post_to_board`: a mission mate tells the board's captain where its mission stands.
     private func postToBoard(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
         let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_post_to_board")
         guard caller.role == .mate, let own = ownMission(caller, on: b) else {
-            throw ToolError("clawban_post_to_board is for a mission's own mate. The board's mate talks to the user directly "
+            throw ToolError("clawban_post_to_board is for a mission's own mate. The board's captain talks to the user directly "
                             + "and reaches a mission mate with clawban_tell_mission_mate.")
         }
         guard let text = (args["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
@@ -3821,16 +3822,16 @@ final class ToolRouter {
         let from = MateMessage.missionMate(own.title)
         store.appendMateMessage(MateMessage(from: from, missionID: own.id, to: MateMessage.boardMate, text: body), to: b.id)
         guard let target = store.board(b.id)?.mate ?? b.mate else {
-            return result("Posted to the board. It has no mate to tell, so the user sees it on the message board.",
+            return result("Posted to the board. It has no captain to tell, so the user sees it on the message board.",
                           ["mission": own.title, "delivered": false])
         }
         do {
             try await sendCoordinatorMessage(target, "[Clawban] Mission mate for \"\(own.title)\": \(body)")
         } catch {
-            return result("Posted to the board, but couldn't reach the board's mate (\(error.localizedDescription)); it will see "
+            return result("Posted to the board, but couldn't reach the board's captain (\(error.localizedDescription)); it will see "
                           + "the post in clawban_board_status.", ["mission": own.title, "delivered": false])
         }
-        return result("Posted to the board and told the board's mate.", ["mission": own.title, "delivered": true])
+        return result("Posted to the board and told the board's captain.", ["mission": own.title, "delivered": true])
     }
 
     /// The open mission `value` names (a mission id, a `clawban://mission/<id>` link, or a title), on `board` or, with no
@@ -3945,14 +3946,14 @@ final class ToolRouter {
         return result(PromptFraming.instruction(nonce: nonce) + "\n\(name.prefix(1).uppercased() + name.dropFirst()) answered" + (settled ? "." : " (partly; it was still writing)."), data)
     }
 
-    /// `clawban_tell_mission_mate`: the board's mate writes to a mission's own mate.
+    /// `clawban_tell_mission_mate`: the board's captain writes to a mission's own mate.
     private func tellMissionMate(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
         let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_tell_mission_mate")
         guard caller.role == .mate, caller.missionID == nil else {
-            throw ToolError("clawban_tell_mission_mate is for the board's mate. A mission mate reports with clawban_post_to_board.")
+            throw ToolError("clawban_tell_mission_mate is for the board's captain. A mission mate reports with clawban_post_to_board.")
         }
         if let t3Caller = context.t3ThreadID, let mate = b.mate, t3Caller != mate.threadID {
-            throw ToolError("clawban_tell_mission_mate is for \"\(b.name)\"'s mate: the thread the user talks to.")
+            throw ToolError("clawban_tell_mission_mate is for \"\(b.name)\"'s captain: the thread the user talks to.")
         }
         guard let text = (args["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
             throw ToolError("Missing `text`.")
@@ -3971,7 +3972,7 @@ final class ToolRouter {
         store.appendMateMessage(MateMessage(from: MateMessage.boardMate, missionID: m.id, to: MateMessage.missionMate(m.title), text: body),
                                 to: b.id)
         do {
-            try await sendCoordinatorMessage(target, "[Board mate] \(body)\n(Reply to the board's mate with clawban_post_to_board; "
+            try await sendCoordinatorMessage(target, "[Board captain] \(body)\n(Reply to the board's captain with clawban_post_to_board; "
                                              + "ask the user with clawban_mission_ask.)")
         } catch {
             throw ToolError("Saved on the message board, but couldn't reach \"\(m.title)\"'s mate: \(error.localizedDescription).")
@@ -4083,7 +4084,7 @@ final class ToolRouter {
     private func answerAgent(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
         let (card, agent) = try agentCard(args, tool: "clawban_answer_agent", caller: caller)
         if caller.role == .minion || (context.t3ThreadID != nil && store.board(card.boardID)?.minion?.threadID == context.t3ThreadID) {
-            throw ToolError("The minion doesn't answer agents' questions to the user: the mate asks the user and passes "
+            throw ToolError("The minion doesn't answer agents' questions to the user: the captain asks the user and passes "
                             + "their answer on.")
         }
         if agent.effectiveRuntime == .rex {
@@ -4262,7 +4263,7 @@ final class ToolRouter {
             throw ToolError("You're the minion: you don't notify the user yourself. Put it in their Inbox with "
                             + "clawban_tell_mate (decisions and actions notify them).")
         }
-        // A mission's own mate asks in the mission's chat; the board's mate in the board's chat.
+        // A mission's own mate asks in the mission's chat; the board's captain in the board's chat.
         let mission: Mission? = {
             guard let b = board else { return nil }
             if let id = caller.missionID, let m = b.allMissions.first(where: { $0.id == id }) { return m }
@@ -4274,7 +4275,7 @@ final class ToolRouter {
         let link: DeepLink? = kind == "update" ? (card.map { .card($0.id) } ?? chat) : (chat ?? card.map { .card($0.id) })
         var origin: NotificationOrigin? = board.map { b in mission.map { .mission($0, on: b) } ?? .mate(b) }
         origin?.cardID = card?.id
-        let who = mission == nil ? "Mate" : "Mission mate"
+        let who = mission == nil ? "Captain" : "Mission mate"
         let defaultTitle: String
         switch kind {
         case "reply_to_agent": defaultTitle = "\(who) wants your call on an agent"
@@ -4365,10 +4366,10 @@ enum CardBrief {
 }
 
 
-/// What a mate needs to know to draw a napkin sketch with `clawban_sketch`.
+/// What a captain needs to know to draw a napkin sketch with `clawban_sketch`.
 enum SketchGuide {
     static let description = "Draw a napkin sketch: boxes and arrows, side-by-side options, a checklist, a sticky note. Describe "
-        + "WHAT to draw and Clawban draws it by hand-style and shows it in the mate panel's Canvas tab and inline in the chat. "
+        + "WHAT to draw and Clawban draws it by hand-style and shows it in the captain panel's Canvas tab and inline in the chat. "
         + "REACH FOR THIS FIRST: a picture beats a paragraph. Explaining how something fits together, what happens in what "
         + "order, where things stand, or the options in a decision? Sketch it and keep your words to a sentence or two. "
         + "Blocks (up to 8, in order): `flow` {nodes:[{id,label,note?,detail?,status?,group?}], edges:[{from,to,label?,dashed?,live?}], "
@@ -4388,7 +4389,7 @@ enum SketchGuide {
         + "with the one thing to remember. Labels are short (a few words); put detail in `note`/`detail`. "
         + "Give a new sketch a one-line `description`; leave `favorite` off unless the sketch is the board's main picture."
 
-    /// Read by the mate right before it writes its reply, so it's the strongest place for the word limit.
+    /// Read by the captain right before it writes its reply, so it's the strongest place for the word limit.
     static let afterDrawing = "The sketch is shown in the chat, right above your reply. Now reply in one or two plain "
         + "sentences: what it shows and what you need from the user. Don't repeat what the sketch says, and no lists, "
         + "headings or bold. Anything that doesn't fit belongs in the sketch: update it (same id) instead of writing it."
@@ -4415,9 +4416,9 @@ enum CanvasPNGGuide {
         + "stored once). To see it yourself, open the path."
 }
 
-/// What a mate needs to know to draw a canvas; the text of `clawban_canvas_publish`'s description.
+/// What a captain needs to know to draw a canvas; the text of `clawban_canvas_publish`'s description.
 enum CanvasGuide {
-    static let publishDescription = "Draw or update a canvas: an HTML page Clawban shows inside the app (the mate panel's "
+    static let publishDescription = "Draw or update a canvas: an HTML page Clawban shows inside the app (the captain panel's "
         + "Canvas tab, and inline in this chat). THE CANVAS IS HOW YOU TALK TO THE USER: put status, where things are, what "
         + "is left and what is blocked on it, with diagrams, and keep your chat replies short. Make one canvas per board "
         + "and update it (pass its id) instead of making new ones. Give every new canvas a one-line `description` (what it "

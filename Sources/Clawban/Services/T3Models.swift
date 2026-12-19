@@ -23,7 +23,7 @@ enum T3ThreadRole: String, CaseIterable, Identifiable, Sendable {
     var id: String { rawValue }
     var label: String {
         switch self {
-        case .mate: "Mates"
+        case .mate: "Captains"
         case .minion: "Minions"
         case .agent: "Card agents"
         }

@@ -1,14 +1,14 @@
 import Foundation
 
 /// Keeps work that waits on the user from getting lost. When a card's agent hands the work back ("Your turn") or
-/// fails, the board's minion (or mate) hears about it once, in a `[Clawban]` event, and one message is easy to misread
+/// fails, the board's minion (or captain) hears about it once, in a `[Clawban]` event, and one message is easy to misread
 /// or drop: PLA-1825's minion took a finished agent's plan and questions for a progress note and did nothing, so the
 /// card sat as "Your turn" with nothing in the Inbox.
 ///
 /// The nudger looks again. A card still waiting `firstAfter` after it started waiting, with nothing in the Inbox about
 /// it since, is raised with the minion again, then every `repeatEvery` while that stays true, at most `maxNudges`
 /// times per wait. What it sent is kept on the agent (`CardAgent.nudge`), so a relaunch doesn't start over. Hands-off
-/// cards, completed boards, boards whose mate doesn't get events and waits older than `maxAge` are left alone.
+/// cards, completed boards, boards whose captain doesn't get events and waits older than `maxAge` are left alone.
 enum Nudger {
     static let checkInterval: TimeInterval = 60
     static let firstAfter: TimeInterval = 10 * 60
@@ -27,7 +27,7 @@ enum Nudger {
     enum Reason: Equatable { case yourTurn, failed }
 
     /// Why and since when the card waits on the user, or nil. Needs-input isn't here: it has its own path (the
-    /// user is notified, and the question is asked and answered through the mate).
+    /// user is notified, and the question is asked and answered through the captain).
     static func waiting(_ card: Card, on board: Board) -> (reason: Reason, since: Date)? {
         guard let agent = card.agent else { return nil }
         if board.agentHandedBack(card), let since = agent.lastFinishedAt ?? agent.updatedAt { return (.yourTurn, since) }
@@ -35,10 +35,10 @@ enum Nudger {
         return nil
     }
 
-    /// The board's mate (or minion, or the card's mission mate) has the card and the person isn't to act on it yet:
+    /// The board's captain (or minion, or the card's mission mate) has the card and the person isn't to act on it yet:
     /// its agent handed the work back, the coordinator hears about that card, and it hasn't brought the card to the
-    /// person (no reviewed open decision or action about it). It is the mate's to read, answer, send on or raise,
-    /// and the nudger keeps asking it to. Ends when the mate raises an ask the person is to answer, or gives up: all
+    /// person (no reviewed open decision or action about it). It is the captain's to read, answer, send on or raise,
+    /// and the nudger keeps asking it to. Ends when the captain raises an ask the person is to answer, or gives up: all
     /// `maxNudges` nudges were sent for this wait, or the wait outlived `maxAge`. Until then the card isn't the
     /// person's turn (`Board.awaitsUser`) and their reminders wait (`YourTurnFocus.reminderDue`).
     static func mateHasIt(_ card: Card, on board: Board, now: Date) -> Bool {
@@ -103,7 +103,7 @@ enum Nudger {
         return (reason, State(since: since, count: (previous?.count ?? 0) + 1, lastAt: now))
     }
 
-    /// The `[Clawban]` line for the minion (or, on a board without one, the mate).
+    /// The `[Clawban]` line for the minion (or, on a board without one, the captain).
     static func line(for card: Card, reason: Reason, state: State, hasMinion: Bool, now: Date) -> String {
         let waited = InboxActions.duration(now.timeIntervalSince(state.since))
         let bringIt = hasMinion

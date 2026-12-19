@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Settings → Grafana: the URL and a service-account token that canvases query (see `GrafanaClient`).
-/// The token is saved by `Secrets` (a file only this user can read); it is never shown again, and never reaches a canvas page or the mate.
+/// The token is saved by `Secrets` (a file only this user can read); it is never shown again, and never reaches a canvas page or the captain.
 struct GrafanaSettingsSection: View {
     @AppStorage(GrafanaClient.urlKey) private var url = ""
     @State private var tokenDraft = ""
@@ -38,9 +38,9 @@ struct GrafanaSettingsSection: View {
             SettingsHeader(.grafana)
                 .onAppear { hasToken = Secrets.get(GrafanaClient.keyAccount) != nil }
         } footer: {
-            Text("A data source for mates' canvases: they can chart Prometheus and ClickHouse queries live. Create a "
+            Text("A data source for the canvases the captain and mates draw: they can chart Prometheus and ClickHouse queries live. Create a "
                  + "service account with the Viewer role in Grafana → Administration → Service accounts and paste its "
-                 + "token. It is saved on this Mac in a file only you can read; mates never see it, they only name queries Clawban runs. "
+                 + "token. It is saved on this Mac in a file only you can read; neither the captain nor the mates ever see it, they only name queries Clawban runs. "
                  + "Logs and SQL databases are not queryable.")
                 .uiFont(.caption).foregroundStyle(.secondary)
         }

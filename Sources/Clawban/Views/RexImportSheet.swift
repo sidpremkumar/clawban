@@ -45,7 +45,7 @@ enum RexImportLogic {
         return .claude
     }
 
-    /// Returns the board name if `(sessionID, blockID)` is already imported on a card or bound as a mate/minion.
+    /// Returns the board name if `(sessionID, blockID)` is already imported on a card or bound as a captain/minion.
     static func existingBoardName(sessionID: String, blockID: String, in data: AppData) -> String? {
         if let card = data.cards.first(where: { $0.agent?.rex?.sessionID == sessionID && $0.agent?.rex?.blockID == blockID }) {
             return data.boards.first(where: { $0.id == card.boardID })?.name ?? "a board"

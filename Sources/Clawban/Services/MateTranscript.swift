@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-// The mate chat's transcript, read from T3's turn items.
+// The captain chat's transcript, read from T3's turn items.
 //
 // T3's CLI (`t3 thread show --json`) only returns message text, and T3 has no stream or watch command that
 // Clawban can use without its own auth token. T3 does record every turn item (messages, reasoning, commands,
@@ -143,7 +143,7 @@ enum MateTranscript {
         return (kept.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines), images)
     }
 
-    /// `text` without the notes Clawban appended (they're for the mate, not the user's bubble).
+    /// `text` without the notes Clawban appended (they're for the captain, not the user's bubble).
     static func stripInboxNote(_ text: String) -> String {
         let starts = InboxActions.composerNoteMarkers.compactMap { text.range(of: "\n\n" + $0) }
         guard let r = starts.min(by: { $0.lowerBound < $1.lowerBound }) else { return text }
@@ -307,7 +307,7 @@ enum MateTranscript {
                 lines += typed.map { "✎ You wrote: " + $0 }
                 return lines.joined(separator: "\n")
             }
-            return qs.isEmpty ? "The mate asked a question." : qs.joined(separator: "\n\n")
+            return qs.isEmpty ? "The captain asked a question." : qs.joined(separator: "\n\n")
         case "approval_request":
             let prompt = firstLine(p["prompt"] as? String ?? "", max: 200)
             return "Approval needed" + (prompt.isEmpty ? "" : ": " + code(prompt))
