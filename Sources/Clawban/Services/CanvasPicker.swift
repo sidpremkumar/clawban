@@ -46,6 +46,12 @@ enum CanvasPicker {
         return line
     }
 
+    /// The composer line for a whole canvas (⌘-click on its tab or title): names it by title, version and id, so the
+    /// mate can read it with `clawban_canvas_get`.
+    static func reference(canvas title: String, version: Int, id: String) -> String {
+        "> About the canvas \"\(title)\" (v\(version), id `\(id)`)"
+    }
+
     /// Where a canvas pick came from, as the quote names it.
     static func source(canvas title: String, version: Int) -> String { "the canvas \"\(title)\" (v\(version))" }
 

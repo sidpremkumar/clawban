@@ -29,6 +29,7 @@ struct MateCanvasSurface: View {
             VStack(spacing: 0) {
                 if showsPicker && canvases.count > 1 {
                     CanvasTabRow(canvases: canvases, selectedID: canvas.id, select: { chosenID = $0 },
+                                 mention: { mention($0) },
                                  setFavorite: { id, on in store.setCanvasFavorite(on, id: id, boardID: board.id) })
                 }
                 if showsPicker, let about = canvas.summary {
@@ -79,6 +80,12 @@ struct MateCanvasSurface: View {
         }
     }
 
+    /// ⌘-click on a canvas's tab: put the canvas in the board's mate chat.
+    private func mention(_ canvas: MateCanvas) {
+        Navigator.ask(quote: CanvasPicker.reference(canvas: canvas.title, version: canvas.version, id: canvas.id),
+                      boardID: board.id, store: store)
+    }
+
     private func ask(_ pick: CanvasPicker.Pick, canvas: MateCanvas) {
         if let onPick { return onPick(pick, canvas) }
         let quote = CanvasPicker.quote(pick, source: CanvasPicker.source(canvas: canvas.title, version: canvas.version))
@@ -95,11 +102,12 @@ struct MateCanvasSurface: View {
 }
 
 /// The board's canvases as a row of tabs that scrolls sideways, so any number of them fit. Favorites carry a star;
-/// right-click a tab to favorite or unfavorite it.
+/// right-click a tab to favorite or unfavorite it; ⌘-click one to mention that canvas in the chat instead of switching to it.
 struct CanvasTabRow: View {
     var canvases: [MateCanvas]
     var selectedID: String
     var select: (String) -> Void
+    var mention: (MateCanvas) -> Void
     var setFavorite: (String, Bool) -> Void
 
     var body: some View {
@@ -117,7 +125,9 @@ struct CanvasTabRow: View {
 
     private func chip(_ c: MateCanvas) -> some View {
         let picked = c.id == selectedID
-        return Button { select(c.id) } label: {
+        return Button {
+            if NSEvent.modifierFlags.contains(.command) { mention(c) } else { select(c.id) }
+        } label: {
             HStack(spacing: 4) {
                 if c.isFavorite {
                     Image(systemName: "star.fill").uiFont(size: 9).foregroundStyle(Theme.amber)
@@ -132,7 +142,8 @@ struct CanvasTabRow: View {
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help(c.summary ?? c.title)
+        .modifier(MateMentionHint(active: true, cornerRadius: 12))
+        .help((c.summary ?? c.title) + "\n⌘-click to mention this canvas in the chat")
         .contextMenu {
             Button(c.isFavorite ? "Unfavorite" : "Favorite") { setFavorite(c.id, !c.isFavorite) }
         }

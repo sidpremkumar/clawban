@@ -136,6 +136,12 @@ extension Navigator {
         store.mateMentionRequest = MateMentionRequest(quote: quote)
     }
 
+    /// Words ⌘-clicked outside a composer (a board link from a mission's header), put in as they are at the chat's cursor.
+    static func mention(text: String, boardID: UUID, store: AppStore) {
+        showChat(boardID: boardID, store: store)
+        store.mateMentionRequest = MateMentionRequest(text: text)
+    }
+
     private static func showChat(boardID: UUID, store: AppStore) {
         store.updateMatePanel(for: boardID) { $0.showComposerForMention() }
     }
