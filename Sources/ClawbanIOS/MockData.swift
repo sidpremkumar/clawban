@@ -96,20 +96,20 @@ enum MockData {
                      summary: "PR is ready: fixes the board lookup when a canvas is linked twice.", runtime: "Rex",
                      pr: PullRequest(number: 168, additions: 42, deletions: 11, files: 2),
                      latest: "PR is up. The lookup now prefers the board the canvas was opened from. Added a test for the double link."),
-            WorkItem(id: "CLW-215", title: "Mate keeps stale context after a switch", column: .review,
-                     summary: "PR is ready: clears the thread cache on board change.", runtime: "T3 Code",
-                     pr: PullRequest(number: 172, additions: 18, deletions: 4, files: 1),
-                     latest: "Fixed: switching boards now clears the mate's thread cache. One-line change plus a test."),
+            WorkItem(id: "CLW-215", title: "Move cards to Review when a PR opens", column: .review,
+                     summary: "PR is ready: cards move to Review as soon as their PR opens.", runtime: "T3 Code",
+                     pr: PullRequest(number: 172, additions: 64, deletions: 9, files: 3),
+                     latest: "PR is up. Cards now move to Review when the agent opens a PR, and back to In Progress if it's closed."),
             WorkItem(id: "CLW-219", title: "Sparkle feed for the beta track", column: .working,
                      summary: "Writing the appcast generator.", runtime: "Rex",
                      latest: "Writing the appcast generator. Next I'll point the beta feed at it."),
-            WorkItem(id: "CLW-221", title: "Keyboard shortcuts for card moves", column: .backlog,
+            WorkItem(id: "CLW-221", title: "Show who reviewed on the card", column: .backlog,
                      summary: "Not started.", runtime: "T3 Code"),
-            WorkItem(id: "CLW-224", title: "Dark mode polish for the inbox", column: .backlog,
+            WorkItem(id: "CLW-224", title: "Beta updates switch in Settings", column: .backlog,
                      summary: "Not started.", runtime: "Rex"),
-            WorkItem(id: "CLW-201", title: "Board icons in the switcher", column: .done,
+            WorkItem(id: "CLW-201", title: "Add a Review column to boards", column: .done,
                      summary: "Merged.", runtime: "T3 Code", pr: PullRequest(number: 161, additions: 88, deletions: 12, files: 4),
-                     latest: "Merged. Icons show in the switcher and the menu bar."),
+                     latest: "Merged. Boards now have a Review column between In Progress and Done."),
         ]),
         Board(id: "rex", name: "Rex Runtime", color: Theme.working, section: .pinned, items: [
             WorkItem(id: "REX-31", title: "Stream tool output to the card", column: .working,
@@ -141,10 +141,8 @@ enum MockData {
     ]
 
     static let opening: [ChatMessage] = [
-        ChatMessage(fromUser: true, text: "Can you explain how a card actually gets shipped?"),
-        ChatMessage(fromUser: false, text: "Sure. I put a one-page explainer on the canvas above. Short version: you only get pulled in at Review, or when an agent asks a question."),
-        ChatMessage(fromUser: true, text: "What's waiting on me right now?"),
-        ChatMessage(fromUser: false, text: "Three things: CLW-212 has a question, and CLW-208 and CLW-215 are ready to review."),
+        ChatMessage(fromUser: true, text: "Where are we?"),
+        ChatMessage(fromUser: false, text: "Review before merge is on stage 2 of 4 and waiting on you for one answer and one review. Beta update track is running on its own. I'm planning Canvases on the phone and need one decision from you."),
     ]
 
     static let canvasTitle = "How a card gets shipped"

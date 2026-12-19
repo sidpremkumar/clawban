@@ -4,8 +4,9 @@ import SwiftUI
 ///
 /// - Screens that reserve a column on the right for the status bar (the iPhone Duo's open screen) get the
 ///   SideRail in that column: below the clock it's otherwise empty, so navigation goes there.
-/// - The main area shows the open card (CardDetailView), else the Board or the Yard. The Yard splits at the middle
-///   with a 20pt gutter when the main area is 600pt or wider (a phone in landscape); below that it's one column.
+/// - The main area shows the top of the navigation path (a mission, a card, the board chat), else the current
+///   Screen: Missions (home), Inbox or Board. Missions splits at the middle with the board's canvas beside it when
+///   the main area is 600pt or wider (landscape); below that it's one column.
 ///
 /// The layout ignores the horizontal safe area and places the rail itself; otherwise the reserved column is a
 /// ~140pt empty strip down the whole screen.
@@ -43,21 +44,33 @@ struct RootView: View {
 
     @ViewBuilder
     private func main(width: CGFloat) -> some View {
-        if let card = store.openCard {
-            CardDetailView(item: card)
-                .id(card.id)
-                .transition(.move(edge: .trailing))
-        } else if store.screen == .board {
-            BoardView()
-        } else if width >= Self.splitWidth {
-            let pane = (width - Self.gutter) / 2
-            HStack(spacing: 0) {
-                HomeView(showsCanvasCard: false).frame(width: pane)
-                Theme.bar.frame(width: Self.gutter)
-                CanvasPane().frame(width: pane)
+        switch store.top {
+        case .card(let id):
+            if let card = store.card(id) {
+                CardDetailView(item: card).id(id).transition(.move(edge: .trailing))
             }
-        } else {
-            HomeView()
+        case .mission(let id):
+            if let mission = store.mission(id) {
+                MissionView(mission: mission).id(id).transition(.move(edge: .trailing))
+            }
+        case .boardChat:
+            BoardChatView().transition(.move(edge: .trailing))
+        case nil:
+            switch store.screen {
+            case .board: BoardView()
+            case .inbox: InboxView()
+            case .missions:
+                if width >= Self.splitWidth {
+                    let pane = (width - Self.gutter) / 2
+                    HStack(spacing: 0) {
+                        MissionsView().frame(width: pane)
+                        Theme.bar.frame(width: Self.gutter)
+                        CanvasPane().frame(width: pane)
+                    }
+                } else {
+                    MissionsView()
+                }
+            }
         }
     }
 }
