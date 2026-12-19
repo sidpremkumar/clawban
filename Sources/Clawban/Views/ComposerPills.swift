@@ -3,9 +3,10 @@ import AppKit
 /// Card mentions in the composer: the draft stays plain markdown (`[PLA-1 Title](clawban://card/<id>)`, what the
 /// mate receives), but the text view shows each link as one rounded pill, a single attachment character.
 enum ComposerPills {
-    /// Matches the link `CardMentions.reference(for:)` or `MissionMentions.reference(for:)` writes.
+    /// Matches the link `CardMentions.reference(for:)`, `MissionMentions.reference(for:)` or a captain mention
+    /// (`CaptainMentions.reference(captainOf:)`, a board's `/mate` link) writes.
     static let linkPattern = try! NSRegularExpression(
-        pattern: #"\[([^\[\]\n]*)\]\(clawban://(?:card|mission)/([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\)"#)
+        pattern: #"\[([^\[\]\n]*)\]\(clawban://(?:(?:card|mission)/([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})|board/([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})/mate)\)"#)
 
     /// An attachment that remembers the markdown it stands for.
     final class Attachment: NSTextAttachment {

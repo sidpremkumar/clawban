@@ -1781,7 +1781,9 @@ private struct MateComposerSection: View {
                                             return map[card.columnID]
                                         }).map(MentionRow.card)
         let boards = BoardMentions.search(store.boards, query: token.query, excluding: board.id).map(MentionRow.board)
-        mentionMatches = missions + cards + boards
+        // The PR review chat can also pull in another board's captain, or an open mission's mate, to ask.
+        let captains = board.review == nil ? [] : CaptainMentions.search(store.boards, query: token.query, excluding: board.id).map(MentionRow.captain)
+        mentionMatches = missions + cards + captains + boards
     }
 
     /// One line of the `@` picker: a mission of this board, or a card.
@@ -1790,12 +1792,15 @@ private struct MateComposerSection: View {
         case card(CardMentions.Match)
         /// Another board, or one of its canvases.
         case board(BoardMentions.Match)
+        /// Another board's captain, or one of its missions' mates (PR review chats).
+        case captain(CaptainMentions.Match)
 
         var id: String {
             switch self {
             case .mission(let m): m.id.uuidString
             case .card(let m): m.card.id.uuidString
             case .board(let m): m.id
+            case .captain(let m): m.id
             }
         }
 
@@ -1804,6 +1809,7 @@ private struct MateComposerSection: View {
             case .mission(let m): MissionMentions.reference(for: m)
             case .card(let m): CardMentions.reference(for: m.card)
             case .board(let m): m.reference
+            case .captain(let m): m.reference
             }
         }
     }
@@ -1935,6 +1941,9 @@ private struct MateComposerSection: View {
             reference = CardMentions.reference(for: card)
         } else if let id = request.missionID, let mission = board.allMissions.first(where: { $0.id == id }) {
             reference = MissionMentions.reference(for: mission)
+        } else if board.review != nil, let id = request.missionID,
+                  let mission = store.board(containingMission: id)?.allMissions.first(where: { $0.id == id }) {
+            reference = CaptainMentions.reference(mateOf: mission)
         } else if let url = request.pullRequestURL {
             reference = url
         } else if let text = request.text {
@@ -1970,6 +1979,7 @@ private struct MateComposerSection: View {
                     case .mission(let mission): missionRow(mission)
                     case .card(let m): cardRow(m)
                     case .board(let m): boardRow(m)
+                    case .captain(let m): captainRow(m)
                     }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
@@ -1997,6 +2007,16 @@ private struct MateComposerSection: View {
             .uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.textDim).lineLimit(1)
             .padding(.horizontal, 6).padding(.vertical, 2)
             .background(Theme.textDim.opacity(0.16), in: Capsule())
+    }
+
+    @ViewBuilder private func captainRow(_ m: CaptainMentions.Match) -> some View {
+        Text(m.kind == .captain ? "captain" : "mate")
+            .uiFont(size: 11, weight: .medium, design: .monospaced)
+            .foregroundStyle(Theme.accent)
+            .frame(minWidth: 52, alignment: .leading)
+        Text("@" + m.handle).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
+        Spacer(minLength: 0)
+        Text(m.kind == .captain ? m.board.name : m.mission?.title ?? "").uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
     }
 
     @ViewBuilder private func boardRow(_ m: BoardMentions.Match) -> some View {

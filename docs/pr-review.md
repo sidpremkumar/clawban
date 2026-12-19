@@ -53,16 +53,31 @@ nothing. "Bring it into this chat" puts a link to the open PR in the message box
 many PRs and a PR can come up in many buddies. Buddies are listed in the queue sidebar; the chat column's ⋯ menu switches
 between a PR's own chat and any buddy. Removing a buddy only forgets it here: its T3 thread stays in T3 Code.
 
-### Asking another board's mate
+### Asking another board's captain or a mission's mate
 
-Type `@` in the chat's message box and a few letters of another board or one of its canvases: the picker offers them next
-to cards and missions and inserts `[Board: Name](clawban://board/<id>)` or `[Canvas: Title](clawban://canvas/<board id>/<canvas id>)`.
-When you've linked a board, the review agent can call `clawban_ask_board_mate` (board, question). Clawban sends the question
-to that board's mate, framed as coming from the review agent, waits up to about 90 seconds for the mate's next reply, and
-hands it back to the agent in the same thread, wrapped as untrusted text. If the mate hasn't answered in time the question is
-still delivered and the answer lands in the mate's own chat. Rex mates can't be read back from here, so the agent is told to
-look in their chat. For a linked canvas the agent reads it with `clawban_canvas_get` (the canvas link alone is enough).
-Only chats with you can ask: cards, minions and mates don't get the tool.
+Type `@` in the chat's message box and a few letters of another board, one of its canvases, its captain or a mission's
+mate: the picker offers them next to cards and missions. A board's **captain** is its own thread (`@captain-of-<board>`),
+a **mate** belongs to one open mission (`@mate-of-<mission>`). They insert:
+
+| You pick | The message gets |
+| --- | --- |
+| a captain | `[Captain: Name](clawban://board/<board id>/mate)` |
+| a mission's mate | `[Mate: Title](clawban://mission/<mission id>)` |
+| a board | `[Board: Name](clawban://board/<id>)` |
+| a canvas | `[Canvas: Title](clawban://canvas/<board id>/<canvas id>)` |
+
+**⌘-click** does the same without typing: ⌘-click a board in the sidebar (or a mission link) while a PR review board is on
+show and its captain (or the mission's mate) lands in the chat instead of switching boards. Boards or missions with no
+thread yet can't be asked, so they aren't offered.
+
+The review agent is told how to use the links: it calls `clawban_ask_board_mate` with `board` (the id from a captain or
+board link) or `mission` (the id from a mate link; `board` is optional then) and a `question` that says what it is deciding
+and links the PR. Clawban sends the question, framed as coming from the review agent, waits up to about 90 seconds for the
+next reply, and hands it back to the agent in the same thread, wrapped as untrusted text, so the agent can ask and confirm
+before it tells you. If no answer comes in time the question is still delivered and the answer lands in that chat. Rex
+captains and mates can't be read back from here, so the agent is told to look in their chat. For a linked canvas the agent
+reads it with `clawban_canvas_get` (the canvas link alone is enough). Only chats with you can ask: cards, minions, captains
+and mates don't get the tool. (The tool's name still says "mate" for the board's thread; that is the old name.)
 
 ## Reviewers
 
