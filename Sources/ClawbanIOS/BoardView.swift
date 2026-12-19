@@ -4,21 +4,29 @@ import SwiftUI
 /// with its agent.
 struct BoardView: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.hasSideRail) private var hasSideRail
 
     var body: some View {
         VStack(spacing: 0) {
             HeaderBar()
-            ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 12) {
-                    ForEach(Column.allCases) { column in
-                        BoardColumn(column: column, items: store.board.items(in: column))
-                            .frame(width: 252)
+            GeometryReader { geo in
+                // Two columns side by side when there's room (a phone in landscape); otherwise one, with the next
+                // one peeking in from the right so it's clear the board scrolls sideways. (The Duo's open screen
+                // is 466pt wide, about 380pt beside the rail, so it gets one.)
+                let available = geo.size.width - 32
+                let width = available >= 500 ? (available - 12) / 2 : available * 0.86
+                ScrollView(.horizontal) {
+                    HStack(alignment: .top, spacing: 12) {
+                        ForEach(Column.boardOrder) { column in
+                            BoardColumn(column: column, items: store.board.items(in: column))
+                                .frame(width: width)
+                        }
                     }
+                    .scrollTargetLayout()
+                    .padding(.horizontal, 16).padding(.top, 14)
                 }
-                .padding(16)
+                .scrollTargetBehavior(.viewAligned)
+                .scrollIndicators(.hidden)
             }
-            .scrollIndicators(.hidden)
         }
         .background(Theme.background)
     }
@@ -30,13 +38,8 @@ private struct BoardColumn: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 7) {
-                Circle().fill(column.tint).frame(width: 8, height: 8)
-                SectionLabel(column.rawValue)
-                Text("\(items.count)").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.label)
-                Spacer()
-            }
-            .padding(.horizontal, 4)
+            SectionHeader(title: column.rawValue, count: items.count, tint: column.tint)
+                .padding(.horizontal, 4)
             ScrollView {
                 VStack(spacing: 8) {
                     ForEach(items) { CardTile(item: $0) }

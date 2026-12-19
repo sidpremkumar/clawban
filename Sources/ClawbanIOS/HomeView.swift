@@ -1,24 +1,31 @@
 import SwiftUI
 
-/// The Shipping Yard: header, board chips, canvas, what's going on, and the mate chat.
+/// The Shipping Yard, read top to bottom in order of what matters:
+/// 1. Needs you: every card waiting on you, as a card you can act on right here (answer, approve).
+/// 2. Working: what agents are doing, one line each.
+/// 3. The mate's canvas (a small tile; tap for full screen) and the mate chat, with the composer pinned below.
 struct HomeView: View {
     @Environment(AppStore.self) private var store
-    /// On a wide screen the canvas lives in its own pane, so the card is left out here.
+    /// On a wide screen the canvas lives in its own pane, so the tile is left out here.
     var showsCanvasCard = true
     @State private var draft = ""
+
+    private var waiting: [WorkItem] { store.board.items.filter { $0.state == .waiting } }
+    private var working: [WorkItem] { store.board.items.filter { $0.state == .working } }
 
     var body: some View {
         VStack(spacing: 0) {
             HeaderBar()
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        BoardChips()
-                        if showsCanvasCard { CanvasCard().padding(.horizontal, 16) }
-                        WhatsGoingOn()
+                    VStack(alignment: .leading, spacing: 24) {
+                        needsYou
+                        if !working.isEmpty { workingSection }
+                        if showsCanvasCard { CanvasTile() }
                         MateChat().id("chat")
                     }
-                    .padding(.vertical, 12)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 14)
                 }
                 .scrollDismissesKeyboard(.interactively)
                 .onChange(of: store.chat.count) { withAnimation { proxy.scrollTo("chat", anchor: .bottom) } }
@@ -31,135 +38,262 @@ struct HomeView: View {
         }
         .background(Theme.background)
     }
+
+    private var needsYou: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Needs you", count: waiting.count, tint: Theme.needsYou)
+            if waiting.isEmpty {
+                AllClear()
+            }
+            ForEach(waiting) { InboxCard(item: $0) }
+        }
+    }
+
+    private var workingSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHeader(title: "Working", count: working.count, tint: Theme.working)
+            VStack(spacing: 0) {
+                ForEach(Array(working.enumerated()), id: \.element.id) { index, item in
+                    if index > 0 { Divider().overlay(Theme.border).padding(.leading, 34) }
+                    WorkingRow(item: item)
+                }
+            }
+            .cardSurface()
+        }
+    }
 }
 
-/// Board switcher, "need you" count and settings. Without the side rail it also carries the Yard/Board picker.
+/// Board name (tap to switch boards) and settings. Without the side rail it also carries the Yard/Board picker.
 struct HeaderBar: View {
     @Environment(AppStore.self) private var store
     @Environment(\.hasSideRail) private var hasSideRail
 
     var body: some View {
-        VStack(spacing: 8) {
-            row
+        VStack(spacing: 10) {
+            HStack(spacing: 10) {
+                Button { store.showSwitcher = true } label: {
+                    HStack(spacing: 9) {
+                        RoundedRectangle(cornerRadius: 7).fill(store.board.color).frame(width: 24, height: 24)
+                        Text(store.board.name).font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.text)
+                        Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.dim)
+                    }
+                }
+                .accessibilityLabel("Switch board, current board \(store.board.name)")
+                Spacer()
+                if !hasSideRail {
+                    Button { store.showSettings = true } label: {
+                        Image(systemName: "gearshape").font(.system(size: 17)).foregroundStyle(Theme.dim)
+                            .frame(width: 34, height: 34)
+                    }
+                    .accessibilityLabel("Settings")
+                }
+            }
             if !hasSideRail {
-                Picker("View", selection: Binding(get: { store.screen }, set: { s in withAnimation(.snappy) { store.screen = s } })) {
+                Picker("View", selection: Binding(get: { store.screen },
+                                                  set: { s in withAnimation(.snappy) { store.screen = s } })) {
                     Text("Yard").tag(Screen.yard)
                     Text("Board").tag(Screen.board)
                 }
                 .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
             }
         }
-        .padding(.bottom, hasSideRail ? 0 : 8)
+        .padding(.horizontal, 16).padding(.top, 8).padding(.bottom, 10)
         .background(Theme.bar)
     }
+}
 
-    private var row: some View {
-        HStack(spacing: 10) {
-            Button { store.showSwitcher = true } label: {
-                HStack(spacing: 8) {
-                    RoundedRectangle(cornerRadius: 7).fill(store.board.color).frame(width: 26, height: 26)
-                    Text(store.board.name).font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.text)
-                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.dim)
-                }
-            }
-            .accessibilityLabel("Switch board")
+/// "NEEDS YOU  3" with a coloured dot.
+struct SectionHeader: View {
+    let title: String
+    let count: Int
+    let tint: Color
+
+    var body: some View {
+        HStack(spacing: 7) {
+            Circle().fill(tint).frame(width: 8, height: 8)
+            SectionLabel(title)
+            Text("\(count)").font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.label)
             Spacer()
-            if store.totalWaiting > 0 {
-                Text("\(store.totalWaiting) need you")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Theme.needsYou)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .background(Theme.needsYou.opacity(0.13), in: Capsule())
-                    .overlay(Capsule().stroke(Theme.needsYou.opacity(0.35), lineWidth: 0.5))
-            }
-            Button { store.showSettings = true } label: {
-                Image(systemName: "gearshape").font(.system(size: 17)).foregroundStyle(Theme.dim)
-                    .frame(width: 34, height: 34)
-            }
-            .accessibilityLabel("Settings")
         }
-        .padding(.horizontal, 16).padding(.vertical, 8)
     }
 }
 
-private struct BoardChips: View {
+private struct AllClear: View {
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.circle.fill").font(.system(size: 22)).foregroundStyle(Theme.green)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("All clear").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                Text("Nothing is waiting on you on this board.").font(.system(size: 13)).foregroundStyle(Theme.dim)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .cardSurface()
+    }
+}
+
+/// A card waiting on you, with its action inline: tap an answer to send it, or approve a review.
+/// Tapping the title opens the card (chat with the agent, PR details).
+struct InboxCard: View {
     @Environment(AppStore.self) private var store
+    let item: WorkItem
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(store.boards) { board in
-                    let selected = board.id == store.currentBoardID
-                    Button { store.currentBoardID = board.id } label: {
-                        HStack(spacing: 7) {
-                            Text(board.name).font(.system(size: 13, weight: .semibold))
-                            if board.waitingCount > 0 {
-                                Circle().fill(Theme.needsYou).frame(width: 7, height: 7)
-                            } else if board.workingCount > 0 {
-                                Circle().fill(Theme.working).frame(width: 7, height: 7)
-                            }
+        VStack(alignment: .leading, spacing: 12) {
+            Button { store.open(item) } label: {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Text(item.column == .needsYou ? "QUESTION" : "REVIEW")
+                            .font(.system(size: 10, weight: .heavy)).tracking(0.8)
+                            .foregroundStyle(item.column == .needsYou ? Theme.needsYou : Theme.accentText)
+                        Text("· \(item.id) · \(item.runtime)").font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.label)
+                        if item.priority != nil {
+                            Image(systemName: "flag.fill").font(.system(size: 9)).foregroundStyle(Theme.red)
                         }
-                        .foregroundStyle(selected ? Theme.text : Theme.dim)
-                        .padding(.horizontal, 13).padding(.vertical, 8)
-                        .cardSurface(selected ? Theme.cardSelected : Theme.card, radius: Theme.chipRadius + 2)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.label)
+                    }
+                    Text(item.title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
+                        .multilineTextAlignment(.leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if let question = item.question {
+                Text(question.prompt).font(.system(size: 14)).foregroundStyle(Theme.dim)
+                AnswerButtons(cardID: item.id, question: question)
+            } else if item.column == .review {
+                Text(item.summary).font(.system(size: 14)).foregroundStyle(Theme.dim)
+                if let pr = item.pr { PRLine(pr: pr) }
+                HStack(spacing: 8) {
+                    Button { store.approve(item.id) } label: {
+                        Label("Approve & merge", systemImage: "checkmark")
+                            .font(.system(size: 14, weight: .bold)).foregroundStyle(.black)
+                            .frame(maxWidth: .infinity).padding(.vertical, 11)
+                            .background(Theme.green, in: RoundedRectangle(cornerRadius: 11))
+                    }
+                    Button { store.open(item) } label: {
+                        Text("Look first").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                            .padding(.horizontal, 16).padding(.vertical, 11)
+                            .cardSurface(Theme.cardSelected, radius: 11)
                     }
                 }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 16)
         }
+        .padding(14)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius)
+            .stroke((item.column == .needsYou ? Theme.needsYou : Theme.accent).opacity(0.35), lineWidth: 0.75))
+        .transition(.asymmetric(insertion: .opacity, removal: .move(edge: .leading).combined(with: .opacity)))
     }
 }
 
-private struct WhatsGoingOn: View {
+/// The agent's options as buttons: one tap sends that answer.
+struct AnswerButtons: View {
     @Environment(AppStore.self) private var store
+    let cardID: String
+    let question: AgentQuestion
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionLabel("What's going on")
-            if store.board.items.allSatisfy({ $0.state == nil }) {
-                Text("Nothing running on this board.").font(.system(size: 14)).foregroundStyle(Theme.dim)
-                    .padding(.vertical, 6)
-            }
-            ForEach(store.board.items.filter { $0.state != nil }) { item in
-                ItemRow(item: item)
+        VStack(spacing: 8) {
+            ForEach(question.options, id: \.self) { option in
+                Button { store.answer(cardID, with: option) } label: {
+                    HStack(spacing: 10) {
+                        Text(option).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 8)
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 18))
+                            .foregroundStyle(Theme.needsYou)
+                    }
+                    .padding(.horizontal, 13).padding(.vertical, 11)
+                    .background(Theme.needsYou.opacity(0.10), in: RoundedRectangle(cornerRadius: 11))
+                    .overlay(RoundedRectangle(cornerRadius: 11).stroke(Theme.needsYou.opacity(0.30), lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Sends this answer to the agent")
             }
         }
-        .padding(.horizontal, 16)
     }
 }
 
-private struct ItemRow: View {
+/// "#170 · checks pass · +214 −38"
+struct PRLine: View {
+    let pr: PullRequest
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrow.triangle.pull").font(.system(size: 11, weight: .semibold))
+            Text("#\(pr.number)").fontWeight(.semibold)
+            Text("·")
+            Image(systemName: pr.checksPass ? "checkmark.circle.fill" : "xmark.circle.fill")
+                .foregroundStyle(pr.checksPass ? Theme.green : Theme.red)
+            Text(pr.checksPass ? "checks pass" : "checks failing")
+            Text("·")
+            Text("+\(pr.additions) −\(pr.deletions)").font(.system(size: 12, design: .monospaced))
+        }
+        .font(.system(size: 12))
+        .foregroundStyle(Theme.dim)
+    }
+}
+
+private struct WorkingRow: View {
     @Environment(AppStore.self) private var store
     let item: WorkItem
     @State private var pulse = false
 
-    private var waiting: Bool { item.state == .waiting }
+    var body: some View {
+        Button { store.open(item) } label: {
+            HStack(spacing: 12) {
+                Circle().fill(Theme.working).frame(width: 8, height: 8)
+                    .opacity(pulse ? 0.35 : 1)
+                    .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: pulse)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text(item.summary).font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
+                }
+                Spacer(minLength: 6)
+                Text(item.runtime).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.label)
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.label)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 12)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onAppear { pulse = true }
+    }
+}
+
+/// The mate's canvas as a small tile: icon, title, what it explains. Tap for full screen.
+private struct CanvasTile: View {
+    @Environment(AppStore.self) private var store
 
     var body: some View {
-        HStack(spacing: 11) {
-            Circle().fill(waiting ? Theme.needsYou : Theme.working)
-                .frame(width: 9, height: 9)
-                .opacity(waiting || !pulse ? 1 : 0.35)
-                .animation(waiting ? nil : .easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: pulse)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(item.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                Text("\(item.id) · \(waiting ? item.summary : "Working: \(item.summary)")")
-                    .font(.system(size: 12)).foregroundStyle(Theme.dim).lineLimit(1)
+        VStack(alignment: .leading, spacing: 10) {
+            SectionLabel("Canvas")
+            Button { store.showCanvas = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "doc.richtext").font(.system(size: 18)).foregroundStyle(Theme.accentText)
+                        .frame(width: 40, height: 40)
+                        .background(Theme.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 10))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(MockData.canvasTitle).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                        Text(MockData.canvasSubtitle).font(.system(size: 12)).foregroundStyle(Theme.dim)
+                    }
+                    Spacer()
+                    Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Theme.label)
+                }
+                .padding(12)
+                .cardSurface()
             }
-            Spacer(minLength: 6)
-            if waiting {
-                TintChip(text: item.actionLabel, tint: Theme.needsYou)
-            } else {
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.label)
-            }
+            .buttonStyle(.plain)
         }
-        .padding(12)
-        .cardSurface()
-        .contentShape(Rectangle())
-        .onTapGesture { store.open(item) }
-        .accessibilityAddTraits(.isButton)
-        .onAppear { pulse = true }
     }
 }
 
@@ -171,6 +305,5 @@ private struct MateChat: View {
             SectionLabel("Mate")
             ForEach(store.chat.suffix(6)) { ChatBubble(message: $0) }
         }
-        .padding(.horizontal, 16)
     }
 }
