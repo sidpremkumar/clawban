@@ -43,8 +43,10 @@ xcodebuild -project Clawban.xcodeproj -scheme ClawbanIOS -destination 'generic/p
      "Clawban iOS App Store" profile, uploads it, tags the commit `ios-build-<n>` and waits for TestFlight to
      finish processing. The run summary shows the result.
 
-- **Version**: `MARKETING_VERSION` on the `ClawbanIOS` target in `project.yml` (bump it for each App Store
-  release); the build number is the commit count of `main`, so it always goes up.
+- **Version**: every upload bumps the last number: 1.0.1, 1.0.2, … (one more than the newest version already in
+  App Store Connect, so a failed upload doesn't skip a number). `MARKETING_VERSION` on the `ClawbanIOS` target in
+  `project.yml` holds just major.minor; change it to `"1.1"` and the next upload is 1.1.0. The build number is the
+  commit count of `main`, so it always goes up.
 - Opt a commit out with `[skip testflight]` in its message (or a `TestFlight: none` line).
 - iOS-only commits don't build a Mac beta (`scripts/ci-release-plan.sh` ignores `Sources/ClawbanIOS/` and the iOS
   scripts). Commits that change `project.yml` count for both.

@@ -5,11 +5,15 @@ struct HomeView: View {
     @Environment(AppStore.self) private var store
     /// On a wide screen the canvas lives in its own pane, so the card is left out here.
     var showsCanvasCard = true
+    /// Safe-area insets the parent ignored (RootView). Leading pads the whole column (a landscape phone's camera
+    /// side); trailing only pads the header, the one row beside the Duo's status-bar column.
+    var leadingInset: CGFloat = 0
+    var trailingInset: CGFloat = 0
     @State private var draft = ""
 
     var body: some View {
         VStack(spacing: 0) {
-            HeaderBar()
+            HeaderBar(trailingInset: trailingInset)
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -29,12 +33,14 @@ struct HomeView: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
         }
+        .padding(.leading, leadingInset)
         .background(Theme.background)
     }
 }
 
 private struct HeaderBar: View {
     @Environment(AppStore.self) private var store
+    var trailingInset: CGFloat = 0
 
     var body: some View {
         HStack(spacing: 10) {
@@ -62,6 +68,7 @@ private struct HeaderBar: View {
             .accessibilityLabel("Settings")
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
+        .padding(.trailing, trailingInset)
         .background(Theme.bar)
     }
 }
