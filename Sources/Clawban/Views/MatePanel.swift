@@ -1133,9 +1133,11 @@ struct MateThreadPolling: ViewModifier {
     var mateLink: MateLink?
     var workspaceRoot: String?
     var updateMateLink: Bool
+    /// A hidden (kept-alive) panel doesn't poll; it catches up when it's shown.
+    @Environment(\.canvasActive) private var panelActive
 
     func body(content: Content) -> some View {
-        let pollID = mateLink.map { "\($0.effectiveRuntime.rawValue):\($0.threadID)" }
+        let pollID = panelActive ? mateLink.map { "\($0.effectiveRuntime.rawValue):\($0.threadID)" } : nil
         content
             // Transcript: fast while a run is active, slow when idle.
             .task(id: pollID) {

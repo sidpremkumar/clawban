@@ -75,16 +75,19 @@ struct BoardView: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { Perf.hit("geo.canvas"); panelLayout.canvas = $0 }
             }
             .transaction(value: store.matePanelOpen) { $0.animation = nil }
+            // Recent boards' open chat panels stay built and hidden (like their canvases), so a switch back is a
+            // show/hide. Hidden ones don't poll (see `MateThreadPolling`) and aren't re-evaluated by the board.
             .overlay(alignment: .trailing) {
-                if store.matePanelOpen && !showsFullView {
-                    MatePanelColumn(board: board, editingBoard: $editingBoard, layout: panelLayout)
-                        .frame(maxHeight: .infinity)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { [boardID = board.id] w in
-                            Perf.hit("geo.mateWidth")
-                            mateRoom.room = MateRoom(board: boardID, width: w)
-                        }
-                        .transition(.move(edge: .trailing))
+                ZStack(alignment: .trailing) {
+                    ForEach(alive.rendered(selected: board.id), id: \.self) { id in
+                        KeptMatePanelSlot(boardID: id, active: id == board.id, activeBoard: id == board.id ? board : nil,
+                                          editingBoard: $editingBoard, layout: panelLayout, mateRoom: mateRoom,
+                                          showsFullView: id == board.id && showsFullView)
+                            .equatable()
+                            .zIndex(id == board.id ? 1 : 0)
+                    }
                 }
+                .frame(maxHeight: .infinity)
             }
             // The Shipping Yard covers the board, which isn't built under it (see `AliveCanvasSlot`).
             .overlay {
@@ -1670,6 +1673,57 @@ private struct BoardOptionsMenu: View {
         }
         .menuIndicator(.hidden)
         .help("Board options: Done column, Linear, canvases and settings")
+    }
+}
+
+@MainActor
+private final class HeldBoard { var board: Board? }
+
+/// One board's chat panel in the board's trailing overlay. Open panels of boards that aren't selected stay built
+/// but invisible and inert; only the selected board's reports its width for the board to make room.
+private struct KeptMatePanelSlot: View, Equatable {
+    @Environment(AppStore.self) private var store
+    var boardID: UUID
+    var active: Bool
+    var activeBoard: Board?
+    @Binding var editingBoard: Board?
+    var layout: CardPanelLayout
+    var mateRoom: MateRoomBox
+    var showsFullView: Bool
+    /// The board as it was when this slot was last shown, so a hidden panel isn't re-evaluated by the store's
+    /// polling; not observed.
+    @State private var held = HeldBoard()
+    /// The panel's last measured width, reported to the board when this slot becomes the selected one.
+    @State private var measured: CGFloat = 0
+
+    /// A hidden slot is equal to itself, so the board re-evaluating never touches it.
+    nonisolated static func == (a: KeptMatePanelSlot, b: KeptMatePanelSlot) -> Bool {
+        !a.active && !b.active && a.boardID == b.boardID
+    }
+
+    var body: some View {
+        let board: Board? = activeBoard ?? held.board ?? store.board(boardID)
+        let _ = { if let activeBoard { held.board = activeBoard } }()
+        let open = store.matePanelIsOpen(for: boardID)
+        if let board, open, !showsFullView {
+            MatePanelColumn(board: board, editingBoard: $editingBoard, layout: layout)
+                .frame(maxHeight: .infinity)
+                .environment(\.canvasActive, active)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
+                    measured = w
+                    guard active else { return }
+                    Perf.hit("geo.mateWidth")
+                    mateRoom.room = MateRoom(board: boardID, width: w)
+                }
+                .onChange(of: active) { _, now in
+                    if now, measured > 0 { mateRoom.room = MateRoom(board: boardID, width: measured) }
+                }
+                .opacity(active ? 1 : 0)
+                .allowsHitTesting(active)
+                .accessibilityHidden(!active)
+                .disabled(!active)
+                .transition(.move(edge: .trailing))
+        }
     }
 }
 
