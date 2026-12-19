@@ -1,14 +1,18 @@
 import SwiftUI
 
-/// The three top-level places. Missions is home: what's being built and where each stands. Inbox: everything
-/// waiting on you. Board: every card in kanban columns.
-enum Screen { case missions, inbox, board }
+/// The three top-level places. Mate is home: the board mate's chat, which knows about missions, the inbox and the
+/// board and shows them inline. Inbox: everything waiting on you. Board: every card in kanban columns.
+enum Screen { case mate, inbox, board }
+
+/// Which mate you're talking to: the board's mate (home), or one mission's mate.
+enum Thread: Hashable {
+    case board
+    case mission(String)
+}
 
 /// A screen pushed on top of the current Screen. Back pops one.
 enum Route: Hashable {
-    case mission(String)
     case card(String)
-    case boardChat
 }
 
 /// One thing waiting on you: a card's question or review, or a mission's planning decision.
@@ -36,7 +40,8 @@ final class AppStore {
     var missionChats: [String: [ChatMessage]] = [:]
     /// Each card's chat with its agent, keyed by card ID. Seeded with the agent's latest message.
     var cardChats: [String: [ChatMessage]] = [:]
-    var screen: Screen = .missions
+    var screen: Screen = .mate
+    var thread: Thread = .board
     var path: [Route] = []
     var showSwitcher = false
     var showSettings = false
@@ -49,7 +54,11 @@ final class AppStore {
             }
         }
         for mission in missions {
-            missionChats[mission.id] = [ChatMessage(fromUser: false, text: mission.status)]
+            var attachments: [Attachment] = mission.question == nil ? [] : [.decision(mission.id)]
+            attachments += mission.cardIDs.filter { id in
+                boards.contains { $0.items.contains { $0.id == id && $0.state == .waiting } }
+            }.map(Attachment.card)
+            missionChats[mission.id] = [ChatMessage(fromUser: false, text: mission.status, attachments: attachments)]
         }
     }
 
@@ -93,15 +102,31 @@ final class AppStore {
         return nil
     }
 
-    var openMission: Mission? {
-        if case .mission(let id) = top { return mission(id) }
+    /// The mission whose thread is open, if any.
+    var threadMission: Mission? {
+        if case .mission(let id) = thread { return mission(id) }
         return nil
+    }
+
+    func messages(in thread: Thread) -> [ChatMessage] {
+        switch thread {
+        case .board: chat
+        case .mission(let id): missionChats[id] ?? []
+        }
     }
 
     func push(_ route: Route) { withAnimation(.snappy) { path.append(route) } }
     func back() { withAnimation(.snappy) { _ = path.popLast() } }
     func open(_ item: WorkItem) { push(.card(item.id)) }
-    func open(_ mission: Mission) { push(.mission(mission.id)) }
+
+    /// Open a mate thread (the board's, or a mission's) on the Mate screen.
+    func openThread(_ thread: Thread) {
+        withAnimation(.snappy) {
+            path = []
+            screen = .mate
+            self.thread = thread
+        }
+    }
 
     func go(_ screen: Screen) {
         withAnimation(.snappy) {
@@ -121,6 +146,13 @@ final class AppStore {
         Task {
             try? await Task.sleep(for: .seconds(1))
             messages[boardID, default: []].append(ChatMessage(fromUser: false, text: MockData.replies.randomElement() ?? ""))
+        }
+    }
+
+    func send(_ text: String, in thread: Thread) {
+        switch thread {
+        case .board: send(text)
+        case .mission(let id): send(text, toMission: id)
         }
     }
 

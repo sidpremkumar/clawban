@@ -46,7 +46,7 @@ struct CardDetailView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let mission = store.mission(forCard: item.id) {
-                Button { store.open(mission) } label: {
+                Button { store.openThread(.mission(mission.id)) } label: {
                     HStack(spacing: 5) {
                         Image(systemName: "scope").font(.system(size: 11, weight: .semibold))
                         Text(mission.title).fontWeight(.semibold)
