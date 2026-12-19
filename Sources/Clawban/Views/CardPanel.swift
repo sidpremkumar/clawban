@@ -1,27 +1,27 @@
 import SwiftUI
 
-/// Frames of the board canvas and its safe area, for the mate panel to dock to.
+/// Frames of the board canvas and its safe area, for the captain panel to dock to.
 @MainActor
 @Observable
 final class CardPanelLayout {
     /// Global frames reported by BoardView: the board canvas, and the safe frame below the next bar.
     var canvas: CGRect = .zero
     var safe: CGRect = .zero
-    /// The visible board area the panel docks to: never under the next bar, banners or mate panel.
+    /// The visible board area the panel docks to: never under the next bar, banners or captain panel.
     var area: CGRect {
         let r = canvas.intersection(safe)
         return r.isNull ? .zero : r
     }
 }
 
-/// Escape closes the mate panel when it's open. (An open card popover handles Escape itself.) It only exists
+/// Escape closes the captain panel when it's open. (An open card popover handles Escape itself.) It only exists
 /// while the panel is open, so Escape keeps its usual meaning everywhere else. Its own view, so selection
 /// changes don't re-evaluate ContentView.
 struct CloseCardPanelShortcut: View {
     @Environment(AppStore.self) private var store
     var body: some View {
         if store.selectedCardID == nil, store.matePanelOpen {
-            Button("Close Mate") { withAnimation(Theme.springy) { store.matePanelOpen = false } }
+            Button("Close Captain") { withAnimation(Theme.springy) { store.matePanelOpen = false } }
                 .keyboardShortcut(.cancelAction)
                 .opacity(0)
                 .allowsHitTesting(false)

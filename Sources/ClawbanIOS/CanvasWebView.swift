@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// Renders the mate's HTML. `interactive: false` is a flat preview that ignores touches.
+/// Renders the captain's HTML. `interactive: false` is a flat preview that ignores touches.
 struct CanvasWebView: UIViewRepresentable {
     let html: String
     var interactive = true

@@ -1,7 +1,7 @@
 import XCTest
 @testable import Clawban
 
-/// A review chat linking another board or canvas, and asking that board's mate (`clawban_ask_board_mate`).
+/// A review chat linking another board or canvas, and asking that board's captain (`clawban_ask_board_mate`).
 @MainActor
 final class AskBoardMateTests: XCTestCase {
     private var fileURL: URL!

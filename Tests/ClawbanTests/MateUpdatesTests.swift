@@ -1,7 +1,7 @@
 import XCTest
 @testable import Clawban
 
-/// Running mates and minions are told once when their instructions change.
+/// Running captains and minions are told once when their instructions change.
 @MainActor
 final class MateUpdatesTests: XCTestCase {
     private var dir: URL!
@@ -50,7 +50,7 @@ final class MateUpdatesTests: XCTestCase {
         XCTAssertEqual(sink.sent.count, 1)
         XCTAssertEqual(sink.sent.first?.0, "m-1")
         let text = sink.sent.first?.1 ?? ""
-        XCTAssertTrue(text.hasPrefix("[Clawban] Your instructions as this board's mate have been updated."))
+        XCTAssertTrue(text.hasPrefix("[Clawban] Your instructions as this board's captain have been updated."))
         XCTAssertTrue(text.contains("html_render"))
         XCTAssertTrue(text.contains("clawban_canvas_publish"))
         XCTAssertFalse(text.contains("clawban_tell_minion"), "No minion on this board")
@@ -92,12 +92,12 @@ final class MateUpdatesTests: XCTestCase {
         board.mate = MateLink(threadID: "m")
         XCTAssertEqual(MateUpdates.role(of: "m", on: board), .mate)
         XCTAssertNil(MateUpdates.role(of: "x", on: board))
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mate).count, 23, "v1 draw + canvas, v2 events, v3 subtasks, v4 draw, v6 sketch, v7 multi-step, v8 rename, v9 chat budget, v10 themed canvases + canvas organizing, v11 ask with options, v12 show the board, v13 watch PRs, v15 missions, v16 agent questions, v17 mission canvas, v18 mission mentions, v19 canvas pictures, v20 mission mates, v21 answers to the mate's questions, v22 decision brief, v23 board canvas beside the chat")
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mate).count, 24, "v1 draw + canvas, v2 events, v3 subtasks, v4 draw, v6 sketch, v7 multi-step, v8 rename, v9 chat budget, v10 themed canvases + canvas organizing, v11 ask with options, v12 show the board, v13 watch PRs, v15 missions, v16 agent questions, v17 mission canvas, v18 mission mentions, v19 canvas pictures, v20 mission mates, v21 answers to the captain's questions, v22 decision brief, v23 board canvas beside the chat, v24 mate renamed captain")
         board.minion = MateLink(threadID: "n")
         XCTAssertEqual(MateUpdates.role(of: "m", on: board), .mateWithMinion)
         XCTAssertEqual(MateUpdates.role(of: "n", on: board), .minion)
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mateWithMinion).count, 24, "… plus v14 inbox sooner, no doubles, v15 missions, v16 agent questions, v17 mission canvas, v18 mission mentions, v19 canvas pictures, v20 mission mates, v21 answers to the mate's questions, v22 decision brief, v23 board canvas beside the chat")
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .minion).count, 16, "v16 agent questions go to the mate, v14 no doubles, v1 canvas, v2 events, v3 subtasks, v4 inbox, v5 writing, v6 sketch, v7 multi-step, v8 rename, v10 themed canvases + canvas organizing, v11 no question tool, v13 watch PRs, v19 canvas pictures, v21 the mate's own questions")
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mateWithMinion).count, 25, "… plus v14 inbox sooner, no doubles, v15 missions, v16 agent questions, v17 mission canvas, v18 mission mentions, v19 canvas pictures, v20 mission mates, v21 answers to the captain's questions, v22 decision brief, v23 board canvas beside the chat, v24 mate renamed captain")
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .minion).count, 17, "v16 agent questions go to the captain, v14 no doubles, v1 canvas, v2 events, v3 subtasks, v4 inbox, v5 writing, v6 sketch, v7 multi-step, v8 rename, v10 themed canvases + canvas organizing, v11 no question tool, v13 watch PRs, v19 canvas pictures, v21 the captain's own questions, v24 mate renamed captain")
         XCTAssertTrue(MateUpdates.pending(since: MateUpdates.currentVersion, board: board, role: .mate).isEmpty)
         XCTAssertNil(MateUpdates.message(since: MateUpdates.currentVersion, board: board, role: .mate))
     }
@@ -132,8 +132,8 @@ final class MateUpdatesTests: XCTestCase {
         XCTAssertTrue(withMinion.contains(MateSession.decisionBrief))
         XCTAssertTrue(withMinion.contains("Inbox item from the minion"))
 
-        XCTAssertNil(MateUpdates.message(since: 21, board: board, role: .minion), "Minions use the Inbox, not chat pickers")
-        XCTAssertNil(MateUpdates.message(since: 21, board: board, role: .missionMate(UUID())))
+        XCTAssertTrue(MateUpdates.pending(since: 21, board: board, role: .minion).allSatisfy { $0.version > 23 }, "Minions use the Inbox, not chat pickers")
+        XCTAssertTrue(MateUpdates.pending(since: 21, board: board, role: .missionMate(UUID())).allSatisfy { $0.version > 23 })
     }
 
     func testFailedSendKeepsTheVersionAndRetriesLater() async {
@@ -184,7 +184,7 @@ final class MateUpdatesTests: XCTestCase {
         XCTAssertEqual(again.instructionsVersion, 1)
     }
 
-    // MARK: Start mate + minion
+    // MARK: Start captain + minion
 
     final class Starts { var calls: [(title: String, prompt: String, model: T3ModelChoice?)] = []; var failTitles: [String] = [] }
 
@@ -211,7 +211,7 @@ final class MateUpdatesTests: XCTestCase {
         XCTAssertEqual(starts.calls.count, 2)
         XCTAssertTrue(starts.calls[0].title.hasPrefix(MateSession.minionMarker))
         XCTAssertTrue(starts.calls[0].prompt.contains("You are the **minion**"))
-        XCTAssertTrue(starts.calls[1].prompt.contains("You and your minion"), "The mate's prompt knows the minion")
+        XCTAssertTrue(starts.calls[1].prompt.contains("You and your minion"), "The captain's prompt knows the minion")
         let board = try XCTUnwrap(store.board(id))
         XCTAssertEqual(board.minion?.threadID, "t-1")
         XCTAssertEqual(board.mate?.threadID, "t-2")
@@ -254,10 +254,10 @@ final class MateUpdatesTests: XCTestCase {
     func testMateFailureKeepsTheMinion() async {
         let (store, id) = t3Board()
         let starts = Starts()
-        starts.failTitles = ["mate]"]
+        starts.failTitles = ["captain]"]
         do {
             _ = try await MateSession.startWithMinion(boardID: id, store: store, startThread: starter(starts))
-            XCTFail("The mate's failure is thrown")
+            XCTFail("The captain's failure is thrown")
         } catch {}
         XCTAssertEqual(store.board(id)?.minion?.threadID, "t-1")
         XCTAssertNil(store.board(id)?.mate)

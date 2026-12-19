@@ -1,6 +1,6 @@
 import Foundation
 
-/// A GitHub thing the mate or minion can name instead of a card: a pull request (`https://github.com/o/r/pull/12`,
+/// A GitHub thing the captain or minion can name instead of a card: a pull request (`https://github.com/o/r/pull/12`,
 /// `o/r#12`, `r#12`) or a branch (`https://github.com/o/r/tree/feature`). Used to find the card whose agent opened it.
 enum GitHubRef: Equatable {
     case pullRequest(repo: String?, number: Int)

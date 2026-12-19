@@ -1,7 +1,7 @@
 import Foundation
 
-/// Messages Clawban puts into a mate's or minion's chat that aren't the user talking: the other thread's
-/// `[Minion]` / `[Mate]` notes, `[Clawban]` events and updates, `[Inbox]` items the user brought to discuss, and the
+/// Messages Clawban puts into a captain's or minion's chat that aren't the user talking: the other thread's
+/// `[Minion]` / `[Captain]` notes, `[Clawban]` events and updates, `[Inbox]` items the user brought to discuss, and the
 /// starting instructions. The chat shows them
 /// as one slim collapsed row instead of a user bubble, so the conversation with the user stays readable.
 enum ChatNote {
@@ -11,7 +11,7 @@ enum ChatNote {
         var label: String {
             switch self {
             case .minion: return "Minion"
-            case .mate: return "Mate"
+            case .mate: return "Captain"
             case .clawban: return "Clawban"
             case .inbox: return "Inbox"
             case .instructions: return "Starting instructions"
@@ -45,7 +45,7 @@ enum ChatNote {
     ]
 
     private static let prefixes: [(String, Kind)] = [
-        ("[Minion]", .minion), ("[Mate]", .mate), ("[Master]", .mate), ("[Clawban]", .clawban), ("[Inbox]", .inbox),
+        ("[Minion]", .minion), ("[Captain]", .mate), ("[Mate]", .mate), ("[Master]", .mate), ("[Clawban]", .clawban), ("[Inbox]", .inbox),
     ]
 
     /// Fast O(1) prefix-only classification without copying the message or computing a summary.
@@ -54,7 +54,7 @@ enum ChatNote {
         let start = text.firstIndex { !$0.isWhitespace && !$0.isNewline } ?? text.endIndex
         let head = text[start...]
         for (prefix, kind) in prefixes where head.hasPrefix(prefix) { return kind }
-        if head.hasPrefix("You are the **mate**") || head.hasPrefix("You are the **master**")
+        if head.hasPrefix("You are the **captain**") || head.hasPrefix("You are the **mate**") || head.hasPrefix("You are the **master**")
             || head.hasPrefix("You are the **minion**") {
             return .instructions
         }
@@ -72,7 +72,7 @@ enum ChatNote {
             if kind == .inbox, let r = body.range(of: InboxActions.discussHintMarker) { body = String(body[..<r.lowerBound]) }
             return Note(kind: kind, body: body, summary: summary(body))
         }
-        if trimmed.hasPrefix("You are the **mate**") || trimmed.hasPrefix("You are the **master**") || trimmed.hasPrefix("You are the **minion**") {
+        if trimmed.hasPrefix("You are the **captain**") || trimmed.hasPrefix("You are the **mate**") || trimmed.hasPrefix("You are the **master**") || trimmed.hasPrefix("You are the **minion**") {
             return Note(kind: .instructions, body: trimmed, summary: summary(trimmed))
         }
         return nil

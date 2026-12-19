@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Live state of one mate thread, shared by the chat panel and the status chip.
+/// Live state of one captain thread, shared by the chat panel and the status chip.
 ///
 /// The transcript comes from T3's turn items (see `MateTranscript`), read incrementally; the thread's link
 /// and PRs come from `t3 thread show`.
@@ -111,7 +111,7 @@ final class MateChat {
     /// Messages typed here that T3 doesn't show yet, as optimistic bubbles in send order.
     private(set) var queue: [PendingSend] = []
     /// T3's own queue for the thread: every message waiting for the agent, whoever sent it (the user here or in T3,
-    /// Clawban's event messages, a mate or minion). Read from T3's database on every poll.
+    /// Clawban's event messages, a captain or minion). Read from T3's database on every poll.
     private(set) var t3Queue: [T3QueuedRuns.Run] = []
     /// The run a steer goes into; nil while the thread is idle.
     private(set) var activeRunID: String?
@@ -631,9 +631,9 @@ final class MateChat {
 extension AppStore {
     /// Picking a mission's tab (or its row in the Shipping Yard) makes it the board's live one. A mission started before
     /// mission mates is handed to its own mate the first time its tab opens (`MissionMates.handOffIfNeeded`). The
-    /// board's mate is told about the switch only while it still runs the mission itself (so it saves where the old one
+    /// board's captain is told about the switch only while it still runs the mission itself (so it saves where the old one
     /// stands and reads the new one); a mission with its own mate needs no focus message. The board's general chat
-    /// (nil) changes nothing for the mate. A board filter follows the pick (the Board chat clears it).
+    /// (nil) changes nothing for the captain. A board filter follows the pick (the Board chat clears it).
     func switchMission(_ id: UUID?, board: Board, chat: MateChat) {
         updateMatePanel(for: board.id) { $0.select(missionID: id) }
         guard let id, let m = board.allMissions.first(where: { $0.id == id }) else { return }
@@ -643,7 +643,7 @@ extension AppStore {
         let focus = Self.focusGoesToBoardMate(m, board: board, switched: switched) ? Missions.focusMessage(m, from: old) : nil
         let boardID = board.id
         if MissionMates.willHandOff(m) {
-            // The board's mate hears about the switch only if the hand-off fails and it keeps the mission.
+            // The board's captain hears about the switch only if the hand-off fails and it keeps the mission.
             Task {
                 let handed = await MissionMates.handOffIfNeeded(boardID: boardID, missionID: id, store: self)
                 if handed == nil, let focus { _ = await chat.send(focus, images: []) }
@@ -653,8 +653,8 @@ extension AppStore {
         }
     }
 
-    /// Whether switching to `m` may send the board's mate `Missions.focusMessage`: only when the live mission changed
-    /// and the board's mate still runs `m` (it has no mate of its own).
+    /// Whether switching to `m` may send the board's captain `Missions.focusMessage`: only when the live mission changed
+    /// and the board's captain still runs `m` (it has no mate of its own).
     static func focusGoesToBoardMate(_ m: Mission, board: Board, switched: Bool = true) -> Bool {
         switched && board.mateLink(for: m)?.threadID == board.mate?.threadID
     }
@@ -667,7 +667,7 @@ extension TranscriptItem {
     }
 }
 
-/// The toolbar's Mate button: names the panel it opens and says what the mate is doing.
+/// The toolbar's Captain button: names the panel it opens and says what the captain is doing.
 struct MateToolbarLabel: View {
     @Environment(AgentMonitor.self) private var agents
     var board: Board
@@ -679,7 +679,7 @@ struct MateToolbarLabel: View {
         }
         let needsInput = chat?.needsInput == true
         Label {
-            Text(needsInput ? "Mate needs you" : "Mate")
+            Text(needsInput ? "Captain needs you" : "Captain")
         } icon: {
             if chat?.isActive == true, !needsInput {
                 Spinner(color: Theme.amber, size: 12)
@@ -691,11 +691,11 @@ struct MateToolbarLabel: View {
         // nil keeps the toolbar's own color, which dims with the window and changes when the panel is open.
         .foregroundColor(needsInput ? Theme.amber : nil)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(needsInput ? "Mate, needs you" : chat?.isActive == true ? "Mate, working" : "Mate")
+        .accessibilityLabel(needsInput ? "Captain, needs you" : chat?.isActive == true ? "Captain, working" : "Captain")
     }
 }
 
-/// Slow background check of the mate's thread for the toolbar button; the open panel polls faster.
+/// Slow background check of the captain's thread for the toolbar button; the open panel polls faster.
 struct MateStatusPolling: ViewModifier {
     @Environment(AgentMonitor.self) private var agents
     var mateLink: MateLink?
@@ -726,7 +726,7 @@ struct MateStatusPolling: ViewModifier {
     }
 }
 
-/// The mate panel with its leading divider, which drags to resize it. Its own view, so a drag
+/// The captain panel with its leading divider, which drags to resize it. Its own view, so a drag
 /// re-evaluates only this (and the board's room for it), not the board's canvas. The width is the board's own.
 struct MatePanelColumn: View {
     @Environment(AppStore.self) private var store
@@ -926,7 +926,7 @@ struct MatePanel: View {
     private var header: some View {
         HStack(spacing: 8) {
             Image(systemName: "sailboat.fill").foregroundStyle(Theme.textDim)
-            ChatSwitcher(board: board, title: "Mate")
+            ChatSwitcher(board: board, title: "Captain")
             if let m = board.mate {
                 MateStatusChip(chat: chat(for: m))
             }
@@ -958,11 +958,11 @@ struct MatePanel: View {
                     Button((board.rex != nil || m.effectiveRuntime == .rex) ? "Use Another Rex Pane…" : "Use Another Thread…") {
                         pickingThread = true
                     }
-                    Button("Start New Mate Session") { Task { await startMate() } }
+                    Button("Start New Captain Session") { Task { await startMate() } }
                         .disabled(!board.hasAgentWorkspace)
                     Divider()
                     if board.minion == nil {
-                        Button("Start Minion (runs the board for the mate)") { Task { await startMinion() } }
+                        Button("Start Minion (runs the board for the captain)") { Task { await startMinion() } }
                             .disabled(!board.hasAgentWorkspace || startingMinion)
                     } else if let minion = board.minion {
                         Button {
@@ -987,7 +987,7 @@ struct MatePanel: View {
                         NSPasteboard.general.setString(DeepLink.board(board.id).string, forType: .string)
                     }
                     Divider()
-                    Button("Remove Mate", role: .destructive) {
+                    Button("Remove Captain", role: .destructive) {
                         if m.effectiveRuntime == .rex {
                             agents.rexRuntime?.revokeCoordinator(m)
                         }
@@ -1010,34 +1010,34 @@ struct MatePanel: View {
         .padding(.vertical, 9)
     }
 
-    // MARK: No mate yet
+    // MARK: No captain yet
 
     @ViewBuilder
     private var emptyState: some View {
         VStack(spacing: 14) {
             Spacer()
             Image(systemName: "sailboat").uiFont(size: 30).foregroundStyle(Theme.amber.opacity(0.8))
-            Text("No mate for this board").uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
+            Text("No captain for this board").uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
             if !board.hasAgentWorkspace {
                 Text(RuntimeRegistry.rexEnabled()
-                     ? "A mate is a Rex pane or T3 Code thread that plans and coordinates this board through Clawban's MCP tools. "
+                     ? "A captain is a Rex pane or T3 Code thread that plans and coordinates this board through Clawban's MCP tools. "
                        + "Link the board to a repository or T3 project first."
-                     : "A mate is a T3 Code thread that plans and coordinates this board through Clawban's MCP tools. "
+                     : "A captain is a T3 Code thread that plans and coordinates this board through Clawban's MCP tools. "
                        + "Link the board to a T3 Code project first.")
                     .multilineTextAlignment(.center).uiFont(.callout).foregroundStyle(Theme.textDim)
                 Button("Board Settings…") { editingBoard = board }
                     .buttonStyle(CardButtonStyle(prominent: true))
             } else if let rex = board.rex {
-                Text("Start two Rex panes in \(rex.repoTitle): a mate you talk to, and a minion that "
+                Text("Start two Rex panes in \(rex.repoTitle): a captain you talk to, and a minion that "
                      + "runs the board (plans work into cards, keeps Linear in sync, starts and steers agents) and "
-                     + "brings the mate only what needs you.")
+                     + "brings the captain only what needs you.")
                     .multilineTextAlignment(.center).uiFont(.callout).foregroundStyle(Theme.textDim)
                 Button {
                     Task { await startMate() }
                 } label: {
                     HStack(spacing: 6) {
                         if starting { Spinner(color: Theme.onColor(Theme.amber), size: 10) } else { Image(systemName: "sparkles") }
-                        Text(starting ? "Starting…" : "Start mate session")
+                        Text(starting ? "Starting…" : "Start captain session")
                     }
                 }
                 .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
@@ -1046,16 +1046,16 @@ struct MatePanel: View {
                 Button("Use existing Rex pane…") { pickingThread = true }
                     .buttonStyle(CardButtonStyle())
             } else if let t3 = board.t3 {
-                Text("Start two T3 Code threads in \(t3.projectTitle): a mate you talk to, and a minion that "
+                Text("Start two T3 Code threads in \(t3.projectTitle): a captain you talk to, and a minion that "
                      + "runs the board (plans work into cards, keeps Linear in sync, starts and steers agents) and "
-                     + "brings the mate only what needs you.")
+                     + "brings the captain only what needs you.")
                     .multilineTextAlignment(.center).font(.callout).foregroundStyle(Theme.textDim)
                 Button {
                     Task { await startMate() }
                 } label: {
                     HStack(spacing: 6) {
                         if starting { Spinner(color: Theme.onColor(Theme.amber), size: 10) } else { Image(systemName: "sparkles") }
-                        Text(starting ? "Starting…" : "Start mate session")
+                        Text(starting ? "Starting…" : "Start captain session")
                     }
                 }
                 .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
@@ -1092,7 +1092,7 @@ struct MatePanel: View {
         do {
             let started = try await MateSession.startWithMinion(boardID: board.id, store: store, rexRuntime: agents.rexRuntime)
             if let e = started.minionError {
-                store.notice = "Started the mate without a minion. Couldn't start the minion: " + e.localizedDescription
+                store.notice = "Started the captain without a minion. Couldn't start the minion: " + e.localizedDescription
             }
         } catch {
             startError = error.localizedDescription
@@ -1124,7 +1124,7 @@ struct MateStatusChip: View {
 
 // MARK: Thread Polling
 
-/// Keeps a mate or minion thread's transcript and header status chip updated while the panel is open,
+/// Keeps a captain or minion thread's transcript and header status chip updated while the panel is open,
 /// independent of which tab is currently mounted.
 struct MateThreadPolling: ViewModifier {
     @Environment(AppStore.self) private var store
@@ -1215,9 +1215,9 @@ struct MateConversation: View {
     var chat: MateChat
     /// Shows the panel's Canvas tab.
     var openCanvas: () -> Void = {}
-    /// Who the composer talks to ("mate", "minion" or "agent").
-    var who = "mate"
-    /// The card whose agent this chat is with, when it isn't the mate or minion.
+    /// Who the composer talks to ("captain", "minion" or "agent").
+    var who = "captain"
+    /// The card whose agent this chat is with, when it isn't the captain or minion.
     var agentCard: Card?
     /// A mission's own mate, when this chat is with it (`who` is then "mission mate").
     var mateLink: MateLink?
@@ -1280,7 +1280,7 @@ struct MateConversation: View {
                             answerRuntime: pending != nil ? nil : chat.runtime,
                             onAnswer: pending != nil ? { chat.setAsideRequestID = nil } : openInRuntime)
             }
-            if who == "mate" {
+            if who == "captain" {
                 BoardInboxTray(board: board, maxHeight: ChatDockHeights.tray(panel: panelHeight, hasForm: form != nil))
                     .modifier(ChatLinkScope(boardID: board.id))
             }
@@ -1706,7 +1706,7 @@ private struct MateComposerSection: View {
                 .buttonStyle(.plain)
                 .help("Copy debug info (inbox state, digests, recent chat) to paste into a bug report")
                 .accessibilityLabel("Copy debug info")
-                .opacity(agentCard == nil && (composerHovered || copiedDebug) ? 1 : 0)   // the report is about the mate
+                .opacity(agentCard == nil && (composerHovered || copiedDebug) ? 1 : 0)   // the report is about the captain
                 .disabled(agentCard != nil)
                 if canStop {
                     // Nothing typed while a turn runs: the send arrow becomes Stop, as in T3.
@@ -2038,11 +2038,11 @@ private struct MateComposerSection: View {
         chat.draft = ""
         chat.draftImages = []
         onSent()
-        // Inbox items the mate hasn't heard about ride along, so it sees them now, not after a quiet minute; so do the
+        // Inbox items the captain hasn't heard about ride along, so it sees them now, not after a quiet minute; so do the
         // decisions still open (and a mission's question cards), so an answer typed here settles them wherever they were asked.
         let boardID = board.id
         let current = store.board(boardID) ?? board
-        let note = who == "mate" || who == "mission mate"
+        let note = who == "captain" || who == "mission mate"
             ? InboxActions.composerNote(board: current, threadID: chat.threadID, cards: store.cards(in: boardID))
             : InboxActions.ComposerNote()
         let sentAt = Date.now
@@ -2124,7 +2124,7 @@ struct QueuedMessageRow: View {
     }
 }
 
-/// The overall state of the mate's latest run, shown above the composer.
+/// The overall state of the captain's latest run, shown above the composer.
 struct RunStateBar: View {
     var state: MateRunState
     var sending: Bool
@@ -2191,10 +2191,10 @@ struct ThreadPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SheetHeader(title: "Choose a Mate Thread", systemImage: "sailboat",
+            SheetHeader(title: "Choose a Captain Thread", systemImage: "sailboat",
                         subtitle: "Make one of your T3 threads"
                             + (board.t3.map { " in \($0.projectTitle)" } ?? "")
-                            + " this board's mate. Newest first.")
+                            + " this board's captain. Newest first.")
             Group {
                 if loading {
                     HStack { Spinner(); Text("Loading threads…").foregroundStyle(.secondary) }
@@ -2254,7 +2254,7 @@ struct ThreadPicker: View {
     }
 }
 
-/// Picks an existing live Rex pane to attach as a Rex board's mate.
+/// Picks an existing live Rex pane to attach as a Rex board's captain.
 struct RexMatePicker: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
@@ -2267,10 +2267,10 @@ struct RexMatePicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SheetHeader(title: "Choose a Rex Mate Pane", systemImage: "sailboat",
+            SheetHeader(title: "Choose a Rex Captain Pane", systemImage: "sailboat",
                         subtitle: "Attach one of your live Rex panes"
                             + (board.rex.map { " in \($0.repoTitle)" } ?? "")
-                            + " as this board's mate.")
+                            + " as this board's captain.")
             Group {
                 if loading {
                     HStack { Spinner(); Text("Inspecting Rex panes…").foregroundStyle(.secondary) }

@@ -95,7 +95,7 @@ struct ChatLinkIndex: Equatable, Hashable {
 }
 
 extension EnvironmentValues {
-    /// Set on the mate chat transcript so message text can link card and PR mentions.
+    /// Set on the captain chat transcript so message text can link card and PR mentions.
     @Entry var chatLinkIndex: ChatLinkIndex? = nil
 }
 
@@ -297,7 +297,7 @@ enum ChatAutoLink {
     }
 }
 
-/// Mate messages often end with a line that is only an "Open in Clawban" link, written for T3 and notifications. In
+/// Captain messages often end with a line that is only an "Open in Clawban" link, written for T3 and notifications. In
 /// Clawban's own chat it is noise: dropped when the text links there already or it leads to this very chat, else shown
 /// as a button that says where it goes.
 enum ChatFooterLink {

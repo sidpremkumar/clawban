@@ -122,7 +122,7 @@ struct CardDetailView: View {
             Button(a.effectiveRuntime == .rex ? "Detach pane" : "Detach thread") { agents.detach(cardID: id) }
             Divider()
         }
-        Toggle("Hands-off: the mate leaves this card alone", isOn: Binding(
+        Toggle("Hands-off: the captain leaves this card alone", isOn: Binding(
             get: { card.isHandsOff },
             set: { on in
                 var c = card
@@ -188,7 +188,7 @@ struct CardDetailView: View {
                 }
                 .buttonStyle(CardButtonStyle(prominent: true))
                 .keyboardShortcut(.defaultAction)
-                .help("Open the agent's chat in the mate panel (Return)")
+                .help("Open the agent's chat in the captain panel (Return)")
                 AgentOpenIconButton(runtime: a.effectiveRuntime) {
                     let store = store
                     Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
@@ -260,7 +260,7 @@ struct CardDetailView: View {
                 .uiFont(size: 11.5).foregroundStyle(Theme.amber)
                 .help(YourTurn.help)
         } else if withMate {
-            Text("Finished without a PR — the mate has it and will bring it to you if it needs you.")
+            Text("Finished without a PR — the captain has it and will bring it to you if it needs you.")
                 .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
                 .help(YourTurn.withMateHelp)
         }

@@ -362,7 +362,7 @@ private struct ClawScene: View {
 // MARK: A drawing of the real window
 
 /// Where things are in the drawing, in the drawing's own points. They follow the real window: boards in the sidebar,
-/// the Mate button at the top right, and the mate's panel (Chat, Minion, Inbox, Canvas, with a chip per mission under
+/// the Captain button at the top right, and the captain's panel (Chat, Minion, Inbox, Canvas, with a chip per mission under
 /// Chat) sliding in over the board's right edge.
 private enum Mock {
     static let size = CGSize(width: 560, height: 236)
@@ -376,7 +376,7 @@ private enum Mock {
         return CGRect(x: panelX + 8 + CGFloat(i) * w, y: toolbar + 8, width: w, height: 22)
     }
     static let chipsY = toolbar + 38
-    static let mateButton = CGRect(x: size.width - 86, y: 3, width: 78, height: 20)
+    static let mateButton = CGRect(x: size.width - 100, y: 3, width: 92, height: 20)
     static let boardRow = CGRect(x: 6, y: toolbar + 30, width: sidebarW - 12, height: 24)
     static let bodyTop = toolbar + 70
 }
@@ -442,7 +442,7 @@ private struct AppMock<PanelBody: View>: View {
             .offset(x: 10, y: 9)
             Text(boards.first ?? "").uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.text)
                 .offset(x: Mock.sidebarW + 10, y: 6)
-            Label("Mate", systemImage: "sailboat.fill").uiFont(size: 11, weight: .medium)
+            Label("Captain", systemImage: "sailboat.fill").uiFont(size: 11, weight: .medium)
                 .foregroundStyle(panel > 0.5 ? Theme.accent : Theme.textDim)
                 .padding(.horizontal, 8)
                 .frame(width: Mock.mateButton.width, height: Mock.mateButton.height)
@@ -521,7 +521,7 @@ private struct AppMock<PanelBody: View>: View {
                 .fixedSize()
             }
             Spacer(minLength: 0)
-            Label("Mates", systemImage: "bubble.left.and.bubble.right").uiFont(size: 10).foregroundStyle(Theme.textDim).fixedSize()
+            Label("Crew", systemImage: "bubble.left.and.bubble.right").uiFont(size: 10).foregroundStyle(Theme.textDim).fixedSize()
         }
         .frame(width: Mock.panelW - 16)
     }
@@ -565,7 +565,7 @@ private struct BoardScene: View {
     }
 }
 
-// The mate lives behind the Mate button, in the panel on the right.
+// The captain lives behind the Captain button, in the panel on the right.
 private struct MateScene: View {
     var t: Double
 
@@ -576,7 +576,7 @@ private struct MateScene: View {
                 cards: [MockCard(column: 0, row: 0, text: "Colors", tint: Theme.accent, pop: pops[0]),
                         MockCard(column: 0, row: 1, text: "Toggle", tint: Theme.accent, pop: pops[1]),
                         MockCard(column: 1, row: 0, text: "Tests", tint: Theme.accent, pop: pops[2])],
-                callout: open < 0.5 ? Callout(rect: Mock.mateButton, text: "Your mate lives behind this button")
+                callout: open < 0.5 ? Callout(rect: Mock.mateButton, text: "Your captain lives behind this button")
                                     : Callout(rect: CGRect(x: Mock.panelX + 6, y: Mock.toolbar + 36, width: Mock.panelW - 12, height: 150),
                                               text: "Talk to it here")) {
             VStack(alignment: .leading, spacing: 8) {
@@ -594,7 +594,7 @@ private struct MateScene: View {
     }
 }
 
-// The minion has its own tab in the mate's panel, and an agent per card on the board.
+// The minion has its own tab in the captain's panel, and an agent per card on the board.
 private struct MinionScene: View {
     var t: Double
 
@@ -616,14 +616,14 @@ private struct MinionScene: View {
                             .opacity(Double(ramp(t, 0.3 + Double(i) * 0.1, 0.38 + Double(i) * 0.1)))
                     }
                 } else {
-                    Text("The mate and you talk here.").uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                    Text("The captain and you talk here.").uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
                 }
             }
         }
     }
 }
 
-// Each mission is a chip along the top of the mate's Chat, with its own steps.
+// Each mission is a chip along the top of the captain's Chat, with its own steps.
 private struct MissionScene: View {
     var t: Double
 
@@ -699,7 +699,7 @@ struct GettingStartedSettingsSection: View {
         } header: {
             SettingsHeader(.gettingStarted)
         } footer: {
-            Text("The tour explains boards, the mate, the minion and missions. It only opens by itself the first time.")
+            Text("The tour explains boards, the captain, the minion and missions. It only opens by itself the first time.")
                 .uiFont(.caption).foregroundStyle(.secondary)
         }
     }

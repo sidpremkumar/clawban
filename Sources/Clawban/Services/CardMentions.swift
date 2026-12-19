@@ -1,7 +1,7 @@
 import Foundation
 
-/// `@` completion in the mate chat: find the `@word` being typed, rank the cards it could mean, and write the
-/// reference the mate reads (a markdown link to the card, so it resolves exactly and the user can click it).
+/// `@` completion in the captain chat: find the `@word` being typed, rank the cards it could mean, and write the
+/// reference the captain reads (a markdown link to the card, so it resolves exactly and the user can click it).
 enum CardMentions {
     struct Token: Equatable {
         var range: NSRange
@@ -133,7 +133,7 @@ enum CardMentions {
 }
 
 /// `@` completion for missions: the open missions of the board, ranked by how the query matches their title or goal.
-/// The reference is a markdown link to `clawban://mission/<id>`; the mate reads the id and passes it to
+/// The reference is a markdown link to `clawban://mission/<id>`; the captain reads the id and passes it to
 /// `clawban_update_mission` and the other mission tools.
 enum MissionMentions {
     /// Open missions matching `query` (all of them for an empty one), best match first, then in board order.
@@ -166,7 +166,7 @@ enum MissionMentions {
     }
 }
 
-/// `@`-mentions of another board or one of its canvases, for chats whose agent can ask that board's mate
+/// `@`-mentions of another board or one of its canvases, for chats whose agent can ask that board's captain
 /// (`clawban_ask_board_mate`) or read the canvas (`clawban_canvas_get`).
 /// References are `[Board: Name](clawban://board/<id>)` and `[Canvas: Title](clawban://canvas/<board id>/<canvas id>)`.
 enum BoardMentions {

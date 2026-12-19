@@ -21,7 +21,7 @@ struct AuthenticatedCaller: Equatable, Sendable {
     var blockID: String?
 }
 
-/// Persistent `0600` scoped-token registry (`tokens/registry.json`) for Rex agents, mates, and minions.
+/// Persistent `0600` scoped-token registry (`tokens/registry.json`) for Rex agents, captains, and minions.
 /// Tokens survive `Clawban.app` restarts; only their SHA-256 hashes are stored in `registry.json`.
 final class ScopedTokenStore: @unchecked Sendable {
     enum TokenStatus: String, Codable, Equatable, Sendable {
@@ -430,7 +430,7 @@ final class LocalAPIServer {
     // MARK: Config file
 
     /// The bundle id of the shipped app. Any other build (a test or demo copy, say) must not take the MCP bridge
-    /// away from a running Clawban: every mate and minion would then talk to a copy with a stale board list.
+    /// away from a running Clawban: every captain and minion would then talk to a copy with a stale board list.
     static let productionBundleID = "com.sidpremkumar.clawban"
 
     /// Whether this copy may write `mcp.json`. The shipped app always may. Another build may only when no other

@@ -5,7 +5,7 @@ import Foundation
 enum T3Import {
     /// Where a thread already lives in Clawban.
     enum Claim: Equatable {
-        /// A board's mate thread. These aren't offered for import.
+        /// A board's captain thread. These aren't offered for import.
         case mate(boardID: UUID, board: String)
         /// The agent thread of a card.
         case card(cardID: UUID, boardID: UUID, board: String)
@@ -49,7 +49,7 @@ enum T3Import {
         return trimmed
     }
 
-    /// Every thread Clawban already holds: board mates, and the agents of cards that aren't being deleted.
+    /// Every thread Clawban already holds: board captains, and the agents of cards that aren't being deleted.
     static func claims(_ data: AppData) -> [String: Claim] {
         var out: [String: Claim] = [:]
         let names = Dictionary(data.boards.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
@@ -64,7 +64,7 @@ enum T3Import {
         return out
     }
 
-    /// The threads to offer, newest first: mate threads and sub-threads (those with a parent) are left out; threads already on a card are kept (marked)
+    /// The threads to offer, newest first: captain threads and sub-threads (those with a parent) are left out; threads already on a card are kept (marked)
     /// so the user can find their session and jump to its card.
     static func rows(threads: [T3ThreadSummary], projects: [T3Project], data: AppData) -> [Row] {
         let claims = claims(data)

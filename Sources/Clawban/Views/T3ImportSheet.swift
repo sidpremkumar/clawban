@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Import T3 Session: pick a thread the user started in T3 Code and add it to the board as a hands-off card that
-/// tracks it. Lists every project's threads, newest first. Board mate threads aren't offered; threads already on
+/// tracks it. Lists every project's threads, newest first. Board captain threads aren't offered; threads already on
 /// a card are shown marked "On <board>", and picking one selects that card. The thread isn't renamed or messaged.
 struct T3ImportSheet: View {
     @Environment(AppStore.self) private var store
@@ -46,7 +46,7 @@ struct T3ImportSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             SheetHeader(title: "Import T3 Session", systemImage: "bolt.horizontal.circle",
                         subtitle: "Add a thread you started in T3 Code to this board as a card. Clawban tracks it and "
-                            + "notifies you, but the mate leaves it alone.")
+                            + "notifies you, but the captain leaves it alone.")
             if !T3Client.isInstalled {
                 Text("T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
                     .uiFont(size: 12).foregroundStyle(Theme.amber)

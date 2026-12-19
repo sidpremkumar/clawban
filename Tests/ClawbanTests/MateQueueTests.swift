@@ -16,7 +16,7 @@ final class MateQueueTests: XCTestCase {
         XCTAssertFalse(chat.isSending)
     }
 
-    /// The chat shows T3's queue, not just what was typed here: a Clawban event queued behind the mate's turn shows too.
+    /// The chat shows T3's queue, not just what was typed here: a Clawban event queued behind the captain's turn shows too.
     func testChatShowsT3sQueue() {
         let chat = MateChat(threadID: "t-\(UUID().uuidString)")
         XCTAssertTrue(chat.t3Queue.isEmpty)

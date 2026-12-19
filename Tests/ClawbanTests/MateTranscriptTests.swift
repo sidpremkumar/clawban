@@ -2,7 +2,7 @@ import XCTest
 @testable import Clawban
 
 /// Parsing of T3 turn-item rows (captured from `orchestration_v2_projection_turn_items`, scrubbed) into the
-/// mate chat's transcript.
+/// captain chat's transcript.
 final class MateTranscriptTests: XCTestCase {
     private func fixtureRows() throws -> [T3TurnItemRow] {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()

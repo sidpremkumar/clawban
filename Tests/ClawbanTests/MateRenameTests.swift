@@ -1,7 +1,7 @@
 import XCTest
 @testable import Clawban
 
-/// The mate used to be called the master. Saved data, links and threads from before the rename keep working.
+/// The captain used to be called the master. Saved data, links and threads from before the rename keep working.
 @MainActor
 final class MateRenameTests: XCTestCase {
     func testStoreFilesKeepTheMasterKeys() throws {
@@ -54,6 +54,23 @@ final class MateRenameTests: XCTestCase {
 
     func testOldMasterNotesShowAsMateNotes() {
         XCTAssertEqual(ChatNote.classify("[Master] Start PLA-2.", fromAgent: true)?.kind, .mate)
+        XCTAssertEqual(ChatNote.classify("[Captain] Start PLA-2.", fromAgent: true)?.kind, .mate)
+    }
+
+    // The mate became the captain (and mission mates are the mates): saved data and old messages keep working.
+    func testOldMateNotesTitlesAndArgumentsStillWork() throws {
         XCTAssertEqual(ChatNote.classify("[Mate] Start PLA-2.", fromAgent: true)?.kind, .mate)
+        XCTAssertEqual(ChatNote.classify("[Captain] Start PLA-2.", fromAgent: true)?.kind, .mate)
+        XCTAssertEqual(ChatNote.classify("You are the **mate** of this board.", fromAgent: true)?.kind, .instructions)
+
+        let board = Board(name: "Eng", columns: Board.personalColumns())
+        XCTAssertEqual(MateTitle.reconciled(current: "[⚓ mate]: Eng", board: board), "[⚓ captain]: Eng")
+        XCTAssertNil(MateTitle.reconciled(current: "[⚓ captain]: Eng", board: board))
+
+        let (_, byArgs) = ToolRouter.renamedFromMaster("clawban_inbox_resolve", ["by": "captain"])
+        XCTAssertEqual(byArgs["by"] as? String, "mate")
+
+        let id = UUID()
+        XCTAssertEqual(DeepLink(url: try XCTUnwrap(URL(string: "clawban://board/\(id.uuidString)/captain"))), .mate(id))
     }
 }

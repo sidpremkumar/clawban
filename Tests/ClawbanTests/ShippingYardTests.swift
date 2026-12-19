@@ -17,7 +17,7 @@ final class ShippingYardTests: XCTestCase {
 
     func testQuestionsThenApprovalsThenCards() throws {
         let store = store()
-        var b = Board(name: "Work", columns: Board.projectColumns())   // no mate: a finished card is the user's turn
+        var b = Board(name: "Work", columns: Board.projectColumns())   // no captain: a finished card is the user's turn
         b.missions = [mission("Search", .build), mission("Sharing", .approve), mission("Offline", .planning, questions: 2),
                       mission("Idea", .proposed, questions: 1), mission("Shipped", .done)]
         let board = store.addBoard(b)

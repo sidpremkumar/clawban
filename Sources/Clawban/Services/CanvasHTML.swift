@@ -100,7 +100,7 @@ enum CanvasHTML {
     }
 
     /// Text colored for the other theme (white text on a light theme, say) is switched to a readable ink. The page
-    /// follows the user's theme, light or dark, and mates wrote earlier pages for the dark one. Runs on load and after
+    /// follows the user's theme, light or dark, and captains wrote earlier pages for the dark one. Runs on load and after
     /// the page changes.
     static let readabilityGuard = #"""
     (function(){

@@ -14,7 +14,7 @@ enum AppDefaults {
 }
 
 /// Width limits of a resizable side panel, and the UserDefaults key its width is saved under.
-/// One saved width per panel kind, shared by every board; the mate panel's is per board (`AppStore.matePanels`),
+/// One saved width per panel kind, shared by every board; the captain panel's is per board (`AppStore.matePanels`),
 /// and its key here holds only the width from before that, the default for boards without their own.
 struct PanelWidth: Equatable {
     var key: String

@@ -2,7 +2,7 @@ import Foundation
 
 /// "Switch Thread…": point a card at another of its T3 threads, e.g. one left running after the card was linked
 /// to a later start. The offered threads are the card's past threads and threads with the same title as its
-/// current one (Clawban starts every thread for a card with the same `[🦞 board] …` title), never one a mate or
+/// current one (Clawban starts every thread for a card with the same `[🦞 board] …` title), never one a captain or
 /// another card holds.
 enum ThreadSwitch {
     /// The most past threads a card keeps.

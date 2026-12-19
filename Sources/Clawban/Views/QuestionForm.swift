@@ -4,7 +4,7 @@ import SwiftUI
 /// It takes the composer's place because a chat message doesn't answer a question; T3 only queues it.
 struct QuestionForm: View {
     var request: UserQuestions
-    /// "mate" or "minion".
+    /// "captain" or "minion".
     var who: String
     var maxHeight: CGFloat
     var connected: Bool

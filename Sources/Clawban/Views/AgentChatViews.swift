@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension CardAgent {
-    /// Whether Clawban can show the agent's chat in the mate panel: it has a thread (or a live Rex pane) to read.
+    /// Whether Clawban can show the agent's chat in the captain panel: it has a thread (or a live Rex pane) to read.
     var canChat: Bool {
         guard status != .missing, !threadID.isEmpty else { return false }
         return effectiveRuntime == .t3 || (rex != nil && !isSettled)
@@ -12,7 +12,7 @@ extension CardAgent {
 }
 
 extension AppStore {
-    /// Shows the card's agent chat in its board's mate panel (or Shipping Yard), without leaving for T3 or Rex. Returns
+    /// Shows the card's agent chat in its board's captain panel (or Shipping Yard), without leaving for T3 or Rex. Returns
     /// false when there is no chat to show.
     @discardableResult
     func openAgentChat(cardID: UUID) -> Bool {
@@ -27,7 +27,7 @@ extension AppStore {
         return true
     }
 
-    /// The card whose agent chat the board's panel shows; nil (the mate) once the agent or the card is gone.
+    /// The card whose agent chat the board's panel shows; nil (the captain) once the agent or the card is gone.
     func agentChatCard(for boardID: UUID) -> Card? {
         guard let id = matePanel(for: boardID).agentCardID, let card = card(id), card.boardID == boardID,
               !card.pendingArchive, card.agent?.canChat == true else { return nil }
@@ -44,7 +44,7 @@ extension AppStore {
     }
 }
 
-/// The name of the chat on show; click it to switch between the mate and the board's agents.
+/// The name of the chat on show; click it to switch between the captain and the board's agents.
 struct ChatSwitcher: View {
     @Environment(AppStore.self) private var store
     var board: Board
@@ -57,7 +57,7 @@ struct ChatSwitcher: View {
         } else {
             Menu {
                 if board.mate != nil {
-                    Button("Mate", systemImage: "sailboat") { store.updateMatePanel(for: board.id) { $0.agentCardID = nil } }
+                    Button("Captain", systemImage: "sailboat") { store.updateMatePanel(for: board.id) { $0.agentCardID = nil } }
                 }
                 ForEach(groups, id: \.group) { entry in
                     Section(entry.group.title) {
@@ -75,7 +75,7 @@ struct ChatSwitcher: View {
             .menuStyle(.button)
             .buttonStyle(.plain)
             .menuIndicator(.hidden)
-            .help("Switch to the mate or an agent's chat")
+            .help("Switch to the captain or an agent's chat")
         }
     }
 
@@ -88,7 +88,7 @@ struct ChatSwitcher: View {
     }
 }
 
-/// A card's agent chat in the mate panel: the same transcript, request forms and composer as the mate's.
+/// A card's agent chat in the captain panel: the same transcript, request forms and composer as the captain's.
 struct AgentChatPane: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
@@ -126,8 +126,8 @@ struct AgentChatPane: View {
                         .frame(width: 16, height: 20).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Back to the mate")
-                .accessibilityLabel("Back to the mate")
+                .help("Back to the captain")
+                .accessibilityLabel("Back to the captain")
             }
             ChatSwitcher(board: board, title: card.title)
             Spacer(minLength: 4)

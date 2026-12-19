@@ -391,7 +391,7 @@ final class SubtaskTests: XCTestCase {
         XCTAssertTrue(JSONSerialization.isValidJSONObject(["tools": tools]))
     }
 
-    // MARK: Mate instructions
+    // MARK: Captain instructions
 
     func testSubtasksGuidanceReachesMateAndMinionPromptsOnly() {
         let board = Board(name: "B", columns: Board.personalColumns())

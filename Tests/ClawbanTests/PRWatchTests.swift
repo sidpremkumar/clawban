@@ -1,7 +1,7 @@
 import XCTest
 @testable import Clawban
 
-/// PRs a board's mate or minion watches (`clawban_watch_pr`): which changes are news, when they're told, the message,
+/// PRs a board's captain or minion watches (`clawban_watch_pr`): which changes are news, when they're told, the message,
 /// the tool, and delivery to the right thread.
 @MainActor
 final class PRWatchTests: XCTestCase {
@@ -148,7 +148,7 @@ final class PRWatchTests: XCTestCase {
         XCTAssertTrue(res.text.contains("Watching PR #7"), res.text)
         XCTAssertTrue(res.text.contains("open · review pending · checks passing"), res.text)
         let w = try XCTUnwrap(store.board(b.id)?.prWatches.first)
-        XCTAssertEqual(w.threadID, "mate-1", "The mate that asked hears about it, not the minion")
+        XCTAssertEqual(w.threadID, "mate-1", "The captain that asked hears about it, not the minion")
         XCTAssertEqual(w.lastReported, PRWatchSnapshot(details(checks: .passing)), "Today's state is the baseline")
 
         let list = await r.call(name: "clawban_watch_pr", arguments: [:], context: mate)
@@ -168,7 +168,7 @@ final class PRWatchTests: XCTestCase {
         let r = ToolRouter(store: store, linear: nil, agents: monitor)
         let agent = await r.call(name: "clawban_watch_pr", arguments: ["pr": url, "board": "Security Audit"],
                                  context: ToolContext(t3ThreadID: "some-card-agent"))
-        XCTAssertTrue(agent.isError, "Only the mate or minion")
+        XCTAssertTrue(agent.isError, "Only the captain or minion")
         let vague = await r.call(name: "clawban_watch_pr", arguments: ["pr": "99"], context: ToolContext(t3ThreadID: "mate-1"))
         XCTAssertTrue(vague.isError, vague.text)
         let merged = await r.call(name: "clawban_watch_pr", arguments: ["pr": url], context: ToolContext(t3ThreadID: "mate-1"))
@@ -203,7 +203,7 @@ final class PRWatchTests: XCTestCase {
         return m
     }
 
-    /// The user's case: the mate promised to say when the PR could merge; only the review was pending.
+    /// The user's case: the captain promised to say when the PR could merge; only the review was pending.
     func testMateHearsWhenItsWatchedPRIsReadyToMerge() async throws {
         let (store, b) = board(minion: true)
         let sink = Sink(), clock = Clock()
@@ -223,12 +223,12 @@ final class PRWatchTests: XCTestCase {
         clock.now += 100
         busy.value = true
         await m.deliverWatchedPRs()
-        XCTAssertTrue(sink.sent.isEmpty, "The user is mid-conversation with the mate")
+        XCTAssertTrue(sink.sent.isEmpty, "The user is mid-conversation with the captain")
 
         busy.value = false
         await m.deliverWatchedPRs()
         XCTAssertEqual(sink.sent.count, 1)
-        XCTAssertEqual(sink.sent.first?.0, "mate-1", "The mate that watches it, not the board's minion")
+        XCTAssertEqual(sink.sent.first?.0, "mate-1", "The captain that watches it, not the board's minion")
         let text = try XCTUnwrap(sink.sent.first?.1)
         XCTAssertTrue(text.contains("PR #7 \"Mythos excludes\" (o/r): approved, ready to merge"), text)
         XCTAssertEqual(store.board(b.id)?.prWatches.first?.lastReported, PRWatchSnapshot(after))
@@ -276,11 +276,11 @@ final class PRWatchTests: XCTestCase {
         m.prs.seed([details("merged")])
         await m.deliverWatchedPRs()
         XCTAssertTrue(sink.sent.isEmpty)
-        XCTAssertEqual(store.board(b.id)?.prWatches, [], "A replaced mate's watch and an expired one are dropped")
+        XCTAssertEqual(store.board(b.id)?.prWatches, [], "A replaced captain's watch and an expired one are dropped")
     }
 
     func testCardEventsSkipTheThreadThatWatchesThePR() async throws {
-        // No minion: the mate gets the card's events, and also watches its PR. It hears about the approval once.
+        // No minion: the captain gets the card's events, and also watches its PR. It hears about the approval once.
         let (store, b) = board(minion: false)
         let col = try XCTUnwrap(b.column(for: .inProgress) ?? b.columns.first)
         let card = try XCTUnwrap(store.addCard(title: "Mythos", boardID: b.id, columnID: col.id))
@@ -294,7 +294,7 @@ final class PRWatchTests: XCTestCase {
         m.prDetailsChanged(old: details(), new: details(review: .approved))
         m.flushMateOutbox()
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(sink.sent.count, 1, "Unwatched: the card event goes to the mate")
+        XCTAssertEqual(sink.sent.count, 1, "Unwatched: the card event goes to the captain")
 
         store.updatePRWatches(boardID: b.id) {
             $0.append(PRWatch(url: url, number: 7, threadID: "mate-1", since: clock.now, lastReported: PRWatchSnapshot(details())))

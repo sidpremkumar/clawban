@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// The Shipping Yard's Board chat with the board's own canvas beside it, the way a mission shows its plan beside its
-/// chat: the mate keeps one main canvas current (what's running, what waits on the user, where each mission stands),
+/// chat: the captain keeps one main canvas current (what's running, what waits on the user, where each mission stands),
 /// and the user reads it while they talk. The canvas is on the left, the chat on a resizable rail on the right.
-/// A board without one shows a button that asks the mate to draw it.
+/// A board without one shows a button that asks the captain to draw it.
 struct BoardChatWorkbench: View {
     @Environment(AgentMonitor.self) private var agents
     var board: Board
@@ -45,7 +45,7 @@ struct BoardChatWorkbench: View {
     }
 }
 
-/// The board's main canvas, under a one-line strip with when it was last drawn and a button asking the mate to bring
+/// The board's main canvas, under a one-line strip with when it was last drawn and a button asking the captain to bring
 /// it up to date.
 private struct BoardCanvasPane: View {
     @Environment(AppStore.self) private var store
@@ -90,11 +90,11 @@ private struct BoardCanvasPane: View {
             .help("⌘-click to mention this canvas in the chat")
             Spacer(minLength: 4)
             Button { send(Missions.boardCanvasRequest(board, refresh: true)) } label: {
-                Label("Ask mate to refresh", systemImage: "arrow.triangle.2.circlepath")
+                Label("Ask captain to refresh", systemImage: "arrow.triangle.2.circlepath")
                     .uiFont(size: 11, weight: .medium)
             }
             .buttonStyle(CardButtonStyle())
-            .help("Ask the mate to bring this canvas up to date")
+            .help("Ask the captain to bring this canvas up to date")
         }
         .padding(.horizontal, 12).padding(.vertical, 7)
     }
@@ -103,14 +103,14 @@ private struct BoardCanvasPane: View {
         VStack(spacing: 10) {
             Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 28).foregroundStyle(Theme.textFaint)
             Text("No board canvas yet").uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
-            Text("The mate keeps one page for the whole board here: what's running, what waits on you, where each mission stands.")
+            Text("The captain keeps one page for the whole board here: what's running, what waits on you, where each mission stands.")
                 .uiFont(.callout).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
             Button { send(Missions.boardCanvasRequest(board, refresh: false)) } label: {
                 Label("Make canvas", systemImage: "rectangle.badge.plus").uiFont(size: 12, weight: .medium)
             }
             .buttonStyle(CardButtonStyle())
-            .help("Ask the mate to draw the board's canvas")
+            .help("Ask the captain to draw the board's canvas")
         }
         .padding(30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

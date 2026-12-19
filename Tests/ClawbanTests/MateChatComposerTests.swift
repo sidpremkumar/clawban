@@ -94,7 +94,7 @@ final class MateChatComposerTests: XCTestCase {
         store.matePanelOpen = true
         XCTAssertTrue(store.matePanelOpen)
         store.selectedBoardID = two.id
-        XCTAssertFalse(store.matePanelOpen, "Another board's mate stays closed")
+        XCTAssertFalse(store.matePanelOpen, "Another board's captain stays closed")
         store.selectedBoardID = one.id
         XCTAssertTrue(store.matePanelOpen, "And is still open when you come back")
         store.matePanelOpen = false

@@ -10,9 +10,9 @@ enum DueTodaySettings {
     /// Build the board on its own each day. Off until the user turns it on.
     static var auto: Bool { UserDefaults.standard.bool(forKey: autoKey) }
     static var includeOverdue: Bool { UserDefaults.standard.bool(forKey: overdueKey) }
-    /// Standing instructions for the day board's mate (what to do with the day's tickets).
+    /// Standing instructions for the day board's captain (what to do with the day's tickets).
     static var instructions: String? { MateInstructions.clean(UserDefaults.standard.string(forKey: instructionsKey)) }
-    /// Start a mate on a new day board when there are instructions to give it.
+    /// Start a captain on a new day board when there are instructions to give it.
     static var startMate: Bool {
         UserDefaults.standard.object(forKey: mateKey) == nil ? true : UserDefaults.standard.bool(forKey: mateKey)
     }
@@ -34,8 +34,8 @@ enum DueToday {
         return f
     }()
 
-    /// A new day board: personal columns, the mate instructions given, and the agent project of the most recent
-    /// earlier day board (else the board named "Misc"), so a mate can start without setup.
+    /// A new day board: personal columns, the captain instructions given, and the agent project of the most recent
+    /// earlier day board (else the board named "Misc"), so a captain can start without setup.
     static func newBoard(day: String, includeOverdue: Bool, instructions: String?, inheriting: Board?) -> Board {
         var b = Board(name: boardName(day: day), symbol: "calendar.badge.clock", columns: Board.personalColumns())
         b.icon = .emoji(icon)
@@ -132,7 +132,7 @@ final class DueTodayAutomation {
     @ObservationIgnored var fetchStates: (_ client: LinearClient, _ teamIDs: [String]) async throws -> [String: [LinearState]] = { client, ids in
         try await client.teamStates(teamIDs: ids)
     }
-    /// Starts a mate on a board; replaced in tests.
+    /// Starts a captain on a board; replaced in tests.
     @ObservationIgnored var startMate: ((_ boardID: UUID) async throws -> Void)?
     @ObservationIgnored var today: () -> String = { LinearDates.day(.now) ?? "" }
 
@@ -232,7 +232,7 @@ final class DueTodayAutomation {
             if created, startMateIfNew, DueTodaySettings.startMate, board.mateInstructions != nil,
                board.hasAgentWorkspace, board.mate == nil {
                 do { try await startMate?(board.id) } catch {
-                    lastError = "Built the board, but the mate didn't start: \(error.localizedDescription)"
+                    lastError = "Built the board, but the captain didn't start: \(error.localizedDescription)"
                 }
             }
             return DueToday.Outcome(board: store.board(board.id) ?? board, created: created, added: added.count,

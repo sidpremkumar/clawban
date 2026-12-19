@@ -262,7 +262,7 @@ final class PendingRequestTests: XCTestCase {
         var value: T { get { lock.withLock { _value } } set { lock.withLock { _value = newValue } } }
     }
 
-    // MARK: Mate chat
+    // MARK: Captain chat
 
     private func row(_ type: String, _ payload: [String: Any], status: String = "waiting", id: String = "i") -> T3TurnItemRow {
         T3TurnItemRow(turn_item_id: id, ordinal: 1, type: type, status: status, updated_at: "x", payload_json: json(payload))

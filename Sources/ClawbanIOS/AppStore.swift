@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// The three top-level places. Mate is home: the board mate's chat, which knows about missions, the inbox and the
+/// The three top-level places. Captain is home: the board captain's chat, which knows about missions, the inbox and the
 /// board and shows them inline. Inbox: everything waiting on you. Board: every card in kanban columns.
 enum Screen { case mate, inbox, board }
 
-/// Which mate you're talking to: the board's mate (home), or one mission's mate.
+/// Which captain you're talking to: the board's captain (home), or one mission's mate.
 enum Thread: Hashable {
     case board
     case mission(String)
@@ -34,9 +34,9 @@ final class AppStore {
     var boards = MockData.boards
     var missions = MockData.missions
     var currentBoardID = "clawban"
-    /// The board-wide chat with the mate (not about one mission).
+    /// The board-wide chat with the captain (not about one mission).
     var messages: [String: [ChatMessage]] = ["clawban": MockData.opening]
-    /// Each mission's thread with the mate, keyed by mission ID. Seeded with its status.
+    /// Each mission's thread with the captain, keyed by mission ID. Seeded with its status.
     var missionChats: [String: [ChatMessage]] = [:]
     /// Each card's chat with its agent, keyed by card ID. Seeded with the agent's latest message.
     var cardChats: [String: [ChatMessage]] = [:]
@@ -119,7 +119,7 @@ final class AppStore {
     func back() { withAnimation(.snappy) { _ = path.popLast() } }
     func open(_ item: WorkItem) { push(.card(item.id)) }
 
-    /// Open a mate thread (the board's, or a mission's) on the Mate screen.
+    /// Open a captain thread (the board's, or a mission's) on the Captain screen.
     func openThread(_ thread: Thread) {
         withAnimation(.snappy) {
             path = []
@@ -137,7 +137,7 @@ final class AppStore {
 
     // MARK: Actions
 
-    /// Message the mate in the board chat.
+    /// Message the captain in the board chat.
     func send(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -156,7 +156,7 @@ final class AppStore {
         }
     }
 
-    /// Message the mate in a mission's thread.
+    /// Message the captain in a mission's thread.
     func send(_ text: String, toMission missionID: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -190,7 +190,7 @@ final class AppStore {
         send(choice, toCard: cardID)
     }
 
-    /// Answer the mate's planning decision for a mission: it's recorded as the next owner decision.
+    /// Answer the captain's planning decision for a mission: it's recorded as the next owner decision.
     func decide(_ missionID: String, with choice: String) {
         guard let i = missions.firstIndex(where: { $0.id == missionID }) else { return }
         withAnimation(.snappy) {

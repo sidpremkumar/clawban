@@ -1,17 +1,17 @@
 import Foundation
 
-/// The Shipping Yard (docs/missions.md, "Shipping Yard"): the mate takes the window instead of the board, with every
+/// The Shipping Yard (docs/missions.md, "Shipping Yard"): the captain takes the window instead of the board, with every
 /// mission and agent that's shipping listed on the left. This is the part that says what the person does next there.
 /// Stored as `MatePanelState.fullView` (the view's name before it was the Shipping Yard), so saved state still opens.
 enum ShippingYard {
     static let title = "Shipping Yard"
     static let symbol = "shippingbox.fill"
     /// Help text for the buttons that open it.
-    static let help = "Shipping Yard: the mate takes the window, with every mission and what waits on you (⌥⌘Y)"
+    static let help = "Shipping Yard: the captain takes the window, with every mission and what waits on you (⌥⌘Y)"
 
     /// Sidebar sections that start folded: they hold what's in motion or finished, not what waits on the person (that is
     /// "Up next", and the groups that need the person stay open). The raw value is also the key an open section is kept under.
-    static let foldedSections: Set<String> = ["With the Mate", "Running", "Waiting in Background", "Recently Finished",
+    static let foldedSections: Set<String> = ["With the Captain", "Running", "Waiting in Background", "Recently Finished",
                                               "Recently done"]
 
     /// Whether a sidebar section shows its rows: a folded one only once the person opened it, or when the chat on show

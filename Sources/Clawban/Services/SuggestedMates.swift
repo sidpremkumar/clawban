@@ -1,7 +1,7 @@
 import Foundation
 
 /// The Linear projects the user is a member or the lead of that have no board yet, offered in the sidebar as
-/// "Suggested mates": one click opens New Board for the project with a mate ready to start.
+/// "Suggested captains": one click opens New Board for the project with a captain ready to start.
 @MainActor
 @Observable
 final class SuggestedMates {
@@ -70,7 +70,7 @@ final class SuggestedMates {
     }
 
     /// What New Board starts with for `project`: its first team, and the T3 or Rex workspace of the newest board
-    /// on that team that has one, so the mate can start without setup.
+    /// on that team that has one, so the captain can start without setup.
     static func prefill(
         for project: LinearMyProject,
         boards: [Board],
@@ -88,14 +88,14 @@ final class SuggestedMates {
     }
 }
 
-/// A New Board sheet filled in ahead of time (from a suggested mate).
+/// A New Board sheet filled in ahead of time (from a suggested captain).
 struct BoardPrefill: Identifiable, Hashable {
     var name: String
     var teamID: String
     var projectID: String
     var t3: T3Link?
     var rex: RexWorkspaceLink? = nil
-    /// Start a mate (and minion) once the board is made.
+    /// Start a captain (and minion) once the board is made.
     var startMate: Bool
     var id: String { projectID }
 }

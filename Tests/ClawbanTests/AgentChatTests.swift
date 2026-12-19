@@ -1,13 +1,13 @@
 import XCTest
 @testable import Clawban
 
-/// An agent's chat in its board's mate panel.
+/// An agent's chat in its board's captain panel.
 @MainActor
 final class AgentChatTests: XCTestCase {
     private func makeStore(mate: Bool = true, agent: CardAgent? = CardAgent(threadID: "t", status: .running)) -> (AppStore, Board, Card) {
         let store = AppStore(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent("agent-chat-\(UUID()).json"))
         var board = Board(name: "B", columns: Board.projectColumns())
-        if mate { board.mate = MateLink(threadID: "mate") }
+        if mate { board.mate = MateLink(threadID: "captain") }
         let card = Card(boardID: board.id, columnID: board.columns[0].id, title: "Card", agent: agent)
         store.syncMutate { $0.boards = [board]; $0.cards = [card] }
         return (store, board, card)
@@ -27,7 +27,7 @@ final class AgentChatTests: XCTestCase {
         let (bare, b1, c1) = makeStore(mate: false)
         bare.updateMatePanel(for: b1.id) { $0.fullView = true }
         bare.openAgentChat(cardID: c1.id)
-        XCTAssertTrue(bare.matePanel(for: b1.id).isOpen, "no mate: there is no Shipping Yard to show it in")
+        XCTAssertTrue(bare.matePanel(for: b1.id).isOpen, "no captain: there is no Shipping Yard to show it in")
 
         let (store, b2, c2) = makeStore()
         store.updateMatePanel(for: b2.id) { $0.fullView = true }
@@ -40,7 +40,7 @@ final class AgentChatTests: XCTestCase {
         let (store, board, card) = makeStore()
         let ways: [(String, () -> Void)] = [
             ("closing", { store.matePanelOpen = false }),
-            ("a mate link", { _ = Navigator.open(.mate(board.id), store: store) }),
+            ("a captain link", { _ = Navigator.open(.mate(board.id), store: store) }),
             ("a tab", { store.openMatePanel(for: board.id, tab: .canvas) }),
             ("a mission", { store.updateMatePanel(for: board.id) { $0.select(missionID: UUID()) } }),
             ("the agent is gone", { store.setAgent(nil, for: card.id) }),

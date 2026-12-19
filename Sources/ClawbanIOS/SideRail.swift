@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Navigation down the right edge. It lives in the column some screens (the iPhone Duo's open screen) reserve for
 /// the status bar: below the clock that column is otherwise empty. RootView only shows it when that column exists.
-/// Home: Mate, Inbox, Board, Canvas, Boards, Settings. Deeper in: Back, then that screen's actions.
+/// Home: Captain, Inbox, Board, Canvas, Boards, Settings. Deeper in: Back, then that screen's actions.
 struct SideRail: View {
     @Environment(AppStore.self) private var store
     private static let statusHeight: CGFloat = 170
@@ -29,7 +29,7 @@ struct SideRail: View {
                     RailButton(icon: "checkmark.circle", label: "Approve", tint: Theme.green) { store.approve(card.id) }
                 }
             } else if store.path.isEmpty {
-                RailButton(icon: "sparkles", label: "Mate", selected: store.screen == .mate) { store.go(.mate) }
+                RailButton(icon: "sparkles", label: "Captain", selected: store.screen == .mate) { store.go(.mate) }
                 RailButton(icon: "tray", label: "Inbox", selected: store.screen == .inbox,
                            badge: store.inbox.count) { store.go(.inbox) }
                 RailButton(icon: "rectangle.split.3x1", label: "Board", selected: store.screen == .board) {

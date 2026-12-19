@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The mate chat's text field: an NSTextView so Return sends, Shift+Return adds a line, IME composition is
+/// The captain chat's text field: an NSTextView so Return sends, Shift+Return adds a line, IME composition is
 /// left alone, and pasted or dropped files become attachments.
 struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String

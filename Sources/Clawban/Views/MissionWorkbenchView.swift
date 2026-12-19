@@ -161,7 +161,7 @@ struct MissionWorkbenchView: View {
                 if chatExpanded {
                     Rectangle().fill(Theme.hairline).frame(height: 1)
                     MateConversation(board: board, chat: chat, openCanvas: {},
-                                     who: route.missionMate == nil ? "mate" : "mission mate",
+                                     who: route.missionMate == nil ? "captain" : "mission mate",
                                      mateLink: route.missionMate,
                                      compactCanvases: true)
                         .id(shownLink.threadID)
@@ -212,7 +212,7 @@ struct MissionWorkbenchView: View {
                 Image(systemName: "bubble.left.and.text.bubble.right")
                     .uiFont(size: 10.5)
                     .foregroundStyle(Theme.textDim)
-                Text(route.missionMate == nil ? "Board mate chat" : "Mission mate chat")
+                Text(route.missionMate == nil ? "Board captain chat" : "Mission mate chat")
                     .uiFont(size: 11.5, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 if let preview = latestChatSummary {

@@ -4,7 +4,7 @@ import SwiftUI
 /// The form for one request a thread waits on: a question, an approval or a secret.
 struct RequestForm: View {
     var request: T3PendingRequest
-    /// "mate", "minion" or "agent".
+    /// "captain", "minion" or "agent".
     var who: String
     var maxHeight: CGFloat
     var send: (T3RequestResponse) async throws -> Void

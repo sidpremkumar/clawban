@@ -5,7 +5,7 @@ import Darwin
 ///
 /// Every copy of the app (the release in /Applications, a dev build, a build of another branch) shares the one
 /// store file and the one MCP bridge. Two running at once overwrote each other's saves, which lost missions, and
-/// the mate's tools could reach the copy you weren't looking at. The first copy takes an exclusive `flock` on
+/// the captain's tools could reach the copy you weren't looking at. The first copy takes an exclusive `flock` on
 /// `store.lock` next to the store; a second one finds it held and says so instead of opening the same data.
 ///
 /// The OS drops the lock when the owner exits or crashes, so there is never a stale lock to clean up.

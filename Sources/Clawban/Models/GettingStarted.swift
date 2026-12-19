@@ -39,7 +39,7 @@ enum TourStep: String, CaseIterable, Identifiable {
         switch self {
         case .welcome: "Meet the claw"
         case .board: "A board is a Linear project"
-        case .mate: "Your mate plans with you"
+        case .mate: "Your captain plans with you"
         case .minion: "Your minion runs the board"
         case .mission: "A mission is a big goal"
         case .linear: "Connect Linear"
@@ -60,14 +60,14 @@ enum TourStep: String, CaseIterable, Identifiable {
             ["Each board mirrors one project in Linear.",
              "Every Linear issue is a card. Move a card here and it moves in Linear too."]
         case .mate:
-            ["The mate is an AI that lives on one board. It's the one you talk to.",
+            ["The captain is an AI that lives on one board. It's the one you talk to.",
              "Say what you want. It makes the cards, and asks when it's stuck."]
         case .minion:
-            ["The minion is the mate's helper. It does the boring part.",
-             "It starts an agent on each card, watches them, and only bugs the mate when something needs you."]
+            ["The minion is the captain's helper. It does the boring part.",
+             "It starts an agent on each card, watches them, and only bugs the captain when something needs you."]
         case .mission:
             ["A mission is a goal too big for one card, like \"add dark mode\".",
-             "You and the mate go through these steps, one at a time: \(Self.missionSteps.joined(separator: ", ")).",
+             "You and the captain go through these steps, one at a time: \(Self.missionSteps.joined(separator: ", ")).",
              "Nothing gets built until you say yes."]
         case .linear:
             ["Sign in so your Linear projects show up as boards.",
@@ -84,7 +84,7 @@ enum TourStep: String, CaseIterable, Identifiable {
              "Want new stuff sooner? Join the beta and get every build as soon as it's merged, before it's released."]
         case .finish:
             ["Everything else lives in Settings: look, Linear, agents, notifications.",
-             "Make your first board, and say hi to the mate."]
+             "Make your first board, and say hi to the captain."]
         }
     }
 
@@ -94,8 +94,8 @@ enum TourStep: String, CaseIterable, Identifiable {
     /// What happens in each mission step, one line. No `default`: a new `MissionPhase` must be described here.
     static func whatHappens(in phase: MissionPhase) -> String {
         switch phase {
-        case .proposed: "The mate suggests it."
-        case .planning: "You and the mate talk it through, one question at a time."
+        case .proposed: "The captain suggests it."
+        case .planning: "You and the captain talk it through, one question at a time."
         case .approve: "You read the plan and say yes."
         case .build: "Agents build it, one card each."
         case .checks: "Final checks run. Then it's done."

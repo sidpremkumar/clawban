@@ -11,7 +11,7 @@ struct MateAvatar: View {
     }
 }
 
-/// A mission at a glance (the mate shows these in chat; tap to open its thread): phase and stage, title, a progress bar made of its cards, and what it needs from you.
+/// A mission at a glance (the captain shows these in chat; tap to open its thread): phase and stage, title, a progress bar made of its cards, and what it needs from you.
 struct MissionCard: View {
     @Environment(AppStore.self) private var store
     let mission: Mission

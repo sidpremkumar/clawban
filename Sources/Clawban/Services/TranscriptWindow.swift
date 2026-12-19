@@ -3,7 +3,7 @@ import CoreGraphics
 /// The part of a chat's transcript that is built: its tail, since a minion thread can pass 1,200 items and the
 /// transcript's stack is not lazy (see `MateConversation.transcript`).
 struct TranscriptWindow: Equatable {
-    /// Items built when a chat opens. A board switch or a change of mate builds the window from scratch, and each
+    /// Items built when a chat opens. A board switch or a change of captain builds the window from scratch, and each
     /// item costs a few ms of main thread (markdown, layout): 120 made every switch to a board with a long chat
     /// ~300 ms slower. The chat opens at its bottom, so the older ones weren't on screen anyway.
     static let initial = 30

@@ -1,7 +1,7 @@
 import XCTest
 @testable import Clawban
 
-/// A mission's own mate (docs/missions.md): the prompt, the message board between it and the board's mate, and how the
+/// A mission's own mate (docs/missions.md): the prompt, the message board between it and the board's captain, and how the
 /// mission tools and messages route to it.
 @MainActor
 final class MissionMateTests: XCTestCase {
@@ -24,7 +24,7 @@ final class MissionMateTests: XCTestCase {
     private let offlineMate = ToolContext(t3ThreadID: "mm-offline")
     private let searchMate = ToolContext(t3ThreadID: "mm-search")
 
-    /// A board with a mate, a minion and two open missions, each with its own mate. Returns the missions in order.
+    /// A board with a captain, a minion and two open missions, each with its own mate. Returns the missions in order.
     private func setup(minion: Bool = true) -> (AppStore, Board, ToolRouter, Sent, Mission, Mission) {
         let store = AppStore(fileURL: fileURL)
         let b = store.addBoard(Board(name: "Trailhead", columns: Board.personalColumns()))
@@ -233,7 +233,7 @@ final class MissionMateTests: XCTestCase {
         XCTAssertEqual(note.missionID, a.id)
         XCTAssertEqual(note.text, "Stage 1 is done")
         let msg = try XCTUnwrap(sent.items.last)
-        XCTAssertEqual(msg.thread, "mate-1", "The board's mate gets it, not the minion")
+        XCTAssertEqual(msg.thread, "mate-1", "The board's captain gets it, not the minion")
         XCTAssertTrue(msg.text.contains("Offline mode") && msg.text.contains("Stage 1 is done"), msg.text)
     }
 
@@ -292,7 +292,7 @@ final class MissionMateTests: XCTestCase {
         XCTAssertTrue(blank.isError)
         store.updateMissions(boardID: b.id) { $0[0].mate = nil }
         let noMate = await r.call(name: "clawban_tell_mission_mate", arguments: ["mission": "offline", "text": "hi"], context: boardMate)
-        XCTAssertTrue(noMate.isError, "A mission without a mate is the board mate's to run")
+        XCTAssertTrue(noMate.isError, "A mission without a captain is the board captain's to run")
         XCTAssertNil(store.board(b.id)?.mateMessages)
         XCTAssertTrue(sent.items.isEmpty)
     }
@@ -315,7 +315,7 @@ final class MissionMateTests: XCTestCase {
         XCTAssertEqual(store.board(b.id)?.allMissions.first { $0.id == a.id }?.notes, "new notes")
 
         let start = await r.call(name: "clawban_start_mission", arguments: ["goal": "Something new"], context: offlineMate)
-        XCTAssertTrue(start.isError, "Only the board's mate proposes missions")
+        XCTAssertTrue(start.isError, "Only the board's captain proposes missions")
         let tell = await r.call(name: "clawban_tell_minion", arguments: ["message": "hi"], context: offlineMate)
         XCTAssertTrue(tell.isError, "A mission mate never messages the minion")
     }
@@ -331,7 +331,7 @@ final class MissionMateTests: XCTestCase {
         let minion = ToolContext(t3ThreadID: "minion-1")
         let review = await r.call(name: "clawban_review_plan", arguments: ["mission": s.id.uuidString, "verdict": "pass", "summary": "Looks right"], context: minion)
         XCTAssertFalse(review.isError, review.text)
-        XCTAssertEqual(sent.items.last?.thread, "mm-search", "Not the board's mate")
+        XCTAssertEqual(sent.items.last?.thread, "mm-search", "Not the board's captain")
 
         store.updateMissions(boardID: b.id) { list in
             let i = list.firstIndex { $0.id == a.id }!

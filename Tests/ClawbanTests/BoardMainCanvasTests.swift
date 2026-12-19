@@ -2,7 +2,7 @@ import XCTest
 @testable import Clawban
 
 /// The board chat keeps the board's own canvas beside it (the way a mission shows its plan): which canvas that is,
-/// what the mate is asked for it, and that the choice to hide it is remembered.
+/// what the captain is asked for it, and that the choice to hide it is remembered.
 @MainActor
 final class BoardMainCanvasTests: XCTestCase {
     private func canvas(_ id: String, favorite: Bool? = nil, age: TimeInterval) -> MateCanvas {
@@ -53,8 +53,8 @@ final class BoardMainCanvasTests: XCTestCase {
             let msg = MateUpdates.message(since: 22, board: board, role: role)
             XCTAssertTrue(msg?.contains("sits beside the chat") == true)
         }
-        XCTAssertNil(MateUpdates.message(since: 22, board: board, role: .minion))
-        XCTAssertNil(MateUpdates.message(since: 22, board: board, role: .missionMate(UUID())))
+        XCTAssertTrue(MateUpdates.pending(since: 22, board: board, role: .minion).allSatisfy { $0.version > 23 }, "Only the v24 rename reaches a minion")
+        XCTAssertTrue(MateUpdates.pending(since: 22, board: board, role: .missionMate(UUID())).allSatisfy { $0.version > 23 }, "Only the v24 rename reaches a mission mate")
     }
 
     func testHidingTheCanvasIsRememberedAndOldStateStillLoads() throws {

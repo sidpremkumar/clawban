@@ -1,13 +1,13 @@
 import Foundation
 
-/// A PR a board's mate or minion asked Clawban to watch (`clawban_watch_pr`), card or no card. Clawban polls it with
+/// A PR a board's captain or minion asked Clawban to watch (`clawban_watch_pr`), card or no card. Clawban polls it with
 /// the board's other PRs and messages `threadID` when it changes in a way that matters (`PRWatches.changes`), until
 /// it merges or closes. Kept on the board so a restart (or an app update) neither drops it nor repeats what was told.
 struct PRWatch: Codable, Hashable, Sendable {
     /// Canonical `https://github.com/owner/repo/pull/N`.
     var url: String
     var number: Int
-    /// The mate or minion thread that asked, and that hears about it.
+    /// The captain or minion thread that asked, and that hears about it.
     var threadID: String
     var since: Date
     /// What the watcher promised, in its words ("tell the user when it's ready to merge").
@@ -97,7 +97,7 @@ enum PRWatches {
     /// A PR's state must hold this long before it is told (merges and closes are told at once): right after a push
     /// GitHub briefly reports only the first checks, all green, before the rest register.
     static let settle: TimeInterval = 90
-    /// A message for the mate waits for its chat to go quiet (`InboxActions.isLull`), but no longer than this.
+    /// A message for the captain waits for its chat to go quiet (`InboxActions.isLull`), but no longer than this.
     static let maxHold: TimeInterval = 10 * 60
     /// After a failed send, try again no sooner than this.
     static let retry: TimeInterval = 2 * 60
@@ -137,7 +137,7 @@ enum PRWatches {
     }
 
     /// Whether to tell `changes` now. A final state goes at once; anything else once the PR's details have held for
-    /// `settle`. A message to the board's mate (the user's chat) also waits for a lull in that chat, so it never lands
+    /// `settle`. A message to the board's captain (the user's chat) also waits for a lull in that chat, so it never lands
     /// mid-conversation, unless it has waited `maxHold` already.
     static func isDue(final: Bool, changedAt: Date?, now: Date, toMate: Bool, lull: Bool) -> Bool {
         let age = changedAt.map { now.timeIntervalSince($0) } ?? .infinity

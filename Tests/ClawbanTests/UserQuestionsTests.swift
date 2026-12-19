@@ -68,7 +68,7 @@ final class UserQuestionsTests: XCTestCase {
     }
 }
 
-/// The form shares the mate panel with the transcript and the inbox tray. All of it has to fit, or the last question
+/// The form shares the captain panel with the transcript and the inbox tray. All of it has to fit, or the last question
 /// and Send end up below the window.
 @MainActor
 final class QuestionFormLayoutTests: XCTestCase {

@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// The board's canvases: pages the mate draws in HTML. Shown in the mate panel's Canvas tab and inline in its chat.
+/// The board's canvases: pages the captain draws in HTML. Shown in the captain panel's Canvas tab and inline in its chat.
 struct MateCanvasSurface: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
@@ -9,7 +9,7 @@ struct MateCanvasSurface: View {
     /// The canvas to show; nil picks the board's newest favorite, else its most recently updated canvas.
     var preferredID: String? = nil
     var showsPicker = true
-    /// A part of the canvas was ⌘-clicked. Without it the part is quoted in the board's mate chat.
+    /// A part of the canvas was ⌘-clicked. Without it the part is quoted in the board's captain chat.
     var onPick: ((CanvasPicker.Pick, MateCanvas) -> Void)? = nil
     @State private var chosenID: String?
     @State private var refreshToken = 0
@@ -72,7 +72,7 @@ struct MateCanvasSurface: View {
             VStack(spacing: 10) {
                 Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 28).foregroundStyle(Theme.textFaint)
                 Text("No canvas yet").uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
-                Text("The mate keeps a page here: status, where things are, what's left, diagrams. Ask it to draw one.")
+                Text("The captain keeps a page here: status, where things are, what's left, diagrams. Ask it to draw one.")
                     .uiFont(.callout).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
             }
             .padding(30)
@@ -80,7 +80,7 @@ struct MateCanvasSurface: View {
         }
     }
 
-    /// ⌘-click on a canvas's tab: put the canvas in the board's mate chat.
+    /// ⌘-click on a canvas's tab: put the canvas in the board's captain chat.
     private func mention(_ canvas: MateCanvas) {
         Navigator.ask(quote: CanvasPicker.reference(canvas: canvas.title, version: canvas.version, id: canvas.id),
                       boardID: board.id, store: store)

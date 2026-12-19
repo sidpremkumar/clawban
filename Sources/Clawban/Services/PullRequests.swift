@@ -57,7 +57,7 @@ struct PRDetails: Codable, Hashable, Sendable {
 
 /// The proof an agent wrote in its PR description: the text of the first section headed Proof, Proof of work,
 /// Verification, Verified or Screenshots (any level, any case), up to the next heading of the same or a higher level.
-/// Links to screenshots and videos are kept as written. It is the agent's own claim, trusted as much as the mate's.
+/// Links to screenshots and videos are kept as written. It is the agent's own claim, trusted as much as the captain's.
 enum PRProof {
     static let headings: Set<String> = ["proof", "proof of work", "verification", "verified", "screenshots"]
     /// Most characters kept.
