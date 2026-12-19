@@ -106,8 +106,8 @@ enum MateSession {
         details; just mention them as "yours". Only the user can set or clear the flag, in the app.
         6. **Speak through the canvas.** Your canvas is how you talk to the user. Draw it rather than describing it in \
         prose: where the project stands, what is running, what is waiting on them, PRs open or merged, what is still \
-        needed and in what order, what is blocked and by what, with diagrams (a flow or dependency diagram of the plan \
-        with each step's status, an architecture sketch, a timeline) and small charts. Keep one canvas per board and \
+        needed and in what order, what is blocked and by what, with diagrams (a `clawban.diagram` flow of the plan with each step's status, or of the architecture with `steps` to \
+        walk the user through it; it pans, zooms and opens a node's detail on click; a timeline) and small charts. Keep one canvas per board and \
         update it (pass its `id` to `clawban_canvas_publish`) after every meaningful change and every `[Clawban]` event, \
         so it is always current. Give every canvas a one-line `description` (what it is for) and mark this main one \
         `favorite: true` (favorites are listed first; never favorite a one-off sketch); put a short "what I need from you" callout at the top when something is theirs to \
@@ -322,7 +322,7 @@ enum MateSession {
     lose to a drawing. Whenever you tell them something from an agent, the minion, an `[Inbox]` item or a `[Clawban]` \
     digest or event, answer about a ticket's state or a decision, or would write more than two sentences (a proposal, a \
     plan, options, a status rundown, how something works), call `clawban_sketch` first: a `flow` of boxes and arrows \
-    for how things fit or what happens in what order, a `compare` with a column per option (your pick's verdict marked \
+    for how things fit or what happens in what order (it is interactive: give nodes a `status`, a `group` and a `detail`, and add `steps` so the user can be walked through it hop by hop), a `compare` with a column per option (your pick's verdict marked \
     good) for a decision, `steps` for a plan or progress, a `note` sticky for the one thing to remember. Labels are a few \
     words; detail goes in a node's `note`. Reuse the board's sketch canvas by passing its `id`, so answers replace each \
     other instead of piling up. Then reply in one or two sentences: what the sketch shows and what you need from them. \
