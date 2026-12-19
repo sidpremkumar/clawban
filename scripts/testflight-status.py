@@ -2,7 +2,10 @@
 
 Usage (with the App Store Connect key env exported, see scripts/testflight.sh):
   python3 -I scripts/testflight-status.py <build-number>
-Exits 0 when the build is ready for testers, 1 if Apple rejected it, 2 if it is still processing after 20 minutes.
+    Exits 0 when the build is ready for testers, 1 if Apple rejected it, 2 if it is still processing after 20 minutes.
+  python3 -I scripts/testflight-status.py --next-version <major.minor>
+    Prints the version for the next upload: <major.minor>.<n+1>, where n is the highest patch already uploaded
+    for that major.minor ("1.0" counts as 1.0.0), or <major.minor>.0 when there is none.
 """
 import base64
 import json
@@ -40,7 +43,22 @@ def get(path: str, **query: str) -> dict:
         return json.load(response)
 
 
+def next_version(base: str) -> str:
+    app = get("apps", **{"filter[bundleId]": BUNDLE_ID})["data"][0]["id"]
+    versions = [v["attributes"]["version"] for v in
+                get("preReleaseVersions", **{"filter[app]": app, "limit": "200"})["data"]]
+    patches = []
+    for version in versions:
+        parts = version.split(".")
+        if ".".join(parts[:2]) == base and len(parts) <= 3:
+            patches.append(int(parts[2]) if len(parts) == 3 else 0)
+    return f"{base}.{max(patches) + 1}" if patches else f"{base}.0"
+
+
 def main() -> int:
+    if sys.argv[1] == "--next-version":
+        print(next_version(sys.argv[2]))
+        return 0
     build = sys.argv[1]
     apps = get("apps", **{"filter[bundleId]": BUNDLE_ID})["data"]
     if not apps:
