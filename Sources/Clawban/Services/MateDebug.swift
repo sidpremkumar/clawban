@@ -1,6 +1,6 @@
 import Foundation
 
-/// The "copy debug info" report from the captain chat: what Clawban knows about a board's inbox and its mate/minion
+/// The "copy debug info" report from the captain chat: what Clawban knows about a board's inbox and its captain/minion
 /// threads, as plain text to paste into a bug report. Never includes tokens or keys; chat text is cut short.
 enum MateDebug {
     struct Context {

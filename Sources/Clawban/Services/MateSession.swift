@@ -706,12 +706,12 @@ enum MateSession {
 
     /// The title Clawban gives a mission's own mate thread.
     static func missionMateTitle(_ mission: Mission, board: Board) -> String {
-        "\(MateTitle.marker): \(mission.title) (\(board.name))"
+        "\(MateTitle.missionMarker): \(mission.title) (\(board.name))"
     }
 
-    /// Prompt for the captain that owns one mission. `cards` are the board's cards (to show each stage's card). `handoff` is
+    /// Prompt for the mate that owns one mission. `cards` are the board's cards (to show each stage's card). `handoff` is
     /// for a mission already under way (it was run by the board's captain until now): the prompt then briefs the new
-    /// captain from the mission's phase, decisions, notes, plan and stages.
+    /// mate from the mission's phase, decisions, notes, plan and stages.
     static func missionMatePrompt(for board: Board, mission m: Mission, cards: [Card] = [], handoff: Bool = false) -> String {
         let link = DeepLink.mission(m.id).markdown
         let boardLink = DeepLink.board(board.id).markdown
@@ -782,14 +782,14 @@ enum MateSession {
             l.append("Decisions (the user's words):\n" + m.decisions.map { "- \($0.tag) \($0.question) -> \($0.answer)" }.joined(separator: "\n"))
         }
         if !m.agentDefaults.isEmpty {
-            l.append("Assumed by the captain, not decided by the user:\n" + m.agentDefaults.map { "- \($0)" }.joined(separator: "\n"))
+            l.append("Assumed by the mate, not decided by the user:\n" + m.agentDefaults.map { "- \($0)" }.joined(separator: "\n"))
         }
         if !m.questions.isEmpty {
             l.append("Open questions waiting on the user:\n" + m.questions.map { "- \($0.question)" }.joined(separator: "\n"))
         }
         if let notes = m.notes, !notes.isEmpty { l.append("Working notes:\n\(notes)") }
         if let plan = m.plan, !plan.isEmpty { l.append("Plan: \(plan)") }
-        if let review = m.review { l.append("Plan review: \(review.verdict.label) by the \(review.by): \(review.summary)") }
+        if let review = m.review { l.append("Plan review: \(review.verdict.label) by the \(RunnerName.shown(review.by)): \(review.summary)") }
         l.append(m.canvasID.map { "Canvas id: `\($0)` (reuse it to update the canvas in place)." }
                  ?? "No canvas yet: publish one with `clawban_canvas_publish` {mission, ...} once you are planning.")
         if !m.stages.isEmpty {
@@ -821,7 +821,7 @@ enum MateSession {
             + "already settles enough. Don't open with a question in chat and don't use your question tool on startup."
     }
 
-    /// Starts the captain that owns `missionID` (T3 thread or Rex pane) and records it on the mission. `handoff` is for a
+    /// Starts the mate that owns `missionID` (T3 thread or Rex pane) and records it on the mission. `handoff` is for a
     /// mission already under way: the prompt then carries its phase, decisions, notes, plan and stages, a note goes on
     /// the message board, and the board's captain is told the mission moved to its own mate. A mission that already has a
     /// mate of its own is replaced (the old link is revoked on Rex).

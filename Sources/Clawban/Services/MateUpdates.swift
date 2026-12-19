@@ -109,9 +109,9 @@ enum MateUpdates {
         // An entry a later one repeats (v1's drawing rule, rewritten in v4) is sent once, in its newer place.
         let items = all.enumerated().filter { i, e in !all[(i + 1)...].contains { $0.text.contains(e.text) } }.map(\.element)
         guard !items.isEmpty else { return nil }
-        let who = role == .minion ? "minion" : "captain"
+        let who = role == .minion ? "board's minion" : role.isMissionMate ? "mission's mate" : "board's captain"
         let list = items.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n\n")
-        return "[Clawban] Your instructions as this board's \(who) have been updated. What changed:\n\n" + list
+        return "[Clawban] Your instructions as this \(who) have been updated. What changed:\n\n" + list
             + "\n\nThese replace anything older in your starting instructions. Reply in one line to confirm."
     }
 
@@ -119,15 +119,15 @@ enum MateUpdates {
 
     static let missionMates = """
     **Missions have their own mates.** When the user starts planning a mission (or opens an older one's tab), Clawban \
-    starts a separate captain thread that owns just that mission: the user talks to it in the mission's tab, so your chat \
+    starts a separate mate thread that owns just that mission: the user talks to it in the mission's tab, so your chat \
     stays free for the rest of the board. That mission mate plans and builds its mission and gets the mission's \
     `[Clawban]` events (the plan's review, stage PRs, checks, answers); you no longer drive those missions yourself. It \
     reports to you with `clawban_post_to_board`, which reaches you as `[Clawban] Mission mate for "<title>": ...`: keep \
     track of it on your canvas and tell the user only what is theirs. Write to a mission's mate with \
-    `clawban_tell_mission_mate` {mission, text} (the message board keeps both directions). A mission that has no captain \
+    `clawban_tell_mission_mate` {mission, text} (the message board keeps both directions). A mission that has no mate \
     yet is still yours to run. `clawban_board_status` now summarizes each open mission (phase, whether it waits on the \
     user, whether it has its own mate) and the latest messages on the board. You may still call `clawban_review_plan` \
-    and `clawban_check_result` on a mission that has its own mate, but its captain normally does.
+    and `clawban_check_result` on a mission that has its own mate, but its mate normally does.
     """
 
     // MARK: Version 1
@@ -189,7 +189,7 @@ enum MateUpdates {
 
     static let renamedForCaptainMissionMate = """
     **The board's mate is now its captain.** What your instructions call the board's mate is now the board's **captain**, \
-    and its messages reach you as `[Captain]`. You are still the mate of your mission. The tools keep their names \
+    and its messages reach you as `[Board captain]`. You are still the mate of your mission. The tools keep their names \
     (`clawban_post_to_board`, `clawban_tell_mate`).
     """
 

@@ -129,7 +129,7 @@ final class ToolRouter {
     var localRepos: () -> [LocalRepo] = { LocalRepoDefaults.load() }
     /// Sends a message to a Rex card agent; replaced in tests.
     var rexSend: ((_ agent: CardAgent, _ message: String) async throws -> Void)?
-    /// Sends a message to a Rex coordinator (mate/minion); replaced in tests.
+    /// Sends a message to a Rex coordinator (captain/minion); replaced in tests.
     var rexSendCoordinator: ((_ link: MateLink, _ message: String) async throws -> Void)?
     /// Reads a Rex card agent's live snapshot + recent text output; replaced in tests.
     var rexRead: ((_ agent: CardAgent, _ messages: Int) async throws -> (status: AgentStatus, needsInput: Bool, lines: [String]))?
@@ -545,7 +545,7 @@ final class ToolRouter {
                         "Move cards to In Review when an agent finishes cleanly without opening a PR."],
                     "models": modelsArg,
                     "mate_instructions": str("Standing instructions for this board's captain and minion. Empty string clears them."),
-                    "notify_mate": ["type": "boolean", "description": "Send agent updates to the board's mate/minion."],
+                    "notify_mate": ["type": "boolean", "description": "Send agent updates to the board's captain/minion."],
                     "auto_settle_on_done": ["type": "boolean", "description": "Settle a card's T3 thread when it moves to Done."],
                  ], required: ["board"]),
             tool("clawban_start_mate",
@@ -592,13 +592,13 @@ final class ToolRouter {
                     "board": str("Board id or name. Default: the board open in the app."),
                     "column": str("Column name or role. Default: by the thread's state."),
                     "hands_off": ["type": "boolean", "description":
-                        "true (default): hands-off card (mate/minion leave it alone). false: mate/minion manage the card and hear its updates."],
+                        "true (default): hands-off card (captain/minion leave it alone). false: captain/minion manage the card and hear its updates."],
                     "create_linear_issue": ["type": "boolean", "description":
                         "Linear boards only: create a Linear issue for the card. Default: the board's choice from the "
                         + "app's New/Import T3 Session sheets (on unless the user turned it off)."],
                  ], required: ["thread"]),
             tool("clawban_import_rex_session",
-                 "Import an existing Rex session pane as a card that tracks it (always created with mate/minion excluded). "
+                 "Import an existing Rex session pane as a card that tracks it (always created with captain/minion excluded). "
                  + "Interactive callers only.",
                  [
                     "session_id": str("Rex session ID (session:...)."),
@@ -764,7 +764,7 @@ final class ToolRouter {
                   "include_resolved": ["type": "boolean", "description": "Also list resolved items, newest first."]]),
             tool("clawban_inbox_resolve",
                  "Minion: withdraw one of your own items that no longer needs the user (silently; `answer` is the reason). "
-                 + "Captain (the board's or a mission's): resolve an Inbox item once the user has decided in chat, or answered it "
+                 + "Captain or mate (the board's or a mission's): resolve an Inbox item once the user has decided in chat, or answered it "
                  + "somewhere Clawban shows you (it lists the items still open with the user's messages), or when you settled it yourself: Clawban passes their answer to the minion "
                  + "(as `[User] Re: <summary> — <answer>`) and clears the item. Without answer the item is dismissed "
                  + "(the minion hears \"dismissed\" for decisions and actions).",
@@ -830,7 +830,7 @@ final class ToolRouter {
                   "board": boardArg],
                  required: ["goal"]),
             tool("clawban_mission_ask",
-                 "Captain only: ask the user ONE decision for a mission in its Plan phase, or in Build when the build shows the plan is "
+                 "Captain or mission mate: ask the user ONE decision for a mission in its Plan phase, or in Build when the build shows the plan is "
                  + "wrong (stop that card first; the mission shows Plan again until they answer). It shows in the chat as a card with "
                  + "your options as buttons and a box to reply in their own words; their answer comes back as a "
                  + "[Clawban] message \"Decision D<n>\" and is saved with that number. Give background and a concrete "
@@ -843,7 +843,7 @@ final class ToolRouter {
                   "board": boardArg],
                  required: ["question"]),
             tool("clawban_update_mission",
-                 "Captain only: keep a mission's record current. `agent_defaults` is everything you had to assume and the user "
+                 "Captain or mission mate: keep a mission's record current. `agent_defaults` is everything you had to assume and the user "
                  + "hasn't decided (replaces the list: send it whole; an item you've asked about and got a decision on "
                  + "comes off it). `notes` is your working notes for resuming (replaces them). `add_cards` / `remove_cards` "
                  + "attach cards the board already has to the mission (a card belongs to at most one mission). `decided` "
@@ -869,7 +869,7 @@ final class ToolRouter {
                   "continue": str("The stage to continue to (e.g. \"S4\"), when the user told you in the chat to go on."),
                   "board": boardArg]),
             tool("clawban_submit_plan",
-                 "Captain only: submit a mission's plan for approval once its decisions are in. Each stage becomes one card and one "
+                 "Captain or mission mate: submit a mission's plan for approval once its decisions are in. Each stage becomes one card and one "
                  + "PR, but only when the user approves: until then nothing is created. Clawban asks the board's minion to vet "
                  + "the plan (without a minion, you vet it yourself with clawban_review_plan), and the user sees an approve card "
                  + "with the stages and the verdict. Resubmitting replaces the stages and clears the old verdict. Write each "
@@ -884,7 +884,7 @@ final class ToolRouter {
                   "board": boardArg],
                  required: ["summary", "stages"]),
             tool("clawban_stage_proof",
-                 "Captain only, in a mission's Build phase: record the proof for a stage, what was shown working in the running app "
+                 "Captain or mission mate, in a mission's Build phase: record the proof for a stage, what was shown working in the running app "
                  + "before its PR (the steps run, what was seen, and a screenshot path). Clawban records it on its own from a "
                  + "PR description's `## Proof` section; call this for a stage whose PR has none. Clawban tells "
                  + "you when a stage's PR is up and the user sees on the Build card whether proof is missing. Recording again "
@@ -2369,7 +2369,7 @@ final class ToolRouter {
                 + (c.agent?.lastFinishedAt.map { ", finished \(InboxActions.duration(Date.now.timeIntervalSince($0))) ago" } ?? "")
                 + " \(DeepLink.card(c.id).string)"
         })
-        section("Finished and handed back, yours (mate/minion) before the user's: not shown to the user as their turn "
+        section("Finished and handed back, yours (captain/minion) before the user's: not shown to the user as their turn "
                 + "until you raise it in the Inbox or the nudges run out. Read the agent, then send it on, settle it, "
                 + "move it to Done, or raise what the user must decide", withMate.map { c in
             "\(label(c)) [\(colName(c))]"
@@ -3371,7 +3371,7 @@ final class ToolRouter {
             let raw = (args["mission"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if raw.isEmpty { return own }
             if let named = Missions.find(raw, in: list, live: nil), named.id != own.id {
-                throw ToolError("You are the captain for \"\(own.title)\" only; \"\(named.title)\" has its own mate or the board's captain. "
+                throw ToolError("You are the mate for \"\(own.title)\" only; \"\(named.title)\" has its own mate or the board's captain. "
                                 + "Post to the board with clawban_post_to_board if it concerns that one.")
             }
             return own
@@ -3441,7 +3441,7 @@ final class ToolRouter {
     }
 
     /// `clawban_update_mission`: notes, agent defaults, goal and cards; with nothing to change, the mission.
-    /// Answers the board's captain records for a mission with its own mate are passed on to that captain, the way a tap on
+    /// Answers the board's captain records for a mission with its own mate are passed on to that mate, the way a tap on
     /// the card would be (the Board tab shows every mission's decisions, so the user may answer there).
     private func updateMission(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
         let b = try missionMate(args, context: context, caller: caller, tool: "clawban_update_mission")
@@ -3922,9 +3922,9 @@ final class ToolRouter {
             try await sendCoordinatorMessage(target, "[Board captain] \(body)\n(Reply to the board's captain with clawban_post_to_board; "
                                              + "ask the user with clawban_mission_ask.)")
         } catch {
-            throw ToolError("Saved on the message board, but couldn't reach \"\(m.title)\"'s captain: \(error.localizedDescription).")
+            throw ToolError("Saved on the message board, but couldn't reach \"\(m.title)\"'s mate: \(error.localizedDescription).")
         }
-        return result("Sent to the captain of \"\(m.title)\" and kept on the message board.",
+        return result("Sent to the mate of \"\(m.title)\" and kept on the message board.",
                       ["mission": m.title, "thread_id": target.threadID])
     }
 

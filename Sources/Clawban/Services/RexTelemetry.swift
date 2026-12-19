@@ -208,7 +208,7 @@ final class RexTelemetry: @unchecked Sendable {
         return snap.state
     }
 
-    /// Lull info for a Rex mate/minion (`AgentMonitor.sendInboxDigests` replacement for T3-only `InboxActions.latestRun`).
+    /// Lull info for a Rex captain/minion (`AgentMonitor.sendInboxDigests` replacement for T3-only `InboxActions.latestRun`).
     func latestRun(for link: MateLink) -> InboxActions.LatestRun? {
         guard link.effectiveRuntime == .rex, let rex = link.rex else { return nil }
         if let exit = recordedExit(for: rex.blockID) {

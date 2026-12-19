@@ -1,7 +1,7 @@
 import Foundation
 
-/// Where a mission is in its life. A mission is planned before anything is built (see docs/missions.md): the captain
-/// proposes it, the user starts planning, and the captain asks one decision at a time. Approve, build and the closing
+/// Where a mission is in its life. A mission is planned before anything is built (see docs/missions.md): the mate
+/// proposes it, the user starts planning, and the mate asks one decision at a time. Approve, build and the closing
 /// checks come later; until they exist a mission stays in planning.
 enum MissionPhase: String, Codable, CaseIterable {
     case proposed, planning, approve, build, checks, done, cancelled
@@ -25,7 +25,7 @@ enum MissionPhase: String, Codable, CaseIterable {
     var isOpen: Bool { self != .done && self != .cancelled }
 }
 
-/// How far the captain may go before it stops for the user. Merging and anything outward-facing is always the user's call.
+/// How far the mate may go before it stops for the user. Merging and anything outward-facing is always the user's call.
 enum MissionAutonomy: String, Codable, CaseIterable {
     case pauseEachStage = "pause_each_stage"
     case runToEnd = "run_to_end"
@@ -44,14 +44,14 @@ struct MissionDecision: Codable, Hashable, Identifiable {
     var tag: String { "D\(number)" }
 }
 
-/// A decision the captain is waiting on, shown in the mission's thread as a card the user answers in place.
+/// A decision the mate is waiting on, shown in the mission's thread as a card the user answers in place.
 struct MissionQuestion: Codable, Hashable, Identifiable {
     var id: UUID = UUID()
     var question: String
-    /// Why it matters and a concrete example, the way the captain would explain it to a colleague.
+    /// Why it matters and a concrete example, the way the mate would explain it to a colleague.
     var context: String?
     var options: [String] = []
-    /// The card this blocks, as the captain named it.
+    /// The card this blocks, as the mate named it.
     var blocks: String?
     var askedAt: Date = .now
 }
@@ -65,22 +65,22 @@ struct MissionStage: Codable, Hashable, Identifiable {
     /// The card made from this stage when the user approved the plan.
     var cardID: UUID?
     /// What was shown working in the running app before this stage's PR (steps, what was seen, a screenshot path).
-    /// Recorded by the captain with `clawban_stage_proof`, or taken from the PR description's Proof section (`PRProof`).
+    /// Recorded by the mate with `clawban_stage_proof`, or taken from the PR description's Proof section (`PRProof`).
     /// Optional so older saved missions decode.
     var proof: String?
     var provedAt: Date?
     /// Where `proof` came from: "pr" when Clawban took it from the PR description, "mate" (or nil, older data) when the
-    /// captain recorded it. A proof from the PR follows later edits of the description; the captain's is never overwritten.
+    /// mate recorded it. A proof from the PR follows later edits of the description; the mate's is never overwritten.
     var proofSource: String?
-    /// When Clawban told the captain this stage's PR is up (once per stage), so the checkpoint isn't repeated.
+    /// When Clawban told the mate this stage's PR is up (once per stage), so the checkpoint isn't repeated.
     var checkpointAt: Date?
     /// When the user pressed Continue to start this stage (autonomy: pause after each stage).
     var continuedAt: Date?
-    /// When Clawban told the captain this stage merged and the next stage can start (once per stage).
+    /// When Clawban told the mate this stage merged and the next stage can start (once per stage).
     var mergedNoteAt: Date?
 
     var hasProof: Bool { !(proof ?? "").isEmpty }
-    /// The proof was taken from the PR description rather than recorded by the captain.
+    /// The proof was taken from the PR description rather than recorded by the mate.
     var proofFromPR: Bool { hasProof && proofSource == MissionStage.fromPR }
 
     static let fromPR = "pr"
@@ -136,6 +136,12 @@ enum MissionCheckState: String, Codable {
     case pending, running, passed, failed
 }
 
+/// How a stored `by` ("minion" or "mate") reads to people and agents: the board's mate is the captain now, but saved
+/// missions keep "mate".
+enum RunnerName {
+    static func shown(_ by: String) -> String { by == "mate" ? "captain" : by }
+}
+
 /// One closing check's state and what it found. Run by the board's minion, or the captain when there is none.
 struct MissionCheck: Codable, Hashable, Identifiable {
     var kind: MissionCheckKind
@@ -175,10 +181,10 @@ struct Mission: Codable, Hashable, Identifiable {
     /// A Linear milestone or project the mission follows, by name.
     var milestone: String?
     var decisions: [MissionDecision] = []
-    /// What the captain had to assume. Kept apart from decisions until the user decides them.
+    /// What the mate had to assume. Kept apart from decisions until the user decides them.
     var agentDefaults: [String] = []
     var questions: [MissionQuestion] = []
-    /// The captain's working notes for this mission.
+    /// The mate's working notes for this mission.
     var notes: String?
     /// The submitted plan: a short summary, then the stages that become cards on approval.
     var plan: String?
@@ -199,7 +205,7 @@ struct Mission: Codable, Hashable, Identifiable {
     var syncToLinear: Bool = false
     /// Why sync stopped on its own (the milestone was deleted in Linear), shown until the user turns it on again.
     var linearNote: String?
-    /// The mission's canvas (a `MateCanvas` id on the board): the high-level plan the captain keeps current. The chat
+    /// The mission's canvas (a `MateCanvas` id on the board): the high-level plan the mate keeps current. The chat
     /// shows only a compact list and links to it.
     var canvasID: String?
     /// The mission's own mate: a thread started at Start planning (or handed the mission when its tab first opens) that
@@ -212,7 +218,7 @@ struct Mission: Codable, Hashable, Identifiable {
     var isOpen: Bool { phase.isOpen }
     var isWaitingOnUser: Bool { phase == .proposed || phase == .approve || !questions.isEmpty }
 
-    /// The build found something the plan didn't settle: the captain asked a new decision, so the mission shows Plan again
+    /// The build found something the plan didn't settle: the mate asked a new decision, so the mission shows Plan again
     /// until the user answers. The stored phase stays Build (the cards already exist).
     var isReplanning: Bool { phase == .build && !questions.isEmpty }
     /// The step the stepper highlights.
@@ -441,7 +447,7 @@ enum Missions {
         return i
     }
 
-    /// What Clawban owes the captain about a mission's build right now: a stage's PR just came up, a stage merged and the next
+    /// What Clawban owes the mate about a mission's build right now: a stage's PR just came up, a stage merged and the next
     /// can start, or every stage merged.
     struct BuildNote: Equatable {
         enum Kind: Equatable { case checkpoint(stageID: UUID), merged(stageID: UUID), allMerged }
@@ -456,7 +462,7 @@ enum Missions {
     /// - Checkpoint: a stage's PR is up (its agent isn't mid-run). Pause: stop for the user. Run to the end: record proof and
     ///   tell the user the PR is ready to merge.
     /// - Merged: a stage's card is merged and the next hasn't started. Run to the end: start the next stage now. Pause: only
-    ///   when the user already pressed Continue for it (the captain was told to wait for this merge).
+    ///   when the user already pressed Continue for it (the mate was told to wait for this merge).
     /// - All merged: one note, and the mission moves to Checks.
     /// None while a decision waits on the user. Merging itself is never automated.
     static func buildNotes(board: Board, cards: [Card]) -> [BuildNote] {
@@ -499,7 +505,7 @@ enum Missions {
     // MARK: Proof from the PR
 
     /// Pure: the proofs to take from the stages' PR descriptions, by stage id. A stage with no proof gets its PR's Proof
-    /// section; one whose proof came from the PR gets the section again when the description changed. Proof the captain
+    /// section; one whose proof came from the PR gets the section again when the description changed. Proof the mate
     /// recorded is never replaced. Reads only PR details already fetched (no GitHub calls of its own).
     static func capturedProofs(_ m: Mission, cards: [Card], details: (String) -> PRDetails?) -> [UUID: String] {
         guard m.phase == .build else { return [:] }
@@ -523,9 +529,9 @@ enum Missions {
         return out
     }
 
-    // MARK: Messages to the captain
+    // MARK: Messages to the mate
 
-    /// The proof line of a note to the captain: recorded, taken from the PR, or record it now.
+    /// The proof line of a note to the mate: recorded, taken from the PR, or record it now.
     private static func proofLine(_ stage: MissionStage, tag: String) -> String {
         stage.proofFromPR
             ? "Its proof was taken from the PR description. "
@@ -600,7 +606,7 @@ enum Missions {
 
     /// Every stage merged: the mission moves to Checks, and Clawban asks `runner` (the minion, else the captain) for the sweeps.
     static func allMergedMessage(_ m: Mission, runner: String = "mate") -> String {
-        "[Clawban] Every stage of mission \"\(m.title)\" is merged; it moves to Checks. Clawban has asked the \(runner) "
+        "[Clawban] Every stage of mission \"\(m.title)\" is merged; it moves to Checks. Clawban has asked the \(RunnerName.shown(runner)) "
             + (runner == "mate" ? "(you) " : "")
             + "to run the closing checks: " + closingChecks.joined(separator: " and ").lowercased()
             + " (they are checks, not PRs; don't open cards or PRs for them yourself). "
@@ -663,7 +669,7 @@ enum Missions {
 
     /// Tells the captain what a sweep found (when the minion ran it).
     static func checkResultMessage(_ m: Mission, _ c: MissionCheck) -> String {
-        var s = "[Clawban] The \(c.by ?? "minion") ran the \(c.kind.label.lowercased()) for mission \"\(m.title)\": "
+        var s = "[Clawban] The \(RunnerName.shown(c.by ?? "minion")) ran the \(c.kind.label.lowercased()) for mission \"\(m.title)\": "
             + (c.state == .passed ? "PASS" : "FAIL") + ". \(c.summary)"
         if !c.findings.isEmpty { s += " Findings: " + c.findings.joined(separator: " | ") }
         if c.state == .failed {
@@ -677,7 +683,7 @@ enum Missions {
         return s
     }
 
-    /// Both checks passed: the mission is done. The captain says so in the chat, so the user sees it before the tab goes away.
+    /// Both checks passed: the mission is done. The mate says so in the chat, so the user sees it before the tab goes away.
     static func doneMessage(_ m: Mission) -> String {
         "[Clawban] Mission \"\(m.title)\" is done: both closing checks passed. "
             + m.checks.map { resultLine($0) + "." }.joined(separator: " ")
@@ -697,12 +703,12 @@ enum Missions {
 
     /// The user pressed Run checks again.
     static func rerunMessage(_ m: Mission, runner: String) -> String {
-        "[Clawban] The user pressed Run checks again on mission \"\(m.title)\" (after fixes). Clawban has asked the \(runner) "
+        "[Clawban] The user pressed Run checks again on mission \"\(m.title)\" (after fixes). Clawban has asked the \(RunnerName.shown(runner)) "
             + (runner == "mate" ? "(you) " : "") + "to run both checks again from the start; earlier results are cleared. "
             + "Tell the user they are running."
     }
 
-    /// Tells the captain the user turned a proposal into a plan.
+    /// Tells the mate the user turned a proposal into a plan.
     static func startedMessage(_ m: Mission) -> String {
         "[Clawban] The user started planning mission \"\(m.title)\" (\(m.goal)). Autonomy: \(m.autonomy.label.lowercased()). "
             + "You are in the Plan phase: don't create cards or start agents for it yet. Ask one decision at a time with "
@@ -742,7 +748,7 @@ enum Missions {
         "[Clawban] Decision \(d.tag) on mission \"\(m.title)\" (the user's words): \(d.question) -> \(d.answer)"
     }
 
-    /// A pending question's tag for the captain: Q1, Q2, ... by position.
+    /// A pending question's tag for the mate: Q1, Q2, ... by position.
     static func questionTag(_ index: Int) -> String { "Q\(index + 1)" }
 
     /// The pending question `ref` names: its tag (Q1), its id, or its exact text (case and spacing ignored).
@@ -760,7 +766,7 @@ enum Missions {
     /// on them. The chat hides it from the user's bubble (`MateTranscript.stripInboxNote`).
     static let questionsNoteMarker = "[Clawban] Question cards still waiting"
 
-    /// The mission's pending question cards, appended to the user's message to its captain, so an answer typed in the
+    /// The mission's pending question cards, appended to the user's message to its mate, so an answer typed in the
     /// chat (instead of on the card) clears the card. Empty when none wait.
     static func questionsNote(_ m: Mission) -> String {
         guard !m.questions.isEmpty else { return "" }
@@ -814,7 +820,7 @@ enum Missions {
         }
     }
 
-    /// The first line of the note Clawban appends to what the user sends a captain while a paused mission's Continue waits.
+    /// The first line of the note Clawban appends to what the user sends a mate while a paused mission's Continue waits.
     static let continueNoteMarker = "[Clawban] Missions waiting on Continue"
 
     /// Paused missions waiting on the user's Continue, appended to what the user sends the board's captain (every mission)
@@ -854,7 +860,7 @@ enum Missions {
             + "clawban_tell_mission_mate):\n" + lines.joined(separator: "\n")
     }
 
-    /// The stages as the captain and the reviewer read them.
+    /// The stages as the mate and the reviewer read them.
     static func stageList(_ m: Mission) -> String {
         m.stages.enumerated().map { i, st in "\(Mission.stageTag(i)) \(st.title)" }.joined(separator: "; ")
     }
@@ -877,9 +883,9 @@ enum Missions {
         return s
     }
 
-    /// Tells the captain what the reviewer found.
+    /// Tells the mate what the reviewer found.
     static func reviewMessage(_ m: Mission, _ r: MissionReview) -> String {
-        var s = "[Clawban] The \(r.by) vetted the plan for \"\(m.title)\": \(r.verdict.label). \(r.summary)"
+        var s = "[Clawban] The \(RunnerName.shown(r.by)) vetted the plan for \"\(m.title)\": \(r.verdict.label). \(r.summary)"
         if !r.findings.isEmpty { s += " Findings: " + r.findings.joined(separator: " | ") }
         s += r.verdict == .pass
             ? " The user sees it on the approve card."
@@ -888,7 +894,7 @@ enum Missions {
         return s
     }
 
-    /// Tells the captain the plan is approved and the cards exist.
+    /// Tells the mate the plan is approved and the cards exist.
     static func approvedMessage(_ m: Mission, cards: [Card]) -> String {
         let list = zip(m.stages.indices, cards).map { i, c in "\(Mission.stageTag(i)) \"\(c.title)\" (card \(c.id.uuidString))" }
         var s = "[Clawban] The user approved the plan for mission \"\(m.title)\". Its cards now exist: "
@@ -912,7 +918,7 @@ enum Missions {
         return s + " Resubmit with `clawban_submit_plan` when it's ready."
     }
 
-    /// Clean switching: the captain puts the mission it was on in its notes, then reads the new one.
+    /// Clean switching: the mate puts the mission it was on in its notes, then reads the new one.
     static func focusMessage(_ m: Mission, from old: Mission?) -> String {
         var s = "[Clawban] The user switched to mission \"\(m.title)\" (phase: \(m.phase.label))."
         if let old, old.id != m.id {
@@ -949,7 +955,7 @@ extension AppStore {
                 guard let proofs = found[list[k].id] else { continue }
                 for i in list[k].stages.indices {
                     let st = list[k].stages[i]
-                    // Checked again: the captain may have recorded proof since.
+                    // Checked again: the mate may have recorded proof since.
                     guard let text = proofs[st.id], !st.hasProof || st.proofFromPR else { continue }
                     list[k].stages[i].proof = text
                     list[k].stages[i].provedAt = now
@@ -962,7 +968,7 @@ extension AppStore {
         return changed
     }
 
-    /// The user pressed Continue: marks the stage and returns the message for the captain, or nil when nothing can continue.
+    /// The user pressed Continue: marks the stage and returns the message for the mate, or nil when nothing can continue.
     @discardableResult
     func continueMission(_ missionID: UUID, boardID: UUID) -> String? {
         guard let b = board(boardID), let m = b.allMissions.first(where: { $0.id == missionID }) else { return nil }
@@ -1017,7 +1023,7 @@ extension AppStore {
         return (approved, made)
     }
 
-    /// The user sent the plan back: the mission returns to Plan, keeping its stages for the captain to revise.
+    /// The user sent the plan back: the mission returns to Plan, keeping its stages for the mate to revise.
     @discardableResult
     func keepPlanning(_ missionID: UUID, boardID: UUID) -> Mission? {
         var back: Mission?

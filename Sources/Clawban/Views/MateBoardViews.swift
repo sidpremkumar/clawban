@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The Chat tab under the mission tabs, docked or in the Shipping Yard: the Crew section when it is open, else the
-/// selected tab's tray and conversation. A mission with its own mate shows that captain's chat (the composer talks to it);
+/// selected tab's tray and conversation. A mission with its own mate shows that mate's chat (the composer talks to it);
 /// the Board tab, and a mission still on the board's captain, show the board's captain (`MissionMates.chatRoute`).
 struct MissionChatArea: View {
     @Environment(AppStore.self) private var store
@@ -142,8 +142,8 @@ private struct MateMessageBoardComposer: View {
                 Spacer(minLength: 0)
             }
             HStack(alignment: .bottom, spacing: 6) {
-                TextField(chosen.map { "Write to the \($0.missionID == nil ? "board's captain" : "captain of \"\($0.label)\"")…" }
-                          ?? "No captain to write to", text: $draft, axis: .vertical)
+                TextField(chosen.map { "Write to the \($0.missionID == nil ? "board's captain" : "mate of \"\($0.label)\"")…" }
+                          ?? "No one to write to", text: $draft, axis: .vertical)
                     .textFieldStyle(.roundedBorder).uiFont(size: 12).lineLimit(1...5)
                     .onSubmit { post(to: chosen) }
                 Button("Send") { post(to: chosen) }

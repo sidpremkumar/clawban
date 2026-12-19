@@ -10,7 +10,7 @@ enum MissionMates {
     /// Sends one message to a coordinator; `automated` is for Clawban's own notes (a Rex pane then fails closed while busy).
     typealias Sender = (_ link: MateLink, _ message: String, _ automated: Bool) async throws -> Void
 
-    /// Missions whose captain is being started right now, so a second tap or tab switch never starts two.
+    /// Missions whose mate is being started right now, so a second tap or tab switch never starts two.
     private(set) static var starting: Set<UUID> = []
     /// When a mission's mate last failed to start; a hand-off isn't tried again before `retryAfter`.
     static var failedAt: [UUID: Date] = [:]
@@ -35,7 +35,7 @@ enum MissionMates {
     }
 
     /// The mission, still open, needs its own mate handed to it: it is past the proposal and has none (it was started
-    /// before mission mates, or its captain couldn't start).
+    /// before mission mates, or its mate couldn't start).
     static func needsHandOff(_ m: Mission) -> Bool {
         m.isOpen && m.phase != .proposed && (m.mate?.isSettled ?? true)
     }
@@ -48,7 +48,7 @@ enum MissionMates {
         return true
     }
 
-    /// Starts `missionID`'s captain unless it has one (returned as is). Returns nil when the mission is gone or closed,
+    /// Starts `missionID`'s mate unless it has one (returned as is). Returns nil when the mission is gone or closed,
     /// another start is in flight, or the start failed: the mission then stays with the board's captain and the user
     /// gets one Inbox note.
     @discardableResult
@@ -71,7 +71,7 @@ enum MissionMates {
 
     /// Called when the user opens a mission's tab: a mission started before mission mates gets its own mate, briefed
     /// from its phase, decisions, notes, plan and stages (`handoff: true`). Does nothing for proposals, closed
-    /// missions, missions that already have a captain, and for `retryAfter` after a failed try.
+    /// missions, missions that already have a mate, and for `retryAfter` after a failed try.
     @discardableResult
     static func handOffIfNeeded(boardID: UUID, missionID: UUID, store: AppStore, start: Starter? = nil,
                                 now: Date = .now) async -> MateLink? {
@@ -80,9 +80,9 @@ enum MissionMates {
         return await ensureMate(boardID: boardID, missionID: missionID, store: store, handoff: true, start: start, now: now)
     }
 
-    /// Start planning: the proposal becomes the live mission, gets its own mate (`handoff: false`), and the captain is told
+    /// Start planning: the proposal becomes the live mission, gets its own mate (`handoff: false`), and the mate is told
     /// the user started it; the board's captain gets a one-line note (`boardMateNote`) besides the message-board post. If
-    /// the captain can't start, the board's captain gets the message instead (`fallback`), as before, and no note.
+    /// the mate can't start, the board's captain gets the message instead (`fallback`), as before, and no note.
     static func startPlanning(boardID: UUID, missionID: UUID, store: AppStore, autonomy: MissionAutonomy,
                               start: Starter? = nil, sender: Sender? = nil,
                               fallback: @escaping (String) async -> Void) async {
@@ -121,7 +121,7 @@ enum MissionMates {
         "[Clawban] Mission \"\(m.title)\" started planning with its own mate."
     }
 
-    /// Sends a message about one mission (from its cards in the captain panel) to the mission's own mate, else through
+    /// Sends a message about one mission (from its cards in the mate panel) to the mission's own mate, else through
     /// `fallback` (the board captain's chat). A failed send to the mission's mate falls back too, so nothing is lost.
     static func send(_ message: String, missionID: UUID?, boardID: UUID, store: AppStore, sender: Sender? = nil,
                      fallback: @escaping (String) async -> Void) async {
@@ -136,7 +136,7 @@ enum MissionMates {
     /// The user can't do without knowing: the mission stays with the board's captain. One FYI per mission per session.
     private static func report(_ error: Error, mission m: Mission, boardID: UUID, store: AppStore) {
         guard reported.insert(m.id).inserted else { return }
-        store.addInboxItem(InboxItem(kind: .fyi, summary: "Couldn't start a captain for mission \"\(m.title)\"",
+        store.addInboxItem(InboxItem(kind: .fyi, summary: "Couldn't start a mate for mission \"\(m.title)\"",
                                      detail: "\(error.localizedDescription)\n\nThe board's captain keeps the mission for now. "
                                          + "Opening the mission's tab tries again in a few minutes."), to: boardID)
     }
@@ -150,14 +150,14 @@ enum MissionMates {
 }
 
 extension MissionMates {
-    /// Which conversation a tab of the captain panel's Chat shows (docs/missions.md, "Missions live in the captain chat").
+    /// Which conversation a tab of the mate panel's Chat shows (docs/missions.md, "Missions live in the mate chat").
     enum ChatRoute: Equatable {
         /// The Board tab: the board's captain.
         case board
-        /// A mission with its own mate: that captain's thread, so the composer talks to it.
+        /// A mission with its own mate: that mate's thread, so the composer talks to it.
         case own(MateLink)
         /// A mission still with the board's captain: one from before mission mates (handed over when its tab opens) or
-        /// one whose captain couldn't start. `handingOff` while a hand-off is under way or about to be.
+        /// one whose mate couldn't start. `handingOff` while a hand-off is under way or about to be.
         case boardFallback(handingOff: Bool)
 
         /// The mission mate's link, when the tab shows its own mate.
@@ -173,7 +173,7 @@ extension MissionMates {
         }
     }
 
-    /// The conversation for the selected tab: `mission` nil is the Board tab. A mission with an unsettled captain shows it;
+    /// The conversation for the selected tab: `mission` nil is the Board tab. A mission with an unsettled mate shows it;
     /// otherwise the board's captain, "handing off" while a start is in flight or one was never tried (opening the tab
     /// starts it), and "with board captain" after a failed try (until the tab is opened again after `retryAfter`).
     static func chatRoute(for mission: Mission?, now: Date = .now) -> ChatRoute {
@@ -184,7 +184,7 @@ extension MissionMates {
     }
 }
 
-/// The user's side of a board's message board (`Board.mateMessages`): who they can write to, and sending it. The captain and mates
+/// The user's side of a board's message board (`Board.mateMessages`): who they can write to, and sending it. The mate and mates
 /// post with `clawban_post_to_board` and `clawban_tell_mission_mate`; the user writes from the Crew section.
 @MainActor
 enum MateBoardPost {
@@ -215,7 +215,7 @@ enum MateBoardPost {
         return out
     }
 
-    /// What the captain receives, so it knows the user wrote it on the message board and how to answer.
+    /// What the mate receives, so it knows the user wrote it on the message board and how to answer.
     static func deliveredText(_ body: String, to r: Recipient) -> String {
         let how = r.missionID == nil
             ? "Answer in your chat; reach a mission's mate with clawban_tell_mission_mate."
@@ -235,7 +235,7 @@ enum MateBoardPost {
             try await (sender ?? MissionMates.defaultSender)(r.link, deliveredText(body, to: r), false)
             return nil
         } catch {
-            return "Saved on the board, but couldn't reach \(r.missionID == nil ? "the board's captain" : "\"\(r.label)\"'s captain"): "
+            return "Saved on the board, but couldn't reach \(r.missionID == nil ? "the board's captain" : "\"\(r.label)\"'s mate"): "
                 + error.localizedDescription
         }
     }

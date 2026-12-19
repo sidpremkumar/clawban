@@ -3,6 +3,8 @@ import Foundation
 /// A board's captain thread is titled `[⚓ captain]: <name>`, so it stands out in T3 Code.
 enum MateTitle {
     static let marker = "[⚓ captain]"
+    /// A mission's own mate thread keeps the name mate: `[⚓ mate]: <mission> (<board>)`.
+    static let missionMarker = "[⚓ mate]"
 
     static func isMarked(_ title: String) -> Bool {
         title.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(marker)

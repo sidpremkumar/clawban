@@ -55,13 +55,13 @@ final class MissionWorkbenchTests: XCTestCase {
         dispatcher.dispatch(crate, from: CGPoint(x: 680, y: 300), reduceMotion: true)
         XCTAssertNil(dispatcher.flight)
         XCTAssertEqual(dispatcher.arrivals, 1)
-        XCTAssertEqual(dispatcher.statusNote, "Sent D5 to captain")
+        XCTAssertEqual(dispatcher.statusNote, "Sent D5 to mate")
 
         let approval = MissionCrate(tag: "Approve", summary: "3 stage cards created", kind: .approval)
         dispatcher.dispatch(approval, from: nil, reduceMotion: false)
         XCTAssertNil(dispatcher.flight)
         XCTAssertEqual(dispatcher.arrivals, 2)
-        XCTAssertEqual(dispatcher.statusNote, "Plan approved · sent to captain")
+        XCTAssertEqual(dispatcher.statusNote, "Plan approved · sent to mate")
 
         dispatcher.cancel()
         XCTAssertNil(dispatcher.statusNote)

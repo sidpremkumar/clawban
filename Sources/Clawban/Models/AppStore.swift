@@ -2441,7 +2441,7 @@ final class AppStore {
             ($0.mate?.rex?.sessionID == sessionID && $0.mate?.rex?.blockID == blockID)
                 || ($0.minion?.rex?.sessionID == sessionID && $0.minion?.rex?.blockID == blockID)
         }) {
-            throw T3Error(message: "That Rex pane is already the mate/minion of \"\(mateBoard.name)\".")
+            throw T3Error(message: "That Rex pane is already the captain/minion of \"\(mateBoard.name)\".")
         }
 
         let targetBoard: Board

@@ -185,7 +185,7 @@ final class MissionChatRouteTests: XCTestCase {
         let to = MateBoardPost.recipients(board: store.board(b)!)[1]
         let error = await MateBoardPost.send("Hello", to: to, boardID: b, store: store, sender: { _, _, _ in throw Down() })
         XCTAssertEqual(store.board(b)?.mateMessages?.count, 1)
-        XCTAssertEqual(error, "Saved on the board, but couldn't reach \"Offline mode\"'s captain: T3 is down")
+        XCTAssertEqual(error, "Saved on the board, but couldn't reach \"Offline mode\"'s mate: T3 is down")
     }
 
     func testShortNames() {

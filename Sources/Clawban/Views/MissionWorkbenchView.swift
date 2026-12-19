@@ -3,7 +3,7 @@ import AppKit
 
 /// Full-view split studio for a single Mission (Blueprint canvas on the left, focused Decision Deck + collapsible
 /// mission mate chat on the right, and an overhead gantry claw that delivers locked decisions & approvals to the
-/// Captain Bay).
+/// Mate Bay).
 struct MissionWorkbenchView: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
@@ -127,7 +127,7 @@ struct MissionWorkbenchView: View {
                                      },
                                      send: sendToMission)
                         if !q.options.isEmpty {
-                            Text("Press 1–\(min(q.options.count, 4)) to lock an option, or expand chat below to ask the captain first.")
+                            Text("Press 1–\(min(q.options.count, 4)) to lock an option, or expand chat below to ask the mate first.")
                                 .uiFont(size: 10.5)
                                 .foregroundStyle(Theme.textFaint)
                                 .padding(.horizontal, 2)
@@ -502,7 +502,7 @@ private struct MissionBlueprintPane: View {
                         .buttonStyle(.plain)
                         .popover(isPresented: $showAssumptions, arrowEdge: .bottom) {
                             VStack(alignment: .leading, spacing: 6) {
-                                Text("ASSUMED BY CAPTAIN · NOT YET DECIDED")
+                                Text("ASSUMED BY MATE · NOT YET DECIDED")
                                     .uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
                                 ForEach(mission.agentDefaults, id: \.self) { item in
                                     Text("•  \(item)").uiFont(size: 11.5).foregroundStyle(Theme.text)
@@ -545,7 +545,7 @@ private struct MissionBlueprintPane: View {
                         showMissionInfo = false
                         send(Missions.canvasRequest(mission))
                     } label: {
-                        Label(canvas == nil ? "Ask captain to draw blueprint canvas" : "Ask captain to refresh blueprint",
+                        Label(canvas == nil ? "Ask mate to draw blueprint canvas" : "Ask mate to refresh blueprint",
                               systemImage: "arrow.triangle.2.circlepath")
                             .uiFont(size: 11.5, weight: .medium)
                     }
@@ -678,13 +678,13 @@ private struct MissionCaughtUpCard: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 AgentClaw(working: chat.isActive, color: chat.isActive ? Theme.working : Theme.green, size: 15)
-                Text(chat.isActive ? "Captain is updating the plan…" : "All caught up on decisions")
+                Text(chat.isActive ? "Mate is updating the plan…" : "All caught up on decisions")
                     .uiFont(size: 12.5, weight: .semibold)
                     .foregroundStyle(Theme.text)
             }
             Text(chat.isActive
                  ? "The mission mate is incorporating your locked decisions and preparing the next question or blueprint update."
-                 : "No open decisions right now. Use the chat below to steer the captain or add constraints.")
+                 : "No open decisions right now. Use the chat below to steer the mate or add constraints.")
                 .uiFont(size: 11.5)
                 .foregroundStyle(Theme.textDim)
                 .fixedSize(horizontal: false, vertical: true)
