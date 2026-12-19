@@ -367,7 +367,15 @@ private struct WorkbenchHeader: View {
             }
             .disabled(!AgentOpener.canOpen(mate: mateLink, fallbackLink: chat.snapshot?.link))
 
-            Button(action: close) {
+            // ⌘-click mentions the board in the mission chat (the mission mate can then read its cards and canvases)
+            // instead of going back to it.
+            Button {
+                if NSEvent.modifierFlags.contains(.command) {
+                    Navigator.mention(text: BoardMentions.reference(for: board), boardID: board.id, store: store)
+                } else {
+                    close()
+                }
+            } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "arrow.down.right.and.arrow.up.left").uiFont(size: 10, weight: .semibold)
                     Text("Board").uiFont(size: 11, weight: .medium)
@@ -377,8 +385,9 @@ private struct WorkbenchHeader: View {
                 .background(RoundedRectangle(cornerRadius: 6).fill(Theme.cardHover))
             }
             .buttonStyle(.plain)
+            .modifier(MateMentionHint(active: true, cornerRadius: 6))
             .keyboardShortcut(sidebarVisible ? nil : KeyboardShortcut(.escape, modifiers: []))
-            .help("Back to the board (Esc)")
+            .help("Back to the board (Esc). ⌘-click to mention the board in the chat")
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
     }

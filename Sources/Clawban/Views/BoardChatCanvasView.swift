@@ -48,6 +48,7 @@ struct BoardChatWorkbench: View {
 /// The board's main canvas, under a one-line strip with when it was last drawn and a button asking the mate to bring
 /// it up to date.
 private struct BoardCanvasPane: View {
+    @Environment(AppStore.self) private var store
     var board: Board
     var send: (String) -> Void
 
@@ -68,14 +69,25 @@ private struct BoardCanvasPane: View {
 
     private func strip(_ canvas: MateCanvas) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 11).foregroundStyle(Theme.textDim)
-            Text(canvas.title).uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
-            HStack(spacing: 3) {
-                Text("·  v\(canvas.version)  ·  updated")
-                Text(canvas.updatedAt, style: .relative)
-                Text("ago")
+            // ⌘-click on the title mentions the canvas in the chat beside it.
+            HStack(spacing: 8) {
+                Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 11).foregroundStyle(Theme.textDim)
+                Text(canvas.title).uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
+                HStack(spacing: 3) {
+                    Text("·  v\(canvas.version)  ·  updated")
+                    Text(canvas.updatedAt, style: .relative)
+                    Text("ago")
+                }
+                .uiFont(size: 11).foregroundStyle(Theme.textFaint).lineLimit(1)
             }
-            .uiFont(size: 11).foregroundStyle(Theme.textFaint).lineLimit(1)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                guard NSEvent.modifierFlags.contains(.command) else { return }
+                Navigator.ask(quote: CanvasPicker.reference(canvas: canvas.title, version: canvas.version, id: canvas.id),
+                              boardID: board.id, store: store)
+            }
+            .modifier(MateMentionHint(active: true, cornerRadius: 6))
+            .help("⌘-click to mention this canvas in the chat")
             Spacer(minLength: 4)
             Button { send(Missions.boardCanvasRequest(board, refresh: true)) } label: {
                 Label("Ask mate to refresh", systemImage: "arrow.triangle.2.circlepath")

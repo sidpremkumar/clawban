@@ -22,6 +22,11 @@ final class CanvasPickerTests: XCTestCase {
         XCTAssertEqual(bare, "> On the page above: a <svg> (`div > svg`)")
     }
 
+    func testReferenceNamesTheCanvasByTitleVersionAndID() {
+        XCTAssertEqual(CanvasPicker.reference(canvas: "Board status", version: 13, id: "abc"),
+                       "> About the canvas \"Board status\" (v13, id `abc`)")
+    }
+
     func testInsertPutsTheQuoteOnItsOwnLineAndLeavesRoomForTheQuestion() {
         let empty = CanvasPicker.insert(quote: "> q", into: "", at: nil)
         XCTAssertEqual(empty.text, "> q\n\n")
