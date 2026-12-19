@@ -3,7 +3,7 @@ import SQLite3
 
 /// A thread's queued turns (messages sent while it was busy), read read-only from T3's state database. This is T3's
 /// own queue, so it holds everything waiting on the thread: what the user typed in Clawban or in T3, Clawban's event
-/// messages to a mate, and what a mate or minion sent an agent. Each can be steered in, sent now or taken back.
+/// messages to a captain, and what a captain or minion sent an agent. Each can be steered in, sent now or taken back.
 enum T3QueuedRuns {
     struct Run: Equatable, Identifiable {
         var runID: String
@@ -14,7 +14,7 @@ enum T3QueuedRuns {
 
         var id: String { runID }
 
-        /// One of Clawban's `[Clawban] …` event messages to a mate or minion.
+        /// One of Clawban's `[Clawban] …` event messages to a captain or minion.
         var isClawbanEvent: Bool { text?.hasPrefix("[Clawban]") == true }
     }
 

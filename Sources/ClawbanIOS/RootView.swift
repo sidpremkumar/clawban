@@ -4,8 +4,8 @@ import SwiftUI
 ///
 /// - Screens that reserve a column on the right for the status bar (the iPhone Duo's open screen) get the
 ///   SideRail in that column: below the clock it's otherwise empty, so navigation goes there.
-/// - The main area shows the top of the navigation path (a card), else the current Screen: Mate (home, the board
-///   mate's chat and the missions' threads), Inbox or Board. Mate splits at the middle with the board's canvas
+/// - The main area shows the top of the navigation path (a card), else the current Screen: Captain (home, the board
+///   captain's chat and the missions' threads), Inbox or Board. Captain splits at the middle with the board's canvas
 ///   beside it when the main area is 600pt or wider (landscape); below that it's one column.
 ///
 /// The layout ignores the horizontal safe area and places the rail itself; otherwise the reserved column is a

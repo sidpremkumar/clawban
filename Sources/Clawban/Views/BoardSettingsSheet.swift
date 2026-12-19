@@ -11,7 +11,7 @@ struct BoardSettingsSheet: View {
     @Environment(\.openSettings) private var openSettings
 
     var existing: Board?
-    /// A new board filled in ahead of time (a suggested mate).
+    /// A new board filled in ahead of time (a suggested captain).
     var prefill: BoardPrefill? = nil
 
     enum Kind: String, CaseIterable, Identifiable {
@@ -97,7 +97,7 @@ struct BoardSettingsSheet: View {
     @State private var cardRepoChoice: String?
 
     @State private var saving = false
-    /// Start a mate and minion on the new board once it's made.
+    /// Start a captain and minion on the new board once it's made.
     @State private var startMate = false
 
     private var isNew: Bool { existing == nil }
@@ -175,7 +175,7 @@ struct BoardSettingsSheet: View {
         } message: {
             let currentRuntime = existing.flatMap { store.board($0.id)?.effectiveRuntime }
                 ?? existing?.effectiveRuntime ?? selectedRuntime
-            Text("This board has active agents or a mate on \(currentRuntime == .rex ? "Rex" : "T3 Code"). "
+            Text("This board has active agents or a captain on \(currentRuntime == .rex ? "Rex" : "T3 Code"). "
                  + "Switching runtimes affects new agents only; existing ones stay where they started until settled.")
         }
     }
@@ -281,27 +281,27 @@ struct BoardSettingsSheet: View {
     @ViewBuilder
     private var mateSection: some View {
         let mate = existing.flatMap { store.board($0.id)?.mate }
-        Section(showsRexUI && mate?.effectiveRuntime == .rex ? "Mate" : "Mate thread") {
+        Section(showsRexUI && mate?.effectiveRuntime == .rex ? "Captain" : "Captain thread") {
             LabeledContent(mate?.effectiveRuntime == .rex ? "Pane" : "Thread",
                            value: mate?.rex?.blockID ?? mate?.threadID ?? "None")
-            Toggle("Send agent updates to the mate", isOn: $notifyMate)
+            Toggle("Send agent updates to the captain", isOn: $notifyMate)
                 .disabled(mate == nil)
             Text(mate == nil
                  ? (showsRexUI
-                    ? "A Rex pane or T3 thread becomes the mate when it creates the board or calls clawban_set_mate."
-                    : "A T3 thread becomes the mate when it creates the board or calls clawban_set_mate.")
-                 : "Tells the mate when a card's agent needs input, opens or merges a PR, finishes, or fails.")
+                    ? "A Rex pane or T3 thread becomes the captain when it creates the board or calls clawban_set_mate."
+                    : "A T3 thread becomes the captain when it creates the board or calls clawban_set_mate.")
+                 : "Tells the captain when a card's agent needs input, opens or merges a PR, finishes, or fails.")
                 .uiFont(.caption).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Instructions for this board's mate")
+                Text("Instructions for this board's captain")
                 TextEditor(text: $mateInstructions)
                     .uiFont(size: 12)
                     .frame(minHeight: 80)
                     .scrollContentBackground(.hidden)
                     .padding(4)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                Text("Added to the global instructions in Settings. The mate re-reads them with every status check, "
-                     + "so edits reach a running mate.")
+                Text("Added to the global instructions in Settings. The captain re-reads them with every status check, "
+                     + "so edits reach a running captain.")
                     .uiFont(.caption).foregroundStyle(.secondary)
             }
         }
@@ -338,7 +338,7 @@ struct BoardSettingsSheet: View {
             DatePicker("Due on", selection: $dueDate, displayedComponents: .date)
             Toggle("Include overdue tickets", isOn: $dueOverdue)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Mate instructions (optional)").uiFont(.caption).foregroundStyle(.secondary)
+                Text("Captain instructions (optional)").uiFont(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $dueInstructions)
                     .uiFont(size: 12)
                     .frame(minHeight: 70)
@@ -346,9 +346,9 @@ struct BoardSettingsSheet: View {
                     .padding(4)
                     .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
                 Text(showsRexUI
-                     ? "With instructions and an agent workspace below, a mate starts on the board. Leave it off to inherit "
+                     ? "With instructions and an agent workspace below, a captain starts on the board. Leave it off to inherit "
                        + "the last Due Today (or Misc) board's."
-                     : "With instructions and a T3 project below, a mate starts on the board. Leave the project off to inherit "
+                     : "With instructions and a T3 project below, a captain starts on the board. Leave the project off to inherit "
                        + "the last Due Today (or Misc) board's.")
                     .uiFont(.caption).foregroundStyle(.secondary)
             }
@@ -387,16 +387,16 @@ struct BoardSettingsSheet: View {
     }
 
     private var newMateSection: some View {
-        Section("Mate") {
-            Toggle("Start a mate on the new board", isOn: $startMate)
+        Section("Captain") {
+            Toggle("Start a captain on the new board", isOn: $startMate)
                 .disabled(!useT3)
             Text(useT3
                  ? (showsRexUI && selectedRuntime == .rex
-                    ? "Starts a mate you talk to and a minion that runs the board, in the Rex repo above."
-                    : "Starts a mate you talk to and a minion that runs the board, in the T3 project above.")
+                    ? "Starts a captain you talk to and a minion that runs the board, in the Rex repo above."
+                    : "Starts a captain you talk to and a minion that runs the board, in the T3 project above.")
                  : (showsRexUI
-                    ? "Hand cards to a coding agent workspace above to start a mate."
-                    : "Hand cards to a T3 Code project above to start a mate."))
+                    ? "Hand cards to a coding agent workspace above to start a captain."
+                    : "Hand cards to a T3 Code project above to start a captain."))
                 .uiFont(.caption).foregroundStyle(.secondary)
         }
     }
@@ -459,9 +459,9 @@ struct BoardSettingsSheet: View {
             Toggle(settleTitle, isOn: $settleOnDone)
                 .help(activeRuntime == .rex && showsRexUI
                       ? "Closes a card's Rex pane once the card is in a Done column and its agent has stopped. "
-                        + "Never touches the board's mate pane."
+                        + "Never touches the board's captain pane."
                       : "Files a card's T3 thread away as done once the card is in a Done column and its agent has stopped. "
-                        + "Moving the card out of Done doesn't unsettle it. Never touches the board's mate thread.")
+                        + "Moving the card out of Done doesn't unsettle it. Never touches the board's captain thread.")
                 .accessibilityLabel(settleTitle)
                 .accessibilityValue(settleOnDone ? "On" : "Off")
             Text(activeRuntime == .rex && showsRexUI
@@ -675,7 +675,7 @@ struct BoardSettingsSheet: View {
     private var rexModelsSection: some View {
         Section("Rex CLI & Models") {
             rexRoleRow(title: "Card", role: .card, cli: $rexAgentCLI, model: $rexAgentModel)
-            rexRoleRow(title: "Mate", role: .mate, cli: $rexMateCLI, model: $rexMateModel)
+            rexRoleRow(title: "Captain", role: .mate, cli: $rexMateCLI, model: $rexMateModel)
             rexRoleRow(title: "Minion", role: .minion, cli: $rexMinionCLI, model: $rexMinionModel)
             Text(isNew && kind == .dueDay
                  ? "Left on Use Settings, the board uses Settings defaults or inherits from the last Due Today (or Misc) board."
@@ -1186,16 +1186,16 @@ struct BoardSettingsSheet: View {
         dismiss()
     }
 
-    /// Starts the new board's mate and minion and shows the mate panel. Runs after the sheet closes.
+    /// Starts the new board's captain and minion and shows the captain panel. Runs after the sheet closes.
     private static func startMate(boardID: UUID, store: AppStore) async {
         store.openMatePanel(for: boardID, tab: .chat)
         do {
             let started = try await MateSession.startWithMinion(boardID: boardID, store: store)
             if let e = started.minionError {
-                store.notice = "Started the mate without a minion. Couldn't start the minion: " + e.localizedDescription
+                store.notice = "Started the captain without a minion. Couldn't start the minion: " + e.localizedDescription
             }
         } catch {
-            store.notice = "Made the board, but the mate didn't start: " + error.localizedDescription
+            store.notice = "Made the board, but the captain didn't start: " + error.localizedDescription
         }
     }
 

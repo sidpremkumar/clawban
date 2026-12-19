@@ -53,16 +53,16 @@ nothing. "Bring it into this chat" puts a link to the open PR in the message box
 many PRs and a PR can come up in many buddies. Buddies are listed in the queue sidebar; the chat column's ⋯ menu switches
 between a PR's own chat and any buddy. Removing a buddy only forgets it here: its T3 thread stays in T3 Code.
 
-### Asking another board's mate
+### Asking another board's captain
 
 Type `@` in the chat's message box and a few letters of another board or one of its canvases: the picker offers them next
 to cards and missions and inserts `[Board: Name](clawban://board/<id>)` or `[Canvas: Title](clawban://canvas/<board id>/<canvas id>)`.
 When you've linked a board, the review agent can call `clawban_ask_board_mate` (board, question). Clawban sends the question
-to that board's mate, framed as coming from the review agent, waits up to about 90 seconds for the mate's next reply, and
-hands it back to the agent in the same thread, wrapped as untrusted text. If the mate hasn't answered in time the question is
-still delivered and the answer lands in the mate's own chat. Rex mates can't be read back from here, so the agent is told to
+to that board's captain, framed as coming from the review agent, waits up to about 90 seconds for the captain's next reply, and
+hands it back to the agent in the same thread, wrapped as untrusted text. If the captain hasn't answered in time the question is
+still delivered and the answer lands in the captain's own chat. Rex captains can't be read back from here, so the agent is told to
 look in their chat. For a linked canvas the agent reads it with `clawban_canvas_get` (the canvas link alone is enough).
-Only chats with you can ask: cards, minions and mates don't get the tool.
+Only chats with you can ask: cards, minions and captains don't get the tool.
 
 ## Reviewers
 

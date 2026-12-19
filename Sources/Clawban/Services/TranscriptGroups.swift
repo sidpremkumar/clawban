@@ -46,7 +46,7 @@ enum TranscriptBlock: Identifiable, Equatable {
         case .reasoning: return true
         case .tool(let tool): return tool.page == nil
         case .message(let isUser, let text, let images, let fromAgent):
-            // What the mate and minion tell each other, and items the user brought up, are part of the conversation.
+            // What the captain and minion tell each other, and items the user brought up, are part of the conversation.
             guard isUser, images.isEmpty, let kind = ChatNote.kind(of: text, fromAgent: fromAgent) else { return false }
             return kind == .clawban || kind == .instructions
         case .request, .notice: return false

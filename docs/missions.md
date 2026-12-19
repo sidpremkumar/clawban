@@ -10,14 +10,14 @@ which predates it.
 
 ## The problem
 
-A board has one mate thread, and one thread has one context window. A big job
-such as the security audit fills it, and the mate starts to lose track. A mate
+A board has one captain thread, and one thread has one context window. A big job
+such as the security audit fills it, and the captain starts to lose track. A thread
 that can't hold a big job can't follow it up either: nothing owns the
-follow-up, so it depends on the mate remembering.
+follow-up, so it depends on the captain remembering.
 
 ## The idea: a mission is a slice of the board
 
-The mate belongs to a board, so a mission belongs to a board too. A mission is
+The captain belongs to a board, so a mission belongs to a board too. A mission is
 a goal plus a set of that board's cards. It is done when its cards are done.
 There is no separate checklist: the board's real progress is the mission's
 progress.
@@ -26,41 +26,41 @@ A mission has:
 
 - **Phase**: Plan, Approve, Build or Closing checks.
 - **Goal**: one sentence.
-- **Cards**: the board's cards that make up the work. The mate can add cards to
+- **Cards**: the board's cards that make up the work. The captain can add cards to
   the board for the mission as it goes. A card belongs to at most one mission.
 - **Waiting on**: what the mission is blocked on (a PR review, an answer from
-  you). Clawban watches this and wakes the mate when it changes.
+  you). Clawban watches this and wakes the captain when it changes.
 - **Decisions**: numbered (D1, D2, ...), each tagged *owner decision* (your
-  words) or *agent default*. The mate reads them first, every time. Untagged
+  words) or *agent default*. The captain reads them first, every time. Untagged
   assumptions go to open questions, never into the plan.
 - **Closing checks**: the performance and bug sweeps that must pass before the
   mission is done.
-- **Autonomy**: how much the mate may do without asking.
-- **A thread in the mate chat**: where you talk to the mate about this mission,
+- **Autonomy**: how much the captain may do without asking.
+- **A thread in the captain chat**: where you talk to the captain about this mission,
   and where its updates and questions show up.
 - **A canvas for notes**: each mission is linked to its own Clawban canvas,
-  the same kind boards link today. The mate keeps its working notes there as it
+  the same kind boards link today. The captain keeps its working notes there as it
   goes (goal, waiting on, decisions, what it tried, activity log), and you can
-  read or edit it. You see it as the mission's header and its Details; the mate
+  read or edit it. You see it as the mission's header and its Details; the captain
   resumes from it after a switch.
 
 ## In the chat: one line, and a canvas for the plan
 
-The selected mission sits above the mate chat as one line: phase, title,
+The selected mission sits above the captain chat as one line: phase, title,
 progress, the mission's canvas and Show on board. Its chevron folds the
 mission's cards away (remembered per board); folded, the one thing it needs
 from the user stays in reach (Review plan, Continue S<n>), and decisions the
-mate asks always show. Unfolded it adds the goal, the stage list, and a Details
+captain asks always show. Unfolded it adds the goal, the stage list, and a Details
 disclosure (decisions, assumptions, how it runs, Linear sync).
 
-The big picture lives on the mission's canvas: the mate publishes it with
+The big picture lives on the mission's canvas: the captain publishes it with
 `clawban_canvas_publish {mission}` once planning starts and keeps it current
 (goal, a diagram of the stages, decisions, assumptions, where each stage
-stands). A mission without one shows **Make canvas**, which asks the mate for it.
+stands). A mission without one shows **Make canvas**, which asks the captain for it.
 
 The **Board chat** has the same thing in the Shipping Yard: the board's own canvas
 (the newest favorite that isn't a mission's plan, else the newest) sits beside
-the chat, with when it was last drawn and **Ask mate to refresh**. The mate keeps
+the chat, with when it was last drawn and **Ask captain to refresh**. The captain keeps
 it current after every `[Clawban]` event (MateUpdates v23); a board without one
 shows **Make canvas**. The button in the header hides it (remembered per board).
 
@@ -69,14 +69,14 @@ shows **Make canvas**. The button in the header hides it (remembered per board).
 A board already links to a Linear project, and Linear milestones live inside
 projects. So a Linear milestone maps to a mission, and the milestone's issues
 are the mission's cards. Boards without Linear still get missions, made by the
-mate from the board's own cards, and nothing about a mission ever needs Linear.
+captain from the board's own cards, and nothing about a mission ever needs Linear.
 
 **Mirroring is opt-in, per mission.** A mission writes nothing to Linear until
 the user turns on **Sync to Linear** under its header's Details (off by default, also for
 missions saved before the switch existed). A board without Linear shows no
 switch; a Linear board without a project shows "Pick a Linear project for this
 board to sync missions". Turning it off stops syncing and leaves the milestone
-in Linear as it is. The mate is told the switch exists, and not to manage it.
+in Linear as it is. The captain is told the switch exists, and not to manage it.
 
 What syncs, once on and the mission has reached Build (or Checks or Done):
 
@@ -109,9 +109,9 @@ This copies the workflow Joi built and uses day to day (`system-design`,
 [jthorare/agentic-workflow](https://github.com/jthorare/agentic-workflow)):
 build a big plan, grill it, then build autonomously. A mission has four phases.
 
-1. **Plan.** You talk to the board's mate. When a job is big, it offers a
+1. **Plan.** You talk to the board's captain. When a job is big, it offers a
    mission (`clawban_start_mission`, shown as a confirm card). Nothing is built.
-   The mate asks one decision at a time, with background, a concrete example
+   The captain asks one decision at a time, with background, a concrete example
    and options, and records each answer in your words as **D1, D2, ...**. Every
    number or rule it has to assume is tagged **agent default** and listed as an
    open question until you decide it. No cards exist yet.
@@ -126,7 +126,7 @@ build a big plan, grill it, then build autonomously. A mission has four phases.
 4. **Closing checks.** A performance sweep and a bug sweep. They are checks,
    not PRs. The mission is done when its cards are done **and** both pass.
 
-![The mate proposes a mission](missions/mate-proposes.png)
+![The captain proposes a mission](missions/mate-proposes.png)
 
 ![Planning: one decision at a time, agent defaults kept apart](missions/mate-plan.png)
 
@@ -139,22 +139,22 @@ autonomous contract). Merging, and anything outward-facing, is always your call.
 **When the build finds something new.** Tanner asked how you stay in the loop as
 things are uncovered. Beyond the per-stage checkpoint, a finding that shows the
 plan is wrong (not a style or error-path issue) stops the card and sends the
-mission back to Plan: the mate asks you the new decision in the thread, and the
+mission back to Plan: the captain asks you the new decision in the thread, and the
 mission shows "Plan" again until you answer. Blocking questions never run on a
 guessed default, even under "run to the end".
 
 A mission can start from a Linear project or milestone. Its decisions, plan and
 notes sync to a Linear document so teammates can read them (see open questions).
 
-## Missions live in the mate chat
+## Missions live in the captain chat
 
-The mate chat is where you spend most of your time, so that is where missions
+The captain chat is where you spend most of your time, so that is where missions
 live. Each mission gets its own mate: a T3 thread started when you press Start
-planning, with only that mission in its context. The board's mate stays the
+planning, with only that mission in its context. The board's captain stays the
 overview: it keeps track of every mission and the rest of the board, and talks
 with you about anything else while a mission is running.
 
-A mission's tab shows that mission's own chat, not the board mate's:
+A mission's tab shows that mission's own chat, not the board captain's:
 
 - **A compact header you can fold**: the goal, the phase, the mission's cards
   as status chips and how many are done, the autonomy setting, and Pause and
@@ -164,34 +164,34 @@ A mission's tab shows that mission's own chat, not the board mate's:
   failing. They go to the mission's mate, not the board's.
 - **Questions as cards you answer in place**: a question names the card it
   blocks and offers the likely answers as buttons, plus Reply. Your answer
-  unblocks the mate and is saved as a decision if it is one.
-  Answering by typing in the chat works too: Clawban reminds the mate which
+  unblocks the captain and is saved as a decision if it is one.
+  Answering by typing in the chat works too: Clawban reminds the captain which
   cards still wait, and it records your words (`clawban_update_mission
   {decided}`), which clears the card.
-- **A composer tied to the mission**, so whatever you type goes to its mate.
+- **A composer tied to the mission**, so whatever you type goes to its captain.
 
 ### The message board
 
-Mates talk through a message board per board. A mission's mate posts status,
-hand-offs and questions for the board's mate with `clawban_post_to_board`; the
-board's mate writes to a mission's mate with `clawban_tell_mission_mate`. The
-board's mate hears how missions are going from the board, not from every card
-event. The "Mates" chip opens the board, where you read what the mates said
-and can message any of them.
+The captain and the mates talk through a message board per board. A mission's mate posts status,
+hand-offs and questions for the board's captain with `clawban_post_to_board`; the
+board's captain writes to a mission's mate with `clawban_tell_mission_mate`. The
+board's captain hears how missions are going from the board, not from every card
+event. The "Crew" chip opens the board, where you read what the captain and the mates
+said and can message any of them.
 
 The panel's **Inbox** tab (next to Chat, Minion and Canvas) holds what waits on
 you: agents blocked on an answer, then the minion's decisions, actions and FYIs.
-Its second page, "Message board", is the same board as the "Mates" chip, so it
+Its second page, "Message board", is the same board as the "Crew" chip, so it
 is reachable from any tab, with or without missions. `clawban://board/<id>/inbox`
 and the next bar's "N in the inbox" open this tab.
 
 ### Missions from before mission mates
 
-Missions started on an older build have no mate of their own. They load as
-they were and keep going to the board's mate until you open their tab, which
+Missions started on an older build have no captain of their own. They load as
+they were and keep going to the board's captain until you open their tab, which
 hands the mission to a new mate of its own (briefed with the mission's state).
 While that runs the tab says "handing off…"; if the start fails it says "with
-board mate" and tries again the next time you open the tab, a few minutes
+board captain" and tries again the next time you open the tab, a few minutes
 later.
 
 ### When a mission ends
@@ -202,41 +202,41 @@ the mates of its open missions too, and reopening the board brings them back.
 
 ### What a click opens
 
-Clicking a mission, in the sidebar or as a tab, opens the mate on that
+Clicking a mission, in the sidebar or as a tab, opens the captain on that
 mission's thread. It does not open an agent. Agents stay per card: each card's
-agent is its own T3 thread, which the mate starts and retries. You reach a
+agent is its own T3 thread, which the captain starts and retries. You reach a
 card's agent from the card, or from "Open in T3" on an update row in the
 thread.
 
 ### Shipping Yard
 
-The Shipping Yard is the mate's full-window view (it was called the "full view"). Open it from the
-**Shipping Yard** button in the board's toolbar, the shipping-box button in the docked mate panel's header, or
+The Shipping Yard is the captain's full-window view (it was called the "full view"). Open it from the
+**Shipping Yard** button in the board's toolbar, the shipping-box button in the docked captain panel's header, or
 **⌥⌘Y**; the same button, **Board**, **Show board** or Esc goes back to the board. The toolbar button shows how
 many things wait on you (for example "Shipping Yard · 3", in amber), so it's worth a look from the board.
 
-- **Left (collapsible)**: what to do next, then the mate's threads.
+- **Left (collapsible)**: what to do next, then the captain's threads.
   - **Up next**: the one thing that waits on you, as a button that opens it: "Answer 2 questions" on a
     mission, "Approve the plan", or a card's agent that failed, needs input or handed the work back. "+N more"
     counts the rest. With nothing waiting it says "Nothing waits on you" and how many missions are shipping.
-  - Board chat, the Mates message board, each open mission (the ones waiting on you first) with its progress and
+  - Board chat, the Crew message board, each open mission (the ones waiting on you first) with its progress and
     "asks" / "approve" badge, then the board's agents and recently done missions. Section headers show counts.
     Board and Missions are always open, and so are the groups that need you (Failed, Needs Input, Your Turn, To
-    Review). With the Mate, Running, Waiting in Background, Recently Finished and Recently done fold behind a
+    Review). With the Captain, Running, Waiting in Background, Recently Finished and Recently done fold behind a
     chevron; the chat on show keeps its own group open.
 - Selecting an open mission opens its **workbench** split studio:
   - **Blueprint pane**: a compact decision lock strip (`D1 ✓`, `D2 ✓`, …, active `D# ●`, assumptions, and mission settings) over the mission's full-height live canvas (or a structured goal/decisions draft with a button to draw one).
   - **Action rail (resizable)**: one focused decision at a time with full-width stacked option rows (`1`–`4` keyboard shortcuts, `(Recommended)` badge, collapsible long context), or the Approve / Build / Checks card, plus a collapsible Mission Mate chat drawer at the bottom (which shows compact 1-line blueprint pills instead of duplicating the canvas).
-  - **Claw delivery**: locking a decision or approving the plan dispatches a tagged crate from the option button to the **Mate Bay** in the workbench header using the gantry claw (`CarryingClaw` + `DentedCardShape` + `DoneSpark`).
+  - **Claw delivery**: locking a decision or approving the plan dispatches a tagged crate from the option button to the **Captain Bay** in the workbench header using the gantry claw (`CarryingClaw` + `DentedCardShape` + `DoneSpark`).
 
 The order of "Up next" is `ShippingYard.nextSteps`: mission questions, then plans to approve, then cards in
 the board's own "needs you" order (failed, needs input, your turn).
 
-![Shipping Yard: the mate chat, with missions as threads](missions/mate-home.png)
+![Shipping Yard: the captain chat, with missions as threads](missions/mate-home.png)
 
 ### Docked beside the board
 
-With the board open, the mate panel has a tab per mission at the top. Picking
+With the board open, the captain panel has a tab per mission at the top. Picking
 a mission's tab also filters the board to that mission's cards: the rest fade
 back, and the status row says how many of the mission's cards are done. The
 board's sidebar lists the same missions, and clicking one opens its tab.
@@ -247,9 +247,9 @@ board's sidebar lists the same missions, and clicking one opens its tab.
 
 Each mission has its own mate, so switching is just picking a tab: the board
 filters to that mission's cards and nothing is handed over, so several missions
-can run at once. Only a mission still run by the board's mate (one from before
+can run at once. Only a mission still run by the board's captain (one from before
 mission mates whose hand-off failed) gets the old switch, where the board's
-mate saves where the last mission stands and reads the next one's canvas.
+captain saves where the last mission stands and reads the next one's canvas.
 
 ![Switching missions](missions/switching.png)
 
@@ -260,14 +260,14 @@ mate saves where the last mission stands and reads the next one's canvas.
 - **Linear milestones map to missions**, with their issues as the cards, only
   for missions the user opts in.
 - **Plan first, then build** (from Joi's workflow): decisions, then an
-  approved plan, then cards. The mate starts missions, with a confirm card.
-- **Missions live in the mate chat.** Each mission's tab is its own mate's
+  approved plan, then cards. The captain starts missions, with a confirm card.
+- **Missions live in the captain chat.** Each mission's tab is its own mate's
   chat, with a compact header and its questions answered in place. The plan is
   on the canvas. The board and the canvas are views of the same mission, not
   separate places you have to go.
-- **One mate per mission, plus the board's mate.** A mission's mate starts at
+- **One mate per mission, plus the board's captain.** A mission's mate starts at
   Start planning and is settled 10 minutes after the mission ends. The board's
-  mate is the overview; mates talk through the board's message board. Missions
+  captain is the overview; the captain and mates talk through the board's message board. Missions
   from older builds are handed to their own mate on first tab open.
 - **Ask first by default**: pause after each stage. Merging and anything outward-facing is always the
   user's call, whatever the autonomy setting is.
@@ -279,7 +279,7 @@ badge. They are asked where you are looking, too: the Board tab's chat shows
 each open mission's next waiting decision as the same card, named by its
 mission, with Open mission to jump to its chat. Answering it there goes to the
 mission's own mate, exactly as on the mission's tab. If you answer in your own
-words in the board's chat instead, the board's mate hears which decisions wait
+words in the board's chat instead, the board's captain hears which decisions wait
 (`Missions.boardQuestionsNote`), records the answer with `clawban_update_mission
 {mission, decided}`, and Clawban passes it on to the mission's mate. They also go to the inbox the app already has, with the mission named on
 each item; answering in either place answers both. A finished mission files an item there too, with a link to
@@ -299,7 +299,7 @@ that heard you can clear it:
 - **In a mission mate's chat**: your message carries the board's open
   decisions and actions (the mission's own cards first) and the mission's
   question cards still waiting; the mission mate resolves what you answered.
-- **In the board mate's chat**: the same, for the decisions it already has,
+- **In the board captain's chat**: the same, for the decisions it already has,
   plus every mission's question cards still waiting; one it records is passed
   on to that mission's mate.
 
@@ -310,36 +310,36 @@ taken out of Notification Center.
 ## Your Turn: what to do, and a nudge
 
 The sidebar's "Your Turn" group only says an agent finished and handed the work back (`Board.awaitsUser`). The mission
-and its mate say what to do about it (`YourTurnFocus`):
+and its captain say what to do about it (`YourTurnFocus`):
 
-- In the mate view, cards of missions come first, in mission order, then the rest; within each, the longest wait first.
+- In the captain view, cards of missions come first, in mission order, then the rest; within each, the longest wait first.
   A mission's row shows "N waiting" while any of its cards waits.
-- A row's second line is the stage ("S3"), the summary of the mate's open decision or action about the card, and how
-  long it has waited. With no ask yet it says "waiting for the mate's summary". The finish event tells the mate to make
+- A row's second line is the stage ("S3"), the summary of the captain's open decision or action about the card, and how
+  long it has waited. With no ask yet it says "waiting for the captain's summary". The finish event tells the captain to make
   that summary the one concrete thing the person does next.
 - The person gets their own macOS notification once a card has waited the chosen time (Settings → Notifications:
-  2, 4 (default), 8 or 24 hours) since the mate's ask, or the agent's finish when there is none, then daily, three at
-  most per wait, for up to a week. It stops when the agent runs again, the item is resolved or taken to the mate
+  2, 4 (default), 8 or 24 hours) since the captain's ask, or the agent's finish when there is none, then daily, three at
+  most per wait, for up to a week. It stops when the agent runs again, the item is resolved or taken to the captain
   (`discussedAt`, `userSpokeAt`), or the card moves to Done. Hands-off cards are left alone. What was sent is kept on the
-  agent (`CardAgent.reminder`). This is separate from `Nudger`, which only raises the wait with the mate.
+  agent (`CardAgent.reminder`). This is separate from `Nudger`, which only raises the wait with the captain.
 
 ## Wake-ups
 
 Clawban already polls PRs and watches threads, so the wake-up reuses that: when
 a card of the live mission changes column, its PR merges or gets a review, or a
-milestone moves, Clawban sends the mate an update, the way `clawban_watch_pr`
+milestone moves, Clawban sends the captain an update, the way `clawban_watch_pr`
 does today.
 
 ## Risks
 
-- A mate running unattended can do the wrong thing for hours. The default stays
-  on "ask first", and every action the mate takes on its own is logged on the
+- A captain running unattended can do the wrong thing for hours. The default stays
+  on "ask first", and every action the captain takes on its own is logged on the
   canvas.
-- Resuming from a canvas is only as good as the canvas. The mate has to write
+- Resuming from a canvas is only as good as the canvas. The captain has to write
   state as it goes, not only when it pauses.
 - Held events can pile up on a long-paused mission. Cap them and say so on the
   mission when they overflow.
-- A mate that proposes missions too eagerly is noise. "Not now" should teach it
+- A captain that proposes missions too eagerly is noise. "Not now" should teach it
   to back off for that board.
 
 ## Built so far
@@ -347,19 +347,19 @@ does today.
 Steps 1 to 4 below are built (branch `missions-v1`): the mission model on a
 board, `clawban_start_mission` with the proposal card, the planning thread
 (`clawban_mission_ask` decision cards, numbered D1, D2, ..., and agent defaults
-kept apart via `clawban_update_mission`), and mission tabs in the docked mate
-panel, with clean switching (picking a tab tells the mate).
+kept apart via `clawban_update_mission`), and mission tabs in the docked captain
+panel, with clean switching (picking a tab tells the captain).
 
-Step 3, Approve, is built in a first form. The mate submits the plan with
+Step 3, Approve, is built in a first form. The captain submits the plan with
 `clawban_submit_plan` (a summary and stages, each a full card brief; thin
 briefs are refused, and it waits until no decision is pending). Clawban asks
 the board's minion to vet it cold with `clawban_review_plan`, which reads the
 whole plan and then records one verdict (PASS, NEEDS WORK, BLOCKED) with
-findings; the mate hears it. Without a minion the mate vets it itself. The
+findings; the captain hears it. Without a minion the captain vets it itself. The
 user sees an approve card: the plan, the verdict and findings, the stages
 S1..Sn, the closing checks and how many things are still assumed. **Approve**
 makes one card per stage in To Do, linked to the mission, and moves it to
-Build; the mate is told the card ids, how far to build before stopping, that
+Build; the captain is told the card ids, how far to build before stopping, that
 each PR needs proof in the running app, and never to merge. **Keep planning**
 (with an optional note) sends it back to Plan with its stages kept. A BLOCKED
 verdict disables Approve. The review is one pass, not yet five lenses.
@@ -375,27 +375,27 @@ next heading of the same or a higher level, headings inside code blocks and
 HTML comments ignored, capped at 1500 characters, links kept as written) fills
 the stage's proof when it has none, and is taken again while that proof came
 from the PR and the section's text changes. If the section is later removed or
-emptied, the proof already taken is kept. Proof the mate records with
+emptied, the proof already taken is kept. Proof the captain records with
 `clawban_stage_proof` (for a PR without the section) always wins and is never
 replaced by the PR; recording again also replaces one taken from the PR.
 Capture runs only in Build and reads only the PR description the poll already
-fetched: it is the agent's own claim, trusted like the mate's, and Clawban
+fetched: it is the agent's own claim, trusted like the captain's, and Clawban
 takes no screenshots and runs nothing itself. The checkpoint note says when the
-proof was taken from the PR description, and the mate's mission info marks it
+proof was taken from the PR description, and the captain's mission info marks it
 (`proof_source: pr`). The Build card in the mission tray lists S1..Sn with
 status, proof ("proof", "proof · from PR", or "no proof"; a click shows the
 whole text) and PR number. Stages build on top of each other
 and `clawban_start_agent` has no base branch, so **the next stage never starts
-before the previous stage's PR is merged**. Clawban tells the mate once per
+before the previous stage's PR is merged**. Clawban tells the captain once per
 stage when its PR is up (record proof if missing, tell the user). With *pause
-after each stage* the mate then stops, the Build card offers **Continue to S<n>**
-once the previous PR is up, and the Continue message tells the mate to start the
-next agent only after the previous PR has merged (if it hasn't, the mate says it
+after each stage* the captain then stops, the Build card offers **Continue to S<n>**
+once the previous PR is up, and the Continue message tells the captain to start the
+next agent only after the previous PR has merged (if it hasn't, the captain says it
 is waiting on that merge; if the user already pressed Continue, Clawban tells it
-when the merge lands). With *run to the end* the mate is told once when a stage
+when the merge lands). With *run to the end* the captain is told once when a stage
 has merged and starts the next one then. When every stage is merged the mission
-moves to Checks and the mate is told once. Merging is never automated. If the
-build shows the plan is wrong, the mate stops the card and asks a new decision
+moves to Checks and the captain is told once. Merging is never automated. If the
+build shows the plan is wrong, the captain stops the card and asks a new decision
 with `clawban_mission_ask`; the stepper shows Plan and the Build card says
 "Waiting on your decision" until it is answered. `-demo-build` seeds a mission in
 Build (S1 merged with proof taken from its PR, S2 with its PR open and no
@@ -403,7 +403,7 @@ proof, S3 not started).
 
 **Closing checks.** When every stage is merged the mission moves to Checks and
 each check (performance sweep, bug sweep) is pending. Clawban sends the board's
-minion (the mate when there is no minion) one request, once, and marks both
+minion (the captain when there is no minion) one request, once, and marks both
 running; a failed send is tried again on the next poll without duplicates. The
 request lists the goal, the user's decisions, each stage with its card, PR and
 proof, and what each sweep means: the performance sweep looks at the merged
@@ -412,30 +412,30 @@ work, unbounded lists, memory) and measures in the running app where it can; the
 bug sweep reads every PR's diff together for bugs, edge cases, error paths and
 how the stages fit, and runs the tests. They are checks, not PRs: they never
 open, merge or push anything. The runner calls `clawban_check_result` (minion or
-mate only; Checks phase only): with just `mission` it returns everything the
+captain only; Checks phase only): with just `mission` it returns everything the
 sweeps need, then once per check with `check`, `result` (pass or fail),
-`summary` and `findings`. The mate hears each result a minion records. When both
-pass the mission is done and the mate is told once to say so in the chat; the
+`summary` and `findings`. The captain hears each result a minion records. When both
+pass the mission is done and the captain is told once to say so in the chat; the
 tab goes away, so that message is the user's confirmation. A failed check tells
-the mate to propose fixes to the user: fix work is new cards the mate adds with
+the captain to propose fixes to the user: fix work is new cards the captain adds with
 `clawban_add_cards` and attaches with `clawban_update_mission` add_cards, and
 merging them is the user's call. The Checks card shows each check's state
 (Running…, PASS, FAIL), summary, findings and who ran it. **Run checks again**
 (after fix cards merge) clears both results and sends the request again;
 **Finish anyway** (shown only while a check failed or is unfinished, with a
-confirmation) closes the mission and tells the mate, which confirms it to the
+confirmation) closes the mission and tells the captain, which confirms it to the
 user. `-demo-checks` seeds a mission in Checks (stages merged, performance
 passed with two findings, bug sweep failed with three).
 
-**Board filter and Shipping Yard.** In a mission's header in the mate panel, **Show on
+**Board filter and Shipping Yard.** In a mission's header in the captain panel, **Show on
 board** makes the board show only that mission's cards; the status row under the
 toolbar then shows a chip "Mission: <title> · N cards, D done" and its ✕ (or
 **Showing on board** in the header) turns the filter off. The filter follows you
 when you switch to another mission's tab; the Board tab, or the mission
 finishing or being cancelled, clears it. The **Shipping Yard** (see above) covers
-the board with the mate: the toolbar's Shipping Yard button, ⌥⌘Y or the docked
+the board with the captain: the toolbar's Shipping Yard button, ⌥⌘Y or the docked
 panel's shipping-box button open it. Esc (also from the composer), **Show board**,
-the header button, the Shipping Yard button again or the toolbar Mate button go
+the header button, the Shipping Yard button again or the toolbar Captain button go
 back to the board with the docked panel as it was.
 
 **Linear milestones (opt-in).** Built as described under "Linear" above: the
@@ -449,7 +449,7 @@ MCP server, so an MCP reply it can't read is treated as unknown, never as a
 deleted milestone or a cleared issue. `-demo -demo-missions-linear` makes
 Trailhead a Linear board with a project and a synced Build mission.
 
-The mate prompt teaches all of it (`MateUpdates` v15). Not built yet: the
+The captain prompt teaches all of it (`MateUpdates` v15). Not built yet: the
 five-lens review and starting a mission from an existing Linear project or
 milestone. Proof capture is built in the form above: from the PR description's
 Proof section only, with no screenshots or app runs of Clawban's own. `-demo -demo-missions` seeds Trailhead with three missions to
@@ -464,10 +464,10 @@ start in the Shipping Yard.
 2. `clawban_start_mission` and the confirm card; the planning thread with
    decision cards answered in place.
 3. Approve step: the five-lens review, then creating the cards.
-4. Mission threads in the mate chat: tabs when docked, a pinned header with
+4. Mission threads in the captain chat: tabs when docked, a pinned header with
    the phase, updates as rows.
 5. The Shipping Yard, and filtering the board to one mission.
-6. The canvas behind each thread, written by the mate, and the switch.
+6. The canvas behind each thread, written by the captain, and the switch.
 7. Build: proof before each PR, pause per stage, wake-ups on PR changes.
 8. Closing checks (built), then Linear milestone sync (built, opt-in).
 
@@ -480,7 +480,7 @@ run in parallel), and a token and time budget per card.
 
 - Should a card be able to belong to two missions? This doc says no.
 - When a Linear milestone gains an issue, does the card join the mission on its
-  own, or does the mate ask?
+  own, or does the captain ask?
 - What happens to a mission's cards when the mission is cancelled?
 - Should the Shipping Yard be the default when you open a board that has missions,
   or should the board stay the default?
@@ -489,5 +489,5 @@ run in parallel), and a token and time budget per card.
   works for more than one person.
 - **Mission mates and the message board** (now built, see "The message
   board"): should mission mates be able to talk to each other directly, not
-  only through the board's mate? And how much of the board should a human see
+  only through the board's captain? And how much of the board should a human see
   by default?

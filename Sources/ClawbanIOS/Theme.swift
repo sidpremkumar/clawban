@@ -74,7 +74,7 @@ extension View {
     }
 }
 
-/// A chat message: yours on the right in blue, the mate's or agent's on the left.
+/// A chat message: yours on the right in blue, the captain's or agent's on the left.
 struct ChatBubble: View {
     let message: ChatMessage
 

@@ -1,12 +1,12 @@
 import Foundation
 
-/// A board's mate: one T3 thread that plans and coordinates the board through the Clawban MCP tools.
+/// A board's captain: one T3 thread that plans and coordinates the board through the Clawban MCP tools.
 @MainActor
 enum MateSession {
-    /// Who a prompt is for. A board has a mate; it may also have a minion that runs it day to day.
+    /// Who a prompt is for. A board has a captain; it may also have a minion that runs it day to day.
     enum Role: Equatable {
         case mate, mateWithMinion, minion
-        /// The mate that owns one mission (its id): it plans and builds that mission only and reports to the board's mate.
+        /// The captain that owns one mission (its id): it plans and builds that mission only and reports to the board's captain.
         case missionMate(UUID)
 
         var isMissionMate: Bool { if case .missionMate = self { return true } else { return false } }
@@ -30,14 +30,14 @@ enum MateSession {
         let intro: String
         switch role {
         case .mate:
-            intro = "You are the **mate** (coordinator) for the Clawban board \"\(board.name)\" (board id \(board.id.uuidString))."
+            intro = "You are the **captain** (coordinator) for the Clawban board \"\(board.name)\" (board id \(board.id.uuidString))."
         case .mateWithMinion:
-            intro = "You are the **mate** for the Clawban board \"\(board.name)\" (board id \(board.id.uuidString)): the one "
+            intro = "You are the **captain** for the Clawban board \"\(board.name)\" (board id \(board.id.uuidString)): the one "
                 + "the user talks to. A second thread, the board's **minion**, runs the board day to day; see \"You and your minion\"."
         case .minion:
             intro = "You are the **minion** for the Clawban board \"\(board.name)\" (board id \(board.id.uuidString)): you run "
-                + "the board day to day. The user doesn't read your thread; they talk to the board's **mate**, and you reach "
-                + "them through their Inbox; see \"You and the mate\"."
+                + "the board day to day. The user doesn't read your thread; they talk to the board's **captain**, and you reach "
+                + "them through their Inbox; see \"You and the captain\"."
         case .missionMate:
             intro = ""  // answered by `missionMatePrompt` above
         }
@@ -70,7 +70,7 @@ enum MateSession {
         or in its description. Card agents can call it too.
         - `clawban_grafana_datasources`, `clawban_grafana_query` {datasource, expr|sql, range?}: Grafana as a data source for the canvas.
         - `clawban_tell_mate` {message, kind?, summary?, card?, options?, pick?} (minion only): put an item in the \
-        user's Inbox. `clawban_tell_minion` {message} (mate only): message the board's minion, when it has one.
+        user's Inbox. `clawban_tell_minion` {message} (captain only): message the board's minion, when it has one.
         - `clawban_watch_pr` {pr, why?, stop?}: have Clawban message you when a PR changes (approved, checks, conflicts, \
         ready to merge, merged, closed); see "Watch the PRs you promise to follow" below.
         - `clawban_inbox` {board, include_resolved?}: the board's Inbox items. `clawban_inbox_resolve` {item, answer?} \
@@ -146,7 +146,7 @@ enum MateSession {
             4. Clawban messages you (lines starting with `[Clawban]`) when a card's agent needs input, opens a PR, has a \
             PR merged, finishes, fails, or when a PR's checks turn green or start failing. Respond to each: read the agent \
             with `clawban_read_agent`, then follow up with `clawban_send_to_agent` if it needs feedback. **Never answer an \
-            agent's question to the user.** When an agent asks the user something, Clawban sends it to the mate, who \
+            agent's question to the user.** When an agent asks the user something, Clawban sends it to the captain, who \
             asks the user and passes their answer on: don't file it in the Inbox; note it on the canvas and move on. \(minionLeavesMateAnswers) `clawban_send_to_agent` refuses while an agent waits on the user. Once they answer, \
             Clawban messages you what they said: update the board and canvas if it changes anything. \(outsideSignals)
             **Subtasks.** \(subtasksGuidance)
@@ -171,13 +171,13 @@ enum MateSession {
 
     /// How the minion reaches the user: items in their Inbox. Part of the minion's item 3; `MateUpdates` v4.
     static let minionAndMate = """
-        **You and the mate.** You don't talk to the user. When they need to know, decide or do something (a question \
+        **You and the captain.** You don't talk to the user. When they need to know, decide or do something (a question \
         you'd otherwise be guessing on, a choice between approaches, a costly or irreversible step, a chunk of work \
         they asked for that's done, a blocker), call `clawban_tell_mate`: it puts an item in the user's Inbox (in \
-        Clawban's mate panel, with a notification for decisions and actions). Send one item per decision, with \
+        Clawban's captain panel, with a notification for decisions and actions). Send one item per decision, with \
         `kind` (`decision`, `action` or `fyi`), a one-line `summary`, the `card`, the `options` and your `pick`, so the \
         user can answer in one click. \(minionNoAskTool) Use `fyi` only for what's really worth knowing. The user's answers arrive as \
-        `[User] Re: …` (or, when the mate settled it, `[Mate] Re: …`) messages: act on them. The mate may also pass on the user's direction as `[Mate]` \
+        `[User] Re: …` (or, when the captain settled it, `[Captain] Re: …`) messages: act on them. The captain may also pass on the user's direction as `[Captain]` \
         messages: do what those ask. `clawban_notify_user` is refused for you. Don't ask what you can find out yourself \
         (read the board, the agent, the canvas, the Linear issue) or about small reversible choices: pick the sensible \
         default and carry on. Clawban itself notifies the user when an agent needs their input and when a PR is green \
@@ -187,28 +187,28 @@ enum MateSession {
         \(inboxWriting)
         """
 
-    /// The mate keeps the minion from raising what it's already handling with the user. `MateUpdates` v14.
+    /// The captain keeps the minion from raising what it's already handling with the user. `MateUpdates` v14.
     static let mateSaysWhatItHandles = "When you act on a card yourself (steer its agent, or take a decision about it "
         + "to the user), tell the minion in one line with `clawban_tell_minion` so it doesn't raise the same thing in the "
         + "Inbox. New Inbox items can also arrive at the end of the user's message, after a `[Clawban] Also new in the "
         + "Inbox` line: answer the user first, then triage them as usual."
 
-    /// A user-facing mate hears an agent's answer to what it asked, even when the card's events go elsewhere. `MateUpdates` v21.
+    /// A user-facing captain hears an agent's answer to what it asked, even when the card's events go elsewhere. `MateUpdates` v21.
     static let answersToYourMessages = "**Answers to what you ask agents come back to you.** When you message a card's "
         + "agent with `clawban_send_to_agent` and that card's events go to another thread (the minion, or a mission's "
-        + "mate), Clawban still tells you when the agent's run ends: `[Clawban] … agent answered the message you sent "
+        + "captain), Clawban still tells you when the agent's run ends: `[Clawban] … agent answered the message you sent "
         + "it`. Bring that answer to the user, the way you told them you would; it won't reach them otherwise."
 
-    /// The minion leaves the mate's own questions to the mate. `MateUpdates` v21.
-    static let minionLeavesMateAnswers = "When the mate messaged an agent itself, Clawban gives the mate that agent's "
-        + "answer too, and your `[Clawban]` line says so: the mate brings it to the user, so don't file it in the Inbox."
+    /// The minion leaves the captain's own questions to the captain. `MateUpdates` v21.
+    static let minionLeavesMateAnswers = "When the captain messaged an agent itself, Clawban gives the captain that agent's "
+        + "answer too, and your `[Clawban]` line says so: the captain brings it to the user, so don't file it in the Inbox."
 
-    /// The minion doesn't file what the mate is already handling. `MateUpdates` v14.
-    static let minionSkipsWhatMateHandles = "Before you file an item, check that the mate isn't already on it: if a "
-        + "`[Mate]` message says it's handling that card or question with the user, don't file it; act on what the mate "
+    /// The minion doesn't file what the captain is already handling. `MateUpdates` v14.
+    static let minionSkipsWhatMateHandles = "Before you file an item, check that the captain isn't already on it: if a "
+        + "`[Captain]` message says it's handling that card or question with the user, don't file it; act on what the captain "
         + "said, and only file something new that comes up."
 
-    /// Context a user-facing mate posts before every decision question, so the user can answer cold. `MateUpdates` v22.
+    /// Context a user-facing captain posts before every decision question, so the user can answer cold. `MateUpdates` v22.
     static let decisionBrief = """
         **Brief the user before every decision question.** The user is switching in cold (from a notification or \
         another task) and should be able to answer from what you show them without opening the card, the agent's \
@@ -224,7 +224,7 @@ enum MateSession {
         whenever you bring up an Inbox item from the minion.
         """
 
-    /// How a user-facing mate asks for a decision: a short brief first, then a picker in its chat. `MateUpdates` v11, v22.
+    /// How a user-facing captain asks for a decision: a short brief first, then a picker in its chat. `MateUpdates` v11, v22.
     static let askWithOptions = """
         **Ask with options to pick from.** When the user has to decide or choose (between approaches, which cards or \
         repos, whether to go ahead), ask with your built-in question tool (`AskUserQuestion`, or `request_user_input` \
@@ -257,14 +257,14 @@ enum MateSession {
         already waiting: **read the Inbox first** with `clawban_inbox` {include_resolved: true} (what's open, and how the \
         user answered earlier items) before you send, and again when you pick up after a pause. When an item no longer \
         needs the user (it got settled or fixed), take it back with `clawban_inbox_resolve` {item, answer: why}. If the \
-        mate could settle it from what the user has already said, still send it: the mate \
+        captain could settle it from what the user has already said, still send it: the captain \
         triages the Inbox and answers what it can.
         """
 
-    /// What the mate does with new Inbox items. `MateUpdates` v5.
+    /// What the captain does with new Inbox items. `MateUpdates` v5.
     nonisolated static func inboxTriage(inboxLink: String) -> String {
         "Triage them now: the user is notified about an item only once you finish reviewing it and leave it open. Read an item's details with `clawban_inbox` when the summary isn't enough. Settle what you can "
-            + "yourself with `clawban_inbox_resolve` {item, answer, by: \"mate\"} (omit `answer` to dismiss an FYI): FYIs, "
+            + "yourself with `clawban_inbox_resolve` {item, answer, by: \"captain\"} (omit `answer` to dismiss an FYI): FYIs, "
             + "and decisions the user's standing instructions or what they've already told you cover, or where the "
             + "minion's pick is a small, reversible choice. Leave for the user: anything about money, merging, "
             + "production, deleting or other irreversible steps, a real preference you can't know, and every `action` item "
@@ -278,9 +278,9 @@ enum MateSession {
             + "page, one card per item, if there are more than one."
     }
 
-    /// How a mate with a minion handles the user's Inbox. Part of its item 3; `MateUpdates` v4.
+    /// How a captain with a minion handles the user's Inbox. Part of its item 3; `MateUpdates` v4.
     static let mateInbox = "The minion doesn't message you: when the user may need to know, decide or do something, it "
-        + "puts an item in their **Inbox** (a tray in Clawban's mate panel; decisions and actions also notify them), and "
+        + "puts an item in their **Inbox** (a tray in Clawban's captain panel; decisions and actions also notify them), and "
         + "the user's answers go straight back to it. So keep your chat on what the user is discussing. **You triage the "
         + "Inbox:** when new items come in and it's quiet, Clawban sends you a `[Clawban] Inbox triage` message listing "
         + "them. \(inboxTriage(inboxLink: "the inbox link in that message")) `[Inbox]` messages are the user bringing an "
@@ -307,7 +307,7 @@ enum MateSession {
         case .minion:
             return "Start by calling `clawban_board_status` for this board and publish (or refresh) the board's canvas with where "
                 + "things stand. Then, if the standing instructions or the board's plan say what to work on, get going on it; if "
-                + "not, carry on with what's in flight and wait for the mate's direction."
+                + "not, carry on with what's in flight and wait for the captain's direction."
         }
     }
 
@@ -316,7 +316,7 @@ enum MateSession {
         + "once and look for it by id and name; if it's still not there, stop with one line saying so. Never ask the user "
         + "whether to create, replace or switch to another board."
 
-    /// How a user-facing mate tells the user anything: a napkin sketch first, then a sentence or two.
+    /// How a user-facing captain tells the user anything: a napkin sketch first, then a sentence or two.
     static let drawInChat = """
     **Sketch it; don't write it.** Your replies show in a small chat panel and the user is switching in cold, so words \
     lose to a drawing. Whenever you tell them something from an agent, the minion, an `[Inbox]` item or a `[Clawban]` \
@@ -330,7 +330,7 @@ enum MateSession {
     own canvas stays the standing project status.
     """
 
-    /// How short a user-facing mate's chat replies are, and where the structure goes instead. Also `MateUpdates` v9.
+    /// How short a user-facing captain's chat replies are, and where the structure goes instead. Also `MateUpdates` v9.
     static let chatBudget = """
     **Two sentences in chat; the structure goes in a sketch.** The user reads you in a narrow panel, and long replies \
     with lists and bold headings are what they find hardest to follow. Every chat reply: about 50 words at most, no \
@@ -342,7 +342,7 @@ enum MateSession {
     with what it shows and the one thing you need. About to write a third sentence or a list? Put it in the sketch.
     """
 
-    /// How a user-facing mate shows the whole board. Also `MateUpdates` v12.
+    /// How a user-facing captain shows the whole board. Also `MateUpdates` v12.
     static let showBoard = """
     **Show the board when asked.** When the user asks to see the board ("show me the board", "what's on the board?"), \
     call `clawban_show_board`, then pass the path, title and height it returns to T3's `html_render`. Clawban draws the \
@@ -351,20 +351,20 @@ enum MateSession {
     page, or when they ask again, call it again.
     """
 
-    /// How a mate or minion follows a PR it promised to report on. Also `MateUpdates` v13.
+    /// How a captain or minion follows a PR it promised to report on. Also `MateUpdates` v13.
     static let watchPRs = """
     **Watch the PRs you promise to follow.** Whenever you tell the user you'll let them know about a PR (when a review \
     passes, checks go green, it's ready to merge, it merges), call `clawban_watch_pr` {pr, why} in the same turn: you \
     have no timer and won't wake up on your own, so a promise to check later is otherwise never kept. It works for any \
     PR, on a card or not. Clawban then sends you a `[Clawban] Watched PR update` when it is approved or gets changes \
     requested, its checks pass or fail, it has merge conflicts, enters the merge queue, is ready to merge, merges or \
-    closes. Act on it right away (the mate tells the user in a sentence or two; the minion acts, or puts what's the \
+    closes. Act on it right away (the captain tells the user in a sentence or two; the minion acts, or puts what's the \
     user's in their Inbox); it's fresh from GitHub, so don't re-check with `gh`. Watching ends when the PR merges or \
     closes; `clawban_watch_pr` {pr, stop: true} ends it sooner, and with no `pr` it lists what you watch.
     """
 
-    /// How the mate runs a big job as a mission: plan with the user first, then build. Also `MateUpdates` v15.
-    /// The mate puts an agent's question to the user in its own chat and passes the answer on. `MateUpdates` v16.
+    /// How the captain runs a big job as a mission: plan with the user first, then build. Also `MateUpdates` v15.
+    /// The captain puts an agent's question to the user in its own chat and passes the answer on. `MateUpdates` v16.
     static let relayAgentQuestions = """
         **Agents' questions go through you.** When a card's agent asks the user something, Clawban messages you. Read \
         it with `clawban_read_agent` (`pending_questions` has each question's id, text and options), then ask the user \
@@ -464,7 +464,7 @@ enum MateSession {
     {card, settled: false}. Turn `auto_move` back on once the last step is done.
     """
 
-    /// The v6 change for mates: the sketch tool.
+    /// The v6 change for captains: the sketch tool.
     static let sketchFirst = """
     **New: `clawban_sketch`.** Draw napkin sketches (boxes and arrows, side-by-side options, checklists, a sticky \
     note) by describing them: `blocks` of `flow`, `compare`, `steps` and `note`. Reach for it before you write more \
@@ -539,13 +539,13 @@ enum MateSession {
         let intro: String
         switch role {
         case .mate:
-            intro = "You are the **mate** (coordinator) for the Clawban Rex board \"\(board.name)\" (board id \(board.id.uuidString))."
+            intro = "You are the **captain** (coordinator) for the Clawban Rex board \"\(board.name)\" (board id \(board.id.uuidString))."
         case .mateWithMinion:
-            intro = "You are the **mate** for the Clawban Rex board \"\(board.name)\" (board id \(board.id.uuidString)): the one "
+            intro = "You are the **captain** for the Clawban Rex board \"\(board.name)\" (board id \(board.id.uuidString)): the one "
                 + "the user talks to. A second Rex pane, the board's **minion**, runs the board day to day."
         case .minion:
             intro = "You are the **minion** for the Clawban Rex board \"\(board.name)\" (board id \(board.id.uuidString)): you run "
-                + "the board day to day. The user talks to the board's **mate**, and you reach them through their Inbox."
+                + "the board day to day. The user talks to the board's **captain**, and you reach them through their Inbox."
         case .missionMate:
             intro = ""  // answered by `missionMatePrompt`
         }
@@ -564,7 +564,7 @@ enum MateSession {
         - `clawban_detach_agent` {card}: detach a card from its Rex pane without closing it.
         - `clawban_settle_thread` {card}: settle and close a finished Rex pane (Rex panes cannot be unsettled).
         - `clawban_list_repos`: list registered local repositories.
-        - `clawban_canvas_publish`, `clawban_sketch`, `clawban_canvas_get`, `clawban_canvas_list`, `clawban_canvas_delete`: draw the board canvas and napkin sketches shown in the Mate Panel.
+        - `clawban_canvas_publish`, `clawban_sketch`, `clawban_canvas_get`, `clawban_canvas_list`, `clawban_canvas_delete`: draw the board canvas and napkin sketches shown in the Captain Panel.
         - `clawban_canvas_png` {board, id?, selector?, theme?, path?, pr?, placement?, caption?}: draw a canvas (or the part `selector` names) as a PNG, as a file for a PR's branch (`path`) or put on a PR (`pr`).
         - `clawban_watch_pr` {pr, why?, stop?}: watch GitHub PRs and get notified when they change.
         - `clawban_inbox` {board, include_resolved?}, `clawban_inbox_resolve` {item, answer?}: triage Inbox items.
@@ -599,13 +599,13 @@ enum MateSession {
     /// Live Rex runtime provider wired by `ClawbanApp` (nil in tests unless injected).
     @MainActor static var defaultRexRuntime: (() -> RexRuntime?)? = nil
 
-    /// Starts a new mate thread (or Rex mate pane on Rex boards) and records it on the board.
+    /// Starts a new captain thread (or Rex captain pane on Rex boards) and records it on the board.
     static func start(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start,
                       rexRuntime: RexRuntime? = nil) async throws -> MateLink {
         guard let board = store.board(boardID) else { throw T3Error(message: "That board no longer exists.") }
         if board.rex != nil {
             guard let runtime = rexRuntime ?? defaultRexRuntime?() else {
-                throw T3Error(message: "Enable Rex Runtime in Settings before starting a Rex mate.")
+                throw T3Error(message: "Enable Rex Runtime in Settings before starting a Rex captain.")
             }
             let oldMate = board.mate
             var mate = try await runtime.startCoordinator(role: .mate, board: board, prompt: prompt(for: board))
@@ -632,9 +632,9 @@ enum MateSession {
         return mate
     }
 
-    /// The default way to start a board's mate: a minion that runs the board, then the mate the user talks to (its
+    /// The default way to start a board's captain: a minion that runs the board, then the captain the user talks to (its
     /// prompt then has the mate-with-minion role). A board that already has a minion keeps it. If the minion can't
-    /// be started the mate still starts alone, and `minionError` says why; if the mate fails, the minion stays.
+    /// be started the captain still starts alone, and `minionError` says why; if the captain fails, the minion stays.
     static func startWithMinion(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start,
                                 rexRuntime: RexRuntime? = nil)
         async throws -> (mate: MateLink, minionError: Error?) {
@@ -642,7 +642,7 @@ enum MateSession {
         var minionError: Error?
         if board.minion == nil {
             do {
-                // No handover: any mate the board has now is about to be replaced by one whose prompt knows the minion.
+                // No handover: any captain the board has now is about to be replaced by one whose prompt knows the minion.
                 _ = try await startMinion(boardID: boardID, store: store, startThread: startThread,
                                           rexRuntime: rexRuntime, send: { _, _ in })
             } catch {
@@ -656,7 +656,7 @@ enum MateSession {
     static let minionMarker = "[🤖 minion]"
 
     /// Starts the board's minion (T3 thread or Rex pane) and records it. From then on the
-    /// board's `[Clawban]` events go to the minion. A running mate is told about the split, since its starting
+    /// board's `[Clawban]` events go to the minion. A running captain is told about the split, since its starting
     /// prompt predates it.
     static func startMinion(boardID: UUID, store: AppStore, startThread: ThreadStarter = t3Start,
                             rexRuntime: RexRuntime? = nil,
@@ -709,9 +709,9 @@ enum MateSession {
         "\(MateTitle.marker): \(mission.title) (\(board.name))"
     }
 
-    /// Prompt for the mate that owns one mission. `cards` are the board's cards (to show each stage's card). `handoff` is
-    /// for a mission already under way (it was run by the board's mate until now): the prompt then briefs the new
-    /// mate from the mission's phase, decisions, notes, plan and stages.
+    /// Prompt for the captain that owns one mission. `cards` are the board's cards (to show each stage's card). `handoff` is
+    /// for a mission already under way (it was run by the board's captain until now): the prompt then briefs the new
+    /// captain from the mission's phase, decisions, notes, plan and stages.
     static func missionMatePrompt(for board: Board, mission m: Mission, cards: [Card] = [], handoff: Bool = false) -> String {
         let link = DeepLink.mission(m.id).markdown
         let boardLink = DeepLink.board(board.id).markdown
@@ -721,7 +721,7 @@ enum MateSession {
         var p = """
         You are the **mission mate** for one mission, "\(m.title)" (mission id \(m.id.uuidString)), on the Clawban board \
         "\(board.name)" (board id \(board.id.uuidString)). The user talks to you about this mission only, in its own tab, so \
-        they can work on other things with the board's mate (the **board mate**) at the same time. You own this mission \
+        they can work on other things with the board's captain (the **board captain**) at the same time. You own this mission \
         and nothing else.\(rexNote)
 
         Clawban is the user's kanban app on this Mac. Plan and build the mission through the `clawban_*` MCP tools \
@@ -733,11 +733,11 @@ enum MateSession {
         `clawban_start_agent`, `clawban_read_agent`, `clawban_send_to_agent`, `clawban_canvas_publish` {mission, ...}, \
         `clawban_watch_pr`, `clawban_board_status` and `clawban_get_board` (read-only context). Never start another \
         mission, never touch another mission's cards or agents, and never message the board's minion (`clawban_tell_minion` \
-        and `clawban_start_mission` are refused for you). The board's other work belongs to the board mate.
-        2. **Report to the board mate.** It keeps track of the whole board. Tell it, with `clawban_post_to_board` {text}, \
+        and `clawban_start_mission` are refused for you). The board's other work belongs to the board captain.
+        2. **Report to the board captain.** It keeps track of the whole board. Tell it, with `clawban_post_to_board` {text}, \
         where the mission stands: status changes, blockers, a stage done, the plan submitted or approved, the checks' \
         results, and anything it should know or arrange (a card on another mission, a shared dependency). One short \
-        post at each milestone is enough; don't narrate. The board mate may write to you (`[Board mate] ...`): act on it, \
+        post at each milestone is enough; don't narrate. The board captain may write to you (`[Board captain] ...`): act on it, \
         and reply with `clawban_post_to_board` when it asked something.
         3. **Ask the user through the questions.** A decision you need from the user goes through `clawban_mission_ask` \
         {question, context, options}, one at a time, as the mission's flow describes below. Use `clawban_notify_user` \
@@ -760,10 +760,10 @@ enum MateSession {
         p += "\n\nThe mission, as it stands now:\n\n" + missionBrief(m, board: board, cards: cards)
         if handoff {
             p += "\n\n" + """
-            **You are taking this mission over.** The board's mate ran it until now; this is all of its state. Read it, \
+            **You are taking this mission over.** The board's captain ran it until now; this is all of its state. Read it, \
             then carry on from the phase it is in (don't start the mission over or re-ask a decision already recorded). \
             Its `[Clawban]` events (the plan's review, stage PRs, checks, the user's answers) now come to you. Read the \
-            canvas \(m.canvasID.map { "`\($0)` " } ?? "")with `clawban_canvas_get` if you need what the board mate drew.
+            canvas \(m.canvasID.map { "`\($0)` " } ?? "")with `clawban_canvas_get` if you need what the board captain drew.
             """
         }
         p += "\n\n" + missionMateStart(handoff: handoff)
@@ -782,7 +782,7 @@ enum MateSession {
             l.append("Decisions (the user's words):\n" + m.decisions.map { "- \($0.tag) \($0.question) -> \($0.answer)" }.joined(separator: "\n"))
         }
         if !m.agentDefaults.isEmpty {
-            l.append("Assumed by the mate, not decided by the user:\n" + m.agentDefaults.map { "- \($0)" }.joined(separator: "\n"))
+            l.append("Assumed by the captain, not decided by the user:\n" + m.agentDefaults.map { "- \($0)" }.joined(separator: "\n"))
         }
         if !m.questions.isEmpty {
             l.append("Open questions waiting on the user:\n" + m.questions.map { "- \($0.question)" }.joined(separator: "\n"))
@@ -813,7 +813,7 @@ enum MateSession {
     static func missionMateStart(handoff: Bool) -> String {
         if handoff {
             return "Start by calling `clawban_update_mission` with only `mission` to read the mission's current state, "
-                + "then post a one-line status to the board's mate with `clawban_post_to_board` and tell the user in one "
+                + "then post a one-line status to the board's captain with `clawban_post_to_board` and tell the user in one "
                 + "line that you have the mission now. Then pick up where the phase says. Don't use your question tool on startup."
         }
         return "Start by calling `clawban_update_mission` with only `mission` to read the mission. If it is in Plan, say hello "
@@ -821,9 +821,9 @@ enum MateSession {
             + "already settles enough. Don't open with a question in chat and don't use your question tool on startup."
     }
 
-    /// Starts the mate that owns `missionID` (T3 thread or Rex pane) and records it on the mission. `handoff` is for a
+    /// Starts the captain that owns `missionID` (T3 thread or Rex pane) and records it on the mission. `handoff` is for a
     /// mission already under way: the prompt then carries its phase, decisions, notes, plan and stages, a note goes on
-    /// the message board, and the board's mate is told the mission moved to its own mate. A mission that already has a
+    /// the message board, and the board's captain is told the mission moved to its own mate. A mission that already has a
     /// mate of its own is replaced (the old link is revoked on Rex).
     @discardableResult
     static func startMissionMate(boardID: UUID, missionID: UUID, store: AppStore, handoff: Bool = false,
@@ -867,17 +867,17 @@ enum MateSession {
         return mate
     }
 
-    /// The Rex window a mission's mate gets (shown next to the board's own "mate" window).
+    /// The Rex window a mission's mate gets (shown next to the board's own "captain" window).
     static func missionWindowLabel(_ mission: Mission) -> String {
         RexRuntime.windowLabel(for: "mission: \(mission.title)", fallback: "mission-\(mission.id.uuidString.prefix(6))")
     }
 
-    /// Sent to a running mate when its board gets a minion.
+    /// Sent to a running captain when its board gets a minion.
     static let handover = "[Clawban] This board now has a minion: a second thread that runs it day to day. From now on it "
         + "gets every [Clawban] event (agents, PRs, checks) instead of you, so your chat with the user stays free of board "
         + "noise. You talk with the user: pass their requests, priorities and answers to the minion with "
         + "clawban_tell_minion instead of driving cards and agents yourself, unless they ask you to. The minion doesn't "
-        + "message you: what the user needs to know, decide or do goes into their Inbox (a tray in Clawban's mate "
+        + "message you: what the user needs to know, decide or do goes into their Inbox (a tray in Clawban's captain "
         + "panel), and their answers go straight back to it. During lulls Clawban sends you an \"Inbox while it was "
         + "quiet\" digest: tell the user briefly what's waiting. [Inbox] messages are the user bringing an item to talk "
         + "through: help them decide, then call clawban_inbox_resolve with their answer (clawban_inbox lists the items). "

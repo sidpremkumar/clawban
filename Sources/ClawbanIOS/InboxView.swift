@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Everything waiting on you on this board, each one actionable in place: the mate's planning decisions, agents'
+/// Everything waiting on you on this board, each one actionable in place: the captain's planning decisions, agents'
 /// questions, and PRs to review. Each item says which mission it belongs to.
 struct InboxView: View {
     @Environment(AppStore.self) private var store
@@ -28,7 +28,7 @@ struct InboxView: View {
 }
 
 /// Board name (tap to switch boards) and settings. Without the side rail it also carries the
-/// Mate / Inbox / Board picker.
+/// Captain / Inbox / Board picker.
 struct HeaderBar: View {
     @Environment(AppStore.self) private var store
     @Environment(\.hasSideRail) private var hasSideRail
@@ -55,7 +55,7 @@ struct HeaderBar: View {
             }
             if !hasSideRail {
                 Picker("View", selection: Binding(get: { store.screen }, set: { store.go($0) })) {
-                    Text("Mate").tag(Screen.mate)
+                    Text("Captain").tag(Screen.mate)
                     Text(store.inbox.isEmpty ? "Inbox" : "Inbox \(store.inbox.count)").tag(Screen.inbox)
                     Text("Board").tag(Screen.board)
                 }
@@ -114,7 +114,7 @@ private struct ItemKicker: View {
     }
 }
 
-/// The mate needs a decision for a mission it's planning. Tap an option to decide.
+/// The captain needs a decision for a mission it's planning. Tap an option to decide.
 struct DecisionCard: View {
     @Environment(AppStore.self) private var store
     let mission: Mission
@@ -126,7 +126,7 @@ struct DecisionCard: View {
             Button { store.openThread(.mission(mission.id)) } label: {
                 VStack(alignment: .leading, spacing: 5) {
                     ItemKicker(kind: "DECISION", tint: Theme.needsYou,
-                               detail: showsMission ? "\(mission.title) · planning" : "the mate is planning")
+                               detail: showsMission ? "\(mission.title) · planning" : "the captain is planning")
                     Text(question.prompt).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
                         .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 }

@@ -63,9 +63,9 @@ enum YourTurn {
     static let help = "The agent finished without opening a PR and nothing is running, so the next step is yours. "
         + "It clears when you reply, a PR opens or the card moves to Done. Done with it? Settle the thread "
         + "(right-click the card or use the card panel)."
-    static let withMateHelp = "The agent finished without opening a PR, and the board's mate (or minion) hears about "
+    static let withMateHelp = "The agent finished without opening a PR, and the board's captain (or minion) hears about "
         + "this card, so it goes first: it reads the agent and sends it on, settles it, or raises what you must "
-        + "decide in your Inbox. It becomes your turn if the mate raises it or stops following up."
+        + "decide in your Inbox. It becomes your turn if the captain raises it or stops following up."
 }
 
 struct AgentPill: View {

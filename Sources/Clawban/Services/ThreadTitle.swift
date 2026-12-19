@@ -1,21 +1,22 @@
 import Foundation
 
-/// A board's mate thread is titled `[⚓ mate]: <name>`, so it stands out in T3 Code.
+/// A board's captain thread is titled `[⚓ captain]: <name>`, so it stands out in T3 Code.
 enum MateTitle {
-    static let marker = "[⚓ mate]"
+    static let marker = "[⚓ captain]"
 
     static func isMarked(_ title: String) -> Bool {
         title.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(marker)
     }
 
-    /// The title Clawban gives a mate it starts: the mark, then the board's name.
+    /// The title Clawban gives a captain it starts: the mark, then the board's name.
     static func title(board: Board) -> String { "\(marker): \(board.name)" }
 
-    /// `title` without older styles from when the mate was called the master: a leading `[👑 master]` mark, a
+    /// `title` without older styles from when the captain was called the master or the mate: a leading `[👑 master]` or `[⚓ mate]` mark, a
     /// leading 👑, and a leading "Clawban master:" / "master:".
     static func legacyStripped(_ title: String) -> String {
         var t = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.hasPrefix("[👑 master]") { t = String(t.dropFirst("[👑 master]".count)) }
+        // `[⚓ mate]` is the mark from when the captain was called the mate.
+        for old in ["[👑 master]", "[⚓ mate]"] where t.hasPrefix(old) { t = String(t.dropFirst(old.count)) }
         t = t.trimmingCharacters(in: .whitespacesAndNewlines)
         if t.hasPrefix(":") { t = String(t.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }
         while t.hasPrefix("👑") { t = String(t.dropFirst()).trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -25,7 +26,7 @@ enum MateTitle {
         return t
     }
 
-    /// A mate thread's title with the mark: `current` kept (minus any card mark such as `[🦞 …]`) when it has a
+    /// A captain thread's title with the mark: `current` kept (minus any card mark such as `[🦞 …]`) when it has a
     /// real name, else the board's name. Nil when it's already marked.
     static func reconciled(current: String?, board: Board) -> String? {
         let raw = current ?? ""

@@ -3,7 +3,7 @@ import SwiftUI
 import XCTest
 @testable import Clawban
 
-/// The mate panel beside the board: the board makes room at once on open and takes it back only after the panel
+/// The captain panel beside the board: the board makes room at once on open and takes it back only after the panel
 /// has slid out, and the panel fills the height at the board's saved width.
 @MainActor
 final class MatePanelColumnTests: XCTestCase {

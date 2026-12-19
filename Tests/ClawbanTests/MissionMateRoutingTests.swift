@@ -2,8 +2,8 @@ import XCTest
 @testable import Clawban
 
 /// Mission mates, part B (docs/missions.md): what reaches a mission's own mate (build notes, checks, card events, PR
-/// watches, instruction updates), starting and handing over mates, settling finished ones, Complete/Reopen Board, and
-/// missions from before mission mates, which stay with the board's mate until their tab is opened. Fakes only.
+/// watches, instruction updates), starting and handing over captains, settling finished ones, Complete/Reopen Board, and
+/// missions from before mission mates, which stay with the board's captain until their tab is opened. Fakes only.
 @MainActor
 final class MissionMateRoutingTests: XCTestCase {
     private var fileURL: URL!
@@ -228,7 +228,7 @@ final class MissionMateRoutingTests: XCTestCase {
         let told = sink.to("mm-1")
         XCTAssertEqual(told.count, 1)
         XCTAssertTrue(told[0].contains("approved, ready to merge"), told[0])
-        XCTAssertTrue(told[0].contains("tell them now"), "The coordinator wording, as for the board's mate: \(told[0])")
+        XCTAssertTrue(told[0].contains("tell them now"), "The coordinator wording, as for the board's captain: \(told[0])")
         XCTAssertTrue(sink.to("minion-1").isEmpty && sink.to("mate-1").isEmpty)
     }
 
@@ -296,7 +296,7 @@ final class MissionMateRoutingTests: XCTestCase {
         XCTAssertEqual(starts.handoffs.count, 1, "One start, however many taps")
         XCTAssertEqual(results.compactMap { $0?.threadID }, ["mm-new-1"])
         let again = await MissionMates.ensureMate(boardID: b, missionID: m.id, store: store, handoff: false, start: start)
-        XCTAssertEqual(again?.threadID, "mm-new-1", "An existing mate is returned as is")
+        XCTAssertEqual(again?.threadID, "mm-new-1", "An existing captain is returned as is")
         XCTAssertEqual(starts.handoffs.count, 1)
     }
 
@@ -309,7 +309,7 @@ final class MissionMateRoutingTests: XCTestCase {
         let link = await MissionMates.ensureMate(boardID: b, missionID: m.id, store: store, handoff: true, start: starter(starts), now: t0)
         XCTAssertNil(link)
         XCTAssertNil(mission(store, b).mate)
-        XCTAssertEqual(store.board(b)?.mateLink(forMission: m.id)?.threadID, "mate-1", "Events stay with the board's mate")
+        XCTAssertEqual(store.board(b)?.mateLink(forMission: m.id)?.threadID, "mate-1", "Events stay with the board's captain")
         XCTAssertEqual(MissionMates.failedAt[m.id], t0)
         let inbox = store.board(b)?.inbox ?? []
         XCTAssertEqual(inbox.count, 1)
@@ -344,7 +344,7 @@ final class MissionMateRoutingTests: XCTestCase {
         XCTAssertTrue(MissionMates.needsHandOff(m(.planning)))
         XCTAssertTrue(MissionMates.needsHandOff(m(.build)))
         XCTAssertTrue(MissionMates.needsHandOff(m(.checks)))
-        XCTAssertTrue(MissionMates.needsHandOff(m(.build, MateLink(threadID: "old", settled: true))), "A settled mate is no mate")
+        XCTAssertTrue(MissionMates.needsHandOff(m(.build, MateLink(threadID: "old", settled: true))), "A settled captain is no captain")
         XCTAssertFalse(MissionMates.needsHandOff(m(.proposed)))
         XCTAssertFalse(MissionMates.needsHandOff(m(.done)))
         XCTAssertFalse(MissionMates.needsHandOff(m(.cancelled)))
@@ -374,7 +374,7 @@ final class MissionMateRoutingTests: XCTestCase {
         XCTAssertNil(MissionMates.failedAt[m.id])
 
         _ = await MissionMates.handOffIfNeeded(boardID: b, missionID: m.id, store: store, start: starter(starts), now: later + 1)
-        XCTAssertEqual(starts.handoffs.count, 2, "It has its mate now")
+        XCTAssertEqual(starts.handoffs.count, 2, "It has its captain now")
     }
 
     func testNoHandOffForProposalsOrFinishedMissions() async {
@@ -431,7 +431,7 @@ final class MissionMateRoutingTests: XCTestCase {
                                          fallback: { sends.fallback.append($0) })
         XCTAssertEqual(mission(store, b).phase, .planning)
         XCTAssertEqual(starts.handoffs, [false])
-        XCTAssertTrue(sends.items.isEmpty, "No note: the board's mate runs the mission itself")
+        XCTAssertTrue(sends.items.isEmpty, "No note: the board's captain runs the mission itself")
         XCTAssertEqual(sends.fallback, [Missions.startedMessage(mission(store, b))])
         XCTAssertNil(store.board(b)?.mateMessages)
     }
@@ -515,7 +515,7 @@ final class MissionMateRoutingTests: XCTestCase {
         XCTAssertTrue(AppStore.focusGoesToBoardMate(legacy, board: board))
         XCTAssertFalse(AppStore.focusGoesToBoardMate(legacy, board: board, switched: false), "No switch, no message")
         XCTAssertFalse(AppStore.focusGoesToBoardMate(own, board: board), "It has its own mate")
-        XCTAssertTrue(AppStore.focusGoesToBoardMate(finished, board: board), "Its mate is settled: back with the board's mate")
+        XCTAssertTrue(AppStore.focusGoesToBoardMate(finished, board: board), "Its captain is settled: back with the board's captain")
     }
 
     // MARK: Complete and reopen board
@@ -543,7 +543,7 @@ final class MissionMateRoutingTests: XCTestCase {
         XCTAssertEqual(plan.coordinatorThreads, ["mate-1", "minion-1"])
         XCTAssertEqual(plan.missionMateThreads, ["mm-open", "mm-later"])
         let text = BoardCompletion.completeMessage(plan)
-        XCTAssertTrue(text.contains("Settles 4 T3 threads (the mate and minion and 2 missions' mates)"), text)
+        XCTAssertTrue(text.contains("Settles 4 T3 threads (the captain and minion and 2 missions' mates)"), text)
 
         let sink = Sink(), clock = Clock()
         let mon = monitor(store, sink: sink, clock: clock)
@@ -559,13 +559,13 @@ final class MissionMateRoutingTests: XCTestCase {
         let reopenError = await mon.reopenBoard(b)
         XCTAssertNil(reopenError)
         XCTAssertEqual(calls.sent.dropFirst(before).map(\.thread), ["unsettle:mate-1", "unsettle:minion-1", "unsettle:mm-open"],
-                       "Only missions still open get their mates back")
+                       "Only missions still open get their captains back")
         XCTAssertFalse(store.board(b)!.isCompleted)
     }
 
     func testOneMissionMateInTheCompletionMessage() {
         let plan = BoardCompletion.Plan(coordinatorThreads: ["m"], missionMateThreads: ["mm"])
-        XCTAssertTrue(BoardCompletion.completeMessage(plan).contains("Settles 2 T3 threads (the mate and 1 mission's mate)"),
+        XCTAssertTrue(BoardCompletion.completeMessage(plan).contains("Settles 2 T3 threads (the captain and 1 mission's mate)"),
                       BoardCompletion.completeMessage(plan))
     }
 
@@ -653,7 +653,7 @@ final class MissionMateRoutingTests: XCTestCase {
         XCTAssertEqual(MateNotifications.mateThread(for: card, board: board, agent: CardAgent(threadID: "t-1", status: .completed)), "mate-1")
         XCTAssertEqual(BoardCompletion.plan(board: board, cards: []).missionMateThreads, [])
 
-        // Until the hand-off, routing stays with the board's mate; after it, with the mission's own.
+        // Until the hand-off, routing stays with the board's captain; after it, with the mission's own.
         let starts = Starts()
         let link = await MissionMates.handOffIfNeeded(boardID: b, missionID: m.id, store: reloaded, start: starter(starts))
         XCTAssertEqual(starts.handoffs, [true])

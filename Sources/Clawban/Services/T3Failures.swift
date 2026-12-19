@@ -77,7 +77,7 @@ enum T3Failures {
         return MateNotifications.oneLine(head, limit: 60)
     }
 
-    /// What to do about it, for the mate and the card panel.
+    /// What to do about it, for the captain and the card panel.
     static func suggestedFix(_ failure: String?, branch: String? = nil) -> String {
         if let failure, failure.lowercased().contains("branch_already_exists") {
             let name = branch.map { " (\($0))" } ?? ""

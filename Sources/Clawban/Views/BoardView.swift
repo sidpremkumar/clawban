@@ -14,7 +14,7 @@ struct BoardView: View {
     @State private var addRequest: UUID?
     @State private var prPanelOpen = false
     @State private var panelLayout = CardPanelLayout()
-    /// The mate panel's measured width (divider included) and its board, while it is shown and, after it
+    /// The captain panel's measured width (divider included) and its board, while it is shown and, after it
     /// closes, until it has slid out (see `MateInset`). Only `MateInset` reads it, so a drag re-evaluates
     /// the padding, not this body (and with it the selected canvas).
     @State private var mateRoom = MateRoomBox()
@@ -31,11 +31,11 @@ struct BoardView: View {
     @State private var switchThreadTarget: PRLabelsTarget?
     @State private var resyncOpen = false
 
-    /// The room the selected canvas leaves on its trailing edge for the mate panel (see `MateInset`).
+    /// The room the selected canvas leaves on its trailing edge for the captain panel (see `MateInset`).
     private func mateInset(active: Bool = true) -> MateInset {
         MateInset(board: board.id, room: mateRoom, layout: panelLayout, active: active)
     }
-    /// The mate takes the window instead of the board (`MatePanelState.fullView`), once the board has a mate.
+    /// The captain takes the window instead of the board (`MatePanelState.fullView`), once the board has a captain.
     private var showsFullView: Bool { store.showsShippingYard(board) }
     /// About when `Theme.springy` (the toggle's animation) has landed.
     private static let mateSlide: Duration = .milliseconds(400)
@@ -54,7 +54,7 @@ struct BoardView: View {
         @Bindable var store = store
         // Canvases of recent boards stay built and hidden, so a switch is a show/hide. The toolbar, search
         // field and sheets are one set, so switching doesn't re-lay out the window's toolbar either.
-        // The mate panel sits in the room the selected canvas leaves on its trailing edge (trailing inset).
+        // The captain panel sits in the room the selected canvas leaves on its trailing edge (trailing inset).
         // Only the selected canvas makes room, so opening or closing it never changes the size the hidden
         // canvases are offered.
         canvases
@@ -68,7 +68,7 @@ struct BoardView: View {
                 }
             }
             // The canvas's ScrollView stretches under the next bar (safe-area expansion), so its own frame
-            // is too big; the card panel docks to this area (minus the mate panel), clipped to the safe frame.
+            // is too big; the card panel docks to this area (minus the captain panel), clipped to the safe frame.
             .background {
                 Color.clear
                     .modifier(mateInset())
@@ -156,7 +156,7 @@ struct BoardView: View {
                 })) {
                     MateToolbarLabel(board: board)
                 }
-                .help("Mate: show or hide the chat with the agent that runs this board (⌥⌘M)")
+                .help("Captain: show or hide the chat with the agent that runs this board (⌥⌘M)")
                 .keyboardShortcut("m", modifiers: [.command, .option])
             }
             if board.mate != nil {
@@ -406,7 +406,7 @@ struct BoardView: View {
     }
 }
 
-/// The room a board's mate panel takes beside it: the panel's measured width, divider included.
+/// The room a board's captain panel takes beside it: the panel's measured width, divider included.
 private struct MateRoom: Equatable {
     var board: UUID
     var width: CGFloat
@@ -446,7 +446,7 @@ private final class MateRoomBox {
     var landed = 0
 }
 
-/// The room the selected canvas leaves on its trailing edge for the mate panel, which sits beside the board in it,
+/// The room the selected canvas leaves on its trailing edge for the captain panel, which sits beside the board in it,
 /// never over it. The room never animates (that would re-lay out the board every frame): on open the panel slides in
 /// over the board, which narrows once the panel has landed (narrowing it first leaves a bare strip of canvas color
 /// where the panel is still arriving); on close the panel slides out of it and the board widens once it has gone.
@@ -1032,7 +1032,7 @@ struct CardRowView: View {
                 .modifier(MateMentionHint(active: !floating && store.matePanelIsOpen(for: board.id)))
                 .onTapGesture {
                     guard store.editingTitleCardID != cardID else { return }
-                    // ⌘-click with the mate panel open: mention the card in the chat instead of opening it.
+                    // ⌘-click with the captain panel open: mention the card in the chat instead of opening it.
                     if store.matePanelOpen, NSEvent.modifierFlags.contains(.command) {
                         Navigator.mention(cardID, boardID: board.id, store: store)
                     } else {
@@ -1275,7 +1275,7 @@ struct CardView: View, Equatable {
                     Image(systemName: "hand.raised.fill")
                         .uiFont(size: 9.5)
                         .foregroundStyle(Theme.textDim)
-                        .help("Hands-off: you handle this card; the mate leaves it alone")
+                        .help("Hands-off: you handle this card; the captain leaves it alone")
                 }
                 if card.agent != nil && !card.movesWithAgent && autoMove {
                     Image(systemName: "pin.fill")
@@ -1365,7 +1365,7 @@ struct CardView: View, Equatable {
                     .uiFont(size: 12)
                     .foregroundStyle(Theme.textDim)
             } else if board.mateHasIt(card) {
-                Text("Agent finished, the mate has it")
+                Text("Agent finished, the captain has it")
                     .uiFont(size: 12)
                     .foregroundStyle(Theme.textDim)
                     .help(YourTurn.withMateHelp)
@@ -1981,7 +1981,7 @@ struct CardMenu: View {
         Divider()
         Toggle(isOn: Binding(get: { card.isHandsOff }, set: { on in
             var c = card; c.mateHandsOff = on ? true : nil; store.updateCard(c)
-        })) { Label("Mate hands-off (I handle this)", systemImage: "hand.raised") }
+        })) { Label("Captain hands-off (I handle this)", systemImage: "hand.raised") }
         if card.agent != nil {
             Toggle(isOn: Binding(get: { card.movesWithAgent }, set: { store.setAutoMove($0, cardID: card.id) })) {
                 Label("Auto-move with agent", systemImage: "arrow.right.circle")

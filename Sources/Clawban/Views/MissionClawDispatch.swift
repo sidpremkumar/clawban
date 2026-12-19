@@ -1,12 +1,12 @@
 import SwiftUI
 import AppKit
 
-/// Coordinate space shared by the Mission Workbench, its decision controls, and the Mate Bay drop target.
+/// Coordinate space shared by the Mission Workbench, its decision controls, and the Captain Bay drop target.
 enum MissionClawSpace {
     static let name = "missionWorkbench"
 }
 
-/// One answered decision or plan approval carried from the right rail to the Mate Bay by the gantry claw.
+/// One answered decision or plan approval carried from the right rail to the Captain Bay by the gantry claw.
 struct MissionCrate: Equatable, Identifiable {
     enum Kind: Equatable {
         case decision
@@ -127,16 +127,16 @@ final class MissionClawFlight: Identifiable {
 }
 
 /// Drives the overhead gantry claw in `MissionWorkbenchView`: lowers to the user's pick, clamps & dents the crate,
-/// swings it over to the Mate Bay, pops `DoneSpark`, and updates the bay's status beat.
+/// swings it over to the Captain Bay, pops `DoneSpark`, and updates the bay's status beat.
 @MainActor
 @Observable
 final class MissionClawDispatcher {
     private(set) var flight: MissionClawFlight?
-    /// Incremented each time a crate lands in the Mate Bay (triggers `DoneSpark` on `MateBayPill`).
+    /// Incremented each time a crate lands in the Captain Bay (triggers `DoneSpark` on `MateBayPill`).
     private(set) var arrivals = 0
-    /// Short feedback string shown in the Mate Bay right after a delivery, then cleared.
+    /// Short feedback string shown in the Captain Bay right after a delivery, then cleared.
     private(set) var statusNote: String?
-    /// True while a crate is mid-flight toward the Mate Bay.
+    /// True while a crate is mid-flight toward the Captain Bay.
     var isDelivering: Bool { flight != nil }
 
     /// Reported by `MateBayPill` in `MissionClawSpace.name`. Ignored by Observation so geometry updates never redraw.
@@ -205,7 +205,7 @@ final class MissionClawDispatcher {
         }
         try await Task.sleep(for: .seconds(hoist * 0.8))
 
-        // 4. Trolley across horizontally to the Mate Bay with pendulum tilt.
+        // 4. Trolley across horizontally to the Captain Bay with pendulum tilt.
         let dx = target.x - f.x
         let slide = MissionClawPlan.duration(distance: dx) + 0.08
         let lean = MissionClawPlan.tilt(dx: dx)
@@ -215,7 +215,7 @@ final class MissionClawDispatcher {
         withAnimation(.spring(response: 0.52, dampingFraction: 0.36)) { f.tilt = 0 }
         try await Task.sleep(for: .seconds(slide * 0.42))
 
-        // 5. Lower into the Mate Bay, release fingers, pop DoneSpark.
+        // 5. Lower into the Captain Bay, release fingers, pop DoneSpark.
         let dropY = target.y + 18
         let lower = MissionClawPlan.duration(distance: dropY - f.y)
         withAnimation(.smooth(duration: lower)) {
@@ -243,8 +243,8 @@ final class MissionClawDispatcher {
 
     private func showStatusNote(for crate: MissionCrate) {
         statusNote = switch crate.kind {
-        case .decision: "Sent \(crate.tag) to mate"
-        case .approval: "Plan approved · sent to mate"
+        case .decision: "Sent \(crate.tag) to captain"
+        case .approval: "Plan approved · sent to captain"
         }
         noteTask?.cancel()
         noteTask = Task { @MainActor [weak self] in
@@ -320,7 +320,7 @@ private struct FlyingMissionCrate: View {
     }
 }
 
-/// The Mate drop-off station in the Workbench header: reports its center to `MissionClawDispatcher` and pops
+/// The Captain drop-off station in the Workbench header: reports its center to `MissionClawDispatcher` and pops
 /// `DoneSpark` whenever the claw lands a crate here.
 struct MateBayPill: View {
     var chat: MateChat
@@ -337,10 +337,10 @@ struct MateBayPill: View {
 
     private var label: String {
         if let note = dispatcher.statusNote { return note }
-        if chat.isActive { return chat.isSending ? "Mate · sending" : "Mate · updating blueprint" }
-        if !mission.questions.isEmpty { return "Mate · waiting on D\(mission.nextDecisionNumber)" }
-        if mission.phase == .approve { return "Mate · ready for approval" }
-        return "Mate · ready"
+        if chat.isActive { return chat.isSending ? "Captain · sending" : "Captain · updating blueprint" }
+        if !mission.questions.isEmpty { return "Captain · waiting on D\(mission.nextDecisionNumber)" }
+        if mission.phase == .approve { return "Captain · ready for approval" }
+        return "Captain · ready"
     }
 
     var body: some View {

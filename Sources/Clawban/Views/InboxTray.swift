@@ -33,9 +33,9 @@ struct WaitingAgent: Equatable, Identifiable {
     }
 }
 
-/// The board inbox in the mate panel: a slim bar above the composer that opens into the agents waiting on the user
+/// The board inbox in the captain panel: a slim bar above the composer that opens into the agents waiting on the user
 /// (each answerable right there) and the open items the minion brought, each with its options, a reply field,
-/// Dismiss and "Discuss with mate".
+/// Dismiss and "Discuss with captain".
 /// It takes plain values (not the board), so a chat poll that redraws the conversation doesn't redraw the tray.
 struct InboxTray: View, Equatable {
     var boardID: UUID
@@ -43,7 +43,7 @@ struct InboxTray: View, Equatable {
     var resolved: [InboxItem]
     /// Agents on the board blocked on the user's approval, answer or secret.
     var waiting: [WaitingAgent] = []
-    /// True on boards with mate triage: items wait for the mate to finish reviewing them before counting or showing here.
+    /// True on boards with captain triage: items wait for the captain to finish reviewing them before counting or showing here.
     var awaitingMateReview: Bool = false
     /// The most the expanded list may take.
     var maxHeight: CGFloat
@@ -60,7 +60,7 @@ struct InboxTray: View, Equatable {
 
     // MARK: Pure logic
 
-    /// Open items ready for the compact tray (excluding items still awaiting mate review when mate triage is active).
+    /// Open items ready for the compact tray (excluding items still awaiting captain review when captain triage is active).
     static func visible(_ items: [InboxItem], awaitingMateReview: Bool = false) -> [InboxItem] {
         items.filter { $0.isOpen && (!awaitingMateReview || $0.isHeld || $0.isReviewedByMate) }
     }
@@ -68,7 +68,7 @@ struct InboxTray: View, Equatable {
     /// Open items, newest first.
     static func sorted(_ items: [InboxItem]) -> [InboxItem] {
         items.filter(\.isOpen).sorted {
-            if $0.isHeld != $1.isHeld { return !$0.isHeld }   // the mate's items last
+            if $0.isHeld != $1.isHeld { return !$0.isHeld }   // the captain's items last
             return $0.createdAt > $1.createdAt
         }
     }
@@ -80,14 +80,14 @@ struct InboxTray: View, Equatable {
         return (need, open.count - need)
     }
 
-    /// The collapsed bar's text: "2 need you · 1 fyi"; nil with nothing open that has passed mate triage.
+    /// The collapsed bar's text: "2 need you · 1 fyi"; nil with nothing open that has passed captain triage.
     static func countsText(_ items: [InboxItem], awaitingMateReview: Bool = false) -> String? {
         let (need, fyi) = split(items, awaitingMateReview: awaitingMateReview)
         var parts: [String] = []
         if need > 0 { parts.append("\(need) need you") }
         if fyi > 0 { parts.append("\(fyi) fyi") }
         let held = items.filter(\.isHeld).count
-        if held > 0 { parts.append("\(held) with mate") }
+        if held > 0 { parts.append("\(held) with captain") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
@@ -98,7 +98,7 @@ struct InboxTray: View, Equatable {
         return [agents, rest].compactMap { $0 }.joined(separator: " · ").nilIfEmpty
     }
 
-    /// The tray shows on the mate's chat when the board has a minion, any items, or an agent waiting on the user.
+    /// The tray shows on the captain's chat when the board has a minion, any items, or an agent waiting on the user.
     static func isVisible(hasMinion: Bool, itemCount: Int, waitingCount: Int = 0) -> Bool {
         hasMinion || itemCount > 0 || waitingCount > 0
     }
@@ -249,7 +249,7 @@ struct InboxRow: View {
             replyField
             HStack(spacing: 8) {
                 Button("Dismiss") { run { try await InboxActions.dismiss(item, boardID: boardID, store: store, send: send) } }
-                Button("Discuss with mate") {
+                Button("Discuss with captain") {
                     run {
                         try await InboxActions.discuss(item, boardID: boardID, store: store, send: send)
                         onDiscussed()
@@ -283,7 +283,7 @@ struct InboxRow: View {
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
     }
 
-    /// The minion's stored link, else its thread id on the mate's link (same T3 environment).
+    /// The minion's stored link, else its thread id on the captain's link (same T3 environment).
     static func minionLink(_ board: Board?) -> String? {
         guard let minion = board?.minion else { return nil }
         if let link = minion.link { return link }
@@ -486,19 +486,19 @@ struct BoardInboxTray: View {
     }
 }
 
-/// The mate panel's Inbox tab: everything waiting on the user, in one page. Agents blocked on an answer come first,
+/// The captain panel's Inbox tab: everything waiting on the user, in one page. Agents blocked on an answer come first,
 /// then the minion's open items, then the recent resolved ones (folded). Rarely needed, so it stays out of the way
 /// until the user asks for it.
 struct InboxPage: View {
     var board: Board
-    /// Switches the panel back to the mate's chat (after "Discuss with mate").
+    /// Switches the panel back to the captain's chat (after "Discuss with captain").
     var showChat: () -> Void = {}
     @Environment(AppStore.self) private var store
     @State private var showResolved = false
     @State private var page = Page.inbox
 
-    /// The page's two views: what waits on the user, and the mates' message board.
-    enum Page: String, CaseIterable { case inbox = "Inbox", mates = "Mates" }
+    /// The page's two views: what waits on the user, and the captains' message board.
+    enum Page: String, CaseIterable { case inbox = "Inbox", mates = "Crew" }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -512,7 +512,7 @@ struct InboxPage: View {
         .background(Theme.column)
     }
 
-    /// Inbox | Mates, each with its count (items waiting on the user, notes on the message board).
+    /// Inbox | Crew, each with its count (items waiting on the user, notes on the message board).
     private var switcher: some View {
         let posts = board.mateMessages?.count ?? 0
         let needs = board.inboxNeedsUserCount + WaitingAgent.on(store.cards(in: board.id)).count
@@ -534,7 +534,7 @@ struct InboxPage: View {
                 }
                 .buttonStyle(.plain)
                 .help(p == .inbox ? "Decisions, actions and agents waiting on you"
-                                  : "What the mission mates and the board's mate tell each other")
+                                  : "What the mission mates and the board's captain tell each other")
             }
             Spacer(minLength: 0)
         }
@@ -568,7 +568,7 @@ struct InboxPage: View {
                             }
                         }
                         if !pendingReview.isEmpty {
-                            section("Awaiting mate review", symbol: "clock", count: pendingReview.count, tint: Theme.textDim) {
+                            section("Awaiting captain review", symbol: "clock", count: pendingReview.count, tint: Theme.textDim) {
                                 ForEach(pendingReview) { item in
                                     InboxRow(item: item, boardID: board.id, pendingMateReview: true, onDiscussed: showChat)
                                         .opacity(0.65)

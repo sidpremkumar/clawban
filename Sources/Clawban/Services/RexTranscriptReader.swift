@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-/// Runtime-neutral transcript source for the Mate Panel (`MateChat.forAgent` in PR 6).
+/// Runtime-neutral transcript source for the Captain Panel (`MateChat.forAgent` in PR 6).
 protocol MateTranscriptSource: Sendable {
     func readUpdates() async -> [TranscriptItem]
 }

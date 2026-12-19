@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// The Chat tab under the mission tabs, docked or in the Shipping Yard: the Mates section when it is open, else the
-/// selected tab's tray and conversation. A mission with its own mate shows that mate's chat (the composer talks to it);
-/// the Board tab, and a mission still on the board's mate, show the board's mate (`MissionMates.chatRoute`).
+/// The Chat tab under the mission tabs, docked or in the Shipping Yard: the Crew section when it is open, else the
+/// selected tab's tray and conversation. A mission with its own mate shows that captain's chat (the composer talks to it);
+/// the Board tab, and a mission still on the board's captain, show the board's captain (`MissionMates.chatRoute`).
 struct MissionChatArea: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     var board: Board
-    /// The board's mate.
+    /// The board's captain.
     var mate: MateLink
     /// The selected mission; nil is the Board tab.
     var mission: Mission?
@@ -39,11 +39,11 @@ struct MissionChatArea: View {
                     .frame(maxWidth: readableWidth)
                     .frame(maxWidth: .infinity)
                     MateConversation(board: board, chat: chat(for: shownLink), openCanvas: openCanvas,
-                                     who: route.missionMate == nil ? "mate" : "mission mate", mateLink: route.missionMate)
+                                     who: route.missionMate == nil ? "captain" : "mission mate", mateLink: route.missionMate)
                         .id(shownLink.threadID)
                         .frame(maxWidth: readableWidth)
                         .frame(maxWidth: .infinity)
-                        // The board's mate is polled by the panel; a mission's own mate only while its chat is on show.
+                        // The board's captain is polled by the panel; a mission's own mate only while its chat is on show.
                         .modifier(MateThreadPolling(boardID: board.id, mateLink: route.missionMate,
                                                     workspaceRoot: board.rex?.repoPath, updateMateLink: false))
                 }
@@ -58,8 +58,8 @@ struct MissionChatArea: View {
     }
 }
 
-/// Mates: the board's message board (`Board.mateMessages`), oldest first. Mission mates post to the board's mate
-/// (`clawban_post_to_board`), the board's mate writes to a mission's mate (`clawban_tell_mission_mate`), and the user
+/// Crew: the board's message board (`Board.mateMessages`), oldest first. Mission mates post to the board's captain
+/// (`clawban_post_to_board`), the board's captain writes to a mission's mate (`clawban_tell_mission_mate`), and the user
 /// can write to any of them from the composer at the bottom (`MateBoardPost`).
 struct MateMessageBoard: View {
     var board: Board
@@ -75,8 +75,8 @@ struct MateMessageBoard: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         if messages.isEmpty {
-                            Text("Nothing on the message board yet. Each mission's mate posts here when the board's mate "
-                                 + "should know something, and the board's mate writes back to them here.")
+                            Text("Nothing on the message board yet. Each mission's mate posts here when the board's captain "
+                                 + "should know something, and the board's captain writes back to them here.")
                                 .uiFont(size: 11.5).foregroundStyle(Theme.textFaint)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -142,8 +142,8 @@ private struct MateMessageBoardComposer: View {
                 Spacer(minLength: 0)
             }
             HStack(alignment: .bottom, spacing: 6) {
-                TextField(chosen.map { "Write to the \($0.missionID == nil ? "board's mate" : "mate of \"\($0.label)\"")…" }
-                          ?? "No mate to write to", text: $draft, axis: .vertical)
+                TextField(chosen.map { "Write to the \($0.missionID == nil ? "board's captain" : "captain of \"\($0.label)\"")…" }
+                          ?? "No captain to write to", text: $draft, axis: .vertical)
                     .textFieldStyle(.roundedBorder).uiFont(size: 12).lineLimit(1...5)
                     .onSubmit { post(to: chosen) }
                 Button("Send") { post(to: chosen) }

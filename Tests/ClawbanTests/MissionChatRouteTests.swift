@@ -1,8 +1,8 @@
 import XCTest
 @testable import Clawban
 
-/// Mission mates in the mate panel (docs/missions.md): which conversation a tab shows (`MissionMates.chatRoute`), and
-/// the user's side of the Mates message board (`MateBoardPost`). No windows.
+/// Mission mates in the captain panel (docs/missions.md): which conversation a tab shows (`MissionMates.chatRoute`), and
+/// the user's side of the Captains message board (`MateBoardPost`). No windows.
 @MainActor
 final class MissionChatRouteTests: XCTestCase {
     private var fileURL: URL!
@@ -67,7 +67,7 @@ final class MissionChatRouteTests: XCTestCase {
         let failed = Date(timeIntervalSince1970: 1_000_000)
         MissionMates.failedAt[m.id] = failed
         XCTAssertEqual(MissionMates.chatRoute(for: m, now: failed.addingTimeInterval(10)), .boardFallback(handingOff: false))
-        XCTAssertEqual(MissionMates.chatRoute(for: m, now: failed.addingTimeInterval(10)).note, "with board mate")
+        XCTAssertEqual(MissionMates.chatRoute(for: m, now: failed.addingTimeInterval(10)).note, "with board captain")
         XCTAssertEqual(MissionMates.chatRoute(for: m, now: failed.addingTimeInterval(MissionMates.retryAfter + 1)),
                        .boardFallback(handingOff: false), "Nothing retries until the tab is opened again")
     }
@@ -97,7 +97,7 @@ final class MissionChatRouteTests: XCTestCase {
         XCTAssertEqual(MissionMates.chatRoute(for: handed).missionMate?.threadID, "mm-new")
     }
 
-    // MARK: The Mates composer
+    // MARK: The Captains composer
 
     private func boardWithMissions() -> (AppStore, UUID, [Mission]) {
         let store = AppStore(fileURL: fileURL)
@@ -117,7 +117,7 @@ final class MissionChatRouteTests: XCTestCase {
     func testRecipientsAreTheBoardMateThenOpenMissionsWithTheirOwnMate() {
         let (store, b, list) = boardWithMissions()
         let r = MateBoardPost.recipients(board: store.board(b)!)
-        XCTAssertEqual(r.map(\.label), ["Board mate", "Offline mode", "Sync"])
+        XCTAssertEqual(r.map(\.label), ["Board captain", "Offline mode", "Sync"])
         XCTAssertEqual(r.map(\.link.threadID), ["mate-1", "mm-offline", "mm-sync"])
         XCTAssertEqual(r[0].id, MateBoardPost.boardID)
         XCTAssertNil(r[0].missionID)
@@ -185,17 +185,17 @@ final class MissionChatRouteTests: XCTestCase {
         let to = MateBoardPost.recipients(board: store.board(b)!)[1]
         let error = await MateBoardPost.send("Hello", to: to, boardID: b, store: store, sender: { _, _, _ in throw Down() })
         XCTAssertEqual(store.board(b)?.mateMessages?.count, 1)
-        XCTAssertEqual(error, "Saved on the board, but couldn't reach \"Offline mode\"'s mate: T3 is down")
+        XCTAssertEqual(error, "Saved on the board, but couldn't reach \"Offline mode\"'s captain: T3 is down")
     }
 
     func testShortNames() {
         XCTAssertEqual(MateBoardPost.shortName("mission mate: Offline mode", tagged: true), "mission mate")
         XCTAssertEqual(MateBoardPost.shortName("mission mate: Offline mode", tagged: false), "mission mate: Offline mode")
-        XCTAssertEqual(MateBoardPost.shortName(MateMessage.boardMate, tagged: true), "board mate")
+        XCTAssertEqual(MateBoardPost.shortName(MateMessage.boardMate, tagged: true), "board captain")
         XCTAssertEqual(MateBoardPost.shortName(nil, tagged: false), "everyone")
     }
 
-    // MARK: The Mates section's panel state
+    // MARK: The Captains section's panel state
 
     func testPickingATabClosesTheMatesSection() {
         var state = MatePanelState()

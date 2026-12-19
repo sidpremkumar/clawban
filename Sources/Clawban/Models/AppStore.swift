@@ -244,7 +244,7 @@ final class AppStore {
     var selectedCardID: UUID?
     /// The card whose title is being edited on the board: a click or drag in its text field isn't one on the card.
     @ObservationIgnored var editingTitleCardID: UUID?
-    /// Each board's mate panel: open or closed, its tab, its width. Boards not listed have a new board's (closed,
+    /// Each board's captain panel: open or closed, its tab, its width. Boards not listed have a new board's (closed,
     /// Chat). Saved to `panelDefaults` on every change (see `MatePanelStates`).
     /// Observed per-board and split into state, width, and isOpen tokens so resizing or switching tabs/missions
     /// never invalidates cards or unrelated boards.
@@ -252,12 +252,12 @@ final class AppStore {
     @ObservationIgnored private var matePanelSignals: [UUID: MatePanelSignals] = [:]
     /// Where `matePanels` is saved; nil keeps it in memory only.
     @ObservationIgnored private let panelDefaults: UserDefaults?
-    /// When each board's mate panel last went from closed to open, for `matePanelIsSlidingIn`.
+    /// When each board's captain panel last went from closed to open, for `matePanelIsSlidingIn`.
     @ObservationIgnored private var matePanelOpenedAt: [UUID: Date] = [:]
     /// About when the open animation (`Theme.springy`) has landed.
     static let matePanelSlide: TimeInterval = 0.4
 
-    /// True while the board's mate panel is sliding in. The board keeps its full width until it lands: narrowing it
+    /// True while the board's captain panel is sliding in. The board keeps its full width until it lands: narrowing it
     /// at once leaves an empty strip of canvas color where the panel hasn't arrived yet. Not observed: whoever
     /// reads it re-reads after `matePanelSlide`.
     func matePanelIsSlidingIn(_ boardID: UUID) -> Bool {
@@ -272,21 +272,21 @@ final class AppStore {
         return s
     }
 
-    /// The board's mate panel state. Its width isn't observed through this: read `matePanelWidth(for:)`.
+    /// The board's captain panel state. Its width isn't observed through this: read `matePanelWidth(for:)`.
     func matePanel(for boardID: UUID) -> MatePanelState {
         panelSignals(for: boardID).state.track()
         return matePanels[boardID] ?? MatePanelState()
     }
 
-    /// Whether the board's mate takes the window. Read by the board view, which mustn't re-evaluate (and with it the
+    /// Whether the board's captain takes the window. Read by the board view, which mustn't re-evaluate (and with it the
     /// canvas) when the chat switches mission, tab or agent: those change `matePanel(for:)` only.
     func matePanelFullView(for boardID: UUID) -> Bool {
         panelSignals(for: boardID).fullView.track()
         return matePanels[boardID]?.fullView ?? false
     }
 
-    /// Whether the Shipping Yard covers the board: its mate takes the window (`MatePanelState.fullView`), which it
-    /// only can once the board has a mate.
+    /// Whether the Shipping Yard covers the board: its captain takes the window (`MatePanelState.fullView`), which it
+    /// only can once the board has a captain.
     func showsShippingYard(_ board: Board) -> Bool {
         board.mate != nil && matePanelFullView(for: board.id)
     }
@@ -297,12 +297,12 @@ final class AppStore {
         return matePanels[boardID]?.filterMissionID
     }
 
-    /// Changes the board's mate panel state and saves it (only when something changed).
+    /// Changes the board's captain panel state and saves it (only when something changed).
     func updateMatePanel(for boardID: UUID, _ change: (inout MatePanelState) -> Void) {
         let old = matePanels[boardID] ?? MatePanelState()
         var state = old
         change(&state)
-        if !state.isOpen, !state.fullView { state.agentCardID = nil }   // the Mate button opens the mate again
+        if !state.isOpen, !state.fullView { state.agentCardID = nil }   // the Captain button opens the captain again
         guard state != old else { return }
         var rest = state
         rest.width = old.width
@@ -337,12 +337,12 @@ final class AppStore {
         return Missions.filter(cards: cards(in: boardID).filter { columns.contains($0.columnID) }, missionID: mission).count
     }
 
-    /// Opens the board's mate panel on `tab`.
+    /// Opens the board's captain panel on `tab`.
     func openMatePanel(for boardID: UUID, tab: MatePanelTab) {
         updateMatePanel(for: boardID) { $0.isOpen = true; $0.tab = tab; $0.agentCardID = nil }
     }
 
-    /// The board's mate panel width: the one the user dragged it to, else the width saved before widths were per
+    /// The board's captain panel width: the one the user dragged it to, else the width saved before widths were per
     /// board, else the ideal. Clamped to the panel's limits (not to the window; the view does that).
     func matePanelWidth(for boardID: UUID) -> CGFloat {
         panelSignals(for: boardID).width.track()
@@ -355,8 +355,8 @@ final class AppStore {
         updateMatePanel(for: boardID) { $0.width = w }
     }
 
-    /// Whether the selected board's mate panel is open. Tracks only `isOpen` for the selected board.
-    /// Whether `boardID`'s mate panel is open. Tracks only that board's open state, not which board is selected: a
+    /// Whether the selected board's captain panel is open. Tracks only `isOpen` for the selected board.
+    /// Whether `boardID`'s captain panel is open. Tracks only that board's open state, not which board is selected: a
     /// card reads this for its own board, so switching boards doesn't re-evaluate every card on screen (it cut card
     /// row re-evaluations during switches to a third).
     func matePanelIsOpen(for boardID: UUID) -> Bool {
@@ -385,7 +385,7 @@ final class AppStore {
     var spotlight: CardSpotlight?
     /// The card the board scrolls to and pulses: the landing's or the spotlight's, whichever is newer.
     var pointedCard: CardSpotlight? { CardSpotlight.target(landing: landing, spotlight: spotlight) }
-    /// A card ⌘-clicked on the board while the mate panel is open: the open chat puts a mention of it at its cursor,
+    /// A card ⌘-clicked on the board while the captain panel is open: the open chat puts a mention of it at its cursor,
     /// then clears this. Not persisted.
     var mateMentionRequest: MateMentionRequest?
     /// A board whose inbox tray should open (set by `clawban://board/<id>/inbox`); the tray clears it once it has.
@@ -394,7 +394,7 @@ final class AppStore {
     @ObservationIgnored private let fileURL: URL
     /// Board icon images live in an `icons` folder next to the store file.
     @ObservationIgnored let iconsDirectory: URL
-    /// The mate's HTML canvases live in a `canvases` folder next to the store file, one `<id>.html` each.
+    /// The captain's HTML canvases live in a `canvases` folder next to the store file, one `<id>.html` each.
     @ObservationIgnored let canvasesDirectory: URL
     /// Where `clawban_show_board` writes its pages, one file per board.
     var boardPagesDirectory: URL { fileURL.deletingLastPathComponent().appendingPathComponent("board-pages", isDirectory: true) }
@@ -407,7 +407,7 @@ final class AppStore {
     /// should follow. (Cards on Linear boards are pushed by the sync instead.)
     @ObservationIgnored var onReferencedIssueMoved: ((_ issue: CardLinear, _ role: ColumnRole, _ columnName: String) -> Void)?
 
-    /// `panelDefaults` is where each board's mate panel state is saved; nil (the default) uses the app's defaults
+    /// `panelDefaults` is where each board's captain panel state is saved; nil (the default) uses the app's defaults
     /// for the app's own store file and keeps it in memory for any other file (tests).
     init(fileURL: URL? = nil, panelDefaults: UserDefaults? = nil) {
         let url = fileURL ?? AppStore.defaultFileURL()
@@ -1073,7 +1073,7 @@ final class AppStore {
         return list
     }
 
-    /// The card's board's mate (or minion) has its handed-back work, read without observation tracking (for the
+    /// The card's board's captain (or minion) has its handed-back work, read without observation tracking (for the
     /// index-driven passes that already track `data`).
     func mateHasIt(_ card: Card, now: Date) -> Bool {
         guard let bi = boardIndexByID[card.boardID] else { return false }
@@ -1146,7 +1146,7 @@ final class AppStore {
             case .needsInput: "Needs Input"
             case .yourTurn: "Your Turn"
             case .toReview: "To Review"
-            case .withMate: "With the Mate"
+            case .withMate: "With the Captain"
             case .running: "Running"
             case .background: "Waiting in Background"
             case .recentlyFinished: "Recently Finished"
@@ -1514,7 +1514,7 @@ final class AppStore {
         save()
     }
 
-    // MARK: Board canvases (HTML the mate draws)
+    // MARK: Board canvases (HTML the captain draws)
 
     static let canvasHTMLLimit = 2_000_000
 
@@ -1622,14 +1622,14 @@ final class AppStore {
         save()
     }
 
-    /// Adds a note to a board's message board (mission mates and the board mate).
+    /// Adds a note to a board's message board (mission mates and the board captain).
     func appendMateMessage(_ message: MateMessage, to boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { return }
         live.boards[i].appendMateMessage(message)
         save()
     }
 
-    /// Records the mate a mission got (nil clears it). A rebuilt link for the same thread keeps its instructions version.
+    /// Records the captain a mission got (nil clears it). A rebuilt link for the same thread keeps its instructions version.
     func setMissionMate(_ mate: MateLink?, missionID: UUID, boardID: UUID) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
               var list = live.boards[i].missions, let k = list.firstIndex(where: { $0.id == missionID }) else { return }
@@ -1652,8 +1652,8 @@ final class AppStore {
         return new
     }
 
-    /// Records that the board's mate or minion `threadID` has been told about instructions up to `version`.
-    /// Does nothing when the thread is no longer the board's mate or minion.
+    /// Records that the board's captain or minion `threadID` has been told about instructions up to `version`.
+    /// Does nothing when the thread is no longer the board's captain or minion.
     func setInstructionsVersion(_ version: Int, threadID: String, boardID: UUID) {
         guard let i = boardIndex(for: boardID) else { return }
         var changed = false
@@ -1696,7 +1696,7 @@ final class AppStore {
 
     /// Resolves an open item with what happened (the answer, or "Dismissed"), keeping at most
     /// `resolvedInboxLimit` resolved items on the board (the oldest go). Does nothing for a resolved or missing item.
-    /// `withdrawnByMinion`: the minion took it back. If the mate already heard about it or is holding it, the mate is told
+    /// `withdrawnByMinion`: the minion took it back. If the captain already heard about it or is holding it, the captain is told
     /// in its next digest (it would otherwise keep believing the item is waiting).
     func resolveInboxItem(_ itemID: String, boardID: UUID, resolution: String, withdrawnByMinion: Bool = false,
                           at date: Date = .now) {
@@ -1718,7 +1718,7 @@ final class AppStore {
         save()
     }
 
-    /// Moves an open item to (or back from) "with the mate": still open, but out of the user's count and notifications.
+    /// Moves an open item to (or back from) "with the captain": still open, but out of the user's count and notifications.
     func holdInboxItem(_ itemID: String, boardID: UUID, held: Bool = true, at date: Date = .now) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }),
               var items = live.boards[i].inbox,
@@ -1729,7 +1729,7 @@ final class AppStore {
         save()
     }
 
-    /// Records that these items went out in a digest to the mate.
+    /// Records that these items went out in a digest to the captain.
     func markInboxDigested(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }), var items = live.boards[i].inbox else { return }
         var changed = false
@@ -1742,7 +1742,7 @@ final class AppStore {
         save()
     }
 
-    /// Records that the mate finished a clean run after receiving these items and left them open for the user.
+    /// Records that the captain finished a clean run after receiving these items and left them open for the user.
     func markInboxReviewed(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
         guard !itemIDs.isEmpty, let i = live.boards.firstIndex(where: { $0.id == boardID }),
               var items = live.boards[i].inbox else { return }
@@ -2498,14 +2498,14 @@ final class AppStore {
     /// suggests (see `T3Import.column`). The card is hands-off (the session is the user's) and its title follows the
     /// thread. The thread isn't renamed or messaged. On a Linear board the card is new local work, like a quick task,
     /// and becomes an issue on the next sync unless `createLinearIssue` is false (nil: the board's remembered
-    /// choice); then it's local-only. Throws if the thread is a board's mate or already on a card.
+    /// choice); then it's local-only. Throws if the thread is a board's captain or already on a card.
     @discardableResult
     func importT3Thread(_ thread: T3ThreadSummary, t3: T3Link, boardID: UUID, columnID: UUID? = nil,
                         createLinearIssue: Bool? = nil, handsOff: Bool = true) throws -> Card {
         guard let b = board(boardID) else { throw T3Error(message: "That board no longer exists.") }
         switch T3Import.claims(live)[T3Import.key(thread.id)] {
         case .mate(_, let name):
-            throw T3Error(message: "That thread is the mate of \"\(name)\", so it can't be a card.")
+            throw T3Error(message: "That thread is the captain of \"\(name)\", so it can't be a card.")
         case .card(let cardID, _, let name):
             let title = card(cardID)?.title ?? "a card"
             throw T3Error(message: "That thread is already on \"\(name)\" (card \"\(title)\").")

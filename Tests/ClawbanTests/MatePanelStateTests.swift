@@ -150,7 +150,7 @@ final class MatePanelStateTests: XCTestCase {
         var minion = MatePanelState(); minion.tab = .minion; minion.matesOpen = true
         minion.showComposerForMention()
         XCTAssertEqual(minion.tab, .minion, "The Minion tab has its own composer")
-        XCTAssertTrue(minion.matesOpen, "The Chat tab's Mates view is left as it was")
+        XCTAssertTrue(minion.matesOpen, "The Chat tab's Captains view is left as it was")
     }
 
     func testPanelIsSlidingInOnlyRightAfterItOpens() async throws {
@@ -186,8 +186,8 @@ final class MatePanelStateTests: XCTestCase {
         let store = makeStore()
         var b = store.addBoard(Board(name: "Yard", columns: Board.personalColumns()))
         store.updateMatePanel(for: b.id) { $0.fullView = true }
-        XCTAssertFalse(store.showsShippingYard(b), "no mate: the board shows")
-        b.mate = MateLink(threadID: "mate")
+        XCTAssertFalse(store.showsShippingYard(b), "no captain: the board shows")
+        b.mate = MateLink(threadID: "captain")
         store.updateBoard(b)
         XCTAssertTrue(store.showsShippingYard(b))
         store.updateMatePanel(for: b.id) { $0.fullView = false }

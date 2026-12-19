@@ -2,7 +2,7 @@ import AppKit
 import ImageIO
 import UniformTypeIdentifiers
 
-/// A file the user added to the mate composer (an image, PDF, spreadsheet, deck, anything). It is saved to
+/// A file the user added to the captain composer (an image, PDF, spreadsheet, deck, anything). It is saved to
 /// Clawban's attachments folder as soon as it's added, because T3's CLI can't send attachments: the message
 /// carries the file's path for the agent to open.
 struct ComposerImage: Identifiable, Equatable {

@@ -25,10 +25,10 @@ final class AgentMonitor {
     @ObservationIgnored private var controlLoop: Task<Void, Never>?
     @ObservationIgnored private var lastSlowPoll: [UUID: Date] = [:]
     @ObservationIgnored private var mateState = MateNotifications()
-    /// Mate messages waiting to be batched, per mate thread id.
+    /// Captain messages waiting to be batched, per captain thread id.
     @ObservationIgnored private var mateOutbox: [String: [String]] = [:]
     @ObservationIgnored private var mateFlush: Task<Void, Never>?
-    /// PR events sent to mates and minions since launch, for the debug report (`MateDebug`).
+    /// PR events sent to captains and minions since launch, for the debug report (`MateDebug`).
     @ObservationIgnored private(set) var prEvents = PREventLog()
     /// PRs that were already on cards when the app launched: their first fetch only records a baseline, so a PR that
     /// was green (or red) before Clawban started isn't announced again after every launch.
@@ -64,7 +64,7 @@ final class AgentMonitor {
     @ObservationIgnored var sendToThread: @Sendable (_ threadID: String, _ message: String) async throws -> Void = {
         try await T3Client.send(threadID: $0, message: $1)
     }
-    /// Sends an automated message to a Rex coordinator (mate, minion or mission mate); replaced in tests. nil uses
+    /// Sends an automated message to a Rex coordinator (captain, minion or mission mate); replaced in tests. nil uses
     /// the Rex runtime, which fails closed while the pane is busy.
     @ObservationIgnored var sendToRexCoordinator: ((_ link: MateLink, _ message: String) async throws -> Void)?
     /// How long a finished mission's mate keeps its thread before Clawban settles it, so it has had its done message
@@ -147,12 +147,12 @@ final class AgentMonitor {
     nonisolated static let instructionCheckInterval: TimeInterval = 60
     /// After a failed send, a thread's instruction update is retried no sooner than this.
     nonisolated static let instructionRetry: TimeInterval = 5 * 60
-    /// A mate thread's latest run, for the inbox digest's lull; replaced in tests.
+    /// A captain thread's latest run, for the inbox digest's lull; replaced in tests.
     @ObservationIgnored var latestRun: @Sendable (_ threadID: String) -> InboxActions.LatestRun? = {
         InboxActions.latestRun(threadID: $0)
     }
     @ObservationIgnored private var lastDigestCheck: Date?
-    /// When each board's mate last got (or was sent and failed to get) an inbox digest.
+    /// When each board's captain last got (or was sent and failed to get) an inbox digest.
     @ObservationIgnored private var digestAttempts: [UUID: Date] = [:]
     nonisolated static let digestCheckInterval: TimeInterval = 15
     /// A rename T3 undoes (it regenerates titles) isn't fought over more often than this.
@@ -649,7 +649,7 @@ final class AgentMonitor {
         }
     }
 
-    /// The user sent the card's agent a message from Clawban: the card shows it at work again, and the mate hears about
+    /// The user sent the card's agent a message from Clawban: the card shows it at work again, and the captain hears about
     /// it (T3 records what Clawban sends as an agent's, so `T3UserMessages` doesn't report it).
     func userMessaged(cardID: UUID, message: String) async {
         guard let agent = store.card(cardID)?.agent else { return }
@@ -668,8 +668,8 @@ final class AgentMonitor {
         if agent.effectiveRuntime == .t3 { await refresh(cardID: cardID) }
     }
 
-    /// The user wrote to `card`'s agent themselves: the card's minion (or mate) hears it, with the Inbox items about
-    /// the card that are still open so it can clear one the message answers. A hands-off card (or a board whose mate
+    /// The user wrote to `card`'s agent themselves: the card's minion (or captain) hears it, with the Inbox items about
+    /// the card that are still open so it can clear one the message answers. A hands-off card (or a board whose captain
     /// isn't told about cards) still tells the board's minion when it has items about the card, and nothing else.
     func tellUserMessaged(_ card: Card, _ text: String, via: String) {
         guard let agent = card.agent else { return }
@@ -734,7 +734,7 @@ final class AgentMonitor {
         restartDefaults.set(all, forKey: Self.lastRestartKey)
     }
 
-    /// Ends the agent sessions of the board's T3 mate and minion once per build (per thread), so their next message
+    /// Ends the agent sessions of the board's T3 captain and minion once per build (per thread), so their next message
     /// starts a fresh session. Running sessions keep the MCP tool list they loaded at startup, so after an update
     /// that adds or changes tools they would still see the old ones. Done only for the board the user opens, never
     /// for all boards at launch. Returns how many threads were restarted.
@@ -777,7 +777,7 @@ final class AgentMonitor {
 
     /// An agent whose chat shows Clawban's MCP server failed to start (so its `clawban_*` tools are gone for the life
     /// of that process) gets its session detached and one message, so a fresh process with a working bridge starts
-    /// right away. Checked at most every minute, for every open board's T3 mate, minion and mission mates; at most
+    /// right away. Checked at most every minute, for every open board's T3 captain, minion and mission mates; at most
     /// once per `autoRestartCooldown` and `autoRestartsPerDay` per thread; failures older than the thread's last
     /// restart are ignored.
     func recoverLostConnections() async {
@@ -917,8 +917,8 @@ final class AgentMonitor {
 
     // MARK: Complete board
 
-    /// Complete Board: marks the board completed (so its mate and minion hear nothing more), then settles its
-    /// mate, minion and the finished card threads `BoardCompletion.plan` picks. Returns an error message when a
+    /// Complete Board: marks the board completed (so its captain and minion hear nothing more), then settles its
+    /// captain, minion and the finished card threads `BoardCompletion.plan` picks. Returns an error message when a
     /// thread couldn't be settled; the board stays completed either way.
     @discardableResult
     func completeBoard(_ boardID: UUID) async -> String? {
@@ -929,7 +929,7 @@ final class AgentMonitor {
             mateOutbox[thread] = nil
             prEvents.set(prEvents.queued(for: thread), .dropped)
         }
-        // The open missions' own mates are settled with the board's mate (finished missions' mates settle on their own).
+        // The open missions' own mates are settled with the board's captain (finished missions' mates settle on their own).
         let t3Coordinators = [board.mate, board.minion].compactMap { $0 }.filter { $0.effectiveRuntime == .t3 }.map(\.threadID)
             + plan.missionMateThreads
         let hasT3Cards = plan.cardIDs.contains { store.card($0)?.agent?.effectiveRuntime == .t3 }
@@ -946,7 +946,7 @@ final class AgentMonitor {
         return finish(failures, verb: "settle")
     }
 
-    /// Reopen Board: clears the completed mark and unsettles the mate, the minion and the mates of missions still
+    /// Reopen Board: clears the completed mark and unsettles the captain, the minion and the captains of missions still
     /// open. Card threads, and finished missions' mates, stay as they are.
     @discardableResult
     func reopenBoard(_ boardID: UUID) async -> String? {
@@ -982,7 +982,7 @@ final class AgentMonitor {
 
     /// Settle the T3 thread of every card sitting in a Done column, once per stay there, however it got there
     /// (auto-move, drag, menu, MCP, Linear pull), including cards already in Done when this first runs. Skips
-    /// mate threads, agents still working (settled once they stop), boards with the setting off, and runs while
+    /// captain threads, agents still working (settled once they stop), boards with the setting off, and runs while
     /// T3 isn't connected. Leaving Done never unsettles; it only re-arms the card for its next time in Done.
     /// Failures retry every few minutes and stop after a few attempts until the next launch.
     func settleDoneCards() async {
@@ -1250,7 +1250,7 @@ final class AgentMonitor {
         }
     }
 
-    /// Mates must be titled `[⚓ mate]: …` in T3. One adopted from an existing thread, or one T3 renamed, gets the
+    /// Captains must be titled `[⚓ captain]: …` in T3. One adopted from an existing thread, or one T3 renamed, gets the
     /// mark added, keeping its name. Checked every minute from T3's database; a rename is retried at most every
     /// `mateTitleRetry`, and only when Clawban can rename threads. Completed boards are left alone.
     func reconcileMateTitles() async {
@@ -1290,7 +1290,7 @@ final class AgentMonitor {
             do {
                 try await retitleThread(threadID, .set(fixed))
             } catch {
-                Self.log.error("Couldn't retitle mate thread \(threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                Self.log.error("Couldn't retitle captain thread \(threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
             }
         }
     }
@@ -1298,7 +1298,7 @@ final class AgentMonitor {
     /// The board whose agents were last woken; when the user opens another, the check runs at once.
     @ObservationIgnored private var lastShownBoard: UUID?
 
-    /// Mates and minions started before the instructions last changed get one `[Clawban]` message with what changed
+    /// Captains and minions started before the instructions last changed get one `[Clawban]` message with what changed
     /// for their role (`MateUpdates`); then their link records the new version, so it's never sent twice. Only the
     /// board the user has open is messaged (after an update, a board's agents wake when it's opened, not all at once);
     /// the others keep their old version until shown. Opening a board runs the check at once; otherwise it's checked
@@ -1342,11 +1342,11 @@ final class AgentMonitor {
         }
     }
 
-    /// A board's mate hears about inbox items it hasn't yet in one `[Clawban] Inbox while it was quiet` message, sent
+    /// A board's captain hears about inbox items it hasn't yet in one `[Clawban] Inbox while it was quiet` message, sent
     /// only during a lull (`InboxActions.isLull`) and at most every `InboxActions.digestSpacing` per board, failed
     /// sends included. Items are marked digested only when the send worked. Only boards with a minion that aren't
     /// completed; checked at most every minute.
-    /// Posts the notification for open decisions and actions the mate had its chance at and didn't settle.
+    /// Posts the notification for open decisions and actions the captain had its chance at and didn't settle.
     @ObservationIgnored var inboxNotifier: @MainActor (_ title: String, _ body: String, _ id: String, _ link: DeepLink) -> Void = {
         AgentMonitor.deliverNotification(title: $0, body: $1, id: $2, link: $3, urgent: true)
     }
@@ -1367,11 +1367,11 @@ final class AgentMonitor {
         }
     }
 
-    /// What the mate chat's "copy debug info" button reports about digests.
+    /// What the captain chat's "copy debug info" button reports about digests.
     func digestDebug(boardID: UUID) -> (check: Date?, attempt: Date?) { (lastDigestCheck, digestAttempts[boardID]) }
 
     func notifyUnsettledInbox(at t: Date) {
-        // An item answered anywhere (the tray, a mate, the minion withdrawing it) takes its notification back, so
+        // An item answered anywhere (the tray, a captain, the minion withdrawing it) takes its notification back, so
         // nothing still asks for an answer the user already gave.
         for board in store.storage.boards {
             for item in board.inbox ?? [] where !item.isOpen && item.notifiedAt != nil
@@ -1511,7 +1511,7 @@ final class AgentMonitor {
 
     @ObservationIgnored private var lastNudgeCheck: Date?
 
-    /// Raise cards that still wait on the user with nothing in the Inbox about them with the board's minion (or mate)
+    /// Raise cards that still wait on the user with nothing in the Inbox about them with the board's minion (or captain)
     /// again (`Nudger`). Checked at most every `Nudger.checkInterval`; each nudge is recorded on the card's agent.
     func sendNudges() {
         let t = now()
@@ -2272,9 +2272,9 @@ final class AgentMonitor {
 
     // MARK: Notifications
 
-    /// Tell the user (macOS notifications) and the board's mate about this card's new transitions. Every refresh
+    /// Tell the user (macOS notifications) and the board's captain about this card's new transitions. Every refresh
     /// feeds the state, so the first one after launch is only the baseline: nothing that happened before is told.
-    /// Hands-off cards keep the mate out, but the user is still notified.
+    /// Hands-off cards keep the captain out, but the user is still notified.
     /// A new failure (`newFailure`, see `recordFailure`) is told once, with T3's error and a suggested fix.
     private func notifyChanges(card: Card, agent: CardAgent, newFailure: Bool = false) {
         var events = mateState.observe(cardID: card.id, agent: agent)
@@ -2306,7 +2306,7 @@ final class AgentMonitor {
             if case .answered = event {
                 answeredAt[agent.threadID] = now()
                 if agent.effectiveRuntime == .t3 {
-                    // The reply is read from the thread, so it reaches the mate a moment later.
+                    // The reply is read from the thread, so it reaches the captain a moment later.
                     let read = lastUserReply, threadID = agent.threadID
                     Task { [weak self] in
                         let reply = await read(threadID)
@@ -2320,12 +2320,12 @@ final class AgentMonitor {
                 continue
             } else if case .needsInput = event, let talker = MateNotifications.talkerThread(for: card, board: store.board(card.boardID)),
                       talker != mate {
-                // The agent's question goes to the thread that talks with the user (the mate, not the minion): it
+                // The agent's question goes to the thread that talks with the user (the captain, not the minion): it
                 // asks the user and passes their answer on.
                 mateOutbox[talker, default: []].append(MateNotifications.line(for: card, event))
             } else if let asker = asker, let reply = MateNotifications.replyForAsker(event) {
-                // The mate asked this agent something: its answer goes back to the mate, which promised it to the
-                // user. The minion still hears it, told the mate has it.
+                // The captain asked this agent something: its answer goes back to the captain, which promised it to the
+                // user. The minion still hears it, told the captain has it.
                 mateOutbox[asker, default: []].append(MateNotifications.line(for: card, text: reply))
                 var note = ""
                 if case .completed = event { note = MateNotifications.askerHasTheReply }
@@ -2399,8 +2399,8 @@ final class AgentMonitor {
     }
 
     /// GitHub's view of a PR changed: sync authoritative PR state back onto Rex `CardAgent.pullRequests`,
-    /// tell the user when it turns green and ready for review, and the mate when it does or when its checks start failing.
-    /// Hands-off cards keep the mate out, but the user is still told.
+    /// tell the user when it turns green and ready for review, and the captain when it does or when its checks start failing.
+    /// Hands-off cards keep the captain out, but the user is still told.
     func prDetailsChanged(old: PRDetails?, new: PRDetails) {
         HangWatchdog.mark("AgentMonitor.prDetailsChanged")
         prChangedAt[new.url] = now()
@@ -2459,7 +2459,7 @@ final class AgentMonitor {
         store.storage.boards.contains { $0.prWatches.contains { $0.url == url && $0.threadID == thread } }
     }
 
-    /// Review, queue, merge and close changes GitHub reports go to the board's minion (or mate) when the card's
+    /// Review, queue, merge and close changes GitHub reports go to the board's minion (or captain) when the card's
     /// agent isn't watching the PR; a watching agent sees them itself and its finish is told as usual. A merge is
     /// told whether or not it watches, once, whichever of GitHub and T3 reports it first.
     private func reportPRChanges(old: PRDetails?, new: PRDetails, card: Card?, watchedPairs: Set<String>?) {
@@ -2484,8 +2484,8 @@ final class AgentMonitor {
         }
     }
 
-    /// Messages the user typed to a card's agent themselves (in T3, not through the mate or minion) go to the board's
-    /// minion (or mate), so it isn't working blind around them. Answers to an agent's question are told as `.answered`.
+    /// Messages the user typed to a card's agent themselves (in T3, not through the captain or minion) go to the board's
+    /// minion (or captain), so it isn't working blind around them. Answers to an agent's question are told as `.answered`.
     func reportUserMessages() async {
         // Precompute open-ask card IDs per board once in O(totalInbox) instead of scanning inbox per agent card.
         var openAskCardsByBoard: [UUID: Set<UUID>] = [:]
@@ -2544,9 +2544,9 @@ final class AgentMonitor {
     }
 
     /// Tell each watcher what changed on the PRs it watches (`clawban_watch_pr`), once the change has settled and,
-    /// for the board's mate, its chat is quiet (`PRWatches.isDue`). One message per thread. Watches end when their PR
+    /// for the board's captain, its chat is quiet (`PRWatches.isDue`). One message per thread. Watches end when their PR
     /// merges or closes (once told), expire after `PRWatches.expiry`, and drop when their thread is no longer the
-    /// board's mate or minion. A state that isn't news (a review going back to pending) is recorded silently.
+    /// board's captain or minion. A state that isn't news (a review going back to pending) is recorded silently.
     func deliverWatchedPRs() async {
         let t = now()
         var due: [String: [(boardID: UUID, watch: PRWatch, snapshot: PRWatchSnapshot, line: String)]] = [:]
@@ -2680,7 +2680,7 @@ final class AgentMonitor {
         }
     }
 
-    /// Missions in Build: tell the board's mate once when a stage's PR is up (a checkpoint), once when a stage has merged and
+    /// Missions in Build: tell the board's captain once when a stage's PR is up (a checkpoint), once when a stage has merged and
     /// the next can start, and once when every stage has merged (the mission moves to Checks). Reads the cards' own agent and column
     /// state, so it needs no GitHub calls of its own. A send that fails is tried again on the next poll. First, a stage's proof is
     /// taken from its PR description's Proof section when the poll has read one (`AppStore.captureStageProofs`).
@@ -2691,17 +2691,17 @@ final class AgentMonitor {
             let byID = store.activeCardMap(in: board.id)
             let doneCols = store.doneColumnIDs(for: board.id)
             for note in Missions.buildNotes(board: board, cardsByID: byID, doneColumns: doneCols) {
-                // The mission's own mate when it has one; missions from before mission mates stay with the board's mate.
+                // The mission's own mate when it has one; missions from before mission mates stay with the board's captain.
                 guard let mate = board.mateLink(forMission: note.missionID) else { continue }
                 let key = "\(note.missionID)|\(note.kind)"
                 guard missionNotesSending.insert(key).inserted else { continue }
                 defer { missionNotesSending.remove(key) }
                 do { try await sendToCoordinator(mate, note.message) } catch {
-                    Self.log.error("Couldn't tell the mate about a mission stage: \(error.localizedDescription, privacy: .public)")
+                    Self.log.error("Couldn't tell the captain about a mission stage: \(error.localizedDescription, privacy: .public)")
                     continue
                 }
                 if let userNote = note.userNote, let m = board.allMissions.first(where: { $0.id == note.missionID }) {
-                    // The build now waits on the user: say so where they'll see it, not only in the mate's reply.
+                    // The build now waits on the user: say so where they'll see it, not only in the captain's reply.
                     missionNotifier("Continue \"\(MateNotifications.oneLine(m.title, limit: 60))\"?", userNote,
                                     "mission-continue-\(note.missionID.uuidString)|\(note.kind)", .mission(note.missionID))
                 }
@@ -2727,13 +2727,13 @@ final class AgentMonitor {
         await deliverMissionChecks()
     }
 
-    /// Missions in Checks whose request hasn't gone out: ask the board's minion (else the mate) once to run both closing checks,
+    /// Missions in Checks whose request hasn't gone out: ask the board's minion (else the captain) once to run both closing checks,
     /// and mark them running. A send that fails is tried again on the next poll, so the request is never sent twice.
     func deliverMissionChecks() async {
         for board in store.storage.boards where !board.isCompleted && board.allMissions.contains(where: { $0.phase == .checks && $0.checkRequestedAt == nil }) {
             let toMinion = board.minion != nil
             for m in board.allMissions where m.phase == .checks && m.checkRequestedAt == nil {
-                // The minion runs the checks when there is one; else the mission's own mate (or the board's mate).
+                // The minion runs the checks when there is one; else the mission's own mate (or the board's captain).
                 guard let target = board.minion ?? board.mateLink(for: m) else { continue }
                 let key = "\(m.id)|checks"
                 guard missionNotesSending.insert(key).inserted else { continue }
@@ -2799,9 +2799,9 @@ final class AgentMonitor {
 
     // MARK: Finished missions' mates
 
-    /// Settles (T3) or stops (Rex) the mate of each mission that ended (done or cancelled) at least
+    /// Settles (T3) or stops (Rex) the captain of each mission that ended (done or cancelled) at least
     /// `missionMateSettleDelay` ago, once nothing is queued for it, and marks the link settled so events go back to
-    /// the board's mate. A failed settle is tried again on a later poll.
+    /// the board's captain. A failed settle is tried again on a later poll.
     func settleFinishedMissionMates() async {
         let t = now()
         for board in store.boards {
@@ -2824,7 +2824,7 @@ final class AgentMonitor {
         }
     }
 
-    /// Send what's queued, one message per mate thread. Sends run on their own so polling never waits on them.
+    /// Send what's queued, one message per captain thread. Sends run on their own so polling never waits on them.
     /// Rex coordinator sends route through `RexRuntime.sendToCoordinator(..., automated: true)` which fails closed
     /// unless a present, fresh Tier 1 hook confirms `state != .waiting` (and `.completed` on `agy`).
     func flushMateOutbox() {
@@ -2846,7 +2846,7 @@ final class AgentMonitor {
                         try await rexRuntime.sendToCoordinator(rexLink, message: framed, automated: true)
                         await self?.settlePREvents(prIDs, .delivered)
                     } catch {
-                        Self.log.error("Deferred/blocked Rex mate update for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                        Self.log.error("Deferred/blocked Rex captain update for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
                         await self?.settlePREvents(prIDs, .failed)
                     }
                 }
@@ -2857,7 +2857,7 @@ final class AgentMonitor {
                         try await send(thread, message)
                         await self?.settlePREvents(prIDs, .delivered)
                     } catch {
-                        Self.log.error("Couldn't notify mate thread \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                        Self.log.error("Couldn't notify captain thread \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
                         await self?.settlePREvents(prIDs, .failed)
                     }
                 }
@@ -2969,10 +2969,10 @@ final class AgentMonitor {
         return content
     }
 
-    /// Posts a macOS notification that opens `link` when clicked. `urgent` ones (the mate needs the user) are
+    /// Posts a macOS notification that opens `link` when clicked. `urgent` ones (the captain needs the user) are
     /// time-sensitive, so they break through Focus. If macOS won't show the alert (permission off, or alert style
     /// "None"), the Dock icon bounces and a sound plays so it isn't lost silently.
-    /// Without an `origin`, the one `link` points at is used (a card's agent, a mission, the mate or the inbox).
+    /// Without an `origin`, the one `link` points at is used (a card's agent, a mission, the captain or the inbox).
     static func deliverNotification(title: String, body: String, id: String, link: DeepLink?, urgent: Bool,
                                     t3Link: String? = nil, rexSession: String? = nil, rexBlock: String? = nil,
                                     origin: NotificationOrigin? = nil) {

@@ -148,7 +148,7 @@ final class CanvasOrganizeTests: XCTestCase {
         XCTAssertTrue(MateSession.prompt(for: Board(name: "B", columns: [])).contains("favorite: true"))
     }
 
-    // MARK: Mate updates
+    // MARK: Captain updates
 
     func testVersion10TellsEveryRoleAboutDescriptionsAndFavorites() {
         var board = Board(name: "B", columns: Board.personalColumns())

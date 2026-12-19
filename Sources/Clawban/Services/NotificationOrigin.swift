@@ -2,13 +2,13 @@ import Foundation
 import UserNotifications
 
 /// Where a notification comes from: the board, and who on it is asking. It's the notification's subtitle
-/// ("OVH Migration › 🎯 Mission: Debezium"), so the user can tell the board's mate from a mission's mate or a card's
+/// ("OVH Migration › 🎯 Mission: Debezium"), so the user can tell the board's captain from a mission's mate or a card's
 /// agent before opening anything, and the bar the app shows after the click names it again.
 struct NotificationOrigin: Codable, Equatable {
     enum Speaker: String, Codable {
         /// The board's own mate.
         case mate
-        /// A mission's mate (or the board's mate speaking for the mission).
+        /// A mission's mate (or the board's captain speaking for the mission).
         case mission
         /// A card's coding agent.
         case agent
@@ -33,7 +33,7 @@ struct NotificationOrigin: Codable, Equatable {
         var parts: [String] = []
         if let mission, speaker == .agent || speaker == .card { parts.append("🎯 Mission: \(mission)") }
         switch speaker {
-        case .mate: parts.append("⛵ Mate")
+        case .mate: parts.append("⛵ Captain")
         case .mission: parts.append("🎯 Mission" + (name.map { ": \($0)" } ?? ""))
         case .agent: parts.append("🤖 Agent" + (name.map { " · \($0)" } ?? ""))
         case .card: parts.append(name ?? "Card")
@@ -47,7 +47,7 @@ struct NotificationOrigin: Codable, Equatable {
         [board, speakerLabel].compactMap { $0 }.joined(separator: " › ")
     }
 
-    /// The board's mate.
+    /// The board's captain.
     static func mate(_ board: Board) -> NotificationOrigin {
         NotificationOrigin(boardID: board.id, board: board.name, speaker: .mate)
     }
@@ -70,7 +70,7 @@ struct NotificationOrigin: Codable, Equatable {
     }
 
     /// The origin a notification that opens `link` has when its sender didn't say: a card's agent, a mission's mate,
-    /// the board's mate or its inbox. Nil when the link's target is gone.
+    /// the board's captain or its inbox. Nil when the link's target is gone.
     @MainActor
     static func of(_ link: DeepLink, in store: AppStore) -> NotificationOrigin? {
         switch link {

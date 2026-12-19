@@ -1,6 +1,6 @@
 import Foundation
 
-/// The PR events Clawban has sent to boards' mates and minions since it started: a PR opened, merged, green,
+/// The PR events Clawban has sent to boards' captains and minions since it started: a PR opened, merged, green,
 /// failing, approved, queued or closed, from a card's agent or from a `clawban_watch_pr` watch. Kept in memory
 /// only, for the debug report, so "did the minion hear that #N merged?" can be answered without reading T3.
 struct PREventLog {
@@ -68,7 +68,7 @@ struct PREventLog {
         }
     }
 
-    /// Report lines for the threads in `roles` (thread id → "mate"/"minion"), newest first, at most `max`.
+    /// Report lines for the threads in `roles` (thread id → "captain"/"minion"), newest first, at most `max`.
     func report(roles: [String: String], now: Date, max: Int = 20) -> [String] {
         let mine = entries.filter { roles[$0.threadID] != nil }
         guard !mine.isEmpty else { return ["- none since Clawban started \(Self.ago(startedAt, now))"] }

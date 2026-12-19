@@ -84,7 +84,7 @@ struct AgentOpenMenuLabel: View {
 }
 
 /// The icon alone, for headers and rows where the app's icon says it: looks the same in the sidebar, on cards and in
-/// the mate panel.
+/// the captain panel.
 struct AgentOpenIconButton: View {
     var runtime: AgentRuntimeKind
     var help: String?

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Chat composer: "Ask the mate… @ a card", mic and send.
+/// Chat composer: "Ask the captain… @ a card", mic and send.
 struct ComposerBar: View {
     let placeholder: String
     @Binding var text: String

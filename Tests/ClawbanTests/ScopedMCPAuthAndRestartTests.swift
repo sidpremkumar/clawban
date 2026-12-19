@@ -137,7 +137,7 @@ final class ScopedMCPAuthAndRestartTests: XCTestCase {
                                             arguments: ["item": itemB1.id, "hold": true],
                                             context: minionCtx)
         XCTAssertTrue(holdAttempt.isError)
-        // Cross-board inboxResolve denied for both minion and mate!
+        // Cross-board inboxResolve denied for both minion and captain!
         let crossMinion = await router.call(name: "clawban_inbox_resolve",
                                             arguments: ["item": itemB2.id, "answer": "nope"],
                                             context: minionCtx)
@@ -150,7 +150,7 @@ final class ScopedMCPAuthAndRestartTests: XCTestCase {
         XCTAssertFalse(withdraw.isError, withdraw.text)
         XCTAssertEqual(store.inboxItem(itemB1.id)?.item.resolution, "Withdrawn: no longer needed")
 
-        // Mate also cannot delete_board, use image_path, or resolve another board's inbox item.
+        // Captain also cannot delete_board, use image_path, or resolve another board's inbox item.
         let mateCaller = AuthenticatedCaller(
             role: .mate,
             boardID: b1.id,

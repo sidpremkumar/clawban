@@ -290,7 +290,7 @@ struct QuickTaskSheet: View {
             Toggle("Work in a new worktree off \(effectiveBaseBranch)", isOn: $useWorktree)
                 .toggleStyle(.checkbox)
                 .uiFont(size: 12)
-            Toggle("Mate hands-off — the board's mate leaves this card alone", isOn: $handsOff)
+            Toggle("Captain hands-off — the board's captain leaves this card alone", isOn: $handsOff)
                 .toggleStyle(.checkbox)
                 .uiFont(size: 12)
             if linear.isConfigured, let ref = linkableRef {

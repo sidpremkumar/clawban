@@ -11,8 +11,8 @@ final class MateDebugTests: XCTestCase {
             now: now, t3Reachable: true, canMessage: true, lastDigestCheck: nil, lastDigestAttempt: nil,
             mateRun: .init(active: false, endedAt: now.addingTimeInterval(-600)), minionRun: nil))
         XCTAssertTrue(text.contains("\"Infra\""))
-        XCTAssertTrue(text.contains("NOT digested to mate"))
-        XCTAssertTrue(text.contains("mate quiet now: yes"))
+        XCTAssertTrue(text.contains("NOT digested to captain"))
+        XCTAssertTrue(text.contains("captain quiet now: yes"))
         XCTAssertTrue(text.contains("m-1"))
     }
 

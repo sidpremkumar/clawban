@@ -80,7 +80,7 @@ enum DemoData {
             addMissions(to: store, boardID: project.id)
         }
         if args.contains("-demo-chat") {
-            // The mate panel on a staged board chat, without missions. Add `-demo-full` for the Shipping Yard.
+            // The captain panel on a staged board chat, without missions. Add `-demo-full` for the Shipping Yard.
             store.setMate(MateLink(threadID: mateThreadID), for: project.id)
             store.updateMatePanel(for: project.id) {
                 $0.isOpen = true; $0.tab = .chat; $0.fullView = args.contains("-demo-full")
@@ -96,7 +96,7 @@ enum DemoData {
     }
 
     /// Standalone `-demo-rex` fixture showcasing every Rex card state (running, waiting, multi-pane, missing,
-    /// failed, PR open, PR merged), plus a Rex mate, minion, and inbox item — without touching live Rex/store.
+    /// failed, PR open, PR merged), plus a Rex captain, minion, and inbox item — without touching live Rex/store.
     static func loadRex(into store: AppStore) {
         var rexBoard = Board(name: "Rex Workspace", symbol: "terminal", columns: Board.projectColumns())
         rexBoard.rex = RexWorkspaceLink(
@@ -240,7 +240,7 @@ enum DemoData {
         store.selectedBoardID = rexBoard.id
     }
 
-    /// `-demo-missions`: Trailhead gets a mate and three missions (one in planning with a decision waiting, one proposed,
+    /// `-demo-missions`: Trailhead gets a captain and three missions (one in planning with a decision waiting, one proposed,
     /// one waiting for approval). `-demo-approve` opens the panel on the one waiting for approval; `-demo-build` adds a
     /// fourth mission in Build (S1 merged with proof taken from its PR, S2 with its PR open and no proof, S3 not started) and opens on it;
     /// `-demo-checks` adds one in Checks (every stage merged, the performance sweep passed, the bug sweep failed) and opens on it.
@@ -352,7 +352,7 @@ enum DemoData {
         }
     }
 
-    /// The mate's staged chat (`-demo-chat`, `-demo-missions`): what a real one is made of, so the transcript can be worked on without
+    /// The captain's staged chat (`-demo-chat`, `-demo-missions`): what a real one is made of, so the transcript can be worked on without
     /// T3. Messages with ticket and PR mentions (on the board and not), Clawban's triage notes, thinking and tool calls.
     static func mateTranscript(boardID: UUID) -> [TranscriptItem] {
         var items: [TranscriptItem] = []
@@ -681,7 +681,7 @@ enum DemoAutoScroll {
 }
 
 /// `-demo -demo-toggle-panel`, a profiling aid: visits every board once (so each canvas is kept alive),
-/// ends on the first, then opens and closes the mate panel every 1.5s. Demo-only.
+/// ends on the first, then opens and closes the captain panel every 1.5s. Demo-only.
 @MainActor
 enum DemoPanelToggle {
     static func startIfRequested(store: AppStore) {

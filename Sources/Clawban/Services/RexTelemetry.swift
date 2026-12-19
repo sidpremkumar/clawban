@@ -3,7 +3,7 @@ import Foundation
 import os
 
 /// Event-driven Tier 1 (`rex-state/<agentID>.<sanitizedBlockID>.json`) and Tier 2
-/// (`rex --autostart=false events --all --json`) telemetry for Rex agents, mates, and minions.
+/// (`rex --autostart=false events --all --json`) telemetry for Rex agents, captains, and minions.
 final class RexTelemetry: @unchecked Sendable {
     static let maxStateFileBytes = 256 * 1024
     static let maxEventLineBytes = 64 * 1024

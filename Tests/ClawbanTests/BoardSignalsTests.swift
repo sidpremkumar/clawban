@@ -2,7 +2,7 @@ import XCTest
 @testable import Clawban
 
 /// `[Clawban]` events from outside the agents' own runs: PR changes no agent is watching, and messages the user
-/// typed to an agent themselves. Both go to the board's minion (else its mate).
+/// typed to an agent themselves. Both go to the board's minion (else its captain).
 @MainActor
 final class BoardSignalsTests: XCTestCase {
     private var fileURL: URL!
@@ -156,7 +156,7 @@ final class BoardSignalsTests: XCTestCase {
         XCTAssertEqual(entry.threadID, "minion-1")
         XCTAssertEqual(entry.outcome, .delivered)
         let board = try XCTUnwrap(store.board(card.boardID))
-        let lines = monitor.prEvents.report(roles: ["minion-1": "minion", "mate-1": "mate"], now: Date())
+        let lines = monitor.prEvents.report(roles: ["minion-1": "minion", "mate-1": "captain"], now: Date())
         XCTAssertTrue(lines[0].hasPrefix("- #42 merged → minion"), lines[0])
         XCTAssertTrue(lines[0].hasSuffix("· card · delivered"), lines[0])
         XCTAssertEqual(board.minion?.threadID, "minion-1")

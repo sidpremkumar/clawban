@@ -31,7 +31,7 @@ When Claude Code or Codex opens a brand-new worktree folder for the first time, 
 - Clawban never reads or modifies `<repo>/t3.json` for Rex boards.
 
 ### Security & Scoped MCP Auth
-- Each Rex card agent, mate, and minion receives its own per-agent bearer token stored in `~/Library/Application Support/Clawban/tokens/` (mode `0600`, referenced via `CLAWBAN_TOKEN_FILE`, never passed in `rex --env` values) and persisted in `tokens/registry.json` (mode `0600`) across app restarts.
+- Each Rex card agent, captain, and minion receives its own per-agent bearer token stored in `~/Library/Application Support/Clawban/tokens/` (mode `0600`, referenced via `CLAWBAN_TOKEN_FILE`, never passed in `rex --env` values) and persisted in `tokens/registry.json` (mode `0600`) across app restarts.
 - `clawban-mcp` enforces role-based tool allowlists (`card_agent`, `minion`, `mate`, `interactive`), verifies `REX_BLOCK` binding, and fails closed if the token file is missing, empty, or a symlink.
 - Clawban never auto-injects permission-bypass flags (`--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `--mode=auto`, etc.).
 
@@ -49,5 +49,5 @@ open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo-rex
 - **Hooks installed, but waiting notifications don't appear**:
   - For Codex, run `/hooks` in `codex` to trust Clawban's hooks.
   - Check `~/.claude/settings.json`, `~/.codex/hooks.json`, or `~/.gemini/config/hooks.json` still reference `clawban-rex-hook`.
-  - Use the ladybug **Copy debug info** button in the Mate Panel to inspect `Rex reachable`, `Telemetry tier`, `Codex hooks`, and `GitHub rate limit` (redacted, zero tokens).
+  - Use the ladybug **Copy debug info** button in the Captain Panel to inspect `Rex reachable`, `Telemetry tier`, `Codex hooks`, and `GitHub rate limit` (redacted, zero tokens).
 - **Pane shows `Pane missing in Rex`**: the Rex window was closed externally before the agent completed. Use **Detach pane** or **Restart in Rex** in the card detail popover.

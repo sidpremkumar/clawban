@@ -2,7 +2,7 @@ import Foundation
 import SQLite3
 
 /// The board inbox's behaviour: what the minion's `clawban_tell_mate` turns into, the messages the user's answers
-/// become, and when the mate hears about it. Items live on `Board.inbox` (see `InboxItem`).
+/// become, and when the captain hears about it. Items live on `Board.inbox` (see `InboxItem`).
 enum InboxActions {
     /// Sends a message to a T3 thread: the real T3 send in the app, a fake in tests.
     typealias Send = (_ threadID: String, _ message: String) async throws -> Void
@@ -28,7 +28,7 @@ enum InboxActions {
         return cap(flat, summaryLimit)
     }
 
-    /// The item ids a mate's message answers: "Re: ib-1a2b3c".
+    /// The item ids a captain's message answers: "Re: ib-1a2b3c".
     static func settledItemIDs(in message: String) -> [String] {
         guard message.contains("ib-") || message.contains("IB-") else { return [] }
         let range = NSRange(message.startIndex..., in: message)
@@ -113,7 +113,7 @@ enum InboxActions {
     static func answerMessage(_ item: InboxItem, answer: String, by: Responder = .user) -> String {
         switch by {
         case .user: return "[User] Re: \(item.summary) — \(answer)"
-        case .mate: return "[Mate] Re: \(item.summary) — \(answer) (the mate settled this from the user's instructions; "
+        case .mate: return "[Captain] Re: \(item.summary) — \(answer) (the captain settled this from the user's instructions; "
             + "the user hasn't seen it, and it is still theirs to change)"
         }
     }
@@ -121,10 +121,10 @@ enum InboxActions {
     /// Who answered an inbox item.
     enum Responder { case user, mate }
 
-    /// Ends the `[Inbox]` message: Clawban's note to the mate, cut from the chat's view of it (`ChatNote`).
+    /// Ends the `[Inbox]` message: Clawban's note to the captain, cut from the chat's view of it (`ChatNote`).
     static let discussHintMarker = "\n\n(The user brought this from their inbox"
 
-    /// What the mate hears when the user brings an item to talk through.
+    /// What the captain hears when the user brings an item to talk through.
     static func discussMessage(_ item: InboxItem, card: Card?) -> String {
         var lines = ["[Inbox] \(item.summary)"]
         if let card { lines.append("Card: \(label(card)) \(DeepLink.card(card.id).string)") }
@@ -143,7 +143,7 @@ enum InboxActions {
             + "Clawban passes the answer to the minion.)"
     }
 
-    /// What the mate hears when items come in and it's quiet: one line each with its id. It settles what it can
+    /// What the captain hears when items come in and it's quiet: one line each with its id. It settles what it can
     /// and tells the user in a line or two about the rest.
     static func digestMessage(_ items: [InboxItem], withdrawn: [InboxItem] = [], boardID: UUID, cards: [Card]) -> String {
         var parts: [String] = []
@@ -163,11 +163,11 @@ enum InboxActions {
         return parts.joined(separator: "\n\n")
     }
 
-    /// The first line of the inbox note Clawban appends to a message the user sends the mate. The chat hides it from
+    /// The first line of the inbox note Clawban appends to a message the user sends the captain. The chat hides it from
     /// the user's bubble (`MateTranscript.extractPathImages`).
     static let busyNoteMarker = "[Clawban] Also new in the Inbox"
 
-    /// Items the mate hasn't heard about, appended to the user's message while the mate is busy, so it sees them now
+    /// Items the captain hasn't heard about, appended to the user's message while the captain is busy, so it sees them now
     /// rather than after its turn. Empty when there are none.
     static func busyNote(_ items: [InboxItem], boardID: UUID, cards: [Card]) -> String {
         guard !items.isEmpty else { return "" }
@@ -203,16 +203,16 @@ enum InboxActions {
             .joined(separator: "; ")
         return ". Still open in the Inbox about this card: \(list). If what the user just said answers or overtakes one, "
             + "clear it now with clawban_inbox_resolve {item, answer} (the board's minion: that withdraws its own item, "
-            + "`answer` is why; a mate: `answer` is the user's answer, in their words), so they aren't asked again. If it "
+            + "`answer` is why; a captain: `answer` is the user's answer, in their words), so they aren't asked again. If it "
             + "doesn't, leave it"
     }
 
-    /// The first line of the note Clawban appends to what the user sends a mate, listing Inbox items that are still
+    /// The first line of the note Clawban appends to what the user sends a captain, listing Inbox items that are still
     /// open. The chat hides it from the user's bubble (`MateTranscript.stripInboxNote`).
     static let stillOpenMarker = "[Clawban] Still open in the Inbox"
 
-    /// Open decisions and actions a mate could settle from the user's message, appended to it: `items` (already sent
-    /// for triage, or held). `ownCards` are the cards of the mission whose mate gets it, listed first. Empty when
+    /// Open decisions and actions a captain could settle from the user's message, appended to it: `items` (already sent
+    /// for triage, or held). `ownCards` are the cards of the mission whose captain gets it, listed first. Empty when
     /// there are none.
     static func stillOpenNote(_ items: [InboxItem], cards: [Card], ownCards: Set<UUID> = []) -> String {
         let asks = items.filter(\.isOpenAsk)
@@ -224,19 +224,19 @@ enum InboxActions {
             + "aren't asked again):\n" + itemLines(Array(ordered.prefix(answeredElsewhereLimit)), cards: cards).joined(separator: "\n")
     }
 
-    /// What rides along with a message the user sends `threadID` from the mate chat, and what it means for the Inbox.
+    /// What rides along with a message the user sends `threadID` from the captain chat, and what it means for the Inbox.
     struct ComposerNote: Equatable {
         var text = ""
-        /// Items the board's mate hears about for the first time (mark them digested once the send works).
+        /// Items the board's captain hears about for the first time (mark them digested once the send works).
         var firstTold: Set<String> = []
-        /// Items the user may have just answered (the cards of the mission whose mate they wrote to).
+        /// Items the user may have just answered (the cards of the mission whose captain they wrote to).
         var spokeAbout: Set<String> = []
     }
 
-    /// The board's mate gets the items it hasn't heard about (`busyNote`), the decisions and actions still open
+    /// The board's captain gets the items it hasn't heard about (`busyNote`), the decisions and actions still open
     /// (`stillOpenNote`), and every mission's waiting decisions (`Missions.boardQuestionsNote`, with or without a
     /// minion); a mission's own mate gets every open decision and action, its mission's cards first, and its question
-    /// cards still waiting (`Missions.questionsNote`). So whichever mate the user answers in can settle
+    /// cards still waiting (`Missions.questionsNote`). So whichever captain the user answers in can settle
     /// what's asked elsewhere. Other threads get nothing.
     static func composerNote(board: Board, threadID: String?, cards: [Card]) -> ComposerNote {
         guard let threadID, !threadID.isEmpty else { return ComposerNote() }
@@ -249,7 +249,7 @@ enum InboxActions {
                     + stillOpenNote(open.filter { $0.digestedAt != nil }, cards: cards)
                 note.firstTold = Set(fresh.map(\.id))
             }
-            // Missions' decisions show on the Board tab too, so the board's mate may hear the answer.
+            // Missions' decisions show on the Board tab too, so the board's captain may hear the answer.
             note.text += Missions.boardQuestionsNote(board) + Missions.continueAsksNote(board, cards: cards)
         } else if let mission = board.mission(withMateThread: threadID) {
             let own = Set(cards.filter { $0.missionID == mission.id }.map(\.id))
@@ -285,7 +285,7 @@ enum InboxActions {
 
     enum Failure: LocalizedError {
         case noMate
-        var errorDescription: String? { "This board has no mate to talk it through with." }
+        var errorDescription: String? { "This board has no captain to talk it through with." }
     }
 
     /// Sends the user's answer to the board's minion as `[User] Re: …`, then resolves the item. A send that fails throws
@@ -298,7 +298,7 @@ enum InboxActions {
         if let minion = store.board(boardID)?.minion {
             try await send(minion.threadID, answerMessage(item, answer: text, by: by))
         }
-        store.resolveInboxItem(item.id, boardID: boardID, resolution: by == .mate ? "Mate: " + text : text)
+        store.resolveInboxItem(item.id, boardID: boardID, resolution: by == .mate ? "Captain: " + text : text)
     }
 
     /// Dismisses an item. The minion hears "[User] Re: <summary> — dismissed" for decisions and actions; an FYI
@@ -308,11 +308,11 @@ enum InboxActions {
         if item.kind.needsUser, let minion = store.board(boardID)?.minion {
             try await send(minion.threadID, answerMessage(item, answer: "dismissed", by: by))
         }
-        store.resolveInboxItem(item.id, boardID: boardID, resolution: by == .mate ? "Mate dismissed it" : "Dismissed")
+        store.resolveInboxItem(item.id, boardID: boardID, resolution: by == .mate ? "Captain dismissed it" : "Dismissed")
     }
 
-    /// Brings an item to the mate as an `[Inbox]` message, to talk it through with the user. Leaves it open, but
-    /// "with the mate": out of the user's count and notifications until it is resolved.
+    /// Brings an item to the captain as an `[Inbox]` message, to talk it through with the user. Leaves it open, but
+    /// "with the captain": out of the user's count and notifications until it is resolved.
     @MainActor
     static func discuss(_ item: InboxItem, boardID: UUID, store: AppStore, send: Send) async throws {
         guard let mate = store.board(boardID)?.mate else { throw Failure.noMate }
@@ -332,10 +332,10 @@ enum InboxActions {
     }
 
     static let activeStatuses: Set<String> = ["preparing", "queued", "starting", "running", "waiting"]
-    /// How long after the user spoke elsewhere (`userSpokeAt`) or on a board without a mate before an open item notifies.
+    /// How long after the user spoke elsewhere (`userSpokeAt`) or on a board without a captain before an open item notifies.
     static let notifyAnywayAfter: TimeInterval = 10 * 60
 
-    /// Whether the mate has finished a clean run after receiving `item` (`digestedAt`) and stayed quiet for `lull`
+    /// Whether the captain has finished a clean run after receiving `item` (`digestedAt`) and stayed quiet for `lull`
     /// so a queued follow-up turn isn't about to start.
     static func hasMateReviewed(_ item: InboxItem, mateRun: LatestRun?, now: Date) -> Bool {
         guard item.isOpen, !item.isHeld, let digested = item.digestedAt else { return false }
@@ -344,8 +344,8 @@ enum InboxActions {
     }
 
     /// Whether the user should hear about an open decision or action now.
-    /// On a board with mate triage (`hasMate == true`), never notifies until the mate has finished reviewing it
-    /// (`reviewedAt != nil`). Without mate triage (`hasMate == false`), falls back to `notifyAnywayAfter`.
+    /// On a board with captain triage (`hasMate == true`), never notifies until the captain has finished reviewing it
+    /// (`reviewedAt != nil`). Without captain triage (`hasMate == false`), falls back to `notifyAnywayAfter`.
     /// Never within `notifyAnywayAfter` of the user saying something elsewhere that may answer it (`userSpokeAt`).
     static func shouldNotify(_ item: InboxItem, now: Date, hasMate: Bool = true) -> Bool {
         guard item.isOpen, !item.isHeld, item.kind.needsUser, item.notifiedAt == nil else { return false }
@@ -355,13 +355,13 @@ enum InboxActions {
         return now.timeIntervalSince(item.createdAt) >= notifyAnywayAfter
     }
 
-    /// How long the mate must have been quiet before it gets a digest: long enough not to land mid-exchange, short
+    /// How long the captain must have been quiet before it gets a digest: long enough not to land mid-exchange, short
     /// enough that a new item reaches it within about half a minute.
     static let lull: TimeInterval = 15
     /// At most one digest per board this often (failed sends included).
     static let digestSpacing: TimeInterval = 60
 
-    /// Whether the mate has been quiet long enough for a digest.
+    /// Whether the captain has been quiet long enough for a digest.
     static func isLull(_ run: LatestRun, now: Date) -> Bool {
         guard !run.active else { return false }
         return run.endedAt.map { now.timeIntervalSince($0) >= lull } ?? true

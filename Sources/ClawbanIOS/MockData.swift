@@ -80,7 +80,7 @@ struct ChatMessage: Identifiable {
     let id = UUID()
     let fromUser: Bool
     let text: String
-    /// Live cards the mate attaches to a message: a mission's status, or something waiting on you that you can
+    /// Live cards the captain attaches to a message: a mission's status, or something waiting on you that you can
     /// act on right in the chat.
     var attachments: [Attachment] = []
 }
@@ -162,7 +162,7 @@ enum MockData {
     ]
 
     static let canvasTitle = "How a card gets shipped"
-    static let canvasSubtitle = "Built by the mate · explains CLW-212"
+    static let canvasSubtitle = "Built by the captain · explains CLW-212"
     static let followUp = "Explain the review step in more detail"
 
     static let replies = [
@@ -206,7 +206,7 @@ enum MockData {
     </div>
     <h2>What happens at each step</h2>
     <ol>
-      <li><b>Card.</b> You (or the mate) write a brief: goal, steps, and what done looks like.</li>
+      <li><b>Card.</b> You (or the captain) write a brief: goal, steps, and what done looks like.</li>
       <li><b>Agent works.</b> An agent picks it up in its own worktree and codes. If it's stuck it asks you a question.</li>
       <li><b>PR opens.</b> The agent pushes a branch and opens a pull request. Checks run.</li>
       <li><b>Review.</b> You read the summary, skim the diff, and approve or send it back.</li>

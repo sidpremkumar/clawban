@@ -1,8 +1,8 @@
 import Foundation
 
-/// Versioned changes to the mate and minion instructions. A running thread only ever sees its starting prompt, so
+/// Versioned changes to the captain and minion instructions. A running thread only ever sees its starting prompt, so
 /// when `MateSession.prompt` gains something, add an entry here and bump `currentVersion`: `AgentMonitor` then sends
-/// every mate and minion below it one `[Clawban]` message with what changed for its role.
+/// every captain and minion below it one `[Clawban]` message with what changed for its role.
 /// Threads Clawban starts get `currentVersion` (their prompt already has it all); adopted threads have nil (version 0).
 @MainActor
 enum MateUpdates {
@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 23
+    static let currentVersion = 24
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -22,24 +22,24 @@ enum MateUpdates {
         // Only the thread that gets the board's events hears about new ones.
         Entry(version: 2, applies: { _, role in role != .mateWithMinion }, text: "**More `[Clawban]` events.** " + MateSession.outsideSignals),
         Entry(version: 3, applies: { _, role in role != .mateWithMinion }, text: "**Subtasks.** " + MateSession.subtasksGuidance),
-        // The Inbox replaces [Minion] messages; mates draw what they tell the user.
+        // The Inbox replaces [Minion] messages; captains draw what they tell the user.
         Entry(version: 4, applies: { _, role in role == .mate }, text: MateSession.drawInChat),
         Entry(version: 4, applies: { _, role in role == .mateWithMinion },
               text: "**The Inbox.** " + MateSession.mateInbox + "\n\n" + MateSession.drawInChat),
         Entry(version: 4, applies: { _, role in role == .minion }, text: MateSession.minionAndMate),
-        // The mate triages the Inbox itself; the minion writes shorter items.
+        // The captain triages the Inbox itself; the minion writes shorter items.
         Entry(version: 5, applies: { _, role in role == .mateWithMinion },
               text: "**You triage the Inbox.** Instead of a digest to relay, Clawban now sends you a `[Clawban] Inbox "
                   + "triage` message soon after items arrive and the chat is quiet. "
                   + MateSession.inboxTriage(inboxLink: "the inbox link in that message")
-                  + " Answers you settle yourself go to the minion as `[Mate] Re: …`."),
+                  + " Answers you settle yourself go to the minion as `[Captain] Re: …`."),
         Entry(version: 5, applies: { _, role in role == .minion }, text: MateSession.inboxWriting),
         // Napkin sketches: `clawban_sketch` and the Inbox's `sketch`.
         Entry(version: 6, applies: { _, role in role != .minion }, text: MateSession.sketchFirst),
         Entry(version: 6, applies: { _, role in role == .minion }, text: MateSession.sketchInbox),
         // Cards with more to do than their PR: auto_move off, unsettle.
         Entry(version: 7, applies: { _, _ in true }, text: MateSession.multiStepCards),
-        // The master is now the mate.
+        // The master is now the captain.
         Entry(version: 8, applies: { _, role in role != .minion }, text: renamedForMate),
         Entry(version: 8, applies: { _, role in role == .minion }, text: renamedForMinion),
         // Sketches now show in the chat; replies are two sentences with the structure in the sketch.
@@ -48,45 +48,49 @@ enum MateUpdates {
         Entry(version: 10, applies: { _, _ in true }, text: themedCanvases),
         // Canvases get a description and can be favorites (main canvases, listed first).
         Entry(version: 10, applies: { _, _ in true }, text: canvasOrganizing),
-        // Mates ask for decisions with a picker (the built-in question tool); the minion keeps to the Inbox.
+        // Captains ask for decisions with a picker (the built-in question tool); the minion keeps to the Inbox.
         Entry(version: 11, applies: { _, role in role != .minion }, text: askWithOptions),
         Entry(version: 11, applies: { _, role in role == .minion }, text: "**No question tool.** " + MateSession.minionNoAskTool),
-        // Mates can show the whole board in their T3 thread, for reading on another device.
+        // Captains can show the whole board in their T3 thread, for reading on another device.
         Entry(version: 12, applies: { _, role in role != .minion }, text: MateSession.showBoard),
-        // Mates and minions register the PRs they promise to follow; Clawban messages them when those change.
+        // Captains and minions register the PRs they promise to follow; Clawban messages them when those change.
         Entry(version: 13, applies: { _, _ in true }, text: MateSession.watchPRs),
-        // Inbox items reach a busy mate with the user's next message; no duplicates of what the mate is handling.
+        // Inbox items reach a busy captain with the user's next message; no duplicates of what the captain is handling.
         Entry(version: 14, applies: { _, role in role == .mateWithMinion },
               text: "**Inbox items sooner, and no doubles.** " + MateSession.mateSaysWhatItHandles),
         Entry(version: 14, applies: { _, role in role == .minion },
-              text: "**Don't double up with the mate.** " + MateSession.minionSkipsWhatMateHandles),
+              text: "**Don't double up with the captain.** " + MateSession.minionSkipsWhatMateHandles),
         // Big jobs run as missions: plan with the user first, then build.
         Entry(version: 15, applies: { _, role in role != .minion }, text: MateSession.missions),
-        // Agents' questions to the user go to the mate, which asks them in its chat and passes the answer on.
+        // Agents' questions to the user go to the captain, which asks them in its chat and passes the answer on.
         Entry(version: 16, applies: { _, role in role != .minion }, text: MateSession.relayAgentQuestions
               + " This replaces the old rule of sending the user to T3 to answer."),
         Entry(version: 16, applies: { _, role in role == .minion },
-              text: "**Agents' questions go to the mate.** When a card's agent asks the user something, Clawban now sends "
-                  + "it to the mate, who asks the user and passes their answer on. Don't file it in the Inbox."),
+              text: "**Agents' questions go to the captain.** When a card's agent asks the user something, Clawban now sends "
+                  + "it to the captain, who asks the user and passes their answer on. Don't file it in the Inbox."),
         // Missions keep their plan on a linked canvas; the chat panel is a compact, foldable list.
         Entry(version: 17, applies: { _, role in role != .minion }, text: MateSession.missionCanvas),
         // The user can mention a mission in the chat (@ or ⌘-click): a clawban://mission/<id> link.
         Entry(version: 18, applies: { _, role in role != .minion }, text: MateSession.missionMentions),
         // Any canvas can be drawn as a PNG, for a PR's files, comments or description.
         Entry(version: 19, applies: { _, _ in true }, text: canvasPictures),
-        // Missions get their own mates; the board's mate reaches them over the message board.
+        // Missions get their own mates; the board's captain reaches them over the message board.
         Entry(version: 20, applies: { _, role in role != .minion && !role.isMissionMate }, text: missionMates),
-        // An agent's answer to a message the mate sent it goes back to the mate, not only to the minion.
+        // An agent's answer to a message the captain sent it goes back to the captain, not only to the minion.
         Entry(version: 21, applies: { _, role in role == .mateWithMinion || role == .mate }, text: MateSession.answersToYourMessages),
         Entry(version: 21, applies: { _, role in role == .minion },
-              text: "**The mate's own questions.** " + MateSession.minionLeavesMateAnswers),
-        // Mates brief the user in chat before every decision question (including Inbox items), so they can answer cold.
+              text: "**The captain's own questions.** " + MateSession.minionLeavesMateAnswers),
+        // Captains brief the user in chat before every decision question (including Inbox items), so they can answer cold.
         Entry(version: 22, applies: { _, role in role == .mate || role == .mateWithMinion }, text: MateSession.decisionBrief),
         // The board's main canvas is shown beside the Board chat in the Shipping Yard, so it has to stay current.
         Entry(version: 23, applies: { _, role in role == .mate || role == .mateWithMinion }, text: MateSession.boardCanvas),
+        // The board's mate is now the captain; the threads that run missions are the mates.
+        Entry(version: 24, applies: { _, role in role == .mate || role == .mateWithMinion }, text: renamedForCaptain),
+        Entry(version: 24, applies: { _, role in role == .minion }, text: renamedForCaptainMinion),
+        Entry(version: 24, applies: { _, role in role.isMissionMate }, text: renamedForCaptainMissionMate),
     ]
 
-    /// The role a board's coordinator thread plays, or nil when it is neither the board's mate nor its minion.
+    /// The role a board's coordinator thread plays, or nil when it is neither the board's captain nor its minion.
     static func role(of threadID: String, on board: Board) -> MateSession.Role? {
         if board.minion?.threadID == threadID { return .minion }
         if board.mate?.threadID == threadID { return board.minion == nil ? .mate : .mateWithMinion }
@@ -105,7 +109,7 @@ enum MateUpdates {
         // An entry a later one repeats (v1's drawing rule, rewritten in v4) is sent once, in its newer place.
         let items = all.enumerated().filter { i, e in !all[(i + 1)...].contains { $0.text.contains(e.text) } }.map(\.element)
         guard !items.isEmpty else { return nil }
-        let who = role == .minion ? "minion" : "mate"
+        let who = role == .minion ? "minion" : "captain"
         let list = items.enumerated().map { "\($0.offset + 1). \($0.element.text)" }.joined(separator: "\n\n")
         return "[Clawban] Your instructions as this board's \(who) have been updated. What changed:\n\n" + list
             + "\n\nThese replace anything older in your starting instructions. Reply in one line to confirm."
@@ -115,15 +119,15 @@ enum MateUpdates {
 
     static let missionMates = """
     **Missions have their own mates.** When the user starts planning a mission (or opens an older one's tab), Clawban \
-    starts a separate mate thread that owns just that mission: the user talks to it in the mission's tab, so your chat \
+    starts a separate captain thread that owns just that mission: the user talks to it in the mission's tab, so your chat \
     stays free for the rest of the board. That mission mate plans and builds its mission and gets the mission's \
     `[Clawban]` events (the plan's review, stage PRs, checks, answers); you no longer drive those missions yourself. It \
     reports to you with `clawban_post_to_board`, which reaches you as `[Clawban] Mission mate for "<title>": ...`: keep \
     track of it on your canvas and tell the user only what is theirs. Write to a mission's mate with \
-    `clawban_tell_mission_mate` {mission, text} (the message board keeps both directions). A mission that has no mate \
+    `clawban_tell_mission_mate` {mission, text} (the message board keeps both directions). A mission that has no captain \
     yet is still yours to run. `clawban_board_status` now summarizes each open mission (phase, whether it waits on the \
     user, whether it has its own mate) and the latest messages on the board. You may still call `clawban_review_plan` \
-    and `clawban_check_result` on a mission that has its own mate, but its mate normally does.
+    and `clawban_check_result` on a mission that has its own mate, but its captain normally does.
     """
 
     // MARK: Version 1
@@ -131,7 +135,7 @@ enum MateUpdates {
     static let canvas = """
     **Your canvas.** You have your own canvas inside Clawban: an HTML page you publish with `clawban_canvas_publish` \
     {board, html, title?, id?, data?}; pass the same `id` to update it (`clawban_canvas_get`, `clawban_canvas_list` and \
-    `clawban_canvas_delete` manage it). Clawban shows it in the mate panel's Canvas tab and inline in the chat. Keep \
+    `clawban_canvas_delete` manage it). Clawban shows it in the captain panel's Canvas tab and inline in the chat. Keep \
     one canvas per board and keep it current after every meaningful change and every `[Clawban]` event: where the \
     project stands, what is running, what is waiting on the user (a short "what I need from you" callout at the top), \
     what is blocked and by what, with a flow or dependency diagram of the plan and small charts. Read live card data \
@@ -154,16 +158,39 @@ enum MateUpdates {
     // MARK: Version 8
 
     static let renamedForMate = """
-    **You are now the mate.** The board's coordinator thread is called the **mate**, not the master. Everything in \
+    **You are now the captain.** The board's coordinator thread is called the **captain**, not the master. Everything in \
     your instructions about "the master" means you. The tools are now `clawban_set_mate` and `clawban_tell_mate`, and \
-    their arguments `make_me_mate`, `mate_thread_id` and `start_mate`; `clawban_inbox_resolve` takes `by: "mate"`. \
-    Messages you send the minion start with `[Mate]`, and your panel in Clawban is the mate panel.
+    their arguments `make_me_mate`, `mate_thread_id` and `start_mate`; `clawban_inbox_resolve` takes `by: "captain"`. \
+    Messages you send the minion start with `[Captain]`, and your panel in Clawban is the captain panel.
     """
 
     static let renamedForMinion = """
-    **The master is now the mate.** The thread the user talks to is called the board's **mate**, not the master. \
-    Put items in the user's Inbox with `clawban_tell_mate` (it replaces `clawban_tell_master`). The mate's messages \
-    to you start with `[Mate]`, and answers it settles arrive as `[Mate] Re: …`.
+    **The master is now the captain.** The thread the user talks to is called the board's **captain**, not the master. \
+    Put items in the user's Inbox with `clawban_tell_mate` (it replaces `clawban_tell_master`). The captain's messages \
+    to you start with `[Captain]`, and answers it settles arrive as `[Captain] Re: …`.
+    """
+
+    // MARK: Version 24
+
+    static let renamedForCaptain = """
+    **You are the captain, not the mate.** The board's coordinator thread is now called the **captain**: everything in \
+    your instructions about "the mate" (the board's, not a mission's) means you, and your panel in Clawban is the captain \
+    panel. The threads that run missions are now just **mates**. Messages you send the minion start with `[Captain]`, and \
+    answers you settle arrive as `[Captain] Re: …`. Only the names changed: the tools keep their names \
+    (`clawban_tell_mate`, `clawban_set_mate`, `clawban_tell_mission_mate`) and `clawban_inbox_resolve` takes `by: "captain"` \
+    (`"mate"` still works).
+    """
+
+    static let renamedForCaptainMinion = """
+    **The mate is now the captain.** The thread the user talks to is called the board's **captain** now. Put items in the \
+    user's Inbox with `clawban_tell_mate` (same tool, new name for who reads it). The captain's messages to you start with \
+    `[Captain]`, and answers it settles arrive as `[Captain] Re: …`.
+    """
+
+    static let renamedForCaptainMissionMate = """
+    **The board's mate is now its captain.** What your instructions call the board's mate is now the board's **captain**, \
+    and its messages reach you as `[Captain]`. You are still the mate of your mission. The tools keep their names \
+    (`clawban_post_to_board`, `clawban_tell_mate`).
     """
 
     // MARK: Version 10

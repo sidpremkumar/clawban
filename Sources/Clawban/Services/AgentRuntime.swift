@@ -12,7 +12,7 @@ struct RuntimeCapabilities: OptionSet, Sendable {
     static let nativeWorktrees = RuntimeCapabilities(rawValue: 1 << 4)
 }
 
-/// Runtime-neutral inputs for launching a card, mate, or minion agent.
+/// Runtime-neutral inputs for launching a card, captain, or minion agent.
 struct AgentStartRequest: Sendable {
     var cardID: UUID?
     var boardID: UUID
@@ -258,7 +258,7 @@ enum AgentOpener {
         return warning
     }
 
-    /// Opens a board's mate or minion (T3 thread or Rex pane) and surfaces any warning to `store?.notice`.
+    /// Opens a board's captain or minion (T3 thread or Rex pane) and surfaces any warning to `store?.notice`.
     @MainActor
     @discardableResult
     static func open(mate: MateLink, fallbackLink: String? = nil, store: AppStore? = nil) async -> String? {
@@ -270,7 +270,7 @@ enum AgentOpener {
             return nil
         case .rex:
             guard let rex = mate.rex else {
-                let msg = "Missing Rex session coordinates for this mate."
+                let msg = "Missing Rex session coordinates for this captain."
                 store?.notice = msg
                 return msg
             }

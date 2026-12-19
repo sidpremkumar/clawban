@@ -142,7 +142,7 @@ final class ChatAutoLinkTests: XCTestCase {
     }
 }
 
-/// The "Open in Clawban" line that ends many mate messages.
+/// The "Open in Clawban" line that ends many captain messages.
 final class ChatFooterLinkTests: XCTestCase {
     private let board = UUID()
 

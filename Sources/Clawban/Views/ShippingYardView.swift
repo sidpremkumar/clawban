@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The Shipping Yard (docs/missions.md, "Shipping Yard"): the mate takes the window instead of the board. On the left
+/// The Shipping Yard (docs/missions.md, "Shipping Yard"): the captain takes the window instead of the board. On the left
 /// what waits on the person ("Up next"), the board's chat and every open mission (phase, "asks", progress), recently
-/// done ones below; on the right the selected one's chat (its own mate's, once it has one) or the Mates message board,
+/// done ones below; on the right the selected one's chat (its own mate's, once it has one) or the Crew message board,
 /// through the same `MissionChatArea` the docked panel shows. Per board (`MatePanelState.fullView`); the toolbar's
 /// Shipping Yard button or ⌥⌘Y toggles it, Esc or the Board button goes back to the board.
 struct ShippingYardView: View {
@@ -19,7 +19,7 @@ struct ShippingYardView: View {
         Missions.boardFilter(store.matePanel(for: board.id).missionID, in: board.allMissions)
     }
 
-    /// The Board chat (not a mission's, not the Mates board) keeps the board's canvas beside it, unless hidden.
+    /// The Board chat (not a mission's, not the Captains board) keeps the board's canvas beside it, unless hidden.
     private var isBoardChat: Bool { selectedMission == nil && !store.matePanel(for: board.id).matesOpen }
     private var showsBoardCanvas: Bool { isBoardChat && !store.matePanel(for: board.id).boardCanvasHidden }
 
@@ -76,7 +76,7 @@ struct ShippingYardView: View {
         let chat = MateChat.forAgent(mate.threadID, runtime: mate.effectiveRuntime, rex: mate.rex,
                                      workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
         return HStack(spacing: 8) {
-            Text(matesOpen ? "Mates" : selectedMission?.title ?? "Board chat").uiFont(size: 13, weight: .semibold)
+            Text(matesOpen ? "Crew" : selectedMission?.title ?? "Board chat").uiFont(size: 13, weight: .semibold)
                 .foregroundStyle(Theme.text).lineLimit(1)
             if matesOpen {
                 Text("the message board").uiFont(size: 11).foregroundStyle(Theme.textFaint)
@@ -170,11 +170,11 @@ private struct MateThreadList: View {
                         select(nil)
                     }
                     let posts = board.mateMessages?.count ?? 0
-                    row(title: "Mates", color: Theme.textFaint, detail: "Message board" + (posts > 0 ? "  ·  \(posts)" : ""),
+                    row(title: "Crew", color: Theme.textFaint, detail: "Message board" + (posts > 0 ? "  ·  \(posts)" : ""),
                         badge: nil, isSelected: matesOpen, action: openMates)
                     section("Missions", count: open.count).padding(.top, 10)
                     if open.isEmpty {
-                        Text("No open missions. Ask the mate for one when a job is big.")
+                        Text("No open missions. Ask the captain for one when a job is big.")
                             .uiFont(size: 11).foregroundStyle(Theme.textFaint)
                             .padding(.horizontal, 10).padding(.vertical, 4)
                     }
@@ -359,7 +359,7 @@ private struct UpNextCard: View {
                 Image(systemName: "checkmark.circle.fill").uiFont(size: 13).foregroundStyle(Theme.green)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Nothing waits on you").uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.text)
-                    Text(shipping == 0 ? "Ask the mate for a mission to start one"
+                    Text(shipping == 0 ? "Ask the captain for a mission to start one"
                          : shipping == 1 ? "1 mission shipping" : "\(shipping) missions shipping")
                         .uiFont(size: 11).foregroundStyle(Theme.textFaint)
                 }

@@ -1,7 +1,7 @@
 import XCTest
 @testable import Clawban
 
-/// Board configuration via MCP: models, mate instructions, auto-move toggles, update_board, and start_mate.
+/// Board configuration via MCP: models, captain instructions, auto-move toggles, update_board, and start_mate.
 @MainActor
 final class BoardConfigMCPTests: XCTestCase {
     private var fileURL: URL!
@@ -88,7 +88,7 @@ final class BoardConfigMCPTests: XCTestCase {
         ])
         XCTAssertFalse(created.isError, created.text)
 
-        // Starting a mate before linking a T3 project is refused.
+        // Starting a captain before linking a T3 project is refused.
         let noProject = await r.call(name: "clawban_start_mate", arguments: ["board": "Triage"])
         XCTAssertTrue(noProject.isError)
 
@@ -109,13 +109,13 @@ final class BoardConfigMCPTests: XCTestCase {
         XCTAssertEqual(board.models?.agent, T3ModelChoice(provider: "antigravity", model: "gemini-4-neon"))
         XCTAssertEqual(board.mateInstructions, "Only run on call.")
 
-        // Start mate once, then verify idempotency on second call.
+        // Start captain once, then verify idempotency on second call.
         let s1 = await r.call(name: "clawban_start_mate", arguments: ["board": "Triage"])
         XCTAssertFalse(s1.isError, s1.text)
         XCTAssertEqual(starts, 1)
         let s2 = await r.call(name: "clawban_start_mate", arguments: ["board": "Triage"])
         XCTAssertFalse(s2.isError, s2.text)
-        XCTAssertEqual(starts, 1, "Existing mate + minion are kept")
+        XCTAssertEqual(starts, 1, "Existing captain + minion are kept")
 
         // Clearing instructions and one role model works.
         let cleared = await r.call(name: "clawban_update_board", arguments: [

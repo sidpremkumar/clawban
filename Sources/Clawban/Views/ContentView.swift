@@ -24,7 +24,7 @@ struct ContentView: View {
     @AppStorage(GettingStarted.seenKey) private var tourSeen = false
     @State private var rexInstalled = false
     @State private var editingBoard: Board?
-    /// New Board for a suggested mate, filled in.
+    /// New Board for a suggested captain, filled in.
     @State private var prefillBoard: BoardPrefill?
     @State private var suggestedMates = SuggestedMates()
     @State private var showingAgentSearch = false
@@ -292,7 +292,7 @@ struct AgentRow: View {
         if let card = store.card(cardID) { rowContent(card) }
     }
 
-    /// Click opens the agent's chat in the mate panel; the board view is one right-click away. A To Review row's click
+    /// Click opens the agent's chat in the captain panel; the board view is one right-click away. A To Review row's click
     /// opens its PR in Linear instead (several: a popover to pick one), and its trailing chat button opens the agent's
     /// chat on its board (falling back to T3/Rex if it can't chat). Other rows show a T3/Rex icon on hover. The
     /// trailing button is a sibling of the row's button so its click doesn't do both.
@@ -311,7 +311,7 @@ struct AgentRow: View {
             Button {
                 switch prs.count {
                 case 0:
-                    // The chat opens here, in the mate panel; the icon beside it goes to T3 or Rex.
+                    // The chat opens here, in the captain panel; the icon beside it goes to T3 or Rex.
                     if !withAnimation(Theme.springy, { store.openAgentChat(cardID: card.id) }) { Self.open(card, store: store) }
                 case 1: PROpener.openInLinear(prs[0].url)
                 default: picking.toggle()
@@ -661,7 +661,7 @@ struct SidebarView: View {
             if b.isCompleted {
                 let hasT3Coord = [b.mate, b.minion].compactMap { $0 }.contains { $0.effectiveRuntime == .t3 }
                 Text(!hasT3Coord ? "The board shows its own icon again."
-                     : "Unsettles the mate and minion so they hear the board's updates again. Card threads stay as they are.")
+                     : "Unsettles the captain and minion so they hear the board's updates again. Card threads stay as they are.")
             } else {
                 Text(BoardCompletion.completeMessage(BoardCompletion.plan(board: b, cards: store.cards(in: b.id)),
                                                      runtime: b.effectiveRuntime))
@@ -754,7 +754,7 @@ struct SidebarView: View {
                             }
                         }
                         if !suggestions.isEmpty {
-                            FoldHeader(title: "Suggested Mates · \(suggestions.count)", collapsed: $suggestionsCollapsed,
+                            FoldHeader(title: "Suggested Captains · \(suggestions.count)", collapsed: $suggestionsCollapsed,
                                        help: "Linear projects you're on that have no board yet.")
                             if !suggestionsCollapsed {
                                 ForEach(suggestions) { SuggestedMateRow(project: $0, prefillBoard: $prefillBoard) }
@@ -884,7 +884,7 @@ private struct WindowThemeBridge: NSViewRepresentable {
     }
 }
 
-/// Records the board, card panel and mate view's chat into `NavigationHistory` without subscribing `ContentView.body`
+/// Records the board, card panel and captain view's chat into `NavigationHistory` without subscribing `ContentView.body`
 /// to any of them.
 private struct NavigationHistoryRecorder: View {
     @Environment(AppStore.self) private var store
@@ -1030,7 +1030,7 @@ enum SidebarDrag {
     }
 }
 
-/// A Linear project the user is on that has no board: click to make its board and start a mate.
+/// A Linear project the user is on that has no board: click to make its board and start a captain.
 /// Gray throughout, so it reads as an offer and not as one of the user's boards.
 struct SuggestedMateRow: View {
     @Environment(AppStore.self) private var store
@@ -1052,7 +1052,7 @@ struct SuggestedMateRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Make a board for \(project.name) and start its mate")
+            .help("Make a board for \(project.name) and start its captain")
             Button { suggested.dismiss(project.id) } label: {
                 Image(systemName: "xmark").uiFont(size: 9, weight: .bold).foregroundStyle(Theme.sidebarMuted)
             }
@@ -1064,7 +1064,7 @@ struct SuggestedMateRow: View {
         .background(hovering ? Theme.sidebarRowHover : Theme.ink.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
         .onHover { hovering = $0 }
         .contextMenu {
-            Button("Make Board and Start Mate…", action: open)
+            Button("Make Board and Start Captain…", action: open)
             if let url = project.url, URL(string: url) != nil {
                 Button("Open in Linear") { LinearOpener.open(url: url) }
             }

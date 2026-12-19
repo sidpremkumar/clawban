@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// The row of tabs above the mate chat: the board's chat, each open mission, and, at the end, Mates (the board's
+/// The row of tabs above the captain chat: the board's chat, each open mission, and, at the end, Crew (the board's
 /// message board). Each mission's tab shows its own mate's chat once it has one (`MissionMates.chatRoute`); a mission
 /// from before mission mates is handed to its own mate the first time its tab opens. See docs/missions.md.
 struct MissionTabs: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var selected: UUID?
-    /// The Mates section is open (no conversation tab is selected then).
+    /// The Crew section is open (no conversation tab is selected then).
     var matesOpen = false
     var select: (UUID?) -> Void
     var openMates: () -> Void = {}
@@ -41,7 +41,7 @@ struct MissionTabs: View {
         Button(action: openMates) {
             HStack(spacing: 4) {
                 Image(systemName: "bubble.left.and.bubble.right").uiFont(size: 10)
-                Text("Mates")
+                Text("Crew")
                 if count > 0 {
                     Text("\(count)").uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.textFaint).monospacedDigit()
                 }
@@ -53,7 +53,7 @@ struct MissionTabs: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .help("The message board: what the mission mates and the board's mate tell each other. You can write to any of them.")
+        .help("The message board: what the mission mates and the board's captain tell each other. You can write to any of them.")
     }
 
     /// ⌘-click on a mission's tab mentions it in the chat instead of switching to it.
@@ -84,7 +84,7 @@ struct MissionTabs: View {
     }
 }
 
-/// The cards above the chat. On the Board tab: the mate's proposals. On a mission's tab: its one-line header (pinned)
+/// The cards above the chat. On the Board tab: the captain's proposals. On a mission's tab: its one-line header (pinned)
 /// and, unfolded, its overview, phase card and decisions in a scroll capped at `maxBodyHeight`, so the chat below keeps
 /// most of the panel.
 struct MissionTray: View {
@@ -127,7 +127,7 @@ struct MissionTray: View {
                 Rectangle().fill(Theme.hairline).frame(height: 1)
             }
         } else if mission == nil {
-            // The Board tab: the mate's proposals, and every mission's waiting decision. The user is asked where they
+            // The Board tab: the captain's proposals, and every mission's waiting decision. The user is asked where they
             // are looking; the answer still goes to the mission's own mate.
             let proposals = board.allMissions.filter { $0.phase == .proposed }
             let asks = Missions.waitingAsks(on: board)
@@ -156,7 +156,7 @@ struct MissionTray: View {
         }
     }
 
-    /// What the selected mission's cards send goes to the mission's own mate, else to the board's mate (`send`).
+    /// What the selected mission's cards send goes to the mission's own mate, else to the board's captain (`send`).
     private func missionSend(_ m: Mission) -> (String) -> Void {
         let boardSend = send, boardID = board.id, store = store, missionID = m.id
         return { text in
@@ -166,7 +166,7 @@ struct MissionTray: View {
 }
 
 /// Opens the mission's workbench in the Shipping Yard (live blueprint canvas + decision deck side-by-side).
-/// Falls back to the docked Canvas tab when the board has no mate.
+/// Falls back to the docked Canvas tab when the board has no captain.
 @MainActor
 private func openMissionWorkbench(missionID: UUID, canvasID: String?, boardID: UUID, hasMate: Bool, store: AppStore) {
     withAnimation(Theme.snappy) {
@@ -239,7 +239,7 @@ private struct ProposalCard: View {
         }
     }
 
-    /// The mission gets its own mate, which is told the user started it (the board's mate is, if it can't start).
+    /// The mission gets its own mate, which is told the user started it (the board's captain is, if it can't start).
     private func start() {
         let boardSend = send, boardID = board.id, missionID = mission.id, autonomy = autonomy, store = store
         Task {
@@ -259,13 +259,13 @@ private struct ProposalCard: View {
 }
 
 /// The selected mission, pinned in one line: fold chevron, phase, title, progress, a "needs you" badge, the note while
-/// it is still on the board's mate, and "Open plan" (its canvas). Folding hides everything below the line.
+/// it is still on the board's captain, and "Open plan" (its canvas). Folding hides everything below the line.
 private struct MissionHeader: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var mission: Mission
     var inFullView = false
-    /// "handing off…" or "with board mate" while the mission has no mate of its own.
+    /// "handing off…" or "with board captain" while the mission has no mate of its own.
     var note: String?
     var send: (String) -> Void
 
@@ -302,13 +302,13 @@ private struct MissionHeader: View {
                         .background(RoundedRectangle(cornerRadius: 4).fill(Theme.amber.opacity(0.15)))
                 }
                 .buttonStyle(.plain).fixedSize()
-                .help("The mate is waiting on a decision from you")
+                .help("The captain is waiting on a decision from you")
             }
             if let note {
                 Text(note).uiFont(size: 10, weight: .medium).foregroundStyle(Theme.textFaint).fixedSize()
                     .help(note == "handing off…"
-                          ? "This mission is getting its own mate, briefed from its plan and decisions. Until then the board's mate has it."
-                          : "This mission has no mate of its own yet, so the board's mate runs it. Opening its tab again tries in a few minutes.")
+                          ? "This mission is getting its own mate, briefed from its plan and decisions. Until then the board's captain has it."
+                          : "This mission has no mate of its own yet, so the board's captain runs it. Opening its tab again tries in a few minutes.")
             }
             Spacer(minLength: 4)
             if folded { foldedAction(cards: cards).fixedSize() }
@@ -327,7 +327,7 @@ private struct MissionHeader: View {
     }
 
     /// "Workbench" / "Open plan": opens the split-view Mission Workbench (blueprint + decisions side-by-side),
-    /// or asks the mate to draw a canvas when none exists yet.
+    /// or asks the captain to draw a canvas when none exists yet.
     @ViewBuilder private var planButton: some View {
         if let canvas {
             Button {
@@ -351,7 +351,7 @@ private struct MissionHeader: View {
                     .background(RoundedRectangle(cornerRadius: 5).fill(Theme.cardHover))
             }
             .buttonStyle(.plain)
-            .help("Ask the mate to draw this mission's plan on a canvas")
+            .help("Ask the captain to draw this mission's plan on a canvas")
         }
     }
 
@@ -506,7 +506,7 @@ struct ShowOnBoardToggle: View {
 }
 
 /// A paused mission's next stage, waiting on the user's Continue: asked on the Board tab where the user is looking, so
-/// the mate never has to say "I'd press Continue". Pressing it tells the mission's mate to start the stage.
+/// the captain never has to say "I'd press Continue". Pressing it tells the mission's mate to start the stage.
 struct ContinueAskCard: View {
     @Environment(AppStore.self) private var store
     var board: Board
@@ -526,7 +526,7 @@ struct ContinueAskCard: View {
                 Button("Open mission", action: openMission)
                     .buttonStyle(.plain)
                     .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textDim)
-                    .help("Switch to the mission's own chat, to talk it through with its mate")
+                    .help("Switch to the mission's own chat, to talk it through with its captain")
             }
             Text("\(prev) is \(ask.previousMerged ? "merged" : "up for review"). Continue to \(tag)?")
                 .uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
@@ -549,9 +549,9 @@ struct ContinueAskCard: View {
     }
 }
 
-/// One decision the mate is waiting on: full-width stacked option rows (scannable, keyboard-numbered) or the user's
+/// One decision the captain is waiting on: full-width stacked option rows (scannable, keyboard-numbered) or the user's
 /// own words. Long background context folds cleanly behind a disclosure so options stay immediately reachable.
-/// Answering numbers it (D1, D2, ...), optionally launches the workbench claw crate, and tells the mate.
+/// Answering numbers it (D1, D2, ...), optionally launches the workbench claw crate, and tells the captain.
 struct DecisionCard: View {
     @Environment(AppStore.self) private var store
     var board: Board
@@ -644,7 +644,7 @@ struct DecisionCard: View {
             Button("Open mission", action: open)
                 .buttonStyle(.plain)
                 .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textDim)
-                .help("Switch to the mission's own chat, to talk it through with its mate")
+                .help("Switch to the mission's own chat, to talk it through with its captain")
         }
     }
 
@@ -788,7 +788,7 @@ private struct DecisionOptionButton: View {
 }
 
 /// Approve: the plan as stages, the vet pass's verdict and the closing checks. Approving makes one card per stage;
-/// Keep planning sends it back to the mate.
+/// Keep planning sends it back to the captain.
 struct ApproveCard: View {
     @Environment(AppStore.self) private var store
     var board: Board
@@ -929,10 +929,10 @@ private struct StageProofBadge: View {
                 .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.green)
         }
         .buttonStyle(.plain)
-        .help((stage.proofFromPR ? "From the PR description. " : "Recorded by the mate. ") + (stage.proof ?? ""))
+        .help((stage.proofFromPR ? "From the PR description. " : "Recorded by the captain. ") + (stage.proof ?? ""))
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("\(tag) proof" + (stage.proofFromPR ? " · from the PR description" : " · recorded by the mate"))
+                Text("\(tag) proof" + (stage.proofFromPR ? " · from the PR description" : " · recorded by the captain"))
                     .uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textDim)
                 ScrollView {
                     Text(stage.proof ?? "").uiFont(size: 12).foregroundStyle(Theme.text)
@@ -1030,7 +1030,7 @@ struct BuildCard: View {
     @ViewBuilder private func continueRow(_ i: Int, previous: StageStatus) -> some View {
         let tag = Mission.stageTag(i)
         if mission.stages[i].continuedAt != nil {
-            Text("Asked the mate to start \(tag)"
+            Text("Asked the captain to start \(tag)"
                  + (previous == .merged ? "." : "; it starts after \(Mission.stageTag(i - 1)) merges."))
                 .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
         } else {
@@ -1089,11 +1089,11 @@ struct ChecksCard: View {
         }
     }
 
-    private var runnerLabel: String { "Run by the \(mission.checks.first?.by ?? (board.minion != nil ? "minion" : "mate"))" }
+    private var runnerLabel: String { "Run by the \(mission.checks.first?.by.map { $0 == "mate" ? "captain" : $0 } ?? (board.minion != nil ? "minion" : "captain"))" }
 
     private var footnote: String {
         if mission.anyCheckFailed {
-            return "A check failed: the mate proposes fixes as new cards. When their PRs have merged, run the checks again."
+            return "A check failed: the captain proposes fixes as new cards. When their PRs have merged, run the checks again."
         }
         return "Done when both pass. Checks never open or merge anything."
     }
@@ -1134,7 +1134,7 @@ struct ChecksCard: View {
 
     private func rerun() {
         guard let m = store.rerunChecks(mission.id, boardID: board.id) else { return }
-        // With a minion the mate hears that it's running again; without one the request goes to the mate itself.
+        // With a minion the captain hears that it's running again; without one the request goes to the captain itself.
         if board.minion != nil { send(Missions.rerunMessage(m, runner: "minion")) }
         Task { await agents.deliverMissionChecks() }
     }

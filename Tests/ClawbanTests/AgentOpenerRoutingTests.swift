@@ -73,7 +73,7 @@ final class AgentOpenerRoutingTests: XCTestCase {
         XCTAssertEqual(recorder.values.first?.1, "block:1a2b")
         XCTAssertFalse(store.card(rexCard.id)?.agent?.hasUnreadFinish() == true)
 
-        // 3. Mate links also route by runtime.
+        // 3. Captain links also route by runtime.
         let rexMate = MateLink(
             threadID: "rex:block:9999",
             runtime: .rex,
