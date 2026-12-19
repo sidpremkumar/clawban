@@ -9,6 +9,18 @@ enum ShippingYard {
     /// Help text for the buttons that open it.
     static let help = "Shipping Yard: the mate takes the window, with every mission and what waits on you (⌥⌘Y)"
 
+    /// Sidebar sections that start folded: they hold what's in motion or finished, not what waits on the person (that is
+    /// "Up next", and the groups that need the person stay open). The raw value is also the key an open section is kept under.
+    static let foldedSections: Set<String> = ["With the Mate", "Running", "Waiting in Background", "Recently Finished",
+                                              "Recently done"]
+
+    /// Whether a sidebar section shows its rows: a folded one only once the person opened it, or when the chat on show
+    /// is one of its rows (so the selection is never hidden behind a header).
+    static func isSectionOpen(_ title: String, toggled: Set<String>, holdsSelection: Bool) -> Bool {
+        if holdsSelection { return true }
+        return foldedSections.contains(title) ? toggled.contains(title) : !toggled.contains(title)
+    }
+
     /// One thing in the yard that waits on the person, most urgent first in `nextSteps`.
     enum Step: Equatable {
         /// The mission's mate asked questions (planning, or a replan in Build).

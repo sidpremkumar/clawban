@@ -220,7 +220,10 @@ many things wait on you (for example "Shipping Yard · 3", in amber), so it's wo
     mission, "Approve the plan", or a card's agent that failed, needs input or handed the work back. "+N more"
     counts the rest. With nothing waiting it says "Nothing waits on you" and how many missions are shipping.
   - Board chat, the Mates message board, each open mission (the ones waiting on you first) with its progress and
-    "asks" / "approve" badge, the board's agents, and recently done missions. Section headers show counts.
+    "asks" / "approve" badge, then the board's agents and recently done missions. Section headers show counts.
+    Board and Missions are always open, and so are the groups that need you (Failed, Needs Input, Your Turn, To
+    Review). With the Mate, Running, Waiting in Background, Recently Finished and Recently done fold behind a
+    chevron; the chat on show keeps its own group open.
 - Selecting an open mission opens its **workbench** split studio:
   - **Blueprint pane**: a compact decision lock strip (`D1 ✓`, `D2 ✓`, …, active `D# ●`, assumptions, and mission settings) over the mission's full-height live canvas (or a structured goal/decisions draft with a button to draw one).
   - **Action rail (resizable)**: one focused decision at a time with full-width stacked option rows (`1`–`4` keyboard shortcuts, `(Recommended)` badge, collapsible long context), or the Approve / Build / Checks card, plus a collapsible Mission Mate chat drawer at the bottom (which shows compact 1-line blueprint pills instead of duplicating the canvas).
