@@ -28,7 +28,7 @@ struct InboxView: View {
 }
 
 /// Board name (tap to switch boards) and settings. Without the side rail it also carries the
-/// Missions / Inbox / Board picker.
+/// Mate / Inbox / Board picker.
 struct HeaderBar: View {
     @Environment(AppStore.self) private var store
     @Environment(\.hasSideRail) private var hasSideRail
@@ -55,7 +55,7 @@ struct HeaderBar: View {
             }
             if !hasSideRail {
                 Picker("View", selection: Binding(get: { store.screen }, set: { store.go($0) })) {
-                    Text("Missions").tag(Screen.missions)
+                    Text("Mate").tag(Screen.mate)
                     Text(store.inbox.isEmpty ? "Inbox" : "Inbox \(store.inbox.count)").tag(Screen.inbox)
                     Text("Board").tag(Screen.board)
                 }
@@ -123,12 +123,12 @@ struct DecisionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button { store.open(mission) } label: {
+            Button { store.openThread(.mission(mission.id)) } label: {
                 VStack(alignment: .leading, spacing: 5) {
                     ItemKicker(kind: "DECISION", tint: Theme.needsYou,
                                detail: showsMission ? "\(mission.title) · planning" : "the mate is planning")
                     Text(question.prompt).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
-                        .multilineTextAlignment(.leading)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 }
                 .contentShape(Rectangle())
             }
@@ -161,7 +161,7 @@ struct InboxCard: View {
                     ItemKicker(kind: item.column == .needsYou ? "QUESTION" : "REVIEW",
                                tint: item.column == .needsYou ? Theme.needsYou : Theme.accentText, detail: detail)
                     Text(item.title).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.text)
-                        .multilineTextAlignment(.leading)
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
                 }
                 .contentShape(Rectangle())
             }
@@ -169,9 +169,11 @@ struct InboxCard: View {
 
             if let question = item.question {
                 Text(question.prompt).font(.system(size: 14)).foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
                 AnswerButtons(options: question.options) { store.answer(item.id, with: $0) }
             } else if item.column == .review {
                 Text(item.summary).font(.system(size: 14)).foregroundStyle(Theme.dim)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let pr = item.pr { PRLine(pr: pr) }
                 HStack(spacing: 8) {
                     Button { store.approve(item.id) } label: {

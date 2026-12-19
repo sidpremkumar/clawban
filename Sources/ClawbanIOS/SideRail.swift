@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Navigation down the right edge. It lives in the column some screens (the iPhone Duo's open screen) reserve for
 /// the status bar: below the clock that column is otherwise empty. RootView only shows it when that column exists.
-/// Home: Missions, Inbox, Board, Boards, Settings. Deeper in: Back, then that screen's actions.
+/// Home: Mate, Inbox, Board, Canvas, Boards, Settings. Deeper in: Back, then that screen's actions.
 struct SideRail: View {
     @Environment(AppStore.self) private var store
     private static let statusHeight: CGFloat = 170
@@ -18,7 +18,7 @@ struct SideRail: View {
             }
             if let card = store.openCard {
                 if let mission = store.mission(forCard: card.id) {
-                    RailButton(icon: "scope", label: "Mission") { store.open(mission) }
+                    RailButton(icon: "scope", label: "Mission") { store.openThread(.mission(mission.id)) }
                 }
                 if let pr = card.pr {
                     RailButton(icon: "arrow.triangle.pull", label: "PR #\(pr.number)",
@@ -28,16 +28,14 @@ struct SideRail: View {
                 if card.column == .review {
                     RailButton(icon: "checkmark.circle", label: "Approve", tint: Theme.green) { store.approve(card.id) }
                 }
-            } else if store.openMission != nil {
-                RailButton(icon: "doc.richtext", label: "Canvas") { store.showCanvas = true }
-                RailButton(icon: "rectangle.split.3x1", label: "Board") { store.go(.board) }
             } else if store.path.isEmpty {
-                RailButton(icon: "scope", label: "Missions", selected: store.screen == .missions) { store.go(.missions) }
+                RailButton(icon: "sparkles", label: "Mate", selected: store.screen == .mate) { store.go(.mate) }
                 RailButton(icon: "tray", label: "Inbox", selected: store.screen == .inbox,
                            badge: store.inbox.count) { store.go(.inbox) }
                 RailButton(icon: "rectangle.split.3x1", label: "Board", selected: store.screen == .board) {
                     store.go(.board)
                 }
+                RailButton(icon: "doc.richtext", label: "Canvas") { store.showCanvas = true }
                 RailButton(icon: "square.stack", label: "Boards") { store.showSwitcher = true }
                 RailButton(icon: "gearshape", label: "Settings") { store.showSettings = true }
             }

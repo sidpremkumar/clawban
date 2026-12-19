@@ -80,6 +80,15 @@ struct ChatMessage: Identifiable {
     let id = UUID()
     let fromUser: Bool
     let text: String
+    /// Live cards the mate attaches to a message: a mission's status, or something waiting on you that you can
+    /// act on right in the chat.
+    var attachments: [Attachment] = []
+}
+
+enum Attachment: Hashable {
+    case mission(String)
+    case card(String)
+    case decision(String)
 }
 
 enum MockData {
@@ -142,7 +151,14 @@ enum MockData {
 
     static let opening: [ChatMessage] = [
         ChatMessage(fromUser: true, text: "Where are we?"),
-        ChatMessage(fromUser: false, text: "Review before merge is on stage 2 of 4 and waiting on you for one answer and one review. Beta update track is running on its own. I'm planning Canvases on the phone and need one decision from you."),
+        ChatMessage(fromUser: false, text: "Three missions on this board. Beta update track is running on its own; the other two need you.",
+                    attachments: [.mission("review-gate"), .mission("beta-track"), .mission("canvas-everywhere")]),
+        ChatMessage(fromUser: false, text: "First, the agent on CLW-212 is stuck until you pick one:",
+                    attachments: [.card("CLW-212")]),
+        ChatMessage(fromUser: false, text: "And before I write the stages for Canvases on the phone, one decision:",
+                    attachments: [.decision("canvas-everywhere")]),
+        ChatMessage(fromUser: false, text: "Two PRs are ready for you. Both have green checks; say \"approve both\" and I'll merge them.",
+                    attachments: [.card("CLW-215"), .card("CLW-208")]),
     ]
 
     static let canvasTitle = "How a card gets shipped"
