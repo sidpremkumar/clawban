@@ -139,6 +139,8 @@ private struct MateThreadList: View {
     var close: () -> Void
     var openMates: () -> Void
     var select: (UUID?) -> Void
+    /// Sections the person flipped from their default (folded ones opened, open ones folded), by title.
+    @State private var toggled: Set<String> = []
 
     var body: some View {
         let cards = store.cards(in: board.id)
@@ -187,10 +189,12 @@ private struct MateThreadList: View {
                             mention: { Navigator.mention(missionID: m.id, boardID: board.id, store: store) }) { select(m.id) }
                     }
                     ForEach(store.agentChats(for: board.id), id: \.group) { entry in
-                        section(entry.group.title, count: entry.ids.count).padding(.top, 10)
                         let yourTurn = entry.group == .yourTurn
+                        let isOpen = ShippingYard.isSectionOpen(entry.group.title, toggled: toggled,
+                                                                holdsSelection: agentCard.map(entry.ids.contains) ?? false)
+                        section(entry.group.title, count: entry.ids.count, isOpen: isOpen).padding(.top, 10)
                         let ids = yourTurn ? YourTurnFocus.order(entry.ids, card: { store.card($0) }, board: board) : entry.ids
-                        ForEach(ids, id: \.self) { id in
+                        ForEach(isOpen ? ids : [], id: \.self) { id in
                             if let card = store.card(id), let agent = card.agent, agent.canChat {
                                 row(title: card.title, color: agent.tint(awaitingUser: board.awaitsUser(card)),
                                     detail: yourTurn ? YourTurnFocus.detail(for: card, on: board, now: .now)
@@ -203,8 +207,9 @@ private struct MateThreadList: View {
                         }
                     }
                     if !done.isEmpty {
-                        section("Recently done").padding(.top, 10)
-                        ForEach(Array(done)) { m in
+                        let isOpen = ShippingYard.isSectionOpen("Recently done", toggled: toggled, holdsSelection: false)
+                        section("Recently done", count: done.count, isOpen: isOpen).padding(.top, 10)
+                        ForEach(isOpen ? Array(done) : []) { m in
                             HStack(spacing: 7) {
                                 Image(systemName: "checkmark.circle").uiFont(size: 10)
                                 Text(m.title).lineLimit(1)
@@ -237,16 +242,37 @@ private struct MateThreadList: View {
         .background(Theme.canvas)
     }
 
-    private func section(_ title: String, count: Int = 0) -> some View {
-        HStack(spacing: 5) {
+    /// A section header. With `isOpen` given it's an accordion: a chevron and a click that folds or unfolds its rows.
+    @ViewBuilder
+    private func section(_ title: String, count: Int = 0, isOpen: Bool? = nil) -> some View {
+        let header = HStack(spacing: 5) {
+            if let isOpen {
+                Image(systemName: "chevron.right").uiFont(size: 8, weight: .bold).foregroundStyle(Theme.textFaint)
+                    .rotationEffect(.degrees(isOpen ? 90 : 0))
+                    .frame(width: 8)
+            }
             Text(title).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textFaint)
             if count > 0 {
                 Text("\(count)").uiFont(size: 10, weight: .medium).monospacedDigit().foregroundStyle(Theme.textFaint)
                     .padding(.horizontal, 5).padding(.vertical, 1)
                     .background(Capsule().fill(Theme.cardHover))
             }
+            if isOpen != nil { Spacer(minLength: 0) }
         }
         .padding(.horizontal, 10).padding(.bottom, 2)
+        if let isOpen {
+            Button {
+                withAnimation(Theme.snappy) {
+                    if toggled.contains(title) { toggled.remove(title) } else { toggled.insert(title) }
+                }
+            } label: { header.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(title), \(count)")
+                .accessibilityValue(isOpen ? "expanded" : "collapsed")
+                .help(isOpen ? "Fold \(title)" : "Show \(title)")
+        } else {
+            header
+        }
     }
 
     /// Opens what a step is about: the mission's chat (where its questions and Approve live) or the card's agent chat.

@@ -49,4 +49,23 @@ final class ShippingYardTests: XCTestCase {
     func testOneQuestionReadsSingular() {
         XCTAssertEqual(ShippingYard.Step.answer(missionID: UUID(), title: "X", count: 1).action, "Answer 1 question")
     }
+
+    func testOnlyInMotionAndFinishedSectionsStartFolded() {
+        for g in AppStore.AgentGroup.allCases {
+            let folded = [.withMate, .running, .background, .recentlyFinished].contains(g)
+            XCTAssertEqual(ShippingYard.foldedSections.contains(g.title), folded, g.title)
+        }
+        XCTAssertTrue(ShippingYard.foldedSections.contains("Recently done"))
+    }
+
+    func testSectionOpenness() {
+        // Folded by default, opened by a toggle; open by default, folded by a toggle.
+        XCTAssertFalse(ShippingYard.isSectionOpen("Running", toggled: [], holdsSelection: false))
+        XCTAssertTrue(ShippingYard.isSectionOpen("Running", toggled: ["Running"], holdsSelection: false))
+        XCTAssertTrue(ShippingYard.isSectionOpen("Your Turn", toggled: [], holdsSelection: false))
+        XCTAssertFalse(ShippingYard.isSectionOpen("Your Turn", toggled: ["Your Turn"], holdsSelection: false))
+        // The chat on show is never hidden.
+        XCTAssertTrue(ShippingYard.isSectionOpen("Running", toggled: [], holdsSelection: true))
+        XCTAssertTrue(ShippingYard.isSectionOpen("Your Turn", toggled: ["Your Turn"], holdsSelection: true))
+    }
 }
