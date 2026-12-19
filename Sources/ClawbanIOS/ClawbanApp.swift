@@ -8,9 +8,18 @@ struct ClawbanApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            root
                 .environment(store)
                 .preferredColorScheme(.dark)
         }
+    }
+
+    @ViewBuilder private var root: some View {
+        #if DEBUG
+        RootView()
+            .onAppear { ShotHarness.apply(to: store) }
+        #else
+        RootView()
+        #endif
     }
 }

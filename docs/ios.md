@@ -31,6 +31,23 @@ xcodebuild -project Clawban.xcodeproj -scheme ClawbanIOS -destination 'generic/p
   developer.apple.com and the profile regenerated: delete "Clawban iOS App Store" there and the next build
   makes a new one.
 
+## Seeing the UI without a phone
+
+`scripts/ios-shots.sh` builds Debug, opens screens in the Simulator and saves screenshots to `build/shots/`:
+
+```sh
+scripts/ios-shots.sh                       # yard, board, card:CLW-212, card:CLW-208 on both frames
+scripts/ios-shots.sh board card:OPS-77     # just these
+DEVICES=duo NO_BUILD=1 scripts/ios-shots.sh yard
+```
+
+- `duo` is the iPhone Duo simulator (it has its own runtime, `iOS-27-2-iPhone19-4`; screenshots its main screen, the
+  one with the status-bar column and side rail). `phone` is an iPhone 18 Pro.
+- Screens are picked with launch arguments read by `Sources/ClawbanIOS/Debug/ShotHarness.swift` (Debug only). Add a
+  scenario there when you add a screen.
+- If `xcrun simctl` hangs or says CoreSimulator is out of date (after an Xcode update), run
+  `sudo xcodebuild -runFirstLaunch` once.
+
 ## What happens on a push to main
 
 `.github/workflows/ios.yml` runs on the same self-hosted runners as `ci.yml` (`clawban-build-mac`, on Sid's Mac).
