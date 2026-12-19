@@ -36,30 +36,29 @@ struct CardDetailView: View {
     }
 
     private var topBar: some View {
-        HStack(spacing: 4) {
-            Button { store.closeCard() } label: {
-                Label("Back", systemImage: "chevron.left").font(.system(size: 15, weight: .semibold))
-                    .padding(.vertical, 8).padding(.trailing, 8)
+        BackBar(title: "Back", trailing: item.column == .review ? AnyView(
+            Button { store.approve(item.id) } label: {
+                Label("Approve", systemImage: "checkmark.circle").font(.system(size: 14, weight: .semibold))
             }
-            Spacer()
-            if item.column == .review {
-                Button { store.approve(item.id) } label: {
-                    Label("Approve", systemImage: "checkmark.circle").font(.system(size: 14, weight: .semibold))
-                }
-                .tint(Theme.green)
-            }
-            Button { store.showCanvas = true } label: {
-                Image(systemName: "doc.richtext").frame(width: 36, height: 36)
-            }
-            .accessibilityLabel("Canvas")
-        }
-        .foregroundStyle(Theme.text)
-        .padding(.horizontal, 12).padding(.vertical, 4)
-        .background(Theme.bar)
+            .tint(Theme.green)) : nil)
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let mission = store.mission(forCard: item.id) {
+                Button { store.open(mission) } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "scope").font(.system(size: 11, weight: .semibold))
+                        Text(mission.title).fontWeight(.semibold)
+                        if let stage = mission.cardIDs.firstIndex(of: item.id) {
+                            Text("· stage \(stage + 1) of \(mission.cardIDs.count)")
+                        }
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.workingText)
+                }
+                .buttonStyle(.plain)
+            }
             Text("\(item.id) · \(store.boardName(for: item.id))").font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Theme.dim)
             Text(item.title).font(.system(size: 22, weight: .bold)).foregroundStyle(Theme.text)
@@ -78,7 +77,7 @@ struct CardDetailView: View {
             Text("The agent asks".uppercased()).font(.system(size: 11, weight: .bold)).tracking(0.7)
                 .foregroundStyle(Theme.needsYou)
             Text(question.prompt).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.text)
-            AnswerButtons(cardID: item.id, question: question)
+            AnswerButtons(options: question.options) { store.answer(item.id, with: $0) }
             Text("Tap an answer to send it, or write your own below.").font(.system(size: 12))
                 .foregroundStyle(Theme.label)
         }

@@ -2,8 +2,8 @@
 # Screenshot the iPhone app in the Simulator, for iterating on the UI without a phone.
 # Builds Debug, then for each scenario launches the app on each device and saves build/shots/<device>-<scenario>.png.
 #
-# Usage: scripts/ios-shots.sh [scenario ...]      (default: yard board card:CLW-212 card:CLW-208)
-#   Scenarios: yard | board | card:<ID> | canvas | switcher | settings   (see Sources/ClawbanIOS/Debug/ShotHarness.swift)
+# Usage: scripts/ios-shots.sh [scenario ...]      (default: missions mission:review-gate inbox card:CLW-212)
+#   Scenarios: missions | inbox | board | mission:<ID> | card:<ID> | chat | canvas | switcher | settings   (see Sources/ClawbanIOS/Debug/ShotHarness.swift)
 #   DEVICES="duo phone"   which simulators (default both)
 #     duo    iPhone Duo (its own runtime, iOS-…-iPhone19-4), main screen: the one with the status column and side rail
 #     phone  iPhone 18 Pro (no side rail)
@@ -17,7 +17,7 @@ APP=$DD/Build/Products/Debug-iphonesimulator/ClawbanIOS.app
 OUT=build/shots
 mkdir -p "$OUT"
 read -r -a devices <<< "${DEVICES:-duo phone}"
-scenarios=("$@"); [ ${#scenarios[@]} -gt 0 ] || scenarios=(yard board card:CLW-212 card:CLW-208)
+scenarios=("$@"); [ ${#scenarios[@]} -gt 0 ] || scenarios=(missions mission:review-gate inbox card:CLW-212)
 
 if [ -z "${NO_BUILD:-}" ]; then
   xcodegen generate > /dev/null
