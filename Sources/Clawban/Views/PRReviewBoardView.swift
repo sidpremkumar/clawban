@@ -357,8 +357,7 @@ private struct PRRepoHeader: View {
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: "chevron.right").uiFont(size: 9, weight: .bold).rotationEffect(.degrees(collapsed ? 0 : 90))
-            Text(repo).uiFont(size: 11.5, weight: .semibold).lineLimit(1)
-            Text("\(count)").uiFont(size: 11).foregroundStyle(Theme.textFaint)
+            Text(repo).uiFont(size: 11.5, weight: .bold).lineLimit(1)
             if updated > 0 {
                 Text("\(updated) updated").uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.accent)
             }
@@ -369,6 +368,7 @@ private struct PRRepoHeader: View {
                 } label: { Image(systemName: "eye.slash") }
                     .buttonStyle(.borderless).help("Hide \(repo) from the queue")
             }
+            Text("\(count)").uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textFaint)
         }
         .foregroundStyle(Theme.textDim)
         .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 4)
@@ -402,6 +402,23 @@ private struct PRRepoHeader: View {
             Divider()
             Button("Hide \(repo)") { store.updateReview(board.id) { $0.hiddenRepos = ($0.hiddenRepos ?? []) + [repo] } }
         }
+    }
+}
+
+/// One fact about a PR in a queue row ("Failing", "Approved", a count), never wrapping mid-word.
+private struct PRStatusPill: View {
+    var text: String
+    var symbol: String
+    var tint: Color
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: symbol).uiFont(size: 9.5, weight: .semibold)
+            Text(text).uiFont(size: 10.5, weight: .semibold)
+        }
+        .lineLimit(1).fixedSize()
+        .foregroundStyle(tint)
+        .padding(.horizontal, 5).padding(.vertical, 1.5)
+        .background(RoundedRectangle(cornerRadius: 4).fill(tint.opacity(0.14)))
     }
 }
 
@@ -451,31 +468,38 @@ private struct PRQueueRow: View {
                 HStack(spacing: 6) {
                     Text("\(pr.key.name) #\(pr.key.number)").lineLimit(1)
                     Spacer(minLength: 0)
-                    if let ago = PRTimeAgo.short(pr.updatedAt) { Text(ago).help("Last updated \(pr.updatedAt?.formatted() ?? "")") }
-                    if (board.review ?? PRReviewConfig()).hasChat(pr.key) {
-                        Image(systemName: "bubble.left.fill").foregroundStyle(Theme.accent).help("You have a chat about this PR")
-                    }
-                    if botThreads > 0 {
-                        Label("\(botThreads)", systemImage: "ladybug.fill").labelStyle(.titleAndIcon)
-                            .foregroundStyle(Theme.amber)
-                            .help("\(botThreads) unresolved thread\(botThreads == 1 ? "" : "s") from \(ReviewBots.decode(botsRaw).sorted().map(ReviewBots.name).joined(separator: ", "))")
-                    }
-                    if pr.viewerReviewed { Label("Reviewed", systemImage: "checkmark").labelStyle(.titleAndIcon) }
-                    if pr.comments > 0 {
-                        Label("\(pr.comments)", systemImage: "text.bubble").labelStyle(.titleAndIcon)
-                    }
-                    if let ci = pr.ci {
-                        Image(systemName: ci == "SUCCESS" ? "checkmark.circle.fill" : ci == "PENDING" ? "clock.fill" : "xmark.circle.fill")
-                            .foregroundStyle(PRStyle.ciColor(ci))
-                            .help("CI: \(ci.lowercased())")
-                    }
-                    if pr.reviewDecision == "APPROVED" {
-                        Image(systemName: "hand.thumbsup.fill").foregroundStyle(Theme.green).help("Approved")
-                    } else if pr.reviewDecision == "CHANGES_REQUESTED" {
-                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Theme.red).help("Changes requested")
+                    if let ago = PRTimeAgo.short(pr.updatedAt) {
+                        Text(ago).lineLimit(1).fixedSize().help("Last updated \(pr.updatedAt?.formatted() ?? "")")
                     }
                 }
                 .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                // The state of the PR in words, most important first: what's failing or blocking, then what's good.
+                HStack(spacing: 4) {
+                    if let ci = pr.ci {
+                        PRStatusPill(text: ci == "SUCCESS" ? "Checks" : ci == "PENDING" || ci == "EXPECTED" ? "Running" : "Failing",
+                                     symbol: ci == "SUCCESS" ? "checkmark.circle.fill" : ci == "PENDING" || ci == "EXPECTED" ? "clock.fill" : "xmark.circle.fill",
+                                     tint: PRStyle.ciColor(ci))
+                            .help("CI: \(ci.lowercased())")
+                    }
+                    if pr.reviewDecision == "APPROVED" {
+                        PRStatusPill(text: "Approved", symbol: "hand.thumbsup.fill", tint: Theme.green)
+                    } else if pr.reviewDecision == "CHANGES_REQUESTED" {
+                        PRStatusPill(text: "Changes", symbol: "exclamationmark.circle.fill", tint: Theme.red)
+                    } else if pr.viewerReviewed {
+                        PRStatusPill(text: "Reviewed", symbol: "checkmark", tint: Theme.textDim)
+                    }
+                    if botThreads > 0 {
+                        PRStatusPill(text: "\(botThreads)", symbol: "ladybug.fill", tint: Theme.amber)
+                            .help("\(botThreads) unresolved thread\(botThreads == 1 ? "" : "s") from \(ReviewBots.decode(botsRaw).sorted().map(ReviewBots.name).joined(separator: ", "))")
+                    }
+                    if pr.comments > 0 {
+                        PRStatusPill(text: "\(pr.comments)", symbol: "text.bubble", tint: Theme.textDim)
+                    }
+                    if (board.review ?? PRReviewConfig()).hasChat(pr.key) {
+                        Image(systemName: "bubble.left.fill").uiFont(size: 10).foregroundStyle(Theme.accent).help("You have a chat about this PR")
+                    }
+                }
+                .lineLimit(1)
                 if pr.isDraft || !pr.labels.isEmpty {
                     HStack(spacing: 4) {
                         if pr.isDraft { PRLabelChip(text: "Draft", tint: Theme.textDim) }
@@ -485,11 +509,12 @@ private struct PRQueueRow: View {
                 }
             }
         }
-        .opacity(pr.viewerReviewed && !isSelected ? 0.45 : 1)
+        .opacity(pr.viewerReviewed && !isSelected ? 0.62 : 1)
         .padding(.horizontal, 10).padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 7).fill(isSelected ? Theme.sidebarRowSelected : hovering ? Theme.sidebarRowHover : .clear))
         .padding(.horizontal, 6)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.hairline).frame(height: 0.5).padding(.horizontal, 16) }
         .contentShape(Rectangle())
         .modifier(MateMentionHint(active: true, cornerRadius: 7))
         .onHover { hovering = $0 }
