@@ -4,9 +4,9 @@
 #
 # Usage: scripts/ios-shots.sh [scenario ...]      (default: yard board card:CLW-212 card:CLW-208)
 #   Scenarios: yard | board | card:<ID> | canvas | switcher | settings   (see Sources/ClawbanIOS/Debug/ShotHarness.swift)
-#   DEVICES="duo phone"   which frames (default both)
-#     duo    the iPhone Duo's open screen (680×1000pt + status column), drawn 1:1 in an iPad mini simulator, cropped
-#     phone  a regular iPhone (no side rail)
+#   DEVICES="duo phone"   which simulators (default both)
+#     duo    iPhone Duo (its own runtime, iOS-…-iPhone19-4), main screen: the one with the status column and side rail
+#     phone  iPhone 18 Pro (no side rail)
 #   BOARD=rex             switch board first
 #   NO_BUILD=1            reuse the last build
 set -euo pipefail
@@ -26,20 +26,22 @@ if [ -z "${NO_BUILD:-}" ]; then
     > build/shots-build.log 2>&1 || { grep -E ": error:" build/shots-build.log | head -n 30; exit 1; }
 fi
 
-# Find or create (then boot) the simulator for a frame. Prints its UDID.
+# Find or create the simulator for a device. Prints its UDID.
+#   $2 device type identifier pattern, $3 runtime identifier pattern (newest match wins)
 simulator() {
-  local name="Clawban Shots ($1)" type_pattern=$2
-  python3 -I - "$name" "$type_pattern" <<'PY'
+  local name="Clawban Shots ($1)"
+  python3 -I - "$name" "$2" "$3" <<'PY'
 import json, re, subprocess, sys
-name, pattern = sys.argv[1], sys.argv[2]
+name, pattern, runtime_pattern = sys.argv[1:4]
 run = lambda *a: subprocess.run(["xcrun", "simctl", *a], capture_output=True, text=True, check=True).stdout
 for runtime, devs in json.loads(run("list", "devices", "available", "-j"))["devices"].items():
     for d in devs:
         if d["name"] == name:
             print(d["udid"]); sys.exit()
-runtimes = [r for r in json.loads(run("list", "runtimes", "available", "-j"))["runtimes"] if r["platform"] == "iOS"]
+runtimes = [r for r in json.loads(run("list", "runtimes", "available", "-j"))["runtimes"]
+            if r["platform"] == "iOS" and re.search(runtime_pattern, r["identifier"])]
 if not runtimes:
-    sys.exit("no iOS Simulator runtime installed: run  xcodebuild -downloadPlatform iOS")
+    sys.exit(f"no iOS Simulator runtime matches {runtime_pattern}: run  xcodebuild -downloadPlatform iOS")
 types = [t for t in json.loads(run("list", "devicetypes", "-j"))["devicetypes"] if re.search(pattern, t["identifier"])]
 if not types:
     sys.exit(f"no simulator device type matches {pattern}")
@@ -49,8 +51,8 @@ PY
 
 for device in "${devices[@]}"; do
   case "$device" in
-    duo) udid=$(simulator duo 'iPad-mini');;
-    phone) udid=$(simulator phone 'iPhone-1[6-9]-Pro$');;
+    duo) udid=$(simulator duo 'iPhone-Duo$' 'iPhone19-4$'); display=(--display=1);;
+    phone) udid=$(simulator phone 'iPhone-1[7-9]-Pro$' 'iOS-[0-9]+-[0-9]+$'); display=();;
     *) echo "unknown device $device" >&2; exit 1;;
   esac
   xcrun simctl bootstatus "$udid" -b > /dev/null
@@ -58,16 +60,11 @@ for device in "${devices[@]}"; do
   xcrun simctl install "$udid" "$APP"
   for scenario in "${scenarios[@]}"; do
     args=(-ClawbanShot "$scenario")
-    [ "$device" = duo ] && args+=(-ClawbanDevice duo)
     [ -n "${BOARD:-}" ] && args+=(-ClawbanBoard "$BOARD")
     xcrun simctl launch --terminate-running-process "$udid" "$BUNDLE" "${args[@]}" > /dev/null
     sleep "${SHOT_DELAY:-2.5}"
     file="$OUT/$device-${scenario//:/-}.png"
-    xcrun simctl io "$udid" screenshot "$file" > /dev/null 2>&1
-    if [ "$device" = duo ]; then
-      # Keep just the Duo frame (680×1000pt at the iPad's 2x), centred on the screen.
-      sips -c 2000 1360 "$file" > /dev/null
-    fi
+    xcrun simctl io "$udid" screenshot ${display[@]+"${display[@]}"} "$file" > /dev/null 2>&1
     echo "$file"
   done
 done

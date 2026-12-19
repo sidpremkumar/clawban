@@ -16,7 +16,7 @@ struct ClawbanApp: App {
 
     @ViewBuilder private var root: some View {
         #if DEBUG
-        ShotDeviceFrame { RootView() }
+        RootView()
             .onAppear { ShotHarness.apply(to: store) }
         #else
         RootView()

@@ -41,8 +41,8 @@ scripts/ios-shots.sh board card:OPS-77     # just these
 DEVICES=duo NO_BUILD=1 scripts/ios-shots.sh yard
 ```
 
-- `duo` draws the iPhone Duo's open screen (680×1000pt with the 110pt status-bar column on the right) 1:1 in an iPad mini
-  simulator; `phone` is a regular iPhone. Debug builds run on iPad for this; TestFlight builds stay iPhone-only.
+- `duo` is the iPhone Duo simulator (it has its own runtime, `iOS-27-2-iPhone19-4`; screenshots its main screen, the
+  one with the status-bar column and side rail). `phone` is an iPhone 18 Pro.
 - Screens are picked with launch arguments read by `Sources/ClawbanIOS/Debug/ShotHarness.swift` (Debug only). Add a
   scenario there when you add a screen.
 - If `xcrun simctl` hangs or says CoreSimulator is out of date (after an Xcode update), run
