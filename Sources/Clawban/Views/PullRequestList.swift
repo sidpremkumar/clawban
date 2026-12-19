@@ -233,6 +233,7 @@ struct PullRequestRow: View {
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Theme.accent.opacity(0.45) : .clear, lineWidth: 1))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .prLabelPrefetch(ref.url)
         .contextMenu {
             PRRowContextMenu(ref: ref, openPR: PRActions.open)
         }
@@ -241,6 +242,7 @@ struct PullRequestRow: View {
 
 /// Shared right-click actions for any PR link row.
 struct PRRowContextMenu: View {
+    @Environment(AgentMonitor.self) private var agents: AgentMonitor?
     var ref: PullRequestRef
     var openPR: (String) -> Void = PRActions.open
 
@@ -253,7 +255,68 @@ struct PRRowContextMenu: View {
         Divider()
         Button("Copy Link") { PRActions.copy(ref.url) }
         Button("Copy \(PRLogic.numberLabel(ref.number))") { PRActions.copy(PRLogic.numberLabel(ref.number)) }
+        if let editor = agents?.labelEditor, editor.isAvailable {
+            Divider()
+            PRLabelsMenu(editor: editor, url: ref.url)
+        }
     }
+}
+
+/// "Labels" submenu: the repo's GitHub labels with their colors, a check on the ones the PR has; picking one adds
+/// or removes it on GitHub.
+struct PRLabelsMenu: View {
+    var editor: PRLabelEditor
+    var url: String
+
+    var body: some View {
+        Menu("Labels") {
+            if let labels = editor.labels(for: url) {
+                if labels.isEmpty {
+                    Text("No labels in this repo")
+                } else {
+                    ForEach(labels) { label in
+                        Toggle(isOn: Binding(get: { editor.has(label.name, url: url) },
+                                             set: { _ in editor.toggle(label.name, url: url) })) {
+                            Label { Text(label.name) } icon: { Image(nsImage: Self.dot(label.colorHex)) }
+                        }
+                    }
+                }
+                if let failure = editor.failures[url] {
+                    Divider()
+                    Text("Couldn't update: \(failure)")
+                }
+            } else {
+                Text("Loading labels…")
+            }
+        }
+        .onAppear { editor.prefetch(url: url) }
+    }
+
+    /// A filled circle in the label's GitHub color (not a template, so menus keep the color).
+    static func dot(_ hex: String) -> NSImage {
+        let color = NSColor(Color(hex: hex) ?? .gray)
+        let image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
+            color.setFill()
+            NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1)).fill()
+            return true
+        }
+        image.isTemplate = false
+        return image
+    }
+}
+
+private struct PRLabelPrefetch: ViewModifier {
+    @Environment(AgentMonitor.self) private var agents: AgentMonitor?
+    var url: String
+
+    func body(content: Content) -> some View {
+        content.onHover { if $0 { agents?.labelEditor.prefetch(url: url) } }
+    }
+}
+
+extension View {
+    /// Warms the PR's label list when the pointer reaches the row, so its right-click "Labels" menu is ready.
+    func prLabelPrefetch(_ url: String) -> some View { modifier(PRLabelPrefetch(url: url)) }
 }
 
 // MARK: Card PR row (directly linkable)
@@ -324,6 +387,7 @@ struct CardPRRow: View {
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .animation(Theme.snappy, value: hovering)
+        .prLabelPrefetch(ref.url)
         .contextMenu {
             PRRowContextMenu(ref: ref, openPR: openPR)
         }

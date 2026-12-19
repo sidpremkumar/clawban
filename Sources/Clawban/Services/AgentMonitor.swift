@@ -177,6 +177,8 @@ final class AgentMonitor {
     let prs: PullRequestCache
     /// Adds GitHub labels (the card's own, else the board's) to new agent PRs.
     let labeler: PRLabeler
+    /// The "Labels" submenu of a PR's right-click menu.
+    let labelEditor: PRLabelEditor
 
     init(store: AppStore, runtimes: RuntimeRegistry = RuntimeRegistry()) {
         self.store = store
@@ -184,6 +186,7 @@ final class AgentMonitor {
         let prs = PullRequestCache()
         self.prs = prs
         labeler = PRLabeler(store: store, prs: prs)
+        labelEditor = PRLabelEditor(prs: prs)
         if ClawbanApp.isDemo { prs.seed(DemoData.pullRequestDetails) }
         prs.onDetailsChanged = { [weak self] old, new in self?.prDetailsBatchChanged([(old, new)]) }
         prs.onDetailsBatchChanged = { [weak self] changes in self?.prDetailsBatchChanged(changes) }
