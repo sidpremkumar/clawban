@@ -5,15 +5,19 @@ import SwiftUI
 /// Home: Yard, Board, Canvas, Settings. On a card: Back and the card's actions.
 struct SideRail: View {
     @Environment(AppStore.self) private var store
+    private static let statusHeight: CGFloat = 170
 
     var body: some View {
         VStack(spacing: 6) {
+            // The system draws the clock and Wi-Fi at the top of this column (to about 155pt down).
+            Color.clear.frame(height: Self.statusHeight)
             Spacer(minLength: 0)
             if let card = store.openCard {
                 RailButton(icon: "chevron.left", label: "Back") { store.closeCard() }
                 Divider().overlay(Theme.border).padding(.vertical, 6).padding(.horizontal, 14)
                 if let pr = card.pr {
-                    RailButton(icon: "arrow.triangle.pull", label: "PR #\(pr.number)") {}
+                    RailButton(icon: "arrow.triangle.pull", label: "PR #\(pr.number)",
+                               tint: pr.checksPass ? Theme.dim : Theme.red) {}
                 }
                 RailButton(icon: "terminal", label: card.runtime) {}
                 if card.column == .review {
@@ -22,12 +26,13 @@ struct SideRail: View {
                 RailButton(icon: "doc.richtext", label: "Canvas") { store.showCanvas = true }
             } else {
                 RailButton(icon: "shippingbox", label: "Yard", selected: store.screen == .yard,
-                           badge: store.totalWaiting) {
+                           badge: store.board.waitingCount) {
                     withAnimation(.snappy) { store.screen = .yard }
                 }
                 RailButton(icon: "rectangle.split.3x1", label: "Board", selected: store.screen == .board) {
                     withAnimation(.snappy) { store.screen = .board }
                 }
+                RailButton(icon: "square.stack", label: "Boards") { store.showSwitcher = true }
                 RailButton(icon: "doc.richtext", label: "Canvas") { store.showCanvas = true }
                 RailButton(icon: "gearshape", label: "Settings") { store.showSettings = true }
             }

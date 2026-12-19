@@ -20,35 +20,6 @@ struct CanvasWebView: UIViewRepresentable {
     func updateUIView(_ web: WKWebView, context: Context) {}
 }
 
-/// The canvas card on Home: a flat preview with an expand button.
-struct CanvasCard: View {
-    @Environment(AppStore.self) private var store
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ZStack(alignment: .topTrailing) {
-                CanvasWebView(html: MockData.canvasHTML, interactive: false)
-                    .frame(height: 300)
-                    .contentShape(Rectangle())
-                    .onTapGesture { store.showCanvas = true }
-                Button { store.showCanvas = true } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
-                        .background(.black.opacity(0.55), in: Circle())
-                }
-                .padding(10)
-                .accessibilityLabel("Expand canvas")
-            }
-            CanvasTitleRow().padding(12)
-        }
-        .clipShape(RoundedRectangle(cornerRadius: Theme.cardRadius))
-        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Theme.border, lineWidth: 0.5))
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: Theme.cardRadius))
-    }
-}
-
 struct CanvasTitleRow: View {
     var body: some View {
         HStack(spacing: 10) {

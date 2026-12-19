@@ -27,7 +27,6 @@ final class AppStore {
     }
 
     var board: Board { boards.first { $0.id == currentBoardID } ?? boards[0] }
-    var totalWaiting: Int { boards.reduce(0) { $0 + $1.waitingCount } }
     var chat: [ChatMessage] { messages[currentBoardID] ?? [] }
 
     var openCard: WorkItem? {

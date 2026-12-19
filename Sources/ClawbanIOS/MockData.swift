@@ -4,10 +4,13 @@ enum BoardSection: String, CaseIterable {
     case pinned = "Pinned", work = "Work", personal = "Personal"
 }
 
-/// A board's kanban columns, left to right.
+/// A card's place on its board.
 enum Column: String, CaseIterable, Identifiable {
     case backlog = "Backlog", working = "Working", needsYou = "Needs you", review = "Review", done = "Done"
     var id: Self { self }
+
+    /// The Board's columns, left to right: what needs you first, so it's on screen without scrolling.
+    static let boardOrder: [Column] = [.needsYou, .review, .working, .backlog, .done]
 
     var tint: Color {
         switch self {

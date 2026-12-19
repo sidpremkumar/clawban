@@ -6,7 +6,6 @@ struct CardDetailView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.hasSideRail) private var hasSideRail
     let item: WorkItem
-    @State private var choice = 0
     @State private var draft = ""
 
     private var chat: [ChatMessage] { store.cardChats[item.id] ?? [] }
@@ -16,10 +15,10 @@ struct CardDetailView: View {
             if !hasSideRail { topBar }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 18) {
                         header
                         if let question = item.question { asks(question) }
-                        if let pr = item.pr { pullRequest(pr) }
+                        if item.column == .review { reviewActions }
                         agentChat.id("chat")
                     }
                     .padding(18)
@@ -70,6 +69,7 @@ struct CardDetailView: View {
                 if let priority = item.priority { TintChip(text: priority, systemImage: "flag.fill", tint: Theme.red) }
                 TintChip(text: item.runtime, systemImage: "terminal", tint: Theme.accent, textColor: Theme.accentText)
             }
+            if let pr = item.pr { PRLine(pr: pr) }
         }
     }
 
@@ -77,51 +77,38 @@ struct CardDetailView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("The agent asks".uppercased()).font(.system(size: 11, weight: .bold)).tracking(0.7)
                 .foregroundStyle(Theme.needsYou)
-            Text(question.prompt).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
-            ForEach(question.options.indices, id: \.self) { i in
-                Button { choice = i } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: choice == i ? "largecircle.fill.circle" : "circle")
-                            .foregroundStyle(choice == i ? Theme.needsYou : Theme.label)
-                        Text(question.options[i]).font(.system(size: 14)).foregroundStyle(Theme.text)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .padding(11)
-                    .cardSurface(choice == i ? Theme.cardSelected : Theme.card, radius: 11)
-                }
-                .buttonStyle(.plain)
-            }
-            Button { store.answer(item.id, with: question.options[choice]) } label: {
-                Text("Send answer").font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
-                    .frame(maxWidth: .infinity).padding(.vertical, 12)
-                    .background(Theme.needsYou, in: RoundedRectangle(cornerRadius: 11))
-            }
+            Text(question.prompt).font(.system(size: 16, weight: .medium)).foregroundStyle(Theme.text)
+            AnswerButtons(cardID: item.id, question: question)
+            Text("Tap an answer to send it, or write your own below.").font(.system(size: 12))
+                .foregroundStyle(Theme.label)
         }
         .padding(14)
-        .background(Theme.needsYou.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.cardRadius))
+        .background(Theme.needsYou.opacity(0.07), in: RoundedRectangle(cornerRadius: Theme.cardRadius))
         .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Theme.needsYou.opacity(0.35), lineWidth: 0.5))
     }
 
-    private func pullRequest(_ pr: PullRequest) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SectionLabel("Pull request")
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.triangle.pull").foregroundStyle(Theme.green)
-                Text("#\(pr.number)").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                TintChip(text: pr.checksPass ? "Checks pass" : "Checks failing",
-                         systemImage: pr.checksPass ? "checkmark" : "xmark", tint: pr.checksPass ? Theme.green : Theme.red)
-                Spacer()
+    private var reviewActions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Ready for review".uppercased()).font(.system(size: 11, weight: .bold)).tracking(0.7)
+                .foregroundStyle(Theme.accentText)
+            Text(item.summary).font(.system(size: 15)).foregroundStyle(Theme.text)
+            Button { store.approve(item.id) } label: {
+                Label("Approve & merge", systemImage: "checkmark")
+                    .font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
+                    .frame(maxWidth: .infinity).padding(.vertical, 12)
+                    .background(Theme.green, in: RoundedRectangle(cornerRadius: 11))
             }
-            Text("+\(pr.additions) −\(pr.deletions) · \(pr.files) files").font(.system(size: 13, design: .monospaced))
-                .foregroundStyle(Theme.dim)
+            .buttonStyle(.plain)
+            Text("Want changes? Tell the agent below.").font(.system(size: 12)).foregroundStyle(Theme.label)
         }
-        .padding(14).frame(maxWidth: .infinity, alignment: .leading).cardSurface()
+        .padding(14)
+        .background(Theme.accent.opacity(0.07), in: RoundedRectangle(cornerRadius: Theme.cardRadius))
+        .overlay(RoundedRectangle(cornerRadius: Theme.cardRadius).stroke(Theme.accent.opacity(0.35), lineWidth: 0.5))
     }
 
     private var agentChat: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionLabel("Chat with the agent")
+            SectionLabel("Chat with the agent on \(item.id)")
             if chat.isEmpty {
                 Text("No messages yet. Anything you send goes to the agent on this card.")
                     .font(.system(size: 14)).foregroundStyle(Theme.dim)
