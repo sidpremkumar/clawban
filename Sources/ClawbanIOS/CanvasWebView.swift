@@ -64,12 +64,9 @@ struct CanvasTitleRow: View {
 
 /// The right pane on a wide screen: the full, scrollable canvas.
 struct CanvasPane: View {
-    /// Keeps the title row clear of the Duo's status-bar column (see RootView).
-    var trailingInset: CGFloat = 0
-
     var body: some View {
         VStack(spacing: 0) {
-            CanvasTitleRow().padding(14).padding(.trailing, trailingInset)
+            CanvasTitleRow().padding(14)
             CanvasWebView(html: MockData.canvasHTML)
         }
         .background(Theme.card)

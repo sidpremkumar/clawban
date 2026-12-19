@@ -5,15 +5,11 @@ struct HomeView: View {
     @Environment(AppStore.self) private var store
     /// On a wide screen the canvas lives in its own pane, so the card is left out here.
     var showsCanvasCard = true
-    /// Safe-area insets the parent ignored (RootView). Leading pads the whole column (a landscape phone's camera
-    /// side); trailing only pads the header, the one row beside the Duo's status-bar column.
-    var leadingInset: CGFloat = 0
-    var trailingInset: CGFloat = 0
     @State private var draft = ""
 
     var body: some View {
         VStack(spacing: 0) {
-            HeaderBar(trailingInset: trailingInset)
+            HeaderBar()
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
@@ -33,16 +29,32 @@ struct HomeView: View {
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
         }
-        .padding(.leading, leadingInset)
         .background(Theme.background)
     }
 }
 
-private struct HeaderBar: View {
+/// Board switcher, "need you" count and settings. Without the side rail it also carries the Yard/Board picker.
+struct HeaderBar: View {
     @Environment(AppStore.self) private var store
-    var trailingInset: CGFloat = 0
+    @Environment(\.hasSideRail) private var hasSideRail
 
     var body: some View {
+        VStack(spacing: 8) {
+            row
+            if !hasSideRail {
+                Picker("View", selection: Binding(get: { store.screen }, set: { s in withAnimation(.snappy) { store.screen = s } })) {
+                    Text("Yard").tag(Screen.yard)
+                    Text("Board").tag(Screen.board)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 16)
+            }
+        }
+        .padding(.bottom, hasSideRail ? 0 : 8)
+        .background(Theme.bar)
+    }
+
+    private var row: some View {
         HStack(spacing: 10) {
             Button { store.showSwitcher = true } label: {
                 HStack(spacing: 8) {
@@ -68,8 +80,6 @@ private struct HeaderBar: View {
             .accessibilityLabel("Settings")
         }
         .padding(.horizontal, 16).padding(.vertical, 8)
-        .padding(.trailing, trailingInset)
-        .background(Theme.bar)
     }
 }
 
@@ -107,11 +117,11 @@ private struct WhatsGoingOn: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel("What's going on")
-            if store.board.items.isEmpty {
+            if store.board.items.allSatisfy({ $0.state == nil }) {
                 Text("Nothing running on this board.").font(.system(size: 14)).foregroundStyle(Theme.dim)
                     .padding(.vertical, 6)
             }
-            ForEach(store.board.items) { item in
+            ForEach(store.board.items.filter { $0.state != nil }) { item in
                 ItemRow(item: item)
             }
         }
@@ -139,13 +149,16 @@ private struct ItemRow: View {
             }
             Spacer(minLength: 6)
             if waiting {
-                Button { store.selectedItem = item } label: {
-                    TintChip(text: item.actionLabel, tint: Theme.needsYou)
-                }
+                TintChip(text: item.actionLabel, tint: Theme.needsYou)
+            } else {
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.label)
             }
         }
         .padding(12)
         .cardSurface()
+        .contentShape(Rectangle())
+        .onTapGesture { store.open(item) }
+        .accessibilityAddTraits(.isButton)
         .onAppear { pulse = true }
     }
 }
@@ -156,19 +169,7 @@ private struct MateChat: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel("Mate")
-            ForEach(store.chat.suffix(6)) { message in
-                HStack {
-                    if message.fromUser { Spacer(minLength: 40) }
-                    Text(message.text)
-                        .font(.system(size: 14)).foregroundStyle(Theme.text)
-                        .padding(.horizontal, 12).padding(.vertical, 9)
-                        .background(message.fromUser ? Theme.userBubble : Theme.card,
-                                    in: RoundedRectangle(cornerRadius: 14))
-                        .overlay(RoundedRectangle(cornerRadius: 14)
-                            .stroke(message.fromUser ? .clear : Theme.border, lineWidth: 0.5))
-                    if !message.fromUser { Spacer(minLength: 40) }
-                }
-            }
+            ForEach(store.chat.suffix(6)) { ChatBubble(message: $0) }
         }
         .padding(.horizontal, 16)
     }
