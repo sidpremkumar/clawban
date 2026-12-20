@@ -272,6 +272,7 @@ private struct PRReviewPickerRow: View {
         .background(hovering ? Theme.ink.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
+        .prLabelPrefetch(ref.url)
         .contextMenu {
             PRRowContextMenu(ref: ref, openPR: openPR)
         }
