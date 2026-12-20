@@ -54,6 +54,7 @@ private final class MarkdownRenderCache {
     struct Entry {
         var prURLs: [String]
         var segments: [ParsedSegment]
+        var links: [ChatLinkCopy.Link]
     }
 
     private var storage: [Key: Entry] = [:]
@@ -71,7 +72,16 @@ private final class MarkdownRenderCache {
             case .table(let t): return .table(t)
             }
         }
-        let built = Entry(prURLs: prURLs, segments: segments)
+        var links: [ChatLinkCopy.Link] = []
+        for segment in segments {
+            let found: [ChatLinkCopy.Link]
+            switch segment {
+            case .rich(let blocks): found = ChatLinkCopy.links(in: blocks)
+            case .table(let t): found = ChatLinkCopy.links(in: t)
+            }
+            for link in found where !links.contains(where: { $0.url == link.url }) { links.append(link) }
+        }
+        let built = Entry(prURLs: prURLs, segments: segments, links: links)
         if storage.count >= Self.maxEntries, let oldest = order.first {
             order.removeFirst()
             storage[oldest] = nil
@@ -98,6 +108,15 @@ struct MarkdownMessageText: View {
             // Once on the whole message, not on each block: a selection can't cross from one `Text` to the next
             // unless they share one selectable container, so per-block marks made a drag stop at a paragraph's end.
             .textSelection(.enabled)
+            // Right-click: copy a link the message holds, or the whole message as written.
+            .contextMenu {
+                ForEach(parsed.links, id: \.url) { link in
+                    Button(ChatLinkCopy.title(for: link, among: parsed.links.count)) {
+                        ChatLinkCopy.copy(link.url.absoluteString)
+                    }
+                }
+                Button("Copy Message") { ChatLinkCopy.copy(text) }
+            }
             // Ask for the state of any PR the message names that the cache doesn't have yet.
             .task(id: parsed.prURLs) {
                 if !parsed.prURLs.isEmpty { prSource?.request(parsed.prURLs) }
