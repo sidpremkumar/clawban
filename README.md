@@ -177,6 +177,7 @@ What happens to an item:
 - **New T3 Session** (⌘N): a chat-style composer. `/` lists the project's Claude skills. Switch to **Board** at the top to make a new board instead. **Import T3 Session** (⇧⌘T) adds a thread you started in T3 as a hands-off card.
 - **Hands-off cards**: the captain and minion stay out of them. You get macOS notifications instead.
 - **Pull requests**: every agent PR with review state, checks, merge queue and line counts. Optional auto-labels per board.
+- **PR review boards**: a review inbox with a chat about the open PR ([docs/pr-review.md](docs/pr-review.md)). Type `@` (`@captain-of-<board>`) or ⌘-click a board in the sidebar to pull that board's captain, or a mission's mate, into the chat; the review agent asks them and waits for the answer.
 - **Find** (⌘K) any agent by title, Linear id, board or PR. **Menu bar**: quick-add a card, see who's running or waiting.
 - **Zoom** (⌘= and ⌘-), board icons, a canvas per board for status pages.
 

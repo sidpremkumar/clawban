@@ -233,3 +233,77 @@ enum BoardMentions {
         return (board, parts[1])
     }
 }
+
+/// `@`-mentions of a board's captain (its own thread, `@captain-of-<board>`) or an open mission's mate, for the PR review
+/// chat, whose agent can ask them with `clawban_ask_board_mate`. The reference carries the id the tool needs:
+/// `[Captain: Name](clawban://board/<board id>/mate)` or `[Mate: Mission](clawban://mission/<mission id>)`.
+enum CaptainMentions {
+    struct Match: Identifiable, Equatable {
+        enum Kind { case captain, mate }
+        var kind: Kind
+        var board: Board
+        var mission: Mission?
+        var id: String { kind == .captain ? "captain-\(board.id)" : "mate-\(mission?.id.uuidString ?? "")" }
+        var reference: String {
+            if let mission { return CaptainMentions.reference(mateOf: mission) }
+            return CaptainMentions.reference(captainOf: board)
+        }
+        /// What the picker shows: the handle typed to find it.
+        var handle: String {
+            if let mission { return "mate-of-" + CaptainMentions.slug(mission.title) }
+            return "captain-of-" + CaptainMentions.slug(board.name)
+        }
+        static func == (a: Match, b: Match) -> Bool { a.id == b.id }
+    }
+
+    /// `Payments API` → `payments-api`.
+    static func slug(_ name: String) -> String {
+        let words = name.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        return words.joined(separator: "-")
+    }
+
+    private static func norm(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+
+    /// Captains of boards (other than `excluding`) that have one, and mates of their open missions that have one, matching
+    /// `query`: the handle (`captain-of-pay…`, `mate-of-…`), or the board's or mission's name. An empty query lists nothing,
+    /// like the board rows, so these don't crowd out cards.
+    static func search(_ boards: [Board], query: String, excluding: UUID? = nil, limit: Int = 3) -> [Match] {
+        let q = norm(query)
+        guard !q.isEmpty else { return [] }
+        let words = query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        func score(handle: String, name: String) -> Int? {
+            let h = norm(handle), n = norm(name)
+            if h.hasPrefix(q) { return 1 }
+            if n.hasPrefix(q) { return 2 }
+            if !words.isEmpty, words.allSatisfy({ n.contains($0) }) { return 3 }
+            return nil
+        }
+        var captains: [(Int, Match)] = []
+        var mates: [(Int, Match)] = []
+        for b in boards where b.id != excluding {
+            if b.mate != nil {
+                let m = Match(kind: .captain, board: b)
+                if let s = score(handle: m.handle, name: b.name) { captains.append((s, m)) }
+            }
+            for mission in b.allMissions where mission.isOpen && mission.mate != nil {
+                let m = Match(kind: .mate, board: b, mission: mission)
+                if let s = score(handle: m.handle, name: mission.title) { mates.append((s, m)) }
+            }
+        }
+        let sort = { (a: (Int, Match), b: (Int, Match)) in a.0 < b.0 }
+        return (captains.sorted(by: sort).prefix(limit) + mates.sorted(by: sort).prefix(limit)).map(\.1)
+    }
+
+    private static func label(_ kind: String, _ name: String) -> String {
+        let one = MateNotifications.oneLine(name, limit: 60)
+        return (kind + ": " + one).replacingOccurrences(of: "[", with: "(").replacingOccurrences(of: "]", with: ")")
+    }
+
+    static func reference(captainOf board: Board) -> String {
+        "[\(label("Captain", board.name))](\(DeepLink.mate(board.id).string))"
+    }
+
+    static func reference(mateOf mission: Mission) -> String {
+        "[\(label("Mate", mission.title))](\(DeepLink.mission(mission.id).string))"
+    }
+}

@@ -81,8 +81,11 @@ extension Navigator {
     /// the composer instead of opening it. Returns true when it did.
     @discardableResult
     static func mentionIfCommandHeld(_ url: URL, store: AppStore? = nil) -> Bool {
-        guard let store = store ?? Self.store, store.matePanelOpen,
+        guard let store = store ?? Self.store, store.matePanelOpen || store.reviewChatBoard != nil,
               NSEvent.modifierFlags.contains(.command) else { return false }
+        // In a PR review board, a board or mission link pulls that captain or mate into the PR chat, to ask.
+        if let review = store.reviewChatBoard, let link = DeepLink(url: url),
+           mentionCaptainOrMate(link, in: review, store: store) { return true }
         guard let link = DeepLink(url: url) else {
             if let card = card(for: url, store: store) {
                 mention(card.id, boardID: card.boardID, store: store)
@@ -105,6 +108,39 @@ extension Navigator {
         }
         return true
     }
+
+    /// The PR review board on show puts the captain of `link`'s board, or the mate of its mission, in its chat. False when the
+    /// link is neither, or it is this board itself.
+    @discardableResult
+    static func mentionCaptainOrMate(_ link: DeepLink, in review: Board, store: AppStore) -> Bool {
+        let reference: String
+        switch link {
+        case .board(let id), .mate(let id):
+            guard id != review.id, let target = store.board(id) else { return false }
+            reference = target.mate != nil ? CaptainMentions.reference(captainOf: target) : BoardMentions.reference(for: target)
+        case .mission(let id):
+            guard let board = store.board(containingMission: id), board.id != review.id,
+                  let mission = board.allMissions.first(where: { $0.id == id }) else { return false }
+            reference = CaptainMentions.reference(mateOf: mission)
+        default: return false
+        }
+        // The sidebar fires on press and again on release: one click is one mention.
+        let now = Date.now
+        if let last = lastCaptainMention, last.reference == reference, now.timeIntervalSince(last.at) < 0.6 { return true }
+        lastCaptainMention = (reference, now)
+        PRMention.send(reference, board: review, store: store)
+        return true
+    }
+
+    /// ⌘-click on a board in the sidebar while a PR review board is on show: mention that board's captain in the PR chat
+    /// instead of switching to it. Returns true when it did.
+    @discardableResult
+    static func mentionCaptainIfCommandHeld(boardID: UUID, store: AppStore) -> Bool {
+        guard NSEvent.modifierFlags.contains(.command), let review = store.reviewChatBoard else { return false }
+        return mentionCaptainOrMate(.board(boardID), in: review, store: store)
+    }
+
+    private static var lastCaptainMention: (reference: String, at: Date)?
 
     /// The card a Linear issue or GitHub PR link is about: the chat links straight to those.
     static func card(for url: URL, store: AppStore) -> Card? {
@@ -148,6 +184,12 @@ extension Navigator {
 }
 
 extension AppStore {
+    /// The selected board when it is a PR review board (its chat takes mentions).
+    var reviewChatBoard: Board? {
+        guard let id = selectedBoardID, let b = board(id), b.review != nil, b.review?.chatHidden != true else { return nil }
+        return b
+    }
+
     /// The board a mission belongs to. Reads every board, so call it from an action, not from a view body.
     func board(containingMission id: UUID) -> Board? {
         data.boards.first { $0.allMissions.contains { $0.id == id } }

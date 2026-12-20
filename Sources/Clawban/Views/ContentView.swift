@@ -507,13 +507,14 @@ struct BoardRow: View {
             if renaming {
                 rowLabel(board)
             } else {
-                Button { store.selectBoardFromClick(board.id) } label: { rowLabel(board) }
+                // ⌘-click while a PR review board is on show adds this board's captain to the PR chat instead.
+                Button { if !Navigator.mentionCaptainIfCommandHeld(boardID: board.id, store: store) { store.selectBoardFromClick(board.id) } } label: { rowLabel(board) }
                     .buttonStyle(.plain)
                     // Open the board on press, like Finder's sidebar: a Button fires on release, and a click that
                     // moved a pixel became a drag and never opened the board. A passive mouse-down listener, not a
                     // SwiftUI DragGesture: a gesture here takes the drag away from `.draggable` and boards can't move.
                     .background(MouseDownInside {
-                        store.selectBoardFromClick(board.id)
+                        if !Navigator.mentionCaptainIfCommandHeld(boardID: board.id, store: store) { store.selectBoardFromClick(board.id) }
                     })
                     .draggable(SidebarDrag.board(board.id)) { DragChip(text: board.name) }
                     .overlay(alignment: .trailing) {

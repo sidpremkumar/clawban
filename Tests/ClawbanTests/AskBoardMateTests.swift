@@ -110,4 +110,135 @@ final class AskBoardMateTests: XCTestCase {
         XCTAssertTrue(PRReviewChat.buddyOpening(name: "Owl", repo: nil).contains("clawban_ask_board_mate"))
         XCTAssertTrue(PRReviewChat.otherBoards.contains("clawban_canvas_get"))
     }
+
+    // MARK: Captains and missions' mates
+
+    private func boardWithMission(_ store: AppStore, mate: Bool = true) -> (Board, Mission) {
+        var b = Board(name: "Payments API", columns: Board.personalColumns())
+        b.mate = MateLink(threadID: "captain-pay")
+        var m = Mission(title: "Offline mode", goal: "make sync work offline")
+        if mate { m.mate = MateLink(threadID: "mate-offline") }
+        b.missions = [m]
+        return (store.addBoard(b), m)
+    }
+
+    func testCaptainMentionOffersCaptainsAndMates() {
+        let store = AppStore(fileURL: fileURL)
+        let (b, m) = boardWithMission(store)
+        let review = store.addBoard(Board(name: "Reviews", columns: Board.personalColumns()))
+        let hits = CaptainMentions.search(store.boards, query: "captain-of-pay", excluding: review.id)
+        XCTAssertEqual(hits.map(\.kind), [.captain])
+        XCTAssertEqual(hits.first?.handle, "captain-of-payments-api")
+        XCTAssertEqual(hits.first?.reference, "[Captain: Payments API](clawban://board/\(b.id.uuidString)/mate)")
+        XCTAssertEqual(CaptainMentions.search(store.boards, query: "capt", excluding: review.id).map(\.kind), [.captain])
+        let mates = CaptainMentions.search(store.boards, query: "offline", excluding: review.id)
+        XCTAssertEqual(mates.map(\.kind), [.mate])
+        XCTAssertEqual(mates.first?.reference, "[Mate: Offline mode](clawban://mission/\(m.id.uuidString))")
+        XCTAssertEqual(CaptainMentions.search(store.boards, query: "mate-of", excluding: review.id).map(\.kind), [.mate])
+        XCTAssertTrue(CaptainMentions.search(store.boards, query: "", excluding: review.id).isEmpty)
+        XCTAssertTrue(CaptainMentions.search(store.boards, query: "capt", excluding: b.id).isEmpty, "Not the board itself")
+    }
+
+    func testCaptainMentionSkipsThoseWithoutAThread() {
+        let store = AppStore(fileURL: fileURL)
+        var b = Board(name: "Quiet", columns: Board.personalColumns())
+        var m = Mission(title: "No mate yet", goal: "")
+        m.mate = nil
+        b.missions = [m]
+        _ = store.addBoard(b)
+        XCTAssertTrue(CaptainMentions.search(store.boards, query: "quiet").isEmpty)
+        XCTAssertTrue(CaptainMentions.search(store.boards, query: "mate").isEmpty)
+    }
+
+    func testCaptainLinkIsAPillAndOpensTheCaptainChat() throws {
+        let id = UUID()
+        let ref = CaptainMentions.reference(captainOf: Board(id: id, name: "Pay", columns: []))
+        let md = "ask \(ref) now"
+        let attr = ComposerPills.attributed(from: md, font: .systemFont(ofSize: 13), color: .black)
+        XCTAssertEqual(ComposerPills.markdown(from: attr), md)
+        XCTAssertFalse(attr.string.contains("clawban://"), "Shown as a pill")
+        XCTAssertEqual(DeepLink(url: URL(string: "clawban://board/\(id.uuidString)/mate")!), .mate(id))
+        let plain = "[Board: Pay](clawban://board/\(id.uuidString))"
+        XCTAssertTrue(ComposerPills.attributed(from: plain, font: .systemFont(ofSize: 13), color: .black).string.contains("clawban://"))
+    }
+
+    func testCommandClickOnABoardMentionsItsCaptainInThePRChat() throws {
+        let store = AppStore(fileURL: fileURL)
+        var review = Board(name: "Reviews", columns: Board.personalColumns())
+        review.review = PRReviewConfig()
+        let r = store.addBoard(review)
+        let (target, mission) = boardWithMission(store)
+        store.selectedBoardID = r.id
+        let board = try XCTUnwrap(store.board(r.id))
+        XCTAssertTrue(Navigator.mentionCaptainOrMate(.board(target.id), in: board, store: store))
+        XCTAssertEqual(store.mateMentionRequest?.text, "[Captain: Payments API](clawban://board/\(target.id.uuidString)/mate)")
+        store.mateMentionRequest = nil
+        XCTAssertTrue(Navigator.mentionCaptainOrMate(.mission(mission.id), in: board, store: store))
+        XCTAssertEqual(store.mateMentionRequest?.text, "[Mate: Offline mode](clawban://mission/\(mission.id.uuidString))")
+        XCTAssertFalse(Navigator.mentionCaptainOrMate(.board(r.id), in: board, store: store), "Not itself")
+        XCTAssertFalse(Navigator.mentionCaptainOrMate(.card(UUID()), in: board, store: store))
+    }
+
+    func testAskAMissionsMateByIdOrLink() async throws {
+        let (r, store, _) = setup()
+        let (target, mission) = boardWithMission(store)
+        var sent: [(String, String)] = []
+        var replied = false
+        r.t3Send = { sent.append(($0, $1)); replied = true }
+        r.t3Conversation = { id, _ in
+            (self.snapshot(id, .idle), replied ? [T3Message(role: "assistant", runID: "n", text: "Offline mode ships behind a flag.")] : [])
+        }
+        let out = await r.call(name: "clawban_ask_board_mate",
+                               arguments: ["mission": DeepLink.mission(mission.id).string, "question": "Is the flag on?"])
+        XCTAssertFalse(out.isError, out.text)
+        XCTAssertEqual(sent.first?.0, "mate-offline", "The mission's mate, not the captain")
+        XCTAssertTrue(sent.first?.1.contains("Offline mode") == true)
+        let d = try XCTUnwrap(out.data as? [String: Any])
+        XCTAssertEqual(d["answered"] as? Bool, true)
+        XCTAssertEqual(d["asked"] as? String, "mate")
+        XCTAssertEqual(d["board"] as? String, target.name)
+        XCTAssertTrue((d["reply"] as? String)?.contains("behind a flag") == true)
+
+        sent = []; replied = false
+        let byId = await r.call(name: "clawban_ask_board_mate",
+                                arguments: ["board": target.id.uuidString, "mission": mission.id.uuidString, "question": "Again?"])
+        XCTAssertFalse(byId.isError, byId.text)
+        XCTAssertEqual(sent.first?.0, "mate-offline")
+    }
+
+    func testAskTheCaptainFromItsLink() async throws {
+        let (r, store, _) = setup()
+        let (target, _) = boardWithMission(store)
+        var sent: [(String, String)] = []
+        r.t3Send = { sent.append(($0, $1)) }
+        r.t3Conversation = { id, _ in (self.snapshot(id, .running), []) }
+        let out = await r.call(name: "clawban_ask_board_mate",
+                               arguments: ["board": DeepLink.mate(target.id).string, "question": "Hi?"])
+        XCTAssertFalse(out.isError, out.text)
+        XCTAssertEqual(sent.first?.0, "captain-pay")
+        XCTAssertTrue(sent.first?.1.contains("captain") == true)
+    }
+
+    func testAskAMissionWithoutAMateOrUnknownMissionFails() async throws {
+        let (r, store, _) = setup()
+        let (_, bare) = boardWithMission(store, mate: false)
+        var sent = 0
+        r.t3Send = { _, _ in sent += 1 }
+        let noMate = await r.call(name: "clawban_ask_board_mate", arguments: ["mission": bare.id.uuidString, "question": "Hi?"])
+        XCTAssertTrue(noMate.isError)
+        let unknown = await r.call(name: "clawban_ask_board_mate", arguments: ["mission": UUID().uuidString, "question": "Hi?"])
+        XCTAssertTrue(unknown.isError)
+        let neither = await r.call(name: "clawban_ask_board_mate", arguments: ["question": "Hi?"])
+        XCTAssertTrue(neither.isError)
+        XCTAssertEqual(sent, 0)
+    }
+
+    func testReviewAgentIsToldHowToAskACaptainOrMate() {
+        let t = PRReviewChat.otherBoards
+        XCTAssertTrue(t.contains("[Captain: Name](clawban://board/<board id>/mate)"))
+        XCTAssertTrue(t.contains("[Mate: Title](clawban://mission/<mission id>)"))
+        XCTAssertTrue(t.contains("board=<board id>"))
+        XCTAssertTrue(t.contains("mission=<mission id>"))
+        XCTAssertTrue(t.contains("waits for the answer"))
+    }
 }
