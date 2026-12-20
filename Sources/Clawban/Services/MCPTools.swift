@@ -992,9 +992,14 @@ final class ToolRouter {
                   "placement": enumStr(["comment", "description"], "With `pr`: a new comment (default) or added to the PR's description."),
                   "caption": str("With `pr`: a line shown above the picture."),
                   "alt": str("Alt text for the picture. Defaults to the canvas's title.")]),
-            tool("clawban_canvas_delete",
-                 "Delete one of a board's canvases (only when the user asks).",
-                 ["board": boardArg, "id": str("Canvas id.")], required: ["id"]),
+            tool("clawban_canvas_delete", CanvasGuide.deleteDescription,
+                 ["board": boardArg,
+                  "id": str("Canvas id."),
+                  "ids": ["type": "array", "items": ["type": "string"],
+                          "description": "Several canvas ids, to tidy up in one call."],
+                  "include_favorites": ["type": "boolean",
+                                        "description": "Also delete favorites (main canvases). Only when the user asked "
+                                            + "for that canvas to go."]]),
             tool("clawban_grafana_datasources",
                  "List the Grafana datasources a canvas can query (uid, name, type). Needs Grafana set up in Clawban's "
                  + "Settings. Only Prometheus and ClickHouse datasources are allowed.",
@@ -2766,23 +2771,25 @@ final class ToolRouter {
                 }
             }
         }
+        var planOf: Mission?
+        if let raw = (args["mission"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            planOf = Missions.find(raw, in: b.allMissions, live: nil)
+            if planOf == nil { warnings.append("No mission \"\(raw)\", so the canvas isn't linked to one.") }
+        }
         let canvas: MateCanvas
         do {
             canvas = try store.publishCanvas(boardID: b.id, id: (args["id"] as? String).flatMap { $0.isEmpty ? nil : $0 },
                                              title: args["title"] as? String, html: html, queries: queries,
-                                             summary: args["description"] as? String, favorite: Self.flag(args["favorite"]))
+                                             summary: args["description"] as? String, favorite: Self.flag(args["favorite"]),
+                                             missionID: caller.missionID ?? planOf?.id)
         } catch {
             throw ToolError(error.localizedDescription)
         }
         var text = "Published canvas \"\(canvas.title)\" (id \(canvas.id), version \(canvas.version)) on \"\(b.name)\". "
             + "The user sees it in the captain panel's Canvas tab and inline in this chat. Canvas id: \(canvas.id)"
-        if let raw = (args["mission"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
-            if let m = Missions.find(raw, in: b.allMissions, live: nil) {
-                store.setMissionCanvas(canvas.id, missionID: m.id, boardID: b.id)
-                text += ". It is the canvas of mission \"\(m.title)\""
-            } else {
-                warnings.append("No mission \"\(raw)\", so the canvas isn't linked to one.")
-            }
+        if let m = planOf {
+            store.setMissionCanvas(canvas.id, missionID: m.id, boardID: b.id)
+            text += ". It is the canvas of mission \"\(m.title)\""
         }
         if canvas.isFavorite { text += " (a favorite: one of the board's main canvases)" }
         if canvas.summary == nil {
@@ -2791,6 +2798,12 @@ final class ToolRouter {
         if !warnings.isEmpty { text += "\nWarnings:\n- " + warnings.joined(separator: "\n- ") }
         var data = Self.boardCanvasInfo(canvas)
         data["warnings"] = warnings
+        // A new canvas is when the pile grows, so that's when to ask for a tidy.
+        if canvas.version == 1,
+           let tidy = CanvasTidy.nudge(board: store.board(b.id) ?? b, callerMission: caller.missionID, justPublished: canvas.id) {
+            text += "\n\n" + tidy
+            data["tidy"] = tidy
+        }
         return ToolResult(text: text, data: data)
     }
 
@@ -2835,12 +2848,24 @@ final class ToolRouter {
 
     private func canvasList(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
         let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_canvas_list")
-        let list = MateCanvas.ordered((store.board(b.id) ?? b).boardCanvases)
+        let board = store.board(b.id) ?? b
+        let list = MateCanvas.ordered(board.boardCanvases)
+        let now = Date.now
         let lines = list.map { c in
-            "\(c.isFavorite ? "★ " : "")\(c.title) — id \(c.id), version \(c.version)" + (c.summary.map { ": \($0)" } ?? "")
+            let mission = CanvasTidy.mission(of: c, on: board).map { " · mission \"\($0.title)\"\($0.isOpen ? "" : " (finished)")" } ?? ""
+            return "\(c.isFavorite ? "★ " : "")\(c.title) — id \(c.id), version \(c.version), updated "
+                + CanvasTidy.age(c.updatedAt, now: now) + mission + (c.summary.map { ": \($0)" } ?? "")
         }
-        return result(list.isEmpty ? "\"\(b.name)\" has no canvas yet." : lines.joined(separator: "\n"),
-                      ["board": b.name, "canvases": list.map(Self.boardCanvasInfo)])
+        var text = list.isEmpty ? "\"\(b.name)\" has no canvas yet." : lines.joined(separator: "\n")
+        let tidy = CanvasTidy.nudge(board: board, callerMission: caller.missionID, now: now)
+        if let tidy { text += "\n\n" + tidy }
+        var data: [String: Any] = ["board": b.name, "canvases": list.map { c in
+            var d = Self.boardCanvasInfo(c)
+            if let m = CanvasTidy.mission(of: c, on: board) { d["mission"] = m.title }
+            return d
+        }]
+        if let tidy { data["tidy"] = tidy }
+        return result(text, data)
     }
 
     /// `clawban_canvas_png`: the canvas (or one part of it) as a picture, saved to a file and optionally put on a PR.
@@ -2929,9 +2954,30 @@ final class ToolRouter {
 
     private func canvasDelete(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
         let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_canvas_delete")
-        let c = try canvasOf(b, args["id"])
-        store.deleteCanvas(id: c.id, from: b.id)
-        return result("Deleted canvas \"\(c.title)\".", ["id": c.id])
+        var ids = (args["ids"] as? [Any] ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespaces) }
+        if let one = (args["id"] as? String)?.trimmingCharacters(in: .whitespaces) { ids.insert(one, at: 0) }
+        ids = ids.filter { !$0.isEmpty }.reduce(into: []) { seen, id in if !seen.contains(id) { seen.append(id) } }
+        guard !ids.isEmpty else { throw ToolError("Pass `id`, or `ids` for several (see clawban_canvas_list).") }
+        let includeFavorites = Self.flag(args["include_favorites"]) ?? false
+        var deleted: [MateCanvas] = [], refused: [String] = []
+        for id in ids {
+            let c: MateCanvas
+            do { c = try canvasOf(b, id) } catch { refused.append("\(id): no such canvas"); continue }
+            let board = store.board(b.id) ?? b
+            if let why = CanvasTidy.refusal(c, board: board, callerMission: caller.missionID, includeFavorites: includeFavorites) {
+                refused.append("\"\(c.title)\" (\(c.id)): \(why)")
+                continue
+            }
+            store.deleteCanvas(id: c.id, from: b.id)
+            deleted.append(c)
+        }
+        guard !deleted.isEmpty else { throw ToolError("Deleted nothing. " + refused.joined(separator: "; ")) }
+        var text = deleted.count == 1 ? "Deleted canvas \"\(deleted[0].title)\"."
+            : "Deleted \(deleted.count) canvases: " + deleted.map { "\"\($0.title)\"" }.joined(separator: ", ") + "."
+        let left = (store.board(b.id) ?? b).boardCanvases.count
+        text += " \"\(b.name)\" has \(left) canvas\(left == 1 ? "" : "es") left."
+        if !refused.isEmpty { text += "\nKept:\n- " + refused.joined(separator: "\n- ") }
+        return result(text, ["id": deleted[0].id, "deleted": deleted.map(\.id), "kept": refused, "remaining": left])
     }
 
     private func grafanaDatasources() async throws -> ToolResult {
@@ -4394,6 +4440,12 @@ enum CanvasGuide {
         + "clawban.chart.line/bar/donut(el, null) also draw that skeleton, so call them with null while waiting; an empty result "
         + "draws 'No data'. clawban.skeleton(el, {height}) draws one by hand (for a number tile, say). "
         + "Check queries first with clawban_grafana_query. Updating keeps the id and bumps the version."
+
+    static let deleteDescription = "Delete canvases that no longer earn their place, to keep the board's few canvases "
+        + "easy to find: sketches an answer has moved past, one-off explanations, drafts and duplicates a newer canvas "
+        + "replaced, the plans of finished missions. Fold anything still useful into the main canvas first. Pass `ids` to "
+        + "delete several at once. It won't delete a favorite (main canvas) unless you pass include_favorites because the "
+        + "user asked, an open mission's plan, or (from a mission's mate) a canvas that isn't its mission's."
 
     static let descriptionArg: [String: Any] = [
         "type": "string",

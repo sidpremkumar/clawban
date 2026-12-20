@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 24
+    static let currentVersion = 25
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -88,6 +88,8 @@ enum MateUpdates {
         Entry(version: 24, applies: { _, role in role == .mate || role == .mateWithMinion }, text: renamedForCaptain),
         Entry(version: 24, applies: { _, role in role == .minion }, text: renamedForCaptainMinion),
         Entry(version: 24, applies: { _, role in role.isMissionMate }, text: renamedForCaptainMissionMate),
+        // Mates delete canvases that stopped being useful instead of letting them pile up.
+        Entry(version: 25, applies: { _, _ in true }, text: MateSession.canvasTidying),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's captain nor its minion.
