@@ -475,7 +475,10 @@ private struct PRQueueRow: View {
                 .uiFont(size: 11).foregroundStyle(Theme.textDim)
                 // The state of the PR in words, most important first: what's failing or blocking, then what's good.
                 HStack(spacing: 4) {
-                    if let ci = pr.ci {
+                    if pr.state != "OPEN" {
+                        PRStatusPill(text: PRStyle.stateText(pr), symbol: PRStyle.stateSymbol(pr), tint: PRStyle.stateColor(pr))
+                    }
+                    if pr.state == "OPEN", let ci = pr.ci {
                         PRStatusPill(text: ci == "SUCCESS" ? "Checks" : ci == "PENDING" || ci == "EXPECTED" ? "Running" : "Failing",
                                      symbol: ci == "SUCCESS" ? "checkmark.circle.fill" : ci == "PENDING" || ci == "EXPECTED" ? "clock.fill" : "xmark.circle.fill",
                                      tint: PRStyle.ciColor(ci))
