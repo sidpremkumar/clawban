@@ -2362,6 +2362,14 @@ struct CompactCanvasPill: View {
 
     var body: some View {
         let canvas = board.boardCanvases.first { $0.id == canvasID }
+        if canvas == nil {
+            DeletedCanvasNote()
+        } else {
+            pill(canvas)
+        }
+    }
+
+    private func pill(_ canvas: MateCanvas?) -> some View {
         Button(action: openCanvas) {
             HStack(spacing: 6) {
                 Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 10).foregroundStyle(Theme.indigo)
@@ -2383,6 +2391,20 @@ struct CompactCanvasPill: View {
     }
 }
 
+/// Where a canvas was drawn in the chat, once it has been deleted (mates tidy old ones away).
+struct DeletedCanvasNote: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "rectangle.on.rectangle.slash").uiFont(size: 10).foregroundStyle(Theme.textFaint)
+            Text("Canvas deleted since").uiFont(size: 11).foregroundStyle(Theme.textFaint).lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 9).padding(.vertical, 5)
+        .background(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.hairline, lineWidth: 0.75))
+        .help("A mate tidied this canvas away; the board's current canvases are in the Canvas tab.")
+    }
+}
+
 /// A canvas drawn in the chat, under the tool call that published it. It is the live page, not a snapshot.
 struct InlineCanvasCard: View {
     var board: Board
@@ -2393,7 +2415,15 @@ struct InlineCanvasCard: View {
     @State private var tall = false
 
     var body: some View {
-        let title = board.boardCanvases.first { $0.id == canvasID }?.title ?? "Canvas"
+        if let canvas = board.boardCanvases.first(where: { $0.id == canvasID }) {
+            card(title: canvas.title)
+        } else {
+            // Tidied away since: don't let the surface fall back to showing some other canvas here.
+            DeletedCanvasNote()
+        }
+    }
+
+    private func card(title: String) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 10).foregroundStyle(Theme.indigo)

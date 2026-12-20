@@ -1522,7 +1522,8 @@ final class AppStore {
     /// `summary` and `favorite` left nil keep what the canvas had; an empty summary clears it.
     @discardableResult
     func publishCanvas(boardID: UUID, id: String?, title: String?, html: String,
-                       queries: [String: CanvasQuery]?, summary: String? = nil, favorite: Bool? = nil) throws -> MateCanvas {
+                       queries: [String: CanvasQuery]?, summary: String? = nil, favorite: Bool? = nil,
+                       missionID: UUID? = nil) throws -> MateCanvas {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }) else { throw CanvasError.noBoard }
         guard html.utf8.count <= Self.canvasHTMLLimit else { throw CanvasError.tooLarge }
         var list = live.boards[i].boardCanvases
@@ -1540,6 +1541,7 @@ final class AppStore {
             canvas = MateCanvas(id: id ?? MateCanvas.newID(), title: name.isEmpty ? "Canvas" : name,
                                  queries: queries?.isEmpty == true ? nil : queries)
         }
+        if canvas.missionID == nil, let missionID { canvas.missionID = missionID }
         if let summary { canvas.summary = MateCanvas.cleanSummary(summary) }
         if let favorite { canvas.favorite = favorite ? true : nil }
         try FileManager.default.createDirectory(at: canvasesDirectory, withIntermediateDirectories: true)
@@ -1586,6 +1588,12 @@ final class AppStore {
               live.boards[i].boardCanvases.contains(where: { $0.id == id }) else { return }
         let list = live.boards[i].boardCanvases.filter { $0.id != id }
         live.boards[i].localCanvases = list.isEmpty ? nil : list
+        // A mission that showed it as its plan has none now (the next publish with `mission` sets a new one).
+        if live.boards[i].allMissions.contains(where: { $0.canvasID == id }) {
+            updateMissions(boardID: boardID) { missions in
+                for m in missions.indices where missions[m].canvasID == id { missions[m].canvasID = nil }
+            }
+        }
         canvasHTMLCache[id] = nil
         try? FileManager.default.removeItem(at: canvasesDirectory.appendingPathComponent("\(id).html"))
         save()

@@ -127,6 +127,7 @@ enum MateSession {
         if role != .minion { p += "\n\n" + drawInChat + "\n\n" + chatBudget + "\n\n" + showBoard }
         p += "\n\n" + multiStepCards
         p += "\n\n" + watchPRs
+        p += "\n\n" + canvasTidying
         if role != .minion {
             p += "\n\n" + missions + "\n\n" + missionCanvas + "\n\n" + boardCanvas + "\n\n" + missionMentions
             p += "\n\n" + relayAgentQuestions + "\n\n" + answersToYourMessages
@@ -385,6 +386,19 @@ enum MateSession {
         the plan is submitted, and stages open and merge: the goal in one line, a diagram of the stages and how they \
         connect, the decisions so far, what's assumed, and where it stands. Reuse its id (`canvas` in the mission's \
         info) so it updates in place. Keep chat replies short and point to the canvas for the whole plan.
+        """
+
+    /// Mates delete the canvases that stopped being useful instead of letting them pile up. `MateUpdates` v25.
+    static let canvasTidying = """
+        **Tidy your canvases as you go.** On a long project canvases pile up (sketches, one-off explanations, drafts, \
+        the plans of finished missions) and bury the one the user should look at. Keep a few: the main status canvas, \
+        the plan of each open mission, and anything the user still refers to. Whenever you finish a piece of work, a \
+        mission ends, or a tool result says "Tidy up", run `clawban_canvas_list` (it shows when each was last updated \
+        and which mission it belongs to), fold whatever is still useful into the main canvas or one canvas that \
+        replaces several, and delete the rest in one `clawban_canvas_delete` {ids: [...]} call without asking. Never \
+        delete a favorite unless the user asks (then pass `include_favorites: true`); an open mission's plan and, from \
+        a mission's mate, other missions' and the board's canvases are not yours to delete, and the tool refuses them. \
+        Reusing a canvas's `id` (the board's sketch canvas, say) beats making a new one and deleting the old.
         """
 
     /// The board's own canvas sits beside the board chat in the Shipping Yard. `MateUpdates` v23.
@@ -756,7 +770,7 @@ enum MateSession {
 
         """
         p += "\n" + drawInChat + "\n\n" + chatBudget + "\n\n" + multiStepCards + "\n\n" + watchPRs
-        p += "\n\n" + missions + "\n\n" + missionCanvas + "\n\n" + relayAgentQuestions
+        p += "\n\n" + missions + "\n\n" + missionCanvas + "\n\n" + canvasTidying + "\n\n" + relayAgentQuestions
         p += "\n\nThe mission, as it stands now:\n\n" + missionBrief(m, board: board, cards: cards)
         if handoff {
             p += "\n\n" + """

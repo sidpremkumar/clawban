@@ -301,8 +301,13 @@ struct MateCanvas: Codable, Identifiable, Hashable {
     var summary: String?
     /// A main canvas: one that represents the whole project or board, such as its plan and status page. Shown first.
     var favorite: Bool?
+    /// The mission it was drawn for (by that mission's mate, or with the publish tool's `mission`); nil is the board's.
+    /// Decides who may tidy it away (`CanvasTidy`).
+    var missionID: UUID?
 
-    private enum CodingKeys: String, CodingKey { case id, title, version, updatedAt, queries, summary = "description", favorite }
+    private enum CodingKeys: String, CodingKey {
+        case id, title, version, updatedAt, queries, summary = "description", favorite, missionID = "mission"
+    }
 
     var isFavorite: Bool { favorite == true }
 
