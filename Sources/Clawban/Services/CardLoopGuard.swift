@@ -162,6 +162,8 @@ enum CardLoopGuard {
 
     /// Records a distinct failed attempt for `cardID` in `store`, persisting `CardLoopState` and filing ONE
     /// deduplicated Inbox `action` item once `bounceCount >= bounceThreshold`.
+    /// A hands-off card records nothing (returns `nil`): the gate lives here so every caller is covered, while
+    /// `reset` stays ungated so a merged or green PR still clears a paused card someone is fixing by hand.
     @MainActor
     @discardableResult
     static func recordFailure(
@@ -176,6 +178,7 @@ enum CardLoopGuard {
         guard let card = store.card(cardID),
               var agent = card.agent,
               let board = store.board(card.boardID) else { return nil }
+        guard CardAutomationGate.allows(.nudge, on: card) else { return nil }
 
         var outcome = recordFailure(
             current: agent.loopState,

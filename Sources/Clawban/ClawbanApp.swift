@@ -115,6 +115,16 @@ struct ClawbanApp: App {
         if !Self.isTesting { PerfTimings.configure(enabled: UserDefaults.standard.bool(forKey: PerfTimings.enabledKey) || CommandLine.arguments.contains("-perf-timings")) }
         // Start at launch even if the main window isn't shown (e.g. launched in the background by the MCP bridge).
         AppDelegate.onLaunch = { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
+        // On the delegate rather than the main window's view, so quitting with the window closed (menu bar only)
+        // still saves. Not under unit tests: the test host must never write the store on its way out.
+        if !Self.isTesting {
+            AppDelegate.onTerminate = {
+                store.saveNow()
+                agents.flushOutboxSync()
+                agents.stopRexEventStream()
+                api.stop()
+            }
+        }
     }
 
     private static var servicesStarted = false
@@ -152,11 +162,6 @@ struct ClawbanApp: App {
                 .preferredColorScheme(themes.colorScheme)
                 .tint(themes.palette.accent)
                 .task { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
-                .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
-                    store.saveNow()
-                    agents.stopRexEventStream()
-                    api.stop()
-                }
         }
         .handlesExternalEvents(matching: [DeepLink.scheme])
         .defaultSize(width: 1280, height: 800)
@@ -244,6 +249,7 @@ struct ClawbanApp: App {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     static var onLaunch: (() -> Void)?
+    static var onTerminate: (() -> Void)?
 
     /// Under unit tests the app stays in the background: no Dock icon, no menu bar, never the active app.
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -289,6 +295,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .list, .sound])
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        Self.onTerminate?()
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

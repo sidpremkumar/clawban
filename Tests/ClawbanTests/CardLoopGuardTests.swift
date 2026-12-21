@@ -428,6 +428,38 @@ final class CardLoopGuardTests: XCTestCase {
         XCTAssertEqual(store.board(board.id)?.openInbox.count, 1)
     }
 
+    func testHandsOffGateCoversDirectRecordFailureCallers() throws {
+        let (store, board, card) = try makeStoreAndCard(withMate: true)
+        store.setHandsOff(true, cardID: card.id)
+
+        for i in 1...4 {
+            let outcome = CardLoopGuard.recordFailure(
+                cardID: card.id, runOrHeadID: "sha-\(i)", failureText: "CI failed", defaultKind: .ciLoop, in: store
+            )
+            XCTAssertNil(outcome)
+        }
+        XCTAssertNil(store.card(card.id)?.agent?.loopState)
+        XCTAssertTrue(store.board(board.id)?.openInbox.isEmpty == true)
+    }
+
+    func testPRResetsStillClearAPausedCardWhileHandsOff() throws {
+        for resolving in [prDetails(checks: .passing, headSHA: "999aaaa"),
+                          prDetails(state: "merged", checks: .passing, headSHA: "999aaaa")] {
+            let (store, board, card) = try makeStoreAndCard(withMate: true)
+            let monitor = AgentMonitor(store: store)
+            for sha in ["111aaaa", "222bbbb", "333cccc"] {
+                monitor.prDetailsChanged(old: nil, new: prDetails(checks: .failing, headSHA: sha))
+            }
+            XCTAssertTrue(store.card(card.id)?.agent?.isLoopPaused == true)
+
+            // Someone takes the paused card over by hand, then the PR goes green or merges.
+            store.setHandsOff(true, cardID: card.id)
+            monitor.prDetailsChanged(old: nil, new: resolving)
+            XCTAssertNil(store.card(card.id)?.agent?.loopState, "state: \(resolving.state)")
+            XCTAssertTrue(store.board(board.id)?.openInbox.isEmpty == true)
+        }
+    }
+
     func testLegacyAgentFailureWithoutTimestampsDeduplicatesAcrossConsecutivePolls() throws {
         let (store, board, card) = try makeStoreAndCard(withMate: true, status: .failed, prURL: nil)
         let monitor = AgentMonitor(store: store)

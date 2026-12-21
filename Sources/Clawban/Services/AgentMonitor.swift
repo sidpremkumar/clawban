@@ -1346,7 +1346,6 @@ final class AgentMonitor {
     }
 
     func stopRexEventStream() {
-        outboxPersistence.flushSync()
         if let rawRex = runtimes.registeredRuntimeIgnoringGate(for: .rex) as? RexRuntime {
             rawRex.telemetry.stopEventStream()
         }
@@ -2746,7 +2745,6 @@ final class AgentMonitor {
     /// the same `failedAt` timestamp and normalized signature, so they deduplicate to 1.
     func recordAgentFailureLoop(cardID: UUID, agent: CardAgent, at date: Date) {
         guard agent.status == .failed, !agent.isSettled else { return }
-        guard CardAutomationGate.allows(.nudge, cardID: cardID, in: store) else { return }
         let runID: String
         if let timestamp = agent.failedAt ?? agent.updatedAt {
             runID = "agent:\(agent.threadID)|\(Int(timestamp.timeIntervalSince1970))"
@@ -2772,7 +2770,6 @@ final class AgentMonitor {
     ///   same failing commit count once while 3 distinct failing commits auto-pause automated steering.
     private func updateLoopGuardForPR(_ new: PRDetails, card: Card?, at date: Date) {
         guard let card, let agent = card.agent else { return }
-        guard CardAutomationGate.allows(.nudge, on: card) else { return }
         let state = new.state.lowercased()
         guard state == "open" else {
             if state == "merged", agent.loopState?.kind == .ciLoop {
@@ -3386,7 +3383,7 @@ final class AgentMonitor {
         await outboxPersistence.flush()
     }
 
-    /// Synchronously drains pending off-main outbox writes (used during app shutdown).
+    /// Synchronously drains pending off-main outbox writes. Called from the quit handler (`AppDelegate.onTerminate`).
     func flushOutboxSync() {
         outboxPersistence.flushSync()
     }
