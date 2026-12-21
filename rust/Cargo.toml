@@ -48,8 +48,9 @@ proptest = "1.12"
 # Bundled SQLite, so every machine reads T3's database with the same version.
 rusqlite = { version = "0.44", features = ["bundled"] }
 rustix = { version = "1.1", features = ["fs", "process"] }
-# ring for every TLS user (ureq's default too), so there is one crypto provider in the process.
-rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+# The crypto provider ureq links by default. A second one (`ring`) makes rustls panic when it has to choose;
+# a test in clawban-integrations guards this.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 # Never add `preserve_order`: features are unified, so it would change map ordering for every crate.
 serde_json = "1"

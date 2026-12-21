@@ -14,3 +14,13 @@ pub mod process;
 pub mod rex;
 pub mod t3;
 pub mod worktree;
+
+#[cfg(test)]
+mod tests {
+    /// rustls panics here when Cargo features link two crypto providers, or none.
+    #[test]
+    #[expect(deprecated, reason = "dependencies still pick the provider this way")]
+    fn one_tls_crypto_provider_is_linked() {
+        let _ = rustls::ClientConfig::builder();
+    }
+}
