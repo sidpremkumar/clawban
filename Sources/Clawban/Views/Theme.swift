@@ -329,20 +329,25 @@ struct PanelRow<Content: View>: View {
     }
 }
 
-/// Plain text field drawn as a flat inset well, so it reads as editable inside a PanelSection.
+/// Plain text field drawn as a flat inset well, so it reads as editable inside panels, forms, and inbox cards.
 struct PanelFieldStyle: ViewModifier {
     var focused = false
+    var fill: Color? = nil
+    var verticalPadding: CGFloat = 6
+
     func body(content: Content) -> some View {
         content
             .textFieldStyle(.plain)
             .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+            .padding(.vertical, verticalPadding)
+            .background(fill ?? Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
             .overlay(RoundedRectangle(cornerRadius: DS.Radius.md)
                 .strokeBorder(focused ? Theme.focusRing : Theme.hairlineStrong, lineWidth: 1))
     }
 }
 
 extension View {
-    func panelField(focused: Bool = false) -> some View { modifier(PanelFieldStyle(focused: focused)) }
+    func panelField(focused: Bool = false, fill: Color? = nil, verticalPadding: CGFloat = 6) -> some View {
+        modifier(PanelFieldStyle(focused: focused, fill: fill, verticalPadding: verticalPadding))
+    }
 }

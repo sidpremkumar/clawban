@@ -73,7 +73,10 @@ struct ComposerTextView: NSViewRepresentable {
         tv.restyle()
         context.coordinator.lastThemeRevision = Theme.revision
         scroll.documentView = tv
-        DispatchQueue.main.async { tv.window?.makeFirstResponder(tv) }
+        DispatchQueue.main.async {
+            tv.window?.makeFirstResponder(tv)
+            context.coordinator.recalcHeight(tv)
+        }
         return scroll
     }
 
@@ -290,7 +293,7 @@ final class ComposerNSTextView: NSTextView {
                 box = box.insetBy(dx: 0, dy: -4)
                 guard box.intersects(dirtyRect) else { continue }
                 fill.setFill()
-                NSBezierPath(roundedRect: box, xRadius: 7, yRadius: 7).fill()
+                NSBezierPath(roundedRect: box, xRadius: DS.Radius.md, yRadius: DS.Radius.md).fill()
             }
         }
         super.draw(dirtyRect)
@@ -407,20 +410,20 @@ struct ComposerThumbnail: View {
                     // Any other file: its Finder icon, with the name under it.
                     VStack(spacing: 2) {
                         Image(nsImage: NSWorkspace.shared.icon(forFile: image.url.path)).resizable().frame(width: 28, height: 28)
-                        Text(MateAttachments.displayName(for: image.url)).uiFont(size: 8).lineLimit(1).truncationMode(.middle)
+                        Text(MateAttachments.displayName(for: image.url)).dsFont(.micro).lineLimit(1).truncationMode(.middle)
                             .foregroundStyle(Theme.textDim).padding(.horizontal, 3)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .frame(width: 52, height: 52)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
             .onTapGesture(perform: onOpen)
             .help(MateAttachments.displayName(for: image.url))
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill")
-                    .uiFont(size: 14)
+                    .dsFont(.title)
                     .symbolRenderingMode(.palette)
                     .foregroundStyle(.white, Color.black.opacity(0.75))
             }

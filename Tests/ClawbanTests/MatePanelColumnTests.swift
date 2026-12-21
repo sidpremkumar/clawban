@@ -80,4 +80,71 @@ final class MatePanelColumnTests: XCTestCase {
         XCTAssertEqual(size.width, 401, accuracy: 1)
         XCTAssertEqual(size.height, 700, accuracy: 1)
     }
+
+    func testMatePanelShowsStatusSublineOnlyWithMinionOrWarningTelemetry() {
+        XCTAssertFalse(MatePanel.showsStatusSubline(hasMinion: false, hasObligations: false, hasContextWarning: false))
+        XCTAssertTrue(MatePanel.showsStatusSubline(hasMinion: true, hasObligations: false, hasContextWarning: false))
+        XCTAssertTrue(MatePanel.showsStatusSubline(hasMinion: false, hasObligations: true, hasContextWarning: false))
+        XCTAssertTrue(MatePanel.showsStatusSubline(hasMinion: false, hasObligations: false, hasContextWarning: true))
+        XCTAssertEqual(MatePanel.statusSublineHeight(scale: 1.0), 24, accuracy: 0.001)
+        XCTAssertEqual(MatePanel.statusSublineHeight(scale: 1.5), 36, accuracy: 0.001)
+    }
+
+    func testMatePanelRetainsDraftAcrossTabAndLightDarkSwitches() {
+        let themes = ThemeStore.shared
+        let savedSelection = themes.selection
+        let savedAppearance = themes.appearanceMode
+        let savedSelectionDefault = UserDefaults.standard.object(forKey: ThemeStore.selectionDefaultsKey)
+        let savedAppearanceDefault = UserDefaults.standard.object(forKey: ThemeStore.appearanceDefaultsKey)
+        defer {
+            themes.selection = savedSelection
+            themes.appearanceMode = savedAppearance
+            if let savedSelectionDefault {
+                UserDefaults.standard.set(savedSelectionDefault, forKey: ThemeStore.selectionDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: ThemeStore.selectionDefaultsKey)
+            }
+            if let savedAppearanceDefault {
+                UserDefaults.standard.set(savedAppearanceDefault, forKey: ThemeStore.appearanceDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: ThemeStore.appearanceDefaultsKey)
+            }
+        }
+
+        let store = AppStore(fileURL: dir.appendingPathComponent("store.json"))
+        var board = Board(name: "DraftTest", columns: Board.projectColumns())
+        let threadID = "draft-tab-theme-\(UUID().uuidString)"
+        board.mate = MateLink(threadID: threadID, link: nil, startedAt: .now)
+        board.minion = MateLink(threadID: "minion-\(UUID().uuidString)", link: nil, startedAt: .now)
+        board = store.addBoard(board)
+
+        let chat = MateChat.forThread(threadID)
+        chat.load([
+            TranscriptItem(id: "m1", ordinal: 1, status: .completed, streaming: false, updatedAt: "",
+                           kind: .message(isUser: false, text: "Ready to review the inbox.", images: [], fromAgent: false))
+        ])
+        chat.draft = "Keep this half-typed reply across tabs and themes"
+
+        let agents = AgentMonitor(store: store)
+        mount(
+            MatePanel(board: board, editingBoard: .constant(nil))
+                .frame(width: 420, height: 700)
+                .environment(store)
+                .environment(agents)
+                .environment(themes)
+        )
+
+        store.updateMatePanel(for: board.id) { $0.tab = .inbox }
+        spin(0.15)
+        store.updateMatePanel(for: board.id) { $0.tab = .canvas }
+        spin(0.15)
+        themes.selection = "iris"
+        themes.appearanceMode = .light
+        spin(0.15)
+        store.updateMatePanel(for: board.id) { $0.tab = .chat }
+        spin(0.15)
+
+        XCTAssertEqual(MateChat.forThread(threadID).draft, "Keep this half-typed reply across tabs and themes")
+        XCTAssertEqual(themes.palette.appearance, .light)
+    }
 }

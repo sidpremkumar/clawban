@@ -185,8 +185,8 @@ struct ChatVideoView: View {
                     poster
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
             .contextMenu { menu }
             .accessibilityLabel(title)
     }
@@ -219,13 +219,13 @@ struct ChatVideoView: View {
 
     private var caption: some View {
         Text(captionText)
-            .uiFont(size: 11, weight: .medium)
+            .dsFont(.meta, tabular: true)
             .foregroundStyle(.white)
             .lineLimit(1)
             .truncationMode(.middle)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 4))
+            .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
             .padding(7)
     }
 
@@ -252,16 +252,16 @@ struct ChatVideoView: View {
     private func unavailable(_ message: String, detail: String, canOpen: Bool) -> some View {
         HStack(spacing: 8) {
             Label(message, systemImage: "video.slash")
-                .uiFont(.caption)
+                .dsFont(.meta)
                 .foregroundStyle(Theme.textFaint)
                 .help(detail)
             if canOpen, let url = localURL {
                 Button("Open") { NSWorkspace.shared.open(url) }
                     .buttonStyle(.link)
-                    .uiFont(.caption)
+                    .dsFont(.meta)
                 Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
                     .buttonStyle(.link)
-                    .uiFont(.caption)
+                    .dsFont(.meta)
             }
         }
     }

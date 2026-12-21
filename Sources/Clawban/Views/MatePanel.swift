@@ -825,12 +825,30 @@ struct MatePanelColumn: View {
 struct MatePanel: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
+    @Environment(\.uiTextScale) private var textScale
     var board: Board
     @Binding var editingBoard: Board?
     @State private var starting = false
     @State private var startError: String?
     @State private var pickingThread = false
     @State private var startingMinion = false
+
+    static let statusSublineBaseHeight: CGFloat = 24
+
+    static func statusSublineHeight(scale: Double = 1) -> CGFloat {
+        UIZoom.scaled(statusSublineBaseHeight, by: scale)
+    }
+
+    /// Healthy single-captain boards render a single-row 36pt header; show the slim 24pt mono subline only when a
+    /// minion or warning/critical telemetry is active.
+    static func showsStatusSubline(
+        hasMinion: Bool,
+        hasObligations: Bool,
+        hasContextWarning: Bool
+    ) -> Bool {
+        hasMinion || hasObligations || hasContextWarning
+    }
+
     /// The board's saved tab; Minion reads as Chat while the board has no minion.
     private var tab: Tab {
         let saved = store.matePanel(for: board.id).tab
@@ -887,12 +905,13 @@ struct MatePanel: View {
     }
 
     private var matePane: some View {
-        VStack(spacing: 0) {
+        let activeCoord = activeCoordinatorForContextPill
+        let activeCoordChat = activeCoord.map { chat(for: $0.link) }
+        return VStack(spacing: 0) {
             header
-            if board.mate != nil {
-                MatePanelTabPicker(board: board, tabs: tabs, selection: tabBinding)
+            if let m = board.mate, showsStatusSubline {
+                statusSubline(mate: m)
             }
-            Rectangle().fill(Theme.hairline).frame(height: 1)
             if let m = board.mate {
                 // Only mount the active tab: keeping hidden conversations and their web views alive in a ZStack
                 // doubles layout churn when Settings or themes update.
@@ -921,6 +940,14 @@ struct MatePanel: View {
                 }
             } else {
                 emptyState
+            }
+        }
+        .task(id: board.inbox) {
+            agents.refreshObligations()
+        }
+        .onChange(of: activeCoordChat?.runState) { oldState, newState in
+            if oldState == .running, let newState, newState != .running, let tid = activeCoord?.link.threadID {
+                Task { await agents.refreshContextPressure(force: true, turnCompletedThreads: [tid]) }
             }
         }
         .sheet(isPresented: $pickingThread) {
@@ -954,95 +981,197 @@ struct MatePanel: View {
         return nil
     }
 
+    private var hasOpenObligations: Bool {
+        !(agents.obligationsByBoard[board.id] ?? []).isEmpty
+    }
+
+    private var hasContextWarning: Bool {
+        guard let active = activeCoordinatorForContextPill,
+              let health = agents.contextHealthByThread[active.link.threadID] else { return false }
+        return !health.isHealthy
+    }
+
+    private var showsStatusSubline: Bool {
+        Self.showsStatusSubline(
+            hasMinion: board.minion != nil,
+            hasObligations: hasOpenObligations,
+            hasContextWarning: hasContextWarning
+        )
+    }
+
     private var header: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "sailboat.fill").foregroundStyle(Theme.textDim)
-            ChatSwitcher(board: board, title: "Captain")
+        WorkspaceHeader {
             if let m = board.mate {
-                MateStatusChip(chat: chat(for: m))
-            }
-            if let minion = board.minion {
-                HStack(spacing: 4) {
-                    Text("🤖").uiFont(size: 10)
-                    MateStatusChip(chat: chat(for: minion))
+                HStack(spacing: 8) {
+                    if !showsStatusSubline {
+                        MateHeaderStatusDot(board: board, chat: chat(for: m))
+                    }
+                    MatePanelTabPicker(board: board, tabs: tabs, selection: tabBinding)
                 }
-                .help("The minion runs the board day to day and gets every board event")
-            }
-            ObligationsPill(boardID: board.id)
-            if let active = activeCoordinatorForContextPill {
-                ContextPressurePill(boardID: board.id, targetRole: active.role, mateLink: active.link, chat: chat(for: active.link))
-            }
-            Spacer()
-            if let m = board.mate {
-                Button {
-                    withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.fullView = true } }
-                } label: {
-                    Image(systemName: ShippingYard.symbol).uiFont(size: 11, weight: .semibold)
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "sailboat.fill")
+                        .dsFont(.body, weight: .semibold)
                         .foregroundStyle(Theme.textDim)
+                    ChatSwitcher(board: board, title: "Captain")
                 }
-                .buttonStyle(.plain)
-                .help(ShippingYard.help + ". Esc returns to the board")
-                .accessibilityLabel(ShippingYard.title)
-                let c = chat(for: m)
-                AgentOpenIconButton(runtime: m.effectiveRuntime) {
-                    let fallback = c.snapshot?.link
-                    Task { @MainActor in _ = await AgentOpener.open(mate: m, fallbackLink: fallback, store: store) }
+            }
+        } trailing: {
+            HStack(spacing: 2) {
+                if let m = board.mate, !showsStatusSubline {
+                    yardButton
+                    openMateButton(m)
+                    mateMenu(m)
                 }
-                .disabled(!AgentOpener.canOpen(mate: m, fallbackLink: c.snapshot?.link))
-                Menu {
-                    Button((board.rex != nil || m.effectiveRuntime == .rex) ? "Use Another Rex Pane…" : "Use Another Thread…") {
-                        pickingThread = true
-                    }
-                    Button("Start New Captain Session") { Task { await startMate() } }
-                        .disabled(!board.hasAgentWorkspace)
-                    Divider()
-                    if board.minion == nil {
-                        Button("Start Minion (runs the board for the captain)") { Task { await startMinion() } }
-                            .disabled(!board.hasAgentWorkspace || startingMinion)
-                    } else if let minion = board.minion {
-                        Button {
-                            let mc = chat(for: minion)
-                            let fallback = mc.snapshot?.link
-                            Task { @MainActor in _ = await AgentOpener.open(mate: minion, fallbackLink: fallback, store: store) }
-                        } label: {
-                            AgentOpenMenuLabel(runtime: minion.effectiveRuntime,
-                                               text: minion.effectiveRuntime == .rex ? "Open Minion in Rex" : "Open Minion in T3")
-                        }
-                        Button("Remove Minion") {
-                            if minion.effectiveRuntime == .rex {
-                                agents.rexRuntime?.revokeCoordinator(minion)
-                            }
-                            store.setMinion(nil, for: board.id)
-                            store.updateMatePanel(for: board.id) { if $0.tab == .minion { $0.tab = .chat } }
-                        }
-                    }
-                    Divider()
-                    Button("Copy Board Link") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(DeepLink.board(board.id).string, forType: .string)
-                    }
-                    Divider()
-                    Button("Remove Captain", role: .destructive) {
-                        if m.effectiveRuntime == .rex {
-                            agents.rexRuntime?.revokeCoordinator(m)
-                        }
-                        store.setMate(nil, for: board.id)
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle").foregroundStyle(Theme.textDim)
+                closeButton
+            }
+        }
+    }
+
+    private func statusSubline(mate m: MateLink) -> some View {
+        let captainChat = chat(for: m)
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                HStack(spacing: 5) {
+                    MateStatusDot(chat: captainChat)
+                    ChatSwitcher(board: board, title: "Captain", role: .mono)
+                        .fixedSize()
                 }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
+                .help(MateStatusDot.helpText(for: captainChat))
+                if let minion = board.minion {
+                    let minionChat = chat(for: minion)
+                    Text("·")
+                        .dsFont(.mono)
+                        .foregroundStyle(Theme.textFaint)
+                    HStack(spacing: 4) {
+                        Image(systemName: "cpu")
+                            .dsFont(.micro)
+                            .foregroundStyle(Theme.textDim)
+                        Text("Minion")
+                            .dsFont(.mono)
+                            .foregroundStyle(Theme.textDim)
+                            .lineLimit(1)
+                            .fixedSize()
+                        MateStatusDot(chat: minionChat)
+                    }
+                    .help(MateStatusDot.helpText(for: minionChat, role: "Minion") + " — runs the board day to day")
+                }
+                ObligationsPill(boardID: board.id, autoRefresh: false)
+                if let active = activeCoordinatorForContextPill {
+                    ContextPressurePill(
+                        boardID: board.id,
+                        targetRole: active.role,
+                        mateLink: active.link,
+                        chat: chat(for: active.link),
+                        autoRefresh: false
+                    )
+                }
+                Spacer(minLength: 4)
+                HStack(spacing: 2) {
+                    yardButton
+                    openMateButton(m)
+                    mateMenu(m)
+                }
                 .fixedSize()
             }
-            Button(action: close) {
-                Image(systemName: "xmark").uiFont(size: 10, weight: .bold).foregroundStyle(Theme.textDim)
-            }
-            .buttonStyle(.plain)
-            .help("Close")
+            .padding(.horizontal, 12)
+            .frame(minHeight: Self.statusSublineHeight(scale: textScale))
+            .background(Theme.toolbar)
+
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 1)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+    }
+
+    private var yardButton: some View {
+        Button {
+            withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.fullView = true } }
+        } label: {
+            Image(systemName: ShippingYard.symbol)
+                .dsFont(.meta, weight: .semibold)
+        }
+        .buttonStyle(ActionButtonStyle(tier: .icon))
+        .help(ShippingYard.help + ". Esc returns to the board")
+        .accessibilityLabel(ShippingYard.title)
+    }
+
+    private func openMateButton(_ m: MateLink) -> some View {
+        let c = chat(for: m)
+        return AgentOpenIconButton(runtime: m.effectiveRuntime) {
+            let fallback = c.snapshot?.link
+            Task { @MainActor in _ = await AgentOpener.open(mate: m, fallbackLink: fallback, store: store) }
+        }
+        .disabled(!AgentOpener.canOpen(mate: m, fallbackLink: c.snapshot?.link))
+    }
+
+    private func mateMenu(_ m: MateLink) -> some View {
+        let groups = store.agentChats(for: board.id)
+        return Menu {
+            if !groups.isEmpty {
+                Menu("Switch to Agent Chat") {
+                    AgentChatMenuItems(board: board, groups: groups, includeCaptain: false)
+                }
+                Divider()
+            }
+            Button((board.rex != nil || m.effectiveRuntime == .rex) ? "Use Another Rex Pane…" : "Use Another Thread…") {
+                pickingThread = true
+            }
+            Button("Start New Captain Session") { Task { await startMate() } }
+                .disabled(!board.hasAgentWorkspace)
+            Divider()
+            if board.minion == nil {
+                Button("Start Minion (runs the board for the captain)") { Task { await startMinion() } }
+                    .disabled(!board.hasAgentWorkspace || startingMinion)
+            } else if let minion = board.minion {
+                Button {
+                    let mc = chat(for: minion)
+                    let fallback = mc.snapshot?.link
+                    Task { @MainActor in _ = await AgentOpener.open(mate: minion, fallbackLink: fallback, store: store) }
+                } label: {
+                    AgentOpenMenuLabel(runtime: minion.effectiveRuntime,
+                                       text: minion.effectiveRuntime == .rex ? "Open Minion in Rex" : "Open Minion in T3")
+                }
+                Button("Remove Minion") {
+                    if minion.effectiveRuntime == .rex {
+                        agents.rexRuntime?.revokeCoordinator(minion)
+                    }
+                    store.setMinion(nil, for: board.id)
+                    store.updateMatePanel(for: board.id) { if $0.tab == .minion { $0.tab = .chat } }
+                }
+            }
+            Divider()
+            Button("Copy Board Link") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(DeepLink.board(board.id).string, forType: .string)
+            }
+            Divider()
+            Button("Remove Captain", role: .destructive) {
+                if m.effectiveRuntime == .rex {
+                    agents.rexRuntime?.revokeCoordinator(m)
+                }
+                store.setMate(nil, for: board.id)
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .dsFont(.meta, weight: .semibold)
+        }
+        .menuStyle(.button)
+        .buttonStyle(ActionButtonStyle(tier: .icon))
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Captain options")
+        .accessibilityLabel("Captain options")
+    }
+
+    private var closeButton: some View {
+        Button(action: close) {
+            Image(systemName: "xmark")
+                .dsFont(.micro, weight: .bold)
+        }
+        .buttonStyle(ActionButtonStyle(tier: .icon))
+        .help("Close")
+        .accessibilityLabel("Close")
     }
 
     // MARK: No captain yet
@@ -1051,22 +1180,22 @@ struct MatePanel: View {
     private var emptyState: some View {
         VStack(spacing: 14) {
             Spacer()
-            Image(systemName: "sailboat").uiFont(size: 30).foregroundStyle(Theme.amber.opacity(0.8))
-            Text("No captain for this board").uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
+            Image(systemName: "sailboat").uiFont(size: 30).foregroundStyle(Theme.amberText.opacity(0.85))
+            Text("No captain for this board").dsFont(.title).foregroundStyle(Theme.text)
             if !board.hasAgentWorkspace {
                 Text(RuntimeRegistry.rexEnabled()
                      ? "A captain is a Rex pane or T3 Code thread that plans and coordinates this board through Clawban's MCP tools. "
                        + "Link the board to a repository or T3 project first."
                      : "A captain is a T3 Code thread that plans and coordinates this board through Clawban's MCP tools. "
                        + "Link the board to a T3 Code project first.")
-                    .multilineTextAlignment(.center).uiFont(.callout).foregroundStyle(Theme.textDim)
+                    .multilineTextAlignment(.center).dsFont(.body).foregroundStyle(Theme.textDim)
                 Button("Board Settings…") { editingBoard = board }
-                    .buttonStyle(CardButtonStyle(prominent: true))
+                    .buttonStyle(ActionButtonStyle(tier: .primary))
             } else if let rex = board.rex {
                 Text("Start two Rex panes in \(rex.repoTitle): a captain you talk to, and a minion that "
                      + "runs the board (plans work into cards, keeps Linear in sync, starts and steers agents) and "
                      + "brings the captain only what needs you.")
-                    .multilineTextAlignment(.center).uiFont(.callout).foregroundStyle(Theme.textDim)
+                    .multilineTextAlignment(.center).dsFont(.body).foregroundStyle(Theme.textDim)
                 Button {
                     Task { await startMate() }
                 } label: {
@@ -1075,16 +1204,16 @@ struct MatePanel: View {
                         Text(starting ? "Starting…" : "Start captain session")
                     }
                 }
-                .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                .buttonStyle(ActionButtonStyle(tier: .primary, tint: Theme.amber))
                 .disabled(starting)
-                .shimmer(starting, cornerRadius: 6)
+                .shimmer(starting, cornerRadius: DS.Radius.md)
                 Button("Use existing Rex pane…") { pickingThread = true }
-                    .buttonStyle(CardButtonStyle())
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
             } else if let t3 = board.t3 {
                 Text("Start two T3 Code threads in \(t3.projectTitle): a captain you talk to, and a minion that "
                      + "runs the board (plans work into cards, keeps Linear in sync, starts and steers agents) and "
                      + "brings the captain only what needs you.")
-                    .multilineTextAlignment(.center).font(.callout).foregroundStyle(Theme.textDim)
+                    .multilineTextAlignment(.center).dsFont(.body).foregroundStyle(Theme.textDim)
                 Button {
                     Task { await startMate() }
                 } label: {
@@ -1093,15 +1222,15 @@ struct MatePanel: View {
                         Text(starting ? "Starting…" : "Start captain session")
                     }
                 }
-                .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                .buttonStyle(ActionButtonStyle(tier: .primary, tint: Theme.amber))
                 .disabled(starting)
-                .shimmer(starting, cornerRadius: 6)
+                .shimmer(starting, cornerRadius: DS.Radius.md)
                 Button("Use existing thread…") { pickingThread = true }
-                    .buttonStyle(CardButtonStyle())
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
             }
             if let startError {
                 Label(startError, systemImage: "exclamationmark.octagon.fill")
-                    .uiFont(.caption).foregroundStyle(Theme.red).multilineTextAlignment(.center)
+                    .dsFont(.meta).foregroundStyle(Theme.redText).multilineTextAlignment(.center)
             }
             Spacer()
         }
@@ -1135,23 +1264,96 @@ struct MatePanel: View {
     }
 }
 
+/// Quiet flat status dot for a captain or minion in the 36pt header, 24pt mono subline, or `MateStatusChip`.
+struct MateStatusDot: View {
+    var chat: MateChat
+    var showHealthyDot: Bool = true
+
+    var body: some View {
+        Group {
+            if chat.needsInput {
+                PulseDot(color: Theme.amber, size: 6)
+            } else if chat.isActive {
+                Spinner(color: Theme.blue, size: 9)
+            } else if let s = chat.status, s.isFinishedBadly {
+                StatusDot(color: Theme.red, size: 6)
+            } else if showHealthyDot {
+                StatusDot(color: Theme.green.opacity(0.85), size: 6)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    @MainActor
+    static func compactStatusText(for chat: MateChat) -> String? {
+        if chat.needsInput { return "needs you" }
+        if chat.isActive { return chat.isSending ? "sending" : "working" }
+        if let s = chat.status, s.isFinishedBadly {
+            return s.rawValue.replacingOccurrences(of: "_", with: " ")
+        }
+        return nil
+    }
+
+    @MainActor
+    static func statusLabel(for chat: MateChat) -> String? {
+        if let compact = compactStatusText(for: chat) { return compact }
+        guard let s = chat.status else { return nil }
+        return s == .unknown ? "…" : s.rawValue.replacingOccurrences(of: "_", with: " ")
+    }
+
+    @MainActor
+    static func statusTextColor(for chat: MateChat) -> Color {
+        if chat.needsInput { return Theme.amberText }
+        if chat.isActive { return Theme.blue }
+        if let s = chat.status, s.isFinishedBadly { return Theme.redText }
+        return Theme.textDim
+    }
+
+    @MainActor
+    static func helpText(for chat: MateChat, role: String = "Captain") -> String {
+        if let label = statusLabel(for: chat), label != "…" { return "\(role): \(label)" }
+        return "\(role) ready"
+    }
+}
+
+/// Inline status dot in single-row `WorkspaceHeader`; turns into a quiet chat switcher when card agents exist.
+private struct MateHeaderStatusDot: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var chat: MateChat
+
+    var body: some View {
+        let groups = store.agentChats(for: board.id)
+        if groups.isEmpty {
+            MateStatusDot(chat: chat)
+                .help(MateStatusDot.helpText(for: chat))
+                .accessibilityLabel(MateStatusDot.helpText(for: chat))
+        } else {
+            Menu {
+                AgentChatMenuItems(board: board, groups: groups)
+            } label: {
+                MateStatusDot(chat: chat)
+            }
+            .menuStyle(.button)
+            .buttonStyle(ActionButtonStyle(tier: .icon))
+            .menuIndicator(.hidden)
+            .help(MateStatusDot.helpText(for: chat) + " — click to switch to an agent chat")
+            .accessibilityLabel("Switch chat")
+        }
+    }
+}
+
 struct MateStatusChip: View {
     var chat: MateChat
 
     var body: some View {
         HStack(spacing: 4) {
-            if chat.needsInput {
-                PulseDot(color: Theme.amber, size: 6)
-                Text("needs you").foregroundStyle(Theme.amber)
-            } else if chat.isActive {
-                Spinner(color: Theme.blue, size: 9)
-                Text(chat.isSending ? "sending" : "working").foregroundStyle(Theme.blue)
-            } else if let s = chat.status {
-                if s.isFinishedBadly { Circle().fill(Theme.red).frame(width: 6, height: 6) }
-                Text(s == .unknown ? "…" : s.rawValue.replacingOccurrences(of: "_", with: " ")).foregroundStyle(Theme.textDim)
+            MateStatusDot(chat: chat, showHealthyDot: false)
+            if let label = MateStatusDot.statusLabel(for: chat) {
+                Text(label).foregroundStyle(MateStatusDot.statusTextColor(for: chat))
             }
         }
-        .uiFont(size: 11, weight: .medium)
+        .dsFont(.meta)
         .lineLimit(1)
         .fixedSize()
     }
@@ -1303,7 +1505,7 @@ struct MateConversation: View {
             .modifier(ChatLinkScope(boardID: board.id))
             if let e = chat.error {
                 Label(e, systemImage: "exclamationmark.triangle.fill")
-                    .uiFont(.caption).foregroundStyle(Theme.amber).lineLimit(3)
+                    .dsFont(.meta).foregroundStyle(Theme.amberText).lineLimit(3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.vertical, 6)
                     .background(Theme.amber.opacity(0.08))
@@ -1343,9 +1545,14 @@ struct MateConversation: View {
         }
         .overlay {
             if dropTargeted || textDropTargeted {
-                RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6]))
-                    .background(Theme.accent.opacity(0.06))
-                    .overlay(Label("Drop files to attach", systemImage: "paperclip").foregroundStyle(Theme.accent))
+                RoundedRectangle(cornerRadius: DS.Radius.lg)
+                    .strokeBorder(Theme.focusRing, style: StrokeStyle(lineWidth: 1.5, dash: [6]))
+                    .background(Theme.selectionFill, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+                    .overlay(
+                        Label("Drop files to attach", systemImage: "paperclip")
+                            .dsFont(.body, weight: .medium)
+                            .foregroundStyle(Theme.text)
+                    )
                     .padding(6)
                     .allowsHitTesting(false)
             }
@@ -1384,8 +1591,10 @@ private struct MatePanelTabPicker: View {
         Picker("", selection: selection) {
             ForEach(tabs, id: \.self) { Text(label($0, needs: needs)).tag($0) }
         }
-        .labelsHidden().pickerStyle(.segmented)
-        .padding(.horizontal, 12).padding(.bottom, 8)
+        .labelsHidden()
+        .pickerStyle(.segmented)
+        .controlSize(.small)
+        .fixedSize()
     }
 }
 
@@ -1448,16 +1657,16 @@ private struct MateTranscriptView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     if !chat.loaded {
                         ForEach(0..<3, id: \.self) { i in
-                            RoundedRectangle(cornerRadius: 10).fill(Theme.card)
+                            RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card)
                                 .frame(width: [220, 280, 160][i], height: 44)
                                 .frame(maxWidth: .infinity, alignment: i == 1 ? .trailing : .leading)
-                                .shimmer()
+                                .shimmer(cornerRadius: DS.Radius.lg)
                         }
                     } else if chat.items.isEmpty && chat.queue.isEmpty && chat.t3Queue.isEmpty {
                         Text(chat.status == .missing
                              ? (chat.runtime == .rex ? "Rex can't find this pane any more." : "T3 can't find this thread any more.")
                              : "No messages yet.")
-                            .uiFont(.callout).foregroundStyle(Theme.textDim)
+                            .dsFont(.body).foregroundStyle(Theme.textDim)
                             .frame(maxWidth: .infinity).padding(.top, 30)
                     }
                     let items = chat.items
@@ -1471,7 +1680,7 @@ private struct MateTranscriptView: View {
                     if hidden > 0 {
                         Button { showEarlier(proxy) } label: {
                             Label("Show earlier messages (\(hidden) hidden)", systemImage: "chevron.up")
-                                .uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textDim)
+                                .dsFont(.mono).foregroundStyle(Theme.textDim)
                                 .frame(maxWidth: .infinity).padding(.vertical, 5)
                                 .contentShape(Rectangle())
                         }
@@ -1564,11 +1773,11 @@ private struct MateTranscriptView: View {
                         setPinned(true)
                         withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
                     } label: {
-                        Image(systemName: "arrow.down").uiFont(size: 11, weight: .bold)
+                        Image(systemName: "arrow.down").dsFont(.meta, weight: .bold)
                             .foregroundStyle(Theme.text)
                             .frame(width: 26, height: 26)
                             .background(Theme.cardHover, in: Circle())
-                            .overlay(Circle().strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+                            .overlay(Circle().strokeBorder(Theme.hairlineStrong, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .help("Jump to latest")
@@ -1707,7 +1916,7 @@ private struct MateComposerSection: View {
                         Text(!chat.draftImages.isEmpty ? "Add a message, or just send the files"
                              : chat.needsInput ? "Message the \(who) (waits until you've answered)…"
                              : (chat.isActive && chat.runtime != .rex) ? "Message the \(who) (⏎ queues, ⌘⇧⏎ steers)…" : "Message the \(who), @ for a card, / for a skill…")
-                            .uiFont(size: 12.5).foregroundStyle(Theme.textFaint)
+                            .dsFont(.body).foregroundStyle(Theme.textFaint)
                             .padding(.leading, 4).padding(.top, 1)
                             .allowsHitTesting(false)
                     }
@@ -1730,68 +1939,68 @@ private struct MateComposerSection: View {
                         .frame(height: composerHeight)
                 }
             }
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 Button(action: pickFiles) {
-                    Image(systemName: "paperclip").uiFont(size: 12.5).foregroundStyle(Theme.textDim)
+                    Image(systemName: "paperclip").dsFont(.meta, weight: .medium)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ActionButtonStyle(tier: .icon))
                 .help("Attach files (or paste ⌘V / drag them in)")
                 .accessibilityLabel("Attach files")
                 ChatModelControls(chat: chat, providers: t3Providers)
                 Spacer(minLength: 4)
                 Button(action: copyDebug) {
-                    Image(systemName: copiedDebug ? "checkmark" : "ladybug").uiFont(size: 10)
-                        .foregroundStyle(copiedDebug ? Theme.green : Theme.textFaint)
+                    Image(systemName: copiedDebug ? "checkmark" : "ladybug").dsFont(.micro)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ActionButtonStyle(tier: .icon, tint: copiedDebug ? Theme.green : nil))
                 .help("Copy debug info (inbox state, digests, recent chat) to paste into a bug report")
                 .accessibilityLabel("Copy debug info")
                 .opacity(agentCard == nil && (composerHovered || copiedDebug) ? 1 : 0)   // the report is about the captain
                 .disabled(agentCard != nil)
                 if canStop {
-                    // Nothing typed while a turn runs: the send arrow becomes Stop, as in T3.
+                    // Nothing typed while a turn runs: the send button becomes Stop, as in T3.
                     Button { Task { await chat.stop() } } label: {
-                        Image(systemName: "stop.fill").uiFont(size: 10, weight: .bold)
-                            .foregroundStyle(Theme.accentForeground)
-                            .frame(width: 24, height: 24)
-                            .background(Theme.red, in: Circle())
-                            .opacity(chat.isStopping ? 0.5 : 1)
-                            .contentShape(Circle())
+                        HStack(spacing: 4) {
+                            Image(systemName: "stop.fill").dsFont(.micro)
+                            Text("Stop")
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(ActionButtonStyle(tier: .primary, tint: Theme.red))
                     .disabled(chat.isStopping)
                     .help("Stop the agent's current turn. Queued messages stay queued.")
                     .accessibilityLabel("Stop")
                 } else {
-                Button(action: { send() }) {
-                    Image(systemName: "arrow.up").uiFont(size: 11.5, weight: .bold)
-                        .foregroundStyle(canSend ? Theme.accentForeground : Theme.textFaint)
-                        .frame(width: 24, height: 24)
-                        .background(canSend ? Theme.accent : Theme.ink.opacity(0.08), in: Circle())
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!canSend)
-                .help(chat.runtime == .t3
-                      ? "Send (⏎). ⌘⇧⏎ steers the running turn. ⇧⏎ starts a new line."
-                      : "Send (⏎). ⇧⏎ starts a new line.")
-                .accessibilityLabel("Send")
-                .background {
-                    Button("") { send(steer: true) }
-                        .keyboardShortcut(.return, modifiers: [.command, .shift])
-                        .disabled(!canSend)
-                        .opacity(0)
-                        .frame(width: 0, height: 0)
-                        .accessibilityHidden(true)
-                }
+                    Button(action: { send() }) {
+                        HStack(spacing: 4) {
+                            Text("Send")
+                            Text("⌘⏎")
+                                .dsFont(.micro, tabular: true)
+                                .opacity(0.78)
+                        }
+                    }
+                    .buttonStyle(ActionButtonStyle(tier: .primary))
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!canSend)
+                    .help(chat.runtime == .t3
+                          ? "Send (⏎ / ⌘⏎). ⌘⇧⏎ steers the running turn. ⇧⏎ starts a new line."
+                          : "Send (⏎ / ⌘⏎). ⇧⏎ starts a new line.")
+                    .accessibilityLabel("Send")
+                    .background {
+                        Button("") { send(steer: true) }
+                            .keyboardShortcut(.return, modifiers: [.command, .shift])
+                            .disabled(!canSend)
+                            .opacity(0)
+                            .frame(width: 0, height: 0)
+                            .accessibilityHidden(true)
+                    }
                 }
             }
         }
-        .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 8)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12)
-            .strokeBorder(composerFocused && !chat.isActive ? Theme.accent.opacity(0.55) : Theme.hairlineStrong, lineWidth: 0.75))
+        .padding(.horizontal, 10).padding(.top, 9).padding(.bottom, 7)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.md)
+                .strokeBorder(composerFocused ? Theme.focusRing : Theme.hairlineStrong, lineWidth: 1)
+        )
         .onHover { composerHovered = $0 }
         .padding(10)
     }
@@ -1908,21 +2117,26 @@ private struct MateComposerSection: View {
                     ForEach(Array(slashMatches.enumerated()), id: \.element.id) { i, skill in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: skill.kind == .command ? "chevron.right.square" : "sparkles")
-                                .uiFont(size: 10.5)
+                                .dsFont(.micro)
                                 .foregroundStyle(i == slashHighlight ? Theme.text : Theme.textFaint)
                                 .frame(width: 14)
                             Text("/\(skill.name)")
-                                .uiFont(size: 12.5, weight: .medium, design: .monospaced)
+                                .dsFont(.mono)
                                 .foregroundStyle(Theme.text).lineLimit(1).layoutPriority(1)
                             Text(skill.description)
-                                .uiFont(size: 11.5).foregroundStyle(Theme.textDim).lineLimit(1)
+                                .dsFont(.meta).foregroundStyle(Theme.textDim).lineLimit(1)
                             Spacer(minLength: 0)
                             if skill.source != .user {
-                                Text(skill.source.rawValue).uiFont(size: 10).foregroundStyle(Theme.textFaint)
+                                Text(skill.source.rawValue).dsFont(.micro).foregroundStyle(Theme.textFaint)
                             }
                         }
                         .padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(i == slashHighlight ? Theme.accent.opacity(0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                        .background(i == slashHighlight ? Theme.selectionFill : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.Radius.sm)
+                                .strokeBorder(i == slashHighlight ? Theme.selectionBorder : .clear, lineWidth: 1)
+                        )
                         .contentShape(Rectangle())
                         .onTapGesture { chooseSkill(skill) }
                         .onHover { if $0 { slashHighlight = i } }
@@ -1933,8 +2147,8 @@ private struct MateComposerSection: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: min(CGFloat(slashMatches.count) * 26 + 8, 232))
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
             .padding(.horizontal, 10)
             .onChange(of: slashHighlight) { _, i in
                 if slashMatches.indices.contains(i) { proxy.scrollTo(slashMatches[i].id) }
@@ -2033,7 +2247,12 @@ private struct MateComposerSection: View {
                     }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(i == mentionHighlight ? Theme.accent.opacity(0.28) : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+                .background(i == mentionHighlight ? Theme.selectionFill : Color.clear,
+                            in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.sm)
+                        .strokeBorder(i == mentionHighlight ? Theme.selectionBorder : .clear, lineWidth: 1)
+                )
                 .contentShape(Rectangle())
                 .onTapGesture { choose(row) }
                 .onHover { if $0 { mentionHighlight = i } }
@@ -2041,64 +2260,66 @@ private struct MateComposerSection: View {
         }
         .padding(4)
         .frame(maxWidth: .infinity)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
         .padding(.horizontal, 10)
     }
 
     @ViewBuilder private func missionRow(_ mission: Mission) -> some View {
         Text("mission")
-            .uiFont(size: 11, weight: .medium, design: .monospaced)
+            .dsFont(.mono)
             .foregroundStyle(Theme.accent)
             .frame(minWidth: 52, alignment: .leading)
-        Text(mission.title).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
+        Text(mission.title).dsFont(.body).foregroundStyle(Theme.text).lineLimit(1)
         Spacer(minLength: 0)
         Text(mission.phase.label)
-            .uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.textDim).lineLimit(1)
+            .dsFont(.micro).foregroundStyle(Theme.textDim).lineLimit(1)
             .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Theme.textDim.opacity(0.16), in: Capsule())
+            .background(Theme.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.hairline, lineWidth: 0.5))
     }
 
     @ViewBuilder private func captainRow(_ m: CaptainMentions.Match) -> some View {
         Text(m.kind == .captain ? "captain" : "mate")
-            .uiFont(size: 11, weight: .medium, design: .monospaced)
+            .dsFont(.mono)
             .foregroundStyle(Theme.accent)
             .frame(minWidth: 52, alignment: .leading)
-        Text("@" + m.handle).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
+        Text("@" + m.handle).dsFont(.body).foregroundStyle(Theme.text).lineLimit(1)
         Spacer(minLength: 0)
-        Text(m.kind == .captain ? m.board.name : m.mission?.title ?? "").uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
+        Text(m.kind == .captain ? m.board.name : m.mission?.title ?? "").dsFont(.meta).foregroundStyle(Theme.textFaint).lineLimit(1)
     }
 
     @ViewBuilder private func boardRow(_ m: BoardMentions.Match) -> some View {
         Text(m.kind == .board ? "board" : "canvas")
-            .uiFont(size: 11, weight: .medium, design: .monospaced)
+            .dsFont(.mono)
             .foregroundStyle(Theme.accent)
             .frame(minWidth: 52, alignment: .leading)
-        Text(m.canvas?.title ?? m.board.name).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
+        Text(m.canvas?.title ?? m.board.name).dsFont(.body).foregroundStyle(Theme.text).lineLimit(1)
         Spacer(minLength: 0)
         if m.kind == .canvas {
-            Text(m.board.name).uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
+            Text(m.board.name).dsFont(.meta).foregroundStyle(Theme.textFaint).lineLimit(1)
         }
     }
 
     @ViewBuilder private func cardRow(_ m: CardMentions.Match) -> some View {
         Text(m.card.linearIssue?.identifier ?? "card")
-            .uiFont(size: 11, weight: .medium, design: .monospaced)
+            .dsFont(.mono)
             .foregroundStyle(Theme.textDim)
             .frame(minWidth: 52, alignment: .leading)
-        Text(m.card.title).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
+        Text(m.card.title).dsFont(.body).foregroundStyle(Theme.text).lineLimit(1)
         Spacer(minLength: 0)
         if let col = m.column {
             let tint = Theme.accent(for: col)
             Text(col.name)
-                .uiFont(size: 10, weight: .semibold).foregroundStyle(tint).lineLimit(1)
+                .dsFont(.micro).foregroundStyle(tint).lineLimit(1)
                 .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(tint.opacity(0.16), in: Capsule())
+                .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(tint.opacity(0.30), lineWidth: 0.5))
         }
         if let d = m.detail {
-            Text(d).uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
+            Text(d).dsFont(.meta).foregroundStyle(Theme.textFaint).lineLimit(1)
         } else if m.card.boardID != board.id, let b = store.board(m.card.boardID) {
-            Text(b.name).uiFont(size: 10.5).foregroundStyle(Theme.textFaint).lineLimit(1)
+            Text(b.name).dsFont(.meta).foregroundStyle(Theme.textFaint).lineLimit(1)
         }
     }
 
@@ -2164,7 +2385,7 @@ struct QueuedMessageRow: View {
             HStack(spacing: 10) {
                 Label(run.isClawbanEvent ? "Queued from Clawban" : chat.needsInput ? "Queued, waits until you've answered the \(who)"
                       : active ? "Queued, sends when this turn ends" : "Queued", systemImage: "clock")
-                    .font(.caption2).foregroundStyle(Theme.textFaint)
+                    .dsFont(.micro).foregroundStyle(Theme.textFaint)
                 if !run.automatic {
                     if active {
                         action("Steer", "arrow.turn.down.right",
@@ -2188,7 +2409,7 @@ struct QueuedMessageRow: View {
     }
 
     private func action(_ title: String, _ symbol: String, _ help: String, _ run: @escaping () async -> Void) -> some View {
-        Button { Task { await run() } } label: { Label(title, systemImage: symbol).font(.caption2) }
+        Button { Task { await run() } } label: { Label(title, systemImage: symbol).dsFont(.micro) }
             .buttonStyle(.plain).foregroundStyle(Theme.textDim)
             .help(help)
     }
@@ -2208,27 +2429,27 @@ struct RunStateBar: View {
     var body: some View {
         Group {
             if sending {
-                row(Spinner(color: Theme.blue, size: 9), "Sending…", Theme.blue)
+                row(Spinner(color: Theme.blue, size: 9), "Sending…", Theme.blue, fillTint: Theme.blue)
             } else {
                 switch state {
                 case .running:
-                    row(Spinner(color: Theme.blue, size: 9), queued > 0 ? "Working… · \(queued) queued" : "Working…", Theme.blue)
-                case .waitingForInput: 
+                    row(Spinner(color: Theme.blue, size: 9), queued > 0 ? "Working… · \(queued) queued" : "Working…", Theme.blue, fillTint: Theme.blue)
+                case .waitingForInput:
                     HStack(spacing: 0) {
-                        row(PulseDot(color: Theme.amber, size: 6), "Waiting for your answer", Theme.amber)
+                        row(PulseDot(color: Theme.amber, size: 6), "Waiting for your answer", Theme.amberText, fillTint: Theme.amber)
                         if let onAnswer {
                             Button(action: onAnswer) {
                                 if let answerRuntime { AgentOpenLabel(runtime: answerRuntime, text: answerLabel) } else { Text(answerLabel) }
                             }
-                                .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
-                                .padding(.trailing, 12).padding(.vertical, 4)
+                            .buttonStyle(ActionButtonStyle(tier: .primary, tint: Theme.amber))
+                            .padding(.trailing, 12).padding(.vertical, 4)
                         }
                     }
                     .background(Theme.amber.opacity(0.06))
                 case .failed(let msg):
-                    row(Image(systemName: "xmark.octagon.fill").foregroundStyle(Theme.red), "Run failed" + (msg.map { ": " + $0 } ?? ""), Theme.red)
+                    row(Image(systemName: "xmark.octagon.fill").foregroundStyle(Theme.redText), "Run failed" + (msg.map { ": " + $0 } ?? ""), Theme.redText, fillTint: Theme.red)
                 case .interrupted:
-                    row(Image(systemName: "stop.circle").foregroundStyle(Theme.textDim), "Interrupted", Theme.textDim)
+                    row(Image(systemName: "stop.circle").foregroundStyle(Theme.textDim), "Interrupted", Theme.textDim, fillTint: Theme.ink)
                 case .done, .idle:
                     EmptyView()
                 }
@@ -2237,14 +2458,14 @@ struct RunStateBar: View {
         .animation(Theme.snappy, value: state)
     }
 
-    private func row(_ icon: some View, _ text: String, _ color: Color) -> some View {
+    private func row(_ icon: some View, _ text: String, _ textColor: Color, fillTint: Color) -> some View {
         HStack(spacing: 6) {
             icon
-            Text(text).uiFont(size: 11, weight: .medium).foregroundStyle(color).lineLimit(2)
+            Text(text).dsFont(.meta, tabular: true).foregroundStyle(textColor).lineLimit(2)
             Spacer()
         }
         .padding(.horizontal, 12).padding(.vertical, 5)
-        .background(color.opacity(0.06))
+        .background(fillTint.opacity(0.06))
         .shimmer(state == .running || sending, cornerRadius: 0)
     }
 }
@@ -2256,57 +2477,88 @@ struct ThreadPicker: View {
     var onPick: (T3ThreadSummary) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var threads: [T3ThreadSummary] = []
+    @State private var selectedID: String?
     @State private var loading = true
     @State private var error: String?
 
+    private var selectedThread: T3ThreadSummary? {
+        guard let selectedID else { return nil }
+        return threads.first { $0.id == selectedID }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SheetHeader(title: "Choose a Captain Thread", systemImage: "sailboat",
-                        subtitle: "Make one of your T3 threads"
-                            + (board.t3.map { " in \($0.projectTitle)" } ?? "")
-                            + " this board's captain. Newest first.")
+        SheetChrome(
+            title: "Choose a Captain Thread",
+            systemImage: "sailboat",
+            subtitle: "Make one of your T3 threads"
+                + (board.t3.map { " in \($0.projectTitle)" } ?? "")
+                + " this board's captain. Newest first.",
+            onCancel: { dismiss() },
+            primaryTitle: "Use Thread",
+            primaryDisabled: selectedThread == nil,
+            onPrimary: {
+                guard let thread = selectedThread else { return }
+                onPick(thread)
+                dismiss()
+            }
+        ) {
             Group {
                 if loading {
-                    HStack { Spinner(); Text("Loading threads…").foregroundStyle(.secondary) }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let error {
-                    VStack(spacing: 10) {
-                        Text(error).foregroundStyle(.red).multilineTextAlignment(.center)
-                        Button("Retry") { Task { await load() } }
-                            .buttonStyle(CardButtonStyle())
+                    HStack(spacing: 8) {
+                        Spinner()
+                        Text("Loading threads…").dsFont(.body).foregroundStyle(Theme.textDim)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let error {
+                    VStack(spacing: 10) {
+                        Text(error).dsFont(.body).foregroundStyle(Theme.redText).multilineTextAlignment(.center)
+                        Button("Retry") { Task { await load() } }
+                            .buttonStyle(ActionButtonStyle(tier: .secondary))
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if threads.isEmpty {
-                    Text("No threads in this project yet.").foregroundStyle(.secondary)
+                    Text("No threads in this project yet.").dsFont(.body).foregroundStyle(Theme.textDim)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List(threads) { t in
-                        Button {
-                            onPick(t)
-                            dismiss()
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(t.title).lineLimit(1)
-                                    Text(t.updatedAt.map { $0.formatted(.relative(presentation: .named)) } ?? "")
-                                        .uiFont(.caption).foregroundStyle(.secondary)
+                    ScrollView {
+                        VStack(spacing: 4) {
+                            ForEach(threads) { t in
+                                let isSelected = selectedID == t.id
+                                Button {
+                                    selectedID = t.id
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(t.title).dsFont(.body, weight: .medium).foregroundStyle(Theme.text).lineLimit(1)
+                                            Text(t.updatedAt.map { $0.formatted(.relative(presentation: .named)) } ?? "")
+                                                .dsFont(.mono).foregroundStyle(Theme.textFaint)
+                                        }
+                                        Spacer(minLength: 6)
+                                        MonoBadge(text: t.status.rawValue, tint: t.status.isActive ? Theme.blue : nil)
+                                    }
+                                    .padding(.horizontal, 10).padding(.vertical, 7)
+                                    .background(isSelected ? Theme.selectionFill : Theme.card,
+                                                in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: DS.Radius.md)
+                                            .strokeBorder(isSelected ? Theme.selectionBorder : Theme.hairline, lineWidth: 1)
+                                    )
+                                    .contentShape(Rectangle())
                                 }
-                                Spacer()
-                                Text(t.status.rawValue).uiFont(.caption).foregroundStyle(t.status.isActive ? .blue : .secondary)
+                                .buttonStyle(.plain)
+                                .simultaneousGesture(TapGesture(count: 2).onEnded {
+                                    onPick(t)
+                                    dismiss()
+                                })
                             }
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .padding(12)
                     }
                 }
             }
             .frame(height: 320)
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
         }
-        .padding(16)
         .frame(width: 460)
         .task { await load() }
     }
@@ -2319,7 +2571,12 @@ struct ThreadPicker: View {
             loading = false
             return
         }
-        do { threads = try await T3Client.threads(projectID: t3.projectID) } catch { self.error = error.localizedDescription }
+        do {
+            threads = try await T3Client.threads(projectID: t3.projectID)
+            if selectedID == nil { selectedID = threads.first?.id }
+        } catch {
+            self.error = error.localizedDescription
+        }
         loading = false
     }
 }
@@ -2332,80 +2589,119 @@ struct RexMatePicker: View {
     var onPick: (MateLink) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var panes: [RexImportLogic.PaneCandidate] = []
+    @State private var selectedID: String?
     @State private var loading = true
     @State private var error: String?
 
+    private var selectedPane: RexImportLogic.PaneCandidate? {
+        guard let selectedID else { return nil }
+        return panes.first { $0.id == selectedID && RexImportLogic.existingBoardName(sessionID: $0.sessionID, blockID: $0.blockID, in: store.data) == nil }
+    }
+
+    private func confirm(_ p: RexImportLogic.PaneCandidate) {
+        let agentID = "cb_\(SecureFileIO.randomHex(byteCount: 16))"
+        let link = MateLink(
+            threadID: "rex:\(p.blockID)",
+            link: nil,
+            startedAt: .now,
+            runtime: .rex,
+            rex: RexAgentRef(
+                agentID: agentID,
+                sessionID: p.sessionID,
+                windowID: p.windowID,
+                blockID: p.blockID,
+                cli: p.inferredCLI,
+                model: nil,
+                worktreeKind: .none
+            )
+        )
+        onPick(link)
+        dismiss()
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            SheetHeader(title: "Choose a Rex Captain Pane", systemImage: "sailboat",
-                        subtitle: "Attach one of your live Rex panes"
-                            + (board.rex.map { " in \($0.repoTitle)" } ?? "")
-                            + " as this board's captain.")
+        SheetChrome(
+            title: "Choose a Rex Captain Pane",
+            systemImage: "sailboat",
+            subtitle: "Attach one of your live Rex panes"
+                + (board.rex.map { " in \($0.repoTitle)" } ?? "")
+                + " as this board's captain.",
+            onCancel: { dismiss() },
+            primaryTitle: "Attach Pane",
+            primaryDisabled: selectedPane == nil,
+            onPrimary: {
+                guard let pane = selectedPane else { return }
+                confirm(pane)
+            }
+        ) {
             Group {
                 if loading {
-                    HStack { Spinner(); Text("Inspecting Rex panes…").foregroundStyle(.secondary) }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let error {
-                    VStack(spacing: 10) {
-                        Text(error).foregroundStyle(.red).multilineTextAlignment(.center)
-                        Button("Retry") { Task { await load() } }
-                            .buttonStyle(CardButtonStyle())
+                    HStack(spacing: 8) {
+                        Spinner()
+                        Text("Inspecting Rex panes…").dsFont(.body).foregroundStyle(Theme.textDim)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let error {
+                    VStack(spacing: 10) {
+                        Text(error).dsFont(.body).foregroundStyle(Theme.redText).multilineTextAlignment(.center)
+                        Button("Retry") { Task { await load() } }
+                            .buttonStyle(ActionButtonStyle(tier: .secondary))
+                    }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if panes.isEmpty {
-                    Text("No active Rex panes found. Start a session in Rex.app first.").foregroundStyle(.secondary)
+                    Text("No active Rex panes found. Start a session in Rex.app first.")
+                        .dsFont(.body).foregroundStyle(Theme.textDim)
+                        .multilineTextAlignment(.center)
+                        .padding(16)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List(panes) { p in
-                        let boundBoard = RexImportLogic.existingBoardName(sessionID: p.sessionID, blockID: p.blockID, in: store.data)
-                        Button {
-                            let agentID = "cb_\(SecureFileIO.randomHex(byteCount: 16))"
-                            let link = MateLink(
-                                threadID: "rex:\(p.blockID)",
-                                link: nil,
-                                startedAt: .now,
-                                runtime: .rex,
-                                rex: RexAgentRef(
-                                    agentID: agentID,
-                                    sessionID: p.sessionID,
-                                    windowID: p.windowID,
-                                    blockID: p.blockID,
-                                    cli: p.inferredCLI,
-                                    model: nil,
-                                    worktreeKind: .none
-                                )
-                            )
-                            onPick(link)
-                            dismiss()
-                        } label: {
-                            HStack {
-                                RexLogo(size: 14)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(p.displayTitle).lineLimit(1)
-                                    Text("\(p.sessionLabel) · \(p.inferredCLI.displayName)")
-                                        .font(.caption).foregroundStyle(.secondary)
+                    ScrollView {
+                        VStack(spacing: 4) {
+                            ForEach(panes) { p in
+                                let boundBoard = RexImportLogic.existingBoardName(sessionID: p.sessionID, blockID: p.blockID, in: store.data)
+                                let isSelected = selectedID == p.id && boundBoard == nil
+                                Button {
+                                    selectedID = p.id
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        RexLogo(size: 14)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(p.displayTitle).dsFont(.body, weight: .medium).foregroundStyle(Theme.text).lineLimit(1)
+                                            Text("\(p.sessionLabel) · \(p.inferredCLI.displayName)")
+                                                .dsFont(.meta).foregroundStyle(Theme.textDim)
+                                        }
+                                        Spacer(minLength: 6)
+                                        if let boundBoard {
+                                            Chip(text: "In use · \(boundBoard)", tint: Theme.textDim)
+                                        } else {
+                                            MonoBadge(text: p.blockID)
+                                        }
+                                    }
+                                    .padding(.horizontal, 10).padding(.vertical, 7)
+                                    .background(isSelected ? Theme.selectionFill : Theme.card,
+                                                in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: DS.Radius.md)
+                                            .strokeBorder(isSelected ? Theme.selectionBorder : Theme.hairline, lineWidth: 1)
+                                    )
+                                    .opacity(boundBoard == nil ? 1 : 0.55)
+                                    .contentShape(Rectangle())
                                 }
-                                Spacer()
-                                if let boundBoard {
-                                    Chip(text: "In use · \(boundBoard)", tint: Theme.textDim)
-                                } else {
-                                    Text(p.blockID).font(.caption.monospaced()).foregroundStyle(.secondary)
-                                }
+                                .buttonStyle(.plain)
+                                .disabled(boundBoard != nil)
+                                .simultaneousGesture(TapGesture(count: 2).onEnded {
+                                    guard boundBoard == nil else { return }
+                                    confirm(p)
+                                })
                             }
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                        .disabled(boundBoard != nil)
+                        .padding(12)
                     }
                 }
             }
             .frame(height: 320)
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
         }
-        .padding(16)
         .frame(width: 480)
         .task { await load() }
     }
@@ -2416,6 +2712,11 @@ struct RexMatePicker: View {
         let client = agents.rexRuntime?.rexClient ?? RexClient()
         do {
             panes = try await RexImportLogic.discoverPanes(client: client)
+            if selectedID == nil {
+                selectedID = panes.first(where: {
+                    RexImportLogic.existingBoardName(sessionID: $0.sessionID, blockID: $0.blockID, in: store.data) == nil
+                })?.id
+            }
         } catch {
             self.error = error.localizedDescription
         }
@@ -2442,19 +2743,19 @@ struct CompactCanvasPill: View {
     private func pill(_ canvas: MateCanvas?) -> some View {
         Button(action: openCanvas) {
             HStack(spacing: 6) {
-                Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 10).foregroundStyle(Theme.indigo)
+                Image(systemName: "rectangle.on.rectangle.angled").dsFont(.micro).foregroundStyle(Theme.indigo)
                 Text("Updated blueprint: \(canvas?.title ?? "Canvas")")
-                    .uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textDim).lineLimit(1)
+                    .dsFont(.meta).foregroundStyle(Theme.textDim).lineLimit(1)
                 if let v = canvas?.version {
-                    Text("v\(v)").uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+                    Text("v\(v)").dsFont(.mono)
                         .foregroundStyle(Theme.textFaint)
                 }
                 Spacer(minLength: 4)
-                Text("View").uiFont(size: 10, weight: .medium).foregroundStyle(Theme.accent)
+                Text("View").dsFont(.meta, weight: .semibold).foregroundStyle(Theme.accent)
             }
             .padding(.horizontal, 9).padding(.vertical, 5)
-            .background(RoundedRectangle(cornerRadius: 7).fill(Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.hairline, lineWidth: 0.75))
+            .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(Theme.card))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2465,12 +2766,12 @@ struct CompactCanvasPill: View {
 struct DeletedCanvasNote: View {
     var body: some View {
         HStack(spacing: 6) {
-            Image(systemName: "rectangle.on.rectangle.slash").uiFont(size: 10).foregroundStyle(Theme.textFaint)
-            Text("Canvas deleted since").uiFont(size: 11).foregroundStyle(Theme.textFaint).lineLimit(1)
+            Image(systemName: "rectangle.on.rectangle.slash").dsFont(.micro).foregroundStyle(Theme.textFaint)
+            Text("Canvas deleted since").dsFont(.meta).foregroundStyle(Theme.textFaint).lineLimit(1)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 9).padding(.vertical, 5)
-        .background(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.hairline, lineWidth: 0.75))
+        .background(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
         .help("A mate tidied this canvas away; the board's current canvases are in the Canvas tab.")
     }
 }
@@ -2496,22 +2797,25 @@ struct InlineCanvasCard: View {
     private func card(title: String) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 10).foregroundStyle(Theme.indigo)
-                Text(title).uiFont(size: 11.5, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
+                Image(systemName: "rectangle.on.rectangle.angled").dsFont(.micro).foregroundStyle(Theme.indigo)
+                Text(title).dsFont(.meta, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer()
                 Button { withAnimation(Theme.snappy) { tall.toggle() } } label: {
                     Image(systemName: tall ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                 }
-                .buttonStyle(.plain).foregroundStyle(Theme.textDim).help(tall ? "Shrink" : "Taller")
-                Button("Open", action: openCanvas).buttonStyle(CardButtonStyle()).help("Open in the Canvas tab")
+                .buttonStyle(ActionButtonStyle(tier: .icon))
+                .help(tall ? "Shrink" : "Taller")
+                Button("Open", action: openCanvas)
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
+                    .help("Open in the Canvas tab")
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
             Rectangle().fill(Theme.hairline).frame(height: 1)
             MateCanvasSurface(board: board, preferredID: canvasID, showsPicker: false, onPick: onPick)
                 .frame(height: tall ? 640 : 340)
         }
-        .background(Theme.column, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(Theme.column, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg))
     }
 }

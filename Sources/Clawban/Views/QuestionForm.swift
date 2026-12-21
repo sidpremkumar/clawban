@@ -18,6 +18,7 @@ struct QuestionForm: View {
     @State private var contentHeight: CGFloat = 0
     @State private var busy = false
     @State private var error: String?
+    @FocusState private var focusedQuestion: Int?
 
     init(request: UserQuestions, who: String, maxHeight: CGFloat, connected: Bool,
          send: @escaping ([String: Any]) async throws -> Void, openInT3: (() -> Void)?,
@@ -40,11 +41,11 @@ struct QuestionForm: View {
                 Spacer(minLength: 4)
                 if request.questions.count > 1 {
                     Text("\(answers.answeredCount) of \(request.questions.count) answered")
-                        .uiFont(size: 10.5).foregroundStyle(Theme.textDim)
+                        .dsFont(.mono).foregroundStyle(Theme.textDim)
                 }
             }
-            .uiFont(size: 12, weight: .semibold)
-            .foregroundStyle(Theme.amber)
+            .dsFont(.meta, weight: .semibold)
+            .foregroundStyle(Theme.amberText)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
@@ -59,56 +60,79 @@ struct QuestionForm: View {
 
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .uiFont(size: 10.5).foregroundStyle(Theme.red)
+                    .dsFont(.meta).foregroundStyle(Theme.redText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 8) {
-                if let openInT3 {
-                    Button(action: openInT3) { AgentOpenLabel(runtime: .t3, text: "Answer in T3") }
-                        .buttonStyle(CardButtonStyle())
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    questionSecondaryLinks
+                    Spacer(minLength: 4)
+                    submitButton
                 }
-                if let writeMessage {
-                    Button("Write a message instead", action: writeMessage)
-                        .buttonStyle(.plain).uiFont(size: 10.5).foregroundStyle(Theme.textDim)
-                        .help("Show the message box. Messages wait until this question is answered.")
-                }
-                Spacer(minLength: 4)
-                Button(action: submit) {
-                    HStack(spacing: 5) {
-                        if busy { Spinner(color: Theme.onColor(Theme.amber), size: 9) }
-                        Text(busy ? "Sending…" : connected ? "Send answer" : "Connect to T3 and send")
+                VStack(alignment: .leading, spacing: 6) {
+                    if openInT3 != nil || writeMessage != nil {
+                        HStack(spacing: 8) {
+                            questionSecondaryLinks
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    HStack {
+                        Spacer(minLength: 0)
+                        submitButton
                     }
                 }
-                .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
-                .disabled(busy || !answers.isComplete)
-                .opacity(answers.isComplete ? 1 : 0.5)
-                .help(!answers.isComplete ? "Answer every question first"
-                      : connected ? "Send your answer to the \(who)"
-                      : "Connects Clawban to T3 Code (as in Settings), then sends your answer")
             }
         }
         .padding(10)
-        .background(Theme.amber.opacity(0.08))
-        .overlay(alignment: .top) { Rectangle().fill(Theme.amber.opacity(0.6)).frame(height: 1.5) }
+        .background(Theme.amber.opacity(Theme.isDark ? 0.08 : 0.06))
+        .overlay(alignment: .top) { Rectangle().fill(Theme.amber.opacity(0.55)).frame(height: 1) }
+    }
+
+    @ViewBuilder private var questionSecondaryLinks: some View {
+        if let openInT3 {
+            Button(action: openInT3) { AgentOpenLabel(runtime: .t3, text: "Answer in T3") }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
+                .fixedSize()
+        }
+        if let writeMessage {
+            Button("Write a message instead", action: writeMessage)
+                .buttonStyle(.plain).dsFont(.meta).foregroundStyle(Theme.textDim)
+                .fixedSize()
+                .help("Show the message box. Messages wait until this question is answered.")
+        }
+    }
+
+    private var submitButton: some View {
+        Button(action: submit) {
+            HStack(spacing: 5) {
+                if busy { Spinner(color: Theme.onColor(Theme.amber), size: 9) }
+                Text(busy ? "Sending…" : connected ? "Send answer" : "Connect to T3 and send")
+            }
+        }
+        .buttonStyle(ActionButtonStyle(tier: .primary, tint: Theme.amber))
+        .fixedSize()
+        .disabled(busy || !answers.isComplete)
+        .help(!answers.isComplete ? "Answer every question first"
+              : connected ? "Send your answer to the \(who)"
+              : "Connects Clawban to T3 Code (as in Settings), then sends your answer")
     }
 
     private func question(_ i: Int) -> some View {
         let q = request.questions[i]
         return VStack(alignment: .leading, spacing: 5) {
-            Text(q.text).uiFont(size: 12.5, weight: .medium).foregroundStyle(Theme.text)
+            Text(q.text).dsFont(.body, weight: .medium).foregroundStyle(Theme.text)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             if q.multiSelect {
-                Text("Pick any that apply").uiFont(size: 10.5).foregroundStyle(Theme.textDim)
+                Text("Pick any that apply").dsFont(.meta).foregroundStyle(Theme.textDim)
             }
             ForEach(q.options.indices, id: \.self) { option($0, of: i) }
             TextField(q.options.isEmpty ? "Type your answer" : "Or type your own answer",
                       text: Binding(get: { answers.entries[i].typed }, set: { answers.type($0, question: i) }),
                       axis: .vertical)
-                .textFieldStyle(.plain).uiFont(size: 12).lineLimit(1...5)
-                .padding(.horizontal, 8).padding(.vertical, 6)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+                .dsFont(.body).lineLimit(1...5)
+                .focused($focusedQuestion, equals: i)
+                .panelField(focused: focusedQuestion == i, fill: Theme.card)
                 .onSubmit(submit)
         }
     }
@@ -120,11 +144,11 @@ struct QuestionForm: View {
             : (picked ? "largecircle.fill.circle" : "circle")
         return Button { answers.toggle(option: o, question: i) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                Image(systemName: symbol).uiFont(size: 12).foregroundStyle(picked ? Theme.amber : Theme.textDim)
+                Image(systemName: symbol).dsFont(.body).foregroundStyle(picked ? Theme.amberText : Theme.textDim)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(q.options[o].label).uiFont(size: 12, weight: .medium).foregroundStyle(Theme.text)
+                    Text(q.options[o].label).dsFont(.body, weight: .medium).foregroundStyle(Theme.text)
                     if let d = q.options[o].detail {
-                        Text(d).uiFont(size: 10.5).foregroundStyle(Theme.textDim)
+                        Text(d).dsFont(.meta).foregroundStyle(Theme.textDim)
                     }
                 }
                 .multilineTextAlignment(.leading)
@@ -132,9 +156,10 @@ struct QuestionForm: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(picked ? Theme.amber.opacity(0.16) : Theme.card, in: RoundedRectangle(cornerRadius: 7))
-            .overlay(RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(picked ? Theme.amber.opacity(0.8) : Theme.hairlineStrong, lineWidth: 0.75))
+            .background(picked ? Theme.amber.opacity(Theme.isDark ? 0.14 : 0.10) : Theme.card,
+                        in: RoundedRectangle(cornerRadius: DS.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md)
+                .strokeBorder(picked ? Theme.amber.opacity(0.75) : Theme.hairlineStrong, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -44,11 +44,40 @@ extension AppStore {
     }
 }
 
+/// Shared menu items listing the captain (optional) and active card agents for switching chats.
+struct AgentChatMenuItems: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var groups: [AppStore.AgentGroupEntry]
+    var includeCaptain: Bool = true
+
+    var body: some View {
+        if includeCaptain, board.mate != nil {
+            Button("Captain", systemImage: "sailboat") {
+                store.updateMatePanel(for: board.id) { $0.agentCardID = nil }
+            }
+        }
+        ForEach(groups, id: \.group) { entry in
+            Section(entry.group.title) {
+                ForEach(entry.ids, id: \.self) { id in
+                    if let card = store.card(id) {
+                        Button(MateNotifications.oneLine(card.title, limit: 60)) {
+                            store.openAgentChat(cardID: id)
+                        }
+                        .disabled(card.agent?.canChat != true)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The name of the chat on show; click it to switch between the captain and the board's agents.
 struct ChatSwitcher: View {
     @Environment(AppStore.self) private var store
     var board: Board
     var title: String
+    var role: DS.TypeRole = .title
 
     var body: some View {
         let groups = store.agentChats(for: board.id)
@@ -56,19 +85,7 @@ struct ChatSwitcher: View {
             label(chevron: false)
         } else {
             Menu {
-                if board.mate != nil {
-                    Button("Captain", systemImage: "sailboat") { store.updateMatePanel(for: board.id) { $0.agentCardID = nil } }
-                }
-                ForEach(groups, id: \.group) { entry in
-                    Section(entry.group.title) {
-                        ForEach(entry.ids, id: \.self) { id in
-                            if let card = store.card(id) {
-                                Button(MateNotifications.oneLine(card.title, limit: 60)) { store.openAgentChat(cardID: id) }
-                                    .disabled(card.agent?.canChat != true)
-                            }
-                        }
-                    }
-                }
+                AgentChatMenuItems(board: board, groups: groups)
             } label: {
                 label(chevron: true)
             }
@@ -81,8 +98,15 @@ struct ChatSwitcher: View {
 
     private func label(chevron: Bool) -> some View {
         HStack(spacing: 4) {
-            Text(title).uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
-            if chevron { Image(systemName: "chevron.down").uiFont(size: 8, weight: .bold).foregroundStyle(Theme.textFaint) }
+            Text(title)
+                .dsFont(role, weight: role == .mono ? .medium : .semibold)
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+            if chevron {
+                Image(systemName: "chevron.down")
+                    .dsFont(.micro)
+                    .foregroundStyle(Theme.textFaint)
+            }
         }
         .contentShape(Rectangle())
     }
@@ -105,19 +129,20 @@ struct AgentChatPane: View {
                                      workspaceRoot: workspaceRoot, rexRuntime: agents.rexRuntime)
         VStack(spacing: 0) {
             header
-            Rectangle().fill(Theme.hairline).frame(height: 1)
             if let loop = agent.loopState, loop.showsBadge {
                 let tint = loop.isPaused ? Theme.red : Theme.amber
+                let textTint = loop.isPaused ? Theme.redText : Theme.amberText
                 HStack(spacing: 8) {
                     Label(loop.badgeLabel, systemImage: loop.kind.symbol)
-                        .uiFont(size: 11, weight: .semibold)
-                        .foregroundStyle(tint)
-                        .padding(.horizontal, 7)
+                        .dsFont(.micro)
+                        .foregroundStyle(textTint)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(tint.opacity(0.15), in: Capsule())
+                        .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(tint.opacity(0.35), lineWidth: 0.75))
                     if let summary = loop.summary, !summary.isEmpty {
                         Text(summary)
-                            .uiFont(size: 11.5)
+                            .dsFont(.meta)
                             .foregroundStyle(Theme.textDim)
                             .lineLimit(1)
                     }
@@ -125,7 +150,7 @@ struct AgentChatPane: View {
                     Button("Reset Loop & Resume") {
                         CardLoopGuard.reset(cardID: card.id, in: store, reason: "Reset from Agent Chat")
                     }
-                    .buttonStyle(CardButtonStyle(tint: tint, prominent: true))
+                    .buttonStyle(ActionButtonStyle(tier: .primary, tint: tint))
                     .accessibilityLabel("Reset Loop & Resume")
                 }
                 .padding(.horizontal, 12)
@@ -146,43 +171,47 @@ struct AgentChatPane: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            if board.mate != nil {
-                Button { store.updateMatePanel(for: board.id) { $0.agentCardID = nil } } label: {
-                    Image(systemName: "chevron.left").uiFont(size: 11, weight: .bold).foregroundStyle(Theme.textDim)
-                        .frame(width: 16, height: 20).contentShape(Rectangle())
+        WorkspaceHeader {
+            HStack(spacing: 6) {
+                if board.mate != nil {
+                    Button { store.updateMatePanel(for: board.id) { $0.agentCardID = nil } } label: {
+                        Image(systemName: "chevron.left").dsFont(.meta, weight: .semibold)
+                    }
+                    .buttonStyle(ActionButtonStyle(tier: .icon))
+                    .help("Back to the captain")
+                    .accessibilityLabel("Back to the captain")
                 }
-                .buttonStyle(.plain)
-                .help("Back to the captain")
-                .accessibilityLabel("Back to the captain")
+                ChatSwitcher(board: board, title: card.title)
             }
-            ChatSwitcher(board: board, title: card.title)
-            Spacer(minLength: 4)
-            if !agent.pullRequests.isEmpty {
-                AgentChatPRButton(card: card, pullRequests: agent.pullRequests)
-            }
-            AgentPill(agent: agent, awaitingUser: board.awaitsUser(card)).fixedSize()
-            if close != nil {   // the Shipping Yard covers the board
-                Button { store.selectedCardID = card.id } label: { Image(systemName: "rectangle.on.rectangle") }
-                    .buttonStyle(CompactIconButtonStyle())
+        } trailing: {
+            HStack(spacing: 4) {
+                if !agent.pullRequests.isEmpty {
+                    AgentChatPRButton(card: card, pullRequests: agent.pullRequests)
+                }
+                AgentPill(agent: agent, awaitingUser: board.awaitsUser(card)).fixedSize()
+                if close != nil {   // the Shipping Yard covers the board
+                    Button { store.selectedCardID = card.id } label: {
+                        Image(systemName: "rectangle.on.rectangle").dsFont(.meta, weight: .medium)
+                    }
+                    .buttonStyle(ActionButtonStyle(tier: .icon))
                     .help("Show the card")
                     .accessibilityLabel("Show the card")
-            }
-            AgentOpenIconButton(runtime: agent.effectiveRuntime) {
-                let store = store
-                Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
-            }
-            .disabled(!AgentOpener.canOpen(agent: agent))
-            if let close {
-                Button(action: close) {
-                    Image(systemName: "xmark").uiFont(size: 10, weight: .bold).foregroundStyle(Theme.textDim)
                 }
-                .buttonStyle(.plain)
-                .help("Close")
+                AgentOpenIconButton(runtime: agent.effectiveRuntime) {
+                    let store = store
+                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+                }
+                .disabled(!AgentOpener.canOpen(agent: agent))
+                if let close {
+                    Button(action: close) {
+                        Image(systemName: "xmark").dsFont(.micro, weight: .bold)
+                    }
+                    .buttonStyle(ActionButtonStyle(tier: .icon))
+                    .help("Close")
+                    .accessibilityLabel("Close")
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
     }
 }
 
@@ -193,9 +222,9 @@ struct AgentChatIconButton: View {
 
     var body: some View {
         Button { withAnimation(Theme.springy) { _ = store.openAgentChat(cardID: cardID) } } label: {
-            Image(systemName: "bubble.left").uiFont(size: 11.5, weight: .medium)
+            Image(systemName: "bubble.left").dsFont(.meta, weight: .medium)
         }
-        .buttonStyle(CompactIconButtonStyle())
+        .buttonStyle(ActionButtonStyle(tier: .icon))
         .help("Open the agent's chat here")
         .accessibilityLabel("Open the agent's chat")
     }
@@ -226,22 +255,22 @@ private struct AgentChatPRButton: View {
                 if let single {
                     PRStateIcon(state: PRLogic.state(single, singleDetails), size: 9.5)
                     Text(verbatim: PRLogic.numberLabel(single.number))
-                        .uiFont(size: 10.5, weight: .semibold, design: .monospaced)
+                        .dsFont(.mono, weight: .semibold)
                     Image(systemName: "arrow.up.right")
-                        .uiFont(size: 8.5, weight: .semibold)
+                        .dsFont(.micro)
                 } else {
                     PRAggregateIcon(aggregate: agg, size: 9.5)
                     Text(verbatim: "\(prs.count) PRs")
-                        .uiFont(size: 10.5, weight: .semibold)
+                        .dsFont(.mono, weight: .semibold)
                     Image(systemName: "chevron.down")
-                        .uiFont(size: 8, weight: .semibold)
+                        .dsFont(.micro)
                 }
             }
             .foregroundStyle(hovering ? Theme.accent : Theme.textDim)
             .padding(.horizontal, 6)
             .padding(.vertical, 2.5)
-            .background(Theme.ink.opacity(hovering ? 0.09 : 0.05), in: RoundedRectangle(cornerRadius: 5))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.hairline, lineWidth: 0.5))
+            .background(Theme.ink.opacity(hovering ? 0.09 : 0.05), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.hairline, lineWidth: 1))
             .fixedSize()
         }
         .buttonStyle(.plain)

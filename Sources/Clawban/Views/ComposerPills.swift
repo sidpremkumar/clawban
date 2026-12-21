@@ -111,7 +111,7 @@ enum ComposerPills {
             ident = String(label[..<space]); rest = String(label[label.index(after: space)...])
         }
         let size = font.pointSize - 1
-        let bold = NSFont.systemFont(ofSize: size, weight: .semibold)
+        let bold = NSFont.monospacedSystemFont(ofSize: size, weight: .semibold)
         let regular = NSFont.systemFont(ofSize: size, weight: .regular)
         let color = textColor
         let text = NSMutableAttributedString()
@@ -128,11 +128,11 @@ enum ComposerPills {
         let textSize = text.size()
         let imageSize = NSSize(width: ceil(textSize.width) + padX * 2, height: ceil(font.pointSize) + 5)
         return NSImage(size: imageSize, flipped: false) { rect in
-            let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
-            accent.withAlphaComponent(0.24).setFill()
+            let path = NSBezierPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), xRadius: DS.Radius.sm, yRadius: DS.Radius.sm)
+            accent.withAlphaComponent(0.20).setFill()
             path.fill()
-            accent.withAlphaComponent(0.55).setStroke()
-            path.lineWidth = 0.75
+            accent.withAlphaComponent(0.50).setStroke()
+            path.lineWidth = 1
             path.stroke()
             text.draw(at: NSPoint(x: padX, y: (rect.height - textSize.height) / 2))
             return true
