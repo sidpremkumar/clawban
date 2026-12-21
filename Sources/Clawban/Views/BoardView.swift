@@ -90,8 +90,9 @@ struct BoardView: View {
                 .frame(maxHeight: .infinity)
             }
             // The Shipping Yard covers the board, which isn't built under it (see `AliveCanvasSlot`).
+            // Keyed by board id so transferring the Yard straight to another board resets per-board view state.
             .overlay {
-                if showsFullView { ShippingYardView(board: board).transition(.opacity) }
+                if showsFullView { ShippingYardView(board: board).id(board.id).transition(.opacity) }
             }
             .task(id: store.matePanelOpen) {
                 // Opened: the board holds its width until the panel has slid in (see `MateInset`).
@@ -1743,6 +1744,9 @@ private struct AliveCanvasSlot: View {
     var onNewSession: (UUID) -> Void
     var onImportSession: (UUID) -> Void
     var onImportT3Session: (UUID) -> Void
+    /// Whether this slot's canvas has been mounted while active; prevents a hidden board whose Shipping Yard just
+    /// closed (during a transfer to another board's Shipping Yard) from building its kanban canvas off-screen.
+    @State private var mounted = false
 
     var body: some View {
         let active = activeBoard != nil
@@ -1750,7 +1754,7 @@ private struct AliveCanvasSlot: View {
         // Under the Shipping Yard the board can't be seen, so its columns and cards aren't built: switching to a
         // board in the Yard built them anyway, ~40% of the switch (290 ms of 580 on a 20-card board). Leaving the
         // Yard builds them then.
-        if let b = resolvedBoard, store.showsShippingYard(b) {
+        if let b = resolvedBoard, store.showsShippingYard(b) || (!active && !mounted) {
             Color.clear
         } else if let b = resolvedBoard {
             let mission: UUID? = active
@@ -1769,6 +1773,8 @@ private struct AliveCanvasSlot: View {
                     .environment(themes)
                     .preferredColorScheme(themes.colorScheme)
                     .tint(themes.palette.accent))
+                .onAppear { mounted = true }
+                .onDisappear { mounted = false }
         }
     }
 }

@@ -131,6 +131,12 @@ final class NavigationHistory {
     }
 
     private func show(_ place: NavLocation, in store: AppStore) {
+        // When stepping to another board whose history entry wasn't in the Shipping Yard, close the old board's Yard
+        // first so `selectedBoardID` doesn't momentarily transfer it onto the target board.
+        if let oldID = store.selectedBoardID, oldID != place.boardID,
+           place.mate?.fullView != true, store.matePanels[oldID]?.fullView == true {
+            store.updateMatePanel(for: oldID) { $0.fullView = false }
+        }
         store.selectedBoardID = place.boardID
         store.selectedCardID = place.cardID
         if let boardID = place.boardID, let spot = place.mate { Self.show(spot, boardID: boardID, in: store) }
