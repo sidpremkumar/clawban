@@ -231,12 +231,13 @@ final class MarkdownRichTests: XCTestCase {
 
     func testNonImagesCodeSpansAndFencesStayText() {
         let nonImages = [
-            "![Explainer](/Users/me/video.mp4)",
-            "![Clip](/tmp/demo.mov)",
             "![Audio](/tmp/voice.mp3)",
             "![Doc](/tmp/spec.pdf)",
             "![NoExt](/tmp/somefile)",
-            "![RemoteVideo](https://example.com/demo.mp4)",
+            "[Audio](/tmp/voice.mp3) and [Page](https://example.com/watch)",
+            "Inline code `![Clip](/tmp/demo.mp4)` and `[Clip](/tmp/demo.mp4)` stay literal.",
+            "Inline `<video src=\"/tmp/demo.mp4\">` stays literal.",
+            "![Relative clip](./demo.mp4)",
             "![Relative](./shot.png)",
             "![Placeholder](...)",
             "![Context](t3-context://v1/image/abc)",
@@ -252,8 +253,80 @@ final class MarkdownRichTests: XCTestCase {
         XCTAssertEqual(RichMarkdown.parse(fenced), [.code(language: "md", code: "![Shot](/tmp/a.png)")])
     }
 
+    // MARK: Videos
+
+    func testVideoImageSyntaxBecomesAPlayer() {
+        let remote = URL(string: "https://example.com/demo.mp4")!
+        XCTAssertEqual(RichMarkdown.parse("![Explainer](/Users/me/video.mp4)"), [
+            .video(RichVideo(alt: "Explainer", source: .local(URL(fileURLWithPath: "/Users/me/video.mp4")))),
+        ])
+        XCTAssertEqual(RichMarkdown.parse("![Clip](file:///tmp/demo.MOV)"), [
+            .video(RichVideo(alt: "Clip", source: .local(URL(fileURLWithPath: "/tmp/demo.MOV")))),
+        ])
+        XCTAssertEqual(RichMarkdown.parse("![RemoteVideo](https://example.com/demo.mp4)"), [
+            .video(RichVideo(alt: "RemoteVideo", source: .remote(remote))),
+        ])
+        XCTAssertEqual(RichMarkdown.parse("Before ![a](/tmp/a.png) and ![b](/tmp/b.m4v) after"), [
+            .paragraph("Before"),
+            .image(RichImage(alt: "a", source: .local(URL(fileURLWithPath: "/tmp/a.png")))),
+            .paragraph("and"),
+            .video(RichVideo(alt: "b", source: .local(URL(fileURLWithPath: "/tmp/b.m4v")))),
+            .paragraph("after"),
+        ])
+    }
+
+    func testLinkToAVideoKeepsItsTextAndAddsAPlayerAfterIt() {
+        let md = "▶ Watch: [captain-patch.mp4](/tmp/clips/captain-patch.mp4), 69 MB."
+        XCTAssertEqual(RichMarkdown.parse(md), [
+            .paragraph(md),
+            .video(RichVideo(alt: "captain-patch.mp4", source: .local(URL(fileURLWithPath: "/tmp/clips/captain-patch.mp4")))),
+        ])
+        // The same video linked twice is one player; a link to a web page with no video file is just a link.
+        let twice = "[one](/tmp/a.mp4) then [two](/tmp/a.mp4) and [docs](https://example.com/docs)"
+        XCTAssertEqual(RichMarkdown.parse(twice), [
+            .paragraph(twice),
+            .video(RichVideo(alt: "one", source: .local(URL(fileURLWithPath: "/tmp/a.mp4")))),
+        ])
+        XCTAssertEqual(RichMarkdown.parse("[demo](https://example.com/media/demo.webm?x=1)"), [
+            .paragraph("[demo](https://example.com/media/demo.webm?x=1)"),
+            .video(RichVideo(alt: "demo", source: .remote(URL(string: "https://example.com/media/demo.webm?x=1")!))),
+        ])
+    }
+
+    func testListItemsAndHTMLVideoTags() {
+        XCTAssertEqual(RichMarkdown.splitMedia(in: #"<video src="/tmp/v.mp4" controls></video>"#), [
+            .video(RichVideo(alt: "", source: .local(URL(fileURLWithPath: "/tmp/v.mp4")))),
+        ])
+        XCTAssertEqual(RichMarkdown.splitMedia(in: #"Cut: <video src="https://example.com/v.mov" title="Cut"/> done"#), [
+            .text("Cut:"),
+            .video(RichVideo(alt: "Cut", source: .remote(URL(string: "https://example.com/v.mov")!))),
+            .text("done"),
+        ])
+        XCTAssertEqual(RichMarkdown.splitMedia(in: "see [it](~/Movies/it.mp4)"), [
+            .text("see [it](~/Movies/it.mp4)"),
+            .video(RichVideo(alt: "it", source: .local(URL(fileURLWithPath: (("~/Movies/it.mp4") as NSString).expandingTildeInPath)))),
+        ])
+    }
+
+    func testVideoFileDetection() {
+        XCTAssertNotNil(RichMarkdown.videoSource(from: "/tmp/a.mp4"))
+        XCTAssertNotNil(RichMarkdown.videoSource(from: "/tmp/a.mpg"))        // a movie type outside the common list
+        XCTAssertNotNil(RichMarkdown.videoSource(from: "</tmp/My Clip.mov> \"title\""))
+        XCTAssertNil(RichMarkdown.videoSource(from: "/tmp/a.png"))
+        XCTAssertNil(RichMarkdown.videoSource(from: "/tmp/a.mp3"))
+        XCTAssertNil(RichMarkdown.videoSource(from: "https://example.com/a.mpg"))   // remote: the common types only
+        XCTAssertNil(RichMarkdown.videoSource(from: "relative/a.mp4"))
+        XCTAssertNil(RichMarkdown.imageSource(from: "/tmp/a.mp4"))
+    }
+
+    func testClockLabel() {
+        XCTAssertEqual(ChatVideoView.clock(42), "0:42")
+        XCTAssertEqual(ChatVideoView.clock(102), "1:42")
+        XCTAssertEqual(ChatVideoView.clock(3723), "1:02:03")
+    }
+
     func testImagesInTableCellsAndListsSplitCleanly() {
-        let pieces = RichMarkdown.splitImages(in: "![Before](/tmp/before.png)")
+        let pieces = RichMarkdown.splitMedia(in: "![Before](/tmp/before.png)")
         XCTAssertEqual(pieces, [.image(RichImage(alt: "Before", source: .local(URL(fileURLWithPath: "/tmp/before.png"))))])
     }
 }
