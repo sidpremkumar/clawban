@@ -214,39 +214,42 @@ struct WorktreeSweepSection: View {
     }
 
     var body: some View {
-        Section {
+        SettingsCard(
+            title: "Worktrees",
+            footer: "Manual sweep only. Pre-selects only Clawban-tracked worktrees whose PR is strictly merged (HEAD matches merged SHA) and passes all 7 safety rules. Untracked trees and closed-unmerged PRs stay unchecked; safety is revalidated immediately before deletion."
+        ) {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(headerSummary)
-                        .uiFont(.caption)
-                        .foregroundStyle(.secondary)
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.textDim)
                 }
                 Spacer()
                 if scanning || sweeping {
-                    ProgressView().controlSize(.small)
+                    Spinner(color: Theme.textDim, size: 11)
                 }
                 Button("Scan") {
                     Task { await scanWorktrees() }
                 }
-                .controlSize(.small)
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
                 .disabled(scanning || sweeping)
                 .accessibilityLabel("Scan worktrees")
             }
 
             if !hasScanned && scanning {
                 Text("Scanning git worktrees and Clove clones against the 7-rule safety guard…")
-                    .uiFont(.caption)
-                    .foregroundStyle(.secondary)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textDim)
             } else if candidates.isEmpty {
                 Text("No secondary git worktrees or Clove clones found for this repository.")
-                    .uiFont(.caption)
-                    .foregroundStyle(.secondary)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textDim)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(candidates) { candidate in
                         candidateRow(candidate)
                         if candidate.id != candidates.last?.id {
-                            Divider()
+                            SettingsCardDivider()
                         }
                     }
                 }
@@ -255,7 +258,7 @@ struct WorktreeSweepSection: View {
 
             if candidates.contains(where: { !$0.isTrackedByClawban && $0.isRemovable }) {
                 Toggle("Allow selecting untracked clean worktrees", isOn: $allowUntracked)
-                    .uiFont(.caption)
+                    .dsFont(.meta)
                     .onChange(of: allowUntracked) { _, allowed in
                         if !allowed {
                             let untracked = Set(candidates.filter { !$0.isTrackedByClawban }.map(\.canonicalPath))
@@ -266,7 +269,7 @@ struct WorktreeSweepSection: View {
             }
 
             HStack(spacing: 10) {
-                Button(role: .destructive) {
+                Button {
                     Task { await sweepSelected() }
                 } label: {
                     Label(
@@ -276,40 +279,30 @@ struct WorktreeSweepSection: View {
                         systemImage: "trash"
                     )
                 }
+                .buttonStyle(ActionButtonStyle(tier: .secondary, tint: Theme.redText))
                 .disabled(selectedCount == 0 || scanning || sweeping)
                 .accessibilityLabel("Sweep clean worktrees")
 
                 if selectedCount > 0 {
-                    Text("\(WorktreeSweepLogic.formatBytes(reclaimableBytes)) reclaimable")
-                        .uiFont(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                    MonoBadge(text: "\(WorktreeSweepLogic.formatBytes(reclaimableBytes)) reclaimable")
                 }
                 Spacer()
             }
 
             if let statusBanner {
                 Label(statusBanner, systemImage: "checkmark.circle.fill")
-                    .uiFont(.caption)
-                    .foregroundStyle(.green)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.green)
             }
             if let warningBanner {
                 Label(warningBanner, systemImage: "exclamationmark.triangle.fill")
-                    .uiFont(.caption)
-                    .foregroundStyle(.orange)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.amberText)
                     .fixedSize(horizontal: false, vertical: true)
             }
-
-            Text("Manual sweep only. Pre-selects only Clawban-tracked worktrees whose PR is strictly merged (HEAD matches merged SHA) and passes all 7 safety rules. Untracked trees and closed-unmerged PRs stay unchecked; safety is revalidated immediately before deletion.")
-                .uiFont(.caption)
-                .foregroundStyle(.secondary)
-                .background {
-                    if ClawbanApp.isDemo && ProcessInfo.processInfo.arguments.contains("-demo-open-board-settings") {
-                        DemoScrollIntoViewAnchor()
-                    }
-                }
-        } header: {
-            Text("Worktrees")
+            if ClawbanApp.isDemo && ProcessInfo.processInfo.arguments.contains("-demo-open-board-settings") {
+                DemoScrollIntoViewAnchor().frame(height: 0)
+            }
         }
         .task(id: repoRoot) {
             await scanWorktrees()
@@ -357,16 +350,16 @@ struct WorktreeSweepSection: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Text(branchLabel)
-                        .uiFont(size: 12, weight: .semibold) { $0.monospaced() }
+                        .dsFont(.mono, weight: .semibold)
+                        .foregroundStyle(Theme.text)
                         .lineLimit(1)
                         .truncationMode(.middle)
                     kindBadge(candidate.kind)
                     trackedBadge(candidate.isTrackedByClawban)
                     Spacer(minLength: 4)
                     Text(WorktreeSweepLogic.formatBytes(candidate.diskBytes))
-                        .uiFont(.caption)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
+                        .dsFont(.mono)
+                        .foregroundStyle(Theme.textDim)
                 }
 
                 if candidate.isRemovable {
@@ -380,13 +373,13 @@ struct WorktreeSweepSection: View {
                         return "Removable · all 7 rules passed"
                     }()
                     Label(detail, systemImage: "checkmark.circle.fill")
-                        .uiFont(.caption)
-                        .foregroundStyle(candidate.isTrackedByClawban ? Color.green : Color.secondary)
+                        .dsFont(.meta)
+                        .foregroundStyle(candidate.isTrackedByClawban ? Theme.green : Theme.textDim)
                 } else {
                     let reason = candidate.safety.primaryReason ?? "Failed safety check"
                     Label("Kept: \(reason)", systemImage: "shield.lefthalf.filled")
-                        .uiFont(.caption)
-                        .foregroundStyle(.orange)
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.amberText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -394,24 +387,11 @@ struct WorktreeSweepSection: View {
     }
 
     private func kindBadge(_ kind: WorktreeKind) -> some View {
-        let label = kind == .clove ? "clove" : "git"
-        let tint: Color = kind == .clove ? .accentColor : .secondary
-        return Text(label)
-            .font(.system(size: 10, weight: .medium, design: .monospaced))
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .foregroundStyle(tint)
-            .background(tint.opacity(0.14), in: Capsule())
+        MonoBadge(text: kind == .clove ? "clove" : "git", tint: kind == .clove ? Theme.accent : nil)
     }
 
     private func trackedBadge(_ tracked: Bool) -> some View {
-        let tint: Color = tracked ? .blue : .secondary
-        return Text(tracked ? "Tracked" : "Untracked")
-            .font(.system(size: 10, weight: .medium))
-            .padding(.horizontal, 5)
-            .padding(.vertical, 1)
-            .foregroundStyle(tint)
-            .background(tint.opacity(0.14), in: Capsule())
+        Chip(text: tracked ? "Tracked" : "Untracked", tint: tracked ? Theme.blue : nil)
     }
 
     // MARK: - Actions

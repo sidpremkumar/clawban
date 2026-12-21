@@ -13,6 +13,8 @@ struct BoardSettingsSheet: View {
     var existing: Board?
     /// A new board filled in ahead of time (a suggested captain).
     var prefill: BoardPrefill? = nil
+    /// Optional trailing header switcher (used when embedded inside `QuickTaskSheet` ⌘N Session | Board mode).
+    var headerAccessory: AnyView? = nil
 
     enum Kind: String, CaseIterable, Identifiable {
         case personal = "Personal", linear = "Linear", dueDay = "Due Day"
@@ -103,54 +105,78 @@ struct BoardSettingsSheet: View {
     private var isNew: Bool { existing == nil }
 
     var body: some View {
-        VStack(spacing: 0) {
-            SheetHeader(title: isNew ? "New Board" : "Board Settings",
-                        systemImage: isNew ? "plus.rectangle.on.rectangle" : "slider.horizontal.3",
-                        subtitle: isNew
-                            ? "A board is a set of columns with cards in them. You can hand any card to a coding agent "
-                                + "and the board tracks its progress."
-                            : "Change how “\(existing?.name ?? "")” looks and how agents work on its cards.")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-                .padding(.top, 16)
+        SheetChrome(
+            title: isNew ? "New Board" : "Board Settings",
+            systemImage: isNew ? "plus.rectangle.on.rectangle" : "slider.horizontal.3",
+            subtitle: isNew
+                ? "A board is a set of columns with cards in them. Hand any card to a coding agent "
+                    + "and the board tracks its progress."
+                : "Change how “\(existing?.name ?? "")” looks and how agents work on its cards.",
+            cancelTitle: "Cancel",
+            cancelShortcut: .cancelAction,
+            onCancel: { dismiss() },
+            primaryTitle: isNew ? "Create Board" : "Save",
+            primaryDisabled: !canSave || saving,
+            primaryShortcut: .defaultAction,
+            onPrimary: { Task { await save() } }
+        ) {
+            if let headerAccessory {
+                headerAccessory
+            }
+        } body: {
             ScrollViewReader { scrollProxy in
-                Form {
-                    Section {
-                        TextField("Name", text: $name, prompt: Text(kind == .personal ? "Chores" : "Project name"))
-                        iconPicker
-                        if isNew {
-                            Picker("Type", selection: $kind) {
-                                ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        SettingsCard(title: "General") {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Name").dsFont(.meta).foregroundStyle(Theme.textDim)
+                                TextField(kind == .personal ? "Chores" : "Project name", text: $name)
+                                    .dsFont(.body)
+                                    .panelField()
                             }
-                            .pickerStyle(.segmented)
-                            Text(kind == .personal
-                                 ? "Lives only on this Mac. Good for chores and odds and ends."
-                                 : kind == .dueDay
-                                 ? "A personal board filled with the open Linear tickets assigned to you that are due on a day."
-                                 : "Mirrors a Linear team (optionally one project). Columns are the team's workflow states; edits sync both ways.")
-                                .uiFont(.caption).foregroundStyle(.secondary)
+                            SettingsCardDivider()
+                            iconPicker
+                            if isNew {
+                                SettingsCardDivider()
+                                SettingsLabeledRow(label: "Type") {
+                                    Picker("Type", selection: $kind) {
+                                        ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+                                    }
+                                    .pickerStyle(.segmented)
+                                    .labelsHidden()
+                                    .frame(width: 240)
+                                }
+                                Text(kind == .personal
+                                     ? "Lives only on this Mac. Good for chores and odds and ends."
+                                     : kind == .dueDay
+                                     ? "A personal board filled with the open Linear tickets assigned to you that are due on a day."
+                                     : "Mirrors a Linear team (optionally one project). Columns are the team's workflow states; edits sync both ways.")
+                                    .dsFont(.meta)
+                                    .foregroundStyle(Theme.textDim)
+                            }
                         }
-                    }
 
-                    if kind == .linear { linearSection }
-                    if kind == .dueDay && isNew { dueDaySection }
-                    reviewSection
-                    t3Section
-                    if isNew && kind == .linear { newMateSection }
-                    if showsModels { modelsSection }
-                    if showsRexModels { rexModelsSection }
-                    if showsPRLabels { prLabelsSection }
-                    if !isNew, let wtRepo = worktreeRepoRoot {
-                        WorktreeSweepSection(
-                            repoRoot: wtRepo,
-                            approveCloveSteps: activeRuntime == .rex ? rexApproveCloveSteps : false
-                        )
-                        .id("worktrees-section")
+                        if kind == .linear { linearSection }
+                        if kind == .dueDay && isNew { dueDaySection }
+                        reviewSection
+                        t3Section
+                        if isNew && kind == .linear { newMateSection }
+                        if showsModels { modelsSection }
+                        if showsRexModels { rexModelsSection }
+                        if showsPRLabels { prLabelsSection }
+                        if !isNew, let wtRepo = worktreeRepoRoot {
+                            WorktreeSweepSection(
+                                repoRoot: wtRepo,
+                                approveCloveSteps: activeRuntime == .rex ? rexApproveCloveSteps : false
+                            )
+                            .id("worktrees-section")
+                        }
+                        if !isNew { mateSection }
+                        columnsSection
                     }
-                    if !isNew { mateSection }
-                    columnsSection
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .formStyle(.grouped)
                 .task {
                     if ClawbanApp.isDemo && ProcessInfo.processInfo.arguments.contains("-demo-open-board-settings") {
                         try? await Task.sleep(for: .milliseconds(350))
@@ -160,19 +186,10 @@ struct BoardSettingsSheet: View {
             }
             .onChange(of: kind) { _, _ in suggestDueName() }
             .onChange(of: dueDate) { _, _ in suggestDueName() }
-
-            Divider()
-            HStack {
-                if saving { ProgressView().controlSize(.small) }
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(isNew ? "Create Board" : "Save") { Task { await save() } }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!canSave || saving)
-            }
-            .padding(12)
+        } footerLeading: {
+            if saving { Spinner(color: Theme.textDim, size: 12) }
         }
-        .frame(width: 520, height: 640)
+        .frame(width: 580, height: 640)
         .task { await load() }
         // On the sheet, not the row: a row that scrolls back into view would reload and drop an unsaved choice.
         .task(id: selectedT3Root) { loadClove() }
@@ -206,13 +223,16 @@ struct BoardSettingsSheet: View {
     }
 
     private var iconPicker: some View {
-        LabeledContent("Icon") {
+        HStack(alignment: .top, spacing: 12) {
+            Text("Icon").dsFont(.body).foregroundStyle(Theme.textDim).padding(.top, 6)
+            Spacer(minLength: 8)
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 10) {
                     BoardIconPreview(icon: chosenIcon, symbol: symbol, size: 28, directory: store.iconsDirectory,
                                      pendingImage: iconMode == .image ? pendingPreview : nil)
                         .frame(width: 36, height: 36)
-                        .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                        .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
                     Picker("Icon type", selection: $iconMode) {
                         ForEach(IconMode.allCases) { Text($0.rawValue).tag($0) }
                     }
@@ -226,15 +246,17 @@ struct BoardSettingsSheet: View {
                 case .image: imagePicker
                 }
             }
+            .frame(maxWidth: 380, alignment: .leading)
         }
     }
 
     private var emojiPicker: some View {
-        HStack {
-            TextField("Emoji", text: $emoji, prompt: Text("🚀"))
-                .labelsHidden()
+        HStack(spacing: 8) {
+            TextField("🚀", text: $emoji)
+                .dsFont(.body)
                 .focused($emojiFocused)
-                .frame(width: 60)
+                .panelField()
+                .frame(width: 56)
                 .onChange(of: emoji) { _, new in
                     if new.count > 1 { emoji = String(new.suffix(1)) }  // keep the newest, so typing replaces
                 }
@@ -242,28 +264,33 @@ struct BoardSettingsSheet: View {
                 emojiFocused = true
                 NSApp.orderFrontCharacterPalette(nil)
             }
+            .buttonStyle(ActionButtonStyle(tier: .secondary))
             if !emoji.isEmpty && BoardIcons.emoji(from: emoji) == nil {
-                Text("Not an emoji").uiFont(.caption).foregroundStyle(.red)
+                Text("Not an emoji").dsFont(.meta).foregroundStyle(Theme.redText)
             }
         }
     }
 
     private var imagePicker: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
+            HStack(spacing: 8) {
                 Button("Choose Image…", action: chooseImage)
-                if loadingImage { ProgressView().controlSize(.small) }
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
+                if loadingImage { Spinner(color: Theme.textDim, size: 11) }
             }
-            HStack {
-                TextField("Image URL", text: $imageURL, prompt: Text("https://…"))
-                    .labelsHidden()
+            HStack(spacing: 8) {
+                TextField("https://…", text: $imageURL)
+                    .dsFont(.mono)
+                    .panelField()
                     .onSubmit { Task { await fetchImage() } }
                 Button("Fetch") { Task { await fetchImage() } }
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
                     .disabled(imageURL.trimmingCharacters(in: .whitespaces).isEmpty || loadingImage)
             }
-            .frame(maxWidth: 330)
+            .frame(maxWidth: 360)
             Text(imageError ?? "PNG, JPEG, GIF or WebP up to 5 MB. GIFs animate.")
-                .uiFont(.caption).foregroundStyle(imageError == nil ? Color.secondary : Color.red)
+                .dsFont(.meta)
+                .foregroundStyle(imageError == nil ? Theme.textDim : Theme.redText)
         }
     }
 
@@ -296,28 +323,32 @@ struct BoardSettingsSheet: View {
     @ViewBuilder
     private var mateSection: some View {
         let mate = existing.flatMap { store.board($0.id)?.mate }
-        Section(showsRexUI && mate?.effectiveRuntime == .rex ? "Captain" : "Captain thread") {
-            LabeledContent(mate?.effectiveRuntime == .rex ? "Pane" : "Thread",
-                           value: mate?.rex?.blockID ?? mate?.threadID ?? "None")
+        SettingsCard(title: showsRexUI && mate?.effectiveRuntime == .rex ? "Captain" : "Captain thread") {
+            SettingsLabeledRow(label: mate?.effectiveRuntime == .rex ? "Pane" : "Thread") {
+                MonoBadge(text: mate?.rex?.blockID ?? mate?.threadID ?? "None")
+            }
             Toggle("Send agent updates to the captain", isOn: $notifyMate)
+                .dsFont(.body)
                 .disabled(mate == nil)
             Text(mate == nil
                  ? (showsRexUI
                     ? "A Rex pane or T3 thread becomes the captain when it creates the board or calls clawban_set_mate."
                     : "A T3 thread becomes the captain when it creates the board or calls clawban_set_mate.")
                  : "Tells the captain when a card's agent needs input, opens or merges a PR, finishes, or fails.")
-                .uiFont(.caption).foregroundStyle(.secondary)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
+            SettingsCardDivider()
             VStack(alignment: .leading, spacing: 4) {
-                Text("Instructions for this board's captain")
+                Text("Instructions for this board's captain").dsFont(.meta, weight: .semibold).foregroundStyle(Theme.textDim)
                 TextEditor(text: $mateInstructions)
-                    .uiFont(size: 12)
+                    .dsFont(.body)
                     .frame(minHeight: 80)
                     .scrollContentBackground(.hidden)
-                    .padding(4)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    .padding(6)
+                    .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
                 Text("Added to the global instructions in Settings. The captain re-reads them with every status check, "
                      + "so edits reach a running captain.")
-                    .uiFont(.caption).foregroundStyle(.secondary)
+                    .dsFont(.meta).foregroundStyle(Theme.textDim)
             }
         }
     }
@@ -328,82 +359,107 @@ struct BoardSettingsSheet: View {
                 ForEach(boardSymbols, id: \.self) { s in
                     Button { symbol = s } label: {
                         Image(systemName: s)
+                            .dsFont(.body)
+                            .foregroundStyle(symbol == s ? Theme.text : Theme.textDim)
                             .frame(width: 26, height: 26)
-                            .background(symbol == s ? Color.accentColor.opacity(0.25) : .clear,
-                                        in: RoundedRectangle(cornerRadius: 6))
+                            .background(symbol == s ? Theme.selectionFill : .clear,
+                                        in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: DS.Radius.md)
+                                    .strokeBorder(symbol == s ? Theme.selectionBorder : .clear, lineWidth: 1)
+                            )
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
         .scrollIndicators(.never)
-        .frame(maxWidth: 330)
+        .frame(maxWidth: 360)
     }
 
     @ViewBuilder
     private var dueDaySection: some View {
-        Section("Due tickets") {
+        SettingsCard(title: "Due tickets") {
             if !linear.isConfigured {
                 HStack {
-                    Text("Connect Linear in Settings first.")
+                    Text("Connect Linear in Settings first.").dsFont(.body).foregroundStyle(Theme.amberText)
                     Spacer()
                     Button("Open Settings…") { openSettings() }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
             }
-            DatePicker("Due on", selection: $dueDate, displayedComponents: .date)
-            Toggle("Include overdue tickets", isOn: $dueOverdue)
+            SettingsLabeledRow(label: "Due on") {
+                DatePicker("Due on", selection: $dueDate, displayedComponents: .date)
+                    .labelsHidden()
+            }
+            Toggle("Include overdue tickets", isOn: $dueOverdue).dsFont(.body)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Captain instructions (optional)").uiFont(.caption).foregroundStyle(.secondary)
+                Text("Captain instructions (optional)").dsFont(.meta).foregroundStyle(Theme.textDim)
                 TextEditor(text: $dueInstructions)
-                    .uiFont(size: 12)
+                    .dsFont(.body)
                     .frame(minHeight: 70)
                     .scrollContentBackground(.hidden)
-                    .padding(4)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    .padding(6)
+                    .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
                 Text(showsRexUI
                      ? "With instructions and an agent workspace below, a captain starts on the board. Leave it off to inherit "
                        + "the last Due Today (or Misc) board's."
                      : "With instructions and a T3 project below, a captain starts on the board. Leave the project off to inherit "
                        + "the last Due Today (or Misc) board's.")
-                    .uiFont(.caption).foregroundStyle(.secondary)
+                    .dsFont(.meta).foregroundStyle(Theme.textDim)
             }
-            if let dueError { Text(dueError).uiFont(.caption).foregroundStyle(.red) }
+            if let dueError { Text(dueError).dsFont(.meta).foregroundStyle(Theme.redText) }
         }
     }
 
     private var linearSection: some View {
-        Section("Linear") {
+        SettingsCard(title: "Linear") {
             if !linear.isConfigured {
                 HStack {
-                    Text("Connect Linear in Settings first.")
+                    Text("Connect Linear in Settings first.").dsFont(.body).foregroundStyle(Theme.amberText)
                     Spacer()
                     Button("Open Settings…") { openSettings() }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
             } else if let existing, let l = existing.linear {
-                LabeledContent("Team", value: l.teamName)
-                LabeledContent("Project", value: l.projectName ?? "All issues in the team")
+                SettingsLabeledRow(label: "Team") {
+                    Text(l.teamName).dsFont(.body, weight: .medium).foregroundStyle(Theme.text)
+                }
+                SettingsLabeledRow(label: "Project") {
+                    Text(l.projectName ?? "All issues in the team").dsFont(.body).foregroundStyle(Theme.textDim)
+                }
             } else {
-                Picker("Team", selection: $teamID) {
-                    Text("Choose…").tag(String?.none)
-                    ForEach(teams) { Text("\($0.name) (\($0.key))").tag(Optional($0.id)) }
+                SettingsLabeledRow(label: "Team") {
+                    Picker("Team", selection: $teamID) {
+                        Text("Choose…").tag(String?.none)
+                        ForEach(teams) { Text("\($0.name) (\($0.key))").tag(Optional($0.id)) }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                    .onChange(of: teamID) { _, new in Task { await loadProjects(new) } }
                 }
-                .onChange(of: teamID) { _, new in Task { await loadProjects(new) } }
-                Picker("Project", selection: $projectID) {
-                    Text("All issues in the team").tag(String?.none)
-                    ForEach(projects) { Text($0.name).tag(Optional($0.id)) }
+                SettingsLabeledRow(label: "Project") {
+                    Picker("Project", selection: $projectID) {
+                        Text("All issues in the team").tag(String?.none)
+                        ForEach(projects) { Text($0.name).tag(Optional($0.id)) }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
+                    .disabled(teamID == nil)
                 }
-                .disabled(teamID == nil)
-                if loadingLinear { ProgressView().controlSize(.small) }
-                if let linearError { Text(linearError).foregroundStyle(.red).uiFont(.caption) }
+                if loadingLinear { Spinner(color: Theme.textDim, size: 11) }
+                if let linearError { Text(linearError).foregroundStyle(Theme.redText).dsFont(.meta) }
                 Text("The board shows this team's issues. Pick a project to only show that project's issues.")
-                    .uiFont(.caption).foregroundStyle(.secondary)
+                    .dsFont(.meta).foregroundStyle(Theme.textDim)
             }
         }
     }
 
     private var newMateSection: some View {
-        Section("Captain") {
+        SettingsCard(title: "Captain") {
             Toggle("Start a captain on the new board", isOn: $startMate)
+                .dsFont(.body)
                 .disabled(!useT3)
             Text(useT3
                  ? (showsRexUI && selectedRuntime == .rex
@@ -412,7 +468,7 @@ struct BoardSettingsSheet: View {
                  : (showsRexUI
                     ? "Hand cards to a coding agent workspace above to start a captain."
                     : "Hand cards to a T3 Code project above to start a captain."))
-                .uiFont(.caption).foregroundStyle(.secondary)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
         }
     }
 
@@ -446,23 +502,29 @@ struct BoardSettingsSheet: View {
 
     @ViewBuilder
     private var t3Section: some View {
-        Section(showsRexUI ? "Agents" : "Agents (T3 Code)") {
+        SettingsCard(title: showsRexUI ? "Agents" : "Agents (T3 Code)") {
             Toggle(showsRexUI ? "Hand cards to coding agents" : "Hand cards to T3 Code agents", isOn: $useT3)
+                .dsFont(.body)
                 .accessibilityLabel(showsRexUI ? "Hand cards to coding agents" : "Hand cards to T3 Code agents")
                 .accessibilityValue(useT3 ? "On" : "Off")
             Text(showsRexUI
                  ? "Lets a card start a coding agent in T3 Code or Rex. Each agent works on its own branch of the repo you pick here."
                  : "Lets a card start a coding agent in T3 Code. Each agent works on its own branch of the repo you pick here.")
-                .uiFont(.caption).foregroundStyle(.secondary)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
             if useT3 {
+                SettingsCardDivider()
                 if showsRexUI {
-                    Picker("Runtime", selection: runtimeSelectionBinding) {
-                        Text("T3 Code").tag(AgentRuntimeKind.t3)
-                        Text("Rex").tag(AgentRuntimeKind.rex)
+                    SettingsLabeledRow(label: "Runtime") {
+                        Picker("Runtime", selection: runtimeSelectionBinding) {
+                            Text("T3 Code").tag(AgentRuntimeKind.t3)
+                            Text("Rex").tag(AgentRuntimeKind.rex)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 200)
+                        .accessibilityLabel("Agent runtime")
+                        .accessibilityValue(selectedRuntime == .rex ? "Rex" : "T3 Code")
                     }
-                    .pickerStyle(.segmented)
-                    .accessibilityLabel("Agent runtime")
-                    .accessibilityValue(selectedRuntime == .rex ? "Rex" : "T3 Code")
                 }
                 if activeRuntime == .rex {
                     rexWorkspaceRows
@@ -470,8 +532,10 @@ struct BoardSettingsSheet: View {
                     t3WorkspaceRows
                 }
             }
+            SettingsCardDivider()
             let settleTitle = BoardSettingsLogic.settleToggleTitle(runtime: activeRuntime, showsRexUI: showsRexUI)
             Toggle(settleTitle, isOn: $settleOnDone)
+                .dsFont(.body)
                 .help(activeRuntime == .rex && showsRexUI
                       ? "Closes a card's Rex pane once the card is in a Done column and its agent has stopped. "
                         + "Never touches the board's captain pane."
@@ -482,7 +546,7 @@ struct BoardSettingsSheet: View {
             Text(activeRuntime == .rex && showsRexUI
                  ? "Once its agent stops. Skips dirty worktrees or panes with multiple tabs unless confirmed."
                  : "Once its agent stops. Moving a card back out of Done doesn't unsettle its thread.")
-                .uiFont(.caption).foregroundStyle(.secondary)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
         }
     }
 
@@ -492,37 +556,49 @@ struct BoardSettingsSheet: View {
             Text(T3Client.isInstalled
                  ? "No T3 Code projects found. Add the repo in T3 Code first."
                  : "T3 Code's CLI isn't installed (~/.t3/bin/t3).")
-                .foregroundStyle(.secondary)
+                .dsFont(.meta)
+                .foregroundStyle(Theme.textDim)
         } else {
-            Picker("Repo", selection: $t3ProjectID) {
-                Text("Choose…").tag(String?.none)
-                ForEach(t3Projects) { p in
-                    Text("\(p.title) — \(abbreviate(p.workspaceRoot))").tag(Optional(p.id))
+            SettingsLabeledRow(label: "Repo") {
+                Picker("Repo", selection: $t3ProjectID) {
+                    Text("Choose…").tag(String?.none)
+                    ForEach(t3Projects) { p in
+                        Text("\(p.title) — \(abbreviate(p.workspaceRoot))").tag(Optional(p.id))
+                    }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 320)
+                .onChange(of: t3ProjectID) { _, new in
+                    guard let root = t3Projects.first(where: { $0.id == new })?.workspaceRoot else { return }
+                    // git runs off the main thread.
+                    Task {
+                        if let detected = await Task.detached(operation: { Git.defaultBranch(root) }).value,
+                           t3ProjectID == new { baseBranch = detected }
+                    }
                 }
             }
-            .onChange(of: t3ProjectID) { _, new in
-                guard let root = t3Projects.first(where: { $0.id == new })?.workspaceRoot else { return }
-                // git runs off the main thread.
-                Task {
-                    if let detected = await Task.detached(operation: { Git.defaultBranch(root) }).value,
-                       t3ProjectID == new { baseBranch = detected }
-                }
-            }
-            Toggle("Give each agent its own worktree", isOn: $useWorktrees)
+            Toggle("Give each agent its own worktree", isOn: $useWorktrees).dsFont(.body)
             Text(useWorktrees
                  ? "Agents work on a new branch in a new worktree off the base branch."
                  : "Agents work in the project folder itself, one after another, with no new branch or worktree. "
                     + "Folders that aren't git repos always work this way.")
-                .uiFont(.caption).foregroundStyle(.secondary)
-            if useWorktrees { TextField("Base branch", text: $baseBranch) }
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
+            if useWorktrees {
+                SettingsLabeledRow(label: "Base branch") {
+                    TextField("main", text: $baseBranch)
+                        .dsFont(.mono)
+                        .panelField(verticalPadding: 4)
+                        .frame(width: 180)
+                }
+            }
             if t3ProjectID != nil { cloveRows }
-            Toggle("Move cards as agents progress", isOn: $autoMove)
+            Toggle("Move cards as agents progress", isOn: $autoMove).dsFont(.body)
             Text("Running → In Progress, PR opened → In Review, PR merged → Done. Cards only move forward.")
-                .uiFont(.caption).foregroundStyle(.secondary)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
             if autoMove {
-                Toggle("Move to In Review when finished without a PR", isOn: $moveToReviewOnFinish)
+                Toggle("Move to In Review when finished without a PR", isOn: $moveToReviewOnFinish).dsFont(.body)
                 Text("For review, triage and research boards whose agents don't open PRs.")
-                    .uiFont(.caption).foregroundStyle(.secondary)
+                    .dsFont(.meta).foregroundStyle(Theme.textDim)
             }
         }
     }
@@ -544,70 +620,83 @@ struct BoardSettingsSheet: View {
 
     @ViewBuilder
     private var rexWorkspaceRows: some View {
-        HStack {
-            Picker("Repo", selection: $rexRepoPath) {
-                Text("Choose…").tag(String?.none)
-                ForEach(selectableLocalRepos) { repo in
-                    Text("\(repo.title) — \(abbreviate(repo.repoPath))").tag(Optional(repo.repoPath))
-                }
-            }
-            .accessibilityLabel("Rex repository")
-            .accessibilityValue(selectedLocalRepo?.title ?? "None")
-            .onChange(of: rexRepoPath) { _, new in
-                guard let path = new, !path.isEmpty else { return }
-                if let known = selectableLocalRepos.first(where: { $0.repoPath == path }), !known.defaultBranch.isEmpty {
-                    baseBranch = known.defaultBranch
-                }
-                Task {
-                    if let detected = await Task.detached(operation: { Git.defaultBranch(path) }).value,
-                       rexRepoPath == path {
-                        baseBranch = detected
+        SettingsLabeledRow(label: "Repo") {
+            HStack(spacing: 6) {
+                Picker("Repo", selection: $rexRepoPath) {
+                    Text("Choose…").tag(String?.none)
+                    ForEach(selectableLocalRepos) { repo in
+                        Text("\(repo.title) — \(abbreviate(repo.repoPath))").tag(Optional(repo.repoPath))
                     }
                 }
+                .labelsHidden()
+                .frame(maxWidth: 280)
+                .accessibilityLabel("Rex repository")
+                .accessibilityValue(selectedLocalRepo?.title ?? "None")
+                .onChange(of: rexRepoPath) { _, new in
+                    guard let path = new, !path.isEmpty else { return }
+                    if let known = selectableLocalRepos.first(where: { $0.repoPath == path }), !known.defaultBranch.isEmpty {
+                        baseBranch = known.defaultBranch
+                    }
+                    Task {
+                        if let detected = await Task.detached(operation: { Git.defaultBranch(path) }).value,
+                           rexRepoPath == path {
+                            baseBranch = detected
+                        }
+                    }
+                }
+                Button("Add…", action: pickRexRepository)
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
+                    .accessibilityLabel("Add local git repository")
             }
-            Button("Add…", action: pickRexRepository)
-                .controlSize(.small)
-                .accessibilityLabel("Add local git repository")
         }
         if let rexRepoError {
-            Text(rexRepoError).uiFont(.caption).foregroundStyle(.red)
+            Text(rexRepoError).dsFont(.meta).foregroundStyle(Theme.redText)
         }
         Toggle("Give each agent its own worktree", isOn: $useWorktrees)
+            .dsFont(.body)
             .accessibilityLabel("Give each agent its own worktree")
             .accessibilityValue(useWorktrees ? "On" : "Off")
         Text(useWorktrees
              ? "Agents work on a new branch in a new worktree off the base branch."
              : "Agents work in the repository folder itself without creating a worktree.")
-            .uiFont(.caption).foregroundStyle(.secondary)
+            .dsFont(.meta).foregroundStyle(Theme.textDim)
         if useWorktrees {
-            TextField("Base branch", text: $baseBranch)
+            SettingsLabeledRow(label: "Base branch") {
+                TextField("main", text: $baseBranch)
+                    .dsFont(.mono)
+                    .panelField(verticalPadding: 4)
+                    .frame(width: 180)
+            }
             Toggle("Create worktrees with Clove", isOn: $rexUseClove)
+                .dsFont(.body)
                 .accessibilityLabel("Create Rex worktrees with Clove")
                 .accessibilityValue(rexUseClove ? "On" : "Off")
             Text(selectedLocalRepo?.isCloveInitialized == true
                  ? "Uses `clove new` directly for fast copy-on-write clones; falls back to `git worktree` if Clove is unavailable."
                  : "Runs `clove new` when the repo is initialized with Clove, otherwise falls back to `git worktree`.")
-                .uiFont(.caption).foregroundStyle(.secondary)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
             if rexUseClove {
                 Toggle("Run repo Clove setup/teardown hooks", isOn: $rexApproveCloveSteps)
+                    .dsFont(.body)
                     .accessibilityLabel("Run repo Clove setup and teardown hooks")
                     .accessibilityValue(rexApproveCloveSteps ? "On" : "Off")
                 Text("Off by default (--no-setup/--no-teardown). Turn on only for repos whose clove.toml hooks you trust.")
-                    .uiFont(.caption).foregroundStyle(.secondary)
+                    .dsFont(.meta).foregroundStyle(Theme.textDim)
             }
             Toggle("Auto-remove clean worktrees when cards move to Done", isOn: $rexAutoRemoveCleanWorktree)
+                .dsFont(.body)
                 .accessibilityLabel("Auto-remove clean worktrees on Done")
                 .accessibilityValue(rexAutoRemoveCleanWorktree ? "On" : "Off")
             Text("Off by default. Enforces the 7-rule safety guard (strictly merged PR, clean tree, no live processes, unlocked) and skips multi-pane windows.")
-                .uiFont(.caption).foregroundStyle(.secondary)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
         }
-        Toggle("Move cards as agents progress", isOn: $autoMove)
+        Toggle("Move cards as agents progress", isOn: $autoMove).dsFont(.body)
         Text("Running → In Progress, PR opened → In Review, PR merged → Done. Cards only move forward.")
-            .uiFont(.caption).foregroundStyle(.secondary)
+            .dsFont(.meta).foregroundStyle(Theme.textDim)
         if autoMove {
-            Toggle("Move to In Review when finished without a PR", isOn: $moveToReviewOnFinish)
+            Toggle("Move to In Review when finished without a PR", isOn: $moveToReviewOnFinish).dsFont(.body)
             Text("For review, triage and research boards whose agents don't open PRs.")
-                .uiFont(.caption).foregroundStyle(.secondary)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
         }
     }
 
@@ -652,6 +741,7 @@ struct BoardSettingsSheet: View {
     @ViewBuilder
     private var cloveRows: some View {
         Toggle("Create worktrees with Clove", isOn: $useClove)
+            .dsFont(.body)
             .disabled(!(cloveLayout == .clove || (cloveLayout == .none && clovePath != nil)))
         Group {
             switch cloveLayout {
@@ -664,7 +754,7 @@ struct BoardSettingsSheet: View {
                     Text("Clove makes each agent's worktree as a copy-on-write clone with dependencies and build caches "
                          + "already warm. Install it first:")
                     HStack {
-                        Text(Clove.installCommand).uiFont(.caption) { $0.monospaced() }.textSelection(.enabled)
+                        Text(Clove.installCommand).dsFont(.mono).textSelection(.enabled)
                         Link("clove.fast", destination: Clove.docsURL)
                     }
                 }
@@ -674,8 +764,8 @@ struct BoardSettingsSheet: View {
                      + "commands in T3 Code (the project's settings, Worktree layout).")
             }
         }
-        .uiFont(.caption).foregroundStyle(.secondary)
-        if let cloveError { Text(cloveError).uiFont(.caption).foregroundStyle(.red) }
+        .dsFont(.meta).foregroundStyle(Theme.textDim)
+        if let cloveError { Text(cloveError).dsFont(.meta).foregroundStyle(Theme.redText) }
     }
 
     private func loadClove() {
@@ -698,14 +788,15 @@ struct BoardSettingsSheet: View {
     }
 
     private var rexModelsSection: some View {
-        Section("Rex CLI & Models") {
+        SettingsCard(
+            title: "Rex CLI & Models",
+            footer: isNew && kind == .dueDay
+                ? "Left on Use Settings, the board uses Settings defaults or inherits from the last Due Today (or Misc) board."
+                : "For Rex panes this board starts from now on; running panes keep their CLI and model."
+        ) {
             rexRoleRow(title: "Card", role: .card, cli: $rexAgentCLI, model: $rexAgentModel)
             rexRoleRow(title: "Captain", role: .mate, cli: $rexMateCLI, model: $rexMateModel)
             rexRoleRow(title: "Minion", role: .minion, cli: $rexMinionCLI, model: $rexMinionModel)
-            Text(isNew && kind == .dueDay
-                 ? "Left on Use Settings, the board uses Settings defaults or inherits from the last Due Today (or Misc) board."
-                 : "For Rex panes this board starts from now on; running panes keep their CLI and model.")
-                .font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -717,37 +808,47 @@ struct BoardSettingsSheet: View {
         model: Binding<String>
     ) -> some View {
         let defaultName = CLIModelCatalog.defaultCLI(for: role).displayName
-        VStack(alignment: .leading, spacing: 4) {
-            Picker(title, selection: cli) {
-                Text("Use Settings (\(defaultName))").tag(RexCLIProvider?.none)
-                ForEach(RexCLIProvider.allCases) { p in
-                    Text(p.displayName).tag(Optional(p))
+        VStack(alignment: .leading, spacing: 6) {
+            SettingsLabeledRow(label: title) {
+                Picker(title, selection: cli) {
+                    Text("Use Settings (\(defaultName))").tag(RexCLIProvider?.none)
+                    ForEach(RexCLIProvider.allCases) { p in
+                        Text(p.displayName).tag(Optional(p))
+                    }
                 }
+                .labelsHidden()
+                .frame(width: 210)
+                .accessibilityLabel("\(title) Rex CLI")
+                .accessibilityValue(cli.wrappedValue?.displayName ?? "Use Settings (\(defaultName))")
             }
-            .accessibilityLabel("\(title) Rex CLI")
-            .accessibilityValue(cli.wrappedValue?.displayName ?? "Use Settings (\(defaultName))")
 
             if cli.wrappedValue != nil {
-                TextField("Model slug (optional)", text: model, prompt: Text("e.g. claude-sonnet-4-5"))
-                    .font(.caption.monospaced())
+                TextField("e.g. claude-sonnet-4-5", text: model)
+                    .dsFont(.mono)
+                    .panelField(verticalPadding: 4)
                     .accessibilityLabel("\(title) model slug")
                 if !BoardSettingsLogic.isValidOptionalModelSlug(model.wrappedValue) {
                     Text("Invalid model slug. Allowed: letters, digits, ., _, :, /, - (max 80 chars).")
-                        .font(.caption).foregroundStyle(.red)
+                        .dsFont(.meta).foregroundStyle(Theme.redText)
                 }
             }
         }
     }
 
     private var modelsSection: some View {
-        Section("Models") {
+        SettingsCard(
+            title: "Models",
+            footer: isNew && kind == .dueDay
+                ? "Left on Use Settings, the board takes over the models of the last Due Today (or Misc) board."
+                : "For threads this board starts from now on; running threads keep their model."
+        ) {
             ForEach(T3ThreadRole.allCases) { role in
-                T3ModelPicker(title: role.label, unset: "Use Settings", providers: providers, selection: $models[role])
+                SettingsLabeledRow(label: role.label) {
+                    T3ModelPicker(title: role.label, unset: "Use Settings", providers: providers, selection: $models[role])
+                        .labelsHidden()
+                        .frame(maxWidth: 260)
+                }
             }
-            Text(isNew && kind == .dueDay
-                 ? "Left on Use Settings, the board takes over the models of the last Due Today (or Misc) board."
-                 : "For threads this board starts from now on; running threads keep their model.")
-                .uiFont(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -755,13 +856,14 @@ struct BoardSettingsSheet: View {
 
     /// Makes the board a PR review board, new or existing: its cards stay, and the toolbar switches between them.
     private var reviewSection: some View {
-        Section("Pull request review") {
+        SettingsCard(title: "Pull request review") {
             Toggle("Review pull requests on this board", isOn: $reviewBoard)
+                .dsFont(.body)
             Text(reviewBoard
                  ? "The board opens on a queue of GitHub PRs (the ones you're asked to review and the ones you wrote) with their "
                    + "description, CI, files and comments, and a chat about the open one. Your cards stay under Cards in the toolbar."
                  : "Turn this on to use the board as a code review inbox. Works on a new board or an existing one.")
-                .uiFont(.caption).foregroundStyle(.secondary)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
         }
     }
 
@@ -769,32 +871,45 @@ struct BoardSettingsSheet: View {
     private var prLabelsSection: some View {
         let gh = agents.prs.gh
         let error = existing.flatMap { store.board($0.id)?.prLabelError }
-        Section("Labels for agent PRs") {
+        SettingsCard(title: "Labels for agent PRs") {
             if labelRepoFromCards, cardRepos.count > 1 {
-                Picker("Repo", selection: Binding(get: { labelRepoRoot ?? "" }, set: { cardRepoChoice = $0 })) {
-                    ForEach(cardRepos) { Text($0.title).tag($0.root) }
+                SettingsLabeledRow(label: "Repo") {
+                    Picker("Repo", selection: Binding(get: { labelRepoRoot ?? "" }, set: { cardRepoChoice = $0 })) {
+                        ForEach(cardRepos) { Text($0.title).tag($0.root) }
+                    }
+                    .labelsHidden()
+                    .frame(maxWidth: 260)
                 }
             }
             PRLabelPicker(text: $prLabelsText, repoRoot: labelRepoRoot, ghPath: gh == .ready ? ghPath : nil,
                           loader: labelLoader, otherRepos: otherLabelRepos)
-            LabeledContent("GitHub CLI") {
+            SettingsLabeledRow(label: "GitHub CLI") {
                 switch gh {
-                case .ready: Label("Installed and signed in", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                case .signedOut: Label("Not signed in: run gh auth login", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                case .missing: Label("gh isn't installed", systemImage: "xmark.circle.fill").foregroundStyle(.red)
-                case .unknown: Text(agents.labeler.isAllowed ? "Checking…" : "Not checked (demo mode)").foregroundStyle(.secondary)
+                case .ready:
+                    Label("Installed and signed in", systemImage: "checkmark.circle.fill")
+                        .dsFont(.meta).foregroundStyle(Theme.green)
+                case .signedOut:
+                    Label("Not signed in: run gh auth login", systemImage: "exclamationmark.triangle.fill")
+                        .dsFont(.meta).foregroundStyle(Theme.amberText)
+                case .missing:
+                    Label("gh isn't installed", systemImage: "xmark.circle.fill")
+                        .dsFont(.meta).foregroundStyle(Theme.redText)
+                case .unknown:
+                    Text(agents.labeler.isAllowed ? "Checking…" : "Not checked (demo mode)")
+                        .dsFont(.meta).foregroundStyle(Theme.textDim)
                 }
             }
             if gh == .missing || gh == .signedOut {
-                Text("PRs aren't labelled until gh is installed and signed in.").uiFont(.caption).foregroundStyle(.secondary)
+                Text("PRs aren't labelled until gh is installed and signed in.").dsFont(.meta).foregroundStyle(Theme.textDim)
             }
-            if let error { Text(error).uiFont(.caption).foregroundStyle(.red) }
+            if let error { Text(error).dsFont(.meta).foregroundStyle(Theme.redText) }
             if !isNew {
-                HStack {
+                HStack(spacing: 8) {
                     Button("Label existing PRs") { Task { await labelExisting() } }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                         .disabled(parsedPRLabels.isEmpty || labellingExisting || gh != .ready)
-                    if labellingExisting { ProgressView().controlSize(.small) }
-                    if let labelReport { Text(labelReport).uiFont(.caption).foregroundStyle(.secondary) }
+                    if labellingExisting { Spinner(color: Theme.textDim, size: 11) }
+                    if let labelReport { Text(labelReport).dsFont(.meta).foregroundStyle(Theme.textDim) }
                 }
             }
         }
@@ -858,48 +973,92 @@ struct BoardSettingsSheet: View {
     @ViewBuilder
     private var columnsSection: some View {
         if kind == .personal {
-            Section {
-                ForEach($columns) { $col in
-                    HStack(spacing: 8) {
-                        columnColorButton(for: $col)
-                        TextField("Name", text: $col.name).labelsHidden()
-                        Picker("Role", selection: $col.role) {
-                            ForEach(ColumnRole.allCases) { Text($0.label).tag($0) }
+            SettingsCard(
+                title: "Columns",
+                footer: "The role tells agents which column means In Progress, In Review and Done. Click a column's color dot to customize it."
+            ) {
+                ForEach(columns) { col in
+                    if let index = columns.firstIndex(where: { $0.id == col.id }) {
+                        let binding = Binding(
+                            get: { columns.first(where: { $0.id == col.id }) ?? col },
+                            set: { updated in
+                                if let i = columns.firstIndex(where: { $0.id == col.id }) {
+                                    columns[i] = updated
+                                }
+                            }
+                        )
+                        HStack(spacing: 8) {
+                            columnColorButton(for: binding)
+                            TextField("Name", text: binding.name)
+                                .dsFont(.body)
+                                .panelField(verticalPadding: 4)
+                            Picker("Role", selection: binding.role) {
+                                ForEach(ColumnRole.allCases) { Text($0.label).tag($0) }
+                            }
+                            .labelsHidden()
+                            .frame(width: 118)
+                            HStack(spacing: 2) {
+                                Button { moveColumn(index, by: -1) } label: { Image(systemName: "chevron.up") }
+                                    .buttonStyle(ActionButtonStyle(tier: .icon))
+                                    .disabled(index == 0)
+                                Button { moveColumn(index, by: 1) } label: { Image(systemName: "chevron.down") }
+                                    .buttonStyle(ActionButtonStyle(tier: .icon))
+                                    .disabled(index == columns.count - 1)
+                                Button {
+                                    columns.removeAll { $0.id == col.id }
+                                } label: { Image(systemName: "minus.circle") }
+                                    .buttonStyle(ActionButtonStyle(tier: .icon, tint: Theme.redText))
+                                    .disabled(columns.count <= 1)
+                            }
                         }
-                        .labelsHidden()
-                        .frame(width: 120)
-                        Button { columns.removeAll { $0.id == col.id } } label: { Image(systemName: "minus.circle") }
-                            .buttonStyle(.borderless)
-                            .disabled(columns.count <= 1)
                     }
                 }
-                .onMove { columns.move(fromOffsets: $0, toOffset: $1) }
                 Button { columns.append(BoardColumn(name: "New column", role: .todo)) } label: {
                     Label("Add Column", systemImage: "plus")
                 }
-            } header: {
-                Text("Columns")
-            } footer: {
-                Text("The role tells agents which column means In Progress, In Review and Done. Click a column's color block to customize it.")
-                    .uiFont(.caption).foregroundStyle(.secondary)
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
             }
         } else if !columns.isEmpty {
-            Section {
-                ForEach($columns) { $col in
-                    HStack(spacing: 8) {
-                        columnColorButton(for: $col)
-                        Toggle(isOn: Binding(get: { !col.hidden }, set: { col.hidden = !$0 })) {
-                            Text(col.name)
+            SettingsCard(
+                title: "Columns (from Linear)",
+                footer: "Reorder with the arrows. Click a column's color dot to customize it locally; order and custom colors are kept on this Mac only."
+            ) {
+                ForEach(columns) { col in
+                    if let index = columns.firstIndex(where: { $0.id == col.id }) {
+                        let binding = Binding(
+                            get: { columns.first(where: { $0.id == col.id }) ?? col },
+                            set: { updated in
+                                if let i = columns.firstIndex(where: { $0.id == col.id }) {
+                                    columns[i] = updated
+                                }
+                            }
+                        )
+                        HStack(spacing: 8) {
+                            columnColorButton(for: binding)
+                            Toggle(isOn: Binding(get: { !binding.wrappedValue.hidden }, set: { binding.wrappedValue.hidden = !$0 })) {
+                                Text(binding.wrappedValue.name).dsFont(.body)
+                            }
+                            Spacer(minLength: 4)
+                            HStack(spacing: 2) {
+                                Button { moveColumn(index, by: -1) } label: { Image(systemName: "chevron.up") }
+                                    .buttonStyle(ActionButtonStyle(tier: .icon))
+                                    .disabled(index == 0)
+                                Button { moveColumn(index, by: 1) } label: { Image(systemName: "chevron.down") }
+                                    .buttonStyle(ActionButtonStyle(tier: .icon))
+                                    .disabled(index == columns.count - 1)
+                            }
                         }
                     }
                 }
-                .onMove { src, dst in withAnimation(Theme.springy) { columns.move(fromOffsets: src, toOffset: dst) } }
-            } header: {
-                Text("Columns (from Linear)")
-            } footer: {
-                Text("Drag to reorder. Click a column's color block to customize it locally; order and custom colors are kept on this Mac only.")
-                    .uiFont(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func moveColumn(_ index: Int, by delta: Int) {
+        let target = index + delta
+        guard columns.indices.contains(index), columns.indices.contains(target) else { return }
+        withAnimation(Theme.snappy) {
+            columns.swapAt(index, target)
         }
     }
 

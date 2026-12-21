@@ -217,126 +217,119 @@ struct RexImportSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SheetHeader(
-                title: onboardingMode ? "Use Rex Runtime" : "Import Rex Session",
-                systemImage: "terminal",
-                subtitle: onboardingMode
-                    ? "Enable Rex Runtime to launch and track Claude Code, Codex, and Antigravity panes. "
-                        + "Import any active Rex panes below as hands-off cards."
-                    : "Import an active Rex pane as a hands-off card so you can track its status and PRs on this board."
-            )
-
-            if onboardingMode && !rexEnabled {
-                HStack(spacing: 10) {
-                    Image(systemName: "sparkles").foregroundStyle(Theme.accent)
-                    Text("Enabling Rex Runtime keeps all T3 boards untouched and lets you link boards to local git repos.")
-                        .font(.system(size: 11.5)).foregroundStyle(Theme.textDim)
-                    Spacer()
-                    Button("Enable Rex Runtime") {
-                        rexEnabled = true
-                        agents.syncRexEventStreamState()
-                    }
-                    .buttonStyle(CardButtonStyle(prominent: true))
-                    .accessibilityLabel("Enable Rex Runtime")
-                }
-                .padding(10)
-                .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.accent.opacity(0.35), lineWidth: 0.75))
+        SheetChrome(
+            title: onboardingMode ? "Use Rex Runtime" : "Import Rex Session",
+            systemImage: "terminal",
+            subtitle: onboardingMode
+                ? "Enable Rex Runtime to launch and track Claude Code, Codex, and Antigravity panes. "
+                    + "Import any active Rex panes below as hands-off cards."
+                : "Import an active Rex pane as a hands-off card so you can track its status and PRs on this board.",
+            cancelTitle: onboardingMode ? "Done" : "Cancel",
+            cancelShortcut: .cancelAction,
+            onCancel: { dismiss() },
+            primaryTitle: "Import Pane",
+            primaryDisabled: currentSelection == nil || existingBoard(for: currentSelection) != nil,
+            onPrimary: {
+                if let current = currentSelection { importCandidate(current) }
             }
-
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.textDim)
-                TextField("Filter Rex sessions, panes, CLI, or folder…", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .focused($searchFocused)
-                    .accessibilityLabel("Filter Rex sessions")
-                    .onSubmit {
-                        if let current = currentSelection { importCandidate(current) }
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                if onboardingMode && !rexEnabled {
+                    HStack(spacing: 10) {
+                        Image(systemName: "sparkles").dsFont(.body).foregroundStyle(Theme.accent)
+                        Text("Enabling Rex Runtime keeps all T3 boards untouched and lets you link boards to local git repos.")
+                            .dsFont(.meta).foregroundStyle(Theme.textDim)
+                        Spacer()
+                        Button("Enable Rex Runtime") {
+                            rexEnabled = true
+                            agents.syncRexEventStreamState()
+                        }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary, tint: Theme.accent))
+                        .accessibilityLabel("Enable Rex Runtime")
                     }
-                Button { Task { await loadPanes() } } label: {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 11))
+                    .padding(10)
+                    .background(Theme.column, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(Theme.textDim)
-                .disabled(loading)
-                .help("Refresh Rex sessions")
-                .accessibilityLabel("Refresh Rex sessions")
-            }
-            .panelField(focused: searchFocused)
 
-            Group {
-                if loading {
-                    HStack(spacing: 8) {
-                        Spinner(color: Theme.accent, size: 12)
-                        Text("Inspecting active Rex sessions…").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").dsFont(.body).foregroundStyle(Theme.textDim)
+                    TextField("Filter Rex sessions, panes, CLI, or folder…", text: $query)
+                        .textFieldStyle(.plain)
+                        .dsFont(.body)
+                        .focused($searchFocused)
+                        .accessibilityLabel("Filter Rex sessions")
+                        .onSubmit {
+                            if let current = currentSelection { importCandidate(current) }
+                        }
+                    Button { Task { await loadPanes() } } label: {
+                        Image(systemName: "arrow.clockwise")
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if let error {
-                    VStack(spacing: 8) {
-                        Label(error, systemImage: "exclamationmark.triangle.fill")
-                            .font(.system(size: 12)).foregroundStyle(Theme.amber)
-                            .multilineTextAlignment(.center)
-                        Button("Retry") { Task { await loadPanes() } }
-                            .buttonStyle(CardButtonStyle())
-                    }
-                    .padding()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if filtered.isEmpty {
-                    Text(items.isEmpty ? "No active Rex panes found. Start a session in Rex.app and click Refresh."
-                                       : "No Rex panes match \"\(query)\".")
-                        .font(.system(size: 12)).foregroundStyle(Theme.textDim)
-                        .multilineTextAlignment(.center)
+                    .buttonStyle(ActionButtonStyle(tier: .icon))
+                    .disabled(loading)
+                    .help("Refresh Rex sessions")
+                    .accessibilityLabel("Refresh Rex sessions")
+                }
+                .panelField(focused: searchFocused)
+
+                Group {
+                    if loading {
+                        HStack(spacing: 8) {
+                            Spinner(color: Theme.accent, size: 12)
+                            Text("Inspecting active Rex sessions…").dsFont(.body).foregroundStyle(Theme.textDim)
+                        }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 4) {
-                                ForEach(filtered) { item in
-                                    paneRow(item, highlighted: item.id == currentSelection?.id)
-                                        .id(item.id)
-                                }
-                            }
-                            .padding(.vertical, 2)
+                    } else if let error {
+                        VStack(spacing: 8) {
+                            Label(error, systemImage: "exclamationmark.triangle.fill")
+                                .dsFont(.meta).foregroundStyle(Theme.amberText)
+                                .multilineTextAlignment(.center)
+                            Button("Retry") { Task { await loadPanes() } }
+                                .buttonStyle(ActionButtonStyle(tier: .secondary))
                         }
-                        .onChange(of: highlightedID) { _, id in
-                            if let id { proxy.scrollTo(id) }
+                        .padding()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else if filtered.isEmpty {
+                        Text(items.isEmpty ? "No active Rex panes found. Start a session in Rex.app and click Refresh."
+                                           : "No Rex panes match \"\(query)\".")
+                            .dsFont(.meta).foregroundStyle(Theme.textDim)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        ScrollViewReader { proxy in
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    ForEach(filtered) { item in
+                                        paneRow(item, highlighted: item.id == currentSelection?.id)
+                                            .id(item.id)
+                                    }
+                                }
+                                .padding(.vertical, 2)
+                            }
+                            .onChange(of: highlightedID) { _, id in
+                                if let id { proxy.scrollTo(id) }
+                            }
                         }
                     }
                 }
-            }
-            .frame(height: 300)
+                .frame(maxHeight: .infinity)
 
-            if targetBoard?.isLinear == true {
-                CreateTicketToggle(isOn: createTicket)
-            }
-
-            if let importError {
-                Label(importError, systemImage: "exclamationmark.octagon.fill")
-                    .font(.system(size: 11.5)).foregroundStyle(Theme.red)
-            }
-
-            HStack(spacing: 8) {
-                Text("↑/↓ select · ↩ import · esc close")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
-                Spacer()
-                Button(onboardingMode ? "Done" : "Cancel") { dismiss() }
-                    .buttonStyle(CardButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                Button {
-                    if let current = currentSelection { importCandidate(current) }
-                } label: {
-                    Label("Import Pane", systemImage: "square.and.arrow.down")
+                if targetBoard?.isLinear == true {
+                    CreateTicketToggle(isOn: createTicket)
                 }
-                .buttonStyle(CardButtonStyle(prominent: true))
-                .disabled(currentSelection == nil || existingBoard(for: currentSelection) != nil)
-                .accessibilityLabel("Import selected Rex pane")
+
+                if let importError {
+                    Label(importError, systemImage: "exclamationmark.octagon.fill")
+                        .dsFont(.meta).foregroundStyle(Theme.redText)
+                }
             }
+            .padding(16)
+        } footerLeading: {
+            Text("↑/↓ select · ↩ import · esc close")
+                .dsFont(.meta)
+                .foregroundStyle(Theme.textFaint)
         }
-        .padding(16)
-        .frame(width: 580)
-        .background(Theme.column)
+        .frame(width: 600, height: 520)
         .onKeyPress(.downArrow) { moveHighlight(by: 1); return .handled }
         .onKeyPress(.upArrow) { moveHighlight(by: -1); return .handled }
         .onAppear { DispatchQueue.main.async { searchFocused = true } }
@@ -363,10 +356,10 @@ struct RexImportSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(item.displayTitle)
-                            .font(.system(size: 12.5, weight: .medium))
+                            .dsFont(.body, weight: highlighted ? .semibold : .medium)
                             .foregroundStyle(onBoard == nil ? Theme.text : Theme.textDim)
                             .lineLimit(1)
-                        Chip(text: item.inferredCLI.rawValue, mono: true)
+                        MonoBadge(text: item.inferredCLI.rawValue)
                     }
                     HStack(spacing: 6) {
                         Text(item.sessionLabel)
@@ -374,23 +367,24 @@ struct RexImportSheet: View {
                             Text("· " + cwd.replacingOccurrences(of: FileManager.default.homeDirectoryForCurrentUser.path, with: "~"))
                         }
                     }
-                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint).lineLimit(1)
+                    .dsFont(.meta).foregroundStyle(Theme.textFaint).lineLimit(1)
                 }
                 Spacer(minLength: 4)
                 if let onBoard {
                     Chip(text: "On \(onBoard)", tint: Theme.textDim)
                         .accessibilityLabel("Already imported on \(onBoard)")
                 } else {
-                    Text(item.shortBlockID)
-                        .font(.system(size: 10.5, design: .monospaced))
-                        .foregroundStyle(Theme.textFaint)
-                        .lineLimit(1)
+                    MonoBadge(text: item.shortBlockID)
                         .fixedSize()
                         .help(item.blockID)
                 }
             }
             .padding(.horizontal, 8).padding(.vertical, 6)
-            .background(Theme.ink.opacity(highlighted ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
+            .background(highlighted ? Theme.selectionFill : .clear, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.Radius.md)
+                    .strokeBorder(highlighted ? Theme.selectionBorder : .clear, lineWidth: 1)
+            )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -13,23 +13,30 @@ struct NotificationSettingsSection: View {
     static let systemSettingsURL = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!
 
     var body: some View {
-        Section {
-            LabeledContent("Permission") {
+        SettingsCard(
+            section: .notifications,
+            footer: NotificationStatusText.footer(status, alertStyle: alertStyle)
+        ) {
+            SettingsLabeledRow(label: "Permission") {
                 Label(NotificationStatusText.status(status), systemImage: NotificationStatusText.symbol(status))
-                    .foregroundStyle(NotificationStatusText.isAllowed(status) ? .green : status == .denied ? .red : .secondary)
+                    .dsFont(.meta, weight: .semibold)
+                    .foregroundStyle(NotificationStatusText.isAllowed(status) ? Theme.green : status == .denied ? Theme.redText : Theme.textDim)
             }
             if NotificationStatusText.isAllowed(status), let alertStyle {
-                LabeledContent("Alert style") {
+                SettingsLabeledRow(label: "Alert style") {
                     Text(NotificationStatusText.alertStyle(alertStyle))
-                        .foregroundStyle(alertStyle == .none ? .orange : .secondary)
+                        .dsFont(.meta)
+                        .foregroundStyle(alertStyle == .none ? Theme.amberText : Theme.textDim)
                 }
             }
-            HStack {
+            HStack(spacing: 8) {
                 if status == .notDetermined {
                     Button("Request Permission") { Task { await requestPermission() } }
+                        .buttonStyle(ActionButtonStyle(tier: .primary))
                 }
                 if status == .denied || alertStyle == UNAlertStyle.none {
                     Button("Open Notification Settings") { NSWorkspace.shared.open(Self.systemSettingsURL) }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
                 Button("Send Test Notification") {
                     AgentMonitor.deliverNotification(title: "Clawban test notification",
@@ -38,21 +45,29 @@ struct NotificationSettingsSection: View {
                     sentTest = true
                     Task { await refresh() }
                 }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
                 .disabled(status == .denied)
                 Spacer()
-                if sentTest { Text("Sent").uiFont(.caption).foregroundStyle(.secondary) }
-            }
-            Toggle("Remind me about threads waiting on me", isOn: $remindWaiting)
-            if remindWaiting {
-                Picker("Remind after", selection: $remindHours) {
-                    ForEach([2, 4, 8, 24], id: \.self) { Text("\($0) hours").tag($0) }
+                if sentTest {
+                    Text("Sent")
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.textDim)
                 }
             }
-        } header: {
-            SettingsHeader(.notifications)
-        } footer: {
-            Text(NotificationStatusText.footer(status, alertStyle: alertStyle))
-                .uiFont(.caption).foregroundStyle(.secondary)
+
+            SettingsCardDivider()
+
+            Toggle("Remind me about threads waiting on me", isOn: $remindWaiting)
+                .dsFont(.body)
+            if remindWaiting {
+                SettingsLabeledRow(label: "Remind after") {
+                    Picker("Remind after", selection: $remindHours) {
+                        ForEach([2, 4, 8, 24], id: \.self) { Text("\($0) hours").tag($0) }
+                    }
+                    .labelsHidden()
+                    .frame(width: 140)
+                }
+            }
         }
         .task { await refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

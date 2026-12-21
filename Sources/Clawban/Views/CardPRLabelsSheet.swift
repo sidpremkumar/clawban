@@ -28,34 +28,34 @@ struct CardPRLabelsSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SheetHeader(title: "PR Labels", systemImage: "tag",
-                        subtitle: card.map { "GitHub labels to add to pull requests opened for “\($0.title)”." }
-                            ?? "GitHub labels to add to this card's pull requests.")
-            if let card, let board {
-                if loaded {
+        SheetChrome(
+            title: "PR Labels",
+            systemImage: "tag",
+            subtitle: card.map { "GitHub labels to add to pull requests opened for “\($0.title)”." }
+                ?? "GitHub labels to add to this card's pull requests.",
+            cancelTitle: "Cancel",
+            cancelShortcut: .cancelAction,
+            onCancel: { dismiss() },
+            primaryTitle: "Save",
+            primaryDisabled: card == nil || draft == initial,
+            primaryShortcut: .defaultAction,
+            onPrimary: save
+        ) {
+            VStack(alignment: .leading, spacing: 12) {
+                if let card, let board, loaded {
                     PRLabelsField(boardLabels: board.agentPRLabels,
                                   repoRoot: AppStore.effectiveWorkspaceRoot(card, board),
                                   initial: draft) { draft = $0 }
                 }
             }
-            HStack {
-                Text("Open PRs on this card that aren't labelled yet get these when you save. PRs labelled before keep their labels.")
-                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .buttonStyle(CardButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                Button("Save") { save() }
-                    .buttonStyle(CardButtonStyle(prominent: true))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(card == nil || draft == initial)
-            }
+            .padding(16)
+        } footerLeading: {
+            Text("Unlabelled open PRs get these on save; previously labelled PRs keep theirs.")
+                .dsFont(.meta)
+                .foregroundStyle(Theme.textFaint)
+                .lineLimit(2)
         }
-        .padding(18)
-        .frame(width: 480)
-        .background(Theme.column)
+        .frame(width: 500, height: 270)
         .onAppear {
             draft = initial
             loaded = true

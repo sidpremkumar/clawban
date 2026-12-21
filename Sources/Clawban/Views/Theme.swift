@@ -218,30 +218,6 @@ struct AssigneeAvatar: View {
     }
 }
 
-/// Who a Linear card is assigned to, or "Unassigned".
-struct AssigneeChip: View {
-    var assignee: CardAssignee?
-
-    var body: some View {
-        HStack(spacing: 5) {
-            if let assignee {
-                AssigneeAvatar(assignee: assignee, size: 15)
-                Text(assignee.isYou ? "\(assignee.name) (you)" : assignee.name)
-            } else {
-                Image(systemName: "person.crop.circle.dashed").font(.system(size: 12))
-                Text("Unassigned")
-            }
-        }
-        .dsFont(.meta)
-        .lineLimit(1)
-        .foregroundStyle(assignee == nil ? Theme.textFaint : Theme.textDim)
-        .padding(.leading, assignee == nil ? 6 : 3).padding(.trailing, 6).padding(.vertical, 2)
-        .background(Theme.ink.opacity(Theme.isDark ? 0.04 : 0.05), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
-        .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.ink.opacity(Theme.isDark ? 0.10 : 0.14), lineWidth: 0.5))
-        .help(assignee.map { "Assigned to \($0.name) in Linear" } ?? "No one is assigned in Linear")
-    }
-}
-
 // MARK: Buttons
 
 /// Backward-compatible button style delegating to `ActionButtonStyle` while Waves 2–4 migrate directly.

@@ -12,53 +12,62 @@ struct DueResyncSheet: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SheetHeader(title: "Resync Due Tickets", systemImage: "arrow.triangle.2.circlepath",
-                        subtitle: "Tickets due on this board's day that aren't on it. New ones show up on their own every "
-                            + "few minutes; ones you deleted stay off until you add them back here.")
-            content
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .uiFont(size: 11.5).foregroundStyle(Theme.amber)
+        SheetChrome(
+            title: "Resync Due Tickets",
+            systemImage: "arrow.triangle.2.circlepath",
+            subtitle: "Tickets due on this board's day that aren't on it. New ones show up on their own every "
+                + "few minutes; ones you deleted stay off until you add them back here.",
+            cancelTitle: "Cancel",
+            cancelShortcut: .cancelAction,
+            onCancel: { dismiss() },
+            primaryTitle: picked.isEmpty ? "Add" : "Add \(picked.count)",
+            primaryDisabled: picked.isEmpty,
+            primaryShortcut: .defaultAction,
+            onPrimary: {
+                let chosen = missing.filter { picked.contains($0.id) }.map(\.issue)
+                due.add(chosen, to: boardID)
+                dismiss()
             }
-            HStack {
-                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Spacer()
-                Button(picked.isEmpty ? "Add" : "Add \(picked.count)") {
-                    let chosen = missing.filter { picked.contains($0.id) }.map(\.issue)
-                    due.add(chosen, to: boardID)
-                    dismiss()
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                content
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.amberText)
                 }
-                .keyboardShortcut(.defaultAction)
-                .disabled(picked.isEmpty)
             }
+            .padding(16)
         }
-        .padding(18)
-        .frame(width: 460)
+        .frame(width: 480, height: 380)
         .task { await load() }
     }
 
     @ViewBuilder
     private var content: some View {
         if loading {
-            HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Checking Linear…").foregroundStyle(Theme.textDim) }
-                .uiFont(size: 12)
-                .frame(maxWidth: .infinity, minHeight: 60)
+            HStack(spacing: 8) {
+                Spinner(color: Theme.textDim, size: 11)
+                Text("Checking Linear…").dsFont(.body).foregroundStyle(Theme.textDim)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if missing.isEmpty && error == nil {
             Label("Up to date. Every ticket due is on this board.", systemImage: "checkmark.circle.fill")
-                .uiFont(size: 12.5).foregroundStyle(Theme.green)
-                .frame(maxWidth: .infinity, minHeight: 60)
+                .dsFont(.body)
+                .foregroundStyle(Theme.green)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 4) {
                     ForEach(missing) { item in
                         Toggle(isOn: Binding(get: { picked.contains(item.id) },
                                              set: { on in if on { picked.insert(item.id) } else { picked.remove(item.id) } })) {
                             HStack(spacing: 6) {
-                                Text(item.issue.identifier)
-                                    .uiFont(size: 11, weight: .semibold, design: .monospaced)
-                                    .foregroundStyle(Theme.textFaint)
-                                Text(item.issue.title).lineLimit(1).uiFont(size: 12.5)
+                                MonoBadge(text: item.issue.identifier)
+                                Text(item.issue.title)
+                                    .dsFont(.body)
+                                    .foregroundStyle(Theme.text)
+                                    .lineLimit(1)
                                 Spacer(minLength: 4)
                                 if item.wasRemoved { Chip(text: "removed", symbol: "trash") }
                             }
@@ -67,10 +76,11 @@ struct DueResyncSheet: View {
                         .padding(.vertical, 3)
                     }
                 }
-                .padding(8)
+                .padding(10)
             }
-            .frame(maxHeight: 260)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+            .frame(maxHeight: .infinity)
+            .background(Theme.column, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
         }
     }
 

@@ -5,6 +5,7 @@ struct SettingsView: View {
     @Environment(AgentMonitor.self) private var agents
     @Environment(LocalAPIServer.self) private var api
     @Environment(DueTodayAutomation.self) private var dueToday
+    @Environment(ThemeStore.self) private var themes
     @AppStorage(DueTodaySettings.autoKey) private var dueAuto = false
     @AppStorage(DueTodaySettings.overdueKey) private var dueOverdue = false
     @AppStorage(DueTodaySettings.mateKey) private var dueMate = true
@@ -31,102 +32,210 @@ struct SettingsView: View {
     @State private var registeringRexMCP = false
     @State private var rexMCPSteps: [MCPSetup.Step] = []
     @AppStorage(PerfTimings.enabledKey) private var perfTimings = false
+    @State private var selectedCategory: SettingsCategory = .appearance
     @State private var nav = SettingsNav()
+    @FocusState private var keyFieldFocused: Bool
+    @FocusState private var templateFieldFocused: Bool
 
     var body: some View {
-        ScrollViewReader { proxy in
-            form(proxy)
-                .environment(nav)
-                .onAppear { scrollToTarget(proxy) }
-                .onChange(of: SettingsTarget.shared.section) { scrollToTarget(proxy) }
+        UIZoomContainer {
+            SettingsShell(
+                selectedCategory: $selectedCategory,
+                nav: nav,
+                jump: { section, proxy in jump(to: section, proxy: proxy) },
+                onAppearTarget: { proxy in scrollToTarget(proxy) },
+                detailContent: { category in detailPane(for: category) }
+            )
+            .environment(nav)
+            .onAppear {
+                keyDraft = linear.apiKey ?? ""
+                showKey = linear.apiKey != nil
+            }
+            .task { t3ProjectCount = await Task.detached { T3Client.isInstalled ? T3Client.projects().count : 0 }.value }
+            .task {
+                if T3Client.isInstalled || !rexEnabled {
+                    await agents.refreshT3Control()
+                }
+            }
         }
+        .frame(minWidth: 680, idealWidth: 760, minHeight: 520, idealHeight: 620)
+        .background(Theme.canvas)
     }
 
-    /// Opened for one integration (from the sidebar): show its section.
+    /// Opened for one integration (from the sidebar or Getting Started): switch category, scroll & flash.
     private func scrollToTarget(_ proxy: ScrollViewProxy) {
         guard let kind = SettingsTarget.shared.section else { return }
         SettingsTarget.shared.section = nil
+        let target = SettingsSection(kind)
+        selectedCategory = SettingsCategory.category(for: target)
         Task {
-            // A window that just opened has no rows to scroll to yet.
-            try? await Task.sleep(for: .milliseconds(150))
-            jump(to: SettingsSection(kind), proxy: proxy)
+            try? await Task.sleep(for: .milliseconds(80))
+            jump(to: target, proxy: proxy)
         }
     }
 
     private func jump(to section: SettingsSection, proxy: ScrollViewProxy) {
-        withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(section, anchor: .top) }
-        nav.flash(section)
+        let targetCategory = SettingsCategory.category(for: section)
+        let switched = selectedCategory != targetCategory
+        if switched {
+            selectedCategory = targetCategory
+        }
+        if switched {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(50))
+                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(section, anchor: .top) }
+                nav.flash(section)
+            }
+        } else {
+            withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(section, anchor: .top) }
+            nav.flash(section)
+        }
     }
 
-    private func form(_ proxy: ScrollViewProxy) -> some View {
-        Form {
-            Section { SettingsFinder { jump(to: $0, proxy: proxy) } }
-
+    @ViewBuilder
+    private func detailPane(for category: SettingsCategory) -> some View {
+        switch category {
+        case .appearance:
             AppearanceSettingsSection()
 
-            Section {
-                HStack {
-                    if linear.isSignedIn {
-                        Label("Signed in with Linear", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                        Spacer()
-                        Button("Sign Out", role: .destructive) {
-                            signInTask?.cancel()
-                            linear.signOut()
-                            checkResult = nil
-                        }
-                    } else {
-                        Button(signingIn ? "Waiting for Linear in your browser…" : "Sign in with Linear") {
-                            signInTask = Task { await signIn() }
-                        }
-                        .disabled(signingIn)
-                        if signingIn {
-                            Button("Cancel") { signInTask?.cancel() }
-                        }
-                        Spacer()
+        case .integrations:
+            linearSection
+            GrafanaSettingsSection()
+
+        case .links:
+            linksSection
+
+        case .captain:
+            mateInstructionsSection
+            dueTodaySection
+
+        case .t3:
+            t3Section
+            if !RexSettingsSection.shouldCollapseT3Section(t3Installed: T3Client.isInstalled, rexEnabled: rexEnabled) {
+                ModelSettingsSection()
+            }
+
+        case .rex:
+            RexSettingsSection()
+
+        case .mcp:
+            mcpSection
+
+        case .notifications:
+            NotificationSettingsSection()
+
+        case .system:
+            UpdatesSettingsSection()
+            GettingStartedSettingsSection()
+            diagnosticsSection
+        }
+    }
+
+    // MARK: - Linear
+
+    private var linearSection: some View {
+        SettingsCard(
+            section: .linear,
+            footer: "Signs in through Linear's MCP server (mcp.linear.app) in your browser: no API key to create. "
+                + "Linear's MCP server can't archive, so deleting a card cancels its issue; an API key archives it. "
+                + "The sign-in is used over an API key when both are set. Both are saved on this Mac in a file only you can read, so updates keep them."
+        ) {
+            HStack(spacing: 8) {
+                if linear.isSignedIn {
+                    Label("Signed in with Linear", systemImage: "checkmark.circle.fill")
+                        .dsFont(.body, weight: .medium)
+                        .foregroundStyle(Theme.green)
+                    Spacer()
+                    Button("Sign Out") {
+                        signInTask?.cancel()
+                        linear.signOut()
+                        checkResult = nil
                     }
-                    if checking || signingIn { ProgressView().controlSize(.small) }
+                    .buttonStyle(ActionButtonStyle(tier: .secondary, tint: Theme.redText))
+                } else {
+                    Button(signingIn ? "Waiting for Linear in your browser…" : "Sign in with Linear") {
+                        signInTask = Task { await signIn() }
+                    }
+                    .buttonStyle(ActionButtonStyle(tier: .primary))
+                    .disabled(signingIn)
+                    if signingIn {
+                        Button("Cancel") { signInTask?.cancel() }
+                            .buttonStyle(ActionButtonStyle(tier: .secondary))
+                    }
+                    Spacer()
                 }
-                DisclosureGroup("Use a personal API key instead", isExpanded: $showKey) {
-                    SecureField("Personal API key", text: $keyDraft, prompt: Text("lin_api_…"))
-                    HStack {
+                if checking || signingIn { Spinner(color: Theme.textDim, size: 11) }
+            }
+
+            SettingsCardDivider()
+
+            DisclosureGroup(isExpanded: $showKey) {
+                VStack(alignment: .leading, spacing: 8) {
+                    SecureField("lin_api_…", text: $keyDraft)
+                        .dsFont(.mono)
+                        .focused($keyFieldFocused)
+                        .panelField(focused: keyFieldFocused)
+                    HStack(spacing: 8) {
                         Button("Save & Test") { Task { await saveAndTest() } }
+                            .buttonStyle(ActionButtonStyle(tier: .secondary))
                             .disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty || checking)
                         if linear.apiKey != nil {
-                            Button("Remove Key", role: .destructive) {
+                            Button("Remove Key") {
                                 linear.removeKey()
                                 keyDraft = ""
                                 checkResult = nil
                             }
+                            .buttonStyle(ActionButtonStyle(tier: .secondary, tint: Theme.redText))
                         }
                         Spacer()
+                        Button("Open Linear API settings") {
+                            LinearOpener.open(url: "https://linear.app/settings/account/security")
+                        }
+                        .buttonStyle(.link)
+                        .dsFont(.meta)
                     }
-                    Button("Open Linear API settings") {
-                        LinearOpener.open(url: "https://linear.app/settings/account/security")
-                    }
-                    .buttonStyle(.link)
-                    .uiFont(.caption)
                 }
-                if let checkResult {
-                    Label(checkResult, systemImage: checkOK ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                        .foregroundStyle(checkOK ? .green : .red)
-                }
-            } header: {
-                SettingsHeader(.linear)
-            } footer: {
-                Text("Signs in through Linear's MCP server (mcp.linear.app) in your browser: no API key to create. "
-                     + "Linear's MCP server can't archive, so deleting a card cancels its issue; an API key archives it. "
-                     + "The sign-in is used over an API key when both are set. Both are saved on this Mac in a file only you can read, so updates keep them.")
-                .uiFont(.caption)
-                .foregroundStyle(.secondary)
+                .padding(.top, 6)
+            } label: {
+                Text("Use a personal API key instead")
+                    .dsFont(.body)
+                    .foregroundStyle(Theme.text)
             }
 
-            GrafanaSettingsSection()
+            if let checkResult {
+                Label(checkResult, systemImage: checkOK ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                    .dsFont(.meta)
+                    .foregroundStyle(checkOK ? Theme.green : Theme.redText)
+            }
+        }
+    }
 
-            Section {
+    // MARK: - Links
+
+    private var linksSection: some View {
+        SettingsCard(
+            section: .links,
+            footer: [
+                "⌘V or ⌘N with a GitHub PR link a session already has opens that session: its chat in Clawban, "
+                    + "or its thread in T3 Code (Rex for Rex agents). Any other PR link goes to ⌘K.",
+                prTarget == PROpener.Target.custom.rawValue
+                    ? "Placeholders: {owner} {repo} {number} {url} (URL-encoded). Falls back to GitHub if nothing handles the link."
+                    : "Review and Open use the pull request app above. Right-click a PR for \"Open on GitHub\".",
+                linearTarget == LinearOpener.Target.donzo.rawValue
+                    ? "Tickets Donzo tracks open as that task; anything else opens in the Linear app if installed, otherwise the browser."
+                    : "Linear tickets, projects and PR reviews open in the Linear desktop app when installed, falling back to the browser.",
+            ].joined(separator: "\n")
+        ) {
+            SettingsLabeledRow(label: "Pasted PR links open") {
                 Picker("Pasted PR links open", selection: $sessionLinkTarget) {
                     Text("In Clawban").tag(SessionLinkTarget.clawban.rawValue)
                     Text("In T3 Code / Rex").tag(SessionLinkTarget.agentApp.rawValue)
                 }
+                .labelsHidden()
+                .frame(width: 210)
+            }
+
+            SettingsLabeledRow(label: "Pull requests (Review, Open)") {
                 Picker("Pull requests (Review, Open)", selection: $prTarget) {
                     Text(LinearOpener.linearAppInstalled ? "Linear app" : "Linear app (not installed)")
                         .tag(PROpener.Target.linearApp.rawValue)
@@ -135,10 +244,21 @@ struct SettingsView: View {
                         .tag(PROpener.Target.donzoCode.rawValue)
                     Text("Custom…").tag(PROpener.Target.custom.rawValue)
                 }
-                if prTarget == PROpener.Target.custom.rawValue {
-                    TextField("URL template", text: $prTemplate, prompt: Text("myapp://pr/{owner}/{repo}/{number}"))
-                        .font(.system(.body, design: .monospaced))
+                .labelsHidden()
+                .frame(width: 210)
+            }
+
+            if prTarget == PROpener.Target.custom.rawValue {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("URL template").dsFont(.meta).foregroundStyle(Theme.textDim)
+                    TextField("myapp://pr/{owner}/{repo}/{number}", text: $prTemplate)
+                        .dsFont(.mono)
+                        .focused($templateFieldFocused)
+                        .panelField(focused: templateFieldFocused)
                 }
+            }
+
+            SettingsLabeledRow(label: "Linear links") {
                 Picker("Linear links", selection: $linearTarget) {
                     Text(LinearOpener.linearAppInstalled ? "Linear app" : "Linear app (not installed)")
                         .tag(LinearOpener.Target.linearApp.rawValue)
@@ -146,158 +266,135 @@ struct SettingsView: View {
                         .tag(LinearOpener.Target.donzo.rawValue)
                     Text("Browser").tag(LinearOpener.Target.browser.rawValue)
                 }
-            } header: {
-                SettingsHeader(.links)
-            } footer: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("⌘V or ⌘N with a GitHub PR link a session already has opens that session: its chat in Clawban, "
-                         + "or its thread in T3 Code (Rex for Rex agents). Any other PR link goes to ⌘K.")
-                    Text(prTarget == PROpener.Target.custom.rawValue
-                         ? "Placeholders: {owner} {repo} {number} {url} (URL-encoded). Falls back to GitHub if nothing handles the link."
-                         : "Review and Open use the pull request app above. Right-click a PR for \"Open on GitHub\".")
-                    Text(linearTarget == LinearOpener.Target.donzo.rawValue
-                         ? "Tickets Donzo tracks open as that task; anything else opens in the Linear app if installed, otherwise the browser."
-                         : "Linear tickets, projects and PR reviews open in the Linear desktop app when installed, falling back to the browser.")
+                .labelsHidden()
+                .frame(width: 210)
+            }
+        }
+    }
+
+    // MARK: - Captain & Daily
+
+    private var mateInstructionsSection: some View {
+        SettingsCard(
+            section: .mateInstructions,
+            title: "Captain instructions (all boards)",
+            footer: "Standing instructions every board's captain follows, e.g. \"Once an agent is done and has a PR, make sure it is "
+                + "green, my PR bot has commented and no comments are left open.\" Each board can add its own in Board Settings. "
+                + "The captain re-reads them with every status check."
+        ) {
+            TextEditor(text: $mateInstructions)
+                .dsFont(.body)
+                .frame(minHeight: 96)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
+        }
+    }
+
+    private var dueTodaySection: some View {
+        SettingsCard(
+            section: .dueToday,
+            footer: rexEnabled
+                ? "A board of the open Linear tickets assigned to you that are due today, made new each day and topped up as "
+                  + "tickets come due. The instructions tell its captain how to triage and run the day. It inherits the agent workspace "
+                  + "of your last Due Today board (or your Misc board) so the captain can start."
+                : "A board of the open Linear tickets assigned to you that are due today, made new each day and topped up as "
+                  + "tickets come due. The instructions tell its captain how to triage and run the day. It takes the T3 project "
+                  + "of your last Due Today board (or your Misc board) so the captain can start."
+        ) {
+            Toggle("Build it automatically each day", isOn: $dueAuto).dsFont(.body)
+            Toggle("Include overdue tickets", isOn: $dueOverdue).dsFont(.body)
+            Toggle("Start a captain on it (when instructions are set)", isOn: $dueMate).dsFont(.body)
+            TextEditor(text: $dueInstructions)
+                .dsFont(.body)
+                .frame(minHeight: 84)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
+            HStack(spacing: 8) {
+                Button(dueToday.isRunning ? "Building…" : "Build Today's Board Now") {
+                    Task { _ = try? await dueToday.run(overdue: dueOverdue) }
                 }
-                .uiFont(.caption).foregroundStyle(.secondary)
-            }
-
-            Section {
-                TextEditor(text: $mateInstructions)
-                    .uiFont(size: 12)
-                    .frame(minHeight: 90)
-                    .scrollContentBackground(.hidden)
-                    .padding(4)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-            } header: {
-                SettingsHeader(.mateInstructions, title: "Captain instructions (all boards)")
-            } footer: {
-                Text("Standing instructions every board's captain follows, e.g. \"Once an agent is done and has a PR, make sure it is "
-                     + "green, my PR bot has commented and no comments are left open.\" Each board can add its own in Board Settings. "
-                     + "The captain re-reads them with every status check.")
-                    .uiFont(.caption).foregroundStyle(.secondary)
-            }
-
-            Section {
-                Toggle("Build it automatically each day", isOn: $dueAuto)
-                Toggle("Include overdue tickets", isOn: $dueOverdue)
-                Toggle("Start a captain on it (when instructions are set)", isOn: $dueMate)
-                TextEditor(text: $dueInstructions)
-                    .uiFont(size: 12)
-                    .frame(minHeight: 80)
-                    .scrollContentBackground(.hidden)
-                    .padding(4)
-                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                HStack {
-                    Button(dueToday.isRunning ? "Building…" : "Build Today's Board Now") {
-                        Task { _ = try? await dueToday.run(overdue: dueOverdue) }
-                    }
-                    .disabled(dueToday.isRunning)
-                    if let text = dueToday.lastError ?? dueToday.lastOutcome {
-                        Text(text).uiFont(.caption)
-                            .foregroundStyle(dueToday.lastError == nil ? Color.secondary : Color.red)
-                    }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
+                .disabled(dueToday.isRunning)
+                if let text = dueToday.lastError ?? dueToday.lastOutcome {
+                    Text(text)
+                        .dsFont(.meta)
+                        .foregroundStyle(dueToday.lastError == nil ? Theme.textDim : Theme.redText)
                 }
-            } header: {
-                SettingsHeader(.dueToday)
-            } footer: {
-                Text(rexEnabled
-                     ? "A board of the open Linear tickets assigned to you that are due today, made new each day and topped up as "
-                       + "tickets come due. The instructions tell its captain how to triage and run the day. It inherits the agent workspace "
-                       + "of your last Due Today board (or your Misc board) so the captain can start."
-                     : "A board of the open Linear tickets assigned to you that are due today, made new each day and topped up as "
-                       + "tickets come due. The instructions tell its captain how to triage and run the day. It takes the T3 project "
-                       + "of your last Due Today board (or your Misc board) so the captain can start.")
-                    .uiFont(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
 
-            RexSettingsSection()
+    // MARK: - T3 Code
 
-            if RexSettingsSection.shouldCollapseT3Section(t3Installed: T3Client.isInstalled, rexEnabled: rexEnabled) {
-                Section {
-                    DisclosureGroup("T3 Code (not installed)", isExpanded: $showCollapsedT3) {
+    @ViewBuilder
+    private var t3Section: some View {
+        if RexSettingsSection.shouldCollapseT3Section(t3Installed: T3Client.isInstalled, rexEnabled: rexEnabled) {
+            SettingsCard(section: .t3) {
+                DisclosureGroup("T3 Code (not installed)", isExpanded: $showCollapsedT3) {
+                    VStack(alignment: .leading, spacing: 10) {
                         t3SectionContent
                     }
-                } header: {
-                    SettingsHeader(.t3)
+                    .padding(.top, 6)
                 }
-            } else {
-                Section {
-                    t3SectionContent
-                } header: {
-                    SettingsHeader(.t3)
-                }
-
-                ModelSettingsSection()
+                .dsFont(.body)
             }
-            UpdatesSettingsSection()
-            NotificationSettingsSection()
-            GettingStartedSettingsSection()
-
-            mcpSection
-
-            Section {
-                Toggle("Log performance timings", isOn: $perfTimings)
-                    .onChange(of: perfTimings) { _, on in PerfTimings.configure(enabled: on) }
-            } header: {
-                SettingsHeader(.diagnostics)
-            } footer: {
-                Text("Times board switches and the captain panel. Written to ~/Library/Logs/Clawban/perf.log: timings and card "
-                     + "counts only, no card text.")
-                    .uiFont(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-        .frame(width: 520, height: 600)
-        .onAppear {
-            keyDraft = linear.apiKey ?? ""
-            showKey = linear.apiKey != nil
-        }
-        .task { t3ProjectCount = await Task.detached { T3Client.isInstalled ? T3Client.projects().count : 0 }.value }
-        .task {
-            if T3Client.isInstalled || !rexEnabled {
-                await agents.refreshT3Control()
+        } else {
+            SettingsCard(section: .t3) {
+                t3SectionContent
             }
         }
     }
 
     @ViewBuilder
     private var t3SectionContent: some View {
-        LabeledContent("CLI") {
-            Text(T3Client.isInstalled ? "~/.t3/bin/t3" : "Not found").foregroundStyle(.secondary)
+        SettingsLabeledRow(label: "CLI") {
+            MonoBadge(text: T3Client.isInstalled ? "~/.t3/bin/t3" : "Not found")
         }
-        LabeledContent("Projects") { Text("\(t3ProjectCount)").foregroundStyle(.secondary) }
-        LabeledContent("Status") {
+        SettingsLabeledRow(label: "Projects") {
+            MonoBadge(text: "\(t3ProjectCount)")
+        }
+        SettingsLabeledRow(label: "Status") {
             Text(!T3Client.isInstalled ? "Not installed"
                  : agents.t3Reachable == false ? "Not reachable — is T3 Code running?" : "OK")
-                .foregroundStyle(.secondary)
+                .dsFont(.meta, weight: .medium)
+                .foregroundStyle(!T3Client.isInstalled || agents.t3Reachable == false ? Theme.amberText : Theme.green)
         }
-        LabeledContent("Thread control") {
+        SettingsCardDivider()
+        SettingsLabeledRow(label: "Thread control") {
             HStack(spacing: 8) {
-                if t3Connecting { ProgressView().controlSize(.small) }
+                if t3Connecting { Spinner(color: Theme.textDim, size: 11) }
                 Text(!T3Client.isInstalled ? "Unavailable" : (agents.t3Control?.label ?? "Checking…"))
-                    .foregroundStyle(T3Client.isInstalled && agents.t3Control == .connected ? .green : .secondary)
+                    .dsFont(.meta, weight: .medium)
+                    .foregroundStyle(T3Client.isInstalled && agents.t3Control == .connected ? Theme.green : Theme.textDim)
                 if case .rejected? = agents.t3Control {
-                    Button("Reconnect") { Task { await connectT3() } }.disabled(t3Connecting)
+                    Button("Reconnect") { Task { await connectT3() } }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
+                        .disabled(t3Connecting)
                 }
                 if T3Server.hasToken {
                     Button("Disconnect") {
                         T3Server.disconnect()
                         Task { await agents.refreshT3Control() }
                     }
+                    .buttonStyle(ActionButtonStyle(tier: .secondary, tint: Theme.redText))
                 } else {
                     Button("Connect") { Task { await connectT3() } }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                         .disabled(t3Connecting || !T3Client.isInstalled)
                 }
             }
         }
         if let t3ConnectError {
-            Text(t3ConnectError).uiFont(.caption).foregroundStyle(.red)
+            Text(t3ConnectError).dsFont(.meta).foregroundStyle(Theme.redText)
         }
         Text("Thread control lets Clawban settle T3 threads. It uses a T3 session limited to reading and "
              + "operating threads. Disconnect forgets it here; revoke it in T3 or with `t3 auth session revoke`.")
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .dsFont(.meta)
+            .foregroundStyle(Theme.textDim)
     }
 
     private func connectT3() async {
@@ -306,46 +403,65 @@ struct SettingsView: View {
         t3Connecting = false
     }
 
+    // MARK: - MCP
+
     private var bridge: String { LocalAPIServer.bridgePath }
 
-    @ViewBuilder
     private var mcpSection: some View {
-        Section {
-            LabeledContent("Bridge") {
-                Text(bridge).uiFont(.caption) { $0.monospaced() }.foregroundStyle(.secondary)
-                    .textSelection(.enabled).lineLimit(2).truncationMode(.middle)
+        SettingsCard(section: .mcp, footer: mcpFooter) {
+            SettingsLabeledRow(label: "Bridge") {
+                Text(bridge)
+                    .dsFont(.mono)
+                    .foregroundStyle(Theme.textDim)
+                    .textSelection(.enabled)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
             }
-            LabeledContent("Local server") {
+            SettingsLabeledRow(label: "Local server") {
                 if api.isRunning, let port = api.port {
-                    Label("Running on 127.0.0.1:\(String(port)) · \(api.callCount) call(s)", systemImage: "circle.fill")
-                        .foregroundStyle(.green)
+                    HStack(spacing: 6) {
+                        StatusDot(color: Theme.green, size: 7)
+                        Text("127.0.0.1:\(String(port)) · \(api.callCount) call(s)")
+                            .dsFont(.mono)
+                            .foregroundStyle(Theme.green)
+                    }
                 } else {
-                    Label(api.lastError ?? "Not running", systemImage: "circle").foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        StatusDot(color: Theme.textFaint, size: 7)
+                        Text(api.lastError ?? "Not running")
+                            .dsFont(.meta)
+                            .foregroundStyle(Theme.textDim)
+                    }
                 }
             }
-            HStack {
+            SettingsCardDivider()
+            HStack(spacing: 8) {
                 Button("Add to T3 Code / Claude Code") { register() }
+                    .buttonStyle(ActionButtonStyle(tier: .primary))
                     .disabled(registering || MCPSetup.claudePath() == nil)
                 Spacer()
-                if registering { ProgressView().controlSize(.small) }
+                if registering { Spinner(color: Theme.textDim, size: 11) }
             }
             if rexEnabled {
                 HStack(spacing: 8) {
                     Button("Add to Codex") { registerCodexMCP() }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                         .disabled(registeringRexMCP)
                         .accessibilityLabel("Add Clawban MCP server to Codex config")
                     Button("Add to Antigravity (agy)") { registerAntigravityMCP() }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                         .disabled(registeringRexMCP)
                         .accessibilityLabel("Add Clawban MCP server to Antigravity config")
                     Spacer()
-                    if registeringRexMCP { ProgressView().controlSize(.small) }
+                    if registeringRexMCP { Spinner(color: Theme.textDim, size: 11) }
                 }
                 ForEach(Array(rexMCPSteps.enumerated()), id: \.offset) { _, step in
                     VStack(alignment: .leading, spacing: 2) {
                         Label(step.label, systemImage: step.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                            .foregroundStyle(step.ok ? .green : .red)
+                            .dsFont(.meta)
+                            .foregroundStyle(step.ok ? Theme.green : Theme.redText)
                         if !step.output.isEmpty {
-                            Text(step.output).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                            Text(step.output).dsFont(.mono).foregroundStyle(Theme.textDim).textSelection(.enabled)
                         }
                     }
                 }
@@ -353,20 +469,30 @@ struct SettingsView: View {
             ForEach(Array(registerSteps.enumerated()), id: \.offset) { _, step in
                 VStack(alignment: .leading, spacing: 2) {
                     Label(step.label, systemImage: step.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                        .foregroundStyle(step.ok ? .green : .red)
+                        .dsFont(.meta)
+                        .foregroundStyle(step.ok ? Theme.green : Theme.redText)
                     if !step.output.isEmpty {
-                        Text(step.output).uiFont(.caption) { $0.monospaced() }.foregroundStyle(.secondary).textSelection(.enabled)
+                        Text(step.output).dsFont(.mono).foregroundStyle(Theme.textDim).textSelection(.enabled)
                     }
                 }
             }
+            SettingsCardDivider()
             snippet("Codex (~/.codex/config.toml)", MCPSetup.codexSnippet(bridge: bridge))
             snippet("Other MCP clients (JSON)", MCPSetup.jsonSnippet(bridge: bridge))
-        } header: {
-            SettingsHeader(.mcp)
-        } footer: {
-            Text(mcpFooter)
-                .uiFont(.caption)
-                .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: - Diagnostics
+
+    private var diagnosticsSection: some View {
+        SettingsCard(
+            section: .diagnostics,
+            footer: "Times board switches and the captain panel. Written to ~/Library/Logs/Clawban/perf.log: timings and card "
+                + "counts only, no card text."
+        ) {
+            Toggle("Log performance timings", isOn: $perfTimings)
+                .dsFont(.body)
+                .onChange(of: perfTimings) { _, on in PerfTimings.configure(enabled: on) }
         }
     }
 
@@ -380,20 +506,24 @@ struct SettingsView: View {
     }
 
     private func snippet(_ title: String, _ text: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text(title).uiFont(.caption).foregroundStyle(.secondary)
+                Text(title).dsFont(.meta, weight: .semibold).foregroundStyle(Theme.textDim)
                 Spacer()
                 Button("Copy") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(text, forType: .string)
                 }
-                .controlSize(.small)
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
             }
-            Text(text).uiFont(.caption) { $0.monospaced() }.textSelection(.enabled)
+            Text(text)
+                .dsFont(.mono)
+                .foregroundStyle(Theme.codeForeground)
+                .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(6)
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 5))
+                .padding(8)
+                .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
         }
     }
 
@@ -461,6 +591,141 @@ struct SettingsView: View {
     }
 }
 
+/// Linear-style 2-pane Settings shell: left category rail (~190pt scaled) + right detail pane with 36pt header.
+private struct SettingsShell<Detail: View>: View {
+    @Environment(\.uiTextScale) private var textScale
+    @Binding var selectedCategory: SettingsCategory
+    var nav: SettingsNav
+    var jump: (SettingsSection, ScrollViewProxy) -> Void
+    var onAppearTarget: (ScrollViewProxy) -> Void
+    @ViewBuilder var detailContent: (SettingsCategory) -> Detail
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            HStack(spacing: 0) {
+                leftRail(proxy)
+                Rectangle()
+                    .fill(Theme.hairline)
+                    .frame(width: 1)
+                rightPane
+            }
+            .onAppear { onAppearTarget(proxy) }
+            .onChange(of: SettingsTarget.shared.section) { onAppearTarget(proxy) }
+        }
+    }
+
+    private func leftRail(_ proxy: ScrollViewProxy) -> some View {
+        let railWidth = UIZoom.scaled(198, by: textScale)
+        return VStack(alignment: .leading, spacing: 0) {
+            SettingsFinder { section in
+                jump(section, proxy)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 12)
+            .padding(.bottom, 10)
+
+            Rectangle()
+                .fill(Theme.hairline)
+                .frame(height: 1)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("SETTINGS")
+                        .tracking(0.6)
+                        .dsFont(.micro)
+                        .foregroundStyle(Theme.sidebarMuted)
+                        .padding(.horizontal, 8)
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
+
+                    ForEach(SettingsCategory.allCases) { category in
+                        SettingsRailRow(
+                            category: category,
+                            selected: selectedCategory == category,
+                            flashing: nav.flash.map { SettingsCategory.category(for: $0) == category } ?? false
+                        ) {
+                            selectedCategory = category
+                        }
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 12)
+            }
+        }
+        .frame(width: railWidth)
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .background(Theme.sidebar)
+    }
+
+    private var rightPane: some View {
+        VStack(spacing: 0) {
+            WorkspaceHeader {
+                HStack(spacing: 8) {
+                    Image(systemName: selectedCategory.symbol)
+                        .dsFont(.body, weight: .semibold)
+                        .foregroundStyle(Theme.textDim)
+                    Text(selectedCategory.title)
+                        .dsFont(.title)
+                        .foregroundStyle(Theme.text)
+                }
+            } trailing: {
+                Text(selectedCategory.subtitle)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textFaint)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    detailContent(selectedCategory)
+                }
+                .padding(18)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .background(Theme.canvas)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct SettingsRailRow: View {
+    var category: SettingsCategory
+    var selected: Bool
+    var flashing: Bool
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: category.symbol)
+                    .dsFont(.meta, weight: selected ? .semibold : .regular)
+                    .foregroundStyle(selected ? Theme.sidebarText : Theme.sidebarMuted)
+                    .frame(width: 16)
+                Text(category.title)
+                    .dsFont(.body, weight: selected ? .semibold : .regular)
+                    .foregroundStyle(selected ? Theme.sidebarText : Theme.sidebarMuted)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                selected ? Theme.selectionFill : (hovering ? Theme.sidebarRowHover : .clear),
+                in: RoundedRectangle(cornerRadius: DS.Radius.md)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.Radius.md)
+                    .strokeBorder(flashing ? Theme.focusRing : (selected ? Theme.selectionBorder : .clear), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+    }
+}
+
 struct MenuBarView: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
@@ -492,10 +757,11 @@ struct MenuBarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Quick add").uiFont(.headline)
+            Text("Quick add").dsFont(.title)
             HStack {
                 TextField("New card…", text: $title)
-                    .textFieldStyle(.roundedBorder)
+                    .dsFont(.body)
+                    .panelField()
                     .onSubmit(add)
                 Picker("", selection: Binding(get: { targetBoard?.id.uuidString ?? "" }, set: { quickAddBoard = $0 })) {
                     ForEach(store.boards) { b in quickAddLabel(b).tag(b.id.uuidString) }
@@ -503,13 +769,13 @@ struct MenuBarView: View {
                 .labelsHidden()
                 .frame(width: 120)
             }
-            if let added { Text(added).uiFont(.caption).foregroundStyle(.secondary) }
+            if let added { Text(added).dsFont(.meta).foregroundStyle(Theme.textDim) }
 
             let agentCards = store.agentCardsInFlight
                 .sorted { (store.needsUser($0) ? 0 : 1) < (store.needsUser($1) ? 0 : 1) }
             if !agentCards.isEmpty {
-                Divider()
-                Text("Agents").uiFont(.headline)
+                SettingsCardDivider()
+                Text("Agents").dsFont(.title)
                 ForEach(agentCards) { card in
                     Button {
                         Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
@@ -517,10 +783,10 @@ struct MenuBarView: View {
                         HStack {
                             let yourTurn = store.awaitsUser(card)
                             Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
-                                .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
-                            Text(card.title).lineLimit(1)
+                                .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? Theme.textDim)
+                            Text(card.title).dsFont(.body).lineLimit(1)
                             Spacer()
-                            Text(card.agent?.displayState(awaitingUser: yourTurn) ?? "").uiFont(.caption).foregroundStyle(.secondary)
+                            Text(card.agent?.displayState(awaitingUser: yourTurn) ?? "").dsFont(.meta).foregroundStyle(Theme.textDim)
                         }
                         .contentShape(Rectangle())
                     }
@@ -528,14 +794,16 @@ struct MenuBarView: View {
                 }
             }
 
-            Divider()
+            SettingsCardDivider()
             HStack {
                 Button("Open Clawban") {
                     openWindow(id: "main")
                     NSApp.activate()
                 }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
                 Spacer()
                 Button("Quit") { NSApp.terminate(nil) }
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
             }
         }
         .padding(14)

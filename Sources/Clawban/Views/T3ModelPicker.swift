@@ -45,10 +45,19 @@ struct ModelSettingsSection: View {
     }
 
     var body: some View {
-        Section {
-            T3ModelPicker(title: "Default", unset: "Automatic", providers: providers, selection: Binding(
-                get: { provider.isEmpty || model.isEmpty ? nil : T3ModelChoice(provider: provider, model: model) },
-                set: { provider = $0?.provider ?? ""; model = $0?.model ?? "" }))
+        SettingsCard(
+            section: .models,
+            footer: "For threads Clawban starts from now on; running threads keep their model. Automatic uses the T3 "
+                + "project's default model, then the model last used in that project. A board can have its own models "
+                + "in Board Settings."
+        ) {
+            SettingsLabeledRow(label: "Default") {
+                T3ModelPicker(title: "Default", unset: "Automatic", providers: providers, selection: Binding(
+                    get: { provider.isEmpty || model.isEmpty ? nil : T3ModelChoice(provider: provider, model: model) },
+                    set: { provider = $0?.provider ?? ""; model = $0?.model ?? "" }))
+                .labelsHidden()
+                .frame(maxWidth: 240)
+            }
             rolePicker(.mate, $mate)
             rolePicker(.minion, $minion)
             rolePicker(.agent, $agent)
@@ -56,22 +65,21 @@ struct ModelSettingsSection: View {
                                                 t3Installed: T3Client.isInstalled,
                                                 rexEnabled: rexEnabled) {
                 Text("Couldn't find any models in T3 Code. Open T3 Code and enable a provider there.")
-                    .dsFont(.meta).foregroundStyle(Theme.amberText)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.amberText)
             }
-            Text("For threads Clawban starts from now on; running threads keep their model. Automatic uses the T3 "
-                 + "project's default model, then the model last used in that project. A board can have its own models "
-                 + "in Board Settings.")
-                .dsFont(.meta).foregroundStyle(Theme.textDim)
-        } header: {
-            SettingsHeader(.models)
         }
         .onAppear { providers = T3Client.isInstalled ? T3Models.load() : [] }
     }
 
     private func rolePicker(_ role: T3ThreadRole, _ value: Binding<String>) -> some View {
-        T3ModelPicker(title: role.label, unset: "Same as default", providers: providers, selection: Binding(
-            get: { T3ModelChoice(stored: value.wrappedValue) },
-            set: { value.wrappedValue = $0?.stored ?? "" }))
+        SettingsLabeledRow(label: role.label) {
+            T3ModelPicker(title: role.label, unset: "Same as default", providers: providers, selection: Binding(
+                get: { T3ModelChoice(stored: value.wrappedValue) },
+                set: { value.wrappedValue = $0?.stored ?? "" }))
+            .labelsHidden()
+            .frame(maxWidth: 240)
+        }
     }
 }
 

@@ -25,7 +25,7 @@ struct T3ProjectPicker: View {
                 MenuChevron()
             }
         }
-        .buttonStyle(CardButtonStyle())
+        .buttonStyle(ActionButtonStyle(tier: .secondary))
     }
 
     static func abbreviate(_ path: String) -> String {
@@ -134,29 +134,29 @@ struct QuickTaskSheet: View {
         return !matches.isEmpty
     }
 
+    @ViewBuilder
+    private var modeSwitcher: some View {
+        if columnID == nil {
+            Picker("New", selection: $item) {
+                ForEach(NewItem.allCases) { choice in
+                    Text(choice == .session ? (selectedRuntime == .rex ? "Rex Session" : "T3 Session") : choice.rawValue)
+                        .tag(choice)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        }
+    }
+
     var body: some View {
         // The session's state lives out here, so a look at the board form doesn't lose the prompt or its images.
-        VStack(spacing: 0) {
-            // A column's "New T3 Session…" is only ever about that column.
-            if columnID == nil {
-                Picker("New", selection: $item) {
-                    ForEach(NewItem.allCases) { choice in
-                        Text(choice == .session ? (selectedRuntime == .rex ? "Rex Session" : "T3 Session") : choice.rawValue)
-                            .tag(choice)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .padding(.top, 14)
-            }
+        Group {
             switch item {
             case .session: sessionForm
-            case .board: BoardSettingsSheet(existing: nil)
+            case .board: BoardSettingsSheet(existing: nil, headerAccessory: columnID == nil ? AnyView(modeSwitcher) : nil)
             }
         }
-        // The board form keeps the system sheet background, as in New Board.
-        .background(item == .session ? Theme.column : Color.clear)
         .task {
             let board = store.board(boardID)
             selectedRuntime = RuntimeRegistry.interactiveRuntime(for: board)
@@ -232,106 +232,131 @@ struct QuickTaskSheet: View {
     }
 
     private var sessionForm: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 8) {
-                SheetHeader(
-                    title: selectedRuntime == .rex ? "New Rex Session" : "New T3 Session",
-                    systemImage: "bolt.fill",
-                    subtitle: selectedRuntime == .rex
-                        ? "Start a coding agent in Rex. Say what you want done, and it works in its own "
-                            + "worktree and gets a card on this board."
-                        : "Start a coding agent in T3 Code. Say what you want done, and it works in its own "
-                            + "branch and gets a card on this board."
-                )
-                Spacer()
-                if selectedRuntime == .t3, let board = store.board(boardID) {
-                    Text(ThreadTitle.prefix(board: board.name).trimmingCharacters(in: .whitespaces))
-                        .uiFont(size: 11).foregroundStyle(Theme.textFaint)
-                        .help("New threads are titled with the board so they stand out in T3 Code")
-                }
-            }
-            if rexEnabled && T3Client.isInstalled && store.board(boardID)?.hasAgentWorkspace != true {
-                Picker("Runtime", selection: $selectedRuntime) {
-                    Text("T3 Code").tag(AgentRuntimeKind.t3)
-                    Text("Rex").tag(AgentRuntimeKind.rex)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 200)
-                .accessibilityLabel("Session runtime")
-            }
-            composer
-                .overlay(alignment: .topLeading) {
+        SheetChrome(
+            title: selectedRuntime == .rex ? "New Rex Session" : "New T3 Session",
+            systemImage: "bolt.fill",
+            subtitle: selectedRuntime == .rex
+                ? "Start a coding agent in Rex. Works in its own worktree and gets a card on this board."
+                : "Start a coding agent in T3 Code. Works in its own branch and gets a card on this board.",
+            cancelTitle: "Cancel",
+            cancelShortcut: listOpen ? nil : .cancelAction,
+            onCancel: { dismiss() },
+            primaryTitle: pastedSession != nil ? "Open Session" : "Start Session ⌘⏎",
+            primaryDisabled: !canStart && pastedSession == nil,
+            primaryShortcut: KeyboardShortcut(.return, modifiers: .command),
+            primaryHelp: pastedSession != nil ? "Open the session that has this PR (⏎ or ⌘↩)" : "Start Session (⏎ or ⌘↩)",
+            onPrimary: start
+        ) {
+            modeSwitcher
+        } body: {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if rexEnabled && T3Client.isInstalled && store.board(boardID)?.hasAgentWorkspace != true {
+                        Picker("Runtime", selection: $selectedRuntime) {
+                            Text("T3 Code").tag(AgentRuntimeKind.t3)
+                            Text("Rex").tag(AgentRuntimeKind.rex)
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(width: 200)
+                        .accessibilityLabel("Session runtime")
+                    }
+
+                    composer
+
                     if listOpen {
                         skillList
-                            .offset(y: composerBoxHeight + 4)
                     }
+
+                    if !visibleSuggestions.isEmpty {
+                        suggestionBanner
+                    }
+
+                    // 11pt mono workspace / worktree / hands-off status rail + controls
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 6) {
+                            MonoBadge(
+                                text: selectedRuntime == .rex
+                                    ? (rexLink?.repoTitle ?? "no repo")
+                                    : (link?.projectTitle ?? "no project"),
+                                tint: effectiveWorkspaceRoot == nil ? Theme.amberText : nil
+                            )
+                            MonoBadge(text: useWorktree ? "worktree:\(effectiveBaseBranch)" : "in-place")
+                            MonoBadge(text: handsOff ? "hands-off" : "captain-managed")
+                            Spacer(minLength: 4)
+                            if !skills.isEmpty {
+                                Text("/ · \(skills.count) skills")
+                                    .dsFont(.mono)
+                                    .foregroundStyle(Theme.textFaint)
+                            }
+                        }
+
+                        SettingsCardDivider()
+
+                        if selectedRuntime == .rex {
+                            rexControls
+                        } else {
+                            HStack(spacing: 8) {
+                                Text("Project").dsFont(.meta).foregroundStyle(Theme.textDim)
+                                T3ProjectPicker(selected: link, projects: { projects }) { pick($0) }
+                                Spacer()
+                                if let board = store.board(boardID) {
+                                    MonoBadge(text: ThreadTitle.prefix(board: board.name).trimmingCharacters(in: .whitespaces))
+                                        .help("New threads are titled with the board so they stand out in T3 Code")
+                                }
+                            }
+                            if projects.isEmpty {
+                                Text(T3Client.isInstalled ? "No T3 Code projects found. Add the repo in T3 Code first."
+                                                          : "T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
+                                    .dsFont(.meta).foregroundStyle(Theme.amberText)
+                            }
+                        }
+
+                        SettingsCardDivider()
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            Toggle("Work in a new worktree off \(effectiveBaseBranch)", isOn: $useWorktree)
+                                .toggleStyle(.checkbox)
+                                .dsFont(.body)
+                            Toggle("Captain hands-off — the board's captain leaves this card alone", isOn: $handsOff)
+                                .toggleStyle(.checkbox)
+                                .dsFont(.body)
+                            if linear.isConfigured, let ref = linkableRef {
+                                Toggle("Link this card to \(ref)", isOn: $linkTicket)
+                                    .toggleStyle(.checkbox)
+                                    .dsFont(.body)
+                                    .help(store.board(boardID)?.isLinear == true
+                                          ? "The card syncs with \(ref) instead of creating a new ticket"
+                                          : "Attach \(ref) to the card for reference")
+                            }
+                            if store.board(boardID)?.isLinear == true && !linking {
+                                CreateTicketToggle(isOn: createTicket)
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .background(Theme.column, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
+
+                    labelsRow
                 }
-                .zIndex(1)
-            if !visibleSuggestions.isEmpty {
-                suggestionBanner
+                .padding(16)
             }
-            if selectedRuntime == .rex {
-                rexControls
-            } else {
-                HStack(spacing: 8) {
-                    Text("Project").uiFont(size: 12).foregroundStyle(Theme.textDim)
-                    T3ProjectPicker(selected: link, projects: { projects }) { pick($0) }
-                    Spacer()
-                    Text(skills.isEmpty ? "" : "/ for \(skills.count) skills & commands")
-                        .uiFont(size: 11).foregroundStyle(Theme.textFaint)
-                }
-                if projects.isEmpty {
-                    Text(T3Client.isInstalled ? "No T3 Code projects found. Add the repo in T3 Code first."
-                                              : "T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
-                        .uiFont(size: 11.5).foregroundStyle(Theme.amber)
-                }
-            }
-            Toggle("Work in a new worktree off \(effectiveBaseBranch)", isOn: $useWorktree)
-                .toggleStyle(.checkbox)
-                .uiFont(size: 12)
-            Toggle("Captain hands-off — the board's captain leaves this card alone", isOn: $handsOff)
-                .toggleStyle(.checkbox)
-                .uiFont(size: 12)
-            if linear.isConfigured, let ref = linkableRef {
-                Toggle("Link this card to \(ref)", isOn: $linkTicket)
-                    .toggleStyle(.checkbox)
-                    .uiFont(size: 12)
-                    .help(store.board(boardID)?.isLinear == true
-                          ? "The card syncs with \(ref) instead of creating a new ticket"
-                          : "Attach \(ref) to the card for reference")
-            }
-            if store.board(boardID)?.isLinear == true && !linking {
-                CreateTicketToggle(isOn: createTicket)
-            }
-            labelsRow
-            HStack {
-                Text(selectedRuntime == .rex
-                     ? "⏎ start · ⇧⏎ new line · / skills."
-                     : "⏎ start · ⇧⏎ new line · / skills. The card takes the thread's title.")
-                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .buttonStyle(CardButtonStyle())
-                    .keyboardShortcut(listOpen ? nil : .cancelAction)
-                Button { start() } label: {
-                    if pastedSession != nil { Label("Open Session", systemImage: "bubble.left.fill") }
-                    else { Label("Start", systemImage: "play.fill") }
-                }
-                .buttonStyle(CardButtonStyle(prominent: true))
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!canStart && pastedSession == nil)
-                .help(pastedSession != nil ? "Open the session that has this PR (⏎ or ⌘↩)" : "Start (⏎ or ⌘↩)")
-            }
+        } footerLeading: {
+            Text(selectedRuntime == .rex
+                 ? "⏎ start · ⇧⏎ new line · / skills"
+                 : "⏎ start · ⇧⏎ new line · / skills · card takes thread title")
+                .dsFont(.meta)
+                .foregroundStyle(Theme.textFaint)
+                .lineLimit(1)
         }
-        .padding(18)
-        .frame(width: 560)
+        .frame(width: 580, height: 530)
         .overlay {
             if dropTargeted || textDropTargeted {
-                RoundedRectangle(cornerRadius: 10)
-                    .strokeBorder(Theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6]))
-                    .background(Theme.accent.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
-                    .overlay(Label("Drop files to attach", systemImage: "paperclip").foregroundStyle(Theme.accent))
+                RoundedRectangle(cornerRadius: DS.Radius.lg)
+                    .strokeBorder(Theme.focusRing, style: StrokeStyle(lineWidth: 2, dash: [6]))
+                    .background(Theme.selectionFill, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+                    .overlay(Label("Drop files to attach", systemImage: "paperclip").dsFont(.body, weight: .semibold).foregroundStyle(Theme.text))
                     .padding(8)
                     .allowsHitTesting(false)
             }
@@ -406,9 +431,9 @@ struct QuickTaskSheet: View {
             }
         }
         .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 8)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8)
-            .strokeBorder(composerFocused ? Theme.accent.opacity(0.55) : Theme.hairlineStrong, lineWidth: 0.75))
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg)
+            .strokeBorder(composerFocused ? Theme.focusRing : Theme.hairlineStrong, lineWidth: 1))
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredComposerHeight = $0 }
     }
 
@@ -419,25 +444,29 @@ struct QuickTaskSheet: View {
                     ForEach(Array(matches.enumerated()), id: \.element.id) { i, skill in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
                             Image(systemName: skill.kind == .command ? "chevron.right.square" : "sparkles")
-                                .uiFont(size: 10.5)
+                                .dsFont(.micro)
                                 .foregroundStyle(i == highlighted ? Theme.text : Theme.textFaint)
                                 .frame(width: 14)
                             Text("/\(skill.name)")
-                                .uiFont(size: 12.5, weight: .medium, design: .monospaced)
+                                .dsFont(.mono, weight: .semibold)
                                 .foregroundStyle(Theme.text)
                                 .lineLimit(1)
                                 .layoutPriority(1)
                             Text(skill.description)
-                                .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                                .dsFont(.meta).foregroundStyle(Theme.textDim)
                                 .lineLimit(1)
                             Spacer(minLength: 0)
                             if skill.source != .user {
-                                Text(skill.source.rawValue).uiFont(size: 10).foregroundStyle(Theme.textFaint)
+                                Text(skill.source.rawValue).dsFont(.micro).foregroundStyle(Theme.textFaint)
                             }
                         }
                         .padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(i == highlighted ? Theme.accent.opacity(0.28) : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 5))
+                        .background(i == highlighted ? Theme.selectionFill : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.Radius.sm)
+                                .strokeBorder(i == highlighted ? Theme.selectionBorder : .clear, lineWidth: 1)
+                        )
                         .contentShape(Rectangle())
                         .onTapGesture { choose(skill) }
                         .onHover { if $0 { highlighted = i } }
@@ -446,10 +475,10 @@ struct QuickTaskSheet: View {
                 }
                 .padding(4)
             }
-            .frame(width: 524, height: min(CGFloat(matches.count) * 26 + 8, 232))
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
-            .shadow(color: .black.opacity(Theme.shadowOpacity(0.5)), radius: 12, y: 6)
+            .frame(maxWidth: .infinity)
+            .frame(height: min(CGFloat(matches.count) * 26 + 8, 210))
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
             .onChange(of: highlighted) { _, i in
                 if matches.indices.contains(i) { proxy.scrollTo(matches[i].id) }
             }
@@ -530,14 +559,14 @@ struct QuickTaskSheet: View {
             Spacer(minLength: 4)
             if kind == .pullRequest, card.agent?.canChat == true {
                 Button { openChat(card) } label: { Label("Open Chat", systemImage: "bubble.left.fill") }
-                    .buttonStyle(CardButtonStyle(prominent: SessionLinkTarget.current == .clawban))
+                    .buttonStyle(ActionButtonStyle(tier: .secondary, tint: SessionLinkTarget.current == .clawban ? Theme.accent : nil))
                     .help("Open this session's chat here instead of starting a new one")
             }
             if let agent = card.agent, AgentOpener.canOpen(agent: agent) {
                 Button {
                     openInAgentApp(card)
                 } label: { AgentOpenLabel(runtime: agent.effectiveRuntime) }
-                .buttonStyle(CardButtonStyle(prominent: kind == .ticket || (kind == .pullRequest && SessionLinkTarget.current == .agentApp)))
+                .buttonStyle(ActionButtonStyle(tier: .secondary, tint: (kind == .ticket || (kind == .pullRequest && SessionLinkTarget.current == .agentApp)) ? Theme.accent : nil))
                 .help("Open this session in \(agent.effectiveRuntime == .rex ? "Rex" : "T3 Code") instead of starting a new one")
             }
             Button("Show Card") {
@@ -545,7 +574,7 @@ struct QuickTaskSheet: View {
                 store.selectedCardID = card.id
                 dismiss()
             }
-            .buttonStyle(CardButtonStyle())
+            .buttonStyle(ActionButtonStyle(tier: .secondary))
             .help("Show the card on its board")
         }
     }
@@ -623,7 +652,7 @@ struct QuickTaskSheet: View {
     private var rexControls: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Text("Repo").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                Text("Repo").dsFont(.meta).foregroundStyle(Theme.textDim)
                 Menu {
                     if localRepos.isEmpty {
                         Text("No registered local repositories")
@@ -640,33 +669,31 @@ struct QuickTaskSheet: View {
                     HStack(spacing: 6) {
                         RexLogo(size: 13)
                         Text(rexLink?.repoTitle ?? "Choose a repo…")
-                            .foregroundStyle(rexLink == nil ? Theme.amber : Theme.text)
+                            .foregroundStyle(rexLink == nil ? Theme.amberText : Theme.text)
                         MenuChevron()
                     }
-                    .font(.system(size: 12, weight: .medium))
+                    .dsFont(.meta, weight: .semibold)
                 }
                 .menuStyle(.borderlessButton)
                 .menuIndicator(.hidden)
                 .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                .background(Theme.ink.opacity(0.04), in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
                 .fixedSize()
                 .accessibilityLabel("Rex repository")
                 .accessibilityValue(rexLink?.repoTitle ?? "None")
 
                 Button("Choose folder…", action: chooseRexFolder)
-                    .buttonStyle(CardButtonStyle())
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
                     .accessibilityLabel("Choose local git folder")
 
                 Spacer()
-                Text(skills.isEmpty ? "" : "/ for \(skills.count) skills & commands")
-                    .font(.system(size: 11)).foregroundStyle(Theme.textFaint)
             }
             if let rexRepoError {
-                Text(rexRepoError).font(.system(size: 11)).foregroundStyle(Theme.red)
+                Text(rexRepoError).dsFont(.meta).foregroundStyle(Theme.redText)
             }
             HStack(spacing: 8) {
-                Text("CLI").font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                Text("CLI").dsFont(.meta).foregroundStyle(Theme.textDim)
                 Picker("CLI", selection: $rexCLI) {
                     ForEach(RexCLIProvider.allCases) { cli in
                         Text(cli.displayName).tag(cli)
@@ -676,16 +703,13 @@ struct QuickTaskSheet: View {
                 .frame(width: 150)
                 .accessibilityLabel("Rex CLI provider")
                 TextField("Model slug (optional)", text: $rexModel)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 12, design: .monospaced))
-                    .padding(.horizontal, 7).padding(.vertical, 4)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+                    .dsFont(.mono)
+                    .panelField(verticalPadding: 4)
                     .accessibilityLabel("Optional Rex model slug")
             }
             if !BoardSettingsLogic.isValidOptionalModelSlug(rexModel) {
                 Text("Invalid model slug. Allowed: letters, digits, ., _, :, /, - (max 80 chars).")
-                    .font(.system(size: 11)).foregroundStyle(Theme.red)
+                    .dsFont(.meta).foregroundStyle(Theme.redText)
             }
         }
     }

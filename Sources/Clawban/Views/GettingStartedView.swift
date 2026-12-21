@@ -15,6 +15,7 @@ struct GettingStartedView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openSettings) private var openSettings
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.uiTextScale) private var textScale
     @Environment(LinearSync.self) private var linear
     @AppStorage(GettingStarted.seenKey) private var seen = false
     @State private var index = 0
@@ -30,10 +31,11 @@ struct GettingStartedView: View {
                 .frame(height: 284)
                 .id(step)
                 .transition(.asymmetric(insertion: .move(edge: forward ? .trailing : .leading), removal: .opacity))
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             VStack(alignment: .leading, spacing: 10) {
-                Text(step.title).uiFont(size: 21, weight: .bold).foregroundStyle(Theme.text)
+                Text(step.title).uiFont(size: 20, weight: .semibold).foregroundStyle(Theme.text)
                 ForEach(step.lines, id: \.self) { line in
-                    Text(line).uiFont(size: 14).foregroundStyle(Theme.textDim)
+                    Text(line).dsFont(.body).foregroundStyle(Theme.textDim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if step.isSetup || step == .finish {
@@ -43,8 +45,8 @@ struct GettingStartedView: View {
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 28).padding(.top, 18)
-            Divider()
+            .padding(.horizontal, 24).padding(.top, 18)
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             footer
         }
         .frame(width: 600, height: 620)
@@ -55,9 +57,11 @@ struct GettingStartedView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 14) {
-            Button("Skip") { finish() }.buttonStyle(.plain).foregroundStyle(Theme.textDim)
+        HStack(spacing: 12) {
+            Button("Skip") { finish() }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
                 .opacity(isLast ? 0 : 1)
+                .disabled(isLast)
             Spacer()
             HStack(spacing: 7) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { i, _ in
@@ -66,11 +70,16 @@ struct GettingStartedView: View {
                 }
             }
             Spacer()
-            Button("Back") { go(-1) }.disabled(index == 0)
+            Button("Back") { go(-1) }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
+                .disabled(index == 0)
             Button(isLast ? "Done" : "Next") { isLast ? finish() : go(1) }
-                .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                .buttonStyle(ActionButtonStyle(tier: .primary))
+                .keyboardShortcut(.defaultAction)
         }
-        .padding(.horizontal, 24).padding(.vertical, 14)
+        .padding(.horizontal, 16)
+        .frame(minHeight: DS.BarHeight.sheetBar(scale: textScale))
+        .background(Theme.toolbar)
     }
 
     private func go(_ delta: Int) {
@@ -122,28 +131,33 @@ private struct TourAction: View {
         if linear.isSignedIn || linear.isConfigured {
             done(linear.isSignedIn ? "Signed in with Linear" : "Linear API key saved")
         } else {
-            HStack {
+            HStack(spacing: 8) {
                 Button(signingIn ? "Waiting for Linear in your browser…" : "Sign in with Linear") {
                     Task { await signIn() }
                 }
-                .buttonStyle(.borderedProminent).disabled(signingIn || testingKey)
-                if signingIn { ProgressView().controlSize(.small) }
+                .buttonStyle(ActionButtonStyle(tier: .primary))
+                .disabled(signingIn || testingKey)
+                if signingIn { Spinner(color: Theme.textDim, size: 11) }
                 Button("Skip for now") { onSkip() }
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
             }
-            Text("Or paste a personal API key").uiFont(.caption).foregroundStyle(Theme.textFaint).padding(.top, 2)
-            HStack {
-                SecureField("Personal API key", text: $keyDraft, prompt: Text("lin_api_…"))
-                    .textFieldStyle(.roundedBorder).frame(maxWidth: 300)
+            Text("Or paste a personal API key").dsFont(.meta).foregroundStyle(Theme.textFaint).padding(.top, 2)
+            HStack(spacing: 8) {
+                SecureField("lin_api_…", text: $keyDraft)
+                    .dsFont(.mono)
+                    .panelField()
+                    .frame(maxWidth: 300)
                 Button("Save & Test") { Task { await saveKey() } }
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
                     .disabled(keyDraft.trimmingCharacters(in: .whitespaces).isEmpty || testingKey || signingIn)
-                if testingKey { ProgressView().controlSize(.small) }
+                if testingKey { Spinner(color: Theme.textDim, size: 11) }
             }
-            if let error { Text(error).uiFont(.caption).foregroundStyle(.red) }
+            if let error { Text(error).dsFont(.meta).foregroundStyle(Theme.redText) }
             Button("Get a key from Linear") {
                 LinearOpener.open(url: "https://linear.app/settings/account/security")
             }
             .buttonStyle(.link)
-            .uiFont(.caption)
+            .dsFont(.meta)
         }
     }
 
@@ -152,17 +166,19 @@ private struct TourAction: View {
         row(rexFound, IntegrationStatus.Kind.rex.name)
         if !T3Client.isInstalled && !rexFound {
             Text("Neither is installed yet. Install one, then reopen this from Help.")
-                .uiFont(.caption).foregroundStyle(Theme.textFaint)
+                .dsFont(.meta).foregroundStyle(Theme.textFaint)
         }
         Button("Agent settings…") { openSettings(for: .t3) }
+            .buttonStyle(ActionButtonStyle(tier: .secondary))
     }
 
     @ViewBuilder private var notificationsAction: some View {
         if NotificationStatusText.isAllowed(notificationStatus) {
             done("Notifications are on")
         } else if notificationStatus == .denied {
-            Text("macOS has them turned off for Clawban.").foregroundStyle(Theme.textDim)
+            Text("macOS has them turned off for Clawban.").dsFont(.body).foregroundStyle(Theme.textDim)
             Button("Open System Settings") { NSWorkspace.shared.open(NotificationSettingsSection.systemSettingsURL) }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
         } else {
             Button("Allow notifications") {
                 Task {
@@ -170,7 +186,7 @@ private struct TourAction: View {
                     await refresh()
                 }
             }
-            .buttonStyle(.borderedProminent)
+            .buttonStyle(ActionButtonStyle(tier: .primary))
         }
     }
 
@@ -178,28 +194,33 @@ private struct TourAction: View {
         if updates.enabled {
             Toggle("Check for updates automatically", isOn: Binding(get: { updates.automaticChecks },
                                                                     set: { updates.automaticChecks = $0 }))
+                .dsFont(.body)
         }
         Toggle("Join the beta (every merged build)", isOn: Binding(get: { updates.betaUpdates },
                                                                   set: { updates.betaUpdates = $0 }))
+            .dsFont(.body)
         Text(updates.enabled ? "You can change either one later in Settings → Updates."
                              : "This is a local build, so it doesn't update itself; the choice applies to released builds.")
-            .uiFont(.caption).foregroundStyle(Theme.textFaint)
+            .dsFont(.meta).foregroundStyle(Theme.textFaint)
     }
 
     @ViewBuilder private var finishAction: some View {
-        HStack {
-            Button("Make my first board") { onNewBoard() }.buttonStyle(.borderedProminent)
+        HStack(spacing: 8) {
+            Button("Make my first board") { onNewBoard() }
+                .buttonStyle(ActionButtonStyle(tier: .primary))
             Button("Open Settings…") { openSettings() }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
         }
     }
 
     private func done(_ text: String) -> some View {
-        Label(text, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+        Label(text, systemImage: "checkmark.circle.fill").dsFont(.body).foregroundStyle(Theme.green)
     }
 
     private func row(_ ok: Bool, _ name: String) -> some View {
         Label(ok ? "\(name) found" : "\(name) not found", systemImage: ok ? "checkmark.circle.fill" : "circle.dashed")
-            .foregroundStyle(ok ? .green : Theme.textDim)
+            .dsFont(.body)
+            .foregroundStyle(ok ? Theme.green : Theme.textDim)
     }
 
     private func openSettings(for kind: IntegrationStatus.Kind) {
@@ -691,16 +712,15 @@ struct GettingStartedSettingsSection: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Section {
+        SettingsCard(
+            section: .gettingStarted,
+            footer: "The tour explains boards, the captain, the minion and missions. It only opens by itself the first time."
+        ) {
             Button("Show Getting Started…") {
                 openWindow(id: "main")
                 GettingStarted.request()
             }
-        } header: {
-            SettingsHeader(.gettingStarted)
-        } footer: {
-            Text("The tour explains boards, the captain, the minion and missions. It only opens by itself the first time.")
-                .uiFont(.caption).foregroundStyle(.secondary)
+            .buttonStyle(ActionButtonStyle(tier: .secondary))
         }
     }
 }
