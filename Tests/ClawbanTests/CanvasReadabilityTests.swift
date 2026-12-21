@@ -53,10 +53,8 @@ final class CanvasReadabilityTests: XCTestCase, WKNavigationDelegate {
         XCTAssertTrue(CanvasHTML.inboxDocument(for: "<p>x</p>", palette: light).contains("clawban-readable"))
         XCTAssertFalse(CanvasGuide.publishDescription.contains("The page is dark"))
 
-        let mapleDark = T3BuiltInThemes.mapleWarmDark.palette(for: .dark)
-        let mapleLight = T3BuiltInThemes.mapleWarmDark.palette(for: .light)
-        XCTAssertTrue(CanvasHTML.runtime(for: mapleDark).contains(mapleDark.blueColor.cssString))
-        XCTAssertTrue(CanvasHTML.runtime(for: mapleLight).contains(mapleLight.blueColor.cssString))
-        XCTAssertNotEqual(CanvasHTML.chartPalette(for: mapleDark), CanvasHTML.chartPalette(for: mapleLight))
+        XCTAssertTrue(CanvasHTML.runtime(for: dark).contains(dark.blueColor.cssString))
+        XCTAssertTrue(CanvasHTML.runtime(for: light).contains(light.blueColor.cssString))
+        XCTAssertNotEqual(CanvasHTML.chartPalette(for: dark), CanvasHTML.chartPalette(for: light))
     }
 }

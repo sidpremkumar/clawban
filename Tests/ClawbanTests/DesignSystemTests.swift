@@ -57,59 +57,24 @@ final class DesignSystemTests: XCTestCase {
         }
     }
 
-    // MARK: Maple Warm Dark & Light WCAG AA Verification
+    // MARK: Existing Themes & WCAG AA Semantic Tokens
 
-    func testMapleWarmDarkSurfaceTokensAndContrast() {
-        let dark = T3BuiltInThemes.mapleWarmDark.palette(for: .dark)
-        XCTAssertEqual(dark, .mapleWarmDark)
-        XCTAssertEqual(dark.id, "maple-warm-dark")
-        XCTAssertEqual(dark.appearance, .dark)
-        XCTAssertEqual(dark.canvasColor.cssString, "#141210")
-        XCTAssertEqual(dark.cardColor.cssString, "#1C1916")
-        XCTAssertEqual(dark.hairlineColor.cssString, "#2A2520")
-        XCTAssertEqual(dark.accentColor.cssString, "#E86F00")
+    func testClassicPaletteRemainsIntactWithSemanticTokens() {
+        let classic = ThemePalette.classic
+        XCTAssertEqual(classic.id, T3BuiltInThemes.classicID)
+        XCTAssertEqual(classic.appearance, .dark)
+        XCTAssertNil(T3BuiltInThemes.find("maple-warm-dark"), "No new Maple color theme preset should be registered")
+        XCTAssertFalse(T3BuiltInThemes.all.contains { $0.id == "maple-warm-dark" })
 
-        // Surface separation invariants
-        XCTAssertGreaterThan(dark.columnColor.distance(to: dark.cardColor), 0.035)
-        XCTAssertGreaterThan(dark.cardColor.distance(to: dark.cardHoverColor), 0.015)
-        XCTAssertGreaterThan(dark.sidebarColor.distance(to: dark.sidebarRowSelectedColor), 0.035)
+        XCTAssertGreaterThanOrEqual(classic.amberTextColor.contrastRatio(against: classic.cardColor), 4.5)
+        XCTAssertGreaterThanOrEqual(classic.amberTextColor.contrastRatio(against: classic.canvasColor), 4.5)
+        XCTAssertGreaterThanOrEqual(classic.redTextColor.contrastRatio(against: classic.cardColor), 4.5)
+        XCTAssertGreaterThanOrEqual(classic.redTextColor.contrastRatio(against: classic.canvasColor), 4.5)
 
-        // WCAG AA contrast invariants
-        XCTAssertGreaterThanOrEqual(dark.textColor.contrastRatio(against: dark.cardColor), 7.0)
-        XCTAssertGreaterThanOrEqual(dark.textDimColor.contrastRatio(against: dark.cardColor), 4.5)
-        XCTAssertGreaterThanOrEqual(dark.textFaintColor.contrastRatio(against: dark.cardColor), 4.5)
-        XCTAssertGreaterThanOrEqual(dark.textFaintColor.contrastRatio(against: dark.canvasColor), 4.5)
-        XCTAssertGreaterThanOrEqual(dark.amberTextColor.contrastRatio(against: dark.cardColor), 4.5)
-        XCTAssertGreaterThanOrEqual(dark.amberTextColor.contrastRatio(against: dark.canvasColor), 4.5)
-        XCTAssertGreaterThanOrEqual(dark.redTextColor.contrastRatio(against: dark.cardColor), 4.5)
-        XCTAssertGreaterThanOrEqual(dark.redTextColor.contrastRatio(against: dark.canvasColor), 4.5)
-
-        // Prominent amber CTA always uses dark ink (~5.8:1+)
-        XCTAssertLessThan(dark.accentForegroundColor.relativeLuminance, 0.05)
-        XCTAssertGreaterThanOrEqual(dark.accentForegroundColor.contrastRatio(against: dark.accentColor), 5.5)
-        let autoFg = dark.accentColor.contrastingForeground()
+        // Prominent amber CTA always uses dark ink (~5.8:1+ on Classic amber).
+        let autoFg = classic.amberColor.contrastingForeground()
         XCTAssertLessThan(autoFg.relativeLuminance, 0.05)
-        XCTAssertGreaterThanOrEqual(autoFg.contrastRatio(against: dark.accentColor), 5.5)
-    }
-
-    func testMapleWarmLightSurfaceTokensAndWCAGAA() {
-        let light = T3BuiltInThemes.mapleWarmDark.palette(for: .light)
-        XCTAssertEqual(light, .mapleWarmLight)
-        XCTAssertEqual(light.appearance, .light)
-
-        // Surface separation invariants
-        XCTAssertGreaterThan(light.columnColor.distance(to: light.cardColor), 0.035)
-        XCTAssertGreaterThan(light.cardColor.distance(to: light.cardHoverColor), 0.015)
-        XCTAssertGreaterThan(light.sidebarColor.distance(to: light.sidebarRowSelectedColor), 0.035)
-
-        // WCAG AA contrast invariants across card, canvas, and column
-        for surface in [light.cardColor, light.canvasColor, light.columnColor] {
-            XCTAssertGreaterThanOrEqual(light.textFaintColor.contrastRatio(against: surface), 4.5)
-            XCTAssertGreaterThanOrEqual(light.amberTextColor.contrastRatio(against: surface), 4.5)
-            XCTAssertGreaterThanOrEqual(light.redTextColor.contrastRatio(against: surface), 4.5)
-        }
-        XCTAssertGreaterThanOrEqual(light.accentColor.contrastRatio(against: light.cardColor), 4.5)
-        XCTAssertGreaterThanOrEqual(light.accentForegroundColor.contrastRatio(against: light.accentColor), 4.5)
+        XCTAssertGreaterThanOrEqual(autoFg.contrastRatio(against: classic.amberColor), 4.5)
     }
 
     func testAllBuiltInThemesEnforceWCAGAAOnAmberAndRedText() {
@@ -145,7 +110,7 @@ final class DesignSystemTests: XCTestCase {
     }
 
     func testSelectionAndFocusRingsAreNeutralInkNeverAmber() {
-        let palettes = [ThemePalette.mapleWarmDark, .mapleWarmLight, .classic]
+        let palettes = [ThemePalette.classic]
             + T3BuiltInThemes.all.flatMap { [$0.palette(for: .dark), $0.palette(for: .light)] }
         for p in palettes {
             // Selection fill: 10-14% alpha, neutral (max RGB channel delta < 0.05, never saturated amber)
@@ -171,24 +136,24 @@ final class DesignSystemTests: XCTestCase {
     // MARK: CanvasHTML Token Sync & Security
 
     func testCanvasHTMLTokensAndDerivedChartPalette() {
-        let mapleDark = T3BuiltInThemes.mapleWarmDark.palette(for: .dark)
-        let mapleLight = T3BuiltInThemes.mapleWarmDark.palette(for: .light)
+        let dark = T3BuiltInThemes.t3Default.palette(for: .dark)
+        let light = T3BuiltInThemes.t3Default.palette(for: .light)
 
-        let css = CanvasHTML.css(for: mapleDark)
+        let css = CanvasHTML.css(for: dark)
         XCTAssertTrue(css.contains(".card{background:var(--panel);border:1px solid var(--line);border-radius:8px;"))
         XCTAssertTrue(css.contains(".kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;"))
         XCTAssertTrue(css.contains("font-variant-numeric:tabular-nums"))
         XCTAssertTrue(css.contains(".badge{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:4px;"))
 
-        let darkPal = CanvasHTML.chartPalette(for: mapleDark)
-        let lightPal = CanvasHTML.chartPalette(for: mapleLight)
+        let darkPal = CanvasHTML.chartPalette(for: dark)
+        let lightPal = CanvasHTML.chartPalette(for: light)
         XCTAssertEqual(darkPal.count, 8)
         XCTAssertEqual(lightPal.count, 8)
-        XCTAssertEqual(darkPal[0], mapleDark.blueColor.cssString)
-        XCTAssertEqual(darkPal[2], mapleDark.amberColor.cssString)
+        XCTAssertEqual(darkPal[0], dark.blueColor.cssString)
+        XCTAssertEqual(darkPal[2], dark.amberColor.cssString)
         XCTAssertNotEqual(darkPal, lightPal, "Chart palette must adapt to the active theme")
 
-        let doc = CanvasHTML.document(for: "<div class=\"card\">hi</div>", palette: mapleDark)
+        let doc = CanvasHTML.document(for: "<div class=\"card\">hi</div>", palette: dark)
         XCTAssertTrue(doc.contains("var PAL=['\(darkPal[0])'"))
     }
 

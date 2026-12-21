@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Dynamic palette backed by `ThemeStore.shared` (syncs with T3 Code's active theme or a user-picked preset,
-/// defaulting to Maple Warm Dark when T3 isn't detected).
+/// defaulting to the classic dark Yardmaster look when T3 isn't detected).
 enum Theme {
     @MainActor static var palette: ThemePalette { ThemeStore.shared.palette }
     @MainActor static var isDark: Bool { palette.isDark }
