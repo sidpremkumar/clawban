@@ -40,16 +40,17 @@ struct MissionTabs: View {
     private func matesChip(count: Int) -> some View {
         Button(action: openMates) {
             HStack(spacing: 4) {
-                Image(systemName: "bubble.left.and.bubble.right").uiFont(size: 10)
+                Image(systemName: "bubble.left.and.bubble.right").dsFont(.micro)
                 Text("Crew")
                 if count > 0 {
-                    Text("\(count)").uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.textFaint).monospacedDigit()
+                    Text("\(count)").dsFont(.micro, tabular: true).foregroundStyle(Theme.textFaint)
                 }
             }
-            .uiFont(size: 11.5, weight: matesOpen ? .semibold : .regular)
+            .dsFont(.meta, weight: matesOpen ? .semibold : .medium)
             .foregroundStyle(matesOpen ? Theme.text : Theme.textDim)
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 6).fill(matesOpen ? Theme.cardHover : Color.clear))
+            .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(matesOpen ? Theme.selectionFill : Color.clear))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(matesOpen ? Theme.selectionBorder : Color.clear, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .fixedSize()
@@ -67,17 +68,18 @@ struct MissionTabs: View {
             }
         } label: {
             HStack(spacing: 5) {
-                if let color { Circle().fill(color).frame(width: 6, height: 6) }
+                if let color { StatusDot(color: color, size: 6) }
                 Text(title).lineLimit(1)
                 if let badge {
-                    Text(badge).uiFont(size: 10, weight: .semibold)
-                        .foregroundStyle(badge == "asks" ? Theme.amber : Theme.textDim)
+                    Text(badge).dsFont(.micro, tabular: true)
+                        .foregroundStyle(badge == "asks" ? Theme.amberText : Theme.textDim)
                 }
             }
-            .uiFont(size: 11.5, weight: isSelected ? .semibold : .regular)
+            .dsFont(.meta, weight: isSelected ? .semibold : .medium)
             .foregroundStyle(isSelected ? Theme.text : Theme.textDim)
             .padding(.horizontal, 9).padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 6).fill(isSelected ? Theme.cardHover : Color.clear))
+            .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(isSelected ? Theme.selectionFill : Color.clear))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(isSelected ? Theme.selectionBorder : Color.clear, lineWidth: 1))
         }
         .buttonStyle(.plain)
         .help(mission == nil ? "" : "⌘-click to mention this mission in the chat")
@@ -200,9 +202,9 @@ private struct ProposalCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Start planning a mission?").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
-            label("GOAL"); Text(mission.goal).uiFont(size: 12.5, weight: .medium).foregroundStyle(Theme.text)
-            if let ms = mission.milestone { label("LINEAR"); Text(ms).uiFont(size: 12).foregroundStyle(Theme.textDim) }
+            Text("Start planning a mission?").dsFont(.title).foregroundStyle(Theme.text)
+            label("GOAL"); Text(mission.goal).dsFont(.body, weight: .medium).foregroundStyle(Theme.text)
+            if let ms = mission.milestone { label("LINEAR"); Text(ms).dsFont(.body).foregroundStyle(Theme.textDim) }
             label("HOW IT RUNS")
             VStack(alignment: .leading, spacing: 3) {
                 step("1", "Plan", "I ask you one decision at a time. No cards yet.")
@@ -215,27 +217,27 @@ private struct ProposalCard: View {
                 ForEach(MissionAutonomy.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .labelsHidden().pickerStyle(.segmented)
-            Text("Merging is always your call, whichever you pick.").uiFont(size: 11).foregroundStyle(Theme.textDim)
+            Text("Merging is always your call, whichever you pick.").dsFont(.meta).foregroundStyle(Theme.textDim)
             HStack(spacing: 8) {
-                Button("Start planning") { start() }.buttonStyle(CardButtonStyle(prominent: true))
-                Button("Not now") { decline() }.buttonStyle(CardButtonStyle())
+                Button("Start planning") { start() }.buttonStyle(ActionButtonStyle(tier: .primary))
+                Button("Not now") { decline() }.buttonStyle(ActionButtonStyle(tier: .secondary))
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.6)))
+        .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
     }
 
     private func label(_ t: String) -> some View {
-        Text(t).uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
+        Text(t).dsFont(.micro).tracking(0.5).foregroundStyle(Theme.textFaint)
     }
 
     private func step(_ n: String, _ title: String, _ detail: String) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(n).uiFont(size: 10, weight: .bold).foregroundStyle(Theme.textDim).frame(width: 12)
-            Text(title).uiFont(size: 12, weight: .medium).foregroundStyle(Theme.text)
-            Text(detail).uiFont(size: 11).foregroundStyle(Theme.textDim)
+            Text(n).dsFont(.mono, weight: .semibold).foregroundStyle(Theme.textDim).frame(width: 12)
+            Text(title).dsFont(.body, weight: .medium).foregroundStyle(Theme.text)
+            Text(detail).dsFont(.meta).foregroundStyle(Theme.textDim)
         }
     }
 
@@ -277,16 +279,17 @@ private struct MissionHeader: View {
             Button { setFolded(!folded) } label: {
                 HStack(spacing: 7) {
                     Image(systemName: folded ? "chevron.right" : "chevron.down")
-                        .font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.textFaint).frame(width: 10)
-                    Text(mission.shownPhase.label).uiFont(size: 10, weight: .semibold)
-                        .foregroundStyle(Theme.accentForeground)
+                        .dsFont(.micro, weight: .bold).foregroundStyle(Theme.textFaint).frame(width: 10)
+                    Text(mission.shownPhase.label).dsFont(.micro)
+                        .foregroundStyle(Theme.text)
                         .padding(.horizontal, 6).padding(.vertical, 1.5)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.accent))
-                    Text(mission.title).uiFont(size: 12.5, weight: .semibold).foregroundStyle(Theme.text)
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.selectionFill))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.selectionBorder, lineWidth: 1))
+                    Text(mission.title).dsFont(.body, weight: .semibold).foregroundStyle(Theme.text)
                         .lineLimit(1).truncationMode(.tail).layoutPriority(1)
                     if progress.total > 0 {
-                        Text("\(progress.done)/\(progress.total)").uiFont(size: 11, weight: .medium)
-                            .foregroundStyle(Theme.textDim).monospacedDigit()
+                        Text("\(progress.done)/\(progress.total)").dsFont(.mono)
+                            .foregroundStyle(Theme.textDim)
                             .help("\(progress.done) of \(progress.total) cards done")
                     }
                 }
@@ -297,15 +300,16 @@ private struct MissionHeader: View {
             if !mission.questions.isEmpty {
                 Button { setFolded(false) } label: {
                     Text(mission.questions.count == 1 ? "needs you" : "\(mission.questions.count) need you")
-                        .uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.amber)
+                        .dsFont(.micro, tabular: true).foregroundStyle(Theme.amberText)
                         .padding(.horizontal, 6).padding(.vertical, 1.5)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.amber.opacity(0.15)))
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.amber.opacity(Theme.isDark ? 0.14 : 0.11)))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.amber.opacity(0.32), lineWidth: 0.75))
                 }
                 .buttonStyle(.plain).fixedSize()
                 .help("The mate is waiting on a decision from you")
             }
             if let note {
-                Text(note).uiFont(size: 10, weight: .medium).foregroundStyle(Theme.textFaint).fixedSize()
+                Text(note).dsFont(.micro).foregroundStyle(Theme.textFaint).fixedSize()
                     .help(note == "handing off…"
                           ? "This mission is getting its own mate, briefed from its plan and decisions. Until then the board's captain has it."
                           : "This mission has no mate of its own yet, so the board's captain runs it. Opening its tab again tries in a few minutes.")
@@ -336,36 +340,30 @@ private struct MissionHeader: View {
             } label: {
                 Label("Workbench", systemImage: "rectangle.split.2x1")
                     .labelStyle(CompactLabelStyle(iconOnly: false))
-                    .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.accent)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 5).fill(Theme.accent.opacity(0.12)))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ActionButtonStyle(tier: .secondary))
             .help("Open its workbench in the Shipping Yard: \"\(canvas.title)\" and decisions side by side")
         } else {
             Button { send(Missions.canvasRequest(mission)) } label: {
                 Label("Make plan canvas", systemImage: "rectangle.badge.plus")
                     .labelStyle(CompactLabelStyle(iconOnly: true))
-                    .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textDim)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 5).fill(Theme.cardHover))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ActionButtonStyle(tier: .icon))
             .help("Ask the mate to draw this mission's plan on a canvas")
         }
     }
 
-    /// Folded, the one thing the mission needs from the user stays in reach.
+    /// Folded, the one thing the mission needs from the user stays in reach (strictly one primary CTA).
     @ViewBuilder private func foldedAction(cards: [Card]) -> some View {
         if mission.phase == .approve {
             Button("Review plan") { setFolded(false) }
-                .buttonStyle(CardButtonStyle(prominent: true)).controlSize(.small)
+                .buttonStyle(ActionButtonStyle(tier: .primary))
         } else if mission.phase == .build, !mission.isReplanning,
                   let cw = Missions.continuableWave(mission, cards: cards, board: board), cw.needsContinue {
             Button(cw.isMultiStage ? "Continue W\(cw.wave)" : "Continue \(Mission.stageTag(cw.primaryStageIndex))") {
                 if let message = store.continueMission(mission.id, boardID: board.id) { send(message) }
             }
-            .buttonStyle(CardButtonStyle(prominent: true)).controlSize(.small)
+            .buttonStyle(ActionButtonStyle(tier: .primary))
         }
     }
 }
@@ -378,11 +376,11 @@ private struct MissionOverview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(mission.goal).uiFont(size: 11.5).foregroundStyle(Theme.textDim).lineLimit(2)
+            Text(mission.goal).dsFont(.meta).foregroundStyle(Theme.textDim).lineLimit(2)
                 .help(mission.goal)
             Button { withAnimation(Theme.snappy) { showDetails.toggle() } } label: {
                 Label(detailsLabel, systemImage: showDetails ? "chevron.down" : "chevron.right")
-                    .uiFont(size: 11, weight: .medium)
+                    .dsFont(.meta)
             }
             .buttonStyle(.plain).foregroundStyle(Theme.textFaint)
             if showDetails { details }
@@ -399,21 +397,21 @@ private struct MissionOverview: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(mission.autonomy.label + (mission.milestone.map { "  ·  \($0)" } ?? "") + "  ·  merging stays your call")
-                .uiFont(size: 11).foregroundStyle(Theme.textFaint)
+            Text(mission.autonomy.label + (mission.milestone.map { " · \($0)" } ?? "") + " · merging stays your call")
+                .dsFont(.meta).foregroundStyle(Theme.textFaint)
             MissionLinearRow(board: board, mission: mission)
             ForEach(mission.decisions) { d in
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(d.tag).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.accent)
-                    Text(d.answer).uiFont(size: 12).foregroundStyle(Theme.text)
+                    Text(d.tag).dsFont(.mono, weight: .semibold).foregroundStyle(Theme.green)
+                    Text(d.answer).dsFont(.body).foregroundStyle(Theme.text)
                 }
                 .help(d.question)
             }
             if !mission.agentDefaults.isEmpty {
-                Text("ASSUMED, NOT DECIDED").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
+                Text("ASSUMED, NOT DECIDED").dsFont(.micro).tracking(0.5).foregroundStyle(Theme.textFaint)
                     .padding(.top, 2)
                 ForEach(mission.agentDefaults, id: \.self) { d in
-                    Text("•  \(d)").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                    Text("•  \(d)").dsFont(.meta).foregroundStyle(Theme.textDim)
                 }
             }
         }
@@ -430,14 +428,14 @@ struct MissionLinearRow: View {
         if let link = board.linear {
             if link.projectID == nil {
                 Text("Pick a Linear project for this board to sync missions")
-                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
+                    .dsFont(.meta).foregroundStyle(Theme.textFaint)
             } else {
                 HStack(spacing: 8) {
                     Toggle("Sync to Linear", isOn: Binding(
                         get: { mission.syncToLinear },
                         set: { store.setMissionLinearSync(boardID: board.id, missionID: mission.id, on: $0) }))
                         .toggleStyle(.switch).controlSize(.mini)
-                        .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                        .dsFont(.meta).foregroundStyle(Theme.textDim)
                         .help("Mirror this mission's title and goal to a milestone in the board's Linear project, with its cards' issues in it. Phase, stages and checks stay in Clawban.")
                     status
                     Spacer(minLength: 0)
@@ -450,18 +448,18 @@ struct MissionLinearRow: View {
         if mission.syncToLinear, let ml = mission.linear {
             if let s = ml.url, URL(string: s) != nil {
                 Button { LinearOpener.open(url: s) } label: {
-                    Text("Linear milestone: \(ml.pushedName) ↗").uiFont(size: 11).foregroundStyle(Theme.accent)
+                    Text("Linear milestone: \(ml.pushedName) ↗").dsFont(.meta).foregroundStyle(Theme.accent)
                 }
                 .buttonStyle(.plain).help("Open the project in Linear")
             } else {
-                Text("Linear milestone: \(ml.pushedName)").uiFont(size: 11).foregroundStyle(Theme.textDim)
+                Text("Linear milestone: \(ml.pushedName)").dsFont(.meta).foregroundStyle(Theme.textDim)
             }
         } else if mission.syncToLinear {
-            Text("Not synced yet").uiFont(size: 11).foregroundStyle(Theme.textFaint)
+            Text("Not synced yet").dsFont(.meta).foregroundStyle(Theme.textFaint)
                 .help("The milestone is made once the mission reaches Build")
         } else {
-            Text(mission.linearNote ?? "Sync is off").uiFont(size: 11)
-                .foregroundStyle(mission.linearNote == nil ? Theme.textFaint : Theme.amber)
+            Text(mission.linearNote ?? "Sync is off").dsFont(.meta)
+                .foregroundStyle(mission.linearNote == nil ? Theme.textFaint : Theme.amberText)
                 .lineLimit(2)
         }
     }
@@ -494,12 +492,8 @@ struct ShowOnBoardToggle: View {
             Label(on && !inFullView ? "Showing on board" : "Show on board",
                   systemImage: on ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                 .labelStyle(CompactLabelStyle(iconOnly: compact))
-                .uiFont(size: 10.5, weight: .medium)
-                .foregroundStyle(on ? Theme.green : Theme.textDim)
-                .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 5).fill(on ? Theme.green.opacity(0.12) : Theme.cardHover))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ActionButtonStyle(tier: compact ? .icon : .secondary, tint: on ? Theme.green : nil))
         .help(inFullView ? "Back to the board, showing only this mission's cards"
               : on ? "The board shows only this mission's cards. Click to show them all." : "Show only this mission's cards on the board")
     }
@@ -524,17 +518,17 @@ struct ContinueAskCard: View {
         let prereqVerb = ask.prerequisiteIndices.count > 1 ? "are" : "is"
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
-                Image(systemName: "flag.fill").uiFont(size: 9).foregroundStyle(Theme.accent)
-                Text(m.title).uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
-                Text("is paused").uiFont(size: 11).foregroundStyle(Theme.textDim)
+                Image(systemName: "flag.fill").dsFont(.micro).foregroundStyle(Theme.amberText)
+                Text(m.title).dsFont(.meta, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
+                Text("is paused").dsFont(.meta).foregroundStyle(Theme.textDim)
                 Spacer(minLength: 4)
                 Button("Open mission", action: openMission)
                     .buttonStyle(.plain)
-                    .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textDim)
+                    .dsFont(.meta).foregroundStyle(Theme.textDim)
                     .help("Switch to the mission's own chat, to talk it through with its mate")
             }
             Text("\(prereqPrefix) \(prereqVerb) \(ask.previousMerged ? "merged" : "up for review"). Continue to \(headlineTarget)?")
-                .uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
+                .dsFont(.title).foregroundStyle(Theme.text)
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(ask.stageIndices, id: \.self) { idx in
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
@@ -542,25 +536,25 @@ struct ContinueAskCard: View {
                             StageWavePill(wave: ask.wave)
                         }
                         Text("\(Mission.stageTag(idx)): \(m.stages[idx].title)")
-                            .uiFont(size: 12).foregroundStyle(Theme.textDim)
+                            .dsFont(.body).foregroundStyle(Theme.textDim)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
             if !ask.previousMerged && !prereqTags.isEmpty {
                 Text("\(headlineTarget) depends on \(prereqTags), so dependent agents start once \(ask.prerequisiteIndices.count > 1 ? "those PRs merge" : "\(prereqTags)'s PR is merged"). Merging stays your call.")
-                    .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                    .dsFont(.meta).foregroundStyle(Theme.textDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Button(ask.isMultiStage ? "Continue to Wave \(ask.wave)" : "Continue to \(Mission.stageTag(ask.stageIndex))") {
                 if let message = store.continueMission(m.id, boardID: board.id, startingCardIDs: agents.startingCardIDs) { send(message) }
             }
-            .buttonStyle(CardButtonStyle(prominent: true))
+            .buttonStyle(ActionButtonStyle(tier: .primary))
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.accent.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.45), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
     }
 }
 
@@ -596,19 +590,19 @@ struct DecisionCard: View {
         VStack(alignment: .leading, spacing: 9) {
             if let openMission { missionLine(openMission) }
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("DECISION D\(mission.nextDecisionNumber)" + (question.blocks.map { "  ·  blocks \($0)" } ?? ""))
-                    .uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.amber)
+                Text("DECISION D\(mission.nextDecisionNumber)" + (question.blocks.map { " · blocks \($0)" } ?? ""))
+                    .dsFont(.micro, weight: .bold).tracking(0.5).foregroundStyle(Theme.amberText)
                     .lineLimit(2)
                 Spacer(minLength: 4)
                 if let queueBadge {
                     Text(queueBadge)
-                        .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+                        .dsFont(.mono)
                         .foregroundStyle(Theme.textFaint)
                         .fixedSize()
                 }
             }
             Text(question.question)
-                .uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
+                .dsFont(.title).foregroundStyle(Theme.text)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
             if let c = question.context, !c.isEmpty {
@@ -623,10 +617,11 @@ struct DecisionCard: View {
             }
             HStack(spacing: 6) {
                 TextField("Or reply in your own words…", text: $typed)
-                    .textFieldStyle(.roundedBorder).uiFont(size: 12)
+                    .dsFont(.body)
+                    .panelField()
                     .onSubmit { answer(typed, source: customRowCenter) }
                 Button("Send") { answer(typed, source: customRowCenter) }
-                    .buttonStyle(CardButtonStyle(prominent: true))
+                    .buttonStyle(ActionButtonStyle(tier: .primary))
                     .disabled(typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .background {
@@ -640,8 +635,8 @@ struct DecisionCard: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.amber.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.amber.opacity(0.45), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.amber.opacity(Theme.isDark ? 0.08 : 0.06)))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.amber.opacity(0.42), lineWidth: 1))
         .onChange(of: question.id) { _, _ in
             showFullContext = false
             typed = ""
@@ -652,13 +647,13 @@ struct DecisionCard: View {
     /// "Mission <title> asks", and Open: on the Board tab the card says which mission it's for.
     private func missionLine(_ open: @escaping () -> Void) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: "flag.fill").uiFont(size: 9).foregroundStyle(Theme.amber)
-            Text(mission.title).uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
-            Text("asks").uiFont(size: 11).foregroundStyle(Theme.textDim)
+            Image(systemName: "flag.fill").dsFont(.micro).foregroundStyle(Theme.amberText)
+            Text(mission.title).dsFont(.meta, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
+            Text("asks").dsFont(.meta).foregroundStyle(Theme.textDim)
             Spacer(minLength: 4)
             Button("Open mission", action: open)
                 .buttonStyle(.plain)
-                .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textDim)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
                 .help("Switch to the mission's own chat, to talk it through with its mate")
         }
     }
@@ -672,35 +667,35 @@ struct DecisionCard: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: showFullContext ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 8.5, weight: .bold))
+                            .dsFont(.micro, weight: .bold)
                         Text(showFullContext ? "Hide background" : "Why this matters & concrete example")
                     }
-                    .uiFont(size: 11, weight: .medium)
+                    .dsFont(.meta)
                     .foregroundStyle(Theme.textDim)
                 }
                 .buttonStyle(.plain)
                 if showFullContext {
                     Text(context)
-                        .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                        .dsFont(.meta).foregroundStyle(Theme.textDim)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 9).padding(.vertical, 7)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(Theme.column.opacity(0.75)))
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(Theme.column.opacity(0.75)))
                         .overlay(alignment: .leading) {
-                            RoundedRectangle(cornerRadius: 1).fill(Theme.amber.opacity(0.7)).frame(width: 2)
+                            Capsule().fill(Theme.amber.opacity(0.7)).frame(width: 2)
                                 .padding(.vertical, 4)
                         }
                 } else {
                     Text(context)
-                        .uiFont(size: 11).foregroundStyle(Theme.textFaint)
+                        .dsFont(.meta).foregroundStyle(Theme.textFaint)
                         .lineLimit(2)
                         .truncationMode(.tail)
                 }
             }
         } else {
             Text(context)
-                .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -748,32 +743,32 @@ private struct DecisionOptionButton: View {
         Button(action: action) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("\(index + 1)")
-                    .uiFont(size: 10, weight: .bold, design: .monospaced)
-                    .foregroundStyle(hovering ? Theme.amber : Theme.textDim)
+                    .dsFont(.mono, weight: .semibold)
+                    .foregroundStyle(hovering ? Theme.text : Theme.textDim)
                     .frame(width: 19, height: 19)
-                    .background(RoundedRectangle(cornerRadius: 4.5)
-                        .fill(hovering ? Theme.amber.opacity(0.18) : Theme.cardHover))
-                    .overlay(RoundedRectangle(cornerRadius: 4.5)
-                        .strokeBorder(hovering ? Theme.amber.opacity(0.6) : Theme.hairlineStrong, lineWidth: 0.75))
+                    .background(RoundedRectangle(cornerRadius: DS.Radius.sm)
+                        .fill(hovering ? Theme.selectionFill : Theme.cardHover))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm)
+                        .strokeBorder(hovering ? Theme.selectionBorder : Theme.hairlineStrong, lineWidth: 1))
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(parsed.title)
-                            .uiFont(size: 12, weight: .semibold)
+                            .dsFont(.body, weight: .semibold)
                             .foregroundStyle(Theme.text)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
                         if parsed.recommended {
                             Text("Recommended")
-                                .uiFont(size: 9.5, weight: .bold)
+                                .dsFont(.micro)
                                 .foregroundStyle(Theme.green)
                                 .padding(.horizontal, 5).padding(.vertical, 1)
-                                .background(RoundedRectangle(cornerRadius: 4).fill(Theme.green.opacity(0.15)))
+                                .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.green.opacity(0.14)))
                                 .fixedSize()
                         }
                     }
                     if let detail = parsed.detail {
                         Text(detail)
-                            .uiFont(size: 11)
+                            .dsFont(.meta)
                             .foregroundStyle(Theme.textDim)
                             .multilineTextAlignment(.leading)
                             .fixedSize(horizontal: false, vertical: true)
@@ -783,10 +778,10 @@ private struct DecisionOptionButton: View {
             }
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8)
-                .fill(hovering ? Theme.amber.opacity(0.11) : Theme.card))
-            .overlay(RoundedRectangle(cornerRadius: 8)
-                .strokeBorder(hovering ? Theme.amber.opacity(0.75) : Theme.hairlineStrong, lineWidth: 0.9))
+            .background(RoundedRectangle(cornerRadius: DS.Radius.lg)
+                .fill(hovering ? Theme.selectionFill : Theme.card))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg)
+                .strokeBorder(hovering ? Theme.selectionBorder : Theme.hairlineStrong, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -831,19 +826,19 @@ struct ApproveCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
-                Text("Approve the plan?").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
+                Text("Approve the plan?").dsFont(.title).foregroundStyle(Theme.text)
                 if let rev = mission.planRevision {
                     Text("rev \(rev)")
-                        .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+                        .dsFont(.mono)
                         .foregroundStyle(Theme.textFaint)
                         .padding(.horizontal, 5).padding(.vertical, 1.5)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.cardHover))
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.cardHover))
                 }
                 Spacer()
                 verdictChip
             }
             if let plan = mission.plan, !plan.isEmpty {
-                Text(plan).uiFont(size: 12).foregroundStyle(Theme.textDim)
+                Text(plan).dsFont(.body).foregroundStyle(Theme.textDim)
                     .lineLimit(showWholePlan ? nil : 3).textSelection(.enabled)
                 HStack(spacing: 10) {
                     if !hidesPlanLink, let canvas {
@@ -851,11 +846,11 @@ struct ApproveCard: View {
                             openMissionWorkbench(missionID: mission.id, canvasID: canvas.id, boardID: board.id,
                                                  hasMate: board.mate != nil, store: store)
                         }
-                            .buttonStyle(.plain).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.accent)
+                            .buttonStyle(.plain).dsFont(.meta).foregroundStyle(Theme.accent)
                             .help("Open \"\(canvas.title)\" in Mission Workbench")
                     }
                     Button(showWholePlan ? "Less" : "Show all") { showWholePlan.toggle() }
-                        .buttonStyle(.plain).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textFaint)
+                        .buttonStyle(.plain).dsFont(.meta).foregroundStyle(Theme.textFaint)
                 }
             }
             if let r = mission.review, mission.hasCompletedReviewForCurrentRevision || r.effectiveVerdict == .blocked {
@@ -867,9 +862,9 @@ struct ApproveCard: View {
             let showDAG = Missions.hasDAGMetadata(mission)
             let showParallel = Missions.hasParallelWaves(mission)
             Text(showParallel
-                 ? "STAGES  ·  \(groups.count) WAVES  ·  UP TO \(Missions.maxParallelStages) IN PARALLEL"
-                 : "STAGES  ·  ONE CARD AND ONE PR EACH")
-                .uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
+                 ? "STAGES · \(groups.count) WAVES · UP TO \(Missions.maxParallelStages) IN PARALLEL"
+                 : "STAGES · ONE CARD AND ONE PR EACH")
+                .dsFont(.micro).tracking(0.5).foregroundStyle(Theme.textFaint)
             VStack(alignment: .leading, spacing: showParallel ? 8 : 4) {
                 ForEach(groups, id: \.wave) { group in
                     VStack(alignment: .leading, spacing: 4) {
@@ -884,9 +879,9 @@ struct ApproveCard: View {
                                     if showDAG {
                                         StageWavePill(wave: group.wave)
                                     }
-                                    Text(Mission.stageTag(i)).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.accent)
-                                        .frame(width: 22, alignment: .leading)
-                                    Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text)
+                                    Text(Mission.stageTag(i)).dsFont(.mono, weight: .semibold).foregroundStyle(Theme.textDim)
+                                        .frame(width: 24, alignment: .leading)
+                                    Text(st.title).dsFont(.body).foregroundStyle(Theme.text)
                                     Spacer(minLength: 4)
                                     if let size = st.size, !size.isEmpty {
                                         StageSizeChip(size: size)
@@ -894,7 +889,7 @@ struct ApproveCard: View {
                                 }
                                 if !deps.isEmpty || !(st.writeScopes ?? []).isEmpty {
                                     StageDAGChips(deps: deps, writeScopes: st.writeScopes)
-                                        .padding(.leading, showDAG ? 56 : 28)
+                                        .padding(.leading, showDAG ? 56 : 30)
                                 }
                             }
                             .help(st.brief)
@@ -908,20 +903,20 @@ struct ApproveCard: View {
             if !mission.allAcceptance.isEmpty {
                 MissionAcceptanceChecklist(items: mission.allAcceptance)
             }
-            Text("THEN CLOSING CHECKS").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
-            Text(Missions.closingChecks.joined(separator: "  ·  ")).uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+            Text("THEN CLOSING CHECKS").dsFont(.micro).tracking(0.5).foregroundStyle(Theme.textFaint)
+            Text(Missions.closingChecks.joined(separator: " · ")).dsFont(.meta).foregroundStyle(Theme.textDim)
             if !mission.agentDefaults.isEmpty {
                 Text("\(mission.agentDefaults.count) thing\(mission.agentDefaults.count == 1 ? " is" : "s are") still assumed, not decided. "
                      + "Approving accepts them.")
-                    .uiFont(size: 11).foregroundStyle(Theme.amber)
+                    .dsFont(.meta).foregroundStyle(Theme.amberText)
             }
             TextField("What's missing? (for Keep planning)", text: $note)
-                .textFieldStyle(.roundedBorder).uiFont(size: 12)
+                .dsFont(.body)
+                .panelField()
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 8) {
                     Button(approveTitle) { approve(overridePendingReview: false) }
-                        .buttonStyle(CardButtonStyle(prominent: true))
-                        .opacity(canPrimaryApprove ? 1 : 0.42)
+                        .buttonStyle(ActionButtonStyle(tier: .primary))
                         .disabled(!canPrimaryApprove)
                         .help(effectiveVerdict == .blocked
                               ? "Blocked by plan review. Keep planning to resolve."
@@ -936,23 +931,23 @@ struct ApproveCard: View {
                                 } action: { approveCenter = $0 }
                             }
                         }
-                    Button("Keep planning") { keepPlanning() }.buttonStyle(CardButtonStyle())
+                    Button("Keep planning") { keepPlanning() }.buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
                 if canApproveAnyway {
                     HStack(spacing: 8) {
                         Button("Approve anyway") { confirmApproveAnyway = true }
-                            .buttonStyle(CardButtonStyle())
+                            .buttonStyle(ActionButtonStyle(tier: .secondary))
                         Text("Skip waiting for rev \(mission.planRevision ?? 1) review")
-                            .uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                            .dsFont(.meta).foregroundStyle(Theme.textFaint)
                     }
                 }
             }
-            Text(footnote).uiFont(size: 11).foregroundStyle(Theme.textDim)
+            Text(footnote).dsFont(.meta).foregroundStyle(Theme.textDim)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.6)))
+        .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
         .confirmationDialog(
             "Approve \"\(mission.title)\" before the 5-lens review finishes?",
             isPresented: $confirmApproveAnyway
@@ -981,39 +976,40 @@ struct ApproveCard: View {
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: mission.reviewRequestedAt != nil ? "hourglass" : "clock.badge.exclamationmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Theme.amber)
+                    .dsFont(.micro)
+                    .foregroundStyle(Theme.amberText)
                 Text(mission.reviewRequestedAt != nil
                      ? "Waiting for the minion's 5-lens review (rev \(rev))…"
                      : "Minion review pending for rev \(rev)")
-                    .uiFont(size: 11.5, weight: .semibold)
-                    .foregroundStyle(Theme.amber)
+                    .dsFont(.meta, weight: .semibold)
+                    .foregroundStyle(Theme.amberText)
             }
             Text("Primary Approve unlocks automatically once Product, Arch, Design, DevEx, and Security report. Use Approve anyway below if you want to skip waiting.")
-                .uiFont(size: 11)
+                .dsFont(.meta)
                 .foregroundStyle(Theme.textDim)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(9)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 7).fill(Theme.amber.opacity(0.09)))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.amber.opacity(0.38), lineWidth: 0.8))
+        .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(Theme.amber.opacity(Theme.isDark ? 0.09 : 0.07)))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.amber.opacity(0.35), lineWidth: 1))
     }
 
     @ViewBuilder private var verdictChip: some View {
         if let verdict = effectiveVerdict, mission.hasCompletedReviewForCurrentRevision || verdict == .blocked {
-            let color = verdict == .pass ? Theme.green : verdict == .needsWork ? Theme.amber : Theme.red
-            Text(verdict.label).uiFont(size: 10, weight: .bold).foregroundStyle(color)
-                .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.15)))
+            let fillColor = verdict == .pass ? Theme.green : verdict == .needsWork ? Theme.amber : Theme.red
+            let textColor = verdict == .pass ? Theme.green : verdict == .needsWork ? Theme.amberText : Theme.redText
+            Text(verdict.label).dsFont(.micro, weight: .bold).foregroundStyle(textColor)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(fillColor.opacity(Theme.isDark ? 0.14 : 0.11)))
         } else if waitingOnMinionReview {
             Text(mission.reviewRequestedAt != nil ? "Review running…" : "Awaiting review")
-                .uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.amber)
-                .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.14)))
+                .dsFont(.micro).foregroundStyle(Theme.amberText)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.amber.opacity(Theme.isDark ? 0.14 : 0.11)))
         } else {
             Text(mission.reviewRequestedAt != nil ? "Review running…" : "Not reviewed")
-                .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textFaint)
+                .dsFont(.micro).foregroundStyle(Theme.textFaint)
         }
     }
 
@@ -1053,19 +1049,19 @@ struct StageProofBadge: View {
             if let diff = staleDiff {
                 HStack(spacing: 4) {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.system(size: 8.5, weight: .semibold))
+                        .dsFont(.micro)
                     Text("Proof stale")
-                        .uiFont(size: 10, weight: .semibold)
+                        .dsFont(.micro)
                     Text(diff)
-                        .uiFont(size: 9.5, weight: .medium, design: .monospaced)
+                        .dsFont(.mono)
                 }
-                .foregroundStyle(Theme.amber)
+                .foregroundStyle(Theme.amberText)
                 .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.15)))
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.amber.opacity(0.45), lineWidth: 0.75))
+                .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.amber.opacity(Theme.isDark ? 0.14 : 0.11)))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.amber.opacity(0.42), lineWidth: 0.75))
             } else {
                 Label("proof", systemImage: "checkmark")
-                    .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.green)
+                    .dsFont(.micro).foregroundStyle(Theme.green)
             }
         }
         .buttonStyle(.plain)
@@ -1075,23 +1071,23 @@ struct StageProofBadge: View {
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(tag) proof · \(sourceSubtitle)")
-                    .uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textDim)
+                    .dsFont(.meta, weight: .semibold).foregroundStyle(Theme.textDim)
                 if let diff = staleDiff {
                     HStack(spacing: 5) {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 10, weight: .semibold))
+                            .dsFont(.micro)
                         Text("Proof stale (\(diff)) — commits pushed after proof was recorded.")
-                            .uiFont(size: 11, weight: .medium)
+                            .dsFont(.meta)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .foregroundStyle(Theme.amber)
+                    .foregroundStyle(Theme.amberText)
                     .padding(.horizontal, 8).padding(.vertical, 5)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Theme.amber.opacity(0.12)))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.amber.opacity(0.35), lineWidth: 0.75))
+                    .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(Theme.amber.opacity(Theme.isDark ? 0.12 : 0.09)))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.amber.opacity(0.35), lineWidth: 0.75))
                 }
                 ScrollView {
-                    Text(stage.proof ?? "").uiFont(size: 12).foregroundStyle(Theme.text)
+                    Text(stage.proof ?? "").dsFont(.body).foregroundStyle(Theme.text)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(maxHeight: 260)
@@ -1125,17 +1121,18 @@ struct BuildCard: View {
         let groups = Missions.waveGroups(of: mission)
         let showDAG = Missions.hasDAGMetadata(mission)
         let showParallel = Missions.hasParallelWaves(mission)
+        let hasPendingAmendments = !mission.pendingAmendments.isEmpty
         return VStack(alignment: .leading, spacing: 8) {
             if mission.isFrozen {
                 HStack(spacing: 6) {
                     MissionDigestChip(mission: mission)
                     Spacer(minLength: 4)
-                    if !mission.pendingAmendments.isEmpty {
+                    if hasPendingAmendments {
                         Text("\(mission.pendingAmendments.count) amendment\(mission.pendingAmendments.count == 1 ? "" : "s") pending")
-                            .uiFont(size: 9.5, weight: .semibold)
-                            .foregroundStyle(Theme.amber)
+                            .dsFont(.micro, tabular: true)
+                            .foregroundStyle(Theme.amberText)
                             .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(RoundedRectangle(cornerRadius: 4.5).fill(Theme.amber.opacity(0.14)))
+                            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.amber.opacity(Theme.isDark ? 0.14 : 0.11)))
                     }
                 }
             }
@@ -1172,15 +1169,15 @@ struct BuildCard: View {
             }
             if mission.isReplanning {
                 Label("Waiting on your decision", systemImage: "questionmark.bubble")
-                    .uiFont(size: 11.5, weight: .medium).foregroundStyle(Theme.amber)
+                    .dsFont(.meta, weight: .medium).foregroundStyle(Theme.amberText)
             } else if let cw = nextWave {
-                continueRow(cw, statuses: statuses)
+                continueRow(cw, statuses: statuses, allowPrimary: !hasPendingAmendments)
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.6)))
+        .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
     }
 
     private func row(_ i: Int, _ st: MissionStage, wave: Int?, status: StageStatus, pr: PullRequestRef?, staleDiff: String?) -> some View {
@@ -1190,9 +1187,9 @@ struct BuildCard: View {
                 if let wave {
                     StageWavePill(wave: wave)
                 }
-                Text(Mission.stageTag(i)).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.accent)
-                    .frame(width: 22, alignment: .leading)
-                Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text).lineLimit(1)
+                Text(Mission.stageTag(i)).dsFont(.mono, weight: .semibold).foregroundStyle(Theme.textDim)
+                    .frame(width: 24, alignment: .leading)
+                Text(st.title).dsFont(.body).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer(minLength: 4)
                 if let size = st.size, !size.isEmpty {
                     StageSizeChip(size: size)
@@ -1201,9 +1198,9 @@ struct BuildCard: View {
                     Button { PRActions.open(pr.url) } label: {
                         HStack(spacing: 2) {
                             Text(verbatim: PRLogic.numberLabel(pr.number))
-                            Image(systemName: "arrow.up.right").uiFont(size: 8, weight: .semibold)
+                            Image(systemName: "arrow.up.right").dsFont(.micro)
                         }
-                        .uiFont(size: 10.5, design: .monospaced)
+                        .dsFont(.mono)
                         .foregroundStyle(Theme.accent)
                     }
                     .buttonStyle(.plain)
@@ -1214,35 +1211,35 @@ struct BuildCard: View {
                 if st.hasProof && staleDiff == nil {
                     StageProofBadge(stage: st, tag: Mission.stageTag(i))
                 } else if !st.hasProof && (status == .prOpen || status == .merged) {
-                    Text("no proof").uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.red)
+                    Text("no proof").dsFont(.micro).foregroundStyle(Theme.redText)
                 }
                 chip(status)
             }
             if !deps.isEmpty || !(st.writeScopes ?? []).isEmpty {
                 StageDAGChips(deps: deps, writeScopes: st.writeScopes)
-                    .padding(.leading, wave != nil ? 56 : 28)
+                    .padding(.leading, wave != nil ? 56 : 30)
             }
             if let staleDiff {
                 StageProofBadge(stage: st, tag: Mission.stageTag(i), staleDiff: staleDiff)
-                    .padding(.leading, wave != nil ? 56 : 28)
+                    .padding(.leading, wave != nil ? 56 : 30)
             }
         }
         .help(st.brief)
     }
 
     private func chip(_ status: StageStatus) -> some View {
-        let color: Color = switch status {
-        case .merged: Theme.green
-        case .prOpen: Theme.accent
-        case .working: Theme.amber
-        case .notStarted: Theme.textFaint
+        let (fillColor, textColor): (Color, Color) = switch status {
+        case .merged: (Theme.green, Theme.green)
+        case .prOpen: (Theme.accent, Theme.accent)
+        case .working: (Theme.amber, Theme.amberText)
+        case .notStarted: (Theme.textFaint, Theme.textFaint)
         }
-        return Text(status.label).uiFont(size: 10, weight: .semibold).foregroundStyle(color)
+        return Text(status.label).dsFont(.micro).foregroundStyle(textColor)
             .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.15)))
+            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(fillColor.opacity(Theme.isDark ? 0.14 : 0.11)))
     }
 
-    @ViewBuilder private func continueRow(_ cw: Missions.ContinuableWave, statuses: [StageStatus]) -> some View {
+    @ViewBuilder private func continueRow(_ cw: Missions.ContinuableWave, statuses: [StageStatus], allowPrimary: Bool) -> some View {
         let unmergedPrereqs = cw.prerequisiteIndices.filter { statuses[$0] != .merged }
         let unmergedTags = unmergedPrereqs.map { Mission.stageTag($0) }.joined(separator: ", ")
         let readyNow = cw.stageIndices.filter { idx in
@@ -1257,31 +1254,31 @@ struct BuildCard: View {
                 } else {
                     "Authorized Wave \(cw.wave) (\(cw.stageTagsLabel)); starts after \(unmergedTags) \(unmergedPrereqs.count > 1 ? "merge" : "merges")."
                 }
-                Text(statusText).uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                Text(statusText).dsFont(.meta).foregroundStyle(Theme.textDim)
             } else {
                 let tag = Mission.stageTag(cw.primaryStageIndex)
                 Text("Asked the mate to start \(tag)"
                      + (unmergedPrereqs.isEmpty ? "." : "; it starts after \(unmergedTags) \(unmergedPrereqs.count > 1 ? "merge" : "merges")."))
-                    .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                    .dsFont(.meta).foregroundStyle(Theme.textDim)
             }
         } else {
             VStack(alignment: .leading, spacing: 4) {
                 Button(cw.isMultiStage ? "Continue to Wave \(cw.wave) (\(cw.stageTagsLabel))" : "Continue to \(Mission.stageTag(cw.primaryStageIndex))") {
                     if let message = store.continueMission(mission.id, boardID: board.id, startingCardIDs: agents.startingCardIDs) { send(message) }
                 }
-                .buttonStyle(CardButtonStyle(prominent: true))
+                .buttonStyle(ActionButtonStyle(tier: allowPrimary ? .primary : .secondary))
                 if !unmergedPrereqs.isEmpty {
                     if cw.isMultiStage && !readyNow.isEmpty {
                         let readyTags = readyNow.map { Mission.stageTag($0) }.joined(separator: ", ")
                         let waitTags = cw.stageIndices.filter { !readyNow.contains($0) }.map { Mission.stageTag($0) }.joined(separator: ", ")
                         Text("One Continue authorizes all of Wave \(cw.wave): \(readyTags) starts immediately; \(waitTags) starts once \(unmergedTags) merges.")
-                            .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                            .dsFont(.meta).foregroundStyle(Theme.textDim)
                     } else if cw.isMultiStage {
                         Text("One Continue authorizes all of Wave \(cw.wave) (\(cw.stageTagsLabel)); starts once \(unmergedTags) \(unmergedPrereqs.count > 1 ? "merge" : "merges").")
-                            .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                            .dsFont(.meta).foregroundStyle(Theme.textDim)
                     } else {
                         Text("\(Mission.stageTag(cw.primaryStageIndex)) builds on \(unmergedTags), so it starts once \(unmergedPrereqs.count > 1 ? "those PRs merge" : "that PR is merged").")
-                            .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                            .dsFont(.meta).foregroundStyle(Theme.textDim)
                     }
                 }
             }
@@ -1303,25 +1300,27 @@ struct ChecksCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Closing checks").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
+                Text("Closing checks").dsFont(.title).foregroundStyle(Theme.text)
                 Spacer()
-                Text(runnerLabel).uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                Text(runnerLabel).dsFont(.meta).foregroundStyle(Theme.textFaint)
             }
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(MissionCheckKind.allCases, id: \.self) { kind in row(kind, mission.check(kind)) }
             }
             HStack(spacing: 8) {
-                Button("Run checks again") { rerun() }.buttonStyle(CardButtonStyle())
+                Button("Run checks again") { rerun() }
+                    .buttonStyle(ActionButtonStyle(tier: mission.anyCheckFailed ? .primary : .secondary))
                 if mission.canFinishAnyway {
-                    Button("Finish anyway") { confirmFinish = true }.buttonStyle(CardButtonStyle())
+                    Button("Finish anyway") { confirmFinish = true }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
             }
-            Text(footnote).uiFont(size: 11).foregroundStyle(Theme.textFaint)
+            Text(footnote).dsFont(.meta).foregroundStyle(Theme.textFaint)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.6)))
+        .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
         .confirmationDialog("Finish \"\(mission.title)\" without every check passing?", isPresented: $confirmFinish) {
             Button("Finish anyway") { finish() }
             Button("Cancel", role: .cancel) {}
@@ -1343,34 +1342,34 @@ struct ChecksCard: View {
         let state = check?.state ?? .pending
         return VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Text(kind.label).uiFont(size: 12, weight: .medium).foregroundStyle(Theme.text)
+                Text(kind.label).dsFont(.body, weight: .medium).foregroundStyle(Theme.text)
                 Spacer(minLength: 4)
                 if let by = check?.by, state == .passed || state == .failed {
-                    Text("by the \(RunnerName.shown(by))").uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                    Text("by the \(RunnerName.shown(by))").dsFont(.meta).foregroundStyle(Theme.textFaint)
                 }
                 chip(state)
             }
             if let c = check, !c.summary.isEmpty {
-                Text(c.summary).uiFont(size: 11.5, weight: .medium).foregroundStyle(Theme.text)
+                Text(c.summary).dsFont(.meta, weight: .medium).foregroundStyle(Theme.text)
             }
             if let c = check {
                 ForEach(c.findings, id: \.self) { f in
-                    Text("•  \(f)").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                    Text("•  \(f)").dsFont(.meta).foregroundStyle(Theme.textDim)
                 }
             }
         }
     }
 
     private func chip(_ state: MissionCheckState) -> some View {
-        let (text, color): (String, Color) = switch state {
-        case .pending: ("Starting…", Theme.textFaint)
-        case .running: ("Running…", Theme.amber)
-        case .passed: ("PASS", Theme.green)
-        case .failed: ("FAIL", Theme.red)
+        let (text, fillColor, textColor): (String, Color, Color) = switch state {
+        case .pending: ("Starting…", Theme.textFaint, Theme.textFaint)
+        case .running: ("Running…", Theme.amber, Theme.amberText)
+        case .passed: ("PASS", Theme.green, Theme.green)
+        case .failed: ("FAIL", Theme.red, Theme.redText)
         }
-        return Text(text).uiFont(size: 10, weight: .bold).foregroundStyle(color)
+        return Text(text).dsFont(.micro, weight: .bold).foregroundStyle(textColor)
             .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.15)))
+            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(fillColor.opacity(Theme.isDark ? 0.14 : 0.11)))
     }
 
     private func rerun() {
@@ -1406,10 +1405,10 @@ struct StageWavePill: View {
 
     var body: some View {
         Text("W\(wave)")
-            .uiFont(size: 9.5, weight: .bold, design: .monospaced)
-            .foregroundStyle(Theme.accent)
+            .dsFont(.mono, weight: .semibold)
+            .foregroundStyle(Theme.textDim)
             .padding(.horizontal, 5).padding(.vertical, 1.5)
-            .background(RoundedRectangle(cornerRadius: 4).fill(Theme.accent.opacity(0.14)))
+            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.cardHover))
             .fixedSize()
     }
 }
@@ -1422,14 +1421,14 @@ struct StageWaveHeader: View {
     var body: some View {
         HStack(spacing: 6) {
             Text("Wave \(wave)")
-                .uiFont(size: 10, weight: .bold)
+                .dsFont(.micro, weight: .bold)
                 .foregroundStyle(Theme.textDim)
             if stageCount > 1 {
                 Text("\(stageCount) parallel")
-                    .uiFont(size: 9.5, weight: .semibold)
+                    .dsFont(.micro, tabular: true)
                     .foregroundStyle(Theme.green)
                     .padding(.horizontal, 5).padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Theme.green.opacity(0.13)))
+                    .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.green.opacity(0.13)))
             }
             Rectangle().fill(Theme.hairline).frame(height: 1)
         }
@@ -1442,10 +1441,10 @@ struct StageSizeChip: View {
 
     var body: some View {
         Text(size)
-            .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+            .dsFont(.mono)
             .foregroundStyle(Theme.textFaint)
-            .padding(.horizontal, 4.5).padding(.vertical, 1)
-            .background(RoundedRectangle(cornerRadius: 4).fill(Theme.cardHover))
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.cardHover))
             .fixedSize()
     }
 }
@@ -1461,34 +1460,34 @@ struct StageDAGChips: View {
         let overflow = max(0, scopes.count - shownScopes.count)
         HStack(spacing: 4) {
             if !deps.isEmpty {
-                HStack(spacing: 2.5) {
+                HStack(spacing: 3) {
                     Image(systemName: "arrow.turn.down.right")
-                        .font(.system(size: 7.5, weight: .semibold))
+                        .dsFont(.micro)
                     Text(deps.joined(separator: ", "))
                 }
-                .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
-                .foregroundStyle(Theme.amber)
+                .dsFont(.mono)
+                .foregroundStyle(Theme.amberText)
                 .padding(.horizontal, 5).padding(.vertical, 1.5)
-                .background(RoundedRectangle(cornerRadius: 4).fill(Theme.amber.opacity(0.12)))
+                .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.amber.opacity(Theme.isDark ? 0.12 : 0.09)))
                 .fixedSize()
                 .help("Depends on: \(deps.joined(separator: ", "))")
             }
             ForEach(shownScopes, id: \.self) { scope in
                 Text(Self.shortScope(scope))
-                    .uiFont(size: 9.5, weight: .medium, design: .monospaced)
+                    .dsFont(.mono)
                     .foregroundStyle(Theme.textDim)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.horizontal, 5).padding(.vertical, 1.5)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Theme.cardHover))
+                    .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.cardHover))
                     .help("Write scope: \(scope)")
             }
             if overflow > 0 {
                 Text("+\(overflow)")
-                    .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+                    .dsFont(.mono)
                     .foregroundStyle(Theme.textFaint)
                     .padding(.horizontal, 4).padding(.vertical, 1.5)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(Theme.cardHover))
+                    .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.cardHover))
                     .fixedSize()
                     .help("All write scopes:\n" + scopes.joined(separator: "\n"))
             }
@@ -1536,11 +1535,11 @@ struct MissionScopingStrip: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text("SCOPING · 4 LENSES")
-                    .uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
+                    .dsFont(.micro).tracking(0.5).foregroundStyle(Theme.textFaint)
                 Spacer(minLength: 4)
                 if !summary.isEmpty {
                     Text(summary)
-                        .uiFont(size: 9.5, weight: .medium).foregroundStyle(Theme.textDim)
+                        .dsFont(.micro, tabular: true).foregroundStyle(Theme.textDim)
                 }
             }
             // Non-lazy 2x2 grid (two HStack rows) avoids macOS 26 ScrollView + LazyVGrid + fixedSize freeze hazards.
@@ -1566,11 +1565,11 @@ struct MissionScopingStrip: View {
 
     private func lensPill(lens: MissionScopeLens, coverage: MissionScopeCoverage?) -> some View {
         let status = coverage?.status
-        let (icon, color): (String, Color) = switch status {
-        case .covered: ("checkmark.circle.fill", Theme.green)
-        case .nothingFound: ("minus.circle", Theme.textDim)
-        case .notSearched: ("exclamationmark.triangle.fill", Theme.amber)
-        case nil: ("circle.dashed", Theme.textFaint)
+        let (icon, fillColor, textColor): (String, Color, Color) = switch status {
+        case .covered: ("checkmark.circle.fill", Theme.green, Theme.green)
+        case .nothingFound: ("minus.circle", Theme.textDim, Theme.textDim)
+        case .notSearched: ("exclamationmark.triangle.fill", Theme.amber, Theme.amberText)
+        case nil: ("circle.dashed", Theme.textFaint, Theme.textFaint)
         }
         let trailing: String = switch status {
         case .covered: "\(coverage?.citations.count ?? 0)"
@@ -1583,21 +1582,21 @@ struct MissionScopingStrip: View {
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(color)
+                    .dsFont(.micro)
+                    .foregroundStyle(textColor)
                 Text(lens.shortLabel)
-                    .uiFont(size: 10.5, weight: .medium)
+                    .dsFont(.meta)
                     .foregroundStyle(coverage == nil ? Theme.textFaint : Theme.text)
                     .lineLimit(1)
                 Spacer(minLength: 2)
                 Text(trailing)
-                    .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
-                    .foregroundStyle(color)
+                    .dsFont(.mono)
+                    .foregroundStyle(textColor)
             }
             .padding(.horizontal, 7).padding(.vertical, 4)
             .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 6).fill(color.opacity(coverage == nil ? 0.05 : 0.10)))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color.opacity(coverage == nil ? 0.18 : 0.30), lineWidth: 0.75))
+            .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(fillColor.opacity(coverage == nil ? 0.05 : 0.10)))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(fillColor.opacity(coverage == nil ? 0.18 : 0.30), lineWidth: 0.75))
         }
         .buttonStyle(.plain)
         .popover(isPresented: Binding(
@@ -1607,33 +1606,33 @@ struct MissionScopingStrip: View {
             if let cov = coverage {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 6) {
-                        Image(systemName: lens.systemImage).uiFont(size: 11).foregroundStyle(color)
-                        Text(lens.label).uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.text)
+                        Image(systemName: lens.systemImage).dsFont(.meta).foregroundStyle(textColor)
+                        Text(lens.label).dsFont(.body, weight: .semibold).foregroundStyle(Theme.text)
                         Spacer()
                         Text(cov.status.label)
-                            .uiFont(size: 9.5, weight: .bold)
-                            .foregroundStyle(color)
+                            .dsFont(.micro, weight: .bold)
+                            .foregroundStyle(textColor)
                             .padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.14)))
+                            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(fillColor.opacity(0.14)))
                     }
                     if let reason = cov.limitReason, !reason.isEmpty {
                         Text(reason)
-                            .uiFont(size: 11.5).foregroundStyle(Theme.amber)
+                            .dsFont(.meta).foregroundStyle(Theme.amberText)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if !cov.citations.isEmpty {
                         Text("CITATIONS")
-                            .uiFont(size: 9, weight: .bold).foregroundStyle(Theme.textFaint)
+                            .dsFont(.micro).tracking(0.5).foregroundStyle(Theme.textFaint)
                         ForEach(cov.citations, id: \.self) { cite in
                             Text("•  \(cite)")
-                                .uiFont(size: 11, design: .monospaced)
+                                .dsFont(.mono)
                                 .foregroundStyle(Theme.text)
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     } else if cov.status == .nothingFound {
                         Text("Searched with no affected items found.")
-                            .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                            .dsFont(.meta).foregroundStyle(Theme.textDim)
                     }
                 }
                 .padding(12)
@@ -1656,16 +1655,16 @@ struct MissionDigestChip: View {
             Button { showing.toggle() } label: {
                 HStack(spacing: 4) {
                     Image(systemName: amended ? "lock.trianglebadge.exclamationmark.fill" : "lock.fill")
-                        .font(.system(size: 8.5, weight: .semibold))
+                        .dsFont(.micro)
                     Text(amended ? "amended" : "frozen")
-                        .uiFont(size: 9.5, weight: .semibold)
+                        .dsFont(.micro)
                     Text(MissionPlanDigest.short(eff))
-                        .uiFont(size: 9.5, weight: .bold, design: .monospaced)
+                        .dsFont(.mono, weight: .semibold)
                 }
                 .foregroundStyle(color)
-                .padding(.horizontal, 6).padding(.vertical, 2.5)
-                .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.13)))
-                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(color.opacity(0.35), lineWidth: 0.75))
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(color.opacity(0.12)))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(color.opacity(0.32), lineWidth: 0.75))
             }
             .buttonStyle(.plain)
             .fixedSize()
@@ -1673,12 +1672,12 @@ struct MissionDigestChip: View {
             .popover(isPresented: $showing, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("FROZEN PLAN DIGESTS (v\(MissionPlanDigest.currentDigestVersion))")
-                        .uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
+                        .dsFont(.micro).tracking(0.5).foregroundStyle(Theme.textFaint)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Original (immutable)")
-                            .uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.textDim)
+                            .dsFont(.micro).foregroundStyle(Theme.textDim)
                         Text(orig)
-                            .uiFont(size: 10.5, design: .monospaced).foregroundStyle(Theme.text)
+                            .dsFont(.mono).foregroundStyle(Theme.text)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -1687,15 +1686,15 @@ struct MissionDigestChip: View {
                         Text(amended
                              ? "Effective (\(approvedCount) approved amendment\(approvedCount == 1 ? "" : "s"))"
                              : "Effective (matches original)")
-                            .uiFont(size: 10, weight: .semibold).foregroundStyle(amended ? Theme.accent : Theme.green)
+                            .dsFont(.micro).foregroundStyle(amended ? Theme.accent : Theme.green)
                         Text(eff)
-                            .uiFont(size: 10.5, design: .monospaced).foregroundStyle(Theme.text)
+                            .dsFont(.mono).foregroundStyle(Theme.text)
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let frozenAt = mission.frozenAt {
                         Text("Frozen \(frozenAt.formatted(date: .abbreviated, time: .shortened))")
-                            .uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                            .dsFont(.meta).foregroundStyle(Theme.textFaint)
                     }
                 }
                 .padding(12)
@@ -1718,17 +1717,17 @@ struct MissionAcceptanceChecklist: View {
         let freshPassingCount = items.filter { $0.status == .passing && staleDiffsByACID[$0.id.uppercased()] == nil }.count
         let supersededCount = items.filter { $0.status == .superseded }.count
         let headerColor: Color = staleCount > 0
-            ? Theme.amber
+            ? Theme.amberText
             : (freshPassingCount == activeCount && activeCount > 0 ? Theme.green : Theme.textDim)
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text("ACCEPTANCE CHAIN")
-                    .uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
+                    .dsFont(.micro).tracking(0.5).foregroundStyle(Theme.textFaint)
                 Spacer(minLength: 4)
                 Text("\(freshPassingCount)/\(activeCount) passing"
                      + (staleCount > 0 ? " · \(staleCount) stale" : "")
                      + (supersededCount > 0 ? " · \(supersededCount) superseded" : ""))
-                    .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+                    .dsFont(.mono, weight: .semibold)
                     .foregroundStyle(headerColor)
             }
             VStack(alignment: .leading, spacing: 5) {
@@ -1741,67 +1740,67 @@ struct MissionAcceptanceChecklist: View {
 
     private func acRow(_ item: MissionAcceptanceItem, staleDiff: String?) -> some View {
         let isStale = item.status == .passing && staleDiff != nil
-        let (icon, color): (String, Color) = switch item.status {
+        let (icon, fillColor, textColor): (String, Color, Color) = switch item.status {
         case .passing:
-            isStale ? ("exclamationmark.triangle.fill", Theme.amber) : ("checkmark.circle.fill", Theme.green)
-        case .failing: ("circle", Theme.amber)
-        case .superseded: ("arrow.uturn.right.circle", Theme.textFaint)
+            isStale ? ("exclamationmark.triangle.fill", Theme.amber, Theme.amberText) : ("checkmark.circle.fill", Theme.green, Theme.green)
+        case .failing: ("circle", Theme.amber, Theme.amberText)
+        case .superseded: ("arrow.uturn.right.circle", Theme.textFaint, Theme.textFaint)
         }
         return VStack(alignment: .leading, spacing: 2.5) {
             HStack(alignment: .firstTextBaseline, spacing: 5) {
                 Image(systemName: icon)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(color)
+                    .dsFont(.micro)
+                    .foregroundStyle(textColor)
                 Text(item.id)
-                    .uiFont(size: 10, weight: .bold, design: .monospaced)
-                    .foregroundStyle(color)
+                    .dsFont(.mono, weight: .semibold)
+                    .foregroundStyle(textColor)
                     .fixedSize()
                 Text(item.stageTag)
-                    .uiFont(size: 9, weight: .bold, design: .monospaced)
-                    .foregroundStyle(Theme.accent)
+                    .dsFont(.mono)
+                    .foregroundStyle(Theme.textDim)
                     .padding(.horizontal, 4).padding(.vertical, 1)
-                    .background(RoundedRectangle(cornerRadius: 3.5).fill(Theme.accent.opacity(0.12)))
+                    .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.cardHover))
                     .fixedSize()
                 Text(item.text)
-                    .uiFont(size: 11.5)
+                    .dsFont(.meta)
                     .foregroundStyle(item.status == .superseded ? Theme.textFaint : Theme.text)
                     .strikethrough(item.status == .superseded)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 2)
                 if let staleDiff, isStale {
                     Text("Stale · \(staleDiff)")
-                        .uiFont(size: 9, weight: .semibold, design: .monospaced)
-                        .foregroundStyle(Theme.amber)
-                        .padding(.horizontal, 4.5).padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 3.5).fill(Theme.amber.opacity(0.15)))
+                        .dsFont(.mono)
+                        .foregroundStyle(Theme.amberText)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.amber.opacity(Theme.isDark ? 0.14 : 0.11)))
                         .fixedSize()
                         .help("PR HEAD advanced past verified proof SHA (\(staleDiff)) — re-verify \(item.id)")
                 } else if item.status == .passing, let sha = item.proofHeadSHA, !sha.isEmpty {
                     Text(MissionStage.shortSHA(sha))
-                        .uiFont(size: 9, weight: .semibold, design: .monospaced)
+                        .dsFont(.mono)
                         .foregroundStyle(Theme.green)
-                        .padding(.horizontal, 4.5).padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 3.5).fill(Theme.green.opacity(0.12)))
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.green.opacity(0.12)))
                         .fixedSize()
                         .help("Verified at commit \(sha)")
                 } else if item.status == .superseded, let rep = item.supersededBy {
                     Text("→ \(rep)")
-                        .uiFont(size: 9, weight: .semibold, design: .monospaced)
+                        .dsFont(.mono)
                         .foregroundStyle(Theme.textFaint)
-                        .padding(.horizontal, 4.5).padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 3.5).fill(Theme.cardHover))
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.cardHover))
                         .fixedSize()
                 }
             }
             if item.status == .passing, let ev = item.evidence, !ev.isEmpty {
                 Text(isStale ? "Stale proof: \(ev)" : ev)
-                    .uiFont(size: 10.5)
-                    .foregroundStyle(isStale ? Theme.amber.opacity(0.95) : Theme.green.opacity(0.9))
+                    .dsFont(.meta)
+                    .foregroundStyle(isStale ? Theme.amberText : Theme.green)
                     .lineLimit(2)
                     .padding(.leading, 18)
             } else if item.status == .failing {
                 Text("Proof: \(item.proofSignal)")
-                    .uiFont(size: 10.5)
+                    .dsFont(.meta)
                     .foregroundStyle(Theme.textFaint)
                     .lineLimit(2)
                     .padding(.leading, 18)
@@ -1809,9 +1808,9 @@ struct MissionAcceptanceChecklist: View {
         }
         .padding(.horizontal, 7).padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 6).fill(isStale ? Theme.amber.opacity(0.06) : Theme.column.opacity(0.55)))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(
-            isStale ? Theme.amber.opacity(0.45) : (item.status == .passing ? Theme.green.opacity(0.25) : Theme.hairline),
+        .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(isStale ? Theme.amber.opacity(0.06) : Theme.column.opacity(0.55)))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(
+            isStale ? fillColor.opacity(0.42) : (item.status == .passing ? Theme.green.opacity(0.25) : Theme.hairline),
             lineWidth: 0.75
         ))
     }
@@ -1844,23 +1843,25 @@ struct MissionAmendmentsDrawer: View {
     }
 
     var body: some View {
+        let firstPendingSeq = mission.pendingAmendments.first?.seq
         VStack(alignment: .leading, spacing: 6) {
             Button {
                 withAnimation(Theme.snappy) { expanded.toggle() }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .dsFont(.micro, weight: .bold)
                         .foregroundStyle(Theme.textFaint)
                     Text(headerTitle.uppercased())
-                        .uiFont(size: 9.5, weight: .semibold)
+                        .dsFont(.micro)
+                        .tracking(0.5)
                         .foregroundStyle(Theme.textDim)
                     if !mission.pendingAmendments.isEmpty {
                         Text("\(mission.pendingAmendments.count) PENDING")
-                            .uiFont(size: 8.5, weight: .bold)
-                            .foregroundStyle(Theme.amber)
+                            .dsFont(.micro, weight: .bold, tabular: true)
+                            .foregroundStyle(Theme.amberText)
                             .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(RoundedRectangle(cornerRadius: 3.5).fill(Theme.amber.opacity(0.15)))
+                            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.amber.opacity(Theme.isDark ? 0.14 : 0.11)))
                     }
                     Spacer(minLength: 0)
                 }
@@ -1870,30 +1871,32 @@ struct MissionAmendmentsDrawer: View {
 
             if expanded {
                 ForEach(mission.allAmendments) { amendment in
-                    amendmentCard(amendment)
+                    amendmentCard(amendment, isPrimaryPending: amendment.status == .pending && amendment.seq == firstPendingSeq)
                 }
                 if !mission.allEscapes.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("ESCAPES")
-                            .uiFont(size: 9, weight: .bold).foregroundStyle(Theme.textFaint)
+                            .dsFont(.micro).tracking(0.5).foregroundStyle(Theme.textFaint)
                         ForEach(mission.allEscapes) { esc in
+                            let escFill = escapeFillColor(esc.kind)
+                            let escText = escapeTextColor(esc.kind)
                             HStack(alignment: .firstTextBaseline, spacing: 5) {
                                 Text(esc.stageTag)
-                                    .uiFont(size: 9.5, weight: .bold, design: .monospaced)
-                                    .foregroundStyle(Theme.accent)
+                                    .dsFont(.mono, weight: .semibold)
+                                    .foregroundStyle(Theme.textDim)
                                 Text(esc.kind.label.uppercased())
-                                    .uiFont(size: 8.5, weight: .bold)
-                                    .foregroundStyle(escapeColor(esc.kind))
-                                    .padding(.horizontal, 4.5).padding(.vertical, 1)
-                                    .background(RoundedRectangle(cornerRadius: 3.5).fill(escapeColor(esc.kind).opacity(0.14)))
+                                    .dsFont(.micro, weight: .bold)
+                                    .foregroundStyle(escText)
+                                    .padding(.horizontal, 5).padding(.vertical, 1)
+                                    .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(escFill.opacity(Theme.isDark ? 0.14 : 0.11)))
                                 Text(esc.description)
-                                    .uiFont(size: 11)
+                                    .dsFont(.meta)
                                     .foregroundStyle(Theme.textDim)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                             .padding(.horizontal, 7).padding(.vertical, 4)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.column.opacity(0.5)))
+                            .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(Theme.column.opacity(0.5)))
                         }
                     }
                 }
@@ -1904,7 +1907,7 @@ struct MissionAmendmentsDrawer: View {
         }
     }
 
-    private func escapeColor(_ kind: MissionEscapeKind) -> Color {
+    private func escapeFillColor(_ kind: MissionEscapeKind) -> Color {
         switch kind {
         case .scope: Theme.amber
         case .design: Theme.accent
@@ -1912,77 +1915,85 @@ struct MissionAmendmentsDrawer: View {
         }
     }
 
-    private func amendmentCard(_ a: MissionAmendment) -> some View {
-        let color: Color = switch a.status {
-        case .pending: Theme.amber
-        case .approved: Theme.green
-        case .rejected: Theme.red
+    private func escapeTextColor(_ kind: MissionEscapeKind) -> Color {
+        switch kind {
+        case .scope: Theme.amberText
+        case .design: Theme.accent
+        case .plan: Theme.redText
+        }
+    }
+
+    private func amendmentCard(_ a: MissionAmendment, isPrimaryPending: Bool) -> some View {
+        let (fillColor, textColor): (Color, Color) = switch a.status {
+        case .pending: (Theme.amber, Theme.amberText)
+        case .approved: (Theme.green, Theme.green)
+        case .rejected: (Theme.red, Theme.redText)
         }
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 5) {
                 Text("AMENDMENT #\(a.seq)")
-                    .uiFont(size: 9.5, weight: .bold, design: .monospaced)
-                    .foregroundStyle(color)
+                    .dsFont(.mono, weight: .semibold)
+                    .foregroundStyle(textColor)
                 ForEach(a.affectedStages, id: \.self) { tag in
                     Text(tag)
-                        .uiFont(size: 9, weight: .bold, design: .monospaced)
-                        .foregroundStyle(Theme.accent)
+                        .dsFont(.mono)
+                        .foregroundStyle(Theme.textDim)
                         .padding(.horizontal, 4).padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 3.5).fill(Theme.accent.opacity(0.12)))
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.cardHover))
                 }
                 Spacer(minLength: 4)
                 Text(a.status.label.uppercased())
-                    .uiFont(size: 9, weight: .bold)
-                    .foregroundStyle(color)
+                    .dsFont(.micro, weight: .bold)
+                    .foregroundStyle(textColor)
                     .padding(.horizontal, 5).padding(.vertical, 1.5)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.15)))
+                    .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(fillColor.opacity(Theme.isDark ? 0.14 : 0.11)))
             }
             Text(a.summary)
-                .uiFont(size: 11.5, weight: .semibold).foregroundStyle(Theme.text)
+                .dsFont(.body, weight: .semibold).foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
             Text(a.reason)
-                .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
                 .fixedSize(horizontal: false, vertical: true)
             if let supersedes = a.supersedesAC, !supersedes.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(supersedes) { s in
                         HStack(alignment: .firstTextBaseline, spacing: 4) {
                             Text("\(s.id) → \(s.replacementID)")
-                                .uiFont(size: 9.5, weight: .bold, design: .monospaced)
+                                .dsFont(.mono, weight: .semibold)
                                 .foregroundStyle(Theme.accent)
                             Text("(\(s.stageTag)) \(s.replacementText)")
-                                .uiFont(size: 10.5).foregroundStyle(Theme.textDim)
+                                .dsFont(.meta).foregroundStyle(Theme.textDim)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
                 .padding(.horizontal, 6).padding(.vertical, 4)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.cardHover.opacity(0.7)))
+                .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(Theme.cardHover.opacity(0.7)))
             }
             if let briefs = a.updatedBriefs, !briefs.isEmpty {
                 let tags = briefs.map(\.stageTag).joined(separator: ", ")
                 Text("Updates frozen brief for: \(tags)")
-                    .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textDim)
+                    .dsFont(.meta, weight: .medium).foregroundStyle(Theme.textDim)
             }
             if a.status == .pending {
                 HStack(spacing: 6) {
                     Button("Approve Amendment") {
                         resolve(seq: a.seq, approved: true)
                     }
-                    .buttonStyle(CardButtonStyle(prominent: true))
+                    .buttonStyle(ActionButtonStyle(tier: isPrimaryPending ? .primary : .secondary))
                     Button("Reject") {
                         resolve(seq: a.seq, approved: false)
                     }
-                    .buttonStyle(CardButtonStyle())
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
                 .padding(.top, 2)
             }
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(color.opacity(a.status == .pending ? 0.08 : 0.05)))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(a.status == .pending ? 0.45 : 0.25), lineWidth: 0.9))
+        .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(fillColor.opacity(a.status == .pending ? 0.08 : 0.05)))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(fillColor.opacity(a.status == .pending ? 0.42 : 0.25), lineWidth: 1))
     }
 
     private func resolve(seq: Int, approved: Bool) {
@@ -2025,11 +2036,19 @@ struct MissionFiveLensReviewView: View {
             .lens
     }
 
-    private func verdictColor(_ verdict: MissionVerdict) -> Color {
+    private func verdictFillColor(_ verdict: MissionVerdict) -> Color {
         switch verdict {
         case .pass: Theme.green
         case .needsWork: Theme.amber
         case .blocked: Theme.red
+        }
+    }
+
+    private func verdictTextColor(_ verdict: MissionVerdict) -> Color {
+        switch verdict {
+        case .pass: Theme.green
+        case .needsWork: Theme.amberText
+        case .blocked: Theme.redText
         }
     }
 
@@ -2047,22 +2066,24 @@ struct MissionFiveLensReviewView: View {
             HStack(spacing: 6) {
                 let rev = review.planRevision ?? planRevision
                 Text("REVIEW BY THE \(RunnerName.shown(review.by).uppercased())"
-                     + (rev.map { "  ·  REV \($0)" } ?? ""))
-                    .uiFont(size: 9.5, weight: .semibold)
+                     + (rev.map { " · REV \($0)" } ?? ""))
+                    .dsFont(.micro)
+                    .tracking(0.5)
                     .foregroundStyle(Theme.textFaint)
                 Spacer(minLength: 4)
                 if review.effectiveVerdict != review.verdict {
-                    let c = verdictColor(review.effectiveVerdict)
+                    let fillColor = verdictFillColor(review.effectiveVerdict)
+                    let textColor = verdictTextColor(review.effectiveVerdict)
                     Text("rolled up from \(review.verdict.label)")
-                        .uiFont(size: 9, weight: .semibold)
-                        .foregroundStyle(c)
+                        .dsFont(.micro)
+                        .foregroundStyle(textColor)
                         .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(c.opacity(0.13)))
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(fillColor.opacity(Theme.isDark ? 0.14 : 0.11)))
                 }
             }
 
             Text(review.summary)
-                .uiFont(size: 12, weight: .medium)
+                .dsFont(.body, weight: .medium)
                 .foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -2079,7 +2100,7 @@ struct MissionFiveLensReviewView: View {
                         lensDetailBox(detail)
                     } else {
                         Text("Click any lens chip to inspect its summary and findings.")
-                            .uiFont(size: 10)
+                            .dsFont(.micro)
                             .foregroundStyle(Theme.textFaint)
                     }
                 }
@@ -2093,12 +2114,13 @@ struct MissionFiveLensReviewView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     if !lenses.isEmpty {
                         Text("GENERAL FINDINGS")
-                            .uiFont(size: 9, weight: .bold)
+                            .dsFont(.micro)
+                            .tracking(0.5)
                             .foregroundStyle(Theme.textFaint)
                     }
                     ForEach(review.findings, id: \.self) { finding in
                         Text("•  \(finding)")
-                            .uiFont(size: 11.5)
+                            .dsFont(.meta)
                             .foregroundStyle(Theme.textDim)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
@@ -2115,7 +2137,8 @@ struct MissionFiveLensReviewView: View {
     }
 
     private func lensChip(_ item: MissionLensVerdict) -> some View {
-        let color = verdictColor(item.verdict)
+        let fillColor = verdictFillColor(item.verdict)
+        let textColor = verdictTextColor(item.verdict)
         let isSelected = selectedLens == item.lens
         return Button {
             withAnimation(Theme.snappy) {
@@ -2124,19 +2147,19 @@ struct MissionFiveLensReviewView: View {
         } label: {
             HStack(spacing: 3) {
                 Image(systemName: verdictIcon(item.verdict))
-                    .font(.system(size: 8.5, weight: .semibold))
-                    .foregroundStyle(color)
+                    .dsFont(.micro)
+                    .foregroundStyle(textColor)
                 Text(item.lens.shortLabel)
-                    .uiFont(size: 10, weight: isSelected ? .bold : .semibold)
-                    .foregroundStyle(isSelected ? Theme.text : color)
+                    .dsFont(.micro, weight: isSelected ? .bold : .semibold)
+                    .foregroundStyle(isSelected ? Theme.text : textColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
             .padding(.horizontal, 5).padding(.vertical, 4)
             .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 6).fill(color.opacity(isSelected ? 0.22 : 0.11)))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(
-                color.opacity(isSelected ? 0.85 : 0.32),
+            .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(fillColor.opacity(isSelected ? 0.20 : 0.10)))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(
+                isSelected ? Theme.selectionBorder : fillColor.opacity(0.32),
                 lineWidth: isSelected ? 1.25 : 0.75
             ))
             .contentShape(Rectangle())
@@ -2146,34 +2169,33 @@ struct MissionFiveLensReviewView: View {
     }
 
     private func lensDetailBox(_ detail: MissionLensVerdict) -> some View {
-        let color = verdictColor(detail.verdict)
+        let fillColor = verdictFillColor(detail.verdict)
+        let textColor = verdictTextColor(detail.verdict)
         return VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Image(systemName: detail.lens.systemImage)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(color)
+                    .dsFont(.micro)
+                    .foregroundStyle(textColor)
                 Text(detail.lens.label)
-                    .uiFont(size: 11.5, weight: .semibold)
+                    .dsFont(.meta, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 Text(detail.verdict.label)
-                    .uiFont(size: 9, weight: .bold)
-                    .foregroundStyle(color)
+                    .dsFont(.micro, weight: .bold)
+                    .foregroundStyle(textColor)
                     .padding(.horizontal, 5).padding(.vertical, 1.5)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.16)))
+                    .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(fillColor.opacity(Theme.isDark ? 0.14 : 0.11)))
                 Spacer(minLength: 4)
                 Button {
                     withAnimation(Theme.snappy) { selectedLens = nil }
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(Theme.textFaint)
-                        .padding(3)
+                        .dsFont(.micro, weight: .bold)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ActionButtonStyle(tier: .icon))
                 .help("Collapse lens findings")
             }
             Text(detail.summary)
-                .uiFont(size: 11.5, weight: .medium)
+                .dsFont(.meta, weight: .medium)
                 .foregroundStyle(Theme.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -2181,7 +2203,7 @@ struct MissionFiveLensReviewView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(detail.findings, id: \.self) { finding in
                         Text("•  \(finding)")
-                            .uiFont(size: 11)
+                            .dsFont(.meta)
                             .foregroundStyle(Theme.textDim)
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
@@ -2189,29 +2211,30 @@ struct MissionFiveLensReviewView: View {
                 }
             } else {
                 Text("No issues raised for this lens.")
-                    .uiFont(size: 10.5)
+                    .dsFont(.meta)
                     .foregroundStyle(Theme.textFaint)
             }
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 7).fill(color.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(color.opacity(0.38), lineWidth: 0.85))
+        .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(fillColor.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(fillColor.opacity(0.35), lineWidth: 1))
     }
 
     private func disagreementsCallout(_ items: [String]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
                 Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(Theme.amber)
-                Text("LENS DISAGREEMENTS  ·  \(items.count)")
-                    .uiFont(size: 9.5, weight: .bold)
-                    .foregroundStyle(Theme.amber)
+                    .dsFont(.micro, weight: .bold)
+                    .foregroundStyle(Theme.amberText)
+                Text("LENS DISAGREEMENTS · \(items.count)")
+                    .dsFont(.micro, weight: .bold, tabular: true)
+                    .tracking(0.5)
+                    .foregroundStyle(Theme.amberText)
             }
             ForEach(items, id: \.self) { item in
                 Text("•  \(item)")
-                    .uiFont(size: 11)
+                    .dsFont(.meta)
                     .foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
@@ -2219,7 +2242,7 @@ struct MissionFiveLensReviewView: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 7).fill(Theme.amber.opacity(0.11)))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.amber.opacity(0.45), lineWidth: 0.9))
+        .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(Theme.amber.opacity(Theme.isDark ? 0.10 : 0.08)))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.amber.opacity(0.42), lineWidth: 1))
     }
 }

@@ -101,9 +101,10 @@ extension View {
 struct ActionButtonStyle: ButtonStyle {
     var tier: DS.ButtonTier = .secondary
     var tint: Color? = nil
+    var isSelected: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
-        ActionButtonBody(configuration: configuration, tier: tier, tint: tint)
+        ActionButtonBody(configuration: configuration, tier: tier, tint: tint, isSelected: isSelected)
     }
 }
 
@@ -113,6 +114,7 @@ private struct ActionButtonBody: View {
     let configuration: ButtonStyleConfiguration
     let tier: DS.ButtonTier
     let tint: Color?
+    let isSelected: Bool
 
     @Environment(\.uiTextScale) private var textScale
     @Environment(\.isEnabled) private var isEnabled
@@ -142,14 +144,15 @@ private struct ActionButtonBody: View {
         case .secondary:
             let borderColor: Color = {
                 if let tint {
-                    return tint.opacity(hovering ? 0.48 : 0.30)
+                    return tint.opacity(hovering || isSelected ? 0.48 : 0.30)
                 }
-                return hovering ? Theme.selectionBorder : Theme.hairlineStrong
+                return hovering || isSelected ? Theme.selectionBorder : Theme.hairlineStrong
             }()
             let fillColor: Color = {
                 if let tint {
-                    return tint.opacity(configuration.isPressed ? 0.16 : (hovering ? 0.10 : 0.05))
+                    return tint.opacity(configuration.isPressed ? 0.16 : (hovering || isSelected ? 0.10 : 0.05))
                 }
+                if isSelected && !configuration.isPressed { return Theme.selectionFill }
                 return Theme.ink.opacity(configuration.isPressed ? 0.12 : (hovering ? 0.08 : 0.03))
             }()
             configuration.label
@@ -172,15 +175,28 @@ private struct ActionButtonBody: View {
         case .icon:
             let side = UIZoom.scaled(24, by: textScale)
             let fg: Color = {
-                if let tint { return hovering ? tint : tint.opacity(0.85) }
-                return hovering ? Theme.text : Theme.textDim
+                if let tint { return hovering || isSelected ? tint : tint.opacity(0.85) }
+                return hovering || isSelected ? Theme.text : Theme.textDim
             }()
-            let bg = (tint ?? Theme.ink).opacity(configuration.isPressed ? 0.14 : (hovering ? 0.09 : 0))
+            let bg: Color = {
+                if isSelected {
+                    if let tint {
+                        return tint.opacity(configuration.isPressed ? 0.22 : (hovering ? 0.18 : 0.14))
+                    }
+                    return configuration.isPressed ? Theme.ink.opacity(0.16) : Theme.selectionFill
+                }
+                return (tint ?? Theme.ink).opacity(configuration.isPressed ? 0.14 : (hovering ? 0.09 : 0))
+            }()
+            let border: Color = isSelected ? (tint?.opacity(0.45) ?? Theme.selectionBorder) : .clear
             configuration.label
                 .dsFont(.meta, weight: .semibold)
                 .foregroundStyle(fg)
                 .frame(width: side, height: side)
                 .background(bg, in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.sm)
+                        .strokeBorder(border, lineWidth: 1)
+                )
                 .contentShape(RoundedRectangle(cornerRadius: DS.Radius.sm))
                 .opacity(isEnabled ? 1 : 0.4)
                 .animation(Theme.snappy, value: configuration.isPressed)

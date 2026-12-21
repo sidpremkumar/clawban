@@ -26,6 +26,13 @@ struct MissionCrate: Equatable, Identifiable {
         case .approval: Theme.green
         }
     }
+
+    @MainActor var textTint: Color {
+        switch kind {
+        case .decision: Theme.amberText
+        case .approval: Theme.green
+        }
+    }
 }
 
 /// Parsed structure of one decision option so long options stay scannable in stacked rows.
@@ -282,15 +289,15 @@ private struct FlyingMissionCrate: View {
     var flight: MissionClawFlight
 
     var body: some View {
-        let shape = DentedCardShape(cornerRadius: 8, grip: flight.held ? 1 : 0)
+        let shape = DentedCardShape(cornerRadius: DS.Radius.lg, grip: flight.held ? 1 : 0)
         HStack(spacing: 6) {
             Text(flight.crate.tag)
-                .uiFont(size: 10, weight: .bold, design: .monospaced)
-                .foregroundStyle(flight.crate.tint)
+                .dsFont(.mono, weight: .bold)
+                .foregroundStyle(flight.crate.textTint)
                 .padding(.horizontal, 5).padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 4).fill(flight.crate.tint.opacity(0.16)))
+                .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(flight.crate.tint.opacity(0.14)))
             Text(flight.crate.summary)
-                .uiFont(size: 11, weight: .semibold)
+                .dsFont(.meta, weight: .semibold)
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
         }
@@ -321,11 +328,16 @@ private struct FlyingMissionCrate: View {
 }
 
 /// The Mate drop-off station in the Workbench header: reports its center to `MissionClawDispatcher` and pops
-/// `DoneSpark` whenever the claw lands a crate here.
+/// `DoneSpark` whenever the claw lands a crate here. Stays quiet when idle and lights up only while delivering,
+/// active, or awaiting a decision.
 struct MateBayPill: View {
     var chat: MateChat
     var mission: Mission
     var dispatcher: MissionClawDispatcher
+
+    private var isQuiet: Bool {
+        !dispatcher.isDelivering && dispatcher.statusNote == nil && !chat.isActive && mission.questions.isEmpty && !chat.needsInput
+    }
 
     private var tint: Color {
         if dispatcher.isDelivering { return Theme.accent }
@@ -335,33 +347,49 @@ struct MateBayPill: View {
         return Theme.textFaint
     }
 
+    private var textColor: Color {
+        if dispatcher.statusNote != nil { return Theme.green }
+        if !mission.questions.isEmpty || chat.needsInput { return Theme.amberText }
+        if dispatcher.isDelivering || chat.isActive { return Theme.text }
+        return Theme.textDim
+    }
+
     private var label: String {
         if let note = dispatcher.statusNote { return note }
-        if chat.isActive { return chat.isSending ? "Mate · sending" : "Mate · updating blueprint" }
-        if !mission.questions.isEmpty { return "Mate · waiting on D\(mission.nextDecisionNumber)" }
-        if mission.phase == .approve { return "Mate · ready for approval" }
+        if chat.isActive { return chat.isSending ? "Mate · sending" : "Mate · updating" }
+        if !mission.questions.isEmpty { return "Mate · D\(mission.nextDecisionNumber)" }
+        if mission.phase == .approve { return "Mate · approve" }
         return "Mate · ready"
     }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 5) {
             if dispatcher.isDelivering || chat.isActive {
-                AgentClaw(working: true, color: tint, size: 13)
+                AgentClaw(working: true, color: tint, size: 12)
             } else if dispatcher.statusNote != nil {
-                Image(systemName: "checkmark.circle.fill").uiFont(size: 11).foregroundStyle(Theme.green)
+                Image(systemName: "checkmark.circle.fill")
+                    .dsFont(.micro)
+                    .foregroundStyle(Theme.green)
             } else if !mission.questions.isEmpty || chat.needsInput {
                 PulseDot(color: Theme.amber, size: 6)
             } else {
-                Image(systemName: "sailboat.fill").uiFont(size: 10.5).foregroundStyle(Theme.textDim)
+                StatusDot(color: Theme.textFaint, size: 6)
             }
             Text(label)
-                .uiFont(size: 11, weight: .medium)
-                .foregroundStyle(dispatcher.statusNote != nil ? Theme.green : Theme.text)
+                .dsFont(.micro, tabular: true)
+                .foregroundStyle(textColor)
                 .lineLimit(1)
         }
-        .padding(.horizontal, 9).padding(.vertical, 4)
-        .background(Capsule().fill(tint.opacity(dispatcher.isDelivering || dispatcher.statusNote != nil ? 0.16 : 0.10)))
-        .overlay(Capsule().strokeBorder(tint.opacity(0.45), lineWidth: 0.75))
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background(
+            RoundedRectangle(cornerRadius: DS.Radius.sm)
+                .fill(isQuiet ? Theme.card : tint.opacity(Theme.isDark ? 0.13 : 0.10))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.sm)
+                .strokeBorder(isQuiet ? Theme.hairlineStrong : tint.opacity(0.35), lineWidth: 0.75)
+        )
         .keyframeAnimator(initialValue: 0.0, trigger: dispatcher.arrivals) { pill, time in
             pill
                 .scaleEffect(1 + (DoneSpark.scale(at: time) - 1) * 0.25)

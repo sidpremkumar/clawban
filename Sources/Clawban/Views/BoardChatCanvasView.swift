@@ -49,6 +49,7 @@ struct BoardChatWorkbench: View {
 /// it up to date.
 private struct BoardCanvasPane: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.uiTextScale) private var textScale
     var board: Board
     var send: (String) -> Void
 
@@ -71,14 +72,21 @@ private struct BoardCanvasPane: View {
         HStack(spacing: 8) {
             // ⌘-click on the title mentions the canvas in the chat beside it.
             HStack(spacing: 8) {
-                Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 11).foregroundStyle(Theme.textDim)
-                Text(canvas.title).uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
+                Image(systemName: "rectangle.on.rectangle.angled")
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textDim)
+                Text(canvas.title)
+                    .dsFont(.body, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
                 HStack(spacing: 3) {
-                    Text("·  v\(canvas.version)  ·  updated")
+                    Text("· v\(canvas.version) · updated")
                     Text(canvas.updatedAt, style: .relative)
                     Text("ago")
                 }
-                .uiFont(size: 11).foregroundStyle(Theme.textFaint).lineLimit(1)
+                .dsFont(.mono)
+                .foregroundStyle(Theme.textFaint)
+                .lineLimit(1)
             }
             .contentShape(Rectangle())
             .onTapGesture {
@@ -86,30 +94,37 @@ private struct BoardCanvasPane: View {
                 Navigator.ask(quote: CanvasPicker.reference(canvas: canvas.title, version: canvas.version, id: canvas.id),
                               boardID: board.id, store: store)
             }
-            .modifier(MateMentionHint(active: true, cornerRadius: 6))
+            .modifier(MateMentionHint(active: true, cornerRadius: DS.Radius.md))
             .help("⌘-click to mention this canvas in the chat")
             Spacer(minLength: 4)
             Button { send(Missions.boardCanvasRequest(board, refresh: true)) } label: {
                 Label("Ask captain to refresh", systemImage: "arrow.triangle.2.circlepath")
-                    .uiFont(size: 11, weight: .medium)
             }
-            .buttonStyle(CardButtonStyle())
+            .buttonStyle(ActionButtonStyle(tier: .secondary))
             .help("Ask the captain to bring this canvas up to date")
         }
-        .padding(.horizontal, 12).padding(.vertical, 7)
+        .padding(.horizontal, 12)
+        .frame(minHeight: DS.BarHeight.telemetryStrip(scale: textScale))
+        .background(Theme.column.opacity(0.65))
     }
 
     private var empty: some View {
         VStack(spacing: 10) {
-            Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 28).foregroundStyle(Theme.textFaint)
-            Text("No board canvas yet").uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
+            Image(systemName: "rectangle.on.rectangle.angled")
+                .uiFont(size: 28)
+                .foregroundStyle(Theme.textFaint)
+            Text("No board canvas yet")
+                .dsFont(.title)
+                .foregroundStyle(Theme.text)
             Text("The captain keeps one page for the whole board here: what's running, what waits on you, where each mission stands.")
-                .uiFont(.callout).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+                .dsFont(.body)
+                .foregroundStyle(Theme.textDim)
+                .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
             Button { send(Missions.boardCanvasRequest(board, refresh: false)) } label: {
-                Label("Make canvas", systemImage: "rectangle.badge.plus").uiFont(size: 12, weight: .medium)
+                Label("Make canvas", systemImage: "rectangle.badge.plus")
             }
-            .buttonStyle(CardButtonStyle())
+            .buttonStyle(ActionButtonStyle(tier: .primary))
             .help("Ask the captain to draw the board's canvas")
         }
         .padding(30)

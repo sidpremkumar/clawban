@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Clawban
 
@@ -66,5 +68,49 @@ final class MissionWorkbenchTests: XCTestCase {
         dispatcher.cancel()
         XCTAssertNil(dispatcher.statusNote)
         XCTAssertNil(dispatcher.flight)
+    }
+
+    @MainActor
+    func testWorkbenchAndMissionCardsLayoutCleanly() {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("workbench-test-\(UUID()).json")
+        let store = AppStore(fileURL: url)
+        let agents = AgentMonitor(store: store)
+        let mate = MateLink(threadID: "mate-wb")
+        var m = Mission(title: "2-Pane Linear Bridge", goal: "Unify Bridge and Mission Workbench chrome")
+        m.phase = .planning
+        m.questions = [MissionQuestion(question: "Pick header height?", options: ["36pt (Recommended)", "44pt"])]
+        m.stages = [MissionStage(title: "S1 Tokens", brief: "Add tokens")]
+        m.scoping = [
+            MissionScopeCoverage(lens: .code, status: .covered, citations: ["BridgeView.swift"]),
+            MissionScopeCoverage(lens: .productSurfaces, status: .nothingFound),
+        ]
+        var b = Board(name: "Clawban", columns: Board.projectColumns())
+        b.mate = mate
+        b.missions = [m]
+        let saved = store.addBoard(b)
+
+        let root = UIZoomContainer {
+            VStack(spacing: 8) {
+                MissionWorkbenchView(
+                    board: saved,
+                    boardMate: mate,
+                    mission: m,
+                    sidebarVisible: .constant(true),
+                    close: {}
+                )
+                .frame(width: 960, height: 520)
+
+                ApproveCard(board: saved, mission: m, send: { _ in })
+                BuildCard(board: saved, mission: m, send: { _ in })
+                ChecksCard(board: saved, mission: m, send: { _ in })
+            }
+            .environment(store)
+            .environment(agents)
+            .frame(width: 960)
+        }
+        let host = NSHostingView(rootView: root)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(host.fittingSize.width, 0)
+        XCTAssertGreaterThan(host.fittingSize.height, 0)
     }
 }

@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Clawban
 
@@ -224,5 +226,92 @@ final class BridgeTests: XCTestCase {
         store.deleteBoard(one.id)
         let place = NavigationHistory.resolve(NavLocation(boardID: one.id, cardID: nil, bridge: true), in: store)
         XCTAssertEqual(place, NavLocation(boardID: nil, cardID: nil, bridge: true))
+    }
+
+    // MARK: 2-Pane Linear Inbox layout & selection
+
+    @MainActor func testTwoPaneLayoutThresholdAt720pt() {
+        XCTAssertEqual(BridgeView.twoPaneThreshold, 720)
+        XCTAssertTrue(BridgeView.usesTwoPane(width: 1000))
+        XCTAssertTrue(BridgeView.usesTwoPane(width: 720))
+        XCTAssertFalse(BridgeView.usesTwoPane(width: 719.5))
+        XCTAssertFalse(BridgeView.usesTwoPane(width: 660))
+        XCTAssertFalse(BridgeView.usesTwoPane(width: 400))
+    }
+
+    @MainActor func testSelectionInitializesToFirstAndAutoAdvancesOnResolution() throws {
+        let b = board()
+        let cards = try [finished("A", on: b, at: -30), finished("B", on: b, at: -20), finished("C", on: b, at: -10)]
+        let items = Bridge.ordered(Bridge.items(on: b, needing: cards, missionCards: [], now: t0))
+        let ids = items.map(\.id)
+
+        // Empty list always resolves to nil.
+        XCTAssertNil(BridgeView.resolvedSelection(current: nil, previousOrder: [], currentItems: []))
+        XCTAssertNil(BridgeView.resolvedSelection(current: ids[0], previousOrder: ids, currentItems: []))
+
+        // Initial nil selection defaults to first item.
+        XCTAssertEqual(BridgeView.resolvedSelection(current: nil, previousOrder: [], currentItems: items), ids[0])
+
+        // Existing selection stays selected while still present.
+        XCTAssertEqual(BridgeView.resolvedSelection(current: ids[1], previousOrder: ids, currentItems: items), ids[1])
+
+        // Resolving middle item B advances to next remaining item C.
+        let withoutB = [items[0], items[2]]
+        XCTAssertEqual(BridgeView.resolvedSelection(current: ids[1], previousOrder: ids, currentItems: withoutB), ids[2])
+
+        // Resolving first item A advances to B.
+        let withoutA = [items[1], items[2]]
+        XCTAssertEqual(BridgeView.resolvedSelection(current: ids[0], previousOrder: ids, currentItems: withoutA), ids[1])
+
+        // Resolving last item C falls back cleanly to previous neighbor B.
+        let withoutC = [items[0], items[1]]
+        XCTAssertEqual(BridgeView.resolvedSelection(current: ids[2], previousOrder: ids, currentItems: withoutC), ids[1])
+    }
+
+    @MainActor func testDisplayOrderRespectsPriorityAndBoardGrouping() throws {
+        let one = board("One"), two = board("Two")
+        let recent = try finished("Recent", on: one, at: 0)
+        let old = try finished("Old", on: two, at: -5000)
+        let middle = try finished("Middle", on: one, at: -100)
+        let ordered = Bridge.ordered(
+            Bridge.items(on: one, needing: [recent, middle], missionCards: [], now: t0)
+                + Bridge.items(on: two, needing: [old], missionCards: [], now: t0)
+        )
+        XCTAssertEqual(
+            BridgeView.displayOrder(ordered, groupByBoard: false).map(\.id),
+            ordered.map(\.id)
+        )
+        XCTAssertEqual(
+            BridgeView.displayOrder(ordered, groupByBoard: true).map(\.id),
+            Bridge.byBoard(ordered).flatMap(\.items).map(\.id)
+        )
+    }
+
+    @MainActor func testBridgePublicInitSignaturesAndLayoutSmoke() throws {
+        let store = makeStore()
+        let agents = AgentMonitor(store: store)
+        let b = store.addBoard(Board(name: "Alpha", columns: Board.projectColumns()))
+        let col = try XCTUnwrap(b.column(for: .inProgress)).id
+        let c = try XCTUnwrap(store.addCard(title: "Fix flaky worker", boardID: b.id, columnID: col))
+        var agent = CardAgent(threadID: "t-smoke", status: .failed)
+        agent.failure = "Build timed out"
+        agent.lastMessage = "Ran xcodebuild twice and hit timeout."
+        store.setAgent(agent, for: c.id)
+
+        for width in [CGFloat(1000), CGFloat(660)] {
+            let root = UIZoomContainer {
+                VStack(spacing: 0) {
+                    BridgeSidebarRow()
+                    BridgeView()
+                }
+                .environment(store)
+                .environment(agents)
+                .frame(width: width, height: 640)
+            }
+            let host = NSHostingView(rootView: root)
+            host.layoutSubtreeIfNeeded()
+            XCTAssertGreaterThan(host.fittingSize.width, 0)
+            XCTAssertGreaterThan(host.fittingSize.height, 0)
+        }
     }
 }
