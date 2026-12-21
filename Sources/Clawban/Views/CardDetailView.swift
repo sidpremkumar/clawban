@@ -36,6 +36,7 @@ struct CardDetailView: View {
     @State private var localRepos: [LocalRepo] = []
     @State private var startRuntimeOverride: AgentRuntimeKind? = nil
     @State private var prListExpanded = false
+    @State private var showingBlockedRequest = false
 
     static let width: CGFloat = 380
     static let expandedWidth: CGFloat = 480
@@ -87,7 +88,24 @@ struct CardDetailView: View {
         return RuntimeRegistry.interactiveRuntime(for: board)
     }
 
-    /// Expands to `480pt` ONLY when the PR list is expanded or an inline request form needs horizontal space.
+    /// True when the card has a live T3 inline request waiting to be answered.
+    static func hasPendingInlineRequest(_ card: Card) -> Bool {
+        guard let a = card.agent else { return false }
+        return a.effectiveRuntime != .rex && a.needsInput && a.waitingRequest != nil
+    }
+
+    /// True when `ThreadRequestsView` is rendered on screen: directly when `.inlineRequest` owns the primary CTA,
+    /// or when explicitly disclosed under a higher-priority loop blocker.
+    static func showsInlineRequestForm(
+        for card: Card,
+        cta: PrimaryCTA,
+        disclosedUnderBlocker: Bool
+    ) -> Bool {
+        guard hasPendingInlineRequest(card) else { return false }
+        return cta == .inlineRequest || disclosedUnderBlocker
+    }
+
+    /// Expands to `480pt` ONLY when the PR list is expanded or an inline request form is visible and needs space.
     static func resolvedWidth(prListExpanded: Bool, prCount: Int, hasInlineRequest: Bool) -> CGFloat {
         let wantsWidePRs = prListExpanded && prCount > CardPRListLogic.compactLimit
         return (wantsWidePRs || hasInlineRequest) ? expandedWidth : width
@@ -98,13 +116,17 @@ struct CardDetailView: View {
             let cta = Self.primaryCTA(for: card, on: board, runtimeOverride: startRuntimeOverride)
             let prCount = card.agent?.pullRequests.count ?? 0
             let expandedPRs = prListExpanded && prCount > CardPRListLogic.compactLimit
-            let hasInlineRequest = cta == .inlineRequest
+            let hasInlineRequest = Self.showsInlineRequestForm(
+                for: card,
+                cta: cta,
+                disclosedUnderBlocker: showingBlockedRequest
+            )
             let targetWidth = Self.resolvedWidth(prListExpanded: prListExpanded, prCount: prCount, hasInlineRequest: hasInlineRequest)
 
             VStack(alignment: .leading, spacing: 10) {
                 header(card, board)
                 if let a = card.agent {
-                    agentBlock(card, a, board, cta: cta, expandedPRs: expandedPRs)
+                    agentBlock(card, a, board, cta: cta, showingInlineRequest: hasInlineRequest)
                 } else {
                     startBlock(card, board)
                 }
@@ -172,7 +194,7 @@ struct CardDetailView: View {
                     breadcrumbSeparator
                     Text(card.priority.label)
                         .dsFont(.mono)
-                        .foregroundStyle(priorityTextColor(card.priority))
+                        .foregroundStyle(card.priority.semanticTextColor)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
@@ -211,14 +233,6 @@ struct CardDetailView: View {
         Text("·")
             .dsFont(.mono)
             .foregroundStyle(Theme.textFaint.opacity(0.65))
-    }
-
-    private func priorityTextColor(_ priority: Priority) -> Color {
-        switch priority {
-        case .urgent: Theme.redText
-        case .high: Theme.amberText
-        case .medium, .low, .none: Theme.textFaint
-        }
     }
 
     @ViewBuilder
@@ -309,11 +323,15 @@ struct CardDetailView: View {
     // MARK: Agent Focus Block (ONE primary CTA + quiet secondary row)
 
     @ViewBuilder
-    private func agentBlock(_ card: Card, _ a: CardAgent, _ board: Board, cta: PrimaryCTA, expandedPRs: Bool) -> some View {
+    private func agentBlock(_ card: Card, _ a: CardAgent, _ board: Board, cta: PrimaryCTA, showingInlineRequest: Bool) -> some View {
         let yourTurn = board.awaitsUser(card)
         let withMate = board.mateHasIt(card)
         let isRex = a.effectiveRuntime == .rex
         let rexPaneGone = isRex && (a.status == .missing || a.isSettled)
+        let hasPendingT3Request = Self.hasPendingInlineRequest(card)
+        // If the user explicitly discloses a pending request form under a loop blocker, the form owns the single
+        // filled primary CTA while open so two filled primary buttons never appear together.
+        let resetIsPrimary = cta == .resetLoop && !showingInlineRequest
 
         // Blocker / Focus section (owns the single primary CTA when blocked or loop-paused).
         if let loop = a.loopState, loop.showsBadge {
@@ -353,9 +371,9 @@ struct CardDetailView: View {
                     Label("Reset Loop & Resume", systemImage: "arrow.counterclockwise")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(ActionButtonStyle(tier: cta == .resetLoop ? .primary : .secondary,
-                                               tint: cta == .resetLoop ? tint : textTint))
-                .keyboardShortcut(cta == .resetLoop ? .defaultAction : .init(.return, modifiers: [.command, .shift]))
+                .buttonStyle(ActionButtonStyle(tier: resetIsPrimary ? .primary : .secondary,
+                                               tint: resetIsPrimary ? tint : textTint))
+                .keyboardShortcut(resetIsPrimary ? .defaultAction : .init(.return, modifiers: [.command, .shift]))
                 .help("Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering")
                 .accessibilityLabel("Reset Loop & Resume")
             }
@@ -364,11 +382,48 @@ struct CardDetailView: View {
             .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(tint.opacity(0.32), lineWidth: 1))
         }
 
-        if !isRex, a.needsInput, a.waitingRequest != nil {
-            // The approval, question or secret the T3 agent waits on, answerable right here.
-            // Its inline form owns the single filled primary CTA (`cta == .inlineRequest`).
-            ThreadRequestsView(threadID: a.threadID, link: a.link, maxHeight: 220, listMaxHeight: 460,
-                               onAnswered: { Task { await agents.refresh(cardID: card.id) } })
+        if hasPendingT3Request {
+            if cta == .inlineRequest {
+                // The approval, question or secret the T3 agent waits on, answerable right here.
+                // Its inline form owns the single filled primary CTA and expands the popover to 480pt.
+                ThreadRequestsView(threadID: a.threadID, link: a.link, maxHeight: 220, listMaxHeight: 460,
+                                   onAnswered: { Task { await agents.refresh(cardID: card.id) } })
+            } else {
+                // Dual state (e.g. loop-paused + pending T3 request): keep collapsed behind a quiet disclosure so
+                // only one primary CTA renders at 380pt, expanding to 480pt if disclosed.
+                VStack(alignment: .leading, spacing: 6) {
+                    Button {
+                        withAnimation(Theme.snappy) { showingBlockedRequest.toggle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.right")
+                                .dsFont(.micro, weight: .bold)
+                                .rotationEffect(.degrees(showingBlockedRequest ? 90 : 0))
+                            Text(a.waitingRequest.map { "Pending request: \($0)" } ?? "Pending agent request")
+                                .dsFont(.meta, weight: .medium)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 4)
+                            Text(showingBlockedRequest ? "Hide" : "Show")
+                                .dsFont(.mono)
+                                .foregroundStyle(Theme.textFaint)
+                        }
+                        .foregroundStyle(Theme.amberText)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Theme.amber.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.amber.opacity(0.28), lineWidth: 1))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("This agent also has a pending request. Expand to answer it directly.")
+
+                    if showingBlockedRequest {
+                        ThreadRequestsView(threadID: a.threadID, link: a.link, maxHeight: 220, listMaxHeight: 460,
+                                           onAnswered: { Task { await agents.refresh(cardID: card.id) } })
+                    }
+                }
+            }
         }
 
         if isRex, a.needsInput {

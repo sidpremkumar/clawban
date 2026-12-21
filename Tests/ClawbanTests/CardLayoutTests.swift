@@ -176,15 +176,27 @@ final class CardLayoutTests: XCTestCase {
         activeCard.agent = CardAgent(threadID: "t-1", status: .running)
         XCTAssertEqual(CardDetailView.primaryCTA(for: activeCard, on: board), .openChat)
 
-        // 3. T3 inline request beats openChat (inline form owns the single filled primary CTA)
+        // 3. T3 inline request beats openChat (inline form owns the single filled primary CTA and gets 480pt)
         var waitingT3Card = activeCard
         waitingT3Card.agent?.status = .waiting
         waitingT3Card.agent?.pendingRequestCount = 1
         waitingT3Card.agent?.waitingKind = .approval
         waitingT3Card.agent?.waitingRequest = "Run migration"
-        XCTAssertEqual(CardDetailView.primaryCTA(for: waitingT3Card, on: board), .inlineRequest)
+        let waitingCTA = CardDetailView.primaryCTA(for: waitingT3Card, on: board)
+        XCTAssertEqual(waitingCTA, .inlineRequest)
+        XCTAssertTrue(CardDetailView.hasPendingInlineRequest(waitingT3Card))
+        XCTAssertTrue(CardDetailView.showsInlineRequestForm(for: waitingT3Card, cta: waitingCTA, disclosedUnderBlocker: false))
+        XCTAssertEqual(
+            CardDetailView.resolvedWidth(
+                prListExpanded: false,
+                prCount: 0,
+                hasInlineRequest: CardDetailView.showsInlineRequestForm(for: waitingT3Card, cta: waitingCTA, disclosedUnderBlocker: false)
+            ),
+            480
+        )
 
-        // 4. Loop-paused blocker beats both inline request and openChat
+        // 4. Dual state (loop-paused + pending T3 request): resetLoop beats inline request so only one primary CTA renders
+        // at 380pt while the request stays collapsed; disclosing the request expands the popover to 480pt cleanly.
         var loopPausedCard = waitingT3Card
         loopPausedCard.agent?.loopState = CardLoopState(
             kind: .ciLoop,
@@ -194,7 +206,15 @@ final class CardLayoutTests: XCTestCase {
             pausedAt: .now,
             summary: "CI failed 3 times"
         )
-        XCTAssertEqual(CardDetailView.primaryCTA(for: loopPausedCard, on: board), .resetLoop)
+        let dualCTA = CardDetailView.primaryCTA(for: loopPausedCard, on: board)
+        XCTAssertEqual(dualCTA, .resetLoop)
+        XCTAssertTrue(CardDetailView.hasPendingInlineRequest(loopPausedCard))
+        let hiddenDual = CardDetailView.showsInlineRequestForm(for: loopPausedCard, cta: dualCTA, disclosedUnderBlocker: false)
+        XCTAssertFalse(hiddenDual, "Inline request form must stay collapsed under a loop blocker by default")
+        XCTAssertEqual(CardDetailView.resolvedWidth(prListExpanded: false, prCount: 0, hasInlineRequest: hiddenDual), 380)
+        let disclosedDual = CardDetailView.showsInlineRequestForm(for: loopPausedCard, cta: dualCTA, disclosedUnderBlocker: true)
+        XCTAssertTrue(disclosedDual, "Disclosing a pending request under a loop blocker renders the form")
+        XCTAssertEqual(CardDetailView.resolvedWidth(prListExpanded: false, prCount: 0, hasInlineRequest: disclosedDual), 480)
 
         // 5. Rex waiting beats openChat
         var rexBoard = Board(name: "Rex", columns: Board.projectColumns())

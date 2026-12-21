@@ -777,7 +777,7 @@ struct SidebarView: View {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 2) {
                         if !completed.isEmpty {
-                            FoldHeader(title: "Completed · \(completed.count)", collapsed: $completedCollapsed,
+                            FoldHeader(title: "Completed", count: completed.count, collapsed: $completedCollapsed,
                                        help: "Boards you completed. Right-click one to reopen it.")
                             if !completedCollapsed {
                                 ForEach(completed, id: \.self) { id in
@@ -787,7 +787,7 @@ struct SidebarView: View {
                             }
                         }
                         if !suggestions.isEmpty {
-                            FoldHeader(title: "Suggested Captains · \(suggestions.count)", collapsed: $suggestionsCollapsed,
+                            FoldHeader(title: "Suggested Captains", count: suggestions.count, collapsed: $suggestionsCollapsed,
                                        help: "Linear projects you're on that have no board yet.")
                             if !suggestionsCollapsed {
                                 ForEach(suggestions) { SuggestedMateRow(project: $0, prefillBoard: $prefillBoard) }
@@ -815,19 +815,24 @@ struct SidebarView: View {
 /// The header of a section that folds up when clicked.
 private struct FoldHeader: View {
     let title: String
+    var count: Int? = nil
     @Binding var collapsed: Bool
     let help: String
 
     var body: some View {
         Button {
-            withAnimation(Theme.springy) { collapsed.toggle() }
+            withAnimation(Theme.snappy) { collapsed.toggle() }
         } label: {
             HStack(spacing: 5) {
-                Text(title).dsFont(.meta, weight: .semibold).lineLimit(1)
                 Image(systemName: "chevron.right")
                     .dsFont(.micro, weight: .bold)
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
-                Spacer(minLength: 0)
+                Text(title).dsFont(.meta, weight: .semibold).lineLimit(1)
+                Spacer(minLength: 4)
+                if let count {
+                    Text("\(count)")
+                        .dsFont(.mono)
+                }
             }
             .foregroundStyle(Theme.sidebarMuted)
             .padding(.horizontal, 8)
@@ -947,28 +952,13 @@ private struct SidebarAgentsSection: View {
         let groups = store.agentGroups
         if !groups.isEmpty {
             let total = groups.reduce(0) { $0 + $1.ids.count }
-            Button {
-                withAnimation(Theme.snappy) { collapsed.toggle() }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "chevron.right")
-                        .dsFont(.micro, weight: .bold)
-                        .rotationEffect(.degrees(collapsed ? 0 : 90))
-                    Text("Active Agents")
-                        .dsFont(.meta, weight: .semibold)
-                    Spacer(minLength: 4)
-                    Text("\(total)")
-                        .dsFont(.mono)
-                }
-                .foregroundStyle(Theme.sidebarMuted)
-                .padding(.horizontal, 8)
-                .padding(.top, 12)
-                .padding(.bottom, 3)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("Active agents across boards. Click to \(collapsed ? "expand" : "collapse").")
-            .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
+            FoldHeader(
+                title: "Active Agents",
+                count: total,
+                collapsed: $collapsed,
+                help: "Active agents across boards."
+            )
+            .padding(.top, 8)
 
             if !collapsed {
                 ForEach(groups) { entry in

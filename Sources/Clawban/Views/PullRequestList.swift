@@ -765,14 +765,14 @@ struct GHHint: View {
         switch agents.prs.gh {
         case .missing:
             Text("Install the GitHub CLI (gh) to see titles, checks and reviews.")
-                .uiFont(size: 11).foregroundStyle(Theme.textFaint)
+                .dsFont(.meta).foregroundStyle(Theme.textFaint)
         case .signedOut:
             Text("Run `gh auth login` to see titles, checks and reviews.")
-                .uiFont(size: 11).foregroundStyle(Theme.textFaint)
+                .dsFont(.meta).foregroundStyle(Theme.textFaint)
         case .unknown, .ready:
             if let until = agents.prs.pausedUntil {
                 Text("GitHub rate limit low · PR updates paused until \(until.formatted(date: .omitted, time: .shortened))")
-                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
+                    .dsFont(.meta).foregroundStyle(Theme.textFaint)
                     .help("Clawban stops polling PRs while fewer than \(PRPolling.lowRemaining) GitHub API points are left this hour.")
             }
         }
@@ -794,11 +794,11 @@ struct CardPRPopover: View {
             HStack(spacing: 6) {
                 if let l = card.linearIssue {
                     Text(l.identifier)
-                        .uiFont(size: 11, weight: .semibold, design: .monospaced)
+                        .dsFont(.mono, weight: .semibold)
                         .foregroundStyle(Theme.textFaint)
                 }
                 Text(card.title)
-                    .uiFont(size: 13, weight: .semibold)
+                    .dsFont(.title)
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -813,7 +813,7 @@ struct CardPRPopover: View {
                         for pr in reviewable { PRActions.open(pr.url) }
                         dismiss()
                     }
-                    .buttonStyle(CardButtonStyle(prominent: true))
+                    .buttonStyle(ActionButtonStyle(tier: .primary))
                 }
             }
         }

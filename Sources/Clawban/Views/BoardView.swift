@@ -1244,7 +1244,7 @@ struct CardView: View, Equatable {
             if card.priority != .none {
                 Image(systemName: card.priority.symbol)
                     .dsFont(.micro, weight: .semibold)
-                    .foregroundStyle(priorityColor)
+                    .foregroundStyle(card.priority.semanticTextColor)
                     .help("Priority: \(card.priority.label)")
                     .fixedSize()
             }
@@ -1312,14 +1312,6 @@ struct CardView: View, Equatable {
             .layoutPriority(2)
         }
         .frame(minHeight: 16)
-    }
-
-    private var priorityColor: Color {
-        switch card.priority {
-        case .urgent: Theme.red
-        case .high: Theme.amber
-        case .medium, .low, .none: Theme.textFaint
-        }
     }
 
     /// Zone 2 status: only what the agent is doing or asking. PR controls live in Zone 3 (`actionFooter`).
