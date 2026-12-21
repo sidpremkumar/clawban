@@ -72,6 +72,10 @@ struct MissionStage: Codable, Hashable, Identifiable {
     /// Where `proof` came from: "pr" when Clawban took it from the PR description, "mate" (or nil, older data) when the
     /// mate recorded it. A proof from the PR follows later edits of the description; the mate's is never overwritten.
     var proofSource: String?
+    /// Commit SHA (`headRefOid`) the proof was captured or recorded against; nil when unknown (older missions or uncached PRs).
+    var proofHeadSHA: String?
+    /// PR URL the proof was captured from or recorded against; nil for older saved stages or PR-less stages.
+    var proofPRURL: String?
     /// When Clawban told the mate this stage's PR is up (once per stage), so the checkpoint isn't repeated.
     var checkpointAt: Date?
     /// When the user pressed Continue to start this stage (autonomy: pause after each stage).
@@ -85,6 +89,34 @@ struct MissionStage: Codable, Hashable, Identifiable {
 
     static let fromPR = "pr"
     static let fromMate = "mate"
+
+    static func shortSHA(_ sha: String) -> String {
+        String(sha.trimmingCharacters(in: .whitespacesAndNewlines).prefix(7))
+    }
+
+    private static func shasMatch(_ a: String, _ b: String) -> Bool {
+        let la = a.lowercased(), lb = b.lowercased()
+        if la == lb { return true }
+        let (short, long) = la.count <= lb.count ? (la, lb) : (lb, la)
+        return short.count >= 7 && long.hasPrefix(short)
+    }
+
+    /// True ONLY when the PR is open, proof is recorded, both SHAs are known, and HEAD has advanced past `proofHeadSHA`.
+    /// Merged/closed PRs never stay stale, and missing SHAs remain explicitly unknown (false).
+    func isProofStale(currentHeadSHA: String?, prIsOpen: Bool) -> Bool {
+        guard prIsOpen, hasProof,
+              let recorded = proofHeadSHA?.trimmingCharacters(in: .whitespacesAndNewlines), !recorded.isEmpty,
+              let current = currentHeadSHA?.trimmingCharacters(in: .whitespacesAndNewlines), !current.isEmpty
+        else { return false }
+        return !Self.shasMatch(recorded, current)
+    }
+
+    /// Short SHA diff (e.g. `abc1234 → def5678`) when `isProofStale` is true; nil otherwise.
+    func staleSHADiff(currentHeadSHA: String?, prIsOpen: Bool) -> String? {
+        guard isProofStale(currentHeadSHA: currentHeadSHA, prIsOpen: prIsOpen),
+              let recorded = proofHeadSHA, let current = currentHeadSHA else { return nil }
+        return "\(Self.shortSHA(recorded)) → \(Self.shortSHA(current))"
+    }
 }
 
 /// Where a stage's card stands in the build, derived from the card (nothing extra is stored).
@@ -462,6 +494,94 @@ enum Missions {
         var userNote: String? = nil
     }
 
+    /// Stage indices that must be merged before `stageIndex` may start.
+    /// Sequential in S3 (`0..<stageIndex`); S4 swaps this single helper for explicit stage `deps`.
+    static func prerequisites(of stageIndex: Int, in mission: Mission) -> [Int] {
+        guard stageIndex > 0, stageIndex < mission.stages.count else { return [] }
+        return Array(0..<stageIndex)
+    }
+
+    /// Whether a prerequisite stage is confirmed merged:
+    /// - PR-backed stages require confirmed merged PR state (at least one merged, none open/draft/unknown),
+    ///   rather than merely being dragged to Done.
+    /// - PR-less stages accept being in a Done column.
+    static func isPrerequisiteMerged(_ stage: MissionStage, card: Card?, doneColumns: Set<UUID>,
+                                     details: (String) -> PRDetails? = { _ in nil }) -> Bool {
+        guard let card else { return false }
+        let prs = card.agent?.pullRequests ?? []
+        if prs.isEmpty {
+            return doneColumns.contains(card.columnID)
+        }
+        var anyMerged = false
+        for pr in prs {
+            switch PRLogic.state(pr, details(pr.url)) {
+            case .merged:
+                anyMerged = true
+            case .closed:
+                break
+            case .open, .draft, .unknown:
+                return false
+            }
+        }
+        return anyMerged
+    }
+
+    /// Returns a refusal reason when `clawban_start_agent` must not start `cardID` for `mission`, or nil when allowed.
+    /// Refuses while `mission.isReplanning == true` or while any prerequisite stage is unmerged.
+    static func startGateRefusal(for cardID: UUID, in mission: Mission, cards: [Card], board: Board,
+                                 details: (String) -> PRDetails? = { _ in nil }) -> String? {
+        if mission.isReplanning {
+            let count = mission.questions.count
+            return "Mission \"\(mission.title)\" is replanning (\(count) unanswered decision\(count == 1 ? "" : "s") waiting on the user). "
+                + "Don't start new stage agents until the user answers."
+        }
+        guard let stageIndex = mission.stages.firstIndex(where: { $0.cardID == cardID }) else { return nil }
+        let prereqs = prerequisites(of: stageIndex, in: mission)
+        guard !prereqs.isEmpty else { return nil }
+        let byID = activeCardsByID(cards)
+        let doneCols = doneColumnIDs(in: board)
+        var unmerged: [String] = []
+        for idx in prereqs {
+            guard idx >= 0, idx < mission.stages.count else { continue }
+            let st = mission.stages[idx]
+            let c = st.cardID.flatMap { byID[$0] }
+            if !isPrerequisiteMerged(st, card: c, doneColumns: doneCols, details: details) {
+                let tag = Mission.stageTag(idx)
+                if let pr = pullRequest(of: c) {
+                    let prState = PRLogic.state(pr, details(pr.url)).rawValue
+                    unmerged.append("\(tag) \"\(st.title)\" (PR #\(pr.number) is \(prState))")
+                } else {
+                    unmerged.append("\(tag) \"\(st.title)\" (not merged)")
+                }
+            }
+        }
+        guard !unmerged.isEmpty else { return nil }
+        let targetTag = Mission.stageTag(stageIndex)
+        return "Cannot start \(targetTag) \"\(mission.stages[stageIndex].title)\" on mission \"\(mission.title)\": "
+            + "prerequisite stage\(unmerged.count == 1 ? "" : "s") not yet merged: "
+            + unmerged.joined(separator: ", ") + ". Wait for the user to merge before starting dependent stages."
+    }
+
+    /// Resolves the stage's current PR head SHA and whether that PR is open, for `MissionStage.isProofStale`.
+    static func proofPRState(for stage: MissionStage, card: Card?, details: (String) -> PRDetails?) -> (currentHeadSHA: String?, prIsOpen: Bool) {
+        let prs = card?.agent?.pullRequests ?? []
+        let pr: PullRequestRef?
+        if let url = stage.proofPRURL, let matched = prs.first(where: { $0.url == url }) {
+            pr = matched
+        } else {
+            pr = pullRequest(of: card)
+        }
+        guard let pr else {
+            if let url = stage.proofPRURL, let d = details(url) {
+                return (d.headSHA, d.state.lowercased() == "open")
+            }
+            return (nil, false)
+        }
+        let d = details(pr.url)
+        let state = PRLogic.state(pr, d)
+        return (d?.headSHA, state == .open || state == .draft)
+    }
+
     /// Pure: the notes due for `board`'s missions in Build. Each is due once.
     /// - Checkpoint: a stage's PR is up (its agent isn't mid-run). Pause: stop for the user. Run to the end: record proof and
     ///   tell the user the PR is ready to merge.
@@ -469,20 +589,21 @@ enum Missions {
     ///   when the user already pressed Continue for it (the mate was told to wait for this merge).
     /// - All merged: one note, and the mission moves to Checks.
     /// None while a decision waits on the user. Merging itself is never automated.
-    static func buildNotes(board: Board, cards: [Card]) -> [BuildNote] {
-        buildNotes(board: board, cardsByID: activeCardsByID(cards), doneColumns: doneColumnIDs(in: board))
+    static func buildNotes(board: Board, cards: [Card], details: (String) -> PRDetails? = { _ in nil }) -> [BuildNote] {
+        buildNotes(board: board, cardsByID: activeCardsByID(cards), doneColumns: doneColumnIDs(in: board), details: details)
     }
 
-    static func buildNotes(board: Board, cardsByID: [UUID: Card], doneColumns: Set<UUID>) -> [BuildNote] {
+    static func buildNotes(board: Board, cardsByID: [UUID: Card], doneColumns: Set<UUID>,
+                           details: (String) -> PRDetails? = { _ in nil }) -> [BuildNote] {
         var notes: [BuildNote] = []
         for m in board.allMissions where m.phase == .build && !m.stages.isEmpty && m.stages.allSatisfy({ $0.cardID != nil }) {
+            guard m.questions.isEmpty else { continue }
             let st = statuses(of: m, cardsByID: cardsByID, doneColumns: doneColumns)
             if st.allSatisfy({ $0 == .merged }) {
                 notes.append(BuildNote(missionID: m.id, kind: .allMerged,
                                        message: allMergedMessage(m, runner: board.minion != nil ? "minion" : "mate")))
                 continue
             }
-            guard m.questions.isEmpty else { continue }
             for (i, stage) in m.stages.enumerated() {
                 let card = stage.cardID.flatMap { cardsByID[$0] }
                 let next: MissionStage? = i + 1 < m.stages.count ? m.stages[i + 1] : nil
@@ -497,8 +618,11 @@ enum Missions {
                     // A stage found already merged only needs a checkpoint when the user must press Continue for the next one.
                     if st[i] == .merged, !(m.autonomy == .pauseEachStage && nextStatus == .notStarted) { continue }
                     let asksContinue = m.autonomy == .pauseEachStage && nextStatus == .notStarted && next?.continuedAt == nil
+                    let prState = proofPRState(for: stage, card: card, details: details)
+                    let currentHeadSHA = (st[i] != .merged && prState.prIsOpen) ? prState.currentHeadSHA : nil
                     notes.append(BuildNote(missionID: m.id, kind: .checkpoint(stageID: stage.id),
-                                           message: checkpointMessage(m, stageIndex: i, card: card, merged: st[i] == .merged),
+                                           message: checkpointMessage(m, stageIndex: i, card: card, merged: st[i] == .merged,
+                                                                      currentHeadSHA: currentHeadSHA),
                                            userNote: asksContinue ? continueNote(m, stageIndex: i, merged: st[i] == .merged) : nil))
                 }
             }
@@ -508,17 +632,25 @@ enum Missions {
 
     // MARK: Proof from the PR
 
+    /// Proof captured atomically from a stage's PR description together with its source PR URL and head SHA.
+    struct CapturedProof: Equatable, Hashable, Sendable {
+        var text: String
+        var prURL: String
+        var headSHA: String?
+    }
+
     /// Pure: the proofs to take from the stages' PR descriptions, by stage id. A stage with no proof gets its PR's Proof
-    /// section; one whose proof came from the PR gets the section again when the description changed. Proof the mate
-    /// recorded is never replaced. Reads only PR details already fetched (no GitHub calls of its own).
-    static func capturedProofs(_ m: Mission, cards: [Card], details: (String) -> PRDetails?) -> [UUID: String] {
+    /// section; one whose proof came from the PR gets the section again ONLY when the description text changed (never
+    /// stamping a newer SHA onto unchanged proof text). Proof the mate recorded is never replaced. Reads only PR details
+    /// already fetched (no GitHub calls of its own).
+    static func capturedProofs(_ m: Mission, cards: [Card], details: (String) -> PRDetails?) -> [UUID: CapturedProof] {
         guard m.phase == .build else { return [:] }
         return capturedProofs(m, cardsByID: activeCardsByID(cards), details: details)
     }
 
-    static func capturedProofs(_ m: Mission, cardsByID: [UUID: Card], details: (String) -> PRDetails?) -> [UUID: String] {
+    static func capturedProofs(_ m: Mission, cardsByID: [UUID: Card], details: (String) -> PRDetails?) -> [UUID: CapturedProof] {
         guard m.phase == .build else { return [:] }
-        var out: [UUID: String] = [:]
+        var out: [UUID: CapturedProof] = [:]
         for stage in m.stages {
             guard !stage.hasProof || stage.proofFromPR,
                   let card = stage.cardID.flatMap({ cardsByID[$0] }) else { continue }
@@ -526,18 +658,28 @@ enum Missions {
             let prs = card.agent?.pullRequests ?? []
             let shown = pullRequest(of: card)
             let ordered = (shown.map { [$0] } ?? []) + prs.reversed().filter { $0.url != shown?.url }
-            guard let text = ordered.compactMap({ details($0.url)?.proofText }).first(where: { !$0.isEmpty }),
-                  text != stage.proof else { continue }
-            out[stage.id] = text
+            var hit: CapturedProof?
+            for ref in ordered {
+                if let d = details(ref.url), let text = d.proofText, !text.isEmpty {
+                    hit = CapturedProof(text: text, prURL: ref.url, headSHA: d.headSHA)
+                    break
+                }
+            }
+            guard let hit, hit.text != stage.proof else { continue }
+            out[stage.id] = hit
         }
         return out
     }
 
     // MARK: Messages to the mate
 
-    /// The proof line of a note to the mate: recorded, taken from the PR, or record it now.
-    private static func proofLine(_ stage: MissionStage, tag: String) -> String {
-        stage.proofFromPR
+    /// The proof line of a note to the mate: stale warning on open PRs, recorded, taken from the PR, or record it now.
+    static func proofLine(_ stage: MissionStage, tag: String, currentHeadSHA: String? = nil, prIsOpen: Bool = false) -> String {
+        if let diff = stage.staleSHADiff(currentHeadSHA: currentHeadSHA, prIsOpen: prIsOpen) {
+            return "Proof stale for \(tag) (\(diff); commits were pushed after proof was recorded). "
+                + "Re-verify in the running app and update `## Proof` on the PR or call `clawban_stage_proof`. "
+        }
+        return stage.proofFromPR
             ? "Its proof was taken from the PR description. "
             : stage.hasProof
             ? "Its proof is recorded. "
@@ -548,12 +690,12 @@ enum Missions {
 
     /// A stage's PR is up (or merged): record proof if it's missing, then stop or wait, by the mission's autonomy. The next
     /// stage builds on this one, so it never starts before this PR has merged.
-    static func checkpointMessage(_ m: Mission, stageIndex i: Int, card: Card?, merged: Bool) -> String {
+    static func checkpointMessage(_ m: Mission, stageIndex i: Int, card: Card?, merged: Bool, currentHeadSHA: String? = nil) -> String {
         let tag = Mission.stageTag(i), stage = m.stages[i]
         let pr = pullRequest(of: card)
         var s = "[Clawban] Mission \"\(m.title)\": \(tag) \"\(stage.title)\" "
         if let pr { s += "has PR #\(pr.number) \(merged ? "merged" : "up") (\(pr.url)). " } else { s += merged ? "is merged. " : "has its PR up. " }
-        s += proofLine(stage, tag: tag)
+        s += proofLine(stage, tag: tag, currentHeadSHA: currentHeadSHA, prIsOpen: !merged)
         let next = i + 1 < m.stages.count ? Mission.stageTag(i + 1) : nil
         switch (m.autonomy, next) {
         case (.pauseEachStage, let next?):
@@ -919,7 +1061,8 @@ enum Missions {
         s += m.autonomy == .pauseEachStage
             ? "Autonomy is pause after each stage: start S1's agent with `clawban_start_agent`, and when its PR is up, stop and "
                 + "tell the user before starting the next."
-            : "Autonomy is run to the end: start each stage's agent as the one before it opens its PR."
+            : "Autonomy is run to the end: start S1's agent with `clawban_start_agent`, and wait for Clawban's merge message "
+                + "before starting each dependent stage."
         s += " Never merge; merging is the user's call. If the build shows the plan is wrong (not a style or error-path issue), "
             + "stop that card and ask the user the new decision with `clawban_mission_ask`."
         return s
@@ -957,7 +1100,7 @@ extension AppStore {
         let buildMissions = b.allMissions.filter { $0.phase == .build }
         guard !buildMissions.isEmpty else { return 0 }
         let byID = activeCardMap(in: boardID)
-        var found: [UUID: [UUID: String]] = [:]
+        var found: [UUID: [UUID: Missions.CapturedProof]] = [:]
         for m in buildMissions {
             let p = Missions.capturedProofs(m, cardsByID: byID, details: details)
             if !p.isEmpty { found[m.id] = p }
@@ -970,10 +1113,12 @@ extension AppStore {
                 for i in list[k].stages.indices {
                     let st = list[k].stages[i]
                     // Checked again: the mate may have recorded proof since.
-                    guard let text = proofs[st.id], !st.hasProof || st.proofFromPR else { continue }
-                    list[k].stages[i].proof = text
+                    guard let captured = proofs[st.id], !st.hasProof || st.proofFromPR else { continue }
+                    list[k].stages[i].proof = captured.text
                     list[k].stages[i].provedAt = now
                     list[k].stages[i].proofSource = MissionStage.fromPR
+                    list[k].stages[i].proofPRURL = captured.prURL
+                    list[k].stages[i].proofHeadSHA = captured.headSHA
                     changed += 1
                 }
                 list[k].updatedAt = now

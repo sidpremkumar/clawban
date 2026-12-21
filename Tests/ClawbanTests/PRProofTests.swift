@@ -122,8 +122,44 @@ final class PRProofTests: XCTestCase {
 
         var dict = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(d)) as? [String: Any])
         dict["proofText"] = nil
+        dict["headSHA"] = nil
         let old = try JSONDecoder().decode(PRDetails.self, from: JSONSerialization.data(withJSONObject: dict))
         XCTAssertNil(old.proofText, "Details saved before proofText existed still decode")
+        XCTAssertNil(old.headSHA, "Details saved before headSHA existed still decode")
         XCTAssertEqual(old.number, 41)
+    }
+
+    // MARK: headRefOid / headSHA
+
+    func testTheQueryReadsHeadRefOid() {
+        XCTAssertTrue(PRQuery.fragment.contains(" headRefOid "), PRQuery.fragment)
+    }
+
+    func testDetailsParseHeadRefOidIntoHeadSHA() throws {
+        let sha = "abc1234567890def1234567890abcdef12345678"
+        let node: [String: Any] = ["number": 42, "url": "https://github.com/demo/trailhead/pull/42",
+                                   "title": "Export button", "state": "OPEN", "isDraft": false,
+                                   "headRefName": "clawban/trl-42", "headRefOid": sha,
+                                   "body": "## Proof\nSaw it work."]
+        let d = try XCTUnwrap(PRQuery.details(node))
+        XCTAssertEqual(d.headSHA, sha)
+        XCTAssertEqual(d.proofText, "Saw it work.")
+
+        var missing = node
+        missing["headRefOid"] = nil
+        XCTAssertNil(try XCTUnwrap(PRQuery.details(missing)).headSHA)
+        missing["headRefOid"] = NSNull()
+        XCTAssertNil(try XCTUnwrap(PRQuery.details(missing)).headSHA)
+        missing["headRefOid"] = "   "
+        XCTAssertNil(try XCTUnwrap(PRQuery.details(missing)).headSHA)
+    }
+
+    func testDetailsHeadSHARoundTripsThroughCodable() throws {
+        let sha = "def5678901234567890abcdef1234567890abcde"
+        var d = PRDetails(url: "https://github.com/demo/trailhead/pull/42", number: 42, title: "Export button",
+                          state: "open", isDraft: false, review: .reviewRequired, checks: .passing)
+        d.headSHA = sha
+        let decoded = try JSONDecoder().decode(PRDetails.self, from: JSONEncoder().encode(d))
+        XCTAssertEqual(decoded.headSHA, sha)
     }
 }

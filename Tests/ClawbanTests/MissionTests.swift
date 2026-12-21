@@ -763,6 +763,8 @@ final class MissionTests: XCTestCase {
         XCTAssertFalse(m.stages[0].hasProof)
         XCTAssertNil(m.stages[0].proofSource)
         XCTAssertFalse(m.stages[0].proofFromPR)
+        XCTAssertNil(m.stages[0].proofHeadSHA)
+        XCTAssertNil(m.stages[0].proofPRURL)
     }
 
     func testOldSavedProofWithoutASourceCountsAsTheMates() throws {
@@ -775,11 +777,12 @@ final class MissionTests: XCTestCase {
 
     // MARK: Proof from the PR
 
-    /// What the PR poll read for stage `i`'s PR (#40 + i): its description's Proof section, or none.
-    private func seedPR(_ t: Build, _ i: Int, proof: String?) {
-        var d = PRDetails(url: "https://github.com/demo/trailhead/pull/\(40 + i)", number: 40 + i, title: "S\(i + 1)", state: "open",
+    /// What the PR poll read for stage `i`'s PR (#40 + i): its description's Proof section, state, and head SHA.
+    private func seedPR(_ t: Build, _ i: Int, proof: String?, headSHA: String? = nil, state: String = "open") {
+        var d = PRDetails(url: "https://github.com/demo/trailhead/pull/\(40 + i)", number: 40 + i, title: "S\(i + 1)", state: state,
                           isDraft: false, review: .reviewRequired, checks: .passing)
         d.proofText = proof
+        d.headSHA = headSHA
         t.monitor.prs.seed([d])
     }
 
@@ -1236,5 +1239,258 @@ final class MissionTests: XCTestCase {
         card.missionID = m.id
         store.updateCard(card)
         XCTAssertEqual(store.cardIDs(in: board.id, column: todo.id, mission: m.id), [b.id])
+    }
+
+    // MARK: S3 — SHA-pinned proof, lifecycle fixes & hard stage/replan guards
+
+    func testIsProofStaleOnlyOnOpenPRWhenSHAAdvances() {
+        var st = MissionStage(title: "S1", brief: "b")
+        // Missing proof -> never stale.
+        XCTAssertFalse(st.isProofStale(currentHeadSHA: "def5678901234", prIsOpen: true))
+
+        st.proof = "Opened app and verified."
+        // Explicit unknown state when proofHeadSHA is nil.
+        XCTAssertFalse(st.isProofStale(currentHeadSHA: "def5678901234", prIsOpen: true))
+        XCTAssertNil(st.staleSHADiff(currentHeadSHA: "def5678901234", prIsOpen: true))
+
+        st.proofHeadSHA = "abc1234567890abcdef1234567890abcdef12345"
+        // Explicit unknown state when currentHeadSHA is nil.
+        XCTAssertFalse(st.isProofStale(currentHeadSHA: nil, prIsOpen: true))
+        // Exact match -> fresh.
+        XCTAssertFalse(st.isProofStale(currentHeadSHA: "abc1234567890abcdef1234567890abcdef12345", prIsOpen: true))
+        // Short SHA prefix match -> fresh.
+        XCTAssertFalse(st.isProofStale(currentHeadSHA: "abc1234", prIsOpen: true))
+        // Open PR + newer commit -> stale with short SHA diff!
+        XCTAssertTrue(st.isProofStale(currentHeadSHA: "def5678901234567890abcdef1234567890abcde", prIsOpen: true))
+        XCTAssertEqual(st.staleSHADiff(currentHeadSHA: "def5678901234567890abcdef1234567890abcde", prIsOpen: true),
+                       "abc1234 → def5678")
+        // Merged or closed PR -> NEVER stale even if SHA changed (squash/rebase merge).
+        XCTAssertFalse(st.isProofStale(currentHeadSHA: "def5678901234567890abcdef1234567890abcde", prIsOpen: false))
+        XCTAssertNil(st.staleSHADiff(currentHeadSHA: "def5678901234567890abcdef1234567890abcde", prIsOpen: false))
+    }
+
+    func testCapturedProofsPinsSHAAtomicallyAndNeverOverwritesOnUnchangedText() async throws {
+        let t = try await building()
+        let sha1 = "abc1234567890abcdef1234567890abcdef12345"
+        let sha2 = "def5678901234567890abcdef1234567890abcde"
+        seedPR(t, 0, proof: "1. Opened app.\n2. Saw export.", headSHA: sha1)
+        t.pr(0, "open")
+        XCTAssertEqual(capture(t), 1)
+        XCTAssertEqual(t.current.stages[0].proofHeadSHA, sha1)
+        XCTAssertEqual(t.current.stages[0].proofPRURL, "https://github.com/demo/trailhead/pull/40")
+        XCTAssertFalse(t.current.stages[0].isProofStale(currentHeadSHA: sha1, prIsOpen: true))
+
+        // New commit pushed without updating ## Proof: polling must NOT stamp sha2 onto unchanged text.
+        seedPR(t, 0, proof: "1. Opened app.\n2. Saw export.", headSHA: sha2)
+        XCTAssertEqual(capture(t), 0, "Unchanged proof text must never overwrite proofHeadSHA")
+        XCTAssertEqual(t.current.stages[0].proofHeadSHA, sha1)
+        XCTAssertTrue(t.current.stages[0].isProofStale(currentHeadSHA: sha2, prIsOpen: true))
+
+        // Stale proof does NOT block Continue.
+        XCTAssertEqual(Missions.continuable(t.current, cards: t.cards, board: t.store.board(t.board)!), 1)
+
+        // Updating ## Proof text re-captures atomically at sha2 -> fresh again.
+        seedPR(t, 0, proof: "1. Re-verified after fix.\n2. Saw export.", headSHA: sha2)
+        XCTAssertEqual(capture(t), 1)
+        XCTAssertEqual(t.current.stages[0].proofHeadSHA, sha2)
+        XCTAssertFalse(t.current.stages[0].isProofStale(currentHeadSHA: sha2, prIsOpen: true))
+
+        // Unknown headSHA stays explicitly nil.
+        seedPR(t, 1, proof: "Verified S2.", headSHA: nil)
+        t.pr(1, "open")
+        XCTAssertEqual(capture(t), 1)
+        XCTAssertNil(t.current.stages[1].proofHeadSHA)
+        XCTAssertEqual(t.current.stages[1].proofPRURL, "https://github.com/demo/trailhead/pull/41")
+        XCTAssertFalse(t.current.stages[1].isProofStale(currentHeadSHA: sha2, prIsOpen: true))
+    }
+
+    func testStageProofToolAcceptsHeadSHAAndFallsBackToCachedPRDetails() async throws {
+        let t = try await building()
+        let router = ToolRouter(store: t.store, linear: nil, agents: t.monitor)
+        let cachedSHA = "111222333444555666777888999000aaabbbcccd"
+        let explicitSHA = "999888777666555444333222111000fffeeedddc"
+        seedPR(t, 0, proof: nil, headSHA: cachedSHA)
+        t.pr(0, "open")
+
+        // Omitting head_sha falls back to cached PRDetails.headSHA.
+        let fallback = await router.call(name: "clawban_stage_proof",
+                                         arguments: ["stage": "S1", "proof": "Ran app, saw it work."], context: mate)
+        XCTAssertFalse(fallback.isError, fallback.text)
+        XCTAssertEqual(t.current.stages[0].proofHeadSHA, cachedSHA)
+        XCTAssertEqual(t.current.stages[0].proofPRURL, "https://github.com/demo/trailhead/pull/40")
+
+        // Passing head_sha explicitly overrides cached headSHA.
+        let explicit = await router.call(name: "clawban_stage_proof",
+                                         arguments: ["stage": "S1", "proof": "Re-ran on newer commit.", "head_sha": explicitSHA],
+                                         context: mate)
+        XCTAssertFalse(explicit.isError, explicit.text)
+        XCTAssertEqual(t.current.stages[0].proofHeadSHA, explicitSHA)
+    }
+
+    func testCheckpointAndProofLineWarnOnStaleOpenPRButNeverOnMergedPR() async throws {
+        let t = try await building()
+        let sha1 = "abc1234567890abcdef1234567890abcdef12345"
+        let sha2 = "def5678901234567890abcdef1234567890abcde"
+        seedPR(t, 0, proof: "Verified on sha1.", headSHA: sha1)
+        t.pr(0, "open")
+        XCTAssertEqual(capture(t), 1)
+
+        // Advance HEAD without updating proof.
+        seedPR(t, 0, proof: "Verified on sha1.", headSHA: sha2)
+        await t.deliver()
+        let note = try XCTUnwrap(t.rec.items.first?.text)
+        XCTAssertTrue(note.contains("Proof stale") && note.contains("abc1234 → def5678"), note)
+
+        // Merged PR does not produce a stale warning.
+        let mergedMsg = Missions.checkpointMessage(t.current, stageIndex: 0, card: t.card(0), merged: true, currentHeadSHA: sha2)
+        XCTAssertFalse(mergedMsg.contains("Proof stale"), mergedMsg)
+    }
+
+    func testRunToEndApprovedMessageWaitsForMergeBeforeDependentStages() async throws {
+        let t = try await building(.runToEnd)
+        let msg = Missions.approvedMessage(t.current, cards: t.cards)
+        XCTAssertTrue(msg.contains("start S1's agent"), msg)
+        XCTAssertTrue(msg.contains("merge message") || msg.contains("wait for Clawban's merge"), msg)
+        XCTAssertFalse(msg.contains("as the one before it opens its PR"), "run_to_end must NOT tell the mate to start dependent stages on PR open: \(msg)")
+    }
+
+    func testUnansweredReplanningQuestionBlocksAllMergedTransitionToChecks() async throws {
+        let t = try await building(.runToEnd)
+        for i in 0..<3 { t.pr(i, "merged") }
+        t.store.updateMissions(boardID: t.board) { $0[0].questions = [MissionQuestion(question: "Wait — keep the legacy route?")] }
+        XCTAssertTrue(t.current.isReplanning)
+        await t.deliver()
+        XCTAssertEqual(t.current.phase, .build, "Unanswered replanning question must guard BEFORE .allMerged")
+        XCTAssertTrue(t.rec.items.isEmpty)
+
+        // Answering the question unblocks Checks.
+        let qID = try XCTUnwrap(t.current.questions.first?.id)
+        t.store.updateMissions(boardID: t.board) { _ = $0[0].answer(qID, with: "Drop legacy route") }
+        await t.deliver()
+        XCTAssertEqual(t.current.phase, .checks)
+    }
+
+    func testDeliverMissionBuildNotesRevalidatesMissionStateAfterAsyncSend() async throws {
+        let t = try await building(.runToEnd)
+        for i in 0..<3 { t.pr(i, "merged") }
+        // Simulate a replanning question arriving while the async send for .allMerged is in flight.
+        t.monitor.sendToThread = { [store = t.store, board = t.board] _, _ in
+            await MainActor.run {
+                store.updateMissions(boardID: board) {
+                    $0[0].questions.append(MissionQuestion(question: "Hold on — check migration?"))
+                }
+            }
+        }
+        await t.deliver()
+        XCTAssertEqual(t.current.phase, .build, "Must not advance to Checks if replanning started during async send")
+
+        // Also test cancellation during an in-flight checkpoint send.
+        let t2 = try await building(.pauseEachStage)
+        t2.pr(0, "open")
+        t2.monitor.sendToThread = { [store = t2.store, board = t2.board] _, _ in
+            await MainActor.run {
+                store.updateMissions(boardID: board) { $0[0].phase = .cancelled }
+            }
+        }
+        await t2.deliver()
+        XCTAssertEqual(t2.current.phase, .cancelled)
+        XCTAssertNil(t2.current.stages[0].checkpointAt, "Must not stamp checkpointAt after mission left Build")
+        XCTAssertTrue(t2.rec.notes.isEmpty, "Must not post user Continue notification for a cancelled mission")
+    }
+
+    func testRexMissionCardPromptAppendsProofInPRJustLikeT3() {
+        var rexBoard = Board(name: "RexBoard", columns: Board.projectColumns())
+        rexBoard.rex = RexWorkspaceLink(repoPath: "/tmp/repo", repoTitle: "repo")
+        var t3Board = Board(name: "T3Board", columns: Board.projectColumns())
+        t3Board.t3 = T3Link(projectID: "p1", projectTitle: "repo", workspaceRoot: "/tmp/repo")
+
+        var rexMissionCard = Card(boardID: rexBoard.id, columnID: rexBoard.columns[0].id, title: "S1", notes: "Do S1")
+        rexMissionCard.missionID = UUID()
+        let rexRegularCard = Card(boardID: rexBoard.id, columnID: rexBoard.columns[0].id, title: "Regular", notes: "Do regular")
+
+        var t3MissionCard = Card(boardID: t3Board.id, columnID: t3Board.columns[0].id, title: "S1", notes: "Do S1")
+        t3MissionCard.missionID = UUID()
+
+        let rexPrompt = AgentMonitor.prompt(for: rexMissionCard, board: rexBoard, extra: "")
+        let t3Prompt = AgentMonitor.prompt(for: t3MissionCard, board: t3Board, extra: "")
+        let rexRegularPrompt = AgentMonitor.prompt(for: rexRegularCard, board: rexBoard, extra: "")
+
+        XCTAssertTrue(rexPrompt.contains(CardBrief.proofInPR), "Rex mission cards must receive CardBrief.proofInPR: \(rexPrompt)")
+        XCTAssertTrue(t3Prompt.contains(CardBrief.proofInPR))
+        XCTAssertFalse(rexRegularPrompt.contains(CardBrief.proofInPR), "Non-mission Rex cards do not append mission PR proof")
+    }
+
+    func testPrerequisitesAndStartGateRefusalLogic() async throws {
+        let t = try await building(.runToEnd)
+        let board = t.store.board(t.board)!
+
+        XCTAssertEqual(Missions.prerequisites(of: 0, in: t.current), [])
+        XCTAssertEqual(Missions.prerequisites(of: 1, in: t.current), [0])
+        XCTAssertEqual(Missions.prerequisites(of: 2, in: t.current), [0, 1])
+
+        // S1 has no prerequisites -> allowed.
+        XCTAssertNil(Missions.startGateRefusal(for: t.card(0).id, in: t.current, cards: t.cards, board: board))
+        // S2 blocked while S1 not started.
+        XCTAssertNotNil(Missions.startGateRefusal(for: t.card(1).id, in: t.current, cards: t.cards, board: board))
+
+        // PR-backed S1 with open PR dragged to Done MUST still refuse S2 (cannot bypass via Done column).
+        t.pr(0, "open")
+        t.store.moveCard(t.card(0).id, toRole: .done)
+        let draggedRefusal = Missions.startGateRefusal(for: t.card(1).id, in: t.current, cards: t.cards, board: board)
+        XCTAssertNotNil(draggedRefusal, "PR-backed prerequisite dragged to Done with open PR must remain blocked")
+        XCTAssertTrue(draggedRefusal?.contains("PR #40") == true, draggedRefusal ?? "")
+
+        // Once PR #40 is confirmed merged -> S2 allowed, S3 still blocked on S2.
+        t.pr(0, "merged")
+        XCTAssertNil(Missions.startGateRefusal(for: t.card(1).id, in: t.current, cards: t.cards, board: board))
+        XCTAssertNotNil(Missions.startGateRefusal(for: t.card(2).id, in: t.current, cards: t.cards, board: board))
+
+        // PR-less S2 moved to Done -> S3 allowed.
+        t.store.moveCard(t.card(1).id, toRole: .done)
+        XCTAssertNil(Missions.startGateRefusal(for: t.card(2).id, in: t.current, cards: t.cards, board: board))
+
+        // Active replanning refuses even S1 (no prerequisites).
+        t.store.updateMissions(boardID: t.board) { $0[0].questions = [MissionQuestion(question: "Change scope?")] }
+        let replanRefusal = Missions.startGateRefusal(for: t.card(0).id, in: t.current, cards: t.cards, board: board)
+        XCTAssertNotNil(replanRefusal)
+        XCTAssertTrue(replanRefusal?.contains("replanning") == true, replanRefusal ?? "")
+    }
+
+    func testStartAgentMCPGateEnforcesOrderAndReplanningOnBothT3AndRex() async throws {
+        // 1. T3 board path
+        let t = try await building(.runToEnd)
+        let t3Router = ToolRouter(store: t.store, linear: nil, agents: t.monitor)
+        t.pr(0, "open")
+        t.store.moveCard(t.card(0).id, toRole: .done) // Dragged to Done while PR #40 is still open
+        let t3OutOfOrder = await t3Router.call(name: "clawban_start_agent",
+                                               arguments: ["card": t.card(1).id.uuidString], context: mate)
+        XCTAssertTrue(t3OutOfOrder.isError)
+        XCTAssertTrue(t3OutOfOrder.text.contains("prerequisite"), t3OutOfOrder.text)
+
+        t.pr(0, "merged")
+        t.store.updateMissions(boardID: t.board) { $0[0].questions = [MissionQuestion(question: "Replan?")] }
+        let t3Replanning = await t3Router.call(name: "clawban_start_agent",
+                                               arguments: ["card": t.card(1).id.uuidString], context: mate)
+        XCTAssertTrue(t3Replanning.isError)
+        XCTAssertTrue(t3Replanning.text.contains("replanning"), t3Replanning.text)
+
+        // 2. Rex board path — gate MUST fire BEFORE the Rex launch branch!
+        t.store.updateMissions(boardID: t.board) { $0[0].questions = [] }
+        t.store.syncMutate { data in
+            guard let i = data.boards.firstIndex(where: { $0.id == t.board }) else { return }
+            data.boards[i].rex = RexWorkspaceLink(repoPath: "/tmp/rex-repo", repoTitle: "rex-repo")
+        }
+        t.pr(0, "open")
+        let rexOutOfOrder = await t3Router.call(name: "clawban_start_agent",
+                                                arguments: ["card": t.card(1).id.uuidString], context: mate)
+        XCTAssertTrue(rexOutOfOrder.isError)
+        XCTAssertTrue(rexOutOfOrder.text.contains("prerequisite"), "Rex path must hit stage gate before Rex launch: \(rexOutOfOrder.text)")
+
+        t.pr(0, "merged")
+        t.store.updateMissions(boardID: t.board) { $0[0].questions = [MissionQuestion(question: "Replan on Rex?")] }
+        let rexReplanning = await t3Router.call(name: "clawban_start_agent",
+                                                arguments: ["card": t.card(1).id.uuidString], context: mate)
+        XCTAssertTrue(rexReplanning.isError)
+        XCTAssertTrue(rexReplanning.text.contains("replanning"), "Rex path must hit replanning gate before Rex launch: \(rexReplanning.text)")
     }
 }

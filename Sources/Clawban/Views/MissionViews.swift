@@ -916,24 +916,62 @@ struct ApproveCard: View {
 }
 
 
-/// A stage's proof on the Build card: "proof", or "proof · from PR" when Clawban took it from the PR description. Hover
-/// shows the text; a click opens it in a popover, where it can be read whole and copied.
-private struct StageProofBadge: View {
+/// A stage's proof on the Build card: "proof" when fresh (or merged), or an amber "Proof stale" pill with short SHAs
+/// (`abc1234 → def5678`) while an open PR has commits past the proof SHA. Hover shows the text; a click opens a popover.
+struct StageProofBadge: View {
     var stage: MissionStage
     var tag: String
+    var staleDiff: String? = nil
     @State private var showing = false
+
+    private var sourceSubtitle: String {
+        var s = stage.proofFromPR ? "from the PR description" : "recorded by the mate"
+        if let sha = stage.proofHeadSHA, !sha.isEmpty { s += " · \(MissionStage.shortSHA(sha))" }
+        return s
+    }
 
     var body: some View {
         Button { showing.toggle() } label: {
-            Label("proof", systemImage: "checkmark")
-                .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.green)
+            if let diff = staleDiff {
+                HStack(spacing: 4) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 8.5, weight: .semibold))
+                    Text("Proof stale")
+                        .uiFont(size: 10, weight: .semibold)
+                    Text(diff)
+                        .uiFont(size: 9.5, weight: .medium, design: .monospaced)
+                }
+                .foregroundStyle(Theme.amber)
+                .padding(.horizontal, 6).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.15)))
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.amber.opacity(0.45), lineWidth: 0.75))
+            } else {
+                Label("proof", systemImage: "checkmark")
+                    .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.green)
+            }
         }
         .buttonStyle(.plain)
-        .help((stage.proofFromPR ? "From the PR description. " : "Recorded by the mate. ") + (stage.proof ?? ""))
+        .help(((staleDiff.map { "Proof stale (\($0)): commits were pushed after proof was recorded. " })
+               ?? (stage.proofFromPR ? "From the PR description. " : "Recorded by the mate. "))
+              + (stage.proof ?? ""))
         .popover(isPresented: $showing, arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("\(tag) proof" + (stage.proofFromPR ? " · from the PR description" : " · recorded by the mate"))
+                Text("\(tag) proof · \(sourceSubtitle)")
                     .uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textDim)
+                if let diff = staleDiff {
+                    HStack(spacing: 5) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                        Text("Proof stale (\(diff)) — commits pushed after proof was recorded.")
+                            .uiFont(size: 11, weight: .medium)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .foregroundStyle(Theme.amber)
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Theme.amber.opacity(0.12)))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.amber.opacity(0.35), lineWidth: 0.75))
+                }
                 ScrollView {
                     Text(stage.proof ?? "").uiFont(size: 12).foregroundStyle(Theme.text)
                         .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
@@ -950,6 +988,7 @@ private struct StageProofBadge: View {
 /// the user presses Continue to start the next stage once the one before it has its PR up; merging stays theirs.
 struct BuildCard: View {
     @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
     var board: Board
     var mission: Mission
     var send: (String) -> Void
@@ -969,7 +1008,9 @@ struct BuildCard: View {
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(Array(mission.stages.enumerated()), id: \.element.id) { i, st in
                     let stageCard = st.cardID.flatMap { stageCardsByID[$0] }
-                    row(i, st, statuses[i], pr: Missions.pullRequest(of: stageCard))
+                    let prState = Missions.proofPRState(for: st, card: stageCard, details: { agents.prs.details($0) })
+                    let staleDiff = st.staleSHADiff(currentHeadSHA: prState.currentHeadSHA, prIsOpen: prState.prIsOpen)
+                    row(i, st, statuses[i], pr: Missions.pullRequest(of: stageCard), staleDiff: staleDiff)
                 }
             }
             if mission.isReplanning {
@@ -985,32 +1026,38 @@ struct BuildCard: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.6)))
     }
 
-    private func row(_ i: Int, _ st: MissionStage, _ status: StageStatus, pr: PullRequestRef?) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(Mission.stageTag(i)).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.accent)
-                .frame(width: 22, alignment: .leading)
-            Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text).lineLimit(1)
-            Spacer(minLength: 4)
-            if let pr {
-                Button { PRActions.open(pr.url) } label: {
-                    HStack(spacing: 2) {
-                        Text(verbatim: PRLogic.numberLabel(pr.number))
-                        Image(systemName: "arrow.up.right").uiFont(size: 8, weight: .semibold)
+    private func row(_ i: Int, _ st: MissionStage, _ status: StageStatus, pr: PullRequestRef?, staleDiff: String?) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(Mission.stageTag(i)).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.accent)
+                    .frame(width: 22, alignment: .leading)
+                Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text).lineLimit(1)
+                Spacer(minLength: 4)
+                if let pr {
+                    Button { PRActions.open(pr.url) } label: {
+                        HStack(spacing: 2) {
+                            Text(verbatim: PRLogic.numberLabel(pr.number))
+                            Image(systemName: "arrow.up.right").uiFont(size: 8, weight: .semibold)
+                        }
+                        .uiFont(size: 10.5, design: .monospaced)
+                        .foregroundStyle(Theme.accent)
                     }
-                    .uiFont(size: 10.5, design: .monospaced)
-                    .foregroundStyle(Theme.accent)
+                    .buttonStyle(.plain)
+                    .pointerStyle(.link)
+                    .help("Open PR \(PRLogic.numberLabel(pr.number))\n\(pr.url)")
+                    .contextMenu { PRRowContextMenu(ref: pr) }
                 }
-                .buttonStyle(.plain)
-                .pointerStyle(.link)
-                .help("Open PR \(PRLogic.numberLabel(pr.number))\n\(pr.url)")
-                .contextMenu { PRRowContextMenu(ref: pr) }
+                if st.hasProof && staleDiff == nil {
+                    StageProofBadge(stage: st, tag: Mission.stageTag(i))
+                } else if !st.hasProof && (status == .prOpen || status == .merged) {
+                    Text("no proof").uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.red)
+                }
+                chip(status)
             }
-            if st.hasProof {
-                StageProofBadge(stage: st, tag: Mission.stageTag(i))
-            } else if status == .prOpen || status == .merged {
-                Text("no proof").uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.red)
+            if let staleDiff {
+                StageProofBadge(stage: st, tag: Mission.stageTag(i), staleDiff: staleDiff)
+                    .padding(.leading, 28)
             }
-            chip(status)
         }
         .help(st.brief)
     }

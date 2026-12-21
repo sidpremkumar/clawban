@@ -472,9 +472,9 @@ enum DemoData {
         return items
     }
 
-    /// A mission in Build on Trailhead with its three cards: S1 merged (proof taken from its PR's `## Proof` section, see
-    /// `buildS1Proof`), S2 with its PR open and no proof,
-    /// S3 not started. Autonomy is pause after each stage, so S3 offers Continue.
+    /// A mission in Build on Trailhead with its three cards: S1 merged (proof taken from its PR's `## Proof` section,
+    /// with a post-merge SHA that does NOT stay stale), S2 with its PR open and commits pushed past its proof SHA
+    /// (showing the amber `Proof stale` indicator), and S3 not started. Autonomy is pause after each stage, so S3 offers Continue.
     private static func addBuildMission(to store: AppStore, boardID: UUID, brief: (String) -> String) -> Mission {
         var m = Mission(title: "Trail export", goal: "Export a saved trail as GPX, shareable from the trail page")
         m.phase = .build
@@ -485,9 +485,17 @@ enum DemoData {
                     MissionStage(title: "Share the exported file", brief: brief("Let the user share the exported GPX file."))]
         m.stages[0].proof = buildS1Proof
         m.stages[0].proofSource = MissionStage.fromPR
+        m.stages[0].proofHeadSHA = "7a1c4e9f2b8d3a6c1e0f4b2a9d8c7e6f5a4b3c2d"
+        m.stages[0].proofPRURL = "https://github.com/demo/trailhead/pull/41"
         m.stages[0].provedAt = .now.addingTimeInterval(-3000)
         m.stages[0].checkpointAt = .now.addingTimeInterval(-2900)
         m.stages[0].mergedNoteAt = .now.addingTimeInterval(-1000)
+        m.stages[1].proof = buildS2Proof
+        m.stages[1].proofSource = MissionStage.fromPR
+        m.stages[1].proofHeadSHA = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+        m.stages[1].proofPRURL = "https://github.com/demo/trailhead/pull/42"
+        m.stages[1].provedAt = .now.addingTimeInterval(-1200)
+        m.stages[1].checkpointAt = .now.addingTimeInterval(-1100)
         // The mission's canvas: the plan at a glance, which the chat links to.
         if let canvas = try? store.publishCanvas(boardID: boardID, id: nil, title: "Trail export plan", html: trailExportPlan,
                                                  queries: nil, summary: "Mission plan: GPX export in three stages",
@@ -620,6 +628,10 @@ enum DemoData {
     static let buildS1Proof = "1. Opened Trail 4 and pressed Export.\n2. Opened the file in a GPX viewer: the route and its 812 "
         + "points matched the trail.\n![Export result](https://github.com/demo/trailhead/assets/gpx-s1.png)"
 
+    /// The `## Proof` section of the Build mission's open S2 PR (#42), recorded at commit `a1b2c3d` before a later push to `f9e8d7c`.
+    static let buildS2Proof = "1. Opened Trail 4 and tapped Export GPX in the toolbar.\n2. Confirmed the save panel wrote "
+        + "trail-4.gpx cleanly.\n![Export button](https://github.com/demo/trailhead/assets/gpx-s2.png)"
+
     /// What `gh pr view` would say about the demo PRs, so `-demo` shows titles, checks and reviews.
     static var pullRequestDetails: [PRDetails] {
         func d(_ n: Int, _ title: String, state: String = "open", draft: Bool = false, review: PRReview = .reviewRequired,
@@ -644,8 +656,20 @@ enum DemoData {
             d(36, "Search: empty and loading states", draft: true, review: .none, checks: .pending, 74, 3),
             d(37, "Confirm before deleting a trip", review: .changesRequested, 96, 18),
             d(38, "Undo toast after deleting a trip", draft: true, review: .none, checks: .none, 41, 2),
-            { var x = d(41, "GPX writer for a trail", state: "merged", review: .approved, 164, 6); x.proofText = buildS1Proof; return x }(),
-            d(42, "Export button on the trail page", 88, 12),
+            {
+                var x = d(41, "GPX writer for a trail", state: "merged", review: .approved, 164, 6)
+                x.proofText = buildS1Proof
+                // Post-squash/rebase SHA differs from S1's proofHeadSHA, verifying merged PRs never stay amber.
+                x.headSHA = "9f3d2b1a8c7e6d5f4a3b2c1d0e9f8a7b6c5d4e3f"
+                return x
+            }(),
+            {
+                var x = d(42, "Export button on the trail page", 88, 12)
+                x.proofText = buildS2Proof
+                // Commits pushed past S2's proofHeadSHA (a1b2c3d → f9e8d7c) while open: shows amber Proof stale pill.
+                x.headSHA = "f9e8d7c6b5a43210fedcba9876543210abcdef12"
+                return x
+            }(),
         ]
     }
 }
@@ -854,6 +878,43 @@ enum DemoHandsOffProof {
             store.selectedCardID = card.id
             store.setHandsOff(true, cardID: card.id)
             try? await Task.sleep(for: .milliseconds(800))
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width >= 600 }),
+                  let contentView = window.contentView else { return }
+            contentView.layoutSubtreeIfNeeded()
+            let bounds = contentView.bounds
+            let scale = Int(max(window.backingScaleFactor, 2))
+            guard let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: Int(bounds.width) * scale,
+                pixelsHigh: Int(bounds.height) * scale,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ) else { return }
+            rep.size = bounds.size
+            contentView.cacheDisplay(in: bounds, to: rep)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                let url = URL(fileURLWithPath: path)
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? png.write(to: url, options: .atomic)
+            }
+        }
+    }
+}
+
+/// `-demo -demo-snapshot <pngPath>`: snapshots the live demo window to `<pngPath>` once laid out, for UI proof.
+@MainActor
+enum DemoWindowSnapshot {
+    static func startIfRequested() {
+        let args = ProcessInfo.processInfo.arguments
+        guard ClawbanApp.isDemo, let i = args.firstIndex(of: "-demo-snapshot"), i + 1 < args.count else { return }
+        let path = args[i + 1]
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.5))
             guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width >= 600 }),
                   let contentView = window.contentView else { return }
             contentView.layoutSubtreeIfNeeded()

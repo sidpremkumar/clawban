@@ -905,6 +905,7 @@ final class ToolRouter {
                  ["stage": str("The stage: S1, S2, ... Or pass `card`."),
                   "card": str("The stage's card (id, Linear identifier or title)."),
                   "proof": str("What was shown working in the running app: numbered steps, what you saw, the screenshot path."),
+                  "head_sha": str("Optional commit SHA the proof was verified against; defaults to the stage PR's cached head SHA."),
                   "mission": str("The mission (id or name). Default: the live one."),
                   "board": boardArg],
                  required: ["proof"]),
@@ -2248,6 +2249,14 @@ final class ToolRouter {
         try enforceCardScope(card, caller: caller, tool: "clawban_start_agent")
         try refuseHandsOff(card, tool: "clawban_start_agent")
         guard let board = store.board(card.boardID) else { throw ToolError("The card's board no longer exists.") }
+        // Mechanical mission stage/replanning guard — runs BEFORE both Rex and T3 launch branches.
+        let stageMission = card.missionID.flatMap { mid in board.allMissions.first(where: { $0.id == mid }) }
+            ?? board.allMissions.first(where: { m in m.stages.contains(where: { $0.cardID == card.id }) })
+        if let stageMission,
+           let refusal = Missions.startGateRefusal(for: card.id, in: stageMission, cards: store.cards(in: board.id),
+                                                   board: board, details: { [agents] in agents?.prs.details($0) }) {
+            throw ToolError(refusal)
+        }
         if let a = card.agent, a.isLive {
             let whereStr = a.effectiveRuntime == .rex ? "Rex" : "T3"
             throw ToolError("An agent is already working on \"\(card.title)\" (\(a.displayState), thread \(a.threadID)). "
@@ -3435,7 +3444,8 @@ final class ToolRouter {
         return b
     }
 
-    static func missionInfo(_ m: Mission, stageStatuses: [StageStatus]? = nil, prs: [PullRequestRef?]? = nil) -> [String: Any] {
+    static func missionInfo(_ m: Mission, stageStatuses: [StageStatus]? = nil, prs: [PullRequestRef?]? = nil,
+                            prDetails: [PRDetails?]? = nil) -> [String: Any] {
         var d: [String: Any] = ["id": m.id.uuidString, "title": m.title, "goal": m.goal, "phase": m.phase.rawValue,
                                 "autonomy": m.autonomy.rawValue, "link": DeepLink.mission(m.id).string]
         if let milestone = m.milestone { d["milestone"] = milestone }
@@ -3455,6 +3465,18 @@ final class ToolRouter {
                 if m.phase == .build || m.phase == .checks {
                     e["proof"] = st.proof ?? "missing"
                     if st.proofFromPR { e["proof_source"] = "pr" }
+                    if let sha = st.proofHeadSHA { e["proof_head_sha"] = sha }
+                    if let prURL = st.proofPRURL { e["proof_pr_url"] = prURL }
+                    if let allDetails = prDetails, i < allDetails.count,
+                       let allPRs = prs, i < allPRs.count, let pr = allPRs[i] {
+                        let details = allDetails[i]
+                        let prState = PRLogic.state(pr, details)
+                        let prIsOpen = prState == .open || prState == .draft
+                        if st.isProofStale(currentHeadSHA: details?.headSHA, prIsOpen: prIsOpen) {
+                            e["proof_stale"] = true
+                            if let cur = details?.headSHA { e["current_head_sha"] = cur }
+                        }
+                    }
                 }
                 return e
             }
@@ -3755,11 +3777,20 @@ final class ToolRouter {
             guard index != nil else { throw ToolError("\"\(c.title)\" isn't a stage of \"\(m.title)\".") }
         }
         guard let i = index else { throw ToolError("Which stage? Pass `stage` (S1, S2, ...) or `card`.") }
+        let rawHeadSHA = (args["head_sha"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let explicitHeadSHA = (rawHeadSHA?.isEmpty ?? true) ? nil : rawHeadSHA.map { String($0.prefix(64)) }
+        let stageCard = m.stages[i].cardID.flatMap { store.card($0) }
+        let stagePR = Missions.pullRequest(of: stageCard)
+        let cachedHeadSHA = stagePR.flatMap { agents?.prs.details($0.url)?.headSHA }
+        let resolvedHeadSHA = explicitHeadSHA ?? cachedHeadSHA
+        let resolvedPRURL = stagePR?.url
         store.updateMissions(boardID: b.id) { list in
             guard let k = list.firstIndex(where: { $0.id == m.id }), i < list[k].stages.count else { return }
             list[k].stages[i].proof = String(proof.prefix(4000))
             list[k].stages[i].provedAt = .now
             list[k].stages[i].proofSource = MissionStage.fromMate
+            list[k].stages[i].proofHeadSHA = resolvedHeadSHA
+            list[k].stages[i].proofPRURL = resolvedPRURL
             list[k].updatedAt = .now
         }
         let now = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? m
@@ -3771,8 +3802,13 @@ final class ToolRouter {
     private func infoWithBuild(_ m: Mission, board: Board) -> [String: Any] {
         let b = store.board(board.id) ?? board
         let cards = store.cards(in: b.id)
+        let stagePRs = m.stages.map { Missions.pullRequest(of: Missions.card(for: $0, in: cards)) }
+        let stageDetails = m.stages.enumerated().map { idx, st -> PRDetails? in
+            let url = st.proofPRURL ?? stagePRs[idx]?.url
+            return url.flatMap { agents?.prs.details($0) }
+        }
         return Self.missionInfo(m, stageStatuses: Missions.statuses(of: m, cards: cards, board: b),
-                                prs: m.stages.map { Missions.pullRequest(of: Missions.card(for: $0, in: cards)) })
+                                prs: stagePRs, prDetails: stageDetails)
     }
 
     /// `clawban_check_result`: the minion (or the captain) runs a closing check, reading with fresh eyes, then records its result.
