@@ -47,7 +47,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .appearance: "Themes, status colors, working borders, and appearance mode"
         case .integrations: "Linear sign-in, API key, and Grafana data sources"
         case .links: "Where pasted PRs, pull requests, and Linear tickets open"
-        case .captain: "Standing captain instructions and daily Due Today boards"
+        case .captain: "Standing captain instructions, mission stages, and daily Due Today boards"
         case .t3: "T3 Code CLI, thread control, and default thread models"
         case .rex: "Local Rex terminal runtime, readiness checks, repos, and CLI defaults"
         case .mcp: "Local MCP bridge registration for Claude Code, Codex, and other clients"
@@ -61,7 +61,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .appearance: [.appearance]
         case .integrations: [.linear, .grafana]
         case .links: [.links]
-        case .captain: [.mateInstructions, .dueToday]
+        case .captain: [.mateInstructions, .missions, .dueToday]
         case .t3: [.t3, .models]
         case .rex: [.rex]
         case .mcp: [.mcp]
@@ -75,7 +75,7 @@ enum SettingsCategory: String, CaseIterable, Identifiable, Hashable {
         case .appearance: .appearance
         case .linear, .grafana: .integrations
         case .links: .links
-        case .mateInstructions, .dueToday: .captain
+        case .mateInstructions, .missions, .dueToday: .captain
         case .t3, .models: .t3
         case .rex: .rex
         case .mcp: .mcp

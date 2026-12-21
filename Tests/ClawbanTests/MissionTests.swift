@@ -1674,6 +1674,19 @@ final class MissionTests: XCTestCase {
         XCTAssertEqual(Missions.maxParallelStages(defaults), Missions.defaultMaxParallelStages, "Nonsense falls back to the default")
     }
 
+    func testMatePromptStatesTheChosenParallelStageLimitEverywhere() {
+        let key = Missions.maxParallelStagesKey
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        UserDefaults.standard.set(7, forKey: key)
+
+        let prompt = MateSession.missions
+        for phrase in ["can run up to 7 in parallel", "dispatching up to 7 ready", "start up to 7 ready stages", "(up to cap 7)"] {
+            XCTAssertTrue(prompt.contains(phrase), "Missing: \(phrase)")
+        }
+        XCTAssertFalse(prompt.contains("up to 2"))
+    }
+
     func testParallelLaunchSafetyCapStartingCardIDsWorktreeAndUnknownScopes() async throws {
         let t = try await buildingDAG(.runToEnd)
         let board = { t.store.board(t.board)! }

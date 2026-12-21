@@ -852,7 +852,12 @@ enum Missions {
     static var maxParallelStages: Int { maxParallelStages(.standard) }
 
     static func maxParallelStages(_ defaults: UserDefaults) -> Int {
-        let chosen = defaults.integer(forKey: maxParallelStagesKey)
+        maxParallelStages(chosen: defaults.integer(forKey: maxParallelStagesKey))
+    }
+
+    /// The limit for a stored value. Views that show the limit pass their `@AppStorage(maxParallelStagesKey)` value,
+    /// so they redraw when the setting changes and still show what the start gate enforces.
+    static func maxParallelStages(chosen: Int) -> Int {
         guard chosen > 0 else { return defaultMaxParallelStages }
         return min(chosen, maxStages)
     }
@@ -1660,7 +1665,7 @@ enum Missions {
     }
 
     /// The user pressed Continue for a Wave (authorizing every `.notStarted` stage in that Wave): start ready stages
-    /// (up to concurrency cap 2 in isolated worktrees) and wait for prerequisite merges on any remaining ones.
+    /// (up to `maxParallelStages` in isolated worktrees) and wait for prerequisite merges on any remaining ones.
     static func continueMessage(
         _ m: Mission,
         wave cw: ContinuableWave,

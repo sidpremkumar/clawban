@@ -611,7 +611,7 @@ final class AgentMonitor {
     }
 
     /// Why a new agent can't start on the card now, or nil: its agent is still running, waiting or needs input,
-    /// a start is already in flight, or a mission stage gate (prerequisites, replanning, concurrency cap 2 counting
+    /// a start is already in flight, or a mission stage gate (prerequisites, replanning, `Missions.maxParallelStages` counting
     /// `startingCardIDs`, isolated worktree for parallel siblings, write-scope overlap/serialization) refuses it.
     func startRefusal(cardID: UUID, useWorktree: Bool? = nil, allowReplacingLiveAgent: Bool = false) -> String? {
         let card = store.card(cardID)

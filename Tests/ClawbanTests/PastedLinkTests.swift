@@ -91,6 +91,7 @@ final class SettingsCatalogTests: XCTestCase {
         XCTAssertEqual(SettingsSection.search("paste pr links").first, .links)
         XCTAssertTrue(SettingsSection.search("pull request t3").contains(.links))
         XCTAssertEqual(SettingsSection.search("beta").first, .updates)
+        XCTAssertEqual(SettingsSection.search("stages in parallel").first, .missions)
         XCTAssertTrue(SettingsSection.search("   ").isEmpty)
         XCTAssertTrue(SettingsSection.search("zzzz nothing").isEmpty)
     }

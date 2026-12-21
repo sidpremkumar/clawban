@@ -296,7 +296,7 @@ struct SettingsView: View {
 
     private var missionsSection: some View {
         SettingsCard(
-            title: "Missions",
+            section: .missions,
             footer: "How many of a mission's stages can build at the same time, each in its own worktree. Stages only run "
                 + "together when the plan says they write different files. Applies to the next stage that starts."
         ) {

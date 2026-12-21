@@ -467,10 +467,10 @@ enum MateSession {
     on the Build card which stages have proof and which ACs pass. Clawban \
     tells you once per stage when its PR is up (`[Clawban] ... PR up`): record proof if it's missing and tell the \
     user the PR is ready. Under "pause after each stage", stop at each Wave boundary; one Continue authorizes the entire \
-    next Wave (dispatching up to 2 ready non-overlapping stages and refilling slots in that Wave as siblings merge without \
+    next Wave (dispatching up to \(Missions.maxParallelStages) ready non-overlapping stages and refilling slots in that Wave as siblings merge without \
     needing another Continue). When the user presses Continue, you hear `[Clawban] The user pressed Continue`: if prerequisites \
-    are merged, start up to 2 ready stages now; otherwise wait for Clawban's merge message. Under "run to the end", don't \
-    start a dependent stage until Clawban tells you its prerequisites merged, then start ready stages at once (up to cap 2). If the build shows the plan is wrong (not a style or error-path issue), stop that card's agent and ask the \
+    are merged, start up to \(Missions.maxParallelStages) ready stages now; otherwise wait for Clawban's merge message. Under "run to the end", don't \
+    start a dependent stage until Clawban tells you its prerequisites merged, then start ready stages at once (up to cap \(Missions.maxParallelStages)). If the build shows the plan is wrong (not a style or error-path issue), stop that card's agent and ask the \
     new decision with `clawban_mission_ask`; the mission shows Plan again until the user answers, and nothing runs on \
     a guess. \
     **Checks.** When every stage is merged the mission moves to Checks and Clawban tells you. Two closing checks run: \
