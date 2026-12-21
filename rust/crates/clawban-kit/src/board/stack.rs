@@ -88,13 +88,6 @@ impl Stack {
         low
     }
 
-    /// The card at `y`, or `None` between cards and past the ends.
-    pub fn card_at(&self, y: f32) -> Option<usize> {
-        let index = self.tops.partition_point(|top| *top <= y).checked_sub(1)?;
-        let (top, height) = self.card(index)?;
-        (y < top + height).then_some(index)
-    }
-
     /// How far the card at `index` slides to close the hole and open the gap.
     pub fn shift(index: usize, hole: Option<Hole>, gap: Option<usize>, pitch: f32) -> f32 {
         let after_hole = hole.is_some_and(|hole| index > hole.index);
@@ -188,15 +181,5 @@ mod tests {
             [0.0, 58.0, 116.0],
             "over another column: the hole closes"
         );
-    }
-
-    #[test]
-    fn finds_the_card_under_a_point() {
-        let stack = stack(&[100.0, 50.0]);
-        assert_eq!(
-            [-1.0, 0.0, 99.0, 104.0, 108.0, 160.0].map(|y| stack.card_at(y)),
-            [None, Some(0), Some(0), None, Some(1), None]
-        );
-        assert_eq!(Stack::new(&[]).card_at(0.0), None);
     }
 }

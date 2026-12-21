@@ -442,3 +442,89 @@ fn another_board_with_the_same_cards_shows_its_own_heights() {
         "40 above it, and half of its own 40"
     );
 }
+
+#[test]
+fn a_landing_card_can_be_caught_again() {
+    let mut rig = Rig::new(&[2, 3]);
+    let there = rig.at("b1");
+    rig.carry("a0", there);
+    rig.0.pointer_up(there.0, there.1);
+    rig.frames(3);
+    assert!(matches!(rig.state().drag(), DragState::Settling { .. }));
+    rig.0.pointer_down(there.0, there.1);
+    let home = rig.at("a1");
+    rig.glide(there, home);
+    rig.drop_at(home);
+    assert_eq!(&*rig.slot("a0").column, "a");
+}
+
+#[test]
+fn a_clicked_card_is_the_one_the_keyboard_picks_up() {
+    let mut rig = Rig::new(&[2, 3]);
+    let at = rig.at("b1");
+    rig.0.pointer_down(at.0, at.1);
+    rig.drop_at(at);
+    rig.space();
+    assert_eq!(rig.target(), Some(Slot::new("b", 1)));
+}
+
+#[test]
+fn a_press_near_an_edge_scrolls_nothing_until_the_card_lifts() {
+    let mut rig = Rig::new(&[30]);
+    let (x, _) = rig.at("a0");
+    rig.0.pointer_down(x, 580.0);
+    rig.0.pointer_move(x + 1.0, 580.0);
+    rig.frames(30);
+    assert_eq!(
+        rig.state().frames.probe("a").unwrap().scroll.get().offset,
+        0.0
+    );
+}
+
+/// What the board screen can count on when it gives cards a click of their own.
+#[test]
+fn rune_lets_one_element_hear_a_click_and_a_drag() {
+    #[derive(Default)]
+    struct Heard {
+        clicks: usize,
+        drops: usize,
+    }
+    fn view(_: &Heard, _: &mut Cx<Heard>) -> El {
+        let card = rune::el().key("card").w(200.0).h(60.0);
+        let card = card.on_press(|heard: &mut Heard| heard.clicks += 1);
+        col().child(card.on_drag(|heard: &mut Heard, d, _| {
+            heard.drops += usize::from(d.phase == rune::Phase::Up);
+        }))
+    }
+    let mut rt = Runtime::new(Heard::default(), view, (400.0, 400.0), Env::new(true, 1.0));
+    rt.frame(FRAME);
+    rt.pointer_down(50.0, 30.0);
+    rt.pointer_up(50.0, 30.0);
+    rt.frame(FRAME);
+    assert_eq!((rt.state.clicks, rt.state.drops), (1, 1));
+    // Out and back again, so it lets go over itself.
+    rt.pointer_down(50.0, 30.0);
+    rt.pointer_move(90.0, 30.0);
+    rt.pointer_move(50.0, 30.0);
+    rt.pointer_up(50.0, 30.0);
+    rt.frame(FRAME);
+    assert_eq!(
+        (rt.state.clicks, rt.state.drops),
+        (1, 2),
+        "a drag is no click"
+    );
+}
+
+#[test]
+fn escape_works_after_an_edge_scroll_took_the_cards_row_away() {
+    let mut rig = Rig::new(&[2000, 1]);
+    let (x, _) = rig.at("a0");
+    rig.carry("a0", (x, 580.0));
+    rig.frames(120);
+    assert!(!rig.built("a0"), "its row is gone");
+    rig.key(Key::Escape);
+    rig.drop_at((x, 580.0));
+    assert_eq!(rig.slot("a0"), Slot::new("a", 0));
+    assert_eq!(rig.state().drag(), &DragState::Idle);
+    assert!(rig.0.state.moves.is_empty());
+}
