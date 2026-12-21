@@ -401,6 +401,14 @@ enum InboxActions {
         return true
     }
 
+    /// The items the captain may raise now: only those about the card the user has open (`selectedCardID`). Items about
+    /// other cards, or about no card, wait until the user opens their card, so the captain never asks about a ticket
+    /// the user isn't looking at.
+    static func presentable(_ items: [InboxItem], onCard cardID: UUID?, now: Date) -> [InboxItem] {
+        guard let cardID else { return [] }
+        return items.filter { $0.cardID == cardID && shouldPresent($0, now: now) }
+    }
+
     /// How long the captain must have been quiet before it gets a digest: long enough not to land mid-exchange, short
     /// enough that a new item reaches it within about half a minute.
     static let lull: TimeInterval = 15

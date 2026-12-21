@@ -1643,7 +1643,7 @@ final class AgentMonitor {
             let needsDigest = (!items.isEmpty || !withdrawn.isEmpty) && spacingAllows && canSendDigest
             // The user has had the captain's chat open a while: the captain takes what it left for them to them.
             let canPresent = watched && spacingAllows && canSendDigest
-            let present = canPresent ? board.openInbox.filter { InboxActions.shouldPresent($0, now: t) } : []
+            let present = canPresent ? InboxActions.presentable(board.openInbox, onCard: store.selectedCardID, now: t) : []
             guard !unreviewed.isEmpty || needsDigest || !present.isEmpty else { continue }
 
             let run: InboxActions.LatestRun?
@@ -1677,7 +1677,7 @@ final class AgentMonitor {
             }
 
             // Reviewing may have just marked more items as left for the user.
-            let presentNow = canPresent ? (store.board(board.id)?.openInbox ?? []).filter { InboxActions.shouldPresent($0, now: t) } : []
+            let presentNow = canPresent ? InboxActions.presentable(store.board(board.id)?.openInbox ?? [], onCard: store.selectedCardID, now: t) : []
             guard needsDigest || !presentNow.isEmpty, let run, InboxActions.isLull(run, now: t) else { continue }
             digestAttempts[board.id] = t
             let cards = store.cards(in: board.id)

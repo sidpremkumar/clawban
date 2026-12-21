@@ -711,7 +711,9 @@ final class InboxTests: XCTestCase {
         let fyi = leftForUser(.fyi, "Merged PLA-1", at: clock.now)
         var held = leftForUser(.decision, "Already talking it through", at: clock.now)
         held.discussedAt = clock.now - 60
-        for i in [decision, action, fyi, held] { store.addInboxItem(i, to: b.id) }
+        let card = store.addCard(title: "Open ticket", boardID: b.id, columnID: b.columns[0].id)!
+        store.selectedCardID = card.id
+        for var i in [decision, action, fyi, held] { i.cardID = card.id; store.addInboxItem(i, to: b.id) }
 
         await monitor.sendInboxDigests()
         XCTAssertTrue(box.sent.isEmpty, "Chat not in view")
@@ -743,7 +745,11 @@ final class InboxTests: XCTestCase {
         let view = Flag()
         monitor.captainChatInView = { _ in view.on }
         let decision = leftForUser(.decision, "Pick a DB", at: clock.now)
-        store.addInboxItem(decision, to: b.id)
+        let card = store.addCard(title: "Open ticket", boardID: b.id, columnID: b.columns[0].id)!
+        store.selectedCardID = card.id
+        var onCard = decision
+        onCard.cardID = card.id
+        store.addInboxItem(onCard, to: b.id)
 
         view.on = true
         await monitor.sendInboxDigests()
@@ -775,11 +781,15 @@ final class InboxTests: XCTestCase {
         let view = Flag()
         view.on = true
         monitor.captainChatInView = { _ in view.on }
-        let old = leftForUser(.action, "Merge PR 7", at: clock.now)
+        let card = store.addCard(title: "Open ticket", boardID: b.id, columnID: b.columns[0].id)!
+        store.selectedCardID = card.id
+        var old = leftForUser(.action, "Merge PR 7", at: clock.now)
+        old.cardID = card.id
         store.addInboxItem(old, to: b.id)
         await monitor.sendInboxDigests()
         clock.now += 21
-        let fresh = item(.decision, "Pick a DB")
+        var fresh = item(.decision, "Pick a DB")
+        fresh.cardID = card.id
         store.addInboxItem(fresh, to: b.id)
         await monitor.sendInboxDigests()
         XCTAssertEqual(box.sent.count, 1, "One message, not two")
@@ -789,6 +799,21 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(store.inboxItem(fresh.id)?.item.digestedAt, clock.now)
         XCTAssertNil(store.inboxItem(fresh.id)?.item.presentedAt, "Not reviewed yet, so not raised yet")
         XCTAssertEqual(store.inboxItem(old.id)?.item.presentedAt, clock.now)
+    }
+
+    func testWatchingNudgeOnlyRaisesTheOpenCardsItems() {
+        let open = UUID(), other = UUID()
+        var here = leftForUser(.decision, "Pick a DB", at: .now)
+        here.cardID = open
+        var elsewhere = leftForUser(.decision, "Other ticket", at: .now)
+        elsewhere.cardID = other
+        var boardLevel = leftForUser(.decision, "Board wide", at: .now)
+        boardLevel.cardID = nil
+        let items = [here, elsewhere, boardLevel]
+
+        XCTAssertEqual(InboxActions.presentable(items, onCard: open, now: .now).map(\.id), [here.id])
+        XCTAssertEqual(InboxActions.presentable(items, onCard: other, now: .now).map(\.id), [elsewhere.id])
+        XCTAssertTrue(InboxActions.presentable(items, onCard: nil, now: .now).isEmpty, "No card open, nothing raised")
     }
 
     func testNoWatchingNudgeRightAfterTheUserAnsweredElsewhere() {
