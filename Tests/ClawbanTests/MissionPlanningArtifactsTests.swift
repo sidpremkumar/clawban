@@ -685,4 +685,444 @@ final class MissionPlanningArtifactsTests: XCTestCase {
         XCTAssertEqual(afterCapture[1].proofHeadSHA, sha2)
         XCTAssertEqual(afterCapture[2].status, .failing)
     }
+
+    // MARK: 7. Closing Sweep Regressions (S5/S6/S8)
+
+    func testMissionHandoffDigestRoundTripsAcrossEncodeDecodeAndStoreReload() throws {
+        let writtenAt = Date(timeIntervalSince1970: 1_770_123_456)
+        let prov = HandoffDigestProvenance(
+            sessionID: "rex-session-42",
+            writtenAt: writtenAt,
+            pathOrCanvasID: "mission-notes:demo"
+        )
+        var m = Mission(title: "Digest persistence", goal: "Survive restart")
+        m.handoffDigest = prov
+
+        let data = try JSONEncoder().encode(m)
+        let decoded = try JSONDecoder().decode(Mission.self, from: data)
+        XCTAssertEqual(decoded.handoffDigest, prov, "Mission.init(from:) must decode handoffDigest")
+
+        // Verify persistence through AppStore save + fresh load from store.json.
+        let storeURL = dir.appendingPathComponent("handoff-store.json")
+        let store1 = AppStore(fileURL: storeURL)
+        var board = Board(name: "Trailhead", columns: Board.projectColumns())
+        board.missions = [m]
+        _ = store1.addBoard(board)
+        store1.saveNow()
+
+        let store2 = AppStore(fileURL: storeURL)
+        let reloaded = try XCTUnwrap(store2.boards.first(where: { $0.name == "Trailhead" })?.allMissions.first)
+        XCTAssertEqual(reloaded.handoffDigest, prov, "Mission.handoffDigest must survive AppStore restart")
+    }
+
+    func testSubmitPlanTOCTOUGuardAbortsIfApprovedOrQuestionAddedAcrossAwait() async throws {
+        // 1. Mission gets approved (frozen + Build cards created) while `validateMissionPlan` is suspended across `await`.
+        let (store, b, router, _, missionID) = makePlanningFixture()
+        let initialSubmit = await router.call(name: "clawban_submit_plan", arguments: [
+            "summary": "Initial plan",
+            "stages": [
+                ["title": "GPX writer", "brief": Self.goodBrief, "deps": [], "write_scopes": ["Sources/GPX.swift"], "size": "S"]
+            ]
+        ], context: mate)
+        XCTAssertFalse(initialSubmit.isError, initialSubmit.text)
+
+        var approvedCards: [Card] = []
+        router.validateMissionPlan = { specs, root in
+            // Simulate user clicking Approve on MainActor while async validation is in flight.
+            let res = await MainActor.run {
+                store.approveMission(missionID, boardID: b.id)
+            }
+            if let cards = res?.cards {
+                await MainActor.run { approvedCards = cards }
+            }
+            return MissionPlanValidator.validateSync(specs: specs, repoFiles: nil)
+        }
+
+        let racedResubmit = await router.call(name: "clawban_submit_plan", arguments: [
+            "summary": "Stale resubmit after approval",
+            "stages": [
+                ["title": "Overwritten stage", "brief": Self.goodBrief, "deps": [], "write_scopes": ["Sources/Other.swift"], "size": "M"]
+            ]
+        ], context: mate)
+        XCTAssertTrue(racedResubmit.isError, "TOCTOU resubmit must abort when mission was approved across await")
+        let mAfter = try XCTUnwrap(store.board(b.id)?.allMissions.first)
+        XCTAssertEqual(mAfter.phase, .build, "Phase must remain .build")
+        XCTAssertTrue(mAfter.isFrozen, "Mission must remain frozen")
+        XCTAssertEqual(mAfter.stages.count, 1)
+        XCTAssertEqual(mAfter.stages[0].title, "GPX writer", "Frozen stage title must not be overwritten")
+        XCTAssertEqual(mAfter.stages[0].cardID, approvedCards.first?.id, "Frozen stage cardID must remain intact")
+
+        // 2. Pending question added while `validateMissionPlan` is suspended across `await`.
+        let (store2, b2, router2, _, m2ID) = makePlanningFixture()
+        router2.validateMissionPlan = { specs, _ in
+            await MainActor.run {
+                store2.updateMissions(boardID: b2.id) { list in
+                    if let idx = list.firstIndex(where: { $0.id == m2ID }) {
+                        list[idx].questions.append(MissionQuestion(question: "Late blocking question?"))
+                    }
+                }
+            }
+            return MissionPlanValidator.validateSync(specs: specs, repoFiles: nil)
+        }
+        let racedQuestion = await router2.call(name: "clawban_submit_plan", arguments: [
+            "summary": "Plan submitted while question arrived",
+            "stages": [
+                ["title": "Stage 1", "brief": Self.goodBrief, "deps": [], "write_scopes": ["Sources/A.swift"], "size": "S"]
+            ]
+        ], context: mate)
+        XCTAssertTrue(racedQuestion.isError, "TOCTOU submit must abort when pending question arrived across await")
+        XCTAssertEqual(store2.board(b2.id)?.allMissions.first?.phase, .planning)
+    }
+
+    func testUpdateMissionRejectsScopingAndAcceptanceInApprovePhase() async throws {
+        let (store, b, router, _, _) = makePlanningFixture()
+        let submit = await router.call(name: "clawban_submit_plan", arguments: [
+            "summary": "Plan v1",
+            "stages": [
+                ["title": "GPX writer", "brief": Self.goodBrief, "deps": [], "write_scopes": ["Sources/GPX.swift"], "size": "S"]
+            ],
+            "scoping": [
+                ["lens": "code", "status": "covered", "citations": ["Sources/GPX.swift"]]
+            ],
+            "acceptance": [
+                ["id": "AC-1", "text": "Original AC", "stage": "S1", "proof_signal": "Check XML"]
+            ]
+        ], context: mate)
+        XCTAssertFalse(submit.isError, submit.text)
+        let before = try XCTUnwrap(store.board(b.id)?.allMissions.first)
+        XCTAssertEqual(before.phase, .approve)
+        XCTAssertEqual(before.planRevision, 1)
+
+        // Direct scoping edit in `.approve` must be refused without changing scoping or planRevision.
+        let editScoping = await router.call(name: "clawban_update_mission", arguments: [
+            "scoping": [["lens": "code", "status": "nothing_found"]]
+        ], context: mate)
+        XCTAssertTrue(editScoping.isError, "Direct scoping edit in .approve must be rejected")
+        XCTAssertTrue(editScoping.text.contains("Plan"), editScoping.text)
+
+        // Direct acceptance edit in `.approve` must be refused without changing acceptance or planRevision.
+        let editAcceptance = await router.call(name: "clawban_update_mission", arguments: [
+            "acceptance": [["id": "AC-1", "text": "Silent post-review tamper", "stage": "S1", "proof_signal": "Check"]]
+        ], context: mate)
+        XCTAssertTrue(editAcceptance.isError, "Direct acceptance edit in .approve must be rejected")
+        XCTAssertTrue(editAcceptance.text.contains("Plan"), editAcceptance.text)
+
+        let after = try XCTUnwrap(store.board(b.id)?.allMissions.first)
+        XCTAssertEqual(after.allScoping, before.allScoping)
+        XCTAssertEqual(after.allAcceptance, before.allAcceptance)
+        XCTAssertEqual(after.planRevision, 1)
+    }
+
+    func testPendingAmendmentCollisionsAndOutOfSeqApprovalBriefDigestParity() async throws {
+        let (store, b, router, _, missionID) = makePlanningFixture()
+        let submit = await router.call(name: "clawban_submit_plan", arguments: [
+            "summary": "Plan",
+            "stages": [
+                ["title": "GPX writer", "brief": Self.goodBrief, "deps": [], "write_scopes": ["Sources/GPX.swift"], "size": "S"],
+                ["title": "Export button", "brief": Self.goodBrief, "deps": ["S1"], "write_scopes": ["Sources/Button.swift"], "size": "S"]
+            ],
+            "acceptance": [
+                ["id": "AC-1", "text": "Original AC-1", "stage": "S1", "proof_signal": "Signal 1"],
+                ["id": "AC-2", "text": "Original AC-2", "stage": "S2", "proof_signal": "Signal 2"]
+            ]
+        ], context: mate)
+        XCTAssertFalse(submit.isError, submit.text)
+        let approved = try XCTUnwrap(store.approveMission(missionID, boardID: b.id))
+        let s1CardID = approved.cards[0].id
+
+        // Propose pending Amendment #1 targeting AC-1 -> AC-1b and updating S1 brief to v1.
+        let briefV1 = Self.goodBrief + "\n<!-- brief-v1 -->"
+        let prop1 = await router.call(name: "clawban_update_mission", arguments: [
+            "pending_amendment": [
+                "reason": "Amend S1 v1",
+                "affected_stages": ["S1"],
+                "summary": "Amendment #1",
+                "supersedes_ac": [[
+                    "id": "AC-1", "replacement_id": "AC-1b",
+                    "replacement_text": "Replaced AC-1", "stage_tag": "S1", "proof_signal": "Signal 1b"
+                ]],
+                "updated_briefs": [["stage": "S1", "brief": briefV1]]
+            ]
+        ], context: mate)
+        XCTAssertFalse(prop1.isError, prop1.text)
+
+        // Collision A: proposing another pending amendment targeting the SAME pending target AC-1 must fail.
+        let dupTarget = await router.call(name: "clawban_update_mission", arguments: [
+            "pending_amendment": [
+                "reason": "Conflicting AC-1 target",
+                "affected_stages": ["S1"],
+                "summary": "Collide on target",
+                "supersedes_ac": [[
+                    "id": "AC-1", "replacement_id": "AC-1c",
+                    "replacement_text": "Another replacement", "stage_tag": "S1", "proof_signal": "Signal 1c"
+                ]]
+            ]
+        ], context: mate)
+        XCTAssertTrue(dupTarget.isError, "Colliding pending target AC id must be rejected")
+        XCTAssertTrue(dupTarget.text.contains("Amendment #1"), dupTarget.text)
+
+        // Collision B: proposing another pending amendment reusing pending replacement_id AC-1b must fail.
+        let dupRepID = await router.call(name: "clawban_update_mission", arguments: [
+            "pending_amendment": [
+                "reason": "Conflicting replacement_id",
+                "affected_stages": ["S2"],
+                "summary": "Collide on replacement_id",
+                "supersedes_ac": [[
+                    "id": "AC-2", "replacement_id": "AC-1b",
+                    "replacement_text": "Reused replacement id", "stage_tag": "S2", "proof_signal": "Signal 2b"
+                ]]
+            ]
+        ], context: mate)
+        XCTAssertTrue(dupRepID.isError, "Colliding pending replacement_id must be rejected")
+        XCTAssertTrue(dupRepID.text.contains("Amendment #1"), dupRepID.text)
+
+        // Propose valid pending Amendment #2 targeting AC-2 -> AC-2b and updating S1 brief to v2.
+        let briefV2 = Self.goodBrief + "\n<!-- brief-v2 -->"
+        let prop2 = await router.call(name: "clawban_update_mission", arguments: [
+            "pending_amendment": [
+                "reason": "Amend S1 v2",
+                "affected_stages": ["S1", "S2"],
+                "summary": "Amendment #2",
+                "supersedes_ac": [[
+                    "id": "AC-2", "replacement_id": "AC-2b",
+                    "replacement_text": "Replaced AC-2", "stage_tag": "S2", "proof_signal": "Signal 2b"
+                ]],
+                "updated_briefs": [["stage": "S1", "brief": briefV2]]
+            ]
+        ], context: mate)
+        XCTAssertFalse(prop2.isError, prop2.text)
+
+        // Snapshot mission BEFORE approvals to verify unapplied seq-order replay matches out-of-order live approval.
+        var unappliedSnapshot = try XCTUnwrap(store.board(b.id)?.allMissions.first)
+        let fixedNow = Date(timeIntervalSince1970: 1_770_500_000)
+        unappliedSnapshot.amendments?[0].status = .approved
+        unappliedSnapshot.amendments?[0].approvedAt = fixedNow
+        unappliedSnapshot.amendments?[1].status = .approved
+        unappliedSnapshot.amendments?[1].approvedAt = fixedNow
+        let canonicalDigest = MissionPlanDigest.effectiveDigest(for: unappliedSnapshot)
+
+        // Approve OUT OF SEQ ORDER: #2 first, then #1!
+        let res2 = try XCTUnwrap(store.resolveMissionAmendment(2, approved: true, missionID: missionID, boardID: b.id, now: fixedNow))
+        XCTAssertEqual(res2.mission.stages[0].brief, briefV2)
+        XCTAssertEqual(store.card(s1CardID)?.notes, briefV2)
+
+        let res1 = try XCTUnwrap(store.resolveMissionAmendment(1, approved: true, missionID: missionID, boardID: b.id, now: fixedNow))
+        // Higher seq (#2) MUST still win in live stage.brief and card.notes, matching effectiveDigest!
+        XCTAssertEqual(res1.mission.stages[0].brief, briefV2, "Out-of-seq approval must keep seq-order brief parity (seq #2 wins)")
+        XCTAssertEqual(store.card(s1CardID)?.notes, briefV2, "Card notes must stay synced to canonical seq-order brief")
+        XCTAssertEqual(res1.mission.allAcceptance.map(\.id), ["AC-1", "AC-2", "AC-1b", "AC-2b"],
+                       "Acceptance replacement order must follow canonical seq order")
+        XCTAssertEqual(res1.mission.effectivePlanDigest, canonicalDigest,
+                       "Out-of-seq approval effectivePlanDigest must match canonical seq-order replay")
+        XCTAssertEqual(res1.mission.effectivePlanDigest, MissionPlanDigest.effectiveDigest(for: res1.mission))
+    }
+
+    func testOpenPRHeadAdvanceMarksPassingAcceptanceItemsStaleInModelAndMissionInfo() async throws {
+        let (store, b, router, monitor, missionID) = makePlanningFixture()
+        let submit = await router.call(name: "clawban_submit_plan", arguments: [
+            "summary": "Plan",
+            "stages": [
+                ["title": "GPX writer", "brief": Self.goodBrief, "deps": [], "write_scopes": ["Sources/GPX.swift"], "size": "S"]
+            ],
+            "acceptance": [
+                ["id": "AC-1", "text": "Exports valid GPX", "stage": "S1", "proof_signal": "Validate XML"],
+                ["id": "AC-2", "text": "Preserves elevation", "stage": "S1", "proof_signal": "Check 812 pts"]
+            ]
+        ], context: mate)
+        XCTAssertFalse(submit.isError, submit.text)
+        let approved = try XCTUnwrap(store.approveMission(missionID, boardID: b.id))
+        let prURL = "https://github.com/demo/trailhead/pull/77"
+        let sha1 = "aaaa1111bbbb2222cccc3333dddd4444eeee5555"
+        let sha2 = "ffff9999eeee8888dddd7777cccc6666bbbb5555"
+        store.setAgent(CardAgent(threadID: "t-s1", status: .completed, pullRequests: [
+            PullRequestRef(number: 77, url: prURL, state: "open")
+        ]), for: approved.cards[0].id)
+
+        // Mark AC-1 passing at sha1; leave AC-2 failing.
+        let proofRes = await router.call(name: "clawban_stage_proof", arguments: [
+            "stage": "S1",
+            "proof": "Verified AC-1 at sha1.",
+            "head_sha": sha1,
+            "passing_ac": [["id": "AC-1", "evidence": "XML schema passed"]]
+        ], context: mate)
+        XCTAssertFalse(proofRes.isError, proofRes.text)
+
+        // While PR head == sha1: NOT stale.
+        var prDetails = PRDetails(url: prURL, number: 77, title: "S1", state: "open", isDraft: false, review: .approved, checks: .passing)
+        prDetails.headSHA = sha1
+        monitor.prs.seed([prDetails])
+        let freshMission = try XCTUnwrap(store.board(b.id)?.allMissions.first)
+        XCTAssertTrue(Missions.staleAcceptanceDiffs(for: freshMission, cardLookup: { store.card($0) }, details: { monitor.prs.details($0) }).isEmpty)
+
+        // PR head advances to sha2 while open -> AC-1 becomes stale, AC-2 (failing) stays non-stale.
+        prDetails.headSHA = sha2
+        monitor.prs.seed([prDetails])
+        let staleDiffs = Missions.staleAcceptanceDiffs(for: freshMission, cardLookup: { store.card($0) }, details: { monitor.prs.details($0) })
+        XCTAssertEqual(staleDiffs["AC-1"], "aaaa111 → ffff999")
+        XCTAssertNil(staleDiffs["AC-2"])
+
+        // `ToolRouter.missionInfo` propagates `proof_stale`, `effective_status: "stale"`, `stale_diff`, and `current_head_sha`.
+        let info = ToolRouter.missionInfo(
+            freshMission,
+            stageStatuses: [.prOpen],
+            prs: [PullRequestRef(number: 77, url: prURL, state: "open")],
+            prDetails: [prDetails]
+        )
+        let acList = try XCTUnwrap(info["acceptance"] as? [[String: Any]])
+        let ac1Dict = try XCTUnwrap(acList.first(where: { ($0["id"] as? String) == "AC-1" }))
+        XCTAssertEqual(ac1Dict["proof_stale"] as? Bool, true)
+        XCTAssertEqual(ac1Dict["effective_status"] as? String, "stale")
+        XCTAssertEqual(ac1Dict["stale_diff"] as? String, "aaaa111 → ffff999")
+        XCTAssertEqual(ac1Dict["current_head_sha"] as? String, sha2)
+
+        let ac2Dict = try XCTUnwrap(acList.first(where: { ($0["id"] as? String) == "AC-2" }))
+        XCTAssertNil(ac2Dict["proof_stale"])
+
+        // Once PR merges, passing AC is no longer stale.
+        prDetails.state = "merged"
+        monitor.prs.seed([prDetails])
+        XCTAssertTrue(Missions.staleAcceptanceDiffs(for: freshMission, cardLookup: { store.card($0) }, details: { monitor.prs.details($0) }).isEmpty)
+    }
+
+    func testProposingAmendmentRejectedOutsideBuildPhase() async throws {
+        let (store, b, router, _, missionID) = makePlanningFixture()
+        let submit = await router.call(name: "clawban_submit_plan", arguments: [
+            "summary": "Plan",
+            "stages": [
+                ["title": "GPX writer", "brief": Self.goodBrief, "deps": [], "write_scopes": ["Sources/GPX.swift"], "size": "S"]
+            ]
+        ], context: mate)
+        XCTAssertFalse(submit.isError, submit.text)
+        _ = try XCTUnwrap(store.approveMission(missionID, boardID: b.id))
+
+        for nonBuildPhase: MissionPhase in [.checks, .done, .cancelled] {
+            store.updateMissions(boardID: b.id) { list in
+                if let idx = list.firstIndex(where: { $0.id == missionID }) {
+                    list[idx].phase = nonBuildPhase
+                }
+            }
+            let res = await router.call(name: "clawban_update_mission", arguments: [
+                "mission": missionID.uuidString,
+                "pending_amendment": [
+                    "reason": "Late amendment",
+                    "affected_stages": ["S1"],
+                    "summary": "Should not strand isWaitingOnUser"
+                ]
+            ], context: mate)
+            XCTAssertTrue(res.isError, "Proposing amendment in \(nonBuildPhase.rawValue) must be rejected")
+            XCTAssertTrue(res.text.contains("Build"), res.text)
+            let m = try XCTUnwrap(store.board(b.id)?.allMissions.first)
+            XCTAssertTrue(m.pendingAmendments.isEmpty)
+            XCTAssertFalse(m.isWaitingOnUser)
+        }
+    }
+
+    func testDuplicateDecodedScopingLensesDeduplicateSafelyWithoutCrashing() throws {
+        let duplicateJSON = """
+        [
+            {"lens": "code", "status": "nothing_found", "citations": []},
+            {"lens": "code", "status": "covered", "citations": ["Sources/A.swift"]},
+            {"lens": "history", "status": "not_searched", "citations": [], "limitReason": "New module"}
+        ]
+        """
+        let decoded = try JSONDecoder().decode([MissionScopeCoverage].self, from: Data(duplicateJSON.utf8))
+        let deduped = MissionScopingStrip.deduplicatedByLens(decoded)
+        XCTAssertEqual(deduped.count, 2)
+        XCTAssertEqual(deduped[.code]?.status, .covered)
+        XCTAssertEqual(deduped[.code]?.citations, ["Sources/A.swift"])
+        XCTAssertEqual(deduped[.history]?.status, .notSearched)
+    }
+
+    func testS5MCPArrayAndBriefLengthCapsAreEnforced() async throws {
+        let (store, b, router, _, missionID) = makePlanningFixture()
+
+        // 1. `acceptance` over Missions.maxAcceptanceItems rejected.
+        let tooManyACs: [[String: Any]] = (1...(Missions.maxAcceptanceItems + 1)).map { i in
+            ["id": "AC-\(i)", "text": "Criterion \(i)", "stage": "S1", "proof_signal": "Check \(i)"]
+        }
+        let acOverflow = await router.call(name: "clawban_update_mission", arguments: [
+            "acceptance": tooManyACs
+        ], context: mate)
+        XCTAssertTrue(acOverflow.isError, "acceptance > maxAcceptanceItems must be rejected")
+        XCTAssertTrue(acOverflow.text.contains("\(Missions.maxAcceptanceItems)"), acOverflow.text)
+
+        // 2. Submit & approve a valid 1-stage plan so we can test Build-phase amendment & escape caps.
+        let submit = await router.call(name: "clawban_submit_plan", arguments: [
+            "summary": "Plan",
+            "stages": [
+                ["title": "Stage 1", "brief": Self.goodBrief, "deps": [], "write_scopes": ["Sources/A.swift"], "size": "S"]
+            ],
+            "acceptance": [
+                ["id": "AC-1", "text": "Criterion 1", "stage": "S1", "proof_signal": "Check 1"]
+            ]
+        ], context: mate)
+        XCTAssertFalse(submit.isError, submit.text)
+        _ = try XCTUnwrap(store.approveMission(missionID, boardID: b.id))
+
+        // 3. `updated_briefs` brief length > Missions.maxStageBriefLength rejected.
+        let hugeBrief = String(repeating: "x", count: Missions.maxStageBriefLength + 1)
+        let briefOverflow = await router.call(name: "clawban_update_mission", arguments: [
+            "pending_amendment": [
+                "reason": "Too long brief",
+                "affected_stages": ["S1"],
+                "summary": "Huge brief",
+                "updated_briefs": [["stage": "S1", "brief": hugeBrief]]
+            ]
+        ], context: mate)
+        XCTAssertTrue(briefOverflow.isError, "updated_briefs brief > maxStageBriefLength must be rejected")
+        XCTAssertTrue(briefOverflow.text.contains("\(Missions.maxStageBriefLength)"), briefOverflow.text)
+
+        // 4. `updated_briefs` array count > Missions.maxStages rejected.
+        let tooManyBriefs: [[String: Any]] = (1...(Missions.maxStages + 1)).map { _ in
+            ["stage": "S1", "brief": "Short brief"]
+        }
+        let briefCountOverflow = await router.call(name: "clawban_update_mission", arguments: [
+            "pending_amendment": [
+                "reason": "Too many brief entries",
+                "affected_stages": ["S1"],
+                "summary": "Many briefs",
+                "updated_briefs": tooManyBriefs
+            ]
+        ], context: mate)
+        XCTAssertTrue(briefCountOverflow.isError, "updated_briefs count > maxStages must be rejected")
+
+        // 5. `escapes` over Missions.maxEscapes rejected (both single batch and cumulative).
+        let batch51: [[String: Any]] = (1...(Missions.maxEscapes + 1)).map { i in
+            ["stage": "S1", "kind": "scope", "description": "Escape \(i)"]
+        }
+        let escapeBatchOverflow = await router.call(name: "clawban_update_mission", arguments: [
+            "escapes": batch51
+        ], context: mate)
+        XCTAssertTrue(escapeBatchOverflow.isError, "escapes batch > maxEscapes must be rejected")
+
+        let batch50: [[String: Any]] = (1...Missions.maxEscapes).map { i in
+            ["stage": "S1", "kind": "scope", "description": "Escape \(i)"]
+        }
+        let escapeOK = await router.call(name: "clawban_update_mission", arguments: [
+            "escapes": batch50
+        ], context: mate)
+        XCTAssertFalse(escapeOK.isError, escapeOK.text)
+        let escapeCumulativeOverflow = await router.call(name: "clawban_update_mission", arguments: [
+            "escapes": [["stage": "S1", "kind": "scope", "description": "Escape 51"]]
+        ], context: mate)
+        XCTAssertTrue(escapeCumulativeOverflow.isError, "cumulative escapes > maxEscapes must be rejected")
+
+        // 6. `amendments` at Missions.maxAmendments rejected.
+        store.updateMissions(boardID: b.id) { list in
+            if let idx = list.firstIndex(where: { $0.id == missionID }) {
+                list[idx].amendments = (1...Missions.maxAmendments).map { seq in
+                    MissionAmendment(seq: seq, reason: "r", affectedStages: ["S1"], summary: "s", status: .rejected)
+                }
+            }
+        }
+        let amendmentOverflow = await router.call(name: "clawban_update_mission", arguments: [
+            "pending_amendment": [
+                "reason": "One too many",
+                "affected_stages": ["S1"],
+                "summary": "Amendment #31"
+            ]
+        ], context: mate)
+        XCTAssertTrue(amendmentOverflow.isError, "amendments >= maxAmendments must be rejected")
+        XCTAssertTrue(amendmentOverflow.text.contains("\(Missions.maxAmendments)"), amendmentOverflow.text)
+    }
 }

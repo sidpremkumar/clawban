@@ -215,6 +215,37 @@ final class MissionPlanValidatorTests: XCTestCase {
         XCTAssertTrue(noRealOverlap.isValid, noRealOverlap.issues.map(\.formatted).joined(separator: "\n"))
     }
 
+    func testUntrackedNewDirectoryGlobOverlapTriggersPKTScope002InRealGitRepo() async throws {
+        let root = try initGitRepo(files: [
+            "Sources/Clawban/Models/Missions.swift",
+            "Sources/Clawban/Services/MCPTools.swift"
+        ])
+
+        // Two unordered stages claiming overlapping globs over a brand-new/untracked directory
+        // (zero tracked HEAD files match either glob) MUST trigger PKT-SCOPE-002.
+        let overlap = await MissionPlanValidator.validate(
+            specs: [
+                spec("New feature root", deps: [], scopes: ["Sources/NewFeature/**"]),
+                spec("New feature models", deps: [], scopes: ["Sources/NewFeature/Models/*.swift"])
+            ],
+            workspaceRoot: root
+        )
+        XCTAssertFalse(overlap.isValid, "Overlapping globs on an untracked/new directory must fail PKT-SCOPE-002")
+        let issue = try XCTUnwrap(overlap.issues.first { $0.code == "PKT-SCOPE-002" })
+        XCTAssertTrue(issue.message.contains("Sources/NewFeature/**"), issue.message)
+        XCTAssertTrue(issue.message.contains("Sources/NewFeature/Models/*.swift"), issue.message)
+
+        // Disjoint globs over separate new/untracked directories still pass.
+        let disjoint = await MissionPlanValidator.validate(
+            specs: [
+                spec("Feature A", deps: [], scopes: ["Sources/NewFeatureA/**"]),
+                spec("Feature B", deps: [], scopes: ["Sources/NewFeatureB/**"])
+            ],
+            workspaceRoot: root
+        )
+        XCTAssertTrue(disjoint.isValid, disjoint.issues.map(\.formatted).joined(separator: "\n"))
+    }
+
     func testNewPathPrefixAndGlobConflictsAcrossUnorderedStages() {
         // Parent/child `new:` conflict across unordered stages
         let parentChild = MissionPlanValidator.validateSync(

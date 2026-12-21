@@ -124,6 +124,15 @@ enum MissionPlanDigest {
                 .filter { $0.status == .approved && $0.approvedAt != nil }
                 .sorted { $0.seq < $1.seq }
 
+            // Strip any replacement ACs already persisted on `mission.acceptance` so replaying in ascending
+            // `seq` order produces the exact same canonical order regardless of approval order.
+            let approvedReplacementIDs = Set(
+                approved.flatMap { ($0.supersedesAC ?? []).map { normalize($0.replacementID).uppercased() } }
+            )
+            if !approvedReplacementIDs.isEmpty {
+                acceptance.removeAll { approvedReplacementIDs.contains($0.id.uppercased()) }
+            }
+
             for amendment in approved {
                 let normSupersedes = amendment.supersedesAC?.map {
                     MissionACSupersession(

@@ -859,7 +859,7 @@ struct ApproveCard: View {
                 }
             }
             if let r = mission.review, mission.hasCompletedReviewForCurrentRevision || r.effectiveVerdict == .blocked {
-                MissionFiveLensReviewView(review: r, planRevision: mission.planRevision)
+                MissionFiveLensReviewView(review: r, planRevision: mission.planRevision, missionID: mission.id)
             } else if waitingOnMinionReview {
                 pendingReviewBanner
             }
@@ -1160,7 +1160,12 @@ struct BuildCard: View {
                 }
             }
             if !mission.allAcceptance.isEmpty {
-                MissionAcceptanceChecklist(items: mission.allAcceptance)
+                let staleACDiffs = Missions.staleAcceptanceDiffs(
+                    for: mission,
+                    cardLookup: { stageCardsByID[$0] },
+                    details: { agents.prs.details($0) }
+                )
+                MissionAcceptanceChecklist(items: mission.allAcceptance, staleDiffsByACID: staleACDiffs)
             }
             if !mission.allAmendments.isEmpty || !mission.allEscapes.isEmpty {
                 MissionAmendmentsDrawer(board: board, mission: mission, send: send)
@@ -1505,14 +1510,16 @@ struct MissionScopingStrip: View {
     var scoping: [MissionScopeCoverage]
     @State private var inspectedLens: MissionScopeLens?
 
-    private var byLens: [MissionScopeLens: MissionScopeCoverage] {
-        Dictionary(uniqueKeysWithValues: scoping.map { ($0.lens, $0) })
+    /// Safe deduplication that never traps when decoded data contains duplicate lenses (last entry wins).
+    static func deduplicatedByLens(_ scoping: [MissionScopeCoverage]) -> [MissionScopeLens: MissionScopeCoverage] {
+        Dictionary(scoping.map { ($0.lens, $0) }, uniquingKeysWith: { _, latest in latest })
     }
 
-    private var summaryText: String {
-        let covered = scoping.filter { $0.status == .covered }.count
-        let empty = scoping.filter { $0.status == .nothingFound }.count
-        let unsearched = scoping.filter { $0.status == .notSearched }.count
+    private static func summaryText(for lensMap: [MissionScopeLens: MissionScopeCoverage]) -> String {
+        let values = lensMap.values
+        let covered = values.filter { $0.status == .covered }.count
+        let empty = values.filter { $0.status == .nothingFound }.count
+        let unsearched = values.filter { $0.status == .notSearched }.count
         var parts: [String] = []
         if covered > 0 { parts.append("\(covered) covered") }
         if empty > 0 { parts.append("\(empty) empty") }
@@ -1521,20 +1528,38 @@ struct MissionScopingStrip: View {
     }
 
     var body: some View {
+        let lensMap = Self.deduplicatedByLens(scoping)
+        let summary = Self.summaryText(for: lensMap)
+        let lenses = MissionScopeLens.allCases
+        let topRow = Array(lenses.prefix(2))
+        let bottomRow = Array(lenses.dropFirst(2))
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text("SCOPING · 4 LENSES")
                     .uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
                 Spacer(minLength: 4)
-                if !summaryText.isEmpty {
-                    Text(summaryText)
+                if !summary.isEmpty {
+                    Text(summary)
                         .uiFont(size: 9.5, weight: .medium).foregroundStyle(Theme.textDim)
                 }
             }
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)], spacing: 5) {
-                ForEach(MissionScopeLens.allCases, id: \.self) { lens in
-                    lensPill(lens: lens, coverage: byLens[lens])
+            // Non-lazy 2x2 grid (two HStack rows) avoids macOS 26 ScrollView + LazyVGrid + fixedSize freeze hazards.
+            VStack(spacing: 5) {
+                HStack(spacing: 5) {
+                    ForEach(topRow, id: \.self) { lens in
+                        lensPill(lens: lens, coverage: lensMap[lens])
+                    }
                 }
+                HStack(spacing: 5) {
+                    ForEach(bottomRow, id: \.self) { lens in
+                        lensPill(lens: lens, coverage: lensMap[lens])
+                    }
+                }
+            }
+        }
+        .onChange(of: scoping) { _, newScoping in
+            if let current = inspectedLens, !newScoping.contains(where: { $0.lens == current }) {
+                inspectedLens = nil
             }
         }
     }
@@ -1570,6 +1595,7 @@ struct MissionScopingStrip: View {
                     .foregroundStyle(color)
             }
             .padding(.horizontal, 7).padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
             .background(RoundedRectangle(cornerRadius: 6).fill(color.opacity(coverage == nil ? 0.05 : 0.10)))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color.opacity(coverage == nil ? 0.18 : 0.30), lineWidth: 0.75))
         }
@@ -1683,33 +1709,41 @@ struct MissionDigestChip: View {
 /// explicit per-AC evidence, and pinned short proof SHA.
 struct MissionAcceptanceChecklist: View {
     var items: [MissionAcceptanceItem]
-
-    private var activeCount: Int { items.filter { $0.status != .superseded }.count }
-    private var passingCount: Int { items.filter { $0.status == .passing }.count }
-    private var supersededCount: Int { items.filter { $0.status == .superseded }.count }
+    /// Uppercased AC id -> stale SHA diff (`abc1234 → def5678`) when the linked stage's open PR advanced past proof SHA.
+    var staleDiffsByACID: [String: String] = [:]
 
     var body: some View {
+        let activeCount = items.filter { $0.status != .superseded }.count
+        let staleCount = items.filter { $0.status == .passing && staleDiffsByACID[$0.id.uppercased()] != nil }.count
+        let freshPassingCount = items.filter { $0.status == .passing && staleDiffsByACID[$0.id.uppercased()] == nil }.count
+        let supersededCount = items.filter { $0.status == .superseded }.count
+        let headerColor: Color = staleCount > 0
+            ? Theme.amber
+            : (freshPassingCount == activeCount && activeCount > 0 ? Theme.green : Theme.textDim)
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Text("ACCEPTANCE CHAIN")
                     .uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
                 Spacer(minLength: 4)
-                Text("\(passingCount)/\(activeCount) passing"
+                Text("\(freshPassingCount)/\(activeCount) passing"
+                     + (staleCount > 0 ? " · \(staleCount) stale" : "")
                      + (supersededCount > 0 ? " · \(supersededCount) superseded" : ""))
                     .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
-                    .foregroundStyle(passingCount == activeCount && activeCount > 0 ? Theme.green : Theme.textDim)
+                    .foregroundStyle(headerColor)
             }
             VStack(alignment: .leading, spacing: 5) {
                 ForEach(items) { item in
-                    acRow(item)
+                    acRow(item, staleDiff: item.status == .passing ? staleDiffsByACID[item.id.uppercased()] : nil)
                 }
             }
         }
     }
 
-    private func acRow(_ item: MissionAcceptanceItem) -> some View {
+    private func acRow(_ item: MissionAcceptanceItem, staleDiff: String?) -> some View {
+        let isStale = item.status == .passing && staleDiff != nil
         let (icon, color): (String, Color) = switch item.status {
-        case .passing: ("checkmark.circle.fill", Theme.green)
+        case .passing:
+            isStale ? ("exclamationmark.triangle.fill", Theme.amber) : ("checkmark.circle.fill", Theme.green)
         case .failing: ("circle", Theme.amber)
         case .superseded: ("arrow.uturn.right.circle", Theme.textFaint)
         }
@@ -1734,7 +1768,15 @@ struct MissionAcceptanceChecklist: View {
                     .strikethrough(item.status == .superseded)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 2)
-                if item.status == .passing, let sha = item.proofHeadSHA, !sha.isEmpty {
+                if let staleDiff, isStale {
+                    Text("Stale · \(staleDiff)")
+                        .uiFont(size: 9, weight: .semibold, design: .monospaced)
+                        .foregroundStyle(Theme.amber)
+                        .padding(.horizontal, 4.5).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 3.5).fill(Theme.amber.opacity(0.15)))
+                        .fixedSize()
+                        .help("PR HEAD advanced past verified proof SHA (\(staleDiff)) — re-verify \(item.id)")
+                } else if item.status == .passing, let sha = item.proofHeadSHA, !sha.isEmpty {
                     Text(MissionStage.shortSHA(sha))
                         .uiFont(size: 9, weight: .semibold, design: .monospaced)
                         .foregroundStyle(Theme.green)
@@ -1752,9 +1794,9 @@ struct MissionAcceptanceChecklist: View {
                 }
             }
             if item.status == .passing, let ev = item.evidence, !ev.isEmpty {
-                Text(ev)
+                Text(isStale ? "Stale proof: \(ev)" : ev)
                     .uiFont(size: 10.5)
-                    .foregroundStyle(Theme.green.opacity(0.9))
+                    .foregroundStyle(isStale ? Theme.amber.opacity(0.95) : Theme.green.opacity(0.9))
                     .lineLimit(2)
                     .padding(.leading, 18)
             } else if item.status == .failing {
@@ -1767,9 +1809,10 @@ struct MissionAcceptanceChecklist: View {
         }
         .padding(.horizontal, 7).padding(.vertical, 5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.column.opacity(0.55)))
+        .background(RoundedRectangle(cornerRadius: 6).fill(isStale ? Theme.amber.opacity(0.06) : Theme.column.opacity(0.55)))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(
-            item.status == .passing ? Theme.green.opacity(0.25) : Theme.hairline, lineWidth: 0.75
+            isStale ? Theme.amber.opacity(0.45) : (item.status == .passing ? Theme.green.opacity(0.25) : Theme.hairline),
+            lineWidth: 0.75
         ))
     }
 }
@@ -1958,23 +2001,28 @@ struct MissionAmendmentsDrawer: View {
 struct MissionFiveLensReviewView: View {
     var review: MissionReview
     var planRevision: Int? = nil
+    var missionID: UUID? = nil
     @State private var selectedLens: MissionReviewLens?
 
-    init(review: MissionReview, planRevision: Int? = nil) {
+    init(review: MissionReview, planRevision: Int? = nil, missionID: UUID? = nil) {
         self.review = review
         self.planRevision = planRevision
-        // Default-expand the highest-severity non-passing lens so issues are immediately readable;
-        // clicking any chip switches or collapses it.
-        let initial = review.allLenses
+        self.missionID = missionID
+        _selectedLens = State(initialValue: Self.defaultSelectedLens(for: review))
+    }
+
+    /// Safe canonical ordering that never traps when decoded data contains duplicate lenses (last entry wins).
+    static func orderedLenses(from lenses: [MissionLensVerdict]) -> [MissionLensVerdict] {
+        let byLens = Dictionary(lenses.map { ($0.lens, $0) }, uniquingKeysWith: { _, latest in latest })
+        return MissionReviewLens.allCases.compactMap { byLens[$0] }
+    }
+
+    /// Default-expand the highest-severity non-passing lens so issues are immediately readable.
+    static func defaultSelectedLens(for review: MissionReview) -> MissionReviewLens? {
+        orderedLenses(from: review.allLenses)
             .filter { $0.verdict != .pass }
             .max(by: { $0.verdict.severity < $1.verdict.severity })?
             .lens
-        _selectedLens = State(initialValue: initial)
-    }
-
-    private var orderedLenses: [MissionLensVerdict] {
-        let byLens = Dictionary(uniqueKeysWithValues: review.allLenses.map { ($0.lens, $0) })
-        return MissionReviewLens.allCases.compactMap { byLens[$0] }
     }
 
     private func verdictColor(_ verdict: MissionVerdict) -> Color {
@@ -1994,6 +2042,7 @@ struct MissionFiveLensReviewView: View {
     }
 
     var body: some View {
+        let lenses = Self.orderedLenses(from: review.allLenses)
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 6) {
                 let rev = review.planRevision ?? planRevision
@@ -2018,15 +2067,15 @@ struct MissionFiveLensReviewView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
 
-            if !orderedLenses.isEmpty {
+            if !lenses.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 4) {
-                        ForEach(orderedLenses) { item in
+                        ForEach(lenses) { item in
                             lensChip(item)
                         }
                     }
 
-                    if let lens = selectedLens, let detail = review.lensVerdict(for: lens) {
+                    if let lens = selectedLens, let detail = lenses.first(where: { $0.lens == lens }) {
                         lensDetailBox(detail)
                     } else {
                         Text("Click any lens chip to inspect its summary and findings.")
@@ -2042,7 +2091,7 @@ struct MissionFiveLensReviewView: View {
 
             if !review.findings.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
-                    if !orderedLenses.isEmpty {
+                    if !lenses.isEmpty {
                         Text("GENERAL FINDINGS")
                             .uiFont(size: 9, weight: .bold)
                             .foregroundStyle(Theme.textFaint)
@@ -2056,6 +2105,12 @@ struct MissionFiveLensReviewView: View {
                     }
                 }
             }
+        }
+        .onChange(of: review) { _, newReview in
+            selectedLens = Self.defaultSelectedLens(for: newReview)
+        }
+        .onChange(of: missionID) { _, _ in
+            selectedLens = Self.defaultSelectedLens(for: review)
         }
     }
 
