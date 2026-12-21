@@ -22,7 +22,7 @@ REPO=${CLAWBAN_RELEASES_REPO:-sidpremkumar/clawban}
 
 # Paths that never change what Clawban.app contains. Extended regex, matched per file.
 NOT_APP='^(docs/|design/|Tests/|\.github/|\.claude/)|\.md$|^\.gitignore$'
-NOT_APP+='|^scripts/(install|publish-update|promote-release|ci-release-plan|ci-promote-plan)\.sh$'
+NOT_APP+='|^scripts/(install|publish-update|promote-release|ci-release-plan|ci-promote-plan)\.sh$|^scripts/beta-notes\.py$'
 # Clawban for iPhone and its TestFlight tooling (.github/workflows/ios.yml) never change the Mac app.
 NOT_APP+='|^Sources/ClawbanIOS/|^scripts/(testflight\.sh|ci-ios-plan\.sh|ios-signing\.py|testflight-status\.py)$'
 

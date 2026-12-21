@@ -30,7 +30,7 @@ APP=Clawban
 say() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-for tool in xcodegen xcodebuild ditto git; do command -v "$tool" >/dev/null || die "$tool not found"; done
+for tool in xcodegen xcodebuild ditto git python3; do command -v "$tool" >/dev/null || die "$tool not found"; done
 [ "$DRY_RUN" = 1 ] || { command -v gh >/dev/null && gh auth status >/dev/null 2>&1 || die "gh isn't logged in (gh auth login)"; }
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "note: uncommitted changes are in the build; commit and push first for a release you can trace" >&2
@@ -72,24 +72,19 @@ else
 fi
 case "$ATTRS" in *edSignature*) ;; *) die "Sparkle signing gave no signature" ;; esac
 
-# Notes: every commit since the last stable release, not just since the last beta. The appcast lists only this
-# build, and Sparkle shows only its notes, so a copy that skipped betas would otherwise miss their changes. The
-# stable release's commit rides in its body as "Built from `sha`". Falls back to the last build when there is none.
-built_from() { sed -n 's/.*Built from `\([0-9a-f]*\)`.*/\1/p' | head -1; }
-BASE=""
-if [ "$DRY_RUN" = 0 ]; then
-  BASE=$(gh api "repos/$REPO/releases?per_page=100" 2>/dev/null \
-    --jq '[.[] | select(.draft | not) | select(.prerelease | not) | select(.tag_name | startswith("v"))][0].body // ""' \
-    | built_from || true)
-  [ -n "$BASE" ] || BASE=$(gh api "repos/$REPO/releases?per_page=30" 2>/dev/null \
-    --jq '[.[] | select(.draft | not) | select(.tag_name | startswith("v"))][0].body // ""' \
-    | built_from || true)
+# Notes: group commits since the last stable release by beta, tagging each section with its Sparkle build number
+# (data-sparkle-version). Sparkle marks the installed build with .sparkle-installed-version, and CSS hides that
+# section and everything older — so each copy sees only the changes since the beta (or release) it is running.
+# The GitHub prerelease body gets only the commits since the previous build, plus the commit and build markers.
+BETA_NOTES_ARGS=(--version "$VERSION" --build "$BUILD" --html-out "$DIST/beta-notes.html" --notes-out "$DIST/beta-notes.md")
+if [ "$DRY_RUN" = 1 ]; then
+  BETA_NOTES_ARGS+=(--dry-run)
+else
+  BETA_NOTES_ARGS+=(--repo "$REPO")
 fi
-RANGE="HEAD~1..HEAD"
-[ -n "$BASE" ] && git merge-base --is-ancestor "$BASE" HEAD 2>/dev/null && RANGE="$BASE..HEAD"
-NOTES=${CLAWBAN_RELEASE_NOTES:-$(git log -n 100 --no-merges --pretty='- %s' "$RANGE")}
-[ -n "$NOTES" ] || NOTES="- Rebuilt from $SHA"
-NOTES_HTML=$(printf '%s\n' "$NOTES" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's|^- \(.*\)|<li>\1</li>|')
+python3 -I "$ROOT/scripts/beta-notes.py" "${BETA_NOTES_ARGS[@]}"
+NOTES=$(cat "$DIST/beta-notes.md")
+NOTES_HTML=$(cat "$DIST/beta-notes.html")
 
 URL="https://github.com/$REPO/releases/download/$TAG/$ZIP"
 cat > "$DIST/appcast.xml" <<XML
@@ -103,9 +98,7 @@ cat > "$DIST/appcast.xml" <<XML
       <sparkle:version>$BUILD</sparkle:version>
       <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
-      <description><![CDATA[<ul>
-$NOTES_HTML
-</ul>]]></description>
+      <description><![CDATA[$NOTES_HTML]]></description>
       <enclosure url="$URL" type="application/octet-stream" $ATTRS />
     </item>
   </channel>
@@ -119,7 +112,7 @@ if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; the
 say "Creating the GitHub prerelease $TAG"
 gh release create "$TAG" "$DIST/$ZIP" "$DIST/appcast.xml" --repo "$REPO" --target "$(git rev-parse HEAD)" \
   --prerelease --latest=false \
-  --title "$APP $VERSION" --notes "$(printf '%s\n\nBuilt from `%s`.' "$NOTES" "$SHA")"
+  --title "$APP $VERSION" --notes "$(printf '%s\n\nBuilt from `%s` (build `%s`).' "$NOTES" "$SHA" "$BUILD")"
 
 # The beta feed: a rolling prerelease whose appcast.xml is always the newest build's.
 FEED_TAG=beta-feed

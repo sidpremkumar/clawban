@@ -14,7 +14,9 @@ This page is the Mac app. The iPhone app ships to TestFlight from its own workfl
 
 - Every build is a GitHub **prerelease** (`v0.1.<commit count>`). GitHub never makes a prerelease "latest", so the
   stable feed doesn't see it. The rolling prerelease `beta-feed` holds a copy of the newest build's `appcast.xml`;
-  don't delete it.
+  don't delete it. Its `<description>` groups commits by beta (`scripts/beta-notes.py`) with `data-sparkle-version`
+  so Sparkle hides sections at or below the installed build, showing only what changed since the copy's current beta
+  (or everything since the last stable release when upgrading from stable).
 - **Promoting** turns the newest beta's prerelease into the latest release. Nothing is rebuilt: stable copies get the
   same zip and Sparkle signature beta copies already have, and the notes are rewritten to cover every commit since
   the previous release.
