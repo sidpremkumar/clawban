@@ -44,7 +44,8 @@ struct MissionWorkbenchView: View {
     }
 
     private var hasFocusedCard: Bool {
-        !mission.questions.isEmpty || mission.phase == .approve
+        !mission.questions.isEmpty || mission.phase == .approve || !mission.pendingAmendments.isEmpty
+            || (mission.phase == .build && (!mission.allAcceptance.isEmpty || !mission.allAmendments.isEmpty))
     }
 
     private var chatExpanded: Bool {
@@ -509,6 +510,28 @@ private struct MissionBlueprintPane: View {
                     ForEach(staleProofStages, id: \.stage.id) { item in
                         StageProofBadge(stage: item.stage, tag: item.tag, staleDiff: "\(item.tag) · \(item.diff)")
                     }
+                    if mission.isFrozen {
+                        MissionDigestChip(mission: mission)
+                    }
+                    if !mission.allAcceptance.isEmpty {
+                        let active = mission.allAcceptance.filter { $0.status != .superseded }
+                        let passing = active.filter { $0.status == .passing }.count
+                        let allGreen = !active.isEmpty && passing == active.count
+                        Text("AC \(passing)/\(active.count)")
+                            .uiFont(size: 10, weight: .bold, design: .monospaced)
+                            .foregroundStyle(allGreen ? Theme.green : Theme.textDim)
+                            .padding(.horizontal, 6).padding(.vertical, 2.5)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(allGreen ? Theme.green.opacity(0.13) : Theme.cardHover))
+                            .help("\(passing) of \(active.count) active acceptance criteria passing")
+                    }
+                    if !mission.pendingAmendments.isEmpty {
+                        Text("\(mission.pendingAmendments.count) amendment\(mission.pendingAmendments.count == 1 ? "" : "s")")
+                            .uiFont(size: 10, weight: .bold)
+                            .foregroundStyle(Theme.amber)
+                            .padding(.horizontal, 6).padding(.vertical, 2.5)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.14)))
+                            .help("Pending plan amendment awaiting your approval in the right rail")
+                    }
                     if Missions.hasParallelWaves(mission) {
                         let waveCount = Missions.waveGroups(of: mission).count
                         Text("\(waveCount) waves · parallel")
@@ -652,6 +675,20 @@ private struct MissionBlueprintPane: View {
                             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
                         }
                     }
+                }
+
+                if !mission.allScoping.isEmpty {
+                    MissionScopingStrip(scoping: mission.allScoping)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                }
+
+                if !mission.allAcceptance.isEmpty {
+                    MissionAcceptanceChecklist(items: mission.allAcceptance)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 0.75))
                 }
 
                 if !mission.stages.isEmpty {

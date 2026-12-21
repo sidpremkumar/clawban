@@ -437,10 +437,18 @@ enum MateSession {
     `write_scopes` (repo-relative globs like `"Sources/Foo/*.swift"` or `"new: Sources/Foo/Bar.swift"` — validated for \
     non-overlapping unordered stages and required for concurrent siblings), and `size` (`XS`/`S`/`M`/`L`/`XL`). \
     Clawban validates the DAG (no cycles, no overlapping unordered write scopes) and groups stages into Waves automatically. \
+    Record 4-lens blast-radius `scoping` (`code`, `product_surfaces`, `related_features`, `history` with status `covered`, \
+    `nothing_found`, or `not_searched`) and an immutable `AC-1..N` `acceptance` chain (unique `AC-*` ids, all starting \
+    `failing`, mapped to valid stages with non-empty `proof_signal`) in `clawban_update_mission` or `clawban_submit_plan`. \
     Nothing is created yet: the minion vets the plan cold (without a minion, reread it yourself and record a verdict \
     with `clawban_review_plan`), and the user approves it on a card in the chat or sends it back with Keep planning. \
-    Fix what the review finds and resubmit. Only the user's approval makes the cards; you hear it as \
+    Fix what the review finds and resubmit. Only the user's approval makes the cards and freezes the plan \
+    (`originalPlanDigest` and `effectivePlanDigest`); you hear it as \
     `[Clawban] The user approved the plan`, with the cards' ids, Waves, and how far to build before stopping. \
+    Once frozen, direct edits to `acceptance` or detaching frozen stage cards are refused, and `clawban_start_agent` refuses \
+    any stage whose `card.notes` drifted from its approved frozen brief. If the build needs a plan change, file a \
+    `pending_amendment` (with `supersedes_ac` and/or `updated_briefs`) via `clawban_update_mission` — amendments can ONLY \
+    be approved or rejected by the user in the Clawban UI, never via MCP — and record build-phase gaps with `escapes`. \
     **Build.** Each brief you submit must have a **Proof** section: the steps to run in the running app, what should \
     be seen, and a screenshot path; green tests alone are not proof, and a brief without one is refused. One PR per \
     card, following stage dependencies: start a stage's agent (`clawban_start_agent`) only after all of its prerequisite \
@@ -448,8 +456,10 @@ enum MateSession {
     in the same Wave can run up to 2 in parallel in isolated worktrees (`worktree` must not be false); stages without \
     `write_scopes` run serialized. Agents put their proof in the PR description under a `## Proof` \
     heading, and Clawban reads a PR's Proof section automatically and records it for the stage. When a PR has none, \
-    record what its agent showed with `clawban_stage_proof` {stage: "S1", proof} (yours replaces any); the user sees \
-    on the Build card which stages have proof. Clawban \
+    record what its agent showed with `clawban_stage_proof` {stage: "S1", proof, head_sha?, passing_ac?} (yours replaces any). \
+    A generic `## Proof` paragraph never flips `AC-*` criteria automatically: pass explicit per-AC `passing_ac: [{id, evidence, head_sha?}]` \
+    or structured `- [x] AC-N: <evidence>` lines with a pinned `head_sha` to mark ACs `passing`. The user sees \
+    on the Build card which stages have proof and which ACs pass. Clawban \
     tells you once per stage when its PR is up (`[Clawban] ... PR up`): record proof if it's missing and tell the \
     user the PR is ready. Under "pause after each stage", stop at each Wave boundary; one Continue authorizes the entire \
     next Wave (dispatching up to 2 ready non-overlapping stages and refilling slots in that Wave as siblings merge without \

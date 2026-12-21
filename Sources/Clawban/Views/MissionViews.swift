@@ -892,6 +892,12 @@ struct ApproveCard: View {
                     }
                 }
             }
+            if !mission.allScoping.isEmpty {
+                MissionScopingStrip(scoping: mission.allScoping)
+            }
+            if !mission.allAcceptance.isEmpty {
+                MissionAcceptanceChecklist(items: mission.allAcceptance)
+            }
             Text("THEN CLOSING CHECKS").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
             Text(Missions.closingChecks.joined(separator: "  ·  ")).uiFont(size: 11.5).foregroundStyle(Theme.textDim)
             if !mission.agentDefaults.isEmpty {
@@ -1051,6 +1057,22 @@ struct BuildCard: View {
         let showDAG = Missions.hasDAGMetadata(mission)
         let showParallel = Missions.hasParallelWaves(mission)
         return VStack(alignment: .leading, spacing: 8) {
+            if mission.isFrozen {
+                HStack(spacing: 6) {
+                    MissionDigestChip(mission: mission)
+                    Spacer(minLength: 4)
+                    if !mission.pendingAmendments.isEmpty {
+                        Text("\(mission.pendingAmendments.count) amendment\(mission.pendingAmendments.count == 1 ? "" : "s") pending")
+                            .uiFont(size: 9.5, weight: .semibold)
+                            .foregroundStyle(Theme.amber)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: 4.5).fill(Theme.amber.opacity(0.14)))
+                    }
+                }
+            }
+            if !mission.allScoping.isEmpty {
+                MissionScopingStrip(scoping: mission.allScoping)
+            }
             VStack(alignment: .leading, spacing: showParallel ? 8 : 5) {
                 ForEach(groups, id: \.wave) { group in
                     VStack(alignment: .leading, spacing: 5) {
@@ -1067,6 +1089,12 @@ struct BuildCard: View {
                         }
                     }
                 }
+            }
+            if !mission.allAcceptance.isEmpty {
+                MissionAcceptanceChecklist(items: mission.allAcceptance)
+            }
+            if !mission.allAmendments.isEmpty || !mission.allEscapes.isEmpty {
+                MissionAmendmentsDrawer(board: board, mission: mission, send: send)
             }
             if mission.isReplanning {
                 Label("Waiting on your decision", systemImage: "questionmark.bubble")
@@ -1398,5 +1426,457 @@ struct StageDAGChips: View {
         let prefix = scope.prefix(16)
         let suffix = scope.suffix(15)
         return "\(prefix)…\(suffix)"
+    }
+}
+
+// MARK: 4-Lens Scoping, Acceptance Chain, Plan Digest & Amendments/Escapes (S5)
+
+/// Compact 4-lens blast-radius scoping strip shown in Approve, Build, and Workbench views.
+struct MissionScopingStrip: View {
+    var scoping: [MissionScopeCoverage]
+    @State private var inspectedLens: MissionScopeLens?
+
+    private var byLens: [MissionScopeLens: MissionScopeCoverage] {
+        Dictionary(uniqueKeysWithValues: scoping.map { ($0.lens, $0) })
+    }
+
+    private var summaryText: String {
+        let covered = scoping.filter { $0.status == .covered }.count
+        let empty = scoping.filter { $0.status == .nothingFound }.count
+        let unsearched = scoping.filter { $0.status == .notSearched }.count
+        var parts: [String] = []
+        if covered > 0 { parts.append("\(covered) covered") }
+        if empty > 0 { parts.append("\(empty) empty") }
+        if unsearched > 0 { parts.append("\(unsearched) unsearched") }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text("SCOPING · 4 LENSES")
+                    .uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
+                Spacer(minLength: 4)
+                if !summaryText.isEmpty {
+                    Text(summaryText)
+                        .uiFont(size: 9.5, weight: .medium).foregroundStyle(Theme.textDim)
+                }
+            }
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 5), GridItem(.flexible(), spacing: 5)], spacing: 5) {
+                ForEach(MissionScopeLens.allCases, id: \.self) { lens in
+                    lensPill(lens: lens, coverage: byLens[lens])
+                }
+            }
+        }
+    }
+
+    private func lensPill(lens: MissionScopeLens, coverage: MissionScopeCoverage?) -> some View {
+        let status = coverage?.status
+        let (icon, color): (String, Color) = switch status {
+        case .covered: ("checkmark.circle.fill", Theme.green)
+        case .nothingFound: ("minus.circle", Theme.textDim)
+        case .notSearched: ("exclamationmark.triangle.fill", Theme.amber)
+        case nil: ("circle.dashed", Theme.textFaint)
+        }
+        let trailing: String = switch status {
+        case .covered: "\(coverage?.citations.count ?? 0)"
+        case .nothingFound: "none"
+        case .notSearched: "gap"
+        case nil: "—"
+        }
+        return Button {
+            if coverage != nil { inspectedLens = lens }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 9.5, weight: .semibold))
+                    .foregroundStyle(color)
+                Text(lens.shortLabel)
+                    .uiFont(size: 10.5, weight: .medium)
+                    .foregroundStyle(coverage == nil ? Theme.textFaint : Theme.text)
+                    .lineLimit(1)
+                Spacer(minLength: 2)
+                Text(trailing)
+                    .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+                    .foregroundStyle(color)
+            }
+            .padding(.horizontal, 7).padding(.vertical, 4)
+            .background(RoundedRectangle(cornerRadius: 6).fill(color.opacity(coverage == nil ? 0.05 : 0.10)))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color.opacity(coverage == nil ? 0.18 : 0.30), lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: Binding(
+            get: { inspectedLens == lens },
+            set: { if !$0 { inspectedLens = nil } }
+        ), arrowEdge: .bottom) {
+            if let cov = coverage {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 6) {
+                        Image(systemName: lens.systemImage).uiFont(size: 11).foregroundStyle(color)
+                        Text(lens.label).uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.text)
+                        Spacer()
+                        Text(cov.status.label)
+                            .uiFont(size: 9.5, weight: .bold)
+                            .foregroundStyle(color)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.14)))
+                    }
+                    if let reason = cov.limitReason, !reason.isEmpty {
+                        Text(reason)
+                            .uiFont(size: 11.5).foregroundStyle(Theme.amber)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !cov.citations.isEmpty {
+                        Text("CITATIONS")
+                            .uiFont(size: 9, weight: .bold).foregroundStyle(Theme.textFaint)
+                        ForEach(cov.citations, id: \.self) { cite in
+                            Text("•  \(cite)")
+                                .uiFont(size: 11, design: .monospaced)
+                                .foregroundStyle(Theme.text)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else if cov.status == .nothingFound {
+                        Text("Searched with no affected items found.")
+                            .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                    }
+                }
+                .padding(12)
+                .frame(width: 340, alignment: .leading)
+            }
+        }
+    }
+}
+
+/// Frozen original / effective plan digest badge with detail popover.
+struct MissionDigestChip: View {
+    var mission: Mission
+    @State private var showing = false
+
+    var body: some View {
+        if let orig = mission.originalPlanDigest {
+            let eff = mission.effectivePlanDigest ?? orig
+            let amended = eff != orig
+            let color: Color = amended ? Theme.accent : Theme.green
+            Button { showing.toggle() } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: amended ? "lock.trianglebadge.exclamationmark.fill" : "lock.fill")
+                        .font(.system(size: 8.5, weight: .semibold))
+                    Text(amended ? "amended" : "frozen")
+                        .uiFont(size: 9.5, weight: .semibold)
+                    Text(MissionPlanDigest.short(eff))
+                        .uiFont(size: 9.5, weight: .bold, design: .monospaced)
+                }
+                .foregroundStyle(color)
+                .padding(.horizontal, 6).padding(.vertical, 2.5)
+                .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.13)))
+                .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(color.opacity(0.35), lineWidth: 0.75))
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help("Plan frozen at approval. Click to inspect original and effective SHA-256 digests.")
+            .popover(isPresented: $showing, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("FROZEN PLAN DIGESTS (v\(MissionPlanDigest.currentDigestVersion))")
+                        .uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Original (immutable)")
+                            .uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.textDim)
+                        Text(orig)
+                            .uiFont(size: 10.5, design: .monospaced).foregroundStyle(Theme.text)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        let approvedCount = mission.allAmendments.filter { $0.status == .approved }.count
+                        Text(amended
+                             ? "Effective (\(approvedCount) approved amendment\(approvedCount == 1 ? "" : "s"))"
+                             : "Effective (matches original)")
+                            .uiFont(size: 10, weight: .semibold).foregroundStyle(amended ? Theme.accent : Theme.green)
+                        Text(eff)
+                            .uiFont(size: 10.5, design: .monospaced).foregroundStyle(Theme.text)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let frozenAt = mission.frozenAt {
+                        Text("Frozen \(frozenAt.formatted(date: .abbreviated, time: .shortened))")
+                            .uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                    }
+                }
+                .padding(12)
+                .frame(width: 380, alignment: .leading)
+            }
+        }
+    }
+}
+
+/// Immutable `AC-1..N` acceptance checklist displaying failing / passing / superseded status,
+/// explicit per-AC evidence, and pinned short proof SHA.
+struct MissionAcceptanceChecklist: View {
+    var items: [MissionAcceptanceItem]
+
+    private var activeCount: Int { items.filter { $0.status != .superseded }.count }
+    private var passingCount: Int { items.filter { $0.status == .passing }.count }
+    private var supersededCount: Int { items.filter { $0.status == .superseded }.count }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Text("ACCEPTANCE CHAIN")
+                    .uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
+                Spacer(minLength: 4)
+                Text("\(passingCount)/\(activeCount) passing"
+                     + (supersededCount > 0 ? " · \(supersededCount) superseded" : ""))
+                    .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+                    .foregroundStyle(passingCount == activeCount && activeCount > 0 ? Theme.green : Theme.textDim)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(items) { item in
+                    acRow(item)
+                }
+            }
+        }
+    }
+
+    private func acRow(_ item: MissionAcceptanceItem) -> some View {
+        let (icon, color): (String, Color) = switch item.status {
+        case .passing: ("checkmark.circle.fill", Theme.green)
+        case .failing: ("circle", Theme.amber)
+        case .superseded: ("arrow.uturn.right.circle", Theme.textFaint)
+        }
+        return VStack(alignment: .leading, spacing: 2.5) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(color)
+                Text(item.id)
+                    .uiFont(size: 10, weight: .bold, design: .monospaced)
+                    .foregroundStyle(color)
+                    .fixedSize()
+                Text(item.stageTag)
+                    .uiFont(size: 9, weight: .bold, design: .monospaced)
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 4).padding(.vertical, 1)
+                    .background(RoundedRectangle(cornerRadius: 3.5).fill(Theme.accent.opacity(0.12)))
+                    .fixedSize()
+                Text(item.text)
+                    .uiFont(size: 11.5)
+                    .foregroundStyle(item.status == .superseded ? Theme.textFaint : Theme.text)
+                    .strikethrough(item.status == .superseded)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 2)
+                if item.status == .passing, let sha = item.proofHeadSHA, !sha.isEmpty {
+                    Text(MissionStage.shortSHA(sha))
+                        .uiFont(size: 9, weight: .semibold, design: .monospaced)
+                        .foregroundStyle(Theme.green)
+                        .padding(.horizontal, 4.5).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 3.5).fill(Theme.green.opacity(0.12)))
+                        .fixedSize()
+                        .help("Verified at commit \(sha)")
+                } else if item.status == .superseded, let rep = item.supersededBy {
+                    Text("→ \(rep)")
+                        .uiFont(size: 9, weight: .semibold, design: .monospaced)
+                        .foregroundStyle(Theme.textFaint)
+                        .padding(.horizontal, 4.5).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 3.5).fill(Theme.cardHover))
+                        .fixedSize()
+                }
+            }
+            if item.status == .passing, let ev = item.evidence, !ev.isEmpty {
+                Text(ev)
+                    .uiFont(size: 10.5)
+                    .foregroundStyle(Theme.green.opacity(0.9))
+                    .lineLimit(2)
+                    .padding(.leading, 18)
+            } else if item.status == .failing {
+                Text("Proof: \(item.proofSignal)")
+                    .uiFont(size: 10.5)
+                    .foregroundStyle(Theme.textFaint)
+                    .lineLimit(2)
+                    .padding(.leading, 18)
+            }
+        }
+        .padding(.horizontal, 7).padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.column.opacity(0.55)))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(
+            item.status == .passing ? Theme.green.opacity(0.25) : Theme.hairline, lineWidth: 0.75
+        ))
+    }
+}
+
+/// Amendments & Escapes drawer with UI-only human Approve / Reject Amendment controls.
+struct MissionAmendmentsDrawer: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var mission: Mission
+    var send: (String) -> Void
+    @State private var expanded: Bool
+
+    init(board: Board, mission: Mission, send: @escaping (String) -> Void) {
+        self.board = board
+        self.mission = mission
+        self.send = send
+        _expanded = State(initialValue: !mission.pendingAmendments.isEmpty)
+    }
+
+    private var headerTitle: String {
+        var parts: [String] = []
+        if !mission.allAmendments.isEmpty {
+            parts.append("Amendments (\(mission.allAmendments.count))")
+        }
+        if !mission.allEscapes.isEmpty {
+            parts.append("Escapes (\(mission.allEscapes.count))")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                withAnimation(Theme.snappy) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Theme.textFaint)
+                    Text(headerTitle.uppercased())
+                        .uiFont(size: 9.5, weight: .semibold)
+                        .foregroundStyle(Theme.textDim)
+                    if !mission.pendingAmendments.isEmpty {
+                        Text("\(mission.pendingAmendments.count) PENDING")
+                            .uiFont(size: 8.5, weight: .bold)
+                            .foregroundStyle(Theme.amber)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(RoundedRectangle(cornerRadius: 3.5).fill(Theme.amber.opacity(0.15)))
+                    }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                ForEach(mission.allAmendments) { amendment in
+                    amendmentCard(amendment)
+                }
+                if !mission.allEscapes.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("ESCAPES")
+                            .uiFont(size: 9, weight: .bold).foregroundStyle(Theme.textFaint)
+                        ForEach(mission.allEscapes) { esc in
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Text(esc.stageTag)
+                                    .uiFont(size: 9.5, weight: .bold, design: .monospaced)
+                                    .foregroundStyle(Theme.accent)
+                                Text(esc.kind.label.uppercased())
+                                    .uiFont(size: 8.5, weight: .bold)
+                                    .foregroundStyle(escapeColor(esc.kind))
+                                    .padding(.horizontal, 4.5).padding(.vertical, 1)
+                                    .background(RoundedRectangle(cornerRadius: 3.5).fill(escapeColor(esc.kind).opacity(0.14)))
+                                Text(esc.description)
+                                    .uiFont(size: 11)
+                                    .foregroundStyle(Theme.textDim)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(.horizontal, 7).padding(.vertical, 4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.column.opacity(0.5)))
+                        }
+                    }
+                }
+            }
+        }
+        .onChange(of: mission.pendingAmendments.count) { oldCount, newCount in
+            if newCount > oldCount { expanded = true }
+        }
+    }
+
+    private func escapeColor(_ kind: MissionEscapeKind) -> Color {
+        switch kind {
+        case .scope: Theme.amber
+        case .design: Theme.accent
+        case .plan: Theme.red
+        }
+    }
+
+    private func amendmentCard(_ a: MissionAmendment) -> some View {
+        let color: Color = switch a.status {
+        case .pending: Theme.amber
+        case .approved: Theme.green
+        case .rejected: Theme.red
+        }
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Text("AMENDMENT #\(a.seq)")
+                    .uiFont(size: 9.5, weight: .bold, design: .monospaced)
+                    .foregroundStyle(color)
+                ForEach(a.affectedStages, id: \.self) { tag in
+                    Text(tag)
+                        .uiFont(size: 9, weight: .bold, design: .monospaced)
+                        .foregroundStyle(Theme.accent)
+                        .padding(.horizontal, 4).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 3.5).fill(Theme.accent.opacity(0.12)))
+                }
+                Spacer(minLength: 4)
+                Text(a.status.label.uppercased())
+                    .uiFont(size: 9, weight: .bold)
+                    .foregroundStyle(color)
+                    .padding(.horizontal, 5).padding(.vertical, 1.5)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.15)))
+            }
+            Text(a.summary)
+                .uiFont(size: 11.5, weight: .semibold).foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(a.reason)
+                .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                .fixedSize(horizontal: false, vertical: true)
+            if let supersedes = a.supersedesAC, !supersedes.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(supersedes) { s in
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text("\(s.id) → \(s.replacementID)")
+                                .uiFont(size: 9.5, weight: .bold, design: .monospaced)
+                                .foregroundStyle(Theme.accent)
+                            Text("(\(s.stageTag)) \(s.replacementText)")
+                                .uiFont(size: 10.5).foregroundStyle(Theme.textDim)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                .padding(.horizontal, 6).padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.cardHover.opacity(0.7)))
+            }
+            if let briefs = a.updatedBriefs, !briefs.isEmpty {
+                let tags = briefs.map(\.stageTag).joined(separator: ", ")
+                Text("Updates frozen brief for: \(tags)")
+                    .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textDim)
+            }
+            if a.status == .pending {
+                HStack(spacing: 6) {
+                    Button("Approve Amendment") {
+                        resolve(seq: a.seq, approved: true)
+                    }
+                    .buttonStyle(CardButtonStyle(prominent: true))
+                    Button("Reject") {
+                        resolve(seq: a.seq, approved: false)
+                    }
+                    .buttonStyle(CardButtonStyle())
+                }
+                .padding(.top, 2)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(color.opacity(a.status == .pending ? 0.08 : 0.05)))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(color.opacity(a.status == .pending ? 0.45 : 0.25), lineWidth: 0.9))
+    }
+
+    private func resolve(seq: Int, approved: Bool) {
+        guard let resolved = store.resolveMissionAmendment(seq, approved: approved, missionID: mission.id, boardID: board.id) else {
+            return
+        }
+        send(Missions.amendmentResolvedMessage(resolved.mission, resolved.amendment))
     }
 }
