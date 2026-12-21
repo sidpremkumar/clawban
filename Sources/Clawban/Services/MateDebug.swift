@@ -9,6 +9,8 @@ enum MateDebug {
         var canMessage: Bool
         var lastDigestCheck: Date?
         var lastDigestAttempt: Date?
+        /// Since when the captain chat has been in view, as of the last digest check (`InboxActions.watchingFor`).
+        var chatInViewSince: Date? = nil
         var mateRun: InboxActions.LatestRun?
         var minionRun: InboxActions.LatestRun?
         // Additive Rex runtime diagnostics (nil for T3 boards — zero secrets ever included).
@@ -89,6 +91,7 @@ enum MateDebug {
         let lull = c.mateRun.map { InboxActions.isLull($0, now: c.now) }
         out.append("digests: last check \(ago(c.lastDigestCheck, c.now)), last send attempt \(ago(c.lastDigestAttempt, c.now)); "
                    + "spacing \(Int(InboxActions.digestSpacing / 60))m, needs the captain quiet \(Int(InboxActions.lull))s; captain quiet now: \(lull.map { $0 ? "yes" : "no" } ?? "unknown")")
+        out.append("captain chat in view: " + (c.chatInViewSince.map { "since \(ago($0, c.now)) (waiting items are raised after \(Int(InboxActions.watchingFor))s)" } ?? "no"))
         let inbox = board.inbox ?? []
         out.append("")
         out.append("inbox (\(inbox.filter(\.isOpen).count) open, \(inbox.filter { !$0.isOpen }.count) resolved):")
@@ -102,6 +105,7 @@ enum MateDebug {
             out.append("- \(item.id) [\(item.kind.rawValue)] \(clip(item.displaySummary, 90)) · \(state)")
             out.append("    created \(ago(item.createdAt, c.now)) · digested \(ago(item.digestedAt, c.now)) · reviewed \(ago(item.reviewedAt, c.now)) · notified \(ago(item.notifiedAt, c.now))"
                        + (item.discussedAt != nil ? " · discussed \(ago(item.discussedAt, c.now))" : "")
+                       + (item.presentedAt != nil ? " · raised while you watched \(ago(item.presentedAt, c.now))" : "")
                        + (item.resolution.map { " · resolution: \(clip($0, 100))" } ?? ""))
         }
         let obligations = CoordinatorObligations.open(board: board, deadLetters: c.deadLetters, mateRun: c.mateRun, now: c.now)

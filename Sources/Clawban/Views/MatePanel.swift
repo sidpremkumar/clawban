@@ -1670,7 +1670,7 @@ private struct MateComposerSection: View {
             }.value
             let text = MateDebug.report(board: board, chatItems: items, context: .init(
                 now: .now, t3Reachable: reachable, canMessage: can,
-                lastDigestCheck: digest.check, lastDigestAttempt: digest.attempt, mateRun: m, minionRun: n,
+                lastDigestCheck: digest.check, lastDigestAttempt: digest.attempt, chatInViewSince: digest.inViewSince, mateRun: m, minionRun: n,
                 rexReachable: isRexBoard ? rexReachable : nil,
                 rexTelemetryTier: isRexBoard ? (hookSnap != nil ? "Tier 1 (hook)" : "Tier 3 (poll)") : nil,
                 rexHookUpdatedAt: hookSnap?.updatedAt,
