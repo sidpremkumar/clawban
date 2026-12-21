@@ -163,6 +163,7 @@ struct MissionWorkbenchView: View {
                     MateConversation(board: board, chat: chat, openCanvas: {},
                                      who: route.missionMate == nil ? "captain" : "mission mate",
                                      mateLink: route.missionMate,
+                                     missionID: route.missionMate != nil ? mission.id : nil,
                                      compactCanvases: true)
                         .id(shownLink.threadID)
                         .frame(height: drawerMaxHeight)

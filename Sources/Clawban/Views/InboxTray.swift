@@ -236,7 +236,6 @@ struct InboxRow: View {
     @State private var showMessage = false
     @State private var reply = ""
     @State private var busy = false
-    @State private var error: String?
     @FocusState private var replyFocused: Bool
 
     private var send: InboxActions.Send {
@@ -294,10 +293,6 @@ struct InboxRow: View {
             }
             .buttonStyle(ActionButtonStyle(tier: .secondary))
             .disabled(busy)
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .dsFont(.meta).foregroundStyle(Theme.amberText).lineLimit(2)
-            }
         }
         .padding(10)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
@@ -424,12 +419,82 @@ struct InboxRow: View {
         run { try await InboxActions.answer(item, with: text, boardID: boardID, store: store, send: send) }
     }
 
-    /// Runs an action with this row's buttons off; a failure shows on the row and the item stays open.
+    /// Runs an action with this row's buttons off; a failure surfaces as a toast and the item stays open.
     private func run(_ action: @escaping @MainActor () async throws -> Void) {
         guard !busy else { return }
-        busy = true; error = nil
+        busy = true
         Task { @MainActor in
-            do { try await action() } catch { self.error = error.localizedDescription }
+            do {
+                try await action()
+            } catch {
+                let message = error.localizedDescription
+                let currentBoard = store.board(boardID)
+                let failedThreadID = ChatErrorRecovery.parseMissingWorkspace(message).threadID
+                let isMinionTarget: Bool = {
+                    if let failedThreadID {
+                        if currentBoard?.mate?.threadID == failedThreadID { return false }
+                        if currentBoard?.minion?.threadID == failedThreadID { return true }
+                    }
+                    return currentBoard?.minion != nil
+                }()
+                let role: ChatRecoveryRole = isMinionTarget ? .minion : .captain
+                let pres = ChatErrorRecovery.presentation(
+                    for: message,
+                    role: role,
+                    hasPendingDraft: false,
+                    canStartFreshSession: currentBoard?.hasAgentWorkspace == true,
+                    canSwitchThread: false
+                )
+                var actions: [ToastAction] = []
+                if let primaryTitle = pres.primaryActionTitle, currentBoard?.hasAgentWorkspace == true {
+                    let oldThreadID = isMinionTarget ? currentBoard?.minion?.threadID : currentBoard?.mate?.threadID
+                    actions.append(ToastAction(
+                        title: primaryTitle,
+                        systemImage: "arrow.clockwise",
+                        tier: .primary,
+                        tint: Theme.amber
+                    ) {
+                        do {
+                            let newLink: MateLink
+                            if isMinionTarget {
+                                newLink = try await MateSession.startMinion(boardID: boardID, store: store, rexRuntime: agents.rexRuntime)
+                            } else {
+                                newLink = try await MateSession.start(boardID: boardID, store: store, rexRuntime: agents.rexRuntime)
+                            }
+                            if let oldThreadID, oldThreadID != newLink.threadID {
+                                store.rekeyPRWatches(boardID: boardID, from: oldThreadID, to: newLink.threadID)
+                                agents.migrateCoordinatorThread(from: oldThreadID, to: newLink.threadID)
+                            }
+                            store.toasts.show(ToastItem(
+                                dedupKey: "chat-recovered:\(boardID.uuidString)",
+                                tone: .success,
+                                title: role.recoveredSuccessTitle(sentDraft: false),
+                                duration: .seconds(3.5)
+                            ))
+                            return true
+                        } catch {
+                            store.toasts.show(ToastItem(
+                                dedupKey: "inbox-recovery-failed:\(boardID.uuidString)",
+                                tone: .error,
+                                title: "Couldn't start new \(role.shortName)",
+                                detail: error.localizedDescription,
+                                rawDetail: error.localizedDescription,
+                                duration: .seconds(6)
+                            ))
+                            return false
+                        }
+                    })
+                }
+                store.toasts.show(ToastItem(
+                    dedupKey: "inbox-error:\(item.id)",
+                    tone: pres.tone,
+                    title: pres.title,
+                    detail: pres.detail,
+                    rawDetail: pres.rawDetail,
+                    actions: actions,
+                    duration: pres.isPersistent ? nil : .seconds(6)
+                ))
+            }
             busy = false
         }
     }

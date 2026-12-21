@@ -114,6 +114,9 @@ struct ContentView: View {
 
     var body: some View {
         splitView
+        .overlay(alignment: .topTrailing) {
+            ToastOverlay(center: store.toasts)
+        }
         .sheet(isPresented: $showingNewBoard) {
             BoardSettingsSheet(existing: nil)
         }

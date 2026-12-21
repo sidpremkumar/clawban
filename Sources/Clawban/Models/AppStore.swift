@@ -441,6 +441,8 @@ final class AppStore {
     /// A one-line message for the user about something that happened in the background (e.g. a ticket that couldn't
     /// be linked after its sheet closed); shown as a dismissible banner on the board. Not persisted.
     var notice: String?
+    /// Floating window-level toasts (chat errors, recovery actions, confirmations). Not persisted.
+    let toasts = ToastCenter()
     /// The user just clicked a notification: the board shows what it was and who asked, and points at its card.
     /// Not persisted.
     var landing: NotificationLanding?
