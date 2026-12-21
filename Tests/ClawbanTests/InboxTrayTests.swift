@@ -56,4 +56,27 @@ final class InboxTrayTests: XCTestCase {
         XCTAssertEqual(InboxTray.countsText([unreviewed, reviewed, held], awaitingMateReview: true), "1 need you · 1 with captain")
         XCTAssertEqual(InboxTray.visible([unreviewed, reviewed, held], awaitingMateReview: true).map(\.id), [reviewed.id, held.id])
     }
+
+    func testHasBlockingItemsDistinguishesBlockingFromFYIAndHeld() {
+        let fyi = item(.fyi)
+        let resolvedDecision = item(.decision, resolved: true)
+        var heldDecision = item(.decision)
+        heldDecision.discussedAt = Date(timeIntervalSince1970: 1005)
+        let unreviewedDecision = item(.decision)
+        var reviewedDecision = item(.decision)
+        reviewedDecision.reviewedAt = Date(timeIntervalSince1970: 1010)
+
+        XCTAssertFalse(InboxTray.hasBlockingItems([], waitingCount: 0))
+        XCTAssertFalse(InboxTray.hasBlockingItems([fyi, resolvedDecision, heldDecision], waitingCount: 0))
+        XCTAssertFalse(InboxTray.hasBlockingItems([unreviewedDecision], waitingCount: 0, awaitingMateReview: true))
+
+        XCTAssertTrue(InboxTray.hasBlockingItems([fyi], waitingCount: 1))
+        XCTAssertTrue(InboxTray.hasBlockingItems([unreviewedDecision], waitingCount: 0, awaitingMateReview: false))
+        XCTAssertTrue(InboxTray.hasBlockingItems([reviewedDecision], waitingCount: 0, awaitingMateReview: true))
+    }
+
+    func testCollapsedBarHeightScalesWithUIZoom() {
+        XCTAssertEqual(InboxTray.collapsedBarHeight(scale: 1.0), 28, accuracy: 0.001)
+        XCTAssertEqual(InboxTray.collapsedBarHeight(scale: 1.5), 42, accuracy: 0.001)
+    }
 }

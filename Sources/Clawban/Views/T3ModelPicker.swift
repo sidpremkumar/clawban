@@ -56,12 +56,12 @@ struct ModelSettingsSection: View {
                                                 t3Installed: T3Client.isInstalled,
                                                 rexEnabled: rexEnabled) {
                 Text("Couldn't find any models in T3 Code. Open T3 Code and enable a provider there.")
-                    .uiFont(.caption).foregroundStyle(.orange)
+                    .dsFont(.meta).foregroundStyle(Theme.amberText)
             }
             Text("For threads Clawban starts from now on; running threads keep their model. Automatic uses the T3 "
                  + "project's default model, then the model last used in that project. A board can have its own models "
                  + "in Board Settings.")
-                .uiFont(.caption).foregroundStyle(.secondary)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
         } header: {
             SettingsHeader(.models)
         }
@@ -107,10 +107,12 @@ struct ChatModelControls: View {
             let model = chat.rexModel?.trimmingCharacters(in: .whitespacesAndNewlines)
             let text = (model?.isEmpty == false) ? "\(cli.displayName) · \(model!)" : cli.displayName
             Text(text)
-                .uiFont(size: 11, weight: .medium)
+                .dsFont(.mono)
                 .foregroundStyle(Theme.textFaint)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
                 .help("Running in Rex (change model inside Rex)")
                 .accessibilityLabel("Model")
                 .accessibilityValue(text)
@@ -125,7 +127,7 @@ struct ChatModelControls: View {
         }
         if visibleProviders.isEmpty {
             Text(displayName)
-                .uiFont(size: 11, weight: .medium)
+                .dsFont(.mono)
                 .foregroundStyle(Theme.textDim)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -163,12 +165,16 @@ struct ChatModelControls: View {
                         .truncationMode(.tail)
                     MenuChevron()
                 }
-                .uiFont(size: 11, weight: .medium)
+                .dsFont(.mono)
                 .foregroundStyle(modelHovered ? Theme.text : Theme.textDim)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 3)
-                .background(Theme.ink.opacity(modelHovered ? 0.08 : 0.0), in: RoundedRectangle(cornerRadius: 5))
-                .contentShape(RoundedRectangle(cornerRadius: 5))
+                .background(Theme.ink.opacity(modelHovered ? 0.08 : 0.0), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.sm)
+                        .strokeBorder(modelHovered ? Theme.hairline : .clear, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: DS.Radius.sm))
             }
             .menuStyle(.button)
             .buttonStyle(.plain)
@@ -236,19 +242,23 @@ struct ChatModelControls: View {
                 }
             }
         } label: {
-            HStack(spacing: 3.5) {
+            HStack(spacing: 4) {
                 Image(systemName: "brain")
-                    .uiFont(size: 9.5, weight: .medium)
+                    .dsFont(.micro)
                 Text(labelText)
                     .lineLimit(1)
                 MenuChevron()
             }
-            .uiFont(size: 11, weight: .medium)
+            .dsFont(.mono)
             .foregroundStyle(thinkingHovered ? Theme.text : Theme.textDim)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
-            .background(Theme.ink.opacity(thinkingHovered ? 0.08 : 0.0), in: RoundedRectangle(cornerRadius: 5))
-            .contentShape(RoundedRectangle(cornerRadius: 5))
+            .background(Theme.ink.opacity(thinkingHovered ? 0.08 : 0.0), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.Radius.sm)
+                    .strokeBorder(thinkingHovered ? Theme.hairline : .clear, lineWidth: 1)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: DS.Radius.sm))
             .fixedSize()
         }
         .menuStyle(.button)

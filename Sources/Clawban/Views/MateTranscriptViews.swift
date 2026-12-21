@@ -27,10 +27,10 @@ struct TranscriptRow: View, Equatable {
         case .notice(let text, let isError):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: isError ? "exclamationmark.triangle.fill" : "info.circle")
-                    .foregroundStyle(isError ? Theme.red : Theme.textFaint)
-                Text(text).foregroundStyle(isError ? Theme.red.opacity(0.9) : Theme.textDim).textSelection(.enabled)
+                    .foregroundStyle(isError ? Theme.redText : Theme.textFaint)
+                Text(text).foregroundStyle(isError ? Theme.redText : Theme.textDim).textSelection(.enabled)
             }
-            .uiFont(size: 11)
+            .dsFont(.meta)
             .padding(.leading, 4)
         }
     }
@@ -69,12 +69,17 @@ struct MessageBubble: View {
                             message(showsAll ? text : excerpt ?? text)
                             if excerpt != nil {
                                 Button(showsAll ? "Show less" : "Show all") { showsAll.toggle() }
-                                    .buttonStyle(.plain).uiFont(size: 11.5, weight: .medium).foregroundStyle(Theme.accent)
+                                    .buttonStyle(.plain).dsFont(.meta, weight: .semibold).foregroundStyle(Theme.accent)
                             }
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(Theme.accent.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
+                        .background(Theme.accent.opacity(Theme.isDark ? 0.16 : 0.12),
+                                    in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.Radius.lg)
+                                .strokeBorder(Theme.accent.opacity(0.28), lineWidth: 1)
+                        )
                     }
                 }
             }
@@ -86,7 +91,7 @@ struct MessageBubble: View {
                 if !text.isEmpty || streaming { message(parts.body) }
                 if let link = parts.link {
                     Button(link.label) { _ = ChatLinks.open(link.url) }
-                        .buttonStyle(CardButtonStyle())
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -120,13 +125,13 @@ private struct FoldLine<Content: View>: View {
             HStack(spacing: 6) {
                 content
                 if canExpand {
-                    Image(systemName: "chevron.right").uiFont(size: 8, weight: .semibold)
+                    Image(systemName: "chevron.right").dsFont(.micro)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                         .opacity(hovering || expanded ? 1 : 0.5)
                 }
                 Spacer(minLength: 0)
             }
-            .uiFont(size: 11.5)
+            .dsFont(.meta)
             .foregroundStyle(hovering && canExpand ? Theme.text : Theme.textDim)
             .padding(.vertical, 2)
             .contentShape(Rectangle())
@@ -169,13 +174,13 @@ struct ActivityRow: View, Equatable {
         return VStack(alignment: .leading, spacing: 6) {
             FoldLine(expanded: expanded, toggle: { expanded.toggle() }) {
                 if summary.live { Spinner(color: Theme.blue, size: 9) }
-                if summary.fromClawban { Image(systemName: ChatNote.Kind.clawban.symbol).uiFont(size: 10) }
+                if summary.fromClawban { Image(systemName: ChatNote.Kind.clawban.symbol).dsFont(.micro) }
                 Text(InlineMarkdown.plain(summary.text)).lineLimit(1).truncationMode(.tail)
                 if let detail = summary.detail {
-                    Text("· " + detail).foregroundStyle(Theme.textFaint).fixedSize()
+                    Text("· " + detail).dsFont(.mono).foregroundStyle(Theme.textFaint).fixedSize()
                 }
                 if summary.failed > 0 {
-                    Text("· \(summary.failed) failed").foregroundStyle(Theme.red.opacity(0.85)).fixedSize()
+                    Text("· \(summary.failed) failed").dsFont(.mono).foregroundStyle(Theme.redText).fixedSize()
                 }
             }
             .help(expanded ? "Hide the steps" : "Show the steps")
@@ -197,8 +202,8 @@ struct ChatNoteRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             FoldLine(expanded: expanded, toggle: { expanded.toggle() }) {
-                Image(systemName: note.kind.symbol).uiFont(size: 10).frame(width: 14)
-                Text(note.kind.label).fontWeight(.medium).fixedSize()
+                Image(systemName: note.kind.symbol).dsFont(.micro).frame(width: 14)
+                Text(note.kind.label).fontWeight(.semibold).fixedSize()
                 if !expanded {
                     Text(note.summary).lineLimit(1).truncationMode(.tail).foregroundStyle(Theme.textFaint)
                 }
@@ -264,22 +269,22 @@ struct ImageStrip: View {
                             } else {
                                 VStack(spacing: 3) {
                                     Image(systemName: "photo")
-                                    Text(img.name).lineLimit(1).uiFont(size: 9)
+                                    Text(img.name).lineLimit(1).dsFont(.micro)
                                 }
                                 .foregroundStyle(Theme.textFaint)
                                 .frame(width: 90, height: 70)
                             }
                         }
                         .frame(maxWidth: 160, maxHeight: 120)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+                        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                     .help(img.name)
                 }
             }
             if images.contains(where: \.sentAsPath) {
-                Text("sent as file path").uiFont(size: 9.5).foregroundStyle(Theme.textFaint)
+                Text("sent as file path").dsFont(.micro).foregroundStyle(Theme.textFaint)
                     .help("T3's CLI can't attach images, so Clawban saved the image and put its path in the message for the agent to open.")
             }
         }
@@ -294,13 +299,13 @@ struct ReasoningRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             FoldLine(expanded: expanded, canExpand: !text.isEmpty, toggle: { expanded.toggle() }) {
-                Image(systemName: "brain").uiFont(size: 10).frame(width: 14)
+                Image(systemName: "brain").dsFont(.micro).frame(width: 14)
                 Text(live ? "Thinking…" : "Thought")
                 if live { Spinner(color: Theme.blue, size: 8) }
             }
             if expanded && !text.isEmpty {
                 Text(text)
-                    .uiFont(size: 11.5)
+                    .dsFont(.meta)
                     .foregroundStyle(Theme.textDim)
                     .textSelection(.enabled)
                     .modifier(FoldRail())
@@ -336,7 +341,7 @@ struct ToolRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             FoldLine(expanded: expanded, canExpand: hasDetail, toggle: { expanded.toggle() }) {
-                Image(systemName: icon).uiFont(size: 10).frame(width: 14)
+                Image(systemName: icon).dsFont(.micro).frame(width: 14)
                 Text(summary).lineLimit(1).truncationMode(.middle)
                 statusMark
             }
@@ -356,8 +361,8 @@ struct ToolRow: View {
         switch status {
         case .running, .pending: Spinner(color: Theme.blue, size: 9)
         case .waiting: PulseDot(color: Theme.amber, size: 6)
-        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.red).uiFont(size: 10)
-        case .interrupted, .cancelled: Image(systemName: "stop.circle").foregroundStyle(Theme.textFaint).uiFont(size: 10)
+        case .failed: Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.redText).dsFont(.micro)
+        case .interrupted, .cancelled: Image(systemName: "stop.circle").foregroundStyle(Theme.textFaint).dsFont(.micro)
         default: EmptyView()   // done is the normal case; only what isn't gets a mark
         }
     }
@@ -365,17 +370,18 @@ struct ToolRow: View {
     private func detail(_ s: String, dim: Bool) -> some View {
         ScrollView([.vertical, .horizontal]) {
             Text(s)
-                .uiFont(size: 10.5, design: .monospaced)
+                .dsFont(.mono)
                 .foregroundStyle(dim ? Theme.textDim : Theme.text)
                 .textSelection(.enabled)
                 .fixedSize()
-                .padding(7)
+                .padding(8)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .defaultScrollAnchor(.topLeading, for: .alignment)
         .frame(maxHeight: 220)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 6))
+        .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
     }
 }
 
@@ -390,23 +396,23 @@ struct RequestRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Label(waiting ? Self.waitingLabel(kind) : Self.doneLabel(kind, text: text), systemImage: kind.symbol)
-                .uiFont(size: 11, weight: .semibold)
-                .foregroundStyle(waiting ? Theme.amber : Theme.textDim)
+                .dsFont(.meta, weight: .semibold)
+                .foregroundStyle(waiting ? Theme.amberText : Theme.textDim)
             if waiting, let pending, pending.canAnswerHere {
                 // The form below shows the details; don't repeat them here.
                 Label(Self.answerBelow(pending), systemImage: "arrow.down")
-                    .uiFont(size: 12).foregroundStyle(Theme.text)
+                    .dsFont(.body).foregroundStyle(Theme.text)
             } else {
-                Text(text).uiFont(size: 12).foregroundStyle(Theme.text).textSelection(.enabled)
+                Text(text).dsFont(.body).foregroundStyle(Theme.text).textSelection(.enabled)
                 if waiting {
-                    Text("This one can only be answered in T3.").uiFont(size: 10.5).foregroundStyle(Theme.textDim)
+                    Text("This one can only be answered in T3.").dsFont(.meta).foregroundStyle(Theme.textDim)
                 }
             }
         }
-        .padding(9)
+        .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.amber.opacity(waiting ? 0.1 : 0.04), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.amber.opacity(waiting ? 0.4 : 0.15), lineWidth: 0.75))
+        .background(Theme.amber.opacity(waiting ? 0.10 : 0.04), in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.amber.opacity(waiting ? 0.40 : 0.18), lineWidth: 1))
     }
 
     static func waitingLabel(_ kind: T3RequestKind) -> String {
@@ -447,23 +453,32 @@ struct ImagePreviewSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Text(name).uiFont(.headline).lineLimit(1)
-                Spacer()
-                Button("Open in Preview") { NSWorkspace.shared.open(url) }
-                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+        SheetChrome(
+            title: name,
+            systemImage: "photo",
+            cancelTitle: nil,
+            primaryTitle: "Done",
+            onPrimary: { dismiss() }
+        ) {
+            Group {
+                if let img = NSImage(contentsOf: url) {
+                    Image(nsImage: img).resizable().scaledToFit()
+                        .padding(14)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Text("The image file is missing:\n\(url.path)")
+                        .dsFont(.body).foregroundStyle(Theme.textDim)
+                        .multilineTextAlignment(.center)
+                        .padding(16)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-            if let img = NSImage(contentsOf: url) {
-                Image(nsImage: img).resizable().scaledToFit()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                Text("The image file is missing:\n\(url.path)").foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+        } footerLeading: {
+            Button("Open in Preview") { NSWorkspace.shared.open(url) }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
         }
-        .padding(14)
         .frame(minWidth: 520, idealWidth: 820, minHeight: 380, idealHeight: 620)
     }
 }

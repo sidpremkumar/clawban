@@ -77,7 +77,7 @@ struct MateMessageBoard: View {
                         if messages.isEmpty {
                             Text("Nothing on the message board yet. Each mission's mate posts here when the board's captain "
                                  + "should know something, and the board's captain writes back to them here.")
-                                .uiFont(size: 11.5).foregroundStyle(Theme.textFaint)
+                                .dsFont(.body).foregroundStyle(Theme.textFaint)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         if hidden > 0 {
@@ -86,7 +86,7 @@ struct MateMessageBoard: View {
                                 DispatchQueue.main.async { proxy.scrollTo(anchor, anchor: .top) }
                             } label: {
                                 Label("Show earlier messages (\(hidden) hidden)", systemImage: "chevron.up")
-                                    .uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textDim)
+                                    .dsFont(.mono).foregroundStyle(Theme.textDim)
                                     .frame(maxWidth: .infinity).padding(.vertical, 5)
                                     .contentShape(Rectangle())
                             }
@@ -125,13 +125,14 @@ private struct MateMessageBoardComposer: View {
     @State private var recipientID = MateBoardPost.boardID
     @State private var sending = false
     @State private var error: String?
+    @FocusState private var draftFocused: Bool
 
     var body: some View {
         let recipients = MateBoardPost.recipients(board: board)
         let chosen = recipients.first { $0.id == recipientID } ?? recipients.first
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text("To").uiFont(size: 11).foregroundStyle(Theme.textFaint)
+                Text("To").dsFont(.meta).foregroundStyle(Theme.textFaint)
                 Picker("", selection: Binding(get: { chosen?.id ?? MateBoardPost.boardID }, set: { recipientID = $0 })) {
                     ForEach(recipients) { r in
                         Text(r.missionID == nil ? r.label : "Mission: \(r.label)").tag(r.id)
@@ -144,14 +145,21 @@ private struct MateMessageBoardComposer: View {
             HStack(alignment: .bottom, spacing: 6) {
                 TextField(chosen.map { "Write to the \($0.missionID == nil ? "board's captain" : "mate of \"\($0.label)\"")…" }
                           ?? "No one to write to", text: $draft, axis: .vertical)
-                    .textFieldStyle(.roundedBorder).uiFont(size: 12).lineLimit(1...5)
+                    .textFieldStyle(.plain).dsFont(.body).lineLimit(1...5)
+                    .focused($draftFocused)
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.Radius.md)
+                            .strokeBorder(draftFocused ? Theme.focusRing : Theme.hairlineStrong, lineWidth: 1)
+                    )
                     .onSubmit { post(to: chosen) }
                 Button("Send") { post(to: chosen) }
-                    .buttonStyle(CardButtonStyle(prominent: true))
+                    .buttonStyle(ActionButtonStyle(tier: .primary))
                     .disabled(sending || chosen == nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if let error {
-                Text(error).uiFont(size: 11).foregroundStyle(Theme.amber).lineLimit(3)
+                Text(error).dsFont(.meta).foregroundStyle(Theme.amberText).lineLimit(3)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
@@ -178,30 +186,31 @@ private struct MateMessageRow: View {
     var missionTitle: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 5) {
                 Text(MateBoardPost.shortName(message.from, tagged: missionTitle != nil))
                     .foregroundStyle(message.from == MateMessage.user ? Theme.accent : Theme.text)
-                Image(systemName: "arrow.right").uiFont(size: 8.5).foregroundStyle(Theme.textFaint)
+                Image(systemName: "arrow.right").dsFont(.micro).foregroundStyle(Theme.textFaint)
                 Text(MateBoardPost.shortName(message.to, tagged: missionTitle != nil)).foregroundStyle(Theme.textDim)
                 if let missionTitle {
-                    Text(missionTitle).uiFont(size: 10, weight: .medium).foregroundStyle(Theme.textDim)
+                    Text(missionTitle).dsFont(.micro).foregroundStyle(Theme.textDim)
                         .lineLimit(1).truncationMode(.tail)
                         .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.cardHover))
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.cardHover))
                 }
                 Spacer(minLength: 4)
                 Text(message.createdAt.formatted(.relative(presentation: .named)))
-                    .uiFont(size: 10).foregroundStyle(Theme.textFaint).fixedSize()
+                    .dsFont(.mono).foregroundStyle(Theme.textFaint).fixedSize()
                     .help(message.createdAt.formatted(date: .abbreviated, time: .shortened))
             }
-            .uiFont(size: 11, weight: .semibold)
+            .dsFont(.meta, weight: .semibold)
             .lineLimit(1)
-            Text(message.text).uiFont(size: 12).foregroundStyle(Theme.text)
+            Text(message.text).dsFont(.body).foregroundStyle(Theme.text)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
     }
 }

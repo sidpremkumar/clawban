@@ -49,9 +49,20 @@ struct InboxTray: View, Equatable {
     var maxHeight: CGFloat
 
     @Environment(AppStore.self) private var store
+    @Environment(\.uiTextScale) private var textScale
     @State private var expanded = false
     @State private var showResolved = false
     @State private var contentHeight: CGFloat = 0
+
+    static let collapsedBarBaseHeight: CGFloat = 28
+
+    static func collapsedBarHeight(scale: Double = 1) -> CGFloat {
+        UIZoom.scaled(collapsedBarBaseHeight, by: scale)
+    }
+
+    static func hasBlockingItems(_ items: [InboxItem], waitingCount: Int, awaitingMateReview: Bool = false) -> Bool {
+        waitingCount > 0 || split(items, awaitingMateReview: awaitingMateReview).needYou > 0
+    }
 
     nonisolated static func == (a: InboxTray, b: InboxTray) -> Bool {
         a.boardID == b.boardID && a.open == b.open && a.resolved == b.resolved && a.maxHeight == b.maxHeight
@@ -126,12 +137,14 @@ struct InboxTray: View, Equatable {
             } else if hasResolved {
                 Button { expanded.toggle() } label: {
                     HStack(spacing: 5) {
-                        Image(systemName: expanded ? "chevron.down" : "chevron.right").uiFont(size: 8, weight: .semibold)
+                        Image(systemName: expanded ? "chevron.down" : "chevron.right").dsFont(.micro)
                         Text(expanded ? "Hide resolved" : "Show resolved")
                         Spacer(minLength: 0)
                     }
-                    .uiFont(size: 10).foregroundStyle(Theme.textFaint)
-                    .padding(.horizontal, 12).padding(.vertical, 4).contentShape(Rectangle())
+                    .dsFont(.meta).foregroundStyle(Theme.textFaint)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: Self.collapsedBarHeight(scale: textScale))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -163,17 +176,22 @@ struct InboxTray: View, Equatable {
     }
 
     private func bar(_ text: String) -> some View {
-        Button { withAnimation(Theme.snappy) { expanded.toggle() } } label: {
+        let blocking = Self.hasBlockingItems(open, waitingCount: waiting.count, awaitingMateReview: awaitingMateReview)
+        return Button { withAnimation(Theme.snappy) { expanded.toggle() } } label: {
             HStack(spacing: 6) {
                 Image(systemName: waiting.isEmpty ? "bell.fill" : "hand.raised.fill")
-                    .uiFont(size: 10)
-                    .foregroundStyle(waiting.isEmpty && Self.split(open, awaitingMateReview: awaitingMateReview).needYou == 0 ? Theme.textDim : Theme.amber)
-                Text(text).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.text)
+                    .dsFont(.micro)
+                    .foregroundStyle(blocking ? Theme.amberText : Theme.textDim)
+                Text(text)
+                    .dsFont(.meta, weight: blocking ? .semibold : .medium, tabular: true)
+                    .foregroundStyle(blocking ? Theme.text : Theme.textDim)
                 Spacer(minLength: 0)
                 Image(systemName: expanded ? "chevron.down" : "chevron.up")
-                    .uiFont(size: 9, weight: .semibold).foregroundStyle(Theme.textDim)
+                    .dsFont(.micro).foregroundStyle(blocking ? Theme.amberText : Theme.textDim)
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
+            .padding(.horizontal, 12)
+            .frame(minHeight: Self.collapsedBarHeight(scale: textScale))
+            .background(blocking ? Theme.amber.opacity(Theme.isDark ? 0.10 : 0.08) : Color.clear)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -184,22 +202,22 @@ struct InboxTray: View, Equatable {
         VStack(alignment: .leading, spacing: 4) {
             Button { withAnimation(Theme.snappy) { showResolved.toggle() } } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: showResolved ? "chevron.down" : "chevron.right").uiFont(size: 8, weight: .semibold)
+                    Image(systemName: showResolved ? "chevron.down" : "chevron.right").dsFont(.micro)
                     Text(showResolved ? "Hide resolved" : "Show resolved")
                     Spacer(minLength: 0)
                 }
-                .uiFont(size: 10).foregroundStyle(Theme.textFaint).contentShape(Rectangle())
+                .dsFont(.meta).foregroundStyle(Theme.textFaint).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             if showResolved {
                 ForEach(recent) { item in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Image(systemName: "checkmark").uiFont(size: 8, weight: .bold).foregroundStyle(Theme.green)
+                        Image(systemName: "checkmark").dsFont(.micro).foregroundStyle(Theme.green)
                         Text(item.displaySummary).lineLimit(1).foregroundStyle(Theme.textDim)
                         Text(item.resolution ?? "").lineLimit(1).foregroundStyle(Theme.textFaint)
                         Spacer(minLength: 0)
                     }
-                    .uiFont(size: 10)
+                    .dsFont(.meta)
                 }
             }
         }
@@ -219,6 +237,7 @@ struct InboxRow: View {
     @State private var reply = ""
     @State private var busy = false
     @State private var error: String?
+    @FocusState private var replyFocused: Bool
 
     private var send: InboxActions.Send {
         let store = store
@@ -241,22 +260,25 @@ struct InboxRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             header
             if let html = item.html, !html.isEmpty { InboxHTMLCard(html: html, key: item.id) }
             if showMessage { message }
             if !item.choices.isEmpty { options }
             replyField
-            HStack(spacing: 8) {
+            FlowLayout(spacing: 6) {
                 Button("Dismiss") { run { try await InboxActions.dismiss(item, boardID: boardID, store: store, send: send) } }
+                    .fixedSize()
                 Button("Discuss with captain") {
                     run {
                         try await InboxActions.discuss(item, boardID: boardID, store: store, send: send)
                         onDiscussed()
                     }
                 }
+                .fixedSize()
                 if let card = linkedAgentCard, card.agent?.canChat == true {
                     Button { store.openAgentChat(cardID: card.id) } label: { Label("Open agent chat", systemImage: "bubble.left") }
+                        .fixedSize()
                         .help("Show the card's agent chat here")
                 }
                 if let board = store.board(boardID), let minion = board.minion,
@@ -265,22 +287,21 @@ struct InboxRow: View {
                         let fallback = Self.minionLink(board)
                         Task { @MainActor in _ = await AgentOpener.open(mate: minion, fallbackLink: fallback, store: store) }
                     } label: { AgentOpenLabel(runtime: minion.effectiveRuntime, text: "Open minion") }
+                    .fixedSize()
                     .help(minion.effectiveRuntime == .rex ? "Open the minion's pane in Rex" : "Open the minion's thread in T3 Code")
                 }
-                Spacer(minLength: 0)
                 if busy { ProgressView().controlSize(.mini) }
             }
-            .buttonStyle(CardButtonStyle())
-            .uiFont(size: 10)
+            .buttonStyle(ActionButtonStyle(tier: .secondary))
             .disabled(busy)
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .uiFont(size: 10).foregroundStyle(Theme.amber).lineLimit(2)
+                    .dsFont(.meta).foregroundStyle(Theme.amberText).lineLimit(2)
             }
         }
-        .padding(8)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
+        .padding(10)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
     }
 
     /// The minion's stored link, else its thread id on the captain's link (same T3 environment).
@@ -297,25 +318,25 @@ struct InboxRow: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Image(systemName: item.kind.symbol).uiFont(size: 10)
-                    .foregroundStyle(item.kind.needsUser && !pendingMateReview ? Theme.amber : Theme.textDim)
+                Image(systemName: item.kind.symbol).dsFont(.meta)
+                    .foregroundStyle(item.kind.needsUser && !pendingMateReview ? Theme.amberText : Theme.textDim)
                     .help(item.kind.label)
-                Text(item.displaySummary).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.text)
+                Text(item.displaySummary).dsFont(.body, weight: .medium).foregroundStyle(Theme.text)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
-                Text(InboxActions.age(of: item, now: .now)).uiFont(size: 10).foregroundStyle(Theme.textFaint)
+                Text(InboxActions.age(of: item, now: .now)).dsFont(.mono).foregroundStyle(Theme.textFaint)
             }
             HStack(spacing: 8) {
                 if let id = item.linkedCardID, let card = store.card(id) { cardChip(card) }
                 if hasMessage {
                     Button { withAnimation(Theme.snappy) { showMessage.toggle() } } label: {
                         HStack(spacing: 3) {
-                            Image(systemName: showMessage ? "chevron.down" : "chevron.right").uiFont(size: 8, weight: .semibold)
+                            Image(systemName: showMessage ? "chevron.down" : "chevron.right").dsFont(.micro)
                             Text(showMessage ? "Hide message" : "Full message")
                         }
-                        .uiFont(size: 10).foregroundStyle(Theme.textDim)
+                        .dsFont(.meta).foregroundStyle(Theme.textDim)
                     }
                     .buttonStyle(.plain)
                 }
@@ -336,9 +357,10 @@ struct InboxRow: View {
             if !Navigator.mentionIfCommandHeld(url) { _ = Navigator.handle(url) }
         } label: {
             Label(InboxActions.label(card), systemImage: "rectangle.on.rectangle")
-                .uiFont(size: 10).lineLimit(1)
+                .dsFont(.mono).lineLimit(1)
                 .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Theme.cyan.opacity(0.12), in: Capsule())
+                .background(Theme.cyan.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.cyan.opacity(0.30), lineWidth: 0.5))
                 .foregroundStyle(Theme.cyan)
         }
         .buttonStyle(.plain)
@@ -349,14 +371,15 @@ struct InboxRow: View {
         MarkdownMessageText(text: item.detail)
             .tint(Theme.cyan)
             .environment(\.openURL, OpenURLAction { ChatLinks.open($0) })
-            .opacity(0.9)
-            .padding(6)
+            .opacity(0.92)
+            .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.textFaint.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+            .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
     }
 
     private var options: some View {
-        FlowLayout(spacing: 5) {
+        FlowLayout(spacing: 6) {
             ForEach(Array(item.choices.enumerated()), id: \.offset) { i, option in
                 let picked = item.pick == i
                 Button {
@@ -364,12 +387,14 @@ struct InboxRow: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text(option.label)
-                        if picked { Text("← pick").foregroundStyle(Theme.accent) }
+                        if picked { Text("← pick").dsFont(.micro).foregroundStyle(Theme.accent) }
                     }
-                    .uiFont(size: 10, weight: picked ? .semibold : .regular)
-                    .padding(.horizontal, 8).padding(.vertical, 3)
-                    .background(picked ? Theme.accent.opacity(0.22) : Theme.cardHover, in: Capsule())
-                    .overlay(Capsule().strokeBorder(picked ? Theme.accent : Theme.hairlineStrong, lineWidth: 0.75))
+                    .dsFont(.meta, weight: picked ? .semibold : .medium)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(picked ? Theme.accent.opacity(Theme.isDark ? 0.16 : 0.12) : Theme.cardHover,
+                                in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.md)
+                        .strokeBorder(picked ? Theme.accent.opacity(0.55) : Theme.hairlineStrong, lineWidth: 1))
                     .foregroundStyle(Theme.text)
                 }
                 .buttonStyle(.plain)
@@ -382,14 +407,16 @@ struct InboxRow: View {
     private var replyField: some View {
         HStack(spacing: 6) {
             TextField("Reply to the minion", text: $reply)
-                .textFieldStyle(.plain).uiFont(size: 11)
-                .padding(.horizontal, 7).padding(.vertical, 4)
-                .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                .textFieldStyle(.plain).dsFont(.body)
+                .focused($replyFocused)
+                .padding(.horizontal, 8).padding(.vertical, 5)
+                .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md)
+                    .strokeBorder(replyFocused ? Theme.focusRing : Theme.hairlineStrong, lineWidth: 1))
                 .onSubmit(sendReply)
                 .disabled(busy)
             Button("Send", action: sendReply)
-                .buttonStyle(CardButtonStyle()).uiFont(size: 10)
+                .buttonStyle(ActionButtonStyle(tier: .primary))
                 .disabled(busy || reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }
@@ -424,11 +451,11 @@ struct WaitingAgentRow: View {
     @State private var answering = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: agent.kind?.symbol ?? "hand.raised.fill")
-                    .uiFont(size: 10.5).foregroundStyle(Theme.amber)
-                VStack(alignment: .leading, spacing: 1) {
+                    .dsFont(.meta, weight: .semibold).foregroundStyle(Theme.amberText)
+                VStack(alignment: .leading, spacing: 2) {
                     Button {
                         // On the Bridge the card may be on another board than the one selected.
                         if let boardID = store.card(agent.cardID)?.boardID, boardID != store.selectedBoardID {
@@ -436,13 +463,13 @@ struct WaitingAgentRow: View {
                         }
                         store.selectedCardID = agent.cardID
                     } label: {
-                        Text(agent.cardTitle).uiFont(size: 11.5, weight: .semibold).foregroundStyle(Theme.text)
+                        Text(agent.cardTitle).dsFont(.body, weight: .semibold).foregroundStyle(Theme.text)
                             .lineLimit(1)
                     }
                     .buttonStyle(.plain)
                     .help("Show the card")
                     Text((agent.kind?.headline ?? "Waiting for you") + " · " + agent.title)
-                        .uiFont(size: 11).foregroundStyle(Theme.textDim).lineLimit(2)
+                        .dsFont(.meta).foregroundStyle(Theme.textDim).lineLimit(2)
                 }
                 Spacer(minLength: 4)
                 if agent.runtime == .rex {
@@ -454,12 +481,12 @@ struct WaitingAgentRow: View {
                             }
                         }
                     } label: { AgentOpenLabel(runtime: .rex) }
-                    .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                    .buttonStyle(ActionButtonStyle(tier: .primary, tint: Theme.amber))
                     .disabled(agent.rex == nil)
                     .accessibilityLabel("Open waiting agent in Rex")
                 } else {
                     Button(answering ? "Hide" : "Answer") { withAnimation(Theme.snappy) { answering.toggle() } }
-                        .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: !answering))
+                        .buttonStyle(ActionButtonStyle(tier: answering ? .secondary : .primary, tint: answering ? nil : Theme.amber))
                 }
             }
             if answering, agent.runtime == .t3 {
@@ -467,9 +494,14 @@ struct WaitingAgentRow: View {
                                    onAnswered: { Task { await agents.refresh(cardID: agent.cardID) } })
             }
         }
-        .padding(8)
-        .background(Theme.amber.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.amber.opacity(0.35), lineWidth: 0.75))
+        .padding(10)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.lg)
+                .fill(Theme.amber.opacity(Theme.isDark ? 0.05 : 0.04))
+                .allowsHitTesting(false)
+        )
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.amber.opacity(0.35), lineWidth: 1))
     }
 }
 
@@ -525,17 +557,20 @@ struct InboxPage: View {
         return HStack(spacing: 4) {
             ForEach(Page.allCases, id: \.self) { p in
                 let count = p == .inbox ? needs : posts
+                let selected = page == p
                 Button { withAnimation(Theme.snappy) { page = p } } label: {
                     HStack(spacing: 5) {
                         Text(p == .inbox ? "Needs you" : "Message board")
                         if count > 0 {
-                            Text("\(count)").monospacedDigit().foregroundStyle(Theme.textFaint)
+                            Text("\(count)").dsFont(.mono).foregroundStyle(Theme.textFaint)
                         }
                     }
-                    .uiFont(size: 11.5, weight: page == p ? .semibold : .regular)
-                    .foregroundStyle(page == p ? Theme.text : Theme.textDim)
+                    .dsFont(.meta, weight: selected ? .semibold : .medium)
+                    .foregroundStyle(selected ? Theme.text : Theme.textDim)
                     .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(page == p ? Theme.cardHover : Color.clear))
+                    .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(selected ? Theme.selectionFill : Color.clear))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.md)
+                        .strokeBorder(selected ? Theme.selectionBorder : .clear, lineWidth: 1))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -596,11 +631,9 @@ struct InboxPage: View {
                                         @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: symbol).uiFont(size: 10).foregroundStyle(tint)
-                Text(title.uppercased()).uiFont(size: 10, weight: .semibold).tracking(0.6).foregroundStyle(Theme.textDim)
-                Text("\(count)").uiFont(size: 10, weight: .semibold).monospacedDigit()
-                    .padding(.horizontal, 6).padding(.vertical, 1)
-                    .background(tint.opacity(0.18), in: Capsule()).foregroundStyle(tint)
+                Image(systemName: symbol).dsFont(.micro).foregroundStyle(tint)
+                Text(title.uppercased()).dsFont(.micro).tracking(0.6).foregroundStyle(Theme.textDim)
+                MonoBadge(text: "\(count)", tint: tint)
                 Spacer(minLength: 0)
             }
             content()
@@ -611,11 +644,11 @@ struct InboxPage: View {
         VStack(alignment: .leading, spacing: 6) {
             Button { withAnimation(Theme.snappy) { showResolved.toggle() } } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "checkmark.circle").uiFont(size: 10).foregroundStyle(Theme.green)
-                    Text("RESOLVED").uiFont(size: 10, weight: .semibold).tracking(0.6).foregroundStyle(Theme.textDim)
-                    Text("\(recent.count)").uiFont(size: 10).monospacedDigit().foregroundStyle(Theme.textFaint)
+                    Image(systemName: "checkmark.circle").dsFont(.micro).foregroundStyle(Theme.green)
+                    Text("RESOLVED").dsFont(.micro).tracking(0.6).foregroundStyle(Theme.textDim)
+                    Text("\(recent.count)").dsFont(.mono).foregroundStyle(Theme.textFaint)
                     Image(systemName: showResolved ? "chevron.down" : "chevron.right")
-                        .uiFont(size: 8, weight: .semibold).foregroundStyle(Theme.textFaint)
+                        .dsFont(.micro).foregroundStyle(Theme.textFaint)
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
@@ -626,18 +659,18 @@ struct InboxPage: View {
                     ForEach(Array(recent.enumerated()), id: \.element.id) { i, item in
                         if i > 0 { Rectangle().fill(Theme.hairline).frame(height: 1) }
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Image(systemName: "checkmark").uiFont(size: 9, weight: .bold).foregroundStyle(Theme.green)
-                            Text(item.displaySummary).lineLimit(1).foregroundStyle(Theme.text.opacity(0.8))
+                            Image(systemName: "checkmark").dsFont(.micro).foregroundStyle(Theme.green)
+                            Text(item.displaySummary).lineLimit(1).foregroundStyle(Theme.text.opacity(0.85))
                             Spacer(minLength: 8)
                             Text(item.resolution ?? "").lineLimit(1).foregroundStyle(Theme.textFaint)
                                 .frame(maxWidth: 180, alignment: .trailing)
                         }
-                        .uiFont(size: 11)
+                        .dsFont(.meta)
                         .padding(.horizontal, 10).padding(.vertical, 7)
                     }
                 }
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
             }
         }
     }
@@ -647,12 +680,12 @@ struct InboxPage: View {
             VStack(spacing: 10) {
                 Spacer(minLength: 60)
                 ZStack {
-                    Circle().fill(Theme.green.opacity(0.12)).frame(width: 56, height: 56)
-                    Image(systemName: "tray").uiFont(size: 24).foregroundStyle(Theme.green)
+                    RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.green.opacity(0.12)).frame(width: 48, height: 48)
+                    Image(systemName: "tray").uiFont(size: 22).foregroundStyle(Theme.green)
                 }
-                Text("Inbox zero").uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
+                Text("Inbox zero").dsFont(.title).foregroundStyle(Theme.text)
                 Text("Nothing is waiting on you. Decisions and actions the minion brings, and agents blocked on an answer, show up here.")
-                    .uiFont(.callout).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+                    .dsFont(.body).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
                     .frame(maxWidth: 320)
                 if !recent.isEmpty {
                     resolved(recent).frame(maxWidth: 560).padding(.top, 20).padding(.horizontal, 14)

@@ -389,19 +389,19 @@ struct ChatMarkdownImageView: View {
                         .resizable()
                         .scaledToFit()
                         .frame(maxWidth: min(shown.size.width, maxWidth), maxHeight: maxHeight, alignment: .leading)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+                        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .help(image.alt.isEmpty ? "Click to view full size" : "\(image.alt) — click to view full size")
                 .accessibilityLabel(accessibleTitle)
             } else if failedFor == image {
                 Label(image.alt.isEmpty ? "Image unavailable" : image.alt, systemImage: "photo.badge.exclamationmark")
-                    .uiFont(.caption)
+                    .dsFont(.meta)
                     .foregroundStyle(Theme.textFaint)
                     .help(sourceDescription)
             } else {
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: DS.Radius.md)
                     .fill(Theme.card)
                     .frame(width: min(220, maxWidth), height: min(120, maxHeight))
                     .overlay(ProgressView().controlSize(.small))
@@ -446,7 +446,7 @@ struct CodeBlockView: View {
         VStack(alignment: .leading, spacing: 0) {
             if let language {
                 Text(language)
-                    .uiFont(size: 10.5, weight: .medium, design: .monospaced)
+                    .dsFont(.mono)
                     .foregroundStyle(Theme.textFaint)
                     .padding(.horizontal, 10)
                     .padding(.top, 6)
@@ -463,8 +463,8 @@ struct CodeBlockView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+        .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
         .overlay(alignment: .topTrailing) {
             Button {
                 NSPasteboard.general.clearContents()
@@ -473,10 +473,11 @@ struct CodeBlockView: View {
                 Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
             } label: {
                 Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
-                    .uiFont(size: 10, weight: .medium)
+                    .dsFont(.micro)
                     .foregroundStyle(copied ? Theme.green : Theme.textDim)
                     .padding(.horizontal, 6).padding(.vertical, 3)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 5))
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.hairline, lineWidth: 1))
             }
             .buttonStyle(.plain)
             .padding(5)
@@ -509,8 +510,8 @@ struct MarkdownTableView: View {
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
     }
 
     private func cell(_ s: String, row: Int, column: Int) -> some View {
@@ -538,16 +539,16 @@ struct MarkdownTableView: View {
                alignment: align == .center ? .top : align == .trailing ? .topTrailing : .topLeading)
         .background(row == 0 ? Theme.ink.opacity(0.04) : .clear)
         .overlay(alignment: .top) {
-            if row > 0 { Rectangle().fill(row == 1 ? Theme.hairlineStrong : Theme.hairline).frame(height: 0.75) }
+            if row > 0 { Rectangle().fill(row == 1 ? Theme.hairlineStrong : Theme.hairline).frame(height: 1) }
         }
         .overlay(alignment: .leading) {
-            if column > 0 { Rectangle().fill(Theme.hairline).frame(width: 0.75) }
+            if column > 0 { Rectangle().fill(Theme.hairline).frame(width: 1) }
         }
     }
 
     private func cellText(_ s: String, row: Int, align: MarkdownTable.Alignment) -> some View {
-        InlineMarkdown.text(s, size: 12.5 * textScale, pr: prSource)
-            .uiFont(size: 12.5, weight: row == 0 ? .semibold : .regular)
+        InlineMarkdown.text(s, size: DS.TypeRole.body.pointSize * textScale, pr: prSource)
+            .dsFont(.body, weight: row == 0 ? .semibold : .regular)
             .foregroundStyle(Theme.text)
             .multilineTextAlignment(align == .center ? .center : align == .trailing ? .trailing : .leading)
             .prHoverCard()

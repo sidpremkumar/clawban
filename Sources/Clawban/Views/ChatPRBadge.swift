@@ -76,13 +76,17 @@ enum ChatPRBadge {
             // The link and its icon carry the PR's URL so hovering either finds it (see `prHoverCard`).
             let mark = PRLinkAttribute(url: url)
             var label = AttributedString(out[range])
+            let rawBare = isBareReference(String(label.characters))
             // A bare #number says little: show the start of the title, and the card gives the number and all of it.
-            if isBareReference(String(label.characters)), let title = source.details(url)?.title, !title.isEmpty,
+            if rawBare, let title = source.details(url)?.title, !title.isEmpty,
                let attributes = label.runs.first?.attributes {
                 label = AttributedString(shortTitle(title), attributes: attributes)
             }
+            let labelText: Text = rawBare && isBareReference(String(label.characters))
+                ? Text(label).font(.system(size: size * 0.92, weight: .medium, design: .monospaced).monospacedDigit())
+                : Text(label)
             result = result + Text(AttributedString(out[from..<range.lowerBound]))
-                + Text(label).customAttribute(mark)
+                + labelText.customAttribute(mark)
                 + Text(" ").customAttribute(mark)
                 + Text(Image(systemName: symbol)).font(.system(size: size * 0.9, weight: .semibold)).foregroundColor(color)
                     .customAttribute(mark)
@@ -96,7 +100,7 @@ enum ChatPRBadge {
         case .open: ("arrow.triangle.pull", Theme.green)
         case .draft: ("arrow.triangle.pull", Theme.textDim)
         case .merged: ("arrow.triangle.merge", Theme.purple)
-        case .closed: ("xmark.circle", Theme.red)
+        case .closed: ("xmark.circle", Theme.redText)
         case .unknown: ("questionmark.circle", Theme.textDim)
         }
     }
