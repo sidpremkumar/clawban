@@ -20,3 +20,6 @@ pub mod secrets;
 pub mod subtask;
 pub mod time;
 pub mod yard;
+
+#[cfg(test)]
+mod no_io_tests;

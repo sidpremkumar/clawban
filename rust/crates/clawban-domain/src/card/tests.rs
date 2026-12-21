@@ -1,0 +1,443 @@
+use super::agent::*;
+use super::automation::AutomationAction;
+use super::loop_guard::*;
+use super::needs_you::{NeedsYou, failure_summary};
+use super::title::*;
+use super::*;
+use crate::board::Board;
+use crate::board::column::ColumnRole;
+use crate::board::fixtures::*;
+use crate::coordinator::nudge;
+use crate::inbox::InboxKind;
+use crate::pr::{PrChecks, PrDetails, PrReview, PrState};
+use crate::time::Span;
+
+// ThreadTitleTests
+
+#[test]
+fn prefix_any_board_name() {
+    assert_eq!(prefixed("Fix login", "Work"), "[🦞 Work] Fix login");
+    assert_eq!(
+        prefixed("Fix login", "  My   🚀 board\n"),
+        "[🦞 My 🚀 board] Fix login"
+    );
+    assert_eq!(
+        prefixed("Fix login", "[Eng] team"),
+        "[🦞 (Eng) team] Fix login"
+    );
+    assert_eq!(prefixed("Fix login", "a]b"), "[🦞 a)b] Fix login");
+    assert_eq!(prefixed("Fix login", "   "), "[🦞 Clawban] Fix login");
+    for board in ["Work", "[Eng] team", "a]b", "🦞", "x [🦞 y]"] {
+        let title = prefixed("Fix [it] now", board);
+        assert!(is_prefixed(&title), "{title}");
+        assert_eq!(stripped(&title), "Fix [it] now", "{title}");
+    }
+}
+
+#[test]
+fn prefix_is_idempotent_and_replaces_other_marks() {
+    let once = prefixed("Ship it", "[Eng]");
+    assert_eq!(prefixed(&once, "[Eng]"), once);
+    assert_eq!(prefixed("[🦞 Old] Ship it", "New"), "[🦞 New] Ship it");
+    assert_eq!(stripped("[🦞 A] [🦞 B] Ship it"), "Ship it");
+}
+
+#[test]
+fn strip_unprefixed_is_no_op() {
+    for title in ["Ship it", "[WIP] Ship it", "🦞 Ship it"] {
+        assert_eq!(stripped(title), title);
+    }
+    assert!(!is_prefixed("[WIP] Ship it"));
+}
+
+#[test]
+fn strip_drops_markdown_heading() {
+    assert_eq!(stripped("# Fix login"), "Fix login");
+    assert_eq!(stripped("[🦞 Misc] ## Fix login"), "Fix login");
+    assert_eq!(prefixed("# Fix login", "Misc"), "[🦞 Misc] Fix login");
+    assert_eq!(stripped("#123 crash"), "#123 crash");
+}
+
+#[test]
+fn old_card_agent_json_decodes() {
+    let json = r#"{"threadID":"t-1","status":"running","pendingRequestCount":0,"pullRequests":[],
+        "startedAt":"2001-01-01T00:00:00Z","threadTitle":"Old"}"#;
+    let agent: CardAgent = serde_json::from_str(json).unwrap();
+    assert_eq!(agent.thread_id, "t-1".into());
+    let again = serde_json::to_string(&agent).unwrap();
+    assert!(
+        !again.contains("titleBaseline"),
+        "nothing was made up for the missing fields: {again}"
+    );
+}
+
+#[test]
+fn followed_title_ignores_mark() {
+    let follow = |card, last, thread| followed_title(card, last, Some(thread));
+    let marked = "[🦞 Work] Fix login";
+    assert_eq!(
+        follow("Fix login", Some("Fix login"), marked),
+        None,
+        "adding the mark isn't a rename"
+    );
+    assert_eq!(follow("Fix login", Some(marked), marked), None);
+    let renamed = follow("Fix login", Some(marked), "[🦞 Work] Fix login redirect");
+    assert_eq!(
+        renamed.as_deref(),
+        Some("Fix login redirect"),
+        "the card follows, without the mark"
+    );
+    assert_eq!(
+        follow("fix it", None, "[🦞 Work] Fix it properly").as_deref(),
+        Some("Fix it properly")
+    );
+    assert_eq!(
+        follow("Mine", Some(marked), "[🦞 Work] Other"),
+        None,
+        "a card the user renamed stops following"
+    );
+}
+
+// CardLoopGuardTests
+
+#[test]
+fn failure_classifier_detects_environmental_and_loop_kinds() {
+    use LoopKind::{AuthExpired, BadArgs, CiLoop, MissingExe, SteerLoop};
+    let cases = [
+        (
+            "Please run `gh auth login` to refresh",
+            SteerLoop,
+            AuthExpired,
+        ),
+        ("HTTP 401 Unauthorized from GitHub API", CiLoop, AuthExpired),
+        ("OAuth token expired for workspace", SteerLoop, AuthExpired),
+        ("zsh: xcodegen: command not found", SteerLoop, MissingExe),
+        (
+            "env: node: No such file or directory",
+            SteerLoop,
+            MissingExe,
+        ),
+        ("Error: unknown flag: --foo", SteerLoop, BadArgs),
+        ("git: invalid option -- 'Z'", SteerLoop, BadArgs),
+        ("ios-tests failed on line 14012", CiLoop, CiLoop),
+        ("Unit test assertion failed", SteerLoop, SteerLoop),
+    ];
+    for (text, fallback, kind) in cases {
+        assert_eq!(LoopKind::classify(Some(text), fallback), kind, "{text}");
+    }
+    assert_eq!(LoopKind::classify(None, CiLoop), CiLoop);
+}
+
+fn failure<'a>(attempt: &'a str, text: &'a str) -> Failure<'a> {
+    Failure {
+        attempt,
+        text: Some(text),
+        fallback: LoopKind::CiLoop,
+        summary: None,
+    }
+}
+
+#[test]
+fn signature_normalization_collapses_volatile_tokens() {
+    let signature = |text| {
+        LoopState::after(None, failure("r", text), T0)
+            .state
+            .last_failure_signature
+            .unwrap()
+    };
+    let a = signature(
+        "2026-12-20T18:10:01Z Failed commit a1b2c3d4 in 4m12s for 12345678-1234-1234-1234-1234567890ab",
+    );
+    let b = signature(
+        "2026-12-20T19:45:59Z   Failed   commit f9e8d7c6 in 12.4s for abcdefab-cdef-abcd-efab-cdefabcdefab",
+    );
+    assert_eq!(a, b);
+    assert!(a.contains("failed commit"), "{a}");
+}
+
+#[test]
+fn nudger_suppressed_while_loop_paused() {
+    let mut board = project_board("Trailhead");
+    board.captain = captain("captain-thread-1");
+    let mut card = finished(&board, "Fix search filters", -1800);
+    card.column_id = board.column_for(ColumnRole::Review).unwrap().id;
+    assert!(nudge::coordinator_has_it(&card, board.with(&[]), T0));
+    assert!(nudge::due(&card, &board, T0).is_some());
+    let paused = LoopState {
+        kind: LoopKind::SteerLoop,
+        bounce_count: 3,
+        seen_attempt_keys: ["r1|e", "r2|e", "r3|e"].map(str::to_owned).to_vec(),
+        last_failure_signature: Some("e".into()),
+        paused_at: Some(T0),
+        inbox_item_id: None,
+        summary: Some("3 distinct failures".into()),
+    };
+    edit(&mut card, |a| a.loop_state = Some(paused));
+    assert!(!nudge::coordinator_has_it(&card, board.with(&[]), T0));
+    assert_eq!(nudge::due(&card, &board, T0), None);
+}
+
+#[test]
+fn backward_compatible_card_agent_decoding_without_loop_state() {
+    let json = r#"{"threadID":"legacy-thread","status":"completed","pendingRequestCount":0,"pullRequests":[],
+        "startedAt":"2001-01-01T00:00:00Z"}"#;
+    let agent: CardAgent = serde_json::from_str(json).unwrap();
+    assert_eq!(agent.loop_state, None);
+    assert!(!agent.is_loop_paused());
+}
+
+/// The rule behind the store's three-bounce tests.
+#[test]
+fn three_distinct_failures_trip_the_breaker_once() {
+    let one = LoopState::after(None, failure("aaa1111", "ci failed"), T0);
+    let again = LoopState::after(Some(&one.state), failure("aaa1111", "ci failed"), after(1));
+    assert_eq!(
+        (again.incremented, again.state.bounce_count),
+        (false, 1),
+        "the same attempt counts once"
+    );
+    let two = LoopState::after(Some(&one.state), failure("bbb2222", "ci failed"), after(2));
+    assert!(!two.state.is_paused());
+    let three = LoopState::after(Some(&two.state), failure("ccc3333", "ci failed"), after(3));
+    assert!(three.just_paused);
+    assert_eq!(three.state.badge_label(), "Loop paused · 3x CI");
+    let four = LoopState::after(
+        Some(&three.state),
+        failure("ddd4444", "ci failed"),
+        after(4),
+    );
+    assert!(!four.just_paused);
+    assert_eq!(four.state.paused_at, Some(after(3)));
+
+    let board = project_board("Trailhead");
+    let card = card_with(&board, "Fix search filters", AgentStatus::Completed);
+    let filed = three
+        .state
+        .inbox_item(item(InboxKind::Fyi, "", T0).id, &card, after(3));
+    assert_eq!(filed.kind, InboxKind::Action);
+    let inbox = [filed];
+    assert_eq!(
+        four.state.open_inbox_item(&card, &inbox),
+        Some(&inbox[0]),
+        "it isn't filed twice"
+    );
+}
+
+// QuietCardTests
+
+#[test]
+fn needs_you_matches_the_boards_own_rule() {
+    let board = project_board("B");
+    let mut asking = card_with(&board, "T", AgentStatus::Waiting);
+    edit(&mut asking, |a| a.pending_request_count = 1);
+    let mut done = card_with(&board, "T", AgentStatus::Failed);
+    done.column_id = board.column_for(ColumnRole::Done).unwrap().id;
+    let cards = [
+        card_in(&board, ColumnRole::InProgress, "T"),
+        card_with(&board, "T", AgentStatus::Running),
+        asking,
+        card_with(&board, "T", AgentStatus::Failed),
+        card_with(&board, "T", AgentStatus::Completed),
+        done,
+    ];
+    let on = board.with(&[]);
+    let shown = cards.each_ref().map(|c| NeedsYou::of(c, on, T0).is_some());
+    assert_eq!(shown, cards.each_ref().map(|c| on.needs_user(c, T0)));
+    assert_eq!(shown, [false, false, true, true, true, false]);
+}
+
+#[test]
+fn needs_you_says_what_the_agent_asked() {
+    let board = project_board("B");
+    let mut asking = card_with(&board, "T", AgentStatus::Waiting);
+    edit(&mut asking, |a| {
+        a.pending_request_count = 1;
+        a.waiting_kind = Some(RequestKind::Secret);
+        a.waiting_request = Some("MAPBOX_TOKEN".into());
+    });
+    let asked = NeedsYou::of(&asking, board.with(&[]), T0).unwrap();
+    assert_eq!(
+        (asked.headline.as_str(), asked.detail.as_deref()),
+        ("Needs a secret from you", Some("MAPBOX_TOKEN"))
+    );
+    let failed = NeedsYou::of(
+        &card_with(&board, "T", AgentStatus::Failed),
+        board.with(&[]),
+        T0,
+    )
+    .unwrap();
+    assert_eq!(
+        (failed.headline.as_str(), failed.detail),
+        ("Agent failed", None),
+        "said once, not twice"
+    );
+    assert_eq!(failure_summary(None), None);
+}
+
+#[test]
+fn details_line() {
+    let mut card = card_in(&project_board("B"), ColumnRole::InProgress, "T");
+    assert_eq!(card.details_line(None), "");
+    card.priority = Priority::High;
+    card.labels = ["feature", "large", "third"].map(str::to_owned).to_vec();
+    assert_eq!(card.details_line(None), "High · feature · large");
+}
+
+// RecentlyFinishedTests
+
+#[test]
+fn unread_finish_rules() {
+    let unread = |change: fn(&mut CardAgent)| {
+        let mut a = agent("t", AgentStatus::Completed);
+        a.last_finished_at = Some(after(-600));
+        change(&mut a);
+        a.has_unread_finish(T0)
+    };
+    assert!(!unread(|a| a.last_finished_at = None), "never finished");
+    assert!(unread(|_| {}), "never visited");
+    assert!(
+        unread(|a| a.last_visited_at = Some(after(-1200))),
+        "visited before it finished"
+    );
+    assert!(
+        unread(|a| a.last_visited_at = a.last_finished_at),
+        "T3 stamps a visit at the finish itself"
+    );
+    assert!(
+        unread(|a| a.last_visited_at = Some(after(-598))),
+        "still T3's own stamp"
+    );
+    assert!(
+        !unread(|a| a.last_visited_at = Some(after(-60))),
+        "opened in T3 since"
+    );
+    assert!(
+        !unread(|a| a.finish_acked_at = Some(after(-60))),
+        "marked read in Clawban"
+    );
+    assert!(
+        !unread(|a| a.last_finished_at = Some(after(-13 * 3600))),
+        "older than 12 hours"
+    );
+    assert!(
+        !unread(|a| a.status = AgentStatus::Running),
+        "running again"
+    );
+}
+
+// AssigneeTests
+
+#[test]
+fn old_store_files_decode() {
+    let link: LinearIssueLink =
+        serde_json::from_str(r#"{"issueID":"i","identifier":"ENG-1","url":"u"}"#).unwrap();
+    assert_eq!(link.assignee, None);
+}
+
+// ActivationRefreshTests
+
+fn with_prs(board: &Board, status: AgentStatus, prs: &[(u64, Option<PrState>)]) -> Card {
+    let mut card = card_with(board, "t", status);
+    edit(&mut card, |a| {
+        a.pull_requests = prs.iter().map(|(n, state)| pr(*n, *state)).collect()
+    });
+    card
+}
+
+#[test]
+fn debounce() {
+    use super::refresh::should_run;
+    assert!(should_run(T0, None, false));
+    assert!(!should_run(T0, None, true));
+    assert!(!should_run(T0, Some(after(-9)), false));
+    assert!(should_run(T0, Some(after(-10)), false));
+}
+
+#[test]
+fn agent_targets() {
+    let board = project_board("B");
+    let cards = [
+        card_with(&board, "a", AgentStatus::Completed),
+        card_in(&board, ColumnRole::InProgress, "b"),
+        card_with(&board, "c", AgentStatus::Missing),
+        card_with(&board, "d", AgentStatus::Running),
+    ];
+    assert_eq!(
+        super::refresh::agent_targets(&cards),
+        [cards[0].id, cards[3].id]
+    );
+}
+
+#[test]
+fn pr_targets_skip_finished_and_duplicates() {
+    use super::refresh::pr_targets;
+    let board = project_board("B");
+    let open = Some(PrState::Open);
+    let cards = [
+        with_prs(
+            &board,
+            AgentStatus::Completed,
+            &[(1, open), (2, Some(PrState::Merged))],
+        ),
+        with_prs(
+            &board,
+            AgentStatus::Running,
+            &[(1, open), (3, None), (4, Some(PrState::Closed))],
+        ),
+    ];
+    assert_eq!(
+        pr_targets(&cards, |_| None),
+        [pr(1, open).url, pr(3, None).url]
+    );
+    let mut merged = PrDetails::open(1, pr(1, open).url, "");
+    merged.state = PrState::Merged;
+    merged.review = PrReview::Approved;
+    merged.checks = PrChecks::Passing;
+    let fetched = |url: &str| (url == merged.url).then_some(&merged);
+    assert_eq!(
+        pr_targets(&cards, fetched),
+        [pr(3, None).url],
+        "fetched details win over the ref's stale state"
+    );
+}
+
+#[test]
+fn chunks_cap() {
+    let sizes = |n| {
+        vec![0; n]
+            .chunks(super::refresh::MAX_CONCURRENT)
+            .map(<[_]>::len)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sizes(9), [4, 4, 1]);
+    assert!(sizes(0).is_empty());
+}
+
+// Not in Swift's listed files
+
+#[test]
+fn hands_off_cards_allow_no_automation() {
+    let mut card = card_with(&project_board("B"), "t", AgentStatus::Completed);
+    assert!(AutomationAction::Nudge.is_allowed_on(Some(&card)));
+    card.hands_off = true;
+    assert!(!AutomationAction::Nudge.is_allowed_on(Some(&card)));
+}
+
+#[test]
+fn a_full_card_round_trips_through_json() {
+    let board = project_board("B");
+    let mut card = with_prs(
+        &board,
+        AgentStatus::Waiting,
+        &[(1, Some(PrState::Open)), (2, None)],
+    );
+    card.priority = Priority::Urgent;
+    card.linear = Some(issue("PLA-1"));
+    card.hands_off = true;
+    card.due_date = Some(T0 + Span::days(2));
+    edit(&mut card, |a| {
+        a.loop_state = Some(LoopState::after(None, failure("r", "boom"), T0).state)
+    });
+    let json = serde_json::to_string(&card).unwrap();
+    assert_eq!(serde_json::from_str::<Card>(&json).unwrap(), card);
+}
