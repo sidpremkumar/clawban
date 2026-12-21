@@ -439,7 +439,7 @@ final class MissionTests: XCTestCase {
         let (store, b, r, _, _) = planning(minion: minion)
         _ = await submit(r, stages: 3)
         let id = try XCTUnwrap(store.board(b.id)?.allMissions.first?.id)
-        XCTAssertNotNil(store.approveMission(id, boardID: b.id))
+        XCTAssertNotNil(store.approveMission(id, boardID: b.id, overridePendingReview: minion))
         store.updateMissions(boardID: b.id) { $0[0].autonomy = autonomy }
         let rec = Recorder()
         let monitor = AgentMonitor(store: store)

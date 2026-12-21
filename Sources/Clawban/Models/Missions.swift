@@ -141,7 +141,7 @@ enum StageStatus: String {
     }
 }
 
-enum MissionVerdict: String, Codable, CaseIterable {
+enum MissionVerdict: String, Codable, CaseIterable, Sendable {
     case pass, needsWork = "needs_work", blocked
 
     var label: String {
@@ -151,16 +151,152 @@ enum MissionVerdict: String, Codable, CaseIterable {
         case .blocked: "BLOCKED"
         }
     }
+
+    /// Severity rank used for max-severity rollup (`blocked > needsWork > pass`).
+    var severity: Int {
+        switch self {
+        case .pass: 0
+        case .needsWork: 1
+        case .blocked: 2
+        }
+    }
+
+    static func maxSeverity(_ a: MissionVerdict, _ b: MissionVerdict) -> MissionVerdict {
+        a.severity >= b.severity ? a : b
+    }
+}
+
+/// The five structured review lenses applied when vetting a mission plan before approval (S6).
+enum MissionReviewLens: String, Codable, Hashable, CaseIterable, Identifiable, Sendable {
+    case product, architecture, design, devex, security
+
+    var id: String { rawValue }
+
+    var shortLabel: String {
+        switch self {
+        case .product: "Product"
+        case .architecture: "Arch"
+        case .design: "Design"
+        case .devex: "DevEx"
+        case .security: "Security"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .product: "Product"
+        case .architecture: "Architecture"
+        case .design: "Design"
+        case .devex: "Developer experience"
+        case .security: "Security"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .product: "target"
+        case .architecture: "square.stack.3d.up"
+        case .design: "paintbrush"
+        case .devex: "wrench.and.screwdriver"
+        case .security: "shield.lefthalf.filled"
+        }
+    }
+}
+
+/// Verdict, summary, and findings for one lens of a structured 5-lens mission plan review.
+struct MissionLensVerdict: Codable, Hashable, Identifiable, Sendable {
+    var lens: MissionReviewLens
+    var verdict: MissionVerdict
+    var summary: String
+    var findings: [String] = []
+
+    var id: MissionReviewLens { lens }
+
+    init(lens: MissionReviewLens, verdict: MissionVerdict, summary: String, findings: [String] = []) {
+        self.lens = lens
+        self.verdict = verdict
+        self.summary = summary
+        self.findings = findings
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lens = try c.decode(MissionReviewLens.self, forKey: .lens)
+        verdict = try c.decode(MissionVerdict.self, forKey: .verdict)
+        summary = try c.decode(String.self, forKey: .summary)
+        findings = try c.decodeIfPresent([String].self, forKey: .findings) ?? []
+    }
 }
 
 /// The vet pass on a submitted plan: one read by a thread that didn't write it (the minion, when the board has one).
-struct MissionReview: Codable, Hashable {
+/// New structured 5-lens fields (`lenses`, `disagreements`, `planRevision`) are Optional so legacy flat reviews decode.
+struct MissionReview: Codable, Hashable, Sendable {
     var verdict: MissionVerdict
     var summary: String
     var findings: [String] = []
     /// "minion" or "mate".
     var by: String
     var at: Date = .now
+    /// Structured 5-lens verdicts (`product`, `architecture`, `design`, `devex`, `security`). Optional for legacy flat reviews.
+    var lenses: [MissionLensVerdict]? = nil
+    /// Explicit cross-lens tensions or tradeoffs surfaced during review (max 10). Optional for legacy flat reviews.
+    var disagreements: [String]? = nil
+    /// `Mission.planRevision` this review was written against. Optional for legacy flat reviews.
+    var planRevision: Int? = nil
+
+    init(
+        verdict: MissionVerdict,
+        summary: String,
+        findings: [String] = [],
+        by: String,
+        at: Date = .now,
+        lenses: [MissionLensVerdict]? = nil,
+        disagreements: [String]? = nil,
+        planRevision: Int? = nil
+    ) {
+        self.verdict = verdict
+        self.summary = summary
+        self.findings = findings
+        self.by = by
+        self.at = at
+        self.lenses = lenses
+        self.disagreements = disagreements
+        self.planRevision = planRevision
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        verdict = try c.decode(MissionVerdict.self, forKey: .verdict)
+        summary = try c.decode(String.self, forKey: .summary)
+        findings = try c.decodeIfPresent([String].self, forKey: .findings) ?? []
+        by = try c.decode(String.self, forKey: .by)
+        at = try c.decodeIfPresent(Date.self, forKey: .at) ?? .now
+        lenses = try c.decodeIfPresent([MissionLensVerdict].self, forKey: .lenses)
+        disagreements = try c.decodeIfPresent([String].self, forKey: .disagreements)
+        planRevision = try c.decodeIfPresent(Int.self, forKey: .planRevision)
+    }
+
+    /// Max-severity rollup (`blocked > needsWork > pass`) across the overall `verdict` and every lens verdict.
+    /// Never downgrades an overall `.blocked` verdict when individual lenses pass or need work.
+    var effectiveVerdict: MissionVerdict {
+        (lenses ?? []).reduce(verdict) { acc, item in
+            MissionVerdict.maxSeverity(acc, item.verdict)
+        }
+    }
+
+    var allLenses: [MissionLensVerdict] { lenses ?? [] }
+    var allDisagreements: [String] { disagreements ?? [] }
+
+    /// True when all 5 unique lenses are present.
+    var isStructuredFiveLens: Bool {
+        guard let lenses else { return false }
+        return lenses.count == MissionReviewLens.allCases.count
+            && Set(lenses.map(\.lens)) == Set(MissionReviewLens.allCases)
+    }
+
+    func lensVerdict(for lens: MissionReviewLens) -> MissionLensVerdict? {
+        lenses?.first { $0.lens == lens }
+    }
 }
 
 /// The two closing checks. They are checks, not PRs: read with fresh eyes, they never open, merge or push anything.
@@ -492,6 +628,8 @@ struct Mission: Codable, Hashable, Identifiable {
     var notes: String?
     /// The submitted plan: a short summary, then the stages that become cards on approval.
     var plan: String?
+    /// Monotonic plan submission revision, incremented on every `clawban_submit_plan`. Optional so older saved missions decode.
+    var planRevision: Int?
     var stages: [MissionStage] = []
     var review: MissionReview?
     /// When Clawban asked a second thread to vet the plan; cleared when the plan changes.
@@ -551,8 +689,44 @@ struct Mission: Codable, Hashable, Identifiable {
     /// The step the stepper highlights.
     var shownPhase: MissionPhase { isReplanning ? .planning : phase }
 
-    /// The user can approve the plan: it has stages and the vet pass didn't block it.
-    var canApprove: Bool { phase == .approve && !stages.isEmpty && review?.verdict != .blocked }
+    /// True when a completed review exists for the current `planRevision` (or any review on legacy unversioned missions).
+    var hasCompletedReviewForCurrentRevision: Bool {
+        guard let review else { return false }
+        if let current = planRevision {
+            return review.planRevision == current
+        }
+        return true
+    }
+
+    /// True when a minion board is waiting on a review for the current `planRevision` (missing, running, or stale),
+    /// and the current review is not `.blocked`.
+    func isWaitingForMinionReview(hasMinion: Bool) -> Bool {
+        guard hasMinion, phase == .approve, !stages.isEmpty else { return false }
+        guard review?.effectiveVerdict != .blocked else { return false }
+        return !hasCompletedReviewForCurrentRevision
+    }
+
+    /// The user can approve the plan (minionless context): it has stages and the effective vet verdict didn't block it.
+    var canApprove: Bool {
+        canApprove(hasMinion: false, overridePendingReview: false)
+    }
+
+    /// Whether Approve is allowed given whether the board has a minion and whether the user explicitly chose
+    /// "Approve anyway" while a minion review is pending or missing. `.blocked` is never overridable.
+    func canApprove(hasMinion: Bool, overridePendingReview: Bool = false) -> Bool {
+        guard phase == .approve, !stages.isEmpty else { return false }
+        guard review?.effectiveVerdict != .blocked else { return false }
+        if hasMinion && !overridePendingReview {
+            return hasCompletedReviewForCurrentRevision
+        }
+        return true
+    }
+
+    /// Whether the secondary "Approve anyway" override should be offered on the Approve card
+    /// (minion boards while the current `planRevision` review is pending or missing; never when `.blocked`).
+    func canApproveAnyway(hasMinion: Bool) -> Bool {
+        isWaitingForMinionReview(hasMinion: hasMinion)
+    }
 
     /// Both closing checks passed.
     var allChecksPassed: Bool { !checks.isEmpty && Set(checks.map(\.kind)) == Set(MissionCheckKind.allCases) && checks.allSatisfy { $0.state == .passed } }
@@ -608,6 +782,7 @@ extension Mission {
         questions = try c.decodeIfPresent([MissionQuestion].self, forKey: .questions) ?? []
         notes = try c.decodeIfPresent(String.self, forKey: .notes)
         plan = try c.decodeIfPresent(String.self, forKey: .plan)
+        planRevision = try c.decodeIfPresent(Int.self, forKey: .planRevision)
         stages = try c.decodeIfPresent([MissionStage].self, forKey: .stages) ?? []
         review = try c.decodeIfPresent(MissionReview.self, forKey: .review)
         reviewRequestedAt = try c.decodeIfPresent(Date.self, forKey: .reviewRequestedAt)
@@ -641,6 +816,8 @@ enum Missions {
     static let maxStages = 12
     /// Maximum number of mission stages allowed to run concurrently in isolated worktrees.
     static let maxParallelStages = 2
+    /// Maximum number of cross-lens disagreements recorded per mission plan review.
+    static let maxReviewDisagreements = 10
     /// The checks a mission runs after its cards are done. They are checks, not PRs.
     static let closingChecks = ["Performance sweep", "Bug sweep"]
 
@@ -1771,9 +1948,10 @@ enum Missions {
         }.joined(separator: "; ")
     }
 
-    /// Asks the minion for the vet pass. It reads the plan cold: it didn't write it.
+    /// Asks the minion for the structured 5-lens vet pass. It reads the plan cold: it didn't write it.
     static func vetRequest(_ m: Mission) -> String {
-        var s = "[Clawban] Vet the plan for mission \"\(m.title)\" before the user approves it. You didn't write it, so read it "
+        let rev = m.planRevision ?? 1
+        var s = "[Clawban] Vet the plan for mission \"\(m.title)\" (plan_revision \(rev)) before the user approves it. You didn't write it, so read it "
             + "cold, as a reviewer looking for what would make the build go wrong. Goal: \(m.goal)."
         if let plan = m.plan, !plan.isEmpty { s += " Plan: \(plan)" }
         if !m.decisions.isEmpty {
@@ -1781,19 +1959,45 @@ enum Missions {
         }
         if !m.agentDefaults.isEmpty { s += " Assumed, not decided: " + m.agentDefaults.joined(separator: "; ") + "." }
         s += " Stages (one card and one PR each): " + stageList(m) + "."
-        s += " Read every stage's brief by calling `clawban_review_plan` with only `mission`. Check product fit "
-            + "(does it reach the goal), architecture (order, what each stage depends on, two stages writing the same files), "
-            + "design, developer experience, and security. Then call `clawban_review_plan` once with verdict pass, "
-            + "needs_work or blocked, a one-line summary, and findings (each one sentence, naming the stage). "
-            + "blocked is for a plan that would build the wrong thing or break something; don't edit the plan yourself."
+        s += " Read every stage's brief, deps, write_scopes, scoping, acceptance criteria, and `plan_revision` by calling "
+            + "`clawban_review_plan` with only `mission`. Vet all 5 lenses (you may fan out to parallel read-only subagents, one per lens, then synthesize): "
+            + "`product` (goal fit, scope, acceptance criteria), "
+            + "`architecture` (stage DAG order, dependencies, write_scopes, failure modes), "
+            + "`design` (UX clarity, empty/error/loading states, hierarchy), "
+            + "`devex` (testability, debuggability, verification commands, maintainability), and "
+            + "`security` (auth, trust boundaries, input/prose fencing, secrets, abuse cases). "
+            + "Then call `clawban_review_plan` once with `plan_revision: \(rev)`, overall `verdict` (`pass`, `needs_work`, or `blocked`), "
+            + "a one-line `summary`, `lenses` (all 5 unique lenses, each `{lens, verdict, summary, findings}`), "
+            + "and `disagreements` (any tradeoffs or conflicts between lenses, e.g. \"Security vs DevEx: ...\"). "
+            + "The effective verdict takes the max severity across overall `verdict` and every lens (`blocked > needs_work > pass`). "
+            + "`blocked` is for a plan that would build the wrong thing or break something; don't edit the plan yourself."
         return s
     }
 
-    /// Tells the mate what the reviewer found.
+    /// Tells the mate what the reviewer found, always using `effectiveVerdict` and surfacing 5-lens results + disagreements.
     static func reviewMessage(_ m: Mission, _ r: MissionReview) -> String {
-        var s = "[Clawban] The \(RunnerName.shown(r.by)) vetted the plan for \"\(m.title)\": \(r.verdict.label). \(r.summary)"
+        let effective = r.effectiveVerdict
+        let revSuffix = r.planRevision.map { " (rev \($0))" } ?? ""
+        var s = "[Clawban] The \(RunnerName.shown(r.by)) vetted the plan for \"\(m.title)\"\(revSuffix): \(effective.label)."
+        if effective != r.verdict {
+            s += " (Rolled up from \(r.verdict.label) by max lens severity.)"
+        }
+        s += " \(r.summary)"
+        if let lenses = r.lenses, !lenses.isEmpty {
+            let breakdown = lenses.map { "\($0.lens.shortLabel) \($0.verdict.label)" }.joined(separator: ", ")
+            s += " Lenses: \(breakdown)."
+            let lensFindings = lenses.flatMap { lv in
+                lv.findings.map { "[\(lv.lens.shortLabel)] \($0)" }
+            }
+            if !lensFindings.isEmpty {
+                s += " Lens findings: " + lensFindings.joined(separator: " | ")
+            }
+        }
         if !r.findings.isEmpty { s += " Findings: " + r.findings.joined(separator: " | ") }
-        s += r.verdict == .pass
+        if let disagreements = r.disagreements, !disagreements.isEmpty {
+            s += " Disagreements: " + disagreements.joined(separator: " | ")
+        }
+        s += effective == .pass
             ? " The user sees it on the approve card."
             : " The user sees it on the approve card. Fix what you agree with and resubmit with `clawban_submit_plan`, "
                 + "or tell the user why you'd keep it."
@@ -1964,9 +2168,13 @@ extension AppStore {
 
     /// The user approved `missionID`'s plan: one card per stage, in the board's first open column, linked to the
     /// mission, and the mission moves to Build. Returns the mission and its new cards, or nil when it can't be approved.
+    /// On boards with a minion (`board.minion != nil`), requires a completed review for the current `planRevision`
+    /// unless `overridePendingReview` is true (`.blocked` can never be overridden).
     @discardableResult
-    func approveMission(_ missionID: UUID, boardID: UUID) -> (mission: Mission, cards: [Card])? {
-        guard let b = board(boardID), let m = b.allMissions.first(where: { $0.id == missionID }), m.canApprove,
+    func approveMission(_ missionID: UUID, boardID: UUID, overridePendingReview: Bool = false) -> (mission: Mission, cards: [Card])? {
+        guard let b = board(boardID),
+              let m = b.allMissions.first(where: { $0.id == missionID }),
+              m.canApprove(hasMinion: b.minion != nil, overridePendingReview: overridePendingReview),
               let column = b.column(for: .todo) ?? b.column(for: .backlog) ?? b.columns.first(where: { !$0.hidden })
         else { return nil }
         let trimmedTitles = m.stages.map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) }

@@ -815,7 +815,14 @@ struct ApproveCard: View {
     var send: (String) -> Void
     @State private var note = ""
     @State private var showWholePlan = false
+    @State private var confirmApproveAnyway = false
     @State private var approveCenter: CGPoint = .zero
+
+    private var hasMinion: Bool { board.minion != nil }
+    private var canPrimaryApprove: Bool { mission.canApprove(hasMinion: hasMinion, overridePendingReview: false) }
+    private var canApproveAnyway: Bool { mission.canApproveAnyway(hasMinion: hasMinion) }
+    private var waitingOnMinionReview: Bool { mission.isWaitingForMinionReview(hasMinion: hasMinion) }
+    private var effectiveVerdict: MissionVerdict? { mission.review?.effectiveVerdict }
 
     private var canvas: MateCanvas? {
         mission.canvasID.flatMap { id in board.boardCanvases.first { $0.id == id } }
@@ -823,8 +830,15 @@ struct ApproveCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 6) {
                 Text("Approve the plan?").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
+                if let rev = mission.planRevision {
+                    Text("rev \(rev)")
+                        .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+                        .foregroundStyle(Theme.textFaint)
+                        .padding(.horizontal, 5).padding(.vertical, 1.5)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Theme.cardHover))
+                }
                 Spacer()
                 verdictChip
             }
@@ -844,14 +858,10 @@ struct ApproveCard: View {
                         .buttonStyle(.plain).uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textFaint)
                 }
             }
-            if let r = mission.review {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("REVIEW BY THE \(RunnerName.shown(r.by).uppercased())").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
-                    Text(r.summary).uiFont(size: 12, weight: .medium).foregroundStyle(Theme.text)
-                    ForEach(r.findings, id: \.self) { f in
-                        Text("•  \(f)").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
-                    }
-                }
+            if let r = mission.review, mission.hasCompletedReviewForCurrentRevision || r.effectiveVerdict == .blocked {
+                MissionFiveLensReviewView(review: r, planRevision: mission.planRevision)
+            } else if waitingOnMinionReview {
+                pendingReviewBanner
             }
             let groups = Missions.waveGroups(of: mission)
             let showDAG = Missions.hasDAGMetadata(mission)
@@ -907,17 +917,35 @@ struct ApproveCard: View {
             }
             TextField("What's missing? (for Keep planning)", text: $note)
                 .textFieldStyle(.roundedBorder).uiFont(size: 12)
-            HStack(spacing: 8) {
-                Button(approveTitle) { approve() }.buttonStyle(CardButtonStyle(prominent: true)).disabled(!mission.canApprove)
-                    .background {
-                        if let space = clawSpaceName {
-                            Color.clear.onGeometryChange(for: CGPoint.self) { proxy in
-                                let f = proxy.frame(in: .named(space))
-                                return CGPoint(x: f.midX, y: f.midY)
-                            } action: { approveCenter = $0 }
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Button(approveTitle) { approve(overridePendingReview: false) }
+                        .buttonStyle(CardButtonStyle(prominent: true))
+                        .opacity(canPrimaryApprove ? 1 : 0.42)
+                        .disabled(!canPrimaryApprove)
+                        .help(effectiveVerdict == .blocked
+                              ? "Blocked by plan review. Keep planning to resolve."
+                              : (waitingOnMinionReview
+                                 ? "Waiting for the minion's 5-lens review on rev \(mission.planRevision ?? 1)."
+                                 : approveTitle))
+                        .background {
+                            if let space = clawSpaceName {
+                                Color.clear.onGeometryChange(for: CGPoint.self) { proxy in
+                                    let f = proxy.frame(in: .named(space))
+                                    return CGPoint(x: f.midX, y: f.midY)
+                                } action: { approveCenter = $0 }
+                            }
                         }
+                    Button("Keep planning") { keepPlanning() }.buttonStyle(CardButtonStyle())
+                }
+                if canApproveAnyway {
+                    HStack(spacing: 8) {
+                        Button("Approve anyway") { confirmApproveAnyway = true }
+                            .buttonStyle(CardButtonStyle())
+                        Text("Skip waiting for rev \(mission.planRevision ?? 1) review")
+                            .uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
                     }
-                Button("Keep planning") { keepPlanning() }.buttonStyle(CardButtonStyle())
+                }
             }
             Text(footnote).uiFont(size: 11).foregroundStyle(Theme.textDim)
         }
@@ -925,6 +953,15 @@ struct ApproveCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.6)))
+        .confirmationDialog(
+            "Approve \"\(mission.title)\" before the 5-lens review finishes?",
+            isPresented: $confirmApproveAnyway
+        ) {
+            Button("Approve anyway") { approve(overridePendingReview: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The minion hasn't finished vetting rev \(mission.planRevision ?? 1) yet. Approving now creates \(mission.stages.count) stage card\(mission.stages.count == 1 ? "" : "s") and freezes the plan without waiting for the 5-lens verdict.")
+        }
     }
 
     private var approveTitle: String {
@@ -932,24 +969,56 @@ struct ApproveCard: View {
     }
 
     private var footnote: String {
-        if mission.review?.verdict == .blocked { return "The review blocked this plan. Keep planning to fix it." }
+        if effectiveVerdict == .blocked { return "The review blocked this plan. Keep planning to fix it." }
+        if waitingOnMinionReview {
+            return "Waiting for the minion's 5-lens review to unlock Approve, or use Approve anyway to proceed now."
+        }
         return board.isLinear ? "The cards sync to Linear as issues. Merging stays your call." : "Merging stays your call."
     }
 
+    private var pendingReviewBanner: some View {
+        let rev = mission.planRevision ?? 1
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: mission.reviewRequestedAt != nil ? "hourglass" : "clock.badge.exclamationmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.amber)
+                Text(mission.reviewRequestedAt != nil
+                     ? "Waiting for the minion's 5-lens review (rev \(rev))…"
+                     : "Minion review pending for rev \(rev)")
+                    .uiFont(size: 11.5, weight: .semibold)
+                    .foregroundStyle(Theme.amber)
+            }
+            Text("Primary Approve unlocks automatically once Product, Arch, Design, DevEx, and Security report. Use Approve anyway below if you want to skip waiting.")
+                .uiFont(size: 11)
+                .foregroundStyle(Theme.textDim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(9)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Theme.amber.opacity(0.09)))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.amber.opacity(0.38), lineWidth: 0.8))
+    }
+
     @ViewBuilder private var verdictChip: some View {
-        if let r = mission.review {
-            let color = r.verdict == .pass ? Theme.green : r.verdict == .needsWork ? Theme.amber : Theme.red
-            Text(r.verdict.label).uiFont(size: 10, weight: .bold).foregroundStyle(color)
+        if let verdict = effectiveVerdict, mission.hasCompletedReviewForCurrentRevision || verdict == .blocked {
+            let color = verdict == .pass ? Theme.green : verdict == .needsWork ? Theme.amber : Theme.red
+            Text(verdict.label).uiFont(size: 10, weight: .bold).foregroundStyle(color)
                 .padding(.horizontal, 7).padding(.vertical, 2)
                 .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.15)))
+        } else if waitingOnMinionReview {
+            Text(mission.reviewRequestedAt != nil ? "Review running…" : "Awaiting review")
+                .uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.amber)
+                .padding(.horizontal, 7).padding(.vertical, 2)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.14)))
         } else {
             Text(mission.reviewRequestedAt != nil ? "Review running…" : "Not reviewed")
                 .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textFaint)
         }
     }
 
-    private func approve() {
-        guard let done = store.approveMission(mission.id, boardID: board.id) else { return }
+    private func approve(overridePendingReview: Bool) {
+        guard let done = store.approveMission(mission.id, boardID: board.id, overridePendingReview: overridePendingReview) else { return }
         let count = done.cards.count
         let crate = MissionCrate(tag: "Approve", summary: "\(count) stage card\(count == 1 ? "" : "s") created", kind: .approval)
         onDispatch?(crate, approveCenter == .zero ? nil : approveCenter)
@@ -1878,5 +1947,224 @@ struct MissionAmendmentsDrawer: View {
             return
         }
         send(Missions.amendmentResolvedMessage(resolved.mission, resolved.amendment))
+    }
+}
+
+// MARK: 5-Lens Plan Review & Disagreement Matrix (S6)
+
+/// Structured 5-lens plan review view: overall summary, 5 clickable lens status chips
+/// (`Product`, `Arch`, `Design`, `DevEx`, `Security`) with expandable per-lens findings,
+/// and a highlighted Lens Disagreements callout. Degrades cleanly for legacy flat reviews.
+struct MissionFiveLensReviewView: View {
+    var review: MissionReview
+    var planRevision: Int? = nil
+    @State private var selectedLens: MissionReviewLens?
+
+    init(review: MissionReview, planRevision: Int? = nil) {
+        self.review = review
+        self.planRevision = planRevision
+        // Default-expand the highest-severity non-passing lens so issues are immediately readable;
+        // clicking any chip switches or collapses it.
+        let initial = review.allLenses
+            .filter { $0.verdict != .pass }
+            .max(by: { $0.verdict.severity < $1.verdict.severity })?
+            .lens
+        _selectedLens = State(initialValue: initial)
+    }
+
+    private var orderedLenses: [MissionLensVerdict] {
+        let byLens = Dictionary(uniqueKeysWithValues: review.allLenses.map { ($0.lens, $0) })
+        return MissionReviewLens.allCases.compactMap { byLens[$0] }
+    }
+
+    private func verdictColor(_ verdict: MissionVerdict) -> Color {
+        switch verdict {
+        case .pass: Theme.green
+        case .needsWork: Theme.amber
+        case .blocked: Theme.red
+        }
+    }
+
+    private func verdictIcon(_ verdict: MissionVerdict) -> String {
+        switch verdict {
+        case .pass: "checkmark.circle.fill"
+        case .needsWork: "exclamationmark.triangle.fill"
+        case .blocked: "xmark.octagon.fill"
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                let rev = review.planRevision ?? planRevision
+                Text("REVIEW BY THE \(RunnerName.shown(review.by).uppercased())"
+                     + (rev.map { "  ·  REV \($0)" } ?? ""))
+                    .uiFont(size: 9.5, weight: .semibold)
+                    .foregroundStyle(Theme.textFaint)
+                Spacer(minLength: 4)
+                if review.effectiveVerdict != review.verdict {
+                    let c = verdictColor(review.effectiveVerdict)
+                    Text("rolled up from \(review.verdict.label)")
+                        .uiFont(size: 9, weight: .semibold)
+                        .foregroundStyle(c)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(c.opacity(0.13)))
+                }
+            }
+
+            Text(review.summary)
+                .uiFont(size: 12, weight: .medium)
+                .foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+
+            if !orderedLenses.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 4) {
+                        ForEach(orderedLenses) { item in
+                            lensChip(item)
+                        }
+                    }
+
+                    if let lens = selectedLens, let detail = review.lensVerdict(for: lens) {
+                        lensDetailBox(detail)
+                    } else {
+                        Text("Click any lens chip to inspect its summary and findings.")
+                            .uiFont(size: 10)
+                            .foregroundStyle(Theme.textFaint)
+                    }
+                }
+            }
+
+            if !review.allDisagreements.isEmpty {
+                disagreementsCallout(review.allDisagreements)
+            }
+
+            if !review.findings.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    if !orderedLenses.isEmpty {
+                        Text("GENERAL FINDINGS")
+                            .uiFont(size: 9, weight: .bold)
+                            .foregroundStyle(Theme.textFaint)
+                    }
+                    ForEach(review.findings, id: \.self) { finding in
+                        Text("•  \(finding)")
+                            .uiFont(size: 11.5)
+                            .foregroundStyle(Theme.textDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        }
+    }
+
+    private func lensChip(_ item: MissionLensVerdict) -> some View {
+        let color = verdictColor(item.verdict)
+        let isSelected = selectedLens == item.lens
+        return Button {
+            withAnimation(Theme.snappy) {
+                selectedLens = isSelected ? nil : item.lens
+            }
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: verdictIcon(item.verdict))
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .foregroundStyle(color)
+                Text(item.lens.shortLabel)
+                    .uiFont(size: 10, weight: isSelected ? .bold : .semibold)
+                    .foregroundStyle(isSelected ? Theme.text : color)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .padding(.horizontal, 5).padding(.vertical, 4)
+            .frame(maxWidth: .infinity)
+            .background(RoundedRectangle(cornerRadius: 6).fill(color.opacity(isSelected ? 0.22 : 0.11)))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(
+                color.opacity(isSelected ? 0.85 : 0.32),
+                lineWidth: isSelected ? 1.25 : 0.75
+            ))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("\(item.lens.label): \(item.verdict.label) — \(item.summary)")
+    }
+
+    private func lensDetailBox(_ detail: MissionLensVerdict) -> some View {
+        let color = verdictColor(detail.verdict)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 6) {
+                Image(systemName: detail.lens.systemImage)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(color)
+                Text(detail.lens.label)
+                    .uiFont(size: 11.5, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                Text(detail.verdict.label)
+                    .uiFont(size: 9, weight: .bold)
+                    .foregroundStyle(color)
+                    .padding(.horizontal, 5).padding(.vertical, 1.5)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(color.opacity(0.16)))
+                Spacer(minLength: 4)
+                Button {
+                    withAnimation(Theme.snappy) { selectedLens = nil }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(Theme.textFaint)
+                        .padding(3)
+                }
+                .buttonStyle(.plain)
+                .help("Collapse lens findings")
+            }
+            Text(detail.summary)
+                .uiFont(size: 11.5, weight: .medium)
+                .foregroundStyle(Theme.text)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            if !detail.findings.isEmpty {
+                VStack(alignment: .leading, spacing: 3) {
+                    ForEach(detail.findings, id: \.self) { finding in
+                        Text("•  \(finding)")
+                            .uiFont(size: 11)
+                            .foregroundStyle(Theme.textDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                }
+            } else {
+                Text("No issues raised for this lens.")
+                    .uiFont(size: 10.5)
+                    .foregroundStyle(Theme.textFaint)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 7).fill(color.opacity(0.08)))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(color.opacity(0.38), lineWidth: 0.85))
+    }
+
+    private func disagreementsCallout(_ items: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
+                Image(systemName: "arrow.left.arrow.right")
+                    .font(.system(size: 9, weight: .bold))
+                    .foregroundStyle(Theme.amber)
+                Text("LENS DISAGREEMENTS  ·  \(items.count)")
+                    .uiFont(size: 9.5, weight: .bold)
+                    .foregroundStyle(Theme.amber)
+            }
+            ForEach(items, id: \.self) { item in
+                Text("•  \(item)")
+                    .uiFont(size: 11)
+                    .foregroundStyle(Theme.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 7).fill(Theme.amber.opacity(0.11)))
+        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.amber.opacity(0.45), lineWidth: 0.9))
     }
 }

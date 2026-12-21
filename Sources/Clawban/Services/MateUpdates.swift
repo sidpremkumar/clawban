@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 27
+    static let currentVersion = 28
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -95,6 +95,8 @@ enum MateUpdates {
         Entry(version: 26, applies: { _, role in role != .minion }, text: missionStageDAGAndWaves),
         // 4-lens scoping, immutable AC-1..N chain, frozen plan digests, UI-only human amendments, and brief-drift launch guard.
         Entry(version: 27, applies: { _, role in role != .minion }, text: missionScopingAcceptanceAndAmendments),
+        // Revision-bound structured 5-lens plan review, max-severity rollup, disagreement matrix, and minion-board wait gate.
+        Entry(version: 28, applies: { _, _ in true }, text: missionFiveLensPlanReview),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's captain nor its minion.
@@ -121,6 +123,20 @@ enum MateUpdates {
         return "[Clawban] Your instructions as this \(who) have been updated. What changed:\n\n" + list
             + "\n\nThese replace anything older in your starting instructions. Reply in one line to confirm."
     }
+
+    // MARK: Version 28
+
+    static let missionFiveLensPlanReview = """
+    **Structured 5-lens plan review & revision-bound vetting.** Every `clawban_submit_plan` increments `plan_revision`. \
+    When vetting via `clawban_review_plan`, call it with only `mission` first to read `plan_revision`, stage `deps`, \
+    `write_scopes`, `scoping`, `acceptance`, and briefs. Then submit `plan_revision`, overall `verdict`, `summary`, \
+    structured `lenses` (all 5 unique lenses: `product`, `architecture`, `design`, `devex`, `security` — you may fan out \
+    to parallel read-only subagents and synthesize), and optional `disagreements` (max 10) calling out tensions between \
+    lenses. `effectiveVerdict` takes the max severity (`blocked > needs_work > pass`) across overall `verdict` and every \
+    lens, so a lens rollup can never downgrade `blocked`. Delayed reviews for an older `plan_revision` are refused. \
+    On minion boards, primary Approve waits for the current `plan_revision`'s review to complete (with an explicit UI \
+    Approve anyway override while pending; `blocked` disables Approve). Legacy flat `{verdict, summary, findings}` remains supported.
+    """
 
     // MARK: Version 27
 
