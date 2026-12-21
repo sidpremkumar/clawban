@@ -89,13 +89,13 @@ final class BoardSummary {
                         }
                     }
                     let openBoardCard = c.boardID == board.id && !isClosed
-                    let isFailed = openBoardCard && agent.hasFailed
+                    let isFailed = openBoardCard && (agent.hasFailed || agent.isLoopPaused)
                     if isFailed {
                         failed.append(c.id)
                     } else if agent.needsInput {
                         input.append(c.id)
                     }
-                    if openBoardCard && agent.finishedAwaitingUser && !Nudger.mateHasIt(c, on: board, now: .now) {
+                    if !isFailed && openBoardCard && agent.finishedAwaitingUser && !Nudger.mateHasIt(c, on: board, now: .now) {
                         turn.append(c.id)
                     }
                 } else if !hasAgentOrT3 && (c.t3 != nil || c.rex != nil) {
@@ -278,6 +278,7 @@ extension AppStore {
                 || a.waitingRequest != b.waitingRequest || a.backgroundWork != b.backgroundWork
                 || a.isSettled != b.isSettled || a.turnDismissed != b.turnDismissed
                 || a.pullRequests != b.pullRequests || a.runtime != b.runtime
+                || a.loopState?.isPaused != b.loopState?.isPaused
         }
     }
 
@@ -577,7 +578,7 @@ extension AppStore {
             guard !card.pendingArchive, let agent = card.agent else { continue }
             let closed = closedColumnIDsByBoard[card.boardID]
             let isOpenOnBoard = closed.map { !$0.contains(card.columnID) } ?? false
-            let hasFailed = isOpenOnBoard && agent.hasFailed
+            let hasFailed = isOpenOnBoard && (agent.hasFailed || agent.isLoopPaused)
             let needsInput = agent.needsInput
             let handedBack = isOpenOnBoard && agent.finishedAwaitingUser
             let withMate = handedBack && mateHasIt(card, now: now)
@@ -604,7 +605,7 @@ extension AppStore {
                 idsByGroup[.recentlyFinished, default: []].append(card.id)
             }
 
-            if awaits && (hasFailed || needsInput) {
+            if awaits && needsInput && !hasFailed {
                 turn.append(card.id)
             }
         }

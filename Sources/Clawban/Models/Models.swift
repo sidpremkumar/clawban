@@ -233,6 +233,14 @@ struct RexAgentRef: Codable, Hashable, Sendable {
     var paneCount: Int? = nil
 }
 
+/// Session-bound provenance for a coordinator's handoff digest. Never inferred from `Mission.updatedAt`
+/// (which bumps whenever proof arrives); updated only when the live coordinator session writes a handoff digest.
+struct HandoffDigestProvenance: Codable, Hashable, Sendable {
+    var sessionID: String
+    var writtenAt: Date
+    var pathOrCanvasID: String
+}
+
 /// The one thread (or Rex pane) that coordinates a board ("captain"). Optional on Board so older store files decode.
 struct MateLink: Codable, Hashable {
     var threadID: String
@@ -442,6 +450,10 @@ struct Board: Codable, Identifiable, Hashable {
     /// Set on PR review boards (docs/pr-review.md): where the board's PRs come from and how it was left.
     /// Optional so older store files decode.
     var review: PRReviewConfig?
+    /// Explicit session-bound provenance for the board captain's latest handoff digest. Optional so older store files decode.
+    var handoffDigest: HandoffDigestProvenance? = nil
+    /// Explicit session-bound provenance for the board minion's latest handoff digest. Optional so older store files decode.
+    var minionHandoffDigest: HandoffDigestProvenance? = nil
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
@@ -449,7 +461,8 @@ struct Board: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey, CaseIterable {
         case id, name, symbol, columns, linear, t3, rex, minion, icon, prLabels, prLabelError, lastTaskProjectID
         case createTicketForSessions, autoSettleOnDone, canvases, localCanvases, dueToday, sectionID, completedAt
-        case inbox, models, watchedPRs, missions, mateMessages, liveMissionID, review, createdAt, sortOrder
+        case inbox, models, watchedPRs, missions, mateMessages, liveMissionID, review, handoffDigest, minionHandoffDigest
+        case createdAt, sortOrder
         case mate = "master", notifyMate = "notifyMaster", mateInstructions = "masterInstructions"
     }
 
@@ -494,6 +507,13 @@ struct Board: Codable, Identifiable, Hashable {
     func mateLink(forMission id: UUID?) -> MateLink? {
         guard let id, let m = allMissions.first(where: { $0.id == id }) else { return mate }
         return mateLink(for: m)
+    }
+    /// The branch `card`'s worktree starts from when its mission names one (`Mission.baseBranch`); nil means the
+    /// board's or workspace's base branch.
+    func missionBaseBranch(forCard card: Card) -> String? {
+        guard let id = card.missionID, let m = allMissions.first(where: { $0.id == id }),
+              let branch = m.baseBranch?.trimmingCharacters(in: .whitespacesAndNewlines), !branch.isEmpty else { return nil }
+        return branch
     }
     /// The own mate of the open mission `card` belongs to, when it has one (not settled).
     func missionMate(forCard card: Card) -> MateLink? {
@@ -551,12 +571,18 @@ struct Board: Codable, Identifiable, Hashable {
         return !isClosedColumn(card.columnID)
     }
 
-    /// The card waits on the user: its agent failed or needs input, or it's the user's turn.
-    func needsUser(_ card: Card) -> Bool {
-        hasFailedAgent(card) || card.agent?.needsInput == true || awaitsUser(card)
+    /// The card's per-card CI/retry circuit breaker is tripped and paused (and the card isn't in Done/Canceled).
+    func hasLoopPausedAgent(_ card: Card) -> Bool {
+        guard card.boardID == id, card.agent?.isLoopPaused == true else { return false }
+        return !isClosedColumn(card.columnID)
     }
 
-    /// Cards that wait on the user, failed then needs-input first (the next bar names the first).
+    /// The card waits on the user: its agent failed, is loop-paused, needs input, or it's the user's turn.
+    func needsUser(_ card: Card) -> Bool {
+        hasFailedAgent(card) || hasLoopPausedAgent(card) || card.agent?.needsInput == true || awaitsUser(card)
+    }
+
+    /// Cards that wait on the user, failed/loop-paused then needs-input first (the next bar names the first).
     func cardsNeedingUser(_ cards: [Card]) -> [Card] {
         var closed = Set<UUID>()
         for col in columns where col.role == .done || col.role == .canceled { closed.insert(col.id) }
@@ -564,13 +590,13 @@ struct Board: Codable, Identifiable, Hashable {
         for card in cards {
             guard let agent = card.agent else { continue }
             let openBoardCard = card.boardID == id && !closed.contains(card.columnID)
-            let isFailed = openBoardCard && agent.hasFailed
+            let isFailed = openBoardCard && (agent.hasFailed || agent.isLoopPaused)
             if isFailed {
                 failed.append(card)
             } else if agent.needsInput {
                 input.append(card)
             }
-            if openBoardCard && agent.finishedAwaitingUser && !Nudger.mateHasIt(card, on: self, now: .now) {
+            if !isFailed && openBoardCard && agent.finishedAwaitingUser && !Nudger.mateHasIt(card, on: self, now: .now) {
                 turn.append(card)
             }
         }
@@ -676,6 +702,80 @@ struct PullRequestRef: Codable, Hashable {
     var repository: String?
 }
 
+/// Classifies a repeated failure or environmental blocker tracked by `CardLoopGuard`.
+enum CardLoopKind: String, Codable, Hashable, Sendable, CaseIterable {
+    case ciLoop = "ci_loop"
+    case steerLoop = "steer_loop"
+    case authExpired = "auth_expired"
+    case missingExe = "missing_exe"
+    case badArgs = "bad_args"
+
+    /// Environmental blockers where retrying the same command/auth won't resolve the root cause.
+    var isEnvironmental: Bool {
+        switch self {
+        case .authExpired, .missingExe, .badArgs: return true
+        case .ciLoop, .steerLoop: return false
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .ciLoop: return "arrow.triangle.2.circlepath"
+        case .steerLoop: return "pause.circle.fill"
+        case .authExpired: return "lock.slash.fill"
+        case .missingExe: return "terminal.fill"
+        case .badArgs: return "exclamationmark.triangle.fill"
+        }
+    }
+}
+
+/// Per-card retry & CI-loop circuit breaker state persisted on `CardAgent`.
+/// Optional on `CardAgent` so older `store.json` files decode cleanly.
+struct CardLoopState: Codable, Hashable, Sendable {
+    var kind: CardLoopKind
+    /// Number of genuinely distinct failed attempts counted for this loop incident.
+    var bounceCount: Int
+    /// Capped ring of distinct `(runOrHeadID, failureSignature)` keys already counted.
+    var seenAttemptKeys: [String]
+    var lastFailureSignature: String?
+    /// Non-nil once the circuit breaker has tripped (`bounceCount >= CardLoopGuard.bounceThreshold`), pausing automated steering.
+    var pausedAt: Date?
+    /// ID of the single deduplicated Inbox `action` item filed for this loop incident.
+    var inboxItemID: String?
+    var summary: String?
+
+    var isPaused: Bool { pausedAt != nil }
+
+    /// Concise badge label for board cards, CardDetailView, and Shipping Yard.
+    /// E.g. `"Loop paused · 3x CI"`, `"Loop paused · 3x steer"`, `"Auth expired"`, `"Missing CLI"`, `"Bad CLI args"`.
+    var badgeLabel: String {
+        switch kind {
+        case .ciLoop:
+            return isPaused ? "Loop paused · \(bounceCount)x CI" : "\(bounceCount)x CI"
+        case .steerLoop:
+            return isPaused ? "Loop paused · \(bounceCount)x steer" : "\(bounceCount)x retry"
+        case .authExpired:
+            return "Auth expired"
+        case .missingExe:
+            return "Missing CLI"
+        case .badArgs:
+            return "Bad CLI args"
+        }
+    }
+
+    /// True when the UI should surface a blocker badge (circuit breaker paused or an environmental blocker).
+    var showsBadge: Bool { isPaused || kind.isEnvironmental }
+
+    var helpText: String {
+        var parts = [badgeLabel]
+        if let summary, !summary.isEmpty { parts.append(summary) }
+        if isPaused {
+            parts.append("Automated steering and nudges are paused until you reset the loop, checks pass, or you reply.")
+        }
+        return parts.joined(separator: " — ")
+    }
+}
+
 struct CardAgent: Codable, Hashable {
     var threadID: String
     var link: String?
@@ -723,16 +823,31 @@ struct CardAgent: Codable, Hashable {
     var runtime: AgentRuntimeKind? = nil
     /// Live Rex pane coordinates when `effectiveRuntime == .rex`. Omitted when encoding T3 records.
     var rex: RexAgentRef? = nil
+    /// Whether Clawban itself launched this T3 card agent (true) vs imported a user's existing T3 thread (false).
+    /// Optional so older store.json files decode cleanly (older records fall back to `titlePrefixed != nil`).
+    var launchedByClawban: Bool? = nil
 
     var effectiveRuntime: AgentRuntimeKind { runtime ?? (rex != nil ? .rex : .t3) }
+
+    /// True for T3 card agents launched by Clawban (excluding imported user T3 threads).
+    /// Used for defense-in-depth `cardAllowedTools` + own-card scoping in `ToolRouter.resolveCaller`.
+    var isClawbanLaunchedT3: Bool {
+        guard effectiveRuntime == .t3 else { return false }
+        if let launchedByClawban { return launchedByClawban }
+        return titlePrefixed != nil
+    }
     /// What the nudger sent the minion about the current wait on the user (`Nudger`). Optional so older files decode.
     var nudge: Nudger.State?
     /// What the person was reminded about the current wait (`YourTurnFocus`). Optional so older files decode.
     var reminder: Nudger.State?
+    /// Per-card retry & CI-loop circuit breaker state (`CardLoopGuard`). Optional so older store files decode.
+    var loopState: CardLoopState? = nil
 
     var isSettled: Bool { settled == true }
     /// The agent's run failed and the user hasn't filed it away (settled).
     var hasFailed: Bool { status == .failed && !isSettled }
+    /// The per-card CI/retry circuit breaker has tripped and paused automated steering.
+    var isLoopPaused: Bool { loopState?.isPaused == true }
     /// Running, waiting or needing input: a second start would compete with it.
     var isLive: Bool { status.isActive || needsInput }
 

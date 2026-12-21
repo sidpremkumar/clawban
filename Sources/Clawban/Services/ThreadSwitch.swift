@@ -48,6 +48,7 @@ enum ThreadSwitch {
     static func agent(switchingTo thread: T3ThreadSummary, from old: CardAgent?) -> CardAgent {
         var agent = T3Import.agent(for: thread)
         agent.titlePrefixed = old?.titlePrefixed == nil ? nil : true
+        agent.launchedByClawban = old?.isClawbanLaunchedT3 == true ? true : false
         return agent
     }
 }

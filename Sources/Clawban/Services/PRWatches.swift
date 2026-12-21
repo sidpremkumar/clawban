@@ -14,6 +14,8 @@ struct PRWatch: Codable, Hashable, Sendable {
     var why: String?
     /// The state last told to the watcher (or seen when it started watching). nil: nothing known yet.
     var lastReported: PRWatchSnapshot?
+    /// Optional provenance to the card on this board that owns the PR. Nil for standalone PR watches and older store files.
+    var cardID: UUID? = nil
 }
 
 /// The parts of a PR's GitHub state a watcher hears about. Normalized so GitHub's flapping between "unknown" and
@@ -148,13 +150,18 @@ enum PRWatches {
 
     /// One line for one watched PR, e.g.
     /// `PR #12 "Fix export" (o/r): approved, checks passing, ready to merge. Now: open · approved · …. <url>`.
-    static func line(_ watch: PRWatch, title: String?, changes: [PRWatchChange], now snapshot: PRWatchSnapshot) -> String {
+    static func line(_ watch: PRWatch, title: String?, changes: [PRWatchChange], now snapshot: PRWatchSnapshot,
+                     nonce: String? = nil) -> String {
         let repo = PRLogic.repoParts(watch.url).map { " (\($0.0)/\($0.1))" } ?? ""
         let name = "PR #\(watch.number)" + (title.flatMap { $0.isEmpty ? nil : " \"\(MateNotifications.oneLine($0, limit: 80))\"" } ?? "")
         var line = name + repo + ": " + changes.map(\.text).joined(separator: ", ")
         if !snapshot.isFinal { line += ". Now: " + snapshot.summary }
         line += ". " + watch.url
-        if let why = watch.why, !why.isEmpty { line += " (you're watching it to: \(MateNotifications.oneLine(why, limit: 160)))" }
+        if let why = watch.why, !why.isEmpty {
+            let cleanWhy = MateNotifications.oneLine(why, limit: 160)
+            let renderedWhy = nonce.map { MCPFencing.wrapInline(cleanWhy, nonce: $0) } ?? cleanWhy
+            line += " (you're watching it to: \(renderedWhy))"
+        }
         return line
     }
 
@@ -162,6 +169,8 @@ enum PRWatches {
     static func message(lines: [String], toMate: Bool, anyFinal: Bool) -> String {
         let head = lines.count == 1 ? "[Clawban] Watched PR update: " + lines[0]
                                     : "[Clawban] Watched PR updates:\n" + lines.map { "- " + $0 }.joined(separator: "\n")
+        let nonces = MCPFencing.extractNonces(in: lines)
+        let notice = nonces.isEmpty ? "" : "\n" + nonces.map { MCPFencing.instruction(nonce: $0) }.joined(separator: "\n")
         let what = toMate
             ? "You asked Clawban to watch this. If you told the user you'd report back, tell them now in a sentence or "
                 + "two (this is fresh from GitHub, so no need to re-check with gh)."
@@ -169,7 +178,7 @@ enum PRWatches {
                 + "their Inbox with clawban_tell_mate."
         let tail = anyFinal ? " Clawban has stopped watching what merged or closed."
                             : " Clawban keeps watching until it merges or closes (clawban_watch_pr with stop: true ends it sooner)."
-        return head + "\n" + what + tail
+        return head + notice + "\n" + what + tail
     }
 
     /// `pr` as a canonical PR URL: a GitHub PR link, `owner/repo#N`, or a number with `repo` ("owner/repo"), or a

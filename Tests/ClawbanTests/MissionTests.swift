@@ -192,6 +192,38 @@ final class MissionTests: XCTestCase {
         XCTAssertEqual(store.board(b.id)?.allMissions[0].questions.count, Missions.pendingQuestionLimit)
     }
 
+    func testUpdateSetsValidatesAndClearsTheMissionsBaseBranch() async throws {
+        let (store, b, r) = setup()
+        _ = await r.call(name: "clawban_start_mission", arguments: ["goal": "Saved trails work offline"], context: mate)
+        func base() -> String? { store.board(b.id)?.allMissions.first?.baseBranch }
+        XCTAssertNil(base())
+
+        let set = await r.call(name: "clawban_update_mission", arguments: ["base_branch": " feat/offline-trails "], context: mate)
+        XCTAssertFalse(set.isError, set.text)
+        XCTAssertEqual(base(), "feat/offline-trails")
+        let read = await r.call(name: "clawban_update_mission", arguments: [:], context: mate)
+        XCTAssertTrue(read.text.contains("feat/offline-trails"), read.text)
+
+        for bad in ["--upload-pack=x", "a b", "feat/..x"] {
+            let res = await r.call(name: "clawban_update_mission", arguments: ["base_branch": bad], context: mate)
+            XCTAssertTrue(res.isError, "\(bad) must be refused")
+            XCTAssertEqual(base(), "feat/offline-trails", "A refused name changes nothing")
+        }
+
+        let cleared = await r.call(name: "clawban_update_mission", arguments: ["base_branch": ""], context: mate)
+        XCTAssertFalse(cleared.isError, cleared.text)
+        XCTAssertNil(base())
+    }
+
+    func testAMissionSavedBeforeBaseBranchStillDecodesAndTheFieldRoundTrips() throws {
+        let old = try JSONDecoder().decode(Mission.self, from: Data(#"{"title":"Offline","goal":"Works offline"}"#.utf8))
+        XCTAssertNil(old.baseBranch)
+        var m = old
+        m.baseBranch = "feat/x"
+        let back = try JSONDecoder().decode(Mission.self, from: JSONEncoder().encode(m))
+        XCTAssertEqual(back.baseBranch, "feat/x")
+    }
+
     func testUpdateKeepsNotesDefaultsAndCards() async throws {
         let (store, b, r) = setup()
         _ = await r.call(name: "clawban_start_mission", arguments: ["goal": "Saved trails work offline"], context: mate)
@@ -407,7 +439,7 @@ final class MissionTests: XCTestCase {
         let (store, b, r, _, _) = planning(minion: minion)
         _ = await submit(r, stages: 3)
         let id = try XCTUnwrap(store.board(b.id)?.allMissions.first?.id)
-        XCTAssertNotNil(store.approveMission(id, boardID: b.id))
+        XCTAssertNotNil(store.approveMission(id, boardID: b.id, overridePendingReview: minion))
         store.updateMissions(boardID: b.id) { $0[0].autonomy = autonomy }
         let rec = Recorder()
         let monitor = AgentMonitor(store: store)
@@ -731,6 +763,8 @@ final class MissionTests: XCTestCase {
         XCTAssertFalse(m.stages[0].hasProof)
         XCTAssertNil(m.stages[0].proofSource)
         XCTAssertFalse(m.stages[0].proofFromPR)
+        XCTAssertNil(m.stages[0].proofHeadSHA)
+        XCTAssertNil(m.stages[0].proofPRURL)
     }
 
     func testOldSavedProofWithoutASourceCountsAsTheMates() throws {
@@ -743,11 +777,12 @@ final class MissionTests: XCTestCase {
 
     // MARK: Proof from the PR
 
-    /// What the PR poll read for stage `i`'s PR (#40 + i): its description's Proof section, or none.
-    private func seedPR(_ t: Build, _ i: Int, proof: String?) {
-        var d = PRDetails(url: "https://github.com/demo/trailhead/pull/\(40 + i)", number: 40 + i, title: "S\(i + 1)", state: "open",
+    /// What the PR poll read for stage `i`'s PR (#40 + i): its description's Proof section, state, and head SHA.
+    private func seedPR(_ t: Build, _ i: Int, proof: String?, headSHA: String? = nil, state: String = "open") {
+        var d = PRDetails(url: "https://github.com/demo/trailhead/pull/\(40 + i)", number: 40 + i, title: "S\(i + 1)", state: state,
                           isDraft: false, review: .reviewRequired, checks: .passing)
         d.proofText = proof
+        d.headSHA = headSHA
         t.monitor.prs.seed([d])
     }
 
@@ -1204,5 +1239,516 @@ final class MissionTests: XCTestCase {
         card.missionID = m.id
         store.updateCard(card)
         XCTAssertEqual(store.cardIDs(in: board.id, column: todo.id, mission: m.id), [b.id])
+    }
+
+    // MARK: S3 — SHA-pinned proof, lifecycle fixes & hard stage/replan guards
+
+    func testIsProofStaleOnlyOnOpenPRWhenSHAAdvances() {
+        var st = MissionStage(title: "S1", brief: "b")
+        // Missing proof -> never stale.
+        XCTAssertFalse(st.isProofStale(currentHeadSHA: "def5678901234", prIsOpen: true))
+
+        st.proof = "Opened app and verified."
+        // Explicit unknown state when proofHeadSHA is nil.
+        XCTAssertFalse(st.isProofStale(currentHeadSHA: "def5678901234", prIsOpen: true))
+        XCTAssertNil(st.staleSHADiff(currentHeadSHA: "def5678901234", prIsOpen: true))
+
+        st.proofHeadSHA = "abc1234567890abcdef1234567890abcdef12345"
+        // Explicit unknown state when currentHeadSHA is nil.
+        XCTAssertFalse(st.isProofStale(currentHeadSHA: nil, prIsOpen: true))
+        // Exact match -> fresh.
+        XCTAssertFalse(st.isProofStale(currentHeadSHA: "abc1234567890abcdef1234567890abcdef12345", prIsOpen: true))
+        // Short SHA prefix match -> fresh.
+        XCTAssertFalse(st.isProofStale(currentHeadSHA: "abc1234", prIsOpen: true))
+        // Open PR + newer commit -> stale with short SHA diff!
+        XCTAssertTrue(st.isProofStale(currentHeadSHA: "def5678901234567890abcdef1234567890abcde", prIsOpen: true))
+        XCTAssertEqual(st.staleSHADiff(currentHeadSHA: "def5678901234567890abcdef1234567890abcde", prIsOpen: true),
+                       "abc1234 → def5678")
+        // Merged or closed PR -> NEVER stale even if SHA changed (squash/rebase merge).
+        XCTAssertFalse(st.isProofStale(currentHeadSHA: "def5678901234567890abcdef1234567890abcde", prIsOpen: false))
+        XCTAssertNil(st.staleSHADiff(currentHeadSHA: "def5678901234567890abcdef1234567890abcde", prIsOpen: false))
+    }
+
+    func testCapturedProofsPinsSHAAtomicallyAndNeverOverwritesOnUnchangedText() async throws {
+        let t = try await building()
+        let sha1 = "abc1234567890abcdef1234567890abcdef12345"
+        let sha2 = "def5678901234567890abcdef1234567890abcde"
+        seedPR(t, 0, proof: "1. Opened app.\n2. Saw export.", headSHA: sha1)
+        t.pr(0, "open")
+        XCTAssertEqual(capture(t), 1)
+        XCTAssertEqual(t.current.stages[0].proofHeadSHA, sha1)
+        XCTAssertEqual(t.current.stages[0].proofPRURL, "https://github.com/demo/trailhead/pull/40")
+        XCTAssertFalse(t.current.stages[0].isProofStale(currentHeadSHA: sha1, prIsOpen: true))
+
+        // New commit pushed without updating ## Proof: polling must NOT stamp sha2 onto unchanged text.
+        seedPR(t, 0, proof: "1. Opened app.\n2. Saw export.", headSHA: sha2)
+        XCTAssertEqual(capture(t), 0, "Unchanged proof text must never overwrite proofHeadSHA")
+        XCTAssertEqual(t.current.stages[0].proofHeadSHA, sha1)
+        XCTAssertTrue(t.current.stages[0].isProofStale(currentHeadSHA: sha2, prIsOpen: true))
+
+        // Stale proof does NOT block Continue.
+        XCTAssertEqual(Missions.continuable(t.current, cards: t.cards, board: t.store.board(t.board)!), 1)
+
+        // Updating ## Proof text re-captures atomically at sha2 -> fresh again.
+        seedPR(t, 0, proof: "1. Re-verified after fix.\n2. Saw export.", headSHA: sha2)
+        XCTAssertEqual(capture(t), 1)
+        XCTAssertEqual(t.current.stages[0].proofHeadSHA, sha2)
+        XCTAssertFalse(t.current.stages[0].isProofStale(currentHeadSHA: sha2, prIsOpen: true))
+
+        // Unknown headSHA stays explicitly nil.
+        seedPR(t, 1, proof: "Verified S2.", headSHA: nil)
+        t.pr(1, "open")
+        XCTAssertEqual(capture(t), 1)
+        XCTAssertNil(t.current.stages[1].proofHeadSHA)
+        XCTAssertEqual(t.current.stages[1].proofPRURL, "https://github.com/demo/trailhead/pull/41")
+        XCTAssertFalse(t.current.stages[1].isProofStale(currentHeadSHA: sha2, prIsOpen: true))
+    }
+
+    func testStageProofToolAcceptsHeadSHAAndFallsBackToCachedPRDetails() async throws {
+        let t = try await building()
+        let router = ToolRouter(store: t.store, linear: nil, agents: t.monitor)
+        let cachedSHA = "111222333444555666777888999000aaabbbcccd"
+        let explicitSHA = "999888777666555444333222111000fffeeedddc"
+        seedPR(t, 0, proof: nil, headSHA: cachedSHA)
+        t.pr(0, "open")
+
+        // Omitting head_sha falls back to cached PRDetails.headSHA.
+        let fallback = await router.call(name: "clawban_stage_proof",
+                                         arguments: ["stage": "S1", "proof": "Ran app, saw it work."], context: mate)
+        XCTAssertFalse(fallback.isError, fallback.text)
+        XCTAssertEqual(t.current.stages[0].proofHeadSHA, cachedSHA)
+        XCTAssertEqual(t.current.stages[0].proofPRURL, "https://github.com/demo/trailhead/pull/40")
+
+        // Passing head_sha explicitly overrides cached headSHA.
+        let explicit = await router.call(name: "clawban_stage_proof",
+                                         arguments: ["stage": "S1", "proof": "Re-ran on newer commit.", "head_sha": explicitSHA],
+                                         context: mate)
+        XCTAssertFalse(explicit.isError, explicit.text)
+        XCTAssertEqual(t.current.stages[0].proofHeadSHA, explicitSHA)
+    }
+
+    func testCheckpointAndProofLineWarnOnStaleOpenPRButNeverOnMergedPR() async throws {
+        let t = try await building()
+        let sha1 = "abc1234567890abcdef1234567890abcdef12345"
+        let sha2 = "def5678901234567890abcdef1234567890abcde"
+        seedPR(t, 0, proof: "Verified on sha1.", headSHA: sha1)
+        t.pr(0, "open")
+        XCTAssertEqual(capture(t), 1)
+
+        // Advance HEAD without updating proof.
+        seedPR(t, 0, proof: "Verified on sha1.", headSHA: sha2)
+        await t.deliver()
+        let note = try XCTUnwrap(t.rec.items.first?.text)
+        XCTAssertTrue(note.contains("Proof stale") && note.contains("abc1234 → def5678"), note)
+
+        // Merged PR does not produce a stale warning.
+        let mergedMsg = Missions.checkpointMessage(t.current, stageIndex: 0, card: t.card(0), merged: true, currentHeadSHA: sha2)
+        XCTAssertFalse(mergedMsg.contains("Proof stale"), mergedMsg)
+    }
+
+    func testRunToEndApprovedMessageWaitsForMergeBeforeDependentStages() async throws {
+        let t = try await building(.runToEnd)
+        let msg = Missions.approvedMessage(t.current, cards: t.cards)
+        XCTAssertTrue(msg.contains("start S1's agent"), msg)
+        XCTAssertTrue(msg.contains("merge message") || msg.contains("wait for Clawban's merge"), msg)
+        XCTAssertFalse(msg.contains("as the one before it opens its PR"), "run_to_end must NOT tell the mate to start dependent stages on PR open: \(msg)")
+    }
+
+    func testUnansweredReplanningQuestionBlocksAllMergedTransitionToChecks() async throws {
+        let t = try await building(.runToEnd)
+        for i in 0..<3 { t.pr(i, "merged") }
+        t.store.updateMissions(boardID: t.board) { $0[0].questions = [MissionQuestion(question: "Wait — keep the legacy route?")] }
+        XCTAssertTrue(t.current.isReplanning)
+        await t.deliver()
+        XCTAssertEqual(t.current.phase, .build, "Unanswered replanning question must guard BEFORE .allMerged")
+        XCTAssertTrue(t.rec.items.isEmpty)
+
+        // Answering the question unblocks Checks.
+        let qID = try XCTUnwrap(t.current.questions.first?.id)
+        t.store.updateMissions(boardID: t.board) { _ = $0[0].answer(qID, with: "Drop legacy route") }
+        await t.deliver()
+        XCTAssertEqual(t.current.phase, .checks)
+    }
+
+    func testDeliverMissionBuildNotesRevalidatesMissionStateAfterAsyncSend() async throws {
+        let t = try await building(.runToEnd)
+        for i in 0..<3 { t.pr(i, "merged") }
+        // Simulate a replanning question arriving while the async send for .allMerged is in flight.
+        t.monitor.sendToThread = { [store = t.store, board = t.board] _, _ in
+            await MainActor.run {
+                store.updateMissions(boardID: board) {
+                    $0[0].questions.append(MissionQuestion(question: "Hold on — check migration?"))
+                }
+            }
+        }
+        await t.deliver()
+        XCTAssertEqual(t.current.phase, .build, "Must not advance to Checks if replanning started during async send")
+
+        // Also test cancellation during an in-flight checkpoint send.
+        let t2 = try await building(.pauseEachStage)
+        t2.pr(0, "open")
+        t2.monitor.sendToThread = { [store = t2.store, board = t2.board] _, _ in
+            await MainActor.run {
+                store.updateMissions(boardID: board) { $0[0].phase = .cancelled }
+            }
+        }
+        await t2.deliver()
+        XCTAssertEqual(t2.current.phase, .cancelled)
+        XCTAssertNil(t2.current.stages[0].checkpointAt, "Must not stamp checkpointAt after mission left Build")
+        XCTAssertTrue(t2.rec.notes.isEmpty, "Must not post user Continue notification for a cancelled mission")
+    }
+
+    func testRexMissionCardPromptAppendsProofInPRJustLikeT3() {
+        var rexBoard = Board(name: "RexBoard", columns: Board.projectColumns())
+        rexBoard.rex = RexWorkspaceLink(repoPath: "/tmp/repo", repoTitle: "repo")
+        var t3Board = Board(name: "T3Board", columns: Board.projectColumns())
+        t3Board.t3 = T3Link(projectID: "p1", projectTitle: "repo", workspaceRoot: "/tmp/repo")
+
+        var rexMissionCard = Card(boardID: rexBoard.id, columnID: rexBoard.columns[0].id, title: "S1", notes: "Do S1")
+        rexMissionCard.missionID = UUID()
+        let rexRegularCard = Card(boardID: rexBoard.id, columnID: rexBoard.columns[0].id, title: "Regular", notes: "Do regular")
+
+        var t3MissionCard = Card(boardID: t3Board.id, columnID: t3Board.columns[0].id, title: "S1", notes: "Do S1")
+        t3MissionCard.missionID = UUID()
+
+        let rexPrompt = AgentMonitor.prompt(for: rexMissionCard, board: rexBoard, extra: "")
+        let t3Prompt = AgentMonitor.prompt(for: t3MissionCard, board: t3Board, extra: "")
+        let rexRegularPrompt = AgentMonitor.prompt(for: rexRegularCard, board: rexBoard, extra: "")
+
+        XCTAssertTrue(rexPrompt.contains(CardBrief.proofInPR), "Rex mission cards must receive CardBrief.proofInPR: \(rexPrompt)")
+        XCTAssertTrue(t3Prompt.contains(CardBrief.proofInPR))
+        XCTAssertFalse(rexRegularPrompt.contains(CardBrief.proofInPR), "Non-mission Rex cards do not append mission PR proof")
+    }
+
+    func testPrerequisitesAndStartGateRefusalLogic() async throws {
+        let t = try await building(.runToEnd)
+        let board = t.store.board(t.board)!
+
+        XCTAssertEqual(Missions.prerequisites(of: 0, in: t.current), [])
+        XCTAssertEqual(Missions.prerequisites(of: 1, in: t.current), [0])
+        XCTAssertEqual(Missions.prerequisites(of: 2, in: t.current), [0, 1])
+
+        // S1 has no prerequisites -> allowed.
+        XCTAssertNil(Missions.startGateRefusal(for: t.card(0).id, in: t.current, cards: t.cards, board: board))
+        // S2 blocked while S1 not started.
+        XCTAssertNotNil(Missions.startGateRefusal(for: t.card(1).id, in: t.current, cards: t.cards, board: board))
+
+        // PR-backed S1 with open PR dragged to Done MUST still refuse S2 (cannot bypass via Done column).
+        t.pr(0, "open")
+        t.store.moveCard(t.card(0).id, toRole: .done)
+        let draggedRefusal = Missions.startGateRefusal(for: t.card(1).id, in: t.current, cards: t.cards, board: board)
+        XCTAssertNotNil(draggedRefusal, "PR-backed prerequisite dragged to Done with open PR must remain blocked")
+        XCTAssertTrue(draggedRefusal?.contains("PR #40") == true, draggedRefusal ?? "")
+
+        // Once PR #40 is confirmed merged -> S2 allowed, S3 still blocked on S2.
+        t.pr(0, "merged")
+        XCTAssertNil(Missions.startGateRefusal(for: t.card(1).id, in: t.current, cards: t.cards, board: board))
+        XCTAssertNotNil(Missions.startGateRefusal(for: t.card(2).id, in: t.current, cards: t.cards, board: board))
+
+        // PR-less S2 moved to Done -> S3 allowed.
+        t.store.moveCard(t.card(1).id, toRole: .done)
+        XCTAssertNil(Missions.startGateRefusal(for: t.card(2).id, in: t.current, cards: t.cards, board: board))
+
+        // Active replanning refuses even S1 (no prerequisites).
+        t.store.updateMissions(boardID: t.board) { $0[0].questions = [MissionQuestion(question: "Change scope?")] }
+        let replanRefusal = Missions.startGateRefusal(for: t.card(0).id, in: t.current, cards: t.cards, board: board)
+        XCTAssertNotNil(replanRefusal)
+        XCTAssertTrue(replanRefusal?.contains("replanning") == true, replanRefusal ?? "")
+    }
+
+    func testStartAgentMCPGateEnforcesOrderAndReplanningOnBothT3AndRex() async throws {
+        // 1. T3 board path
+        let t = try await building(.runToEnd)
+        let t3Router = ToolRouter(store: t.store, linear: nil, agents: t.monitor)
+        t.pr(0, "open")
+        t.store.moveCard(t.card(0).id, toRole: .done) // Dragged to Done while PR #40 is still open
+        let t3OutOfOrder = await t3Router.call(name: "clawban_start_agent",
+                                               arguments: ["card": t.card(1).id.uuidString], context: mate)
+        XCTAssertTrue(t3OutOfOrder.isError)
+        XCTAssertTrue(t3OutOfOrder.text.contains("prerequisite"), t3OutOfOrder.text)
+
+        t.pr(0, "merged")
+        t.store.updateMissions(boardID: t.board) { $0[0].questions = [MissionQuestion(question: "Replan?")] }
+        let t3Replanning = await t3Router.call(name: "clawban_start_agent",
+                                               arguments: ["card": t.card(1).id.uuidString], context: mate)
+        XCTAssertTrue(t3Replanning.isError)
+        XCTAssertTrue(t3Replanning.text.contains("replanning"), t3Replanning.text)
+
+        // 2. Rex board path — gate MUST fire BEFORE the Rex launch branch!
+        t.store.updateMissions(boardID: t.board) { $0[0].questions = [] }
+        t.store.syncMutate { data in
+            guard let i = data.boards.firstIndex(where: { $0.id == t.board }) else { return }
+            data.boards[i].rex = RexWorkspaceLink(repoPath: "/tmp/rex-repo", repoTitle: "rex-repo")
+        }
+        t.pr(0, "open")
+        let rexOutOfOrder = await t3Router.call(name: "clawban_start_agent",
+                                                arguments: ["card": t.card(1).id.uuidString], context: mate)
+        XCTAssertTrue(rexOutOfOrder.isError)
+        XCTAssertTrue(rexOutOfOrder.text.contains("prerequisite"), "Rex path must hit stage gate before Rex launch: \(rexOutOfOrder.text)")
+
+        t.pr(0, "merged")
+        t.store.updateMissions(boardID: t.board) { $0[0].questions = [MissionQuestion(question: "Replan on Rex?")] }
+        let rexReplanning = await t3Router.call(name: "clawban_start_agent",
+                                                arguments: ["card": t.card(1).id.uuidString], context: mate)
+        XCTAssertTrue(rexReplanning.isError)
+        XCTAssertTrue(rexReplanning.text.contains("replanning"), "Rex path must hit replanning gate before Rex launch: \(rexReplanning.text)")
+    }
+
+    // MARK: S4 — Mission Stage DAG, Write Scopes, Waves & Wave-Aware Handoffs
+
+    /// Helper: builds a 5-stage parallel-Wave DAG mission in Build:
+    /// - Wave 1: S1 (root)
+    /// - Wave 2 (3 parallel stages): S2, S3, S4 (all depend on S1, disjoint write_scopes)
+    /// - Wave 3: S5 (depends on S2, S3, S4)
+    private func buildingDAG(_ autonomy: MissionAutonomy = .pauseEachStage) async throws -> Build {
+        let (store, b, r, _, _) = planning(minion: false)
+        let stages: [[String: Any]] = [
+            ["title": "Foundation store", "brief": Self.goodBrief, "deps": [], "write_scopes": ["Sources/Store/*.swift"], "size": "S"],
+            ["title": "Export writer", "brief": Self.goodBrief, "deps": ["S1"], "write_scopes": ["Sources/Export/Writer.swift"], "size": "S"],
+            ["title": "Share sheet", "brief": Self.goodBrief, "deps": ["S1"], "write_scopes": ["Sources/UI/ShareSheet.swift"], "size": "M"],
+            ["title": "CLI exporter", "brief": Self.goodBrief, "deps": ["S1"], "write_scopes": ["Sources/CLI/ExportCmd.swift"], "size": "S"],
+            ["title": "Integration polish", "brief": Self.goodBrief, "deps": ["S2", "S3", "S4"], "write_scopes": ["Sources/App/Wiring.swift"], "size": "S"]
+        ]
+        let res = await r.call(name: "clawban_submit_plan", arguments: ["summary": "DAG plan", "stages": stages], context: mate)
+        XCTAssertFalse(res.isError, res.text)
+        let id = try XCTUnwrap(store.board(b.id)?.allMissions.first?.id)
+        XCTAssertNotNil(store.approveMission(id, boardID: b.id))
+        store.updateMissions(boardID: b.id) { $0[0].autonomy = autonomy }
+        let rec = Recorder()
+        let monitor = AgentMonitor(store: store)
+        monitor.sendToThread = { thread, text in
+            if rec.failing { throw Recorder.Down() }
+            rec.items.append((thread, text))
+        }
+        monitor.missionNotifier = { title, body, _, link in rec.notes.append((title, body, link)) }
+        monitor.now = { Date(timeIntervalSince1970: 2_000_000) }
+        return Build(store: store, board: b.id, router: r, monitor: monitor, rec: rec, mission: id)
+    }
+
+    func testMissionStageDAGFieldsAreBackwardCompatibleInStoreJSON() throws {
+        // Legacy stage JSON without depStageIDs, writeScopes, or size decodes cleanly as nil.
+        let legacyJSON = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","title":"Legacy","brief":"b"}"#
+        let decoded = try JSONDecoder().decode(MissionStage.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(decoded.depStageIDs)
+        XCTAssertNil(decoded.writeScopes)
+        XCTAssertNil(decoded.size)
+
+        // New DAG stage fields round-trip cleanly.
+        let depID = UUID()
+        let dagStage = MissionStage(title: "Parallel", brief: "b", depStageIDs: [depID],
+                                    writeScopes: ["Sources/Foo/*.swift", "new: Sources/Foo/Bar.swift"], size: "M")
+        let back = try JSONDecoder().decode(MissionStage.self, from: JSONEncoder().encode(dagStage))
+        XCTAssertEqual(back.depStageIDs, [depID])
+        XCTAssertEqual(back.writeScopes, ["Sources/Foo/*.swift", "new: Sources/Foo/Bar.swift"])
+        XCTAssertEqual(back.size, "M")
+    }
+
+    func testSubmitPlanValidatesDAGAndExposesWavesDepsAndScopes() async throws {
+        let (store, b, r, _, _) = planning(minion: false)
+        // Cycle rejected before leaving .planning
+        let cycle = await r.call(name: "clawban_submit_plan", arguments: [
+            "summary": "bad",
+            "stages": [
+                ["title": "A", "brief": Self.goodBrief, "deps": ["S2"]],
+                ["title": "B", "brief": Self.goodBrief, "deps": ["S1"]]
+            ]
+        ], context: mate)
+        XCTAssertTrue(cycle.isError)
+        XCTAssertTrue(cycle.text.contains("PKT-GRAPH-002") && cycle.text.contains("S1 -> S2 -> S1"), cycle.text)
+        XCTAssertEqual(store.board(b.id)?.allMissions.first?.phase, .planning)
+
+        // Overlapping unordered write_scopes rejected
+        let overlap = await r.call(name: "clawban_submit_plan", arguments: [
+            "summary": "overlap",
+            "stages": [
+                ["title": "Root", "brief": Self.goodBrief, "deps": [], "write_scopes": ["Sources/Root.swift"]],
+                ["title": "A", "brief": Self.goodBrief, "deps": ["S1"], "write_scopes": ["Sources/Models/*.swift"]],
+                ["title": "B", "brief": Self.goodBrief, "deps": ["S1"], "write_scopes": ["Sources/**/Missions.swift"]]
+            ]
+        ], context: mate)
+        XCTAssertTrue(overlap.isError)
+        XCTAssertTrue(overlap.text.contains("PKT-SCOPE-002"), overlap.text)
+
+        // Valid DAG passes and reports Waves/deps/write_scopes/size in missionInfo and review_plan
+        let ok = await r.call(name: "clawban_submit_plan", arguments: [
+            "summary": "good dag",
+            "stages": [
+                ["title": "Root", "brief": Self.goodBrief, "deps": [], "write_scopes": ["Sources/Root.swift"], "size": "S"],
+                ["title": "A", "brief": Self.goodBrief, "deps": ["S1"], "write_scopes": ["Sources/A/*.swift"], "size": "M"],
+                ["title": "B", "brief": Self.goodBrief, "deps": ["S1"], "write_scopes": ["Sources/B/*.swift"], "size": "S"]
+            ]
+        ], context: mate)
+        XCTAssertFalse(ok.isError, ok.text)
+        let info = try XCTUnwrap(ok.data as? [String: Any])
+        let stages = try XCTUnwrap(info["stages"] as? [[String: Any]])
+        XCTAssertEqual(stages.map { $0["wave"] as? Int }, [1, 2, 2])
+        XCTAssertEqual(stages[1]["deps"] as? [String], ["S1"])
+        XCTAssertEqual(stages[1]["write_scopes"] as? [String], ["Sources/A/*.swift"])
+        XCTAssertEqual(stages[1]["size"] as? String, "M")
+
+        // review_plan returns DAG fields too
+        let reviewRead = await r.call(name: "clawban_review_plan", arguments: [:], context: mate)
+        XCTAssertFalse(reviewRead.isError, reviewRead.text)
+        let reviewData = try XCTUnwrap(reviewRead.data as? [String: Any])
+        let reviewStages = try XCTUnwrap(reviewData["stages"] as? [[String: Any]])
+        XCTAssertEqual(reviewStages.map { $0["wave"] as? Int }, [1, 2, 2])
+        XCTAssertEqual(reviewStages[2]["deps"] as? [String], ["S1"])
+    }
+
+    func testOneContinueAuthorizesFullNextWaveAndRefillsSlotsWithoutExtraContinue() async throws {
+        let t = try await buildingDAG(.pauseEachStage)
+        let board = { t.store.board(t.board)! }
+
+        // S1 PR opens -> Wave 2 (S2, S3, S4) is continuable as ONE Wave ask.
+        t.pr(0, "open")
+        let asksW2 = Missions.continueAsks(on: board(), cards: t.cards)
+        XCTAssertEqual(asksW2.count, 1)
+        let askW2 = try XCTUnwrap(asksW2.first)
+        XCTAssertEqual(askW2.wave, 2)
+        XCTAssertEqual(askW2.stageIndices, [1, 2, 3])
+        XCTAssertEqual(askW2.prerequisiteIndices, [0])
+        XCTAssertFalse(askW2.previousMerged)
+        XCTAssertNotEqual(askW2.id, t.mission.uuidString, "ContinueAsk.id must be keyed by wave/stage, not bare mission ID")
+
+        // Checkpoint mentions Wave 2 and fires ONE Continue notification.
+        await t.deliver()
+        XCTAssertEqual(t.rec.notes.count, 1)
+        XCTAssertTrue(t.rec.notes[0].body.contains("Wave 2 (S2, S3, S4)"), t.rec.notes[0].body)
+
+        // Pressing Continue ONCE via MCP with "W2" authorizes ALL three stages in Wave 2.
+        let cont = await t.router.call(name: "clawban_update_mission", arguments: ["continue": "W2"], context: mate)
+        XCTAssertFalse(cont.isError, cont.text)
+        XCTAssertNotNil(t.current.stages[1].continuedAt)
+        XCTAssertNotNil(t.current.stages[2].continuedAt)
+        XCTAssertNotNil(t.current.stages[3].continuedAt)
+        XCTAssertNil(t.current.stages[4].continuedAt, "Wave 3 must NOT be authorized by Wave 2's Continue")
+        XCTAssertTrue(Missions.continueAsks(on: board(), cards: t.cards).isEmpty, "No further Continue asks for Wave 2")
+
+        // S1 merges -> ONE merge note dispatches 2 stages (S2, S3) and queues S4 for slot refill.
+        t.pr(0, "merged")
+        await t.deliver()
+        let mergeW1 = try XCTUnwrap(t.rec.items.last?.text)
+        XCTAssertTrue(mergeW1.contains("S2") && mergeW1.contains("S3"), mergeW1)
+        XCTAssertTrue(mergeW1.contains("S4") && mergeW1.contains("no extra Continue"), mergeW1)
+
+        // S2 and S3 start working (2 active slots -> cap reached).
+        t.store.setAgent(CardAgent(threadID: "t-1", status: .running), for: t.card(1).id)
+        t.store.setAgent(CardAgent(threadID: "t-2", status: .running), for: t.card(2).id)
+        let capRefusal = Missions.startGateRefusal(for: t.card(3).id, in: t.current, cards: t.cards, board: board(), useWorktree: true)
+        XCTAssertNotNil(capRefusal)
+        XCTAssertTrue(capRefusal?.contains("cap (2)") == true, capRefusal ?? "")
+
+        // S2 merges while S3 is still running -> S4 refills automatically WITHOUT another Continue!
+        t.pr(1, "merged")
+        XCTAssertNil(Missions.startGateRefusal(for: t.card(3).id, in: t.current, cards: t.cards, board: board(), useWorktree: true),
+                     "S4 must be allowed to start once S2 frees a slot")
+        XCTAssertTrue(Missions.continueAsks(on: board(), cards: t.cards).isEmpty, "S4 is in already-authorized Wave 2")
+        let countBeforeRefill = t.rec.items.count
+        await t.deliver()
+        XCTAssertEqual(t.rec.items.count, countBeforeRefill + 1)
+        let refillNote = try XCTUnwrap(t.rec.items.last?.text)
+        XCTAssertTrue(refillNote.contains("S2") && refillNote.contains("Start S4"), refillNote)
+
+        // S3 and S4 open PRs -> Wave 3 (S5) becomes continuable with a distinct ContinueAsk.id.
+        t.pr(2, "open")
+        t.pr(3, "open")
+        let asksW3 = Missions.continueAsks(on: board(), cards: t.cards)
+        XCTAssertEqual(asksW3.count, 1)
+        let askW3 = try XCTUnwrap(asksW3.first)
+        XCTAssertEqual(askW3.wave, 3)
+        XCTAssertEqual(askW3.stageIndices, [4])
+        XCTAssertNotEqual(askW3.id, askW2.id, "Wave 3 ContinueAsk.id must differ from Wave 2")
+    }
+
+    func testParallelLaunchSafetyCapStartingCardIDsWorktreeAndUnknownScopes() async throws {
+        let t = try await buildingDAG(.runToEnd)
+        let board = { t.store.board(t.board)! }
+        t.pr(0, "merged") // S1 merged -> S2, S3, S4 all have satisfied prerequisites.
+
+        // 1. Pre-await `startingCardIDs` counts toward concurrency cap 2!
+        let twoStarting: Set<UUID> = [t.card(1).id, t.card(2).id]
+        let raceCapRefusal = Missions.startGateRefusal(
+            for: t.card(3).id, in: t.current, cards: t.cards, board: board(),
+            startingCardIDs: twoStarting, useWorktree: true
+        )
+        XCTAssertNotNil(raceCapRefusal)
+        XCTAssertTrue(raceCapRefusal?.contains("cap (2)") == true, raceCapRefusal ?? "")
+
+        // Real concurrent `AgentMonitor.startAgent` race test: S2 and S3 suspend inside `startThread` while
+        // `startingCardIDs` holds both pre-await; a 3rd concurrent launch (S4) must be refused by cap 2.
+        t.store.syncMutate { data in
+            guard let i = data.boards.firstIndex(where: { $0.id == t.board }) else { return }
+            data.boards[i].t3 = T3Link(projectID: "p-1", projectTitle: "trailhead", workspaceRoot: "/tmp/repo")
+        }
+        t.monitor.isGitRepo = { _ in true }
+        t.monitor.startThread = { req in
+            try await Task.sleep(for: .milliseconds(150))
+            return ("t-\(req.title ?? "x")", nil)
+        }
+        let launch1 = Task { await t.monitor.startAgent(cardID: t.card(1).id, useWorktree: true) }
+        let launch2 = Task { await t.monitor.startAgent(cardID: t.card(2).id, useWorktree: true) }
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(t.monitor.startingCardIDs.contains(t.card(1).id))
+        XCTAssertTrue(t.monitor.startingCardIDs.contains(t.card(2).id))
+        let thirdInFlight = await t.monitor.startAgent(cardID: t.card(3).id, useWorktree: true)
+        XCTAssertNotNil(thirdInFlight, "3rd concurrent stage must be refused while 2 are in startingCardIDs")
+        XCTAssertTrue(thirdInFlight?.contains("cap (2)") == true, thirdInFlight ?? "")
+        let res1 = await launch1.value
+        let res2 = await launch2.value
+        XCTAssertNil(res1)
+        XCTAssertNil(res2)
+
+        // 2. Parallel sibling requires isolated worktrees (`worktree != false`).
+        let noWorktreeRefusal = Missions.startGateRefusal(
+            for: t.card(2).id, in: t.current, cards: t.cards, board: board(),
+            startingCardIDs: [t.card(1).id], useWorktree: false
+        )
+        XCTAssertNotNil(noWorktreeRefusal)
+        XCTAssertTrue(noWorktreeRefusal?.contains("isolated worktrees") == true, noWorktreeRefusal ?? "")
+
+        // With isolated worktree and disjoint scopes -> allowed!
+        t.store.setAgent(nil, for: t.card(1).id)
+        t.store.setAgent(nil, for: t.card(2).id)
+        XCTAssertNil(Missions.startGateRefusal(
+            for: t.card(2).id, in: t.current, cards: t.cards, board: board(),
+            startingCardIDs: [t.card(1).id], useWorktree: true
+        ))
+
+        // 3. Unknown (nil) writeScopes serializes against any active sibling, but runs alone cleanly.
+        t.store.updateMissions(boardID: t.board) { $0[0].stages[2].writeScopes = nil }
+        let unknownRefusal = Missions.startGateRefusal(
+            for: t.card(2).id, in: t.current, cards: t.cards, board: board(),
+            startingCardIDs: [t.card(1).id], useWorktree: true
+        )
+        XCTAssertNotNil(unknownRefusal)
+        XCTAssertTrue(unknownRefusal?.contains("unknown write_scopes") == true, unknownRefusal ?? "")
+        // When no sibling is active, nil writeScopes IS allowed (serialized alone).
+        XCTAssertNil(Missions.startGateRefusal(
+            for: t.card(2).id, in: t.current, cards: t.cards, board: board(),
+            startingCardIDs: [], useWorktree: true
+        ))
+
+        // 4. Overlapping writeScopes at runtime refuses parallel launch.
+        t.store.updateMissions(boardID: t.board) { $0[0].stages[2].writeScopes = ["Sources/Export/*.swift"] }
+        let overlapRefusal = Missions.startGateRefusal(
+            for: t.card(2).id, in: t.current, cards: t.cards, board: board(),
+            startingCardIDs: [t.card(1).id], useWorktree: true
+        )
+        XCTAssertNotNil(overlapRefusal)
+        XCTAssertTrue(overlapRefusal?.contains("overlapping write_scopes") == true, overlapRefusal ?? "")
+    }
+
+    func testMissionBriefAndStageListIncludeWaveDepsAndScopes() async throws {
+        let t = try await buildingDAG(.pauseEachStage)
+        let board = t.store.board(t.board)!
+        let list = Missions.stageList(t.current)
+        XCTAssertTrue(list.contains("[W1] S1") && list.contains("[W2] S2") && list.contains("deps: S1"), list)
+        XCTAssertTrue(list.contains("Sources/Export/Writer.swift"), list)
+
+        let brief = MateSession.missionBrief(t.current, board: board, cards: t.cards)
+        XCTAssertTrue(brief.contains("[W2] S2") && brief.contains("deps: S1") && brief.contains("scopes: Sources/Export/Writer.swift"), brief)
+
+        let approved = Missions.approvedMessage(t.current, cards: t.cards)
+        XCTAssertTrue(approved.contains("[W2] S2") && approved.contains("Waves"), approved)
     }
 }

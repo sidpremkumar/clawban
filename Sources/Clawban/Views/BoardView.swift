@@ -1340,7 +1340,31 @@ struct CardView: View, Equatable {
             .uiFont(size: 12)
             .foregroundStyle(Theme.working)
         } else if let a = card.agent {
-            if let need {
+            if let loop = a.loopState, loop.showsBadge {
+                let tint = loop.isPaused ? Theme.red : Theme.amber
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 4) {
+                        Image(systemName: loop.kind.symbol)
+                            .uiFont(size: 9.5, weight: .semibold)
+                        Text(loop.badgeLabel)
+                            .uiFont(size: 10.5, weight: .semibold)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(tint.opacity(0.14), in: Capsule())
+                    .overlay(Capsule().strokeBorder(tint.opacity(0.35), lineWidth: 0.75))
+                    .help(loop.helpText)
+                    if let summary = loop.summary, !summary.isEmpty {
+                        Text(summary)
+                            .uiFont(size: 11.5)
+                            .foregroundStyle(Theme.textDim)
+                            .lineLimit(2)
+                    }
+                }
+            }
+            if let need, need.headline != a.loopState?.badgeLabel {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(need.headline)
                         .uiFont(size: 12, weight: .semibold)
@@ -1355,22 +1379,22 @@ struct CardView: View, Equatable {
                 .help(need.failed
                       ? (a.failure ?? T3Failures.genericMessage) + "\n\n" + T3Failures.suggestedFix(a.failure, branch: a.branch)
                       : yourTurn ? YourTurn.help : need.detail ?? need.headline)
-            } else if let hold = AgentHold.reason(a, column: columnName,
+            } else if need == nil, let hold = AgentHold.reason(a, column: columnName,
                                                   nextColumn: AgentHold.nextColumn(a, board: board, autoMove: autoMove && card.movesWithAgent)) {
                 AgentHoldLine(reason: hold, startedAt: a.startedAt)
                     .uiFont(size: 12)
-            } else if a.status.isFinishedBadly {
+            } else if need == nil, a.status.isFinishedBadly {
                 Text(a.status == .missing
                      ? (a.effectiveRuntime == .rex ? "Pane missing in Rex" : "Thread missing in T3")
                      : "Agent stopped (\(a.status.rawValue))")
                     .uiFont(size: 12)
                     .foregroundStyle(Theme.textDim)
-            } else if board.mateHasIt(card) {
+            } else if need == nil, board.mateHasIt(card) {
                 Text("Agent finished, the captain has it")
                     .uiFont(size: 12)
                     .foregroundStyle(Theme.textDim)
                     .help(YourTurn.withMateHelp)
-            } else if a.pullRequests.isEmpty {
+            } else if need == nil, a.loopState?.showsBadge != true, a.pullRequests.isEmpty {
                 Text("Agent finished\(a.updatedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "")")
                     .uiFont(size: 12)
                     .foregroundStyle(Theme.textDim)
@@ -1790,6 +1814,8 @@ struct AgentLook: Equatable {
     var waitingRequest: String?
     var waitingKind: T3RequestKind?
     var failed: Bool
+    var loopPaused: Bool
+    var loopBadge: String?
     var settled: Bool
     var holding: Bool
     var prs: [PRLook]
@@ -1800,6 +1826,8 @@ struct AgentLook: Equatable {
         waitingRequest = a.waitingRequest
         waitingKind = a.waitingKind
         failed = a.failure != nil
+        loopPaused = a.isLoopPaused
+        loopBadge = a.loopState?.showsBadge == true ? a.loopState?.badgeLabel : nil
         settled = a.isSettled
         holding = a.backgroundWork != nil
         prs = a.pullRequests.map { PRLook(number: $0.number, state: $0.state) }
@@ -1985,9 +2013,9 @@ struct CardMenu: View {
             }
         }
         Divider()
-        Toggle(isOn: Binding(get: { card.isHandsOff }, set: { on in
-            var c = card; c.mateHandsOff = on ? true : nil; store.updateCard(c)
-        })) { Label("Captain hands-off (I handle this)", systemImage: "hand.raised") }
+        Toggle(isOn: Binding(get: { card.isHandsOff }, set: { store.setHandsOff($0, cardID: card.id) })) {
+            Label("Captain hands-off (I handle this)", systemImage: "hand.raised")
+        }
         if card.agent != nil {
             Toggle(isOn: Binding(get: { card.movesWithAgent }, set: { store.setAutoMove($0, cardID: card.id) })) {
                 Label("Auto-move with agent", systemImage: "arrow.right.circle")

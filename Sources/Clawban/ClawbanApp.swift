@@ -37,6 +37,7 @@ struct ClawbanApp: App {
             try? FileManager.default.removeItem(at: url)
             store = AppStore(fileURL: url)
             DemoData.loadRex(into: store)
+            DemoWindowSnapshot.startIfRequested(store: store)
         } else if Self.isDemo {
             // UI work without touching real data, Linear or T3: `open Clawban.app --args -demo`.
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("clawban-demo.json")
@@ -57,6 +58,8 @@ struct ClawbanApp: App {
             DemoAgentChurn.startIfRequested(store: store)
             DemoFactory.startIfRequested(store: store)
             DemoHang.startIfRequested()
+            DemoHandsOffProof.startIfRequested(store: store)
+            DemoWindowSnapshot.startIfRequested(store: store)
         } else if Self.isSecondCopy {
             // A dev build next to the running app: its own throwaway data, never the real store file.
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("clawban-second-copy.json")
@@ -76,13 +79,30 @@ struct ClawbanApp: App {
             Self.isDemoRex || RuntimeRegistry.rexEnabled()
         })
         let agents = AgentMonitor(store: store, runtimes: runtimes)
+        if !Self.isDemo, !Self.isTesting, !Self.isSecondCopy {
+            agents.loadOutbox(from: AppStore.defaultFileURL().deletingLastPathComponent().appendingPathComponent("outbox.json"))
+        }
+        if Self.isDemo, !Self.isDemoRex, ProcessInfo.processInfo.arguments.contains("-demo-obligations") {
+            DemoData.seedObligations(into: agents)
+        }
+        if Self.isDemo, !Self.isDemoRex {
+            DemoData.seedContextPressure(into: agents, store: store)
+        }
         _linear = State(initialValue: linear)
         _agents = State(initialValue: agents)
         let dueToday = DueTodayAutomation(store: store, linear: linear)
         _dueToday = State(initialValue: dueToday)
         let router = ToolRouter(store: store, linear: linear, agents: agents)
         router.dueToday = dueToday
-        let api = LocalAPIServer(router: router, tokenStore: tokenStore)
+        let api: LocalAPIServer
+        if Self.isDemo && ProcessInfo.processInfo.arguments.contains("-demo-mcp") {
+            let demoConfig = FileManager.default.temporaryDirectory
+                .appendingPathComponent("clawban-demo-mcp", isDirectory: true)
+                .appendingPathComponent("mcp.json")
+            api = LocalAPIServer(router: router, tokenStore: tokenStore, configURL: demoConfig, preferredPort: 0)
+        } else {
+            api = LocalAPIServer(router: router, tokenStore: tokenStore)
+        }
         _api = State(initialValue: api)
         AgentOpener.rexFocusHandler = { sessionID, blockID in
             if Self.isDemoRex { return nil }
@@ -102,6 +122,13 @@ struct ClawbanApp: App {
     /// Sync, agent polling and the local MCP API. Safe to call more than once.
     static func startServices(linear: LinearSync, agents: AgentMonitor, api: LocalAPIServer, dueToday: DueTodayAutomation) {
         if !isTesting { ThemeStore.shared.start() }
+        if isDemo && ProcessInfo.processInfo.arguments.contains("-demo-mcp") {
+            if !servicesStarted {
+                servicesStarted = true
+                api.start()
+            }
+            return
+        }
         guard !isDemo, !isTesting, !servicesStarted else { return }
         servicesStarted = true
         linear.start()
@@ -283,6 +310,7 @@ extension Notification.Name {
     /// Open the selected board's Import T3 Session sheet (⇧⌘T).
     static let importT3Session = Notification.Name("clawban.importT3Session")
     static let editBoard = Notification.Name("clawban.editBoard")
+    static let demoSweepWorktrees = Notification.Name("clawban.demoSweepWorktrees")
     /// Toggle the ⌘K agent search in the main window.
     static let findAgent = Notification.Name("clawban.findAgent")
     /// Open the Getting Started tour (Help → Getting Started).

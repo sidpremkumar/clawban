@@ -41,6 +41,8 @@ struct PRDetails: Codable, Hashable, Sendable {
     var additions: Int?
     var deletions: Int?
     var headRefName: String?
+    /// The PR's head commit OID (`headRefOid` from GitHub GraphQL). Optional so cached details saved without it decode.
+    var headSHA: String? = nil
     var mergedAt: Date?
     /// In GitHub's merge queue.
     var inMergeQueue = false
@@ -134,6 +136,59 @@ enum PRProof {
         guard s.contains("<!--") else { return s }
         let range = NSRange(s.startIndex..<s.endIndex, in: s)
         return htmlCommentRegex.stringByReplacingMatches(in: s, range: range, withTemplate: "")
+    }
+
+    /// Explicit per-AC pass entry extracted from structured lines in a `## Proof` section.
+    struct ExtractedACEvidence: Equatable, Hashable, Sendable {
+        var id: String
+        var evidence: String
+    }
+
+    // Matches explicit checked AC lines or explicit PASS lines with non-empty evidence:
+    //   - [x] AC-1: Observed ...
+    //   * [X] AC-2b — Observed ...
+    //   - AC-1 (PASS): Observed ...
+    //   AC-1 [PASS] - Observed ...
+    //   AC-1: PASS — Observed ...
+    // Never matches unchecked `- [ ] AC-1: ...` or generic prose mentioning AC-1.
+    private static let checkedACRegex = try! NSRegularExpression(
+        pattern: #"^\s*(?:[-*+]\s+)\[[xX]\]\s+(AC-[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:[:—–-]\s*|\s+)(.+)$"#
+    )
+    private static let explicitPassACRegex = try! NSRegularExpression(
+        pattern: #"^\s*(?:[-*+]\s+)?(AC-[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\(\s*PASS\s*\)|\[\s*PASS\s*\]|:\s*PASS)\s*(?:[:—–-]\s*|\s+)(.+)$"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Extracts explicit per-AC evidence entries from structured lines in a `## Proof` section.
+    /// Generic proof paragraphs without explicit structured AC pass lines return `[]`.
+    static func extractACEvidence(from text: String) -> [ExtractedACEvidence] {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        var results: [ExtractedACEvidence] = []
+        var seen = Set<String>()
+        var inFence = false
+
+        for line in normalized.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if fenceMarker(trimmed) != nil {
+                inFence.toggle()
+                continue
+            }
+            if inFence || trimmed.isEmpty { continue }
+
+            let nsLine = line as NSString
+            let fullRange = NSRange(location: 0, length: nsLine.length)
+            let match = checkedACRegex.firstMatch(in: line, range: fullRange)
+                ?? explicitPassACRegex.firstMatch(in: line, range: fullRange)
+            guard let m = match, m.numberOfRanges >= 3 else { continue }
+            let rawID = nsLine.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawEvidence = nsLine.substring(with: m.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawID.isEmpty, !rawEvidence.isEmpty else { continue }
+            let key = rawID.uppercased()
+            if seen.insert(key).inserted {
+                results.append(ExtractedACEvidence(id: rawID, evidence: rawEvidence))
+            }
+        }
+        return results
     }
 }
 
@@ -633,7 +688,7 @@ enum PRQuery {
     /// Only what the app shows. The latest commit's check rollup state stands in for the full list of checks.
     /// `body` is read only for its Proof section (`PRProof`); the rest of it isn't kept.
     static let fragment = "fragment F on PullRequest{number url title body state isDraft reviewDecision additions deletions "
-        + "headRefName mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} "
+        + "headRefName headRefOid mergedAt mergeable isInMergeQueue mergeQueueEntry{position} autoMergeRequest{enabledAt} "
         + "commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"
 
     /// Where one PR's node sits in the response: `data[repo][pr]`.
@@ -746,11 +801,14 @@ enum PRQuery {
         }
         let entry = o["mergeQueueEntry"] as? [String: Any]
         let queued = (o["isInMergeQueue"] as? Bool ?? false) || entry != nil
+        let rawHeadSHA = (o["headRefOid"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let headSHA = (rawHeadSHA?.isEmpty ?? true) ? nil : rawHeadSHA
         return PRDetails(url: url, number: number, title: o["title"] as? String ?? "",
                          state: (o["state"] as? String ?? "open").lowercased(), isDraft: o["isDraft"] as? Bool ?? false,
                          review: review, checks: checks,
                          additions: o["additions"] as? Int, deletions: o["deletions"] as? Int,
                          headRefName: o["headRefName"] as? String,
+                         headSHA: headSHA,
                          mergedAt: (o["mergedAt"] as? String).flatMap { T3Visits.parse($0) },
                          inMergeQueue: queued, queuePosition: queued ? entry?["position"] as? Int : nil,
                          autoMerge: o["autoMergeRequest"] is [String: Any], mergeable: mergeable,

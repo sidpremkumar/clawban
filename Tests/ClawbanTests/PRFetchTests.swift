@@ -163,12 +163,14 @@ final class PRFetchTests: XCTestCase {
         XCTAssertEqual(gh.calls.filter { $0.last?.contains("pullRequest(number:55)") == true }.count, 1)
     }
 
-    /// The query asks for the description, and only its Proof section is kept (a mission stage's proof, `PRProof`).
+    /// The query asks for the description and `headRefOid`, and keeps only the Proof section and `headSHA` in one request.
     @MainActor
     func testCacheKeepsTheProofSectionOfTheBody() async {
         let u = url(1)
+        let sha = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
         let gh = FakeGH { _ in
             let pr: [String: Any] = ["number": 1, "url": u, "title": "T1", "state": "OPEN", "isDraft": false,
+                                     "headRefOid": sha,
                                      "body": "## Summary\nWrites GPX.\n\n## Proof\n1. Exported Trail 4.\n2. It opened.\n"]
             let data: [String: Any] = ["r0": ["p0": pr], "rateLimit": ["remaining": 4000, "resetAt": "2030-01-01T00:00:00Z"]]
             let json = try! JSONSerialization.data(withJSONObject: ["data": data])
@@ -179,7 +181,9 @@ final class PRFetchTests: XCTestCase {
         await cache.refreshStale()
         XCTAssertEqual(gh.calls.count, 1)
         XCTAssertTrue(gh.calls[0].last?.contains(" body ") == true, "the description is asked for")
+        XCTAssertTrue(gh.calls[0].last?.contains(" headRefOid ") == true, "headRefOid rides in the same GraphQL query")
         XCTAssertEqual(cache.details(u)?.proofText, "1. Exported Trail 4.\n2. It opened.")
+        XCTAssertEqual(cache.details(u)?.headSHA, sha)
         XCTAssertEqual(cache.details(u)?.title, "T1")
     }
 

@@ -438,7 +438,9 @@ final class InboxTests: XCTestCase {
 
         let status = await r.call(name: "clawban_board_status", arguments: ["board": b.name], context: mate)
         XCTAssertTrue(status.text.contains("Inbox (waiting on the user)"))
-        XCTAssertTrue(status.text.contains("\(open.id) [decision] Pick a DB (Fix the export)"))
+        XCTAssertTrue(status.text.contains("\(open.id) [decision]"))
+        XCTAssertTrue(status.text.contains("Pick a DB"))
+        XCTAssertTrue(status.text.contains("(Fix the export)"))
         XCTAssertFalse(status.text.contains("Old news"))
         let statusInbox = try XCTUnwrap((status.data as? [String: Any])?["inbox"] as? [[String: Any]])
         XCTAssertEqual(statusInbox.map { $0["id"] as? String }, [open.id])
@@ -502,6 +504,116 @@ final class InboxTests: XCTestCase {
         return (store, monitor, store.board(b.id)!, clock, run, box)
     }
 
+    // MARK: Obligations instead of a pre-review notification (PR #123)
+
+    func testStalledUntriagedItemShowsAsAnObligationAndNeverNotifiesBeforeCaptainReview() async {
+        let (store, monitor, b, clock, run, box) = digestSetup()
+        var posted: [String] = []
+        monitor.inboxNotifier = { title, _, _, _ in posted.append(title) }
+        let a = item(.decision, "Pick a DB", created: clock.now)
+        store.addInboxItem(a, to: b.id)
+        await monitor.sendInboxDigests()
+        XCTAssertEqual(box.sent.count, 1, "Digested to the captain")
+        XCTAssertTrue(monitor.obligations(for: store.board(b.id)!).isEmpty, "Just sent: not stalled yet")
+
+        // The captain's run fails right after it got the item: Clawban sends the item to it again, once.
+        run.run = InboxActions.LatestRun(active: false, endedAt: clock.now + 5, completed: false)
+        clock.now += 15 * 60
+        await monitor.sendInboxDigests()
+        XCTAssertEqual(box.sent.count, 2, "One automatic re-send after the failed triage run")
+        XCTAssertTrue(box.sent.last?.1.contains("Pick a DB") ?? false)
+        XCTAssertEqual(store.inboxItem(a.id)?.item.autoResentAt, clock.now)
+        XCTAssertEqual(store.inboxItem(a.id)?.item.digestedAt, clock.now, "The triage clock restarts")
+        XCTAssertTrue(monitor.obligations(for: store.board(b.id)!).isEmpty, "Sent again just now: not owed yet")
+
+        // The run after the re-send fails too, then the item sits for an hour: nothing more is sent on its own.
+        run.run = InboxActions.LatestRun(active: false, endedAt: clock.now + 5, completed: false)
+        for _ in 0..<4 {
+            clock.now += 15 * 60
+            await monitor.sendInboxDigests()
+        }
+        XCTAssertEqual(box.sent.count, 2, "Never a second automatic re-send")
+        XCTAssertTrue(posted.isEmpty, "No notification by the clock on a board with a captain")
+        XCTAssertNil(store.inboxItem(a.id)?.item.notifiedAt)
+        XCTAssertNil(store.inboxItem(a.id)?.item.reviewedAt)
+        XCTAssertEqual(store.board(b.id)?.inboxNeedsUserCount, 0, "No badge either")
+        let open = monitor.obligations(for: store.board(b.id)!)
+        XCTAssertEqual(open.map(\.kind), [.untriagedInbox(itemID: a.id, runFailed: true)])
+        XCTAssertEqual(open.first?.action, .resendDigest)
+    }
+
+    func testAnInboxItemFromBeforeAutoResendStillDecodes() throws {
+        // What an older build saved: no `autoResentAt` key at all.
+        var it = item(.decision, "Pick", created: Date(timeIntervalSince1970: 1_000))
+        it.digestedAt = Date(timeIntervalSince1970: 1_010)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(it)) as? [String: Any])
+        XCTAssertNil(json["autoResentAt"])
+        let old = try JSONDecoder().decode(InboxItem.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(old.autoResentAt)
+        XCTAssertEqual(old, it)
+
+        json["autoResentAt"] = Date(timeIntervalSince1970: 1_020).timeIntervalSinceReferenceDate
+        let marked = try JSONDecoder().decode(InboxItem.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(marked.autoResentAt, Date(timeIntervalSince1970: 1_020))
+        XCTAssertNotEqual(marked, it)
+    }
+
+    func testShouldNotifyAndInboxItemNeedsUserAgreeOnTheCaptainReviewGate() {
+        let (store, b, _) = makeStore()
+        let now = Date()
+        var it = item(.decision, "Pick", created: now.addingTimeInterval(-86_400))
+        it.digestedAt = now.addingTimeInterval(-86_000)
+        store.addInboxItem(it, to: b.id)
+        var board = store.board(b.id)!
+        XCTAssertTrue(board.inboxAwaitsMateReview)
+        XCTAssertFalse(InboxActions.shouldNotify(it, now: now, hasMate: board.inboxAwaitsMateReview),
+                       "A day old and unreviewed: still no notification")
+        XCTAssertFalse(board.inboxItemNeedsUser(it))
+        XCTAssertTrue(board.isPendingMateReview(it))
+
+        it.reviewedAt = now
+        board.inbox = [it]
+        XCTAssertTrue(InboxActions.shouldNotify(it, now: now, hasMate: board.inboxAwaitsMateReview))
+        XCTAssertTrue(board.inboxItemNeedsUser(it))
+        XCTAssertFalse(board.isPendingMateReview(it))
+    }
+
+    func testResendInboxDigestRestartsTheTriageClockAndStillWaitsForCaptainReview() async {
+        let (store, monitor, b, clock, run, box) = digestSetup()
+        var posted: [String] = []
+        monitor.inboxNotifier = { title, _, _, _ in posted.append(title) }
+        let a = item(.decision, "Pick a DB", created: clock.now), f = item(.fyi, "Merged", created: clock.now)
+        for i in [a, f] { store.addInboxItem(i, to: b.id) }
+        await monitor.sendInboxDigests()
+        let firstDigest = store.inboxItem(a.id)?.item.digestedAt
+        run.run = InboxActions.LatestRun(active: false, endedAt: clock.now + 5, completed: false)
+        clock.now += 20 * 60
+        XCTAssertEqual(monitor.obligations(for: store.board(b.id)!).count, 2)
+
+        box.fail = true
+        let error = await monitor.resendInboxDigest(boardID: b.id)
+        XCTAssertNotNil(error, "A failed re-send is reported")
+        XCTAssertEqual(store.inboxItem(a.id)?.item.digestedAt, firstDigest, "and changes nothing")
+        XCTAssertEqual(monitor.obligations(for: store.board(b.id)!).count, 2)
+
+        box.fail = false
+        let ok = await monitor.resendInboxDigest(boardID: b.id)
+        XCTAssertNil(ok)
+        XCTAssertEqual(box.sent.count, 2)
+        XCTAssertEqual(box.sent.last?.thread, "mate-1")
+        XCTAssertTrue(box.sent.last?.text.contains("2 items still wait for your triage") ?? false, box.sent.last?.text ?? "")
+        XCTAssertTrue(box.sent.last?.text.contains(a.id) ?? false)
+        XCTAssertEqual(store.inboxItem(a.id)?.item.digestedAt, clock.now)
+        XCTAssertTrue(monitor.obligations(for: store.board(b.id)!).isEmpty, "The run that failed was before this send")
+        XCTAssertTrue(posted.isEmpty, "Re-sending never notifies the user")
+
+        // The captain reviews after the re-send: now, and only now, the user hears.
+        run.run = InboxActions.LatestRun(active: false, endedAt: clock.now + 30, completed: true)
+        clock.now += 30 + InboxActions.lull + AgentMonitor.digestCheckInterval
+        await monitor.sendInboxDigests()
+        XCTAssertEqual(posted, ["Decision needed"])
+    }
+
     func testDigestSentInALull() async throws {
         let (store, monitor, b, clock, _, box) = digestSetup()
         let a = item(.decision, "Pick a DB"), c = item(.fyi, "Merged PLA-1")
@@ -512,7 +624,8 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(box.sent.first?.thread, "mate-1")
         let text = try XCTUnwrap(box.sent.first?.text)
         XCTAssertTrue(text.hasPrefix("[Clawban] Inbox triage: 2 new items from the minion."))
-        XCTAssertTrue(text.contains("[Decision] Pick a DB"))
+        XCTAssertTrue(text.contains("[Decision]"))
+        XCTAssertTrue(text.contains("Pick a DB"))
         XCTAssertTrue(text.contains(a.id), "The captain needs the id to resolve it")
         XCTAssertTrue(text.contains(DeepLink.inbox(b.id).string))
         XCTAssertEqual(store.inboxItem(a.id)?.item.digestedAt, clock.now)

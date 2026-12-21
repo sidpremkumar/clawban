@@ -130,7 +130,10 @@ enum InboxActions {
         if let card { lines.append("Card: \(label(card)) \(DeepLink.card(card.id).string)") }
         var text = lines.joined(separator: "\n")
         let detail = item.detail.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !detail.isEmpty, detail != item.summary { text += "\n\n" + detail }
+        if !detail.isEmpty, detail != item.summary {
+            let nonce = MCPFencing.randomNonce()
+            text += "\n\n" + MCPFencing.instruction(nonce: nonce) + "\n" + MCPFencing.wrap(detail, nonce: nonce)
+        }
         if !item.choices.isEmpty {
             text += "\n\nOptions:\n" + item.choices.enumerated().map { i, o in
                 "\(i + 1). \(o.label)" + (o.detail.map { " — \($0)" } ?? "") + (item.pick == i ? " (the minion's pick)" : "")
@@ -145,17 +148,28 @@ enum InboxActions {
 
     /// What the captain hears when items come in and it's quiet: one line each with its id. It settles what it can
     /// and tells the user in a line or two about the rest.
-    static func digestMessage(_ items: [InboxItem], withdrawn: [InboxItem] = [], boardID: UUID, cards: [Card]) -> String {
+    /// `resend`: the user asked to send it again (the obligations pill's Re-send inbox digest); the items aren't new.
+    static func digestMessage(_ items: [InboxItem], withdrawn: [InboxItem] = [], boardID: UUID, cards: [Card],
+                              resend: Bool = false) -> String {
+        let nonce = (!items.isEmpty || !withdrawn.isEmpty) ? MCPFencing.randomNonce() : nil
         var parts: [String] = []
         if !items.isEmpty {
             let count = items.count == 1 ? "1 new item" : "\(items.count) new items"
-            parts.append("[Clawban] Inbox triage: \(count) from the minion.\n" + itemLines(items, cards: cards).joined(separator: "\n")
+            let waiting = items.count == 1 ? "1 item still waits" : "\(items.count) items still wait"
+            let head = resend ? "\(waiting) for your triage (sent again; you may have seen some)." : "\(count) from the minion."
+            let notice = nonce.map { "\n" + MCPFencing.instruction(nonce: $0) } ?? ""
+            parts.append("[Clawban] Inbox triage: \(head)\(notice)\n" + itemLines(items, cards: cards, nonce: nonce).joined(separator: "\n")
                          + "\n\n" + MateSession.inboxTriage(inboxLink: DeepLink.inbox(boardID).string))
         }
         if !withdrawn.isEmpty {
-            let lines = zip(withdrawn, itemLines(withdrawn, cards: cards)).map { $1 + " — " + ($0.resolution ?? "Withdrawn by the minion") }
+            let notice = items.isEmpty ? (nonce.map { "\n" + MCPFencing.instruction(nonce: $0) } ?? "") : ""
+            let lines = zip(withdrawn, itemLines(withdrawn, cards: cards, nonce: nonce)).map { item, line in
+                let resolution = item.resolution ?? "Withdrawn by the minion"
+                let rendered = nonce.map { MCPFencing.wrapInline(resolution, nonce: $0) } ?? resolution
+                return line + " — " + rendered
+            }
             parts.append("[Clawban] Inbox update: the minion withdrew \(withdrawn.count == 1 ? "an item" : "\(withdrawn.count) items") "
-                         + "you had heard about; it's resolved, nothing is waiting on the user for it.\n"
+                         + "you had heard about; it's resolved, nothing is waiting on the user for it.\(notice)\n"
                          + lines.joined(separator: "\n")
                          + "\n\nNo action needed. If you told the user it was still waiting, say it's settled next time you talk; "
                          + "don't message them just for this.")
@@ -179,13 +193,15 @@ enum InboxActions {
     // MARK: Answered elsewhere
 
     /// One line per item: "- ib-1a2b3c [Decision] summary (PLA-1 Title clawban://card/…)".
-    static func itemLines(_ items: [InboxItem], cards: [Card]) -> [String] {
+    static func itemLines(_ items: [InboxItem], cards: [Card], nonce: String? = nil) -> [String] {
         var byID: [UUID: Card] = [:]
         byID.reserveCapacity(cards.count)
         for c in cards { byID[c.id] = c }
         return items.map { item -> String in
             let card = item.linkedCardID.flatMap { byID[$0] }
-            return "- \(item.id) [\(item.kind.label)] \(stripKindTag(item.summary))"
+            let rawSummary = stripKindTag(item.summary)
+            let rendered = nonce.map { MCPFencing.wrapInline(rawSummary, nonce: $0) } ?? rawSummary
+            return "- \(item.id) [\(item.kind.label)] \(rendered)"
                 + (card.map { " (\(label($0)) \(DeepLink.card($0.id).string))" } ?? "")
         }
     }

@@ -86,6 +86,12 @@ struct ShippingYardView: View {
                 }
                 MateStatusChip(chat: chat)
             }
+            ObligationsPill(boardID: board.id)
+            if !matesOpen {
+                let targetRole: SessionRecycler.TargetRole = route.missionMate != nil && selectedMission != nil
+                    ? .missionMate(selectedMission!.id) : .mate
+                ContextPressurePill(boardID: board.id, targetRole: targetRole, mateLink: mate, chat: chat)
+            }
             Spacer()
             if isBoardChat {
                 Button {
@@ -196,10 +202,16 @@ private struct MateThreadList: View {
                         let ids = yourTurn ? YourTurnFocus.order(entry.ids, card: { store.card($0) }, board: board) : entry.ids
                         ForEach(isOpen ? ids : [], id: \.self) { id in
                             if let card = store.card(id), let agent = card.agent, agent.canChat {
-                                row(title: card.title, color: agent.tint(awaitingUser: board.awaitsUser(card)),
+                                let loop = agent.loopState
+                                let loopBadge = (loop?.showsBadge == true) ? loop?.badgeLabel : nil
+                                let dotColor = (loop?.isPaused == true) ? Theme.red
+                                    : agent.tint(awaitingUser: board.awaitsUser(card))
+                                row(title: card.title, color: dotColor,
                                     detail: yourTurn ? YourTurnFocus.detail(for: card, on: board, now: .now)
                                                      : card.linearIssue?.identifier,
-                                    badge: nil, isSelected: agentCard == id,
+                                    badge: loopBadge,
+                                    badgeColor: (loop?.isPaused == true) ? Theme.red : Theme.amber,
+                                    isSelected: agentCard == id,
                                     mention: { Navigator.mention(id, boardID: board.id, store: store) }) {
                                     store.openAgentChat(cardID: id)
                                 }
@@ -284,9 +296,11 @@ private struct MateThreadList: View {
     }
 
     /// ⌘-click runs `mention` instead of `action`: the chat on the right gets the mission or card, and stays as it is.
-    private func row(title: String, color: Color, detail: String?, badge: String?, isSelected: Bool,
+    private func row(title: String, color: Color, detail: String?, badge: String?,
+                     badgeColor: Color? = nil, isSelected: Bool,
                      mention: (() -> Void)? = nil, action: @escaping () -> Void) -> some View {
-        Button {
+        let pillTint = badgeColor ?? Theme.amber
+        return Button {
             if let mention, NSEvent.modifierFlags.contains(.command) { mention() } else { action() }
         } label: {
             HStack(spacing: 7) {
@@ -300,9 +314,13 @@ private struct MateThreadList: View {
                 }
                 Spacer(minLength: 4)
                 if let badge {
-                    Text(badge).uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.amber)
+                    Text(badge)
+                        .uiFont(size: badge.count > 12 ? 9.5 : 10, weight: .semibold)
+                        .foregroundStyle(pillTint)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.15)))
+                        .background(RoundedRectangle(cornerRadius: 5).fill(pillTint.opacity(0.15)))
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 6)

@@ -42,7 +42,7 @@ enum Nudger {
     /// `maxNudges` nudges were sent for this wait, or the wait outlived `maxAge`. Until then the card isn't the
     /// person's turn (`Board.awaitsUser`) and their reminders wait (`YourTurnFocus.reminderDue`).
     static func mateHasIt(_ card: Card, on board: Board, now: Date) -> Bool {
-        guard let agent = card.agent, board.agentHandedBack(card),
+        guard let agent = card.agent, !agent.isLoopPaused, board.agentHandedBack(card),
               MateNotifications.mateThread(for: card, board: board, agent: agent) != nil else { return false }
         if board.openAsks(aboutCard: card.id).contains(where: { board.inboxItemNeedsUser($0) }) { return false }
         guard let since = agent.lastFinishedAt ?? agent.updatedAt else { return false }
@@ -92,7 +92,9 @@ enum Nudger {
     }
 
     static func due(_ card: Card, on board: Board, now: Date, coverage: InboxCoverage?) -> (reason: Reason, state: State)? {
-        guard !board.isCompleted, !card.isHandsOff, let (reason, since) = waiting(card, on: board) else { return nil }
+        guard !board.isCompleted, CardAutomationGate.allows(.nudge, on: card),
+              card.agent?.isLoopPaused != true,
+              let (reason, since) = waiting(card, on: board) else { return nil }
         let age = now.timeIntervalSince(since)
         let covered = coverage?.covers(card.id, since: since) ?? isCovered(card, on: board, since: since)
         guard age >= firstAfter, age <= maxAge, !covered else { return nil }

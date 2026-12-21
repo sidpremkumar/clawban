@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 25
+    static let currentVersion = 28
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -90,6 +90,13 @@ enum MateUpdates {
         Entry(version: 24, applies: { _, role in role.isMissionMate }, text: renamedForCaptainMissionMate),
         // Mates delete canvases that stopped being useful instead of letting them pile up.
         Entry(version: 25, applies: { _, _ in true }, text: MateSession.canvasTidying),
+        // Mission stage DAGs (`deps`, `write_scopes`, `size`), automatic Waves, and 1-Continue-per-Wave parallel handoffs.
+        // Newly launched Rex coordinators also pick up the updated prompt automatically from `MateSession.missions`.
+        Entry(version: 26, applies: { _, role in role != .minion }, text: missionStageDAGAndWaves),
+        // 4-lens scoping, immutable AC-1..N chain, frozen plan digests, UI-only human amendments, and brief-drift launch guard.
+        Entry(version: 27, applies: { _, role in role != .minion }, text: missionScopingAcceptanceAndAmendments),
+        // Revision-bound structured 5-lens plan review, max-severity rollup, disagreement matrix, and minion-board wait gate.
+        Entry(version: 28, applies: { _, _ in true }, text: missionFiveLensPlanReview),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's captain nor its minion.
@@ -116,6 +123,47 @@ enum MateUpdates {
         return "[Clawban] Your instructions as this \(who) have been updated. What changed:\n\n" + list
             + "\n\nThese replace anything older in your starting instructions. Reply in one line to confirm."
     }
+
+    // MARK: Version 28
+
+    static let missionFiveLensPlanReview = """
+    **Structured 5-lens plan review & revision-bound vetting.** Every `clawban_submit_plan` increments `plan_revision`. \
+    When vetting via `clawban_review_plan`, call it with only `mission` first to read `plan_revision`, stage `deps`, \
+    `write_scopes`, `scoping`, `acceptance`, and briefs. Then submit `plan_revision`, overall `verdict`, `summary`, \
+    structured `lenses` (all 5 unique lenses: `product`, `architecture`, `design`, `devex`, `security` — you may fan out \
+    to parallel read-only subagents and synthesize), and optional `disagreements` (max 10) calling out tensions between \
+    lenses. `effectiveVerdict` takes the max severity (`blocked > needs_work > pass`) across overall `verdict` and every \
+    lens, so a lens rollup can never downgrade `blocked`. Delayed reviews for an older `plan_revision` are refused. \
+    On minion boards, primary Approve waits for the current `plan_revision`'s review to complete (with an explicit UI \
+    Approve anyway override while pending; `blocked` disables Approve). Legacy flat `{verdict, summary, findings}` remains supported.
+    """
+
+    // MARK: Version 27
+
+    static let missionScopingAcceptanceAndAmendments = """
+    **4-lens scoping, immutable AC-1..N chain, frozen digests & UI-only amendments.** During Plan, record 4-lens \
+    blast-radius `scoping` (`code`, `product_surfaces`, `related_features`, `history` with `covered`/`nothing_found`/`not_searched`) \
+    and `acceptance` (`AC-1..N`, unique IDs, all starting `failing`, mapped to valid stages with non-empty `proof_signal`) via \
+    `clawban_update_mission` or `clawban_submit_plan`. Human approval freezes `originalPlanDigest` and `effectivePlanDigest`: \
+    after freeze, direct `acceptance` edits and detaching frozen stage cards are refused, and `clawban_start_agent` refuses any \
+    stage whose `card.notes` drifted from its approved brief. Propose changes via `clawban_update_mission` `{pending_amendment}` \
+    (only the user can approve/reject amendments in the Clawban UI, never via MCP) and record gaps via `escapes`. In \
+    `clawban_stage_proof`, pass explicit `passing_ac: [{id, evidence, head_sha?}]` (or structured `- [x] AC-N: <evidence>` lines \
+    with a pinned `head_sha`) to flip verified ACs to `passing` — generic proof prose never flips ACs automatically.
+    """
+
+    // MARK: Version 26
+
+    static let missionStageDAGAndWaves = """
+    **Mission stage DAGs, write scopes, and Waves.** `clawban_submit_plan` now accepts optional per-stage `deps` \
+    (stage tags like `["S1"]`, or `[]` for Wave 1 roots; omit on all stages for legacy linear order), `write_scopes` \
+    (repo-relative globs like `"Sources/Foo/*.swift"` or `"new: Sources/Foo/Bar.swift"`), and `size` (`XS`/`S`/`M`/`L`/`XL`). \
+    Clawban validates the DAG (rejecting cycles and overlapping unordered `write_scopes`) and groups stages into Waves \
+    automatically. Up to 2 non-overlapping stages can run in parallel in isolated worktrees (`worktree` must not be false; \
+    stages without `write_scopes` run serialized). Under "pause after each stage", one Continue authorizes the entire next \
+    Wave (`clawban_update_mission` `{continue: "W2"}` or a stage tag in that Wave), dispatching up to 2 ready stages and \
+    refilling slots in that Wave as siblings merge without another Continue.
+    """
 
     // MARK: Version 20
 

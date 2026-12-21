@@ -360,9 +360,14 @@ user sees an approve card: the plan, the verdict and findings, the stages
 S1..Sn, the closing checks and how many things are still assumed. **Approve**
 makes one card per stage in To Do, linked to the mission, and moves it to
 Build; the captain is told the card ids, how far to build before stopping, that
-each PR needs proof in the running app, and never to merge. **Keep planning**
-(with an optional note) sends it back to Plan with its stages kept. A BLOCKED
-verdict disables Approve. The review is one pass, not yet five lenses.
+each PR needs proof in the running app, and never to merge. **Keep planning** (with an optional note) sends it back to Plan with its stages kept. Every `clawban_submit_plan`
+increments `plan_revision`; `clawban_review_plan` returns `plan_revision`, stage `deps`, `write_scopes`, `scoping`,
+and `acceptance` alongside briefs, and accepts structured 5-lens verdicts (`product`, `architecture`, `design`,
+`devex`, `security`), optional cross-lens `disagreements` (max 10), and matching `plan_revision` (rejecting stale
+reviews cleanly; legacy flat `{verdict, summary, findings}` stays compatible). `effectiveVerdict` takes the max
+severity (`blocked > needs_work > pass`) across overall `verdict` and every lens. On minion boards, primary Approve
+waits for the current `plan_revision`'s review to complete while offering an explicit **Approve anyway** override
+when review is pending or missing; a BLOCKED effective verdict always disables Approve.
 
 Step 7, Build, is built in a first form. Stage briefs must carry a **Proof**
 section (steps to run in the app, what to see, a screenshot path) or
@@ -386,7 +391,10 @@ proof was taken from the PR description, and the captain's mission info marks it
 status, proof ("proof", "proof · from PR", or "no proof"; a click shows the
 whole text) and PR number. Stages build on top of each other
 and `clawban_start_agent` has no base branch, so **the next stage never starts
-before the previous stage's PR is merged**. Clawban tells the captain once per
+before the previous stage's PR is merged**. A mission whose staged PRs land on
+an integration branch names it with `clawban_update_mission` `base_branch`
+(`Mission.baseBranch`): its cards then start their worktrees from that branch
+instead of the board's base branch (empty clears it). Clawban tells the captain once per
 stage when its PR is up (record proof if missing, tell the user). With *pause
 after each stage* the captain then stops, the Build card offers **Continue to S<n>**
 once the previous PR is up, and the Continue message tells the captain to start the
@@ -449,9 +457,8 @@ MCP server, so an MCP reply it can't read is treated as unknown, never as a
 deleted milestone or a cleared issue. `-demo -demo-missions-linear` makes
 Trailhead a Linear board with a project and a synced Build mission.
 
-The captain prompt teaches all of it (`MateUpdates` v15). Not built yet: the
-five-lens review and starting a mission from an existing Linear project or
-milestone. Proof capture is built in the form above: from the PR description's
+The captain prompt teaches all of it (`MateUpdates` v15, structured 5-lens review in v28). Not built yet: starting
+a mission from an existing Linear project or milestone. Proof capture is built in the form above: from the PR description's
 Proof section only, with no screenshots or app runs of Clawban's own. `-demo -demo-missions` seeds Trailhead with three missions to
 look at; add `-demo-approve` to open on the one waiting for approval,
 `-demo-build` for one in Build, `-demo-checks` for one in Checks, `-demo-filter`

@@ -88,6 +88,6 @@ final class MissionMentionTests: XCTestCase {
         XCTAssertTrue(MateSession.missionMentions.contains("clawban://mission/"))
         let board = Board(name: "B", columns: Board.personalColumns())
         XCTAssertEqual(MateUpdates.pending(since: 17, board: board, role: .mate).prefix(1).map(\.text), [MateSession.missionMentions])
-        XCTAssertEqual(MateUpdates.pending(since: 17, board: board, role: .minion).map(\.version), [19, 21, 24, 25], "Only the later entries that reach a minion")
+        XCTAssertEqual(MateUpdates.pending(since: 17, board: board, role: .minion).map(\.version), [19, 21, 24, 25, 28], "Only the later entries that reach a minion")
     }
 }

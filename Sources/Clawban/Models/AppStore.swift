@@ -44,6 +44,8 @@ final class AppStore {
     }
 
     @ObservationIgnored private var batchDepth = 0
+    /// Hook wired by `AgentMonitor` so turning hands-off ON atomically suppresses card-bound queued messages/nudges.
+    @ObservationIgnored var onHandsOffEnabled: ((UUID) -> Int)?
     /// The state before the open batch's first write (nil: nothing written yet).
     @ObservationIgnored private var batchStart: AppData?
     /// True when `save()` was called inside an open `batch`, so it runs once when the batch finishes.
@@ -1151,9 +1153,14 @@ final class AppStore {
         board(card.boardID)?.hasFailedAgent(card) ?? false
     }
 
-    /// The card waits on the user: its agent failed or needs input, or it's the user's turn.
+    /// The card's loop circuit breaker is paused (see `Board.hasLoopPausedAgent(_:)`).
+    func hasLoopPausedAgent(_ card: Card) -> Bool {
+        board(card.boardID)?.hasLoopPausedAgent(card) ?? false
+    }
+
+    /// The card waits on the user: its agent failed, is loop-paused, needs input, or it's the user's turn.
     func needsUser(_ card: Card) -> Bool {
-        hasFailedAgent(card) || card.agent?.needsInput == true || awaitsUser(card)
+        hasFailedAgent(card) || hasLoopPausedAgent(card) || card.agent?.needsInput == true || awaitsUser(card)
     }
 
     /// The card's agent is done and has an open PR waiting on review or merge: not working, not needing input,
@@ -1180,7 +1187,7 @@ final class AppStore {
             guard let a = c.agent else { continue }
             let isOpenOnBoard = closedColumnIDsByBoard[c.boardID].map { !$0.contains(c.columnID) } ?? false
             let inFlight = a.isWorking
-                || (isOpenOnBoard && a.hasFailed)
+                || (isOpenOnBoard && (a.hasFailed || a.isLoopPaused))
                 || a.needsInput
                 || (isOpenOnBoard && a.finishedAwaitingUser)
                 || (isOpenOnBoard && a.hasOpenPR && !a.isWorking && !a.needsInput && !a.isSettled)
@@ -1213,7 +1220,7 @@ final class AppStore {
     /// `agentGroup` with the card's board already looked up.
     func agentGroup(_ card: Card, on board: Board?) -> AgentGroup? {
         guard let a = card.agent else { return nil }
-        if board?.hasFailedAgent(card) ?? false { return .failed }
+        if (board?.hasFailedAgent(card) ?? false) || (board?.hasLoopPausedAgent(card) ?? false) { return .failed }
         if a.needsInput { return .needsInput }
         if board?.awaitsUser(card) ?? false { return .yourTurn }
         if isToReview(card, on: board) { return .toReview }
@@ -1242,7 +1249,7 @@ final class AppStore {
             let card = storage.cards[ci]
             guard let a = card.agent else { continue }
             let isOpenOnBoard = closedColumnIDsByBoard[card.boardID].map { !$0.contains(card.columnID) } ?? false
-            let hasFailed = isOpenOnBoard && a.hasFailed
+            let hasFailed = isOpenOnBoard && (a.hasFailed || a.isLoopPaused)
             let awaits = isOpenOnBoard && a.finishedAwaitingUser
             let toReview = isOpenOnBoard && a.hasOpenPR && !a.isWorking && !a.needsInput && !a.isSettled
             if !hasFailed && !a.needsInput && !awaits && !toReview && !a.status.isActive && !a.isBackgroundWorking
@@ -1297,7 +1304,7 @@ final class AppStore {
             guard let a = card.agent else { continue }
             let isOpenOnBoard = closedColumnIDsByBoard[card.boardID].map { !$0.contains(card.columnID) } ?? false
             let group: AgentGroup?
-            if isOpenOnBoard && a.hasFailed {
+            if isOpenOnBoard && (a.hasFailed || a.isLoopPaused) {
                 group = .failed
             } else if a.needsInput {
                 group = .needsInput
@@ -1329,13 +1336,13 @@ final class AppStore {
             let card = storage.cards[ci]
             guard let a = card.agent else { continue }
             let isOpenOnBoard = closedColumnIDsByBoard[card.boardID].map { !$0.contains(card.columnID) } ?? false
-            let isFailed = isOpenOnBoard && a.hasFailed
+            let isFailed = isOpenOnBoard && (a.hasFailed || a.isLoopPaused)
             if isFailed {
                 failed.append(card)
             } else if a.needsInput {
                 input.append(card)
             }
-            if isOpenOnBoard && a.finishedAwaitingUser && !mateHasIt(card, now: .now) {
+            if !isFailed && isOpenOnBoard && a.finishedAwaitingUser && !mateHasIt(card, now: .now) {
                 turn.append(card)
             }
         }
@@ -1464,6 +1471,46 @@ final class AppStore {
         guard new != live.boards[i].watchedPRs else { return }
         live.boards[i].watchedPRs = new
         save()
+    }
+
+    /// Re-keys every `PRWatch` on `boardID` from `oldThreadID` to `newThreadID` (deduplicating by URL so an
+    /// atomic session recycle never drops watches on the next poll).
+    func rekeyPRWatches(boardID: UUID, from oldThreadID: String, to newThreadID: String) {
+        guard oldThreadID != newThreadID else { return }
+        updatePRWatches(boardID: boardID) { list in
+            var seenURLsForNew = Set(list.filter { $0.threadID == newThreadID }.map(\.url))
+            var next: [PRWatch] = []
+            next.reserveCapacity(list.count)
+            for var watch in list {
+                if watch.threadID == oldThreadID {
+                    guard seenURLsForNew.insert(watch.url).inserted else { continue }
+                    watch.threadID = newThreadID
+                }
+                next.append(watch)
+            }
+            list = next
+        }
+    }
+
+    /// Records explicit session-bound handoff digest provenance for a board coordinator or mission mate.
+    func setHandoffDigest(_ provenance: HandoffDigestProvenance?, for boardID: UUID, role: SessionRecycler.TargetRole) {
+        guard let i = boardIndex(for: boardID) else { return }
+        switch role {
+        case .mate:
+            guard live.boards[i].handoffDigest != provenance else { return }
+            live.boards[i].handoffDigest = provenance
+            save()
+        case .minion:
+            guard live.boards[i].minionHandoffDigest != provenance else { return }
+            live.boards[i].minionHandoffDigest = provenance
+            save()
+        case .missionMate(let missionID):
+            updateMissions(boardID: boardID) { list in
+                guard let k = list.firstIndex(where: { $0.id == missionID }),
+                      list[k].handoffDigest != provenance else { return }
+                list[k].handoffDigest = provenance
+            }
+        }
     }
 
     /// Change a board's missions. Saves only when something changed.
@@ -1791,12 +1838,16 @@ final class AppStore {
         save()
     }
 
-    /// Records that these items went out in a digest to the captain.
-    func markInboxDigested(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
+    /// Records that these items went out in a digest to the captain. `again`: they were sent again, so an item that
+    /// had gone out before gets the new time and the captain's review is counted from this send.
+    /// `automatic`: Clawban sent them again on its own (`InboxItem.autoResentAt`).
+    func markInboxDigested(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now, again: Bool = false,
+                           automatic: Bool = false) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }), var items = live.boards[i].inbox else { return }
         var changed = false
         for j in items.indices where itemIDs.contains(items[j].id) {
-            if items[j].digestedAt == nil { items[j].digestedAt = date; changed = true }
+            if items[j].digestedAt == nil || (again && items[j].digestedAt != date) { items[j].digestedAt = date; changed = true }
+            if automatic, items[j].autoResentAt == nil { items[j].autoResentAt = date; changed = true }
             if items[j].withdrawnUnheardAt != nil { items[j].withdrawnUnheardAt = nil; changed = true }
         }
         guard changed else { return }
@@ -2254,6 +2305,55 @@ final class AppStore {
             }
         }
         save()
+    }
+
+    /// Toggles `mateHandsOff` atomically behind the centralized per-card automation gate (`CardAutomationGate`).
+    /// When turning hands-off ON, clears ONLY this card's pending PR watches and queued nudges/messages (leaving
+    /// unrelated watches and cards undisturbed) and appends an audit line to `moves.log`.
+    func setHandsOff(_ on: Bool, cardID: UUID) {
+        guard let i = cardIndex(for: cardID) else { return }
+        let before = storage.cards[i]
+        guard before.isHandsOff != on else { return }
+
+        let boardID = before.boardID
+        let boardName = board(boardID)?.name ?? "Unknown board"
+        let cardPRURLs: Set<String> = Set(
+            (before.agent?.pullRequests ?? []).flatMap { pr -> [String] in
+                var urls = [pr.url]
+                if let canonical = PRWatches.canonicalURL(pr.url, repo: nil, known: []) { urls.append(canonical) }
+                return urls
+            }
+        )
+
+        var clearedWatches = 0
+        batch {
+            writeCard(at: i) { card in
+                card.mateHandsOff = on ? true : nil
+                if on {
+                    card.agent?.nudge = nil
+                }
+            }
+            if on {
+                updatePRWatches(boardID: boardID) { list in
+                    let beforeCount = list.count
+                    list.removeAll { watch in
+                        if let watchCardID = watch.cardID { return watchCardID == cardID }
+                        return !cardPRURLs.isEmpty && cardPRURLs.contains(watch.url)
+                    }
+                    clearedWatches = beforeCount - list.count
+                }
+            }
+        }
+
+        let suppressedQueued = on ? (onHandsOffEnabled?(cardID) ?? 0) : 0
+        let updated = card(cardID) ?? before
+        CardAutomationGate.logHandsOffChange(
+            card: updated,
+            boardName: boardName,
+            enabled: on,
+            clearedWatches: clearedWatches,
+            clearedOutboxLines: suppressedQueued
+        )
     }
 
     /// The column Linear has a pinned card in, when that differs from where the card sits.

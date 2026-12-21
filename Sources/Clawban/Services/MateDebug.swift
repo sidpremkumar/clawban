@@ -20,6 +20,10 @@ enum MateDebug {
         var ghPausedUntil: Date? = nil
         /// PR events Clawban sent to captains and minions since it started (`AgentMonitor.prEvents`).
         var prEvents: PREventLog? = nil
+        /// Batches that failed every send (`AgentMonitor.coordinatorDeadLetters`); other boards' are left out.
+        var deadLetters: [CoordinatorOutbox.Batch] = []
+        /// Compaction-aware context pressure by thread ID (`AgentMonitor.contextHealthByThread`).
+        var contextHealth: [String: ContextHealth] = [:]
     }
 
     static func clip(_ s: String, _ n: Int = 220) -> String {
@@ -44,6 +48,19 @@ enum MateDebug {
         out.append("instructions: current v\(MateUpdates.currentVersion); captain v\(board.mate?.instructionsVersion.map(String.init) ?? "nil"), minion v\(board.minion?.instructionsVersion.map(String.init) ?? "nil")")
         out.append("captain thread: \(board.mate?.threadID ?? "none") · \(run(c.mateRun, c.now, isRex: isRex))")
         out.append("minion thread: \(board.minion?.threadID ?? "none") · \(run(c.minionRun, c.now, isRex: isRex))")
+        let mateCtx = board.mate.flatMap { c.contextHealth[$0.threadID]?.debugSummary } ?? "unknown"
+        let minionCtx = board.minion.flatMap { c.contextHealth[$0.threadID]?.debugSummary } ?? "none"
+        out.append("context health: captain \(mateCtx); minion \(minionCtx)")
+        if let digest = board.handoffDigest {
+            out.append("handoff digest (captain): session \(digest.sessionID) · written \(ago(digest.writtenAt, c.now)) · \(digest.pathOrCanvasID)")
+        } else {
+            out.append("handoff digest (captain): none")
+        }
+        for mission in board.allMissions where mission.isOpen {
+            if let own = mission.mate, let h = c.contextHealth[own.threadID] {
+                out.append("context health (mission \"\(clip(mission.title, 60))\"): \(h.debugSummary)")
+            }
+        }
         out.append("T3 reachable: \(c.t3Reachable.map { $0 ? "yes" : "NO" } ?? "unknown") · can message threads: \(c.canMessage)")
         if board.effectiveRuntime == .rex || c.rexReachable != nil || c.rexTelemetryTier != nil {
             out.append("Rex reachable: \(c.rexReachable.map { $0 ? "yes" : "NO" } ?? "unknown") · tier: \(c.rexTelemetryTier ?? "tier2") · hook age: \(ago(c.rexHookUpdatedAt, c.now))")
@@ -86,6 +103,19 @@ enum MateDebug {
             out.append("    created \(ago(item.createdAt, c.now)) · digested \(ago(item.digestedAt, c.now)) · reviewed \(ago(item.reviewedAt, c.now)) · notified \(ago(item.notifiedAt, c.now))"
                        + (item.discussedAt != nil ? " · discussed \(ago(item.discussedAt, c.now))" : "")
                        + (item.resolution.map { " · resolution: \(clip($0, 100))" } ?? ""))
+        }
+        let obligations = CoordinatorObligations.open(board: board, deadLetters: c.deadLetters, mateRun: c.mateRun, now: c.now)
+        let dead = c.deadLetters.filter { board.coordinatorRoles[$0.threadID] != nil }
+        out.append("")
+        out.append("obligations (\(obligations.count) open, \(dead.count) dead-lettered \(dead.count == 1 ? "batch" : "batches"), "
+                   + "\(dead.reduce(0) { $0 + $1.lines.count }) undelivered events):")
+        if obligations.isEmpty { out.append("- none") }
+        for o in obligations {
+            out.append("- \(clip(o.title, 140)) · \(clip(o.detail, 160)) · since \(ago(o.since, c.now))")
+        }
+        for batch in dead {
+            out.append("    dead letter → \(board.coordinatorRoles[batch.threadID] ?? "?") (\(batch.threadID)): "
+                       + "\(batch.lines.count) lines · \(batch.attempts) attempts · last failed \(ago(batch.lastFailedAt, c.now))")
         }
         if let log = c.prEvents {
             var roles: [String: String] = [:]

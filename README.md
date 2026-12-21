@@ -142,16 +142,18 @@ The minion's only way to reach you. Every item has a kind, a one-line summary, t
 
 | Kind | Means | Notifies you |
 |---|---|---|
-| **Decision** | A choice between approaches, or a step that costs or can't be undone | Yes, if still open |
-| **Action** | Something only you can do | Yes, if still open |
+| **Decision** | A choice between approaches, or a step that costs or can't be undone | Yes, once the captain has reviewed it |
+| **Action** | Something only you can do | Yes, once the captain has reviewed it |
 | **FYI** | Worth knowing, nothing to do | Never |
 
 What happens to an item:
 
 1. The minion files it. When the captain has been quiet for 15 seconds, it gets a **digest** of new items (at most one per board a minute), so it never lands mid-exchange.
 2. The captain **triages**: it settles what your standing instructions cover, holds what it'll talk through with you ("with captain": out of your count and notifications), and leaves the rest open.
-3. If a decision or action is still open 3 minutes after the captain got it, you get a notification. One the captain never got (it's busy, or T3 is down) notifies after 10 minutes.
+3. On a board with **a captain and a minion**, you get a notification for a decision or action only **after the captain has reviewed it**: it finished a clean run after getting the item, stayed quiet for 15 seconds, and left the item open. There is no timer that notifies you earlier. An item the captain hasn't reviewed (it's busy, its run failed, or T3 is down) never notifies; after 10 minutes it shows in the **obligations pill** instead (below). When the captain's run fails after it got an item, Clawban sends it that item again on its own, once; a second failure stays in the pill for you. A board with only a captain (no minion) runs no triage, so its items notify by the clock, 10 minutes after they were filed.
 4. Your answer goes to the minion as `[User] Re: ...`, or `[Captain] Re: ...` when the captain settled it, and the minion acts on it.
+
+**Nothing is dropped quietly.** The `[Clawban]` events Clawban sends a captain, minion or mission mate are batched per thread. A send that fails is tried again after 30 seconds, then 1, 2 and 4 minutes (never more than 5 minutes apart); after 5 failed sends the batch is kept as a dead letter, not thrown away. A send that wasn't tried because the thread couldn't take it (T3 is down or restarting, a Rex pane is busy or waits on you) costs no attempt: the batch waits a minute and goes again. A message that is sent again says so in its first line, since a send that timed out may have arrived. The **obligations pill** in the captain panel's and the Shipping Yard's header appears while a board's coordinators are owed something: events that never reached their thread, and inbox items the captain hasn't triaged after 10 minutes (or whose triage run failed). Click it for the list, **Retry outbox** and **Re-send inbox digest**. It only shows; it never notifies. Waiting and dead-lettered batches are saved to `~/Library/Application Support/Clawban/outbox.json` (readable by you only) after each change and read back at launch, so quitting or updating Clawban loses none; a batch that was mid-send when Clawban quit goes again, marked as sent again. Watched PRs (`clawban_watch_pr`) and mission build notes don't go through this outbox: they keep their own retry on the next poll.
 
 **You're never asked twice.** Whenever your words reach any thread (a card's agent, a mission mate, the board's captain), Clawban passes along what's still open, so that thread can clear what you already answered. While that happens a notification waits for 10 minutes after you last spoke, and once an item is resolved anywhere, its notification is removed from Notification Center. A mission's questions show in its own thread first, and also in the Inbox with the mission named; answering in either place answers both.
 
@@ -161,6 +163,7 @@ What happens to an item:
 |---|---|
 | What the captain, minion and mission mates are told | `Services/MateSession.swift`, `MateUpdates.swift` (how running threads get new instructions) |
 | What the minion hears, and when | `Services/MateNotifications.swift` |
+| Retrying failed sends, dead letters, the obligations pill | `Services/CoordinatorOutbox.swift`, `Services/CoordinatorObligations.swift`, `Views/ObligationsPill.swift` |
 | Missions: phases, decisions, stages | `Models/Missions.swift`, `Services/MissionMates.swift`, `Views/MissionViews.swift` |
 | The message board | `MateMessage` in `Models/Models.swift`, `Views/MateBoardViews.swift` |
 | The Inbox: items, digests, notifications, holds | `Models/Inbox.swift`, `Services/InboxActions.swift`, `Views/InboxTray.swift` |

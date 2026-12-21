@@ -11,6 +11,9 @@ struct NeedsYou: Equatable {
 
     static func of(_ card: Card, on board: Board) -> NeedsYou? {
         guard let a = card.agent else { return nil }
+        if board.hasLoopPausedAgent(card), let loop = a.loopState {
+            return NeedsYou(headline: loop.badgeLabel, detail: loop.summary, failed: true)
+        }
         if board.hasFailedAgent(card) {
             let why = T3Failures.summary(a.failure)
             return NeedsYou(headline: "Agent failed", detail: why == "Agent failed" ? nil : why, failed: true)

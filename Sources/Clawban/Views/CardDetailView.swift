@@ -119,16 +119,17 @@ struct CardDetailView: View {
                     set: { store.setAutoMove($0, cardID: id) }
                 ))
             }
+            if a.loopState != nil {
+                Button("Reset Loop & Resume") {
+                    CardLoopGuard.reset(cardID: id, in: store, reason: "Reset from Card Detail")
+                }
+            }
             Button(a.effectiveRuntime == .rex ? "Detach pane" : "Detach thread") { agents.detach(cardID: id) }
             Divider()
         }
         Toggle("Hands-off: the captain leaves this card alone", isOn: Binding(
             get: { card.isHandsOff },
-            set: { on in
-                var c = card
-                c.mateHandsOff = on ? true : nil
-                store.updateCard(c)
-            }
+            set: { store.setHandsOff($0, cardID: id) }
         ))
         if card.agent != nil || AppStore.effectiveWorkspaceRoot(card, board) != nil {
             Button("PR labels…") {
@@ -231,6 +232,48 @@ struct CardDetailView: View {
                     }
                 }
             }
+        }
+        if let loop = a.loopState, loop.showsBadge {
+            let tint = loop.isPaused ? Theme.red : Theme.amber
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 6) {
+                    Label(loop.badgeLabel, systemImage: loop.kind.symbol)
+                        .uiFont(size: 11.5, weight: .semibold)
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(tint.opacity(0.15), in: Capsule())
+                    Spacer(minLength: 4)
+                    Text("\(loop.bounceCount) \(loop.bounceCount == 1 ? "bounce" : "bounces")")
+                        .uiFont(size: 10.5, weight: .medium)
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.textDim)
+                }
+                if let summary = loop.summary, !summary.isEmpty {
+                    Text(summary)
+                        .uiFont(size: 11.5)
+                        .foregroundStyle(Theme.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if loop.isPaused {
+                    Text("Automated steering and nudges are paused until reset, passing checks, or a human reply.")
+                        .uiFont(size: 11)
+                        .foregroundStyle(Theme.textFaint)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button {
+                    CardLoopGuard.reset(cardID: card.id, in: store, reason: "Reset from Card Detail")
+                } label: {
+                    Label("Reset Loop & Resume", systemImage: "arrow.counterclockwise")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(CardButtonStyle(tint: tint, prominent: true))
+                .help("Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering")
+                .accessibilityLabel("Reset Loop & Resume")
+            }
+            .padding(9)
+            .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(tint.opacity(0.35), lineWidth: 0.75))
         }
         if !isRex, a.needsInput, a.waitingRequest != nil {
             // The approval, question or secret the T3 agent waits on, answerable right here.

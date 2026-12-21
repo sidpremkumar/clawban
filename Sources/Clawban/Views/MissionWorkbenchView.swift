@@ -44,7 +44,8 @@ struct MissionWorkbenchView: View {
     }
 
     private var hasFocusedCard: Bool {
-        !mission.questions.isEmpty || mission.phase == .approve
+        !mission.questions.isEmpty || mission.phase == .approve || !mission.pendingAmendments.isEmpty
+            || (mission.phase == .build && (!mission.allAcceptance.isEmpty || !mission.allAmendments.isEmpty))
     }
 
     private var chatExpanded: Bool {
@@ -357,6 +358,10 @@ private struct WorkbenchHeader: View {
 
             Spacer(minLength: 8)
 
+            let targetRole: SessionRecycler.TargetRole = mission.mate?.threadID == mateLink.threadID
+                ? .missionMate(mission.id) : .mate
+            ContextPressurePill(boardID: board.id, targetRole: targetRole, mateLink: mateLink, chat: chat)
+
             MateBayPill(chat: chat, mission: mission, dispatcher: dispatcher)
 
             ShowOnBoardToggle(board: board, mission: mission, inFullView: true, compact: true)
@@ -431,6 +436,7 @@ private struct PhaseStepper: View {
 
 private struct MissionBlueprintPane: View {
     @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
     var board: Board
     var mission: Mission
     var send: (String) -> Void
@@ -442,9 +448,30 @@ private struct MissionBlueprintPane: View {
         mission.canvasID.flatMap { id in board.boardCanvases.first { $0.id == id } }
     }
 
+    private func staleDiff(for stage: MissionStage) -> String? {
+        let stageCard = stage.cardID.flatMap { store.card($0) }.flatMap { $0.pendingArchive ? nil : $0 }
+        let prState = Missions.proofPRState(for: stage, card: stageCard, details: { agents.prs.details($0) })
+        return stage.staleSHADiff(currentHeadSHA: prState.currentHeadSHA, prIsOpen: prState.prIsOpen)
+    }
+
+    private var staleProofStages: [(tag: String, stage: MissionStage, diff: String)] {
+        guard mission.phase == .build else { return [] }
+        return mission.stages.enumerated().compactMap { idx, st in
+            guard let diff = staleDiff(for: st) else { return nil }
+            return (Mission.stageTag(idx), st, diff)
+        }
+    }
+
+    private var staleACDiffs: [String: String] {
+        Missions.staleAcceptanceDiffs(
+            for: mission,
+            cardLookup: { store.card($0) },
+            details: { agents.prs.details($0) }
+        )
+    }
+
     private var progressLabel: String {
-        let cards = store.cards(in: board.id)
-        let p = Missions.progress(of: mission, cards: cards, board: board)
+        let p = store.summary(for: board.id).missionProgress[mission.id] ?? BoardSummary.MissionProgress(done: 0, total: 0)
         if p.total > 0 { return "\(p.done)/\(p.total) cards" }
         let decided = mission.decisions.count
         let total = decided + mission.questions.count
@@ -490,6 +517,72 @@ private struct MissionBlueprintPane: View {
                     if mission.decisions.isEmpty && mission.questions.isEmpty {
                         Text("No decisions locked yet")
                             .uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                    }
+                    ForEach(staleProofStages, id: \.stage.id) { item in
+                        StageProofBadge(stage: item.stage, tag: item.tag, staleDiff: "\(item.tag) · \(item.diff)")
+                    }
+                    if mission.isFrozen {
+                        MissionDigestChip(mission: mission)
+                    }
+                    if let r = mission.review, mission.hasCompletedReviewForCurrentRevision || r.effectiveVerdict == .blocked {
+                        let v = r.effectiveVerdict
+                        let c: Color = v == .pass ? Theme.green : v == .needsWork ? Theme.amber : Theme.red
+                        Text((r.isStructuredFiveLens ? "5-lens · " : "Review · ") + v.label)
+                            .uiFont(size: 10, weight: .bold, design: .monospaced)
+                            .foregroundStyle(c)
+                            .padding(.horizontal, 6).padding(.vertical, 2.5)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(c.opacity(0.14)))
+                            .help("Effective review verdict: \(v.label) — \(r.summary)")
+                        if !r.allDisagreements.isEmpty {
+                            Text("\(r.allDisagreements.count) disagreement\(r.allDisagreements.count == 1 ? "" : "s")")
+                                .uiFont(size: 10, weight: .bold)
+                                .foregroundStyle(Theme.amber)
+                                .padding(.horizontal, 6).padding(.vertical, 2.5)
+                                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.14)))
+                                .help(r.allDisagreements.joined(separator: "\n"))
+                        }
+                    } else if mission.isWaitingForMinionReview(hasMinion: board.minion != nil) {
+                        Text("Awaiting 5-lens review")
+                            .uiFont(size: 10, weight: .semibold)
+                            .foregroundStyle(Theme.amber)
+                            .padding(.horizontal, 6).padding(.vertical, 2.5)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.14)))
+                            .help("Waiting for the minion to complete the 5-lens plan review for rev \(mission.planRevision ?? 1)")
+                    }
+                    if !mission.allAcceptance.isEmpty {
+                        let staleDiffs = staleACDiffs
+                        let active = mission.allAcceptance.filter { $0.status != .superseded }
+                        let staleCount = active.filter { $0.status == .passing && staleDiffs[$0.id.uppercased()] != nil }.count
+                        let freshPassing = active.filter { $0.status == .passing && staleDiffs[$0.id.uppercased()] == nil }.count
+                        let allGreen = !active.isEmpty && freshPassing == active.count && staleCount == 0
+                        let hasStale = staleCount > 0
+                        let fg: Color = hasStale ? Theme.amber : (allGreen ? Theme.green : Theme.textDim)
+                        let bg: Color = hasStale ? Theme.amber.opacity(0.14) : (allGreen ? Theme.green.opacity(0.13) : Theme.cardHover)
+                        Text(hasStale ? "AC \(freshPassing)/\(active.count) · \(staleCount) stale" : "AC \(freshPassing)/\(active.count)")
+                            .uiFont(size: 10, weight: .bold, design: .monospaced)
+                            .foregroundStyle(fg)
+                            .padding(.horizontal, 6).padding(.vertical, 2.5)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(bg))
+                            .help(hasStale
+                                  ? "\(freshPassing) of \(active.count) active acceptance criteria verified at current HEAD; \(staleCount) stale after new PR commits"
+                                  : "\(freshPassing) of \(active.count) active acceptance criteria passing")
+                    }
+                    if !mission.pendingAmendments.isEmpty {
+                        Text("\(mission.pendingAmendments.count) amendment\(mission.pendingAmendments.count == 1 ? "" : "s")")
+                            .uiFont(size: 10, weight: .bold)
+                            .foregroundStyle(Theme.amber)
+                            .padding(.horizontal, 6).padding(.vertical, 2.5)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.14)))
+                            .help("Pending plan amendment awaiting your approval in the right rail")
+                    }
+                    if Missions.hasParallelWaves(mission) {
+                        let waveCount = Missions.waveGroups(of: mission).count
+                        Text("\(waveCount) waves · parallel")
+                            .uiFont(size: 10, weight: .semibold, design: .monospaced)
+                            .foregroundStyle(Theme.accent)
+                            .padding(.horizontal, 6).padding(.vertical, 2.5)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.accent.opacity(0.13)))
+                            .help("Stages are grouped into \(waveCount) Waves (up to \(Missions.maxParallelStages) non-overlapping stages in parallel)")
                     }
                     if !mission.agentDefaults.isEmpty {
                         Button { showAssumptions.toggle() } label: {
@@ -627,18 +720,66 @@ private struct MissionBlueprintPane: View {
                     }
                 }
 
+                if let r = mission.review, mission.hasCompletedReviewForCurrentRevision || r.effectiveVerdict == .blocked {
+                    MissionFiveLensReviewView(review: r, planRevision: mission.planRevision, missionID: mission.id)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                }
+
+                if !mission.allScoping.isEmpty {
+                    MissionScopingStrip(scoping: mission.allScoping)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                }
+
+                if !mission.allAcceptance.isEmpty {
+                    MissionAcceptanceChecklist(items: mission.allAcceptance, staleDiffsByACID: staleACDiffs)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                }
+
                 if !mission.stages.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("STAGES").uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
-                        ForEach(Array(mission.stages.enumerated()), id: \.element.id) { idx, st in
-                            HStack(spacing: 8) {
-                                Text(Mission.stageTag(idx)).uiFont(size: 10, weight: .bold, design: .monospaced)
-                                    .foregroundStyle(Theme.accent).frame(width: 24, alignment: .leading)
-                                Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text)
+                    let groups = Missions.waveGroups(of: mission)
+                    let showDAG = Missions.hasDAGMetadata(mission)
+                    let showParallel = Missions.hasParallelWaves(mission)
+                    VStack(alignment: .leading, spacing: showParallel ? 10 : 6) {
+                        Text(showParallel ? "STAGES  ·  \(groups.count) WAVES" : "STAGES")
+                            .uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
+                        ForEach(groups, id: \.wave) { group in
+                            VStack(alignment: .leading, spacing: 6) {
+                                if showParallel {
+                                    StageWaveHeader(wave: group.wave, stageCount: group.indices.count)
+                                }
+                                ForEach(group.indices, id: \.self) { idx in
+                                    let st = mission.stages[idx]
+                                    let deps = Missions.dependencyTags(of: idx, in: mission)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 8) {
+                                            if showDAG { StageWavePill(wave: group.wave) }
+                                            Text(Mission.stageTag(idx)).uiFont(size: 10, weight: .bold, design: .monospaced)
+                                                .foregroundStyle(Theme.accent).frame(width: 24, alignment: .leading)
+                                            Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text)
+                                            Spacer(minLength: 4)
+                                            if let size = st.size, !size.isEmpty {
+                                                StageSizeChip(size: size)
+                                            }
+                                            if let diff = staleDiff(for: st) {
+                                                StageProofBadge(stage: st, tag: Mission.stageTag(idx), staleDiff: diff)
+                                            }
+                                        }
+                                        if !deps.isEmpty || !(st.writeScopes ?? []).isEmpty {
+                                            StageDAGChips(deps: deps, writeScopes: st.writeScopes)
+                                                .padding(.leading, showDAG ? 58 : 32)
+                                        }
+                                    }
+                                    .padding(.horizontal, 10).padding(.vertical, 7)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
+                                }
                             }
-                            .padding(.horizontal, 10).padding(.vertical, 7)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
                         }
                     }
                 }
