@@ -133,13 +133,13 @@ struct PRHoverCardView: View {
                 PRStateIcon(state: state, size: 11)
                 Text(verbatim: [parts.map { "\($0.owner)/\($0.repo)" }, d.map { PRLogic.numberLabel($0.number) }]
                     .compactMap { $0 }.joined(separator: " "))
-                    .uiFont(size: 11, weight: .medium, design: .monospaced)
+                    .dsFont(.mono)
                     .foregroundStyle(Theme.textDim)
                     .lineLimit(1)
             }
             if let title = d?.title, !title.isEmpty {
                 Text(verbatim: title)
-                    .uiFont(size: 13, weight: .semibold)
+                    .dsFont(.title)
                     .foregroundStyle(Theme.text)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -148,18 +148,20 @@ struct PRHoverCardView: View {
                 FlowChips(chips: PRHoverCardView.chips(d, state: state))
                 if let branch = d.headRefName, !branch.isEmpty {
                     HStack(spacing: 4) {
-                        Image(systemName: "arrow.triangle.branch").uiFont(size: 9.5, weight: .semibold)
-                        Text(verbatim: branch).uiFont(size: 11, design: .monospaced).lineLimit(1).truncationMode(.middle)
+                        Image(systemName: "arrow.triangle.branch").dsFont(.micro)
+                        Text(verbatim: branch).dsFont(.mono).lineLimit(1).truncationMode(.middle)
                     }
                     .foregroundStyle(Theme.textDim)
                 }
                 if let line = PRHoverCardView.footer(d, state: state) {
-                    Text(verbatim: line).uiFont(size: 11).foregroundStyle(Theme.textFaint)
+                    Text(verbatim: line).dsFont(.mono).foregroundStyle(Theme.textFaint)
                 }
             }
         }
         .padding(12)
         .frame(width: 300, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
     }
 
     /// The facts worth a glance: state, checks, review, conflicts, auto-merge, size of the change.
@@ -168,17 +170,17 @@ struct PRHoverCardView: View {
         if state.isLive {
             switch d.checks {
             case .passing: chips.append(.init(text: "Checks passing", tint: Theme.green, symbol: "checkmark.circle"))
-            case .failing: chips.append(.init(text: "Checks failing", tint: Theme.red, symbol: "xmark.circle"))
-            case .pending: chips.append(.init(text: "Checks running", tint: Theme.amber, symbol: "clock"))
+            case .failing: chips.append(.init(text: "Checks failing", tint: Theme.redText, symbol: "xmark.circle"))
+            case .pending: chips.append(.init(text: "Checks running", tint: Theme.amberText, symbol: "clock"))
             case .none: break
             }
             switch d.review {
             case .approved: chips.append(.init(text: "Approved", tint: Theme.green, symbol: "checkmark"))
-            case .changesRequested: chips.append(.init(text: "Changes requested", tint: Theme.red, symbol: "exclamationmark.bubble"))
-            case .reviewRequired: chips.append(.init(text: "Review required", tint: Theme.amber, symbol: "person.crop.circle.badge.questionmark"))
+            case .changesRequested: chips.append(.init(text: "Changes requested", tint: Theme.redText, symbol: "exclamationmark.bubble"))
+            case .reviewRequired: chips.append(.init(text: "Review required", tint: Theme.amberText, symbol: "person.crop.circle.badge.questionmark"))
             case .none: break
             }
-            if d.mergeable == .conflicting { chips.append(.init(text: "Conflicts", tint: Theme.red, symbol: "exclamationmark.triangle")) }
+            if d.mergeable == .conflicting { chips.append(.init(text: "Conflicts", tint: Theme.redText, symbol: "exclamationmark.triangle")) }
             if d.inMergeQueue {
                 chips.append(.init(text: d.queuePosition.map { "In queue · \($0)" } ?? "In merge queue", tint: Theme.purple, symbol: "arrow.triangle.merge"))
             } else if d.autoMerge {

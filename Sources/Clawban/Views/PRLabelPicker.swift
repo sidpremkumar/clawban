@@ -18,6 +18,7 @@ struct PRLabelPicker: View {
 
     @State private var showingList = false
     @State private var query = ""
+    @State private var hoveredLabelID: String?
 
     private var selected: [String] { PRLabelLogic.parse(text) }
     private var canPick: Bool { repoRoot != nil && ghPath != nil }
@@ -30,16 +31,21 @@ struct PRLabelPicker: View {
                 textField
                 HStack(alignment: .firstTextBaseline) {
                     Label("Couldn't load labels: \(message)", systemImage: "exclamationmark.triangle.fill")
-                        .uiFont(.caption).foregroundStyle(.orange)
+                        .dsFont(.meta).foregroundStyle(Theme.amberText)
                     Spacer()
-                    Button("Retry") { Task { await load(force: true) } }.controlSize(.small)
+                    Button("Retry") { Task { await load(force: true) } }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
             } else if canPick {
                 picker
             } else {
                 textField
             }
-            if !helpText.isEmpty { Text(helpText).uiFont(.caption).foregroundStyle(.secondary) }
+            if !helpText.isEmpty {
+                Text(helpText)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textDim)
+            }
         }
         .task(id: "\(repoRoot ?? "")|\(ghPath ?? "")") { await load(force: false) }
     }
@@ -97,11 +103,11 @@ struct PRLabelPicker: View {
             }
             HStack(spacing: 6) {
                 if labels == nil {
-                    ProgressView().controlSize(.small)
-                    Text("Loading labels…").uiFont(.caption).foregroundStyle(.secondary)
+                    Spinner(color: Theme.textDim, size: 10)
+                    Text("Loading labels…").dsFont(.meta).foregroundStyle(Theme.textDim)
                 }
                 Button { query = ""; showingList = true } label: { Label("Add label", systemImage: "plus") }
-                    .controlSize(.small)
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
                     .disabled(labels == nil)
                     .popover(isPresented: $showingList, arrowEdge: .bottom) { list }
             }
@@ -111,23 +117,23 @@ struct PRLabelPicker: View {
     private func chip(_ name: String) -> some View {
         let label = labels.flatMap { GitHubLabelLogic.label(named: name, in: $0) }
         let missing = labels != nil && label == nil
-        let bg = label.flatMap { Color(hex: $0.colorHex) } ?? Color.secondary.opacity(0.2)
-        let fg: Color = label.map { GitHubLabelLogic.usesDarkText($0.colorHex) ? .black : .white } ?? .primary
+        let bg = label.flatMap { Color(hex: $0.colorHex) } ?? Theme.ink.opacity(0.14)
+        let fg: Color = label.map { GitHubLabelLogic.usesDarkText($0.colorHex) ? .black : .white } ?? Theme.text
         return HStack(spacing: 3) {
             if missing {
-                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.amberText)
             }
             Text(label?.name ?? name).lineLimit(1)
             Button { setSelected(GitHubLabelLogic.toggled(name, in: selected)) } label: {
-                Image(systemName: "xmark").uiFont(size: 8, weight: .bold)
+                Image(systemName: "xmark").dsFont(.micro, weight: .bold)
             }
             .buttonStyle(.plain)
             .help("Remove \(name)")
         }
-        .uiFont(.caption) { $0.weight(.medium) }
+        .dsFont(.micro)
         .foregroundStyle(fg)
-        .padding(.horizontal, 7).padding(.vertical, 2)
-        .background(bg, in: Capsule())
+        .padding(.horizontal, 6).padding(.vertical, 2)
+        .background(bg, in: RoundedRectangle(cornerRadius: DS.Radius.sm))
         .help(missing ? "Not in \(repoName): create it on GitHub or remove it." : (label?.description ?? ""))
     }
 
@@ -136,48 +142,61 @@ struct PRLabelPicker: View {
         let shown = GitHubLabelLogic.filter(all, query: query)
         return VStack(spacing: 0) {
             TextField("Search labels", text: $query)
-                .textFieldStyle(.roundedBorder)
+                .dsFont(.body)
+                .panelField()
                 .padding(8)
                 .onSubmit { if let first = shown.first { toggle(first) } }
-            Divider()
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             if all.isEmpty {
                 Text("\(repoName) has no labels. Create them on GitHub.")
-                    .uiFont(.caption).foregroundStyle(.secondary).padding()
+                    .dsFont(.meta).foregroundStyle(Theme.textDim).padding()
                 Spacer(minLength: 0)
             } else if shown.isEmpty {
-                Text("No labels match.").uiFont(.caption).foregroundStyle(.secondary).padding()
+                Text("No labels match.").dsFont(.meta).foregroundStyle(Theme.textDim).padding()
                 Spacer(minLength: 0)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
+                    VStack(alignment: .leading, spacing: 1) {
                         ForEach(shown) { row($0) }
                     }
-                    .padding(.vertical, 4)
+                    .padding(4)
                 }
             }
         }
         .frame(width: 320, height: 320)
+        .background(Theme.column)
     }
 
     private func row(_ label: GitHubLabel) -> some View {
-        Button { toggle(label) } label: {
+        let isPicked = GitHubLabelLogic.isSelected(label.name, in: selected)
+        let isHovered = hoveredLabelID == label.id
+        return Button { toggle(label) } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "checkmark")
-                    .uiFont(.caption) { $0.weight(.semibold) }
-                    .opacity(GitHubLabelLogic.isSelected(label.name, in: selected) ? 1 : 0)
-                Circle().fill(Color(hex: label.colorHex) ?? .gray).frame(width: 10, height: 10)
+                    .dsFont(.micro, weight: .semibold)
+                    .foregroundStyle(Theme.accent)
+                    .opacity(isPicked ? 1 : 0)
+                Circle().fill(Color(hex: label.colorHex) ?? Theme.textFaint).frame(width: 9, height: 9)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(label.name)
+                        .dsFont(.body, weight: isPicked ? .semibold : .regular)
+                        .foregroundStyle(Theme.text)
                     if !label.description.isEmpty {
-                        Text(label.description).uiFont(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        Text(label.description)
+                            .dsFont(.meta)
+                            .foregroundStyle(Theme.textDim)
+                            .lineLimit(2)
                     }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10).padding(.vertical, 4)
+            .padding(.horizontal, 8).padding(.vertical, 4.5)
+            .background(isPicked ? Theme.selectionFill : isHovered ? Theme.ink.opacity(0.05) : .clear,
+                        in: RoundedRectangle(cornerRadius: DS.Radius.sm))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hoveredLabelID = $0 ? label.id : (hoveredLabelID == label.id ? nil : hoveredLabelID) }
     }
 
     private func toggle(_ label: GitHubLabel) {
@@ -209,10 +228,10 @@ struct PRLabelsField: View {
             PRLabelPicker(text: $text, repoRoot: repoRoot, ghPath: gh == .ready ? ghPath : nil, loader: loader,
                           compact: true, compactHelp: "Added once to each PR this card's agent opens. They must exist in the repo.")
             HStack(spacing: 6) {
-                Text(status).uiFont(.caption).foregroundStyle(.secondary)
+                Text(status).dsFont(.meta).foregroundStyle(Theme.textDim)
                 if override != nil {
                     Button("Use board labels") { text = PRLabelLogic.format(boardLabels) }
-                        .buttonStyle(.link).uiFont(.caption)
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
             }
         }

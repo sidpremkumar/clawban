@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Clawban
 
@@ -628,5 +630,329 @@ final class PRQueueRowFlagTests: XCTestCase {
         XCTAssertEqual(PRTimeAgo.short(now.addingTimeInterval(-300), now: now), "5m ago")
         XCTAssertEqual(PRTimeAgo.short(now.addingTimeInterval(-7200), now: now), "2h ago")
         XCTAssertEqual(PRTimeAgo.short(now.addingTimeInterval(-3 * 86400), now: now), "3d ago")
+    }
+
+    func testCompactAgo() {
+        let now = Date()
+        XCTAssertEqual(PRTimeAgo.compact(now.addingTimeInterval(-20), now: now), "now")
+        XCTAssertEqual(PRTimeAgo.compact(now.addingTimeInterval(-300), now: now), "5m")
+        XCTAssertEqual(PRTimeAgo.compact(now.addingTimeInterval(-7200), now: now), "2h")
+        XCTAssertEqual(PRTimeAgo.compact(now.addingTimeInterval(-3 * 86400), now: now), "3d")
+    }
+
+    func testPrimaryCTAResolution() {
+        func detail(
+            state: String = "OPEN",
+            decision: String? = "REVIEW_REQUIRED",
+            mergeable: String = "MERGEABLE",
+            mergeState: String = "CLEAN",
+            checks: [PRCheck] = []
+        ) -> PRDetail {
+            let summary = PRSummary(
+                key: PRKey(repo: "o/r", number: 12),
+                title: "Refactor",
+                author: PRPerson(login: "alice", avatarURL: nil),
+                state: state,
+                isDraft: false,
+                reviewDecision: decision,
+                ci: nil,
+                additions: 10,
+                deletions: 4,
+                changedFiles: 2,
+                comments: 0,
+                updatedAt: nil
+            )
+            return PRDetail(
+                nodeID: "PR_12",
+                summary: summary,
+                body: "",
+                bodyHTML: "",
+                baseRef: "main",
+                headRef: "feat",
+                headSHA: "abc",
+                mergeable: mergeable,
+                mergeState: mergeState,
+                canMergeAsAdmin: true,
+                labels: [],
+                reviewers: [],
+                timeline: [],
+                threads: [],
+                checks: checks,
+                viewer: "me"
+            )
+        }
+
+        let passing = [PRCheck(id: "1", name: "test", source: "Check", outcome: .passed, url: nil, required: true, duration: 10)]
+        let failing = [PRCheck(id: "2", name: "lint", source: "Check", outcome: .failed, url: nil, required: true, duration: 5)]
+
+        // Closed/merged PRs have no primary CTA.
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(state: "MERGED", decision: "APPROVED"), reviewFormOpen: false, pendingDraftCount: 0), .none)
+        // Open review form or pending drafts ALWAYS promote Submit Review as sole primary CTA, even when approved and mergeable.
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "APPROVED", checks: passing), reviewFormOpen: true, pendingDraftCount: 0), .submitReview)
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "APPROVED", checks: passing), reviewFormOpen: false, pendingDraftCount: 2), .submitReview)
+        // Approved + passing + mergeable -> Merge is primary.
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "APPROVED", checks: passing), reviewFormOpen: false, pendingDraftCount: 0), .merge)
+        // Approved but failing CI or blocked/conflicting -> Review stays primary.
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "APPROVED", checks: failing), reviewFormOpen: false, pendingDraftCount: 0), .review)
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "APPROVED", mergeState: "BLOCKED", checks: passing), reviewFormOpen: false, pendingDraftCount: 0), .review)
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "APPROVED", mergeable: "CONFLICTING", checks: passing), reviewFormOpen: false, pendingDraftCount: 0), .review)
+        // Unapproved open PR -> Review is primary.
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "REVIEW_REQUIRED", checks: passing), reviewFormOpen: false, pendingDraftCount: 0), .review)
+    }
+
+    func testReviewerCountsAndPRStateMapping() {
+        let states = [
+            PRReviewerState(person: PRPerson(login: "a", avatarURL: nil), state: "APPROVED"),
+            PRReviewerState(person: PRPerson(login: "b", avatarURL: nil), state: "CHANGES_REQUESTED"),
+            PRReviewerState(person: PRPerson(login: "c", avatarURL: nil), state: "REQUESTED"),
+            PRReviewerState(person: PRPerson(login: "d", avatarURL: nil), state: "REQUESTED"),
+            PRReviewerState(person: PRPerson(login: "e", avatarURL: nil), state: "COMMENTED"),
+        ]
+        let counts = PRReviewerCounts.of(states)
+        XCTAssertEqual(counts, PRReviewerCounts(approved: 1, changesRequested: 1, requested: 2, commented: 1))
+        XCTAssertEqual(counts.total, 5)
+
+        func summary(_ state: String, draft: Bool = false) -> PRSummary {
+            PRSummary(key: PRKey(repo: "o/r", number: 1), title: "t", state: state, isDraft: draft,
+                      additions: 0, deletions: 0, changedFiles: 0, comments: 0)
+        }
+        XCTAssertEqual(PRStyle.prState(summary("OPEN")), .open)
+        XCTAssertEqual(PRStyle.prState(summary("OPEN", draft: true)), .draft)
+        XCTAssertEqual(PRStyle.prState(summary("MERGED")), .merged)
+        XCTAssertEqual(PRStyle.prState(summary("CLOSED")), .closed)
+    }
+}
+
+@MainActor
+final class PRReviewWorkspaceLayoutTests: XCTestCase {
+    private var dir: URL!
+    private var windows: [NSWindow] = []
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("pr-review-layout-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() {
+        for w in windows {
+            w.orderOut(nil)
+            w.contentView = nil
+        }
+        windows.removeAll()
+        try? FileManager.default.removeItem(at: dir)
+        super.tearDown()
+    }
+
+    private func spin(_ seconds: TimeInterval) {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { RunLoop.main.run(mode: .default, before: end) }
+    }
+
+    private func saveSnapshot(of window: NSWindow, to path: String) throws {
+        guard let contentView = window.contentView else { XCTFail("missing contentView"); return }
+        contentView.layoutSubtreeIfNeeded()
+        let bounds = contentView.bounds
+        let scale = Int(max(window.backingScaleFactor, 2))
+        let rep = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(bounds.width) * scale,
+            pixelsHigh: Int(bounds.height) * scale,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        rep.size = bounds.size
+        contentView.cacheDisplay(in: bounds, to: rep)
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        try png.write(to: URL(fileURLWithPath: path))
+    }
+
+    private func mockGH(approvedReady: Bool) -> PRReviewClient.GH {
+        let iso = ISO8601DateFormatter()
+        let t2m = iso.string(from: Date().addingTimeInterval(-120))
+        let t18m = iso.string(from: Date().addingTimeInterval(-1080))
+        let t3h = iso.string(from: Date().addingTimeInterval(-10800))
+        let t1d = iso.string(from: Date().addingTimeInterval(-86400))
+
+        let queueJSON = """
+        {"data":{"viewer":{"login":"tanner"},"search":{"nodes":[
+          {"number":214,"title":"S5: PR Review workspace 2-band header, Maple CI strip & Review Bar","url":"https://github.com/sidpremkumar/clawban/pull/214","state":"OPEN","isDraft":false,"merged":false,"reviewDecision":"\(approvedReady ? "APPROVED" : "REVIEW_REQUIRED")","additions":184,"deletions":62,"changedFiles":4,"updatedAt":"\(t2m)","author":{"login":"sidpremkumar"},"repository":{"nameWithOwner":"sidpremkumar/clawban"},"comments":{"totalCount":3},"labels":{"nodes":[{"name":"ui","color":"0e8a16"},{"name":"design-system","color":"5319e7"}]},"reviewThreads":{"nodes":[{"isResolved":false,"comments":{"nodes":[{"author":{"login":"cursor"}}]}}]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"\(approvedReady ? "SUCCESS" : "FAILURE")"}}}]}},
+          {"number":215,"title":"S6: Settings, Board Settings & Quick Task SheetChrome polish","url":"https://github.com/sidpremkumar/clawban/pull/215","state":"OPEN","isDraft":false,"merged":false,"reviewDecision":"APPROVED","additions":92,"deletions":28,"changedFiles":3,"updatedAt":"\(t18m)","author":{"login":"alex"},"repository":{"nameWithOwner":"sidpremkumar/clawban"},"comments":{"totalCount":1},"labels":{"nodes":[{"name":"polish","color":"1d76db"}]},"reviewThreads":{"nodes":[]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}},
+          {"number":88,"title":"Cache CI build artifacts across runner pools","url":"https://github.com/acme/infra/pull/88","state":"OPEN","isDraft":true,"merged":false,"reviewDecision":null,"additions":41,"deletions":12,"changedFiles":2,"updatedAt":"\(t3h)","author":{"login":"maya"},"repository":{"nameWithOwner":"acme/infra"},"comments":{"totalCount":0},"labels":{"nodes":[{"name":"infra","color":"fbca04"}]},"reviewThreads":{"nodes":[]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"PENDING"}}}]}},
+          {"number":84,"title":"Harden webhook HMAC validation for Linear retries","url":"https://github.com/acme/infra/pull/84","state":"OPEN","isDraft":false,"merged":false,"reviewDecision":"CHANGES_REQUESTED","additions":55,"deletions":19,"changedFiles":2,"updatedAt":"\(t1d)","author":{"login":"devon"},"repository":{"nameWithOwner":"acme/infra"},"comments":{"totalCount":4},"labels":{"nodes":[{"name":"security","color":"d73a4a"}]},"reviewThreads":{"nodes":[]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}
+        ]}}}
+        """
+
+        let checksJSON = approvedReady
+            ? """
+              {"__typename":"CheckRun","name":"xcodebuild test","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/sidpremkumar/clawban/actions/runs/100/job/1","startedAt":"2026-12-21T10:00:00Z","completedAt":"2026-12-21T10:02:14Z","isRequired":true},
+              {"__typename":"CheckRun","name":"SwiftLint","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/sidpremkumar/clawban/actions/runs/100/job/2","startedAt":"2026-12-21T10:00:00Z","completedAt":"2026-12-21T10:00:22Z","isRequired":true},
+              {"__typename":"CheckRun","name":"No LazyVStack guard","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":null,"startedAt":"2026-12-21T10:00:00Z","completedAt":"2026-12-21T10:00:08Z","isRequired":true}
+              """
+            : """
+              {"__typename":"CheckRun","name":"xcodebuild test","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://github.com/sidpremkumar/clawban/actions/runs/100/job/1","startedAt":"2026-12-21T10:00:00Z","completedAt":"2026-12-21T10:02:14Z","isRequired":true},
+              {"__typename":"CheckRun","name":"SwiftLint","status":"IN_PROGRESS","conclusion":null,"detailsUrl":null,"isRequired":false},
+              {"__typename":"CheckRun","name":"No LazyVStack guard","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":null,"startedAt":"2026-12-21T10:00:00Z","completedAt":"2026-12-21T10:00:08Z","isRequired":true},
+              {"__typename":"CheckRun","name":"macOS Universal build","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":null,"startedAt":"2026-12-21T10:00:00Z","completedAt":"2026-12-21T10:01:40Z","isRequired":true},
+              {"__typename":"StatusContext","context":"docs/preview","state":"SUCCESS","targetUrl":"https://example.com","description":"Preview deployed","isRequired":false},
+              {"__typename":"StatusContext","context":"perf/column-window","state":"SUCCESS","targetUrl":null,"description":"0ms stall","isRequired":false}
+              """
+
+        let detailJSON = """
+        {"data":{"viewer":{"login":"tanner"},"repository":{"pullRequest":{
+          "id":"PR_214","number":214,"title":"S5: PR Review workspace 2-band header, Maple CI strip & Review Bar","url":"https://github.com/sidpremkumar/clawban/pull/214",
+          "body":"Collapses the 6 stacked PR header bands into 2 compact bands + a single-line collapsible Maple CI/meta strip, and enforces strictly ONE state-smart filled primary CTA in `PRReviewBar`.\\n\\n- Band 1: 36pt `WorkspaceHeader` with `PRStateIcon`, title, `#214`, and icon actions\\n- Band 2: compact state, author, `head -> base` refs, and right-aligned `[Conversation | Files +add -del]` toggle\\n- Strip: single 28pt tabular mono row (`CI`, `Rev`, labels), expands on click\\n- Bar: strictly one filled primary CTA (`Submit Review`, `Merge`, or `Review`)",
+          "bodyHTML":"",
+          "state":"OPEN","isDraft":false,"merged":false,"baseRefName":"main","headRefName":"feat/pr-review-workspace","headRefOid":"deadbeef01",
+          "additions":184,"deletions":62,"changedFiles":4,"reviewDecision":"\(approvedReady ? "APPROVED" : "REVIEW_REQUIRED")","mergeable":"MERGEABLE","mergeStateStatus":"\(approvedReady ? "CLEAN" : "BLOCKED")",
+          "viewerCanMergeAsAdmin":true,"updatedAt":"\(t2m)",
+          "author":{"login":"sidpremkumar","avatarUrl":null},
+          "labels":{"nodes":[{"name":"ui","color":"0e8a16"},{"name":"design-system","color":"5319e7"}]},
+          "reviewRequests":{"nodes":[{"requestedReviewer":{"__typename":"User","login":"alex","avatarUrl":null}}]},
+          "comments":{"totalCount":2,"nodes":[
+            {"id":"C1","body":"Collapsed header saves ~190pt above the fold even when a check is failing.","bodyHTML":"","createdAt":"\(t18m)","url":"https://github.com/sidpremkumar/clawban/pull/214#issuecomment-1","author":{"login":"maya","avatarUrl":null}}
+          ]},
+          "latestReviews":{"nodes":[{"state":"APPROVED","author":{"login":"tanner","avatarUrl":null}}]},
+          "reviews":{"nodes":[
+            {"id":"R1","state":"APPROVED","body":"Header density and single-CTA hierarchy look super crisp.","submittedAt":"\(t18m)","author":{"login":"tanner","avatarUrl":null}}
+          ]},
+          "reviewThreads":{"nodes":[
+            {"id":"T1","isResolved":false,"isOutdated":false,"path":"Sources/Clawban/Views/PRDetailView.swift","line":14,"startLine":null,"originalLine":14,"diffSide":"RIGHT",
+             "comments":{"nodes":[{"id":"TC1","body":"Confirm `Merge` downgrades to secondary hairline while `reviewForm` is open.","createdAt":"\(t18m)","author":{"login":"cursor","avatarUrl":null}}]}}
+          ]},
+          "commits":{"nodes":[{"commit":{"oid":"deadbeef01","statusCheckRollup":{"state":"\(approvedReady ? "SUCCESS" : "FAILURE")","contexts":{"nodes":[\(checksJSON)]}}}}]}
+        }}}}
+        """
+
+        let filesJSON = """
+        [
+          {"filename":"Sources/Clawban/Views/PRDetailView.swift","status":"modified","additions":112,"deletions":34,
+           "patch":"@@ -10,8 +10,12 @@ struct PRDetailView: View {\\n     var key: PRKey\\n     var model: PRReviewModel\\n-    @State private var checksOpen: Bool?\\n+    @State private var stripOpen = false\\n+    @State private var copiedLink = false\\n \\n     var body: some View {\\n         VStack(spacing: 0) {\\n-            header(d)\\n+            headerBandOne(d)\\n+            headerBandTwo(d)\\n+            mapleCIStrip(d)\\n             Rectangle().fill(Theme.hairline).frame(height: 1)"},
+          {"filename":"Sources/Clawban/Views/PRFilesView.swift","status":"modified","additions":42,"deletions":16,
+           "patch":"@@ -570,7 +570,7 @@ private struct PRLineComposer: View {\\n                 Button(\\"Add to Review\\") { queue(text) }\\n-                    .disabled(trimmed.isEmpty)\\n+                    .buttonStyle(ActionButtonStyle(tier: .secondary))\\n                 Button(\\"Comment Now\\") { post() }\\n-                    .buttonStyle(.borderedProminent)\\n+                    .buttonStyle(ActionButtonStyle(tier: .primary))"},
+          {"filename":"Sources/Clawban/Views/PRReviewBoardView.swift","status":"modified","additions":20,"deletions":8,"patch":"@@ -1,3 +1,3 @@\\n-struct PRStatusPill\\n+struct PRQueueRow"},
+          {"filename":"Sources/Clawban/Views/PRChatPane.swift","status":"modified","additions":10,"deletions":4,"patch":"@@ -45,3 +45,3 @@\\n-HStack(spacing: 8)\\n+WorkspaceHeader"}
+        ]
+        """
+
+        return { args, _ in
+            if args.contains(where: { $0.contains("/files") }) {
+                return GHOutput(status: 0, stdout: filesJSON, stderr: "")
+            }
+            if args.contains(where: { $0.contains("pullRequest(number:") }) {
+                return GHOutput(status: 0, stdout: detailJSON, stderr: "")
+            }
+            return GHOutput(status: 0, stdout: queueJSON, stderr: "")
+        }
+    }
+
+    private func mountWorkspace(
+        approvedReady: Bool = false,
+        initialTab: PRDetailView.Tab = .conversation,
+        initialStripOpen: Bool = false,
+        initialReviewOpen: Bool = false,
+        initialComposingLine: Int? = nil,
+        addDraft: Bool = false,
+        chatHidden: Bool = false
+    ) async -> NSWindow {
+        let store = AppStore(fileURL: dir.appendingPathComponent("store-\(UUID()).json"))
+        var board = Board(name: "Needs My Review", symbol: "eye", columns: Board.personalColumns())
+        var cfg = PRReviewConfig()
+        cfg.selected = PRKey(repo: "sidpremkumar/clawban", number: 214)
+        cfg.chatHidden = chatHidden ? true : nil
+        cfg.actions = [
+            ReviewAction(title: "Checkout", symbol: "arrow.triangle.branch", command: "gh pr checkout {number}"),
+            ReviewAction(title: "Run CI", symbol: "play.fill", command: "gh pr checks {number}"),
+        ]
+        board.review = cfg
+        board.t3 = T3Link(projectID: "demo-proj", projectTitle: "clawban", workspaceRoot: "/tmp/clawban")
+        store.addBoardQuietly(board)
+        let agents = AgentMonitor(store: store)
+
+        let model = PRReviewModel.forBoard(board.id)
+        model.gh = mockGH(approvedReady: approvedReady)
+        await model.refreshQueue(config: cfg, force: true)
+        let key = PRKey(repo: "sidpremkumar/clawban", number: 214)
+        await model.loadDetail(key, force: true)
+        await model.loadFiles(key, force: true)
+        if addDraft {
+            model.queueComment(key, PRDraftComment(path: "Sources/Clawban/Views/PRDetailView.swift", line: 16, side: "RIGHT", body: "Love the 28pt collapsed strip."))
+        }
+
+        let view = PRReviewBoardView(
+            board: board,
+            initialTab: initialTab,
+            initialStripOpen: initialStripOpen,
+            initialReviewOpen: initialReviewOpen,
+            initialComposingLine: initialComposingLine
+        )
+        .environment(store)
+        .environment(agents)
+        .environment(ThemeStore.shared)
+
+        let window = NSWindow.forTest(NSRect(x: 40, y: 40, width: 1380, height: 820))
+        window.contentView = NSHostingView(rootView: view)
+        window.orderFrontRegardless()
+        windows.append(window)
+        // Yield @MainActor so SwiftUI .task and Task.detached diff parsing complete cleanly before snapshotting.
+        try? await Task.sleep(for: .milliseconds(350))
+        spin(0.15)
+        try? await Task.sleep(for: .milliseconds(150))
+        spin(0.1)
+        return window
+    }
+
+    func testPRReviewWorkspaceRendersAllStatesAndCapturesProof() async throws {
+        let capture = ProcessInfo.processInfo.environment["CLAWBAN_CAPTURE_S5_PROOF"] == "1"
+
+        let convWindow = await mountWorkspace(
+            approvedReady: false,
+            initialTab: .conversation,
+            initialStripOpen: false,
+            initialReviewOpen: false
+        )
+        XCTAssertNotNil(convWindow.contentView)
+        if capture {
+            try saveSnapshot(of: convWindow, to: "/tmp/proof-s5-pr-conversation.png")
+        }
+
+        let filesWindow = await mountWorkspace(
+            approvedReady: false,
+            initialTab: .files,
+            initialStripOpen: true,
+            initialReviewOpen: false,
+            initialComposingLine: 16,
+            chatHidden: true
+        )
+        XCTAssertNotNil(filesWindow.contentView)
+        if capture {
+            try saveSnapshot(of: filesWindow, to: "/tmp/proof-s5-pr-files.png")
+        }
+
+        let reviewFormWindow = await mountWorkspace(
+            approvedReady: true,
+            initialTab: .conversation,
+            initialStripOpen: false,
+            initialReviewOpen: true,
+            addDraft: true
+        )
+        XCTAssertNotNil(reviewFormWindow.contentView)
+        if capture {
+            try saveSnapshot(of: reviewFormWindow, to: "/tmp/proof-s5-pr-review-form.png")
+        }
+
+        if capture {
+            let mergePrimaryWindow = await mountWorkspace(
+                approvedReady: true,
+                initialTab: .conversation,
+                initialStripOpen: false,
+                initialReviewOpen: false
+            )
+            try saveSnapshot(of: mergePrimaryWindow, to: "/tmp/proof-s5-pr-merge-primary.png")
+        }
     }
 }

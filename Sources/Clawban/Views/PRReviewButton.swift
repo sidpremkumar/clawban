@@ -47,7 +47,7 @@ struct PRReviewButton: View {
             } label: {
                 Text(verbatim: PRLogic.reviewLabel(prs.count))
             }
-            .buttonStyle(CardButtonStyle())
+            .buttonStyle(ActionButtonStyle(tier: .secondary))
             .help(PRLogic.reviewHelp(prs, target: PROpener.currentTarget))
             .popover(isPresented: $picking, arrowEdge: .bottom) {
                 PRReviewPicker(pullRequests: prs) { picking = false }.environment(agents)
@@ -62,12 +62,12 @@ struct CompactIconButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .uiFont(size: 11, weight: .semibold)
+            .dsFont(.meta, weight: .semibold)
             .foregroundStyle(hovering ? Theme.accent : Theme.textDim)
             .padding(.horizontal, 3)
             .padding(.vertical, 1.5)
             .background(Theme.accent.opacity(configuration.isPressed ? 0.28 : (hovering ? 0.16 : 0)),
-                        in: RoundedRectangle(cornerRadius: 4))
+                        in: RoundedRectangle(cornerRadius: DS.Radius.sm))
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .animation(Theme.snappy, value: hovering)
@@ -112,15 +112,10 @@ struct PRReviewPicker: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Text("Review which PR?")
-                    .uiFont(size: 13, weight: .semibold)
+                    .dsFont(.title)
                     .foregroundStyle(Theme.text)
                 if unique.count > 1 {
-                    Text(verbatim: "\(unique.count)")
-                        .uiFont(size: 10.5, weight: .semibold, design: .monospaced)
-                        .foregroundStyle(Theme.textDim)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Theme.ink.opacity(0.08), in: Capsule())
+                    MonoBadge(text: "\(unique.count)")
                 }
                 Spacer()
                 if agents.prs.isRefreshing { Spinner(color: Theme.textDim, size: 10) }
@@ -128,16 +123,16 @@ struct PRReviewPicker: View {
             if isLarge {
                 HStack(spacing: 5) {
                     Image(systemName: "magnifyingglass")
-                        .uiFont(size: 10.5)
+                        .dsFont(.micro)
                         .foregroundStyle(Theme.textFaint)
                     TextField("Filter #number, title, repo…", text: $query)
                         .textFieldStyle(.plain)
-                        .uiFont(size: 11.5)
+                        .dsFont(.meta)
                         .foregroundStyle(Theme.text)
                     if !query.isEmpty {
                         Button { query = "" } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .uiFont(size: 10.5)
+                                .dsFont(.micro)
                                 .foregroundStyle(Theme.textFaint)
                         }
                         .buttonStyle(.plain)
@@ -145,12 +140,12 @@ struct PRReviewPicker: View {
                 }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4.5)
-                .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
             }
             if filtered.isEmpty {
                 Text("No matching pull requests")
-                    .uiFont(size: 11.5)
+                    .dsFont(.meta)
                     .foregroundStyle(Theme.textFaint)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
@@ -170,16 +165,16 @@ struct PRReviewPicker: View {
                 }
                 .frame(height: Self.scrollHeight(rowCount: filtered.count, textScale: textScale))
             }
-            Divider()
+            Rectangle().fill(Theme.hairline).frame(height: 1)
             HStack {
                 GHHint()
                 Spacer()
                 if filtered.count > 1 && filtered.count <= CardPRListLogic.openAllLimit {
                     Button("Open all \(filtered.count)") { open(filtered) }
-                        .buttonStyle(CardButtonStyle(prominent: true))
+                        .buttonStyle(ActionButtonStyle(tier: .primary))
                 } else if filtered.count > CardPRListLogic.openAllLimit {
-                    Text("\(filtered.count) open PRs")
-                        .uiFont(size: 11)
+                    Text(verbatim: "\(filtered.count) open PRs")
+                        .dsFont(.mono)
                         .foregroundStyle(Theme.textFaint)
                 }
             }
@@ -218,18 +213,18 @@ private struct PRReviewPickerRow: View {
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 5) {
                             Text(verbatim: PRLogic.numberLabel(ref.number))
-                                .uiFont(size: 11, weight: .semibold, design: .monospaced)
+                                .dsFont(.mono, weight: .semibold)
                                 .foregroundStyle(hovering ? Theme.accent : Theme.textDim)
                             if let title = d?.title, !title.isEmpty {
                                 Text(title)
-                                    .uiFont(size: 12)
+                                    .dsFont(.body)
                                     .foregroundStyle(Theme.text)
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                             }
                         }
                         Text(PRActions.repo(ref))
-                            .uiFont(size: 10.5)
+                            .dsFont(.mono)
                             .foregroundStyle(Theme.textFaint)
                             .lineLimit(1)
                     }
@@ -252,24 +247,19 @@ private struct PRReviewPickerRow: View {
                     Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
                 } label: {
                     Image(systemName: copied ? "checkmark" : "link")
-                        .uiFont(size: 10, weight: .semibold)
-                        .foregroundStyle(copied ? Theme.green : Theme.textDim)
-                        .frame(width: 20, height: 20)
-                        .background(Theme.ink.opacity(0.07), in: RoundedRectangle(cornerRadius: 4))
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ActionButtonStyle(tier: .icon, tint: copied ? Theme.green : nil))
                 .help("Copy PR link")
             }
 
             Image(systemName: "arrow.up.right")
-                .uiFont(size: 9.5, weight: .semibold)
+                .dsFont(.micro, weight: .semibold)
                 .foregroundStyle(hovering ? Theme.accent : Theme.textFaint)
                 .allowsHitTesting(false)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(hovering ? Theme.ink.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .background(hovering ? Theme.ink.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: DS.Radius.md))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .prLabelPrefetch(ref.url)
