@@ -92,12 +92,12 @@ final class MateUpdatesTests: XCTestCase {
         board.mate = MateLink(threadID: "m")
         XCTAssertEqual(MateUpdates.role(of: "m", on: board), .mate)
         XCTAssertNil(MateUpdates.role(of: "x", on: board))
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mate).count, 27, "v1 draw + canvas, v2 events, v3 subtasks, v4 draw, v6 sketch, v7 multi-step, v8 rename, v9 chat budget, v10 themed canvases + canvas organizing, v11 ask with options, v12 show the board, v13 watch PRs, v15 missions, v16 agent questions, v17 mission canvas, v18 mission mentions, v19 canvas pictures, v20 mission mates, v21 answers to the captain's questions, v22 decision brief, v23 board canvas beside the chat, v24 mate renamed captain, v25 canvas tidying, v26 mission stage DAG and Waves, v27 4-lens scoping, AC chain, frozen digests & UI-only amendments")
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mate).count, 28, "v1 draw + canvas, v2 events, v3 subtasks, v4 draw, v6 sketch, v7 multi-step, v8 rename, v9 chat budget, v10 themed canvases + canvas organizing, v11 ask with options, v12 show the board, v13 watch PRs, v15 missions, v16 agent questions, v17 mission canvas, v18 mission mentions, v19 canvas pictures, v20 mission mates, v21 answers to the captain's questions, v22 decision brief, v23 board canvas beside the chat, v24 mate renamed captain, v25 canvas tidying, v26 mission stage DAG and Waves, v27 4-lens scoping, AC chain, frozen digests & UI-only amendments, v28 structured 5-lens plan review")
         board.minion = MateLink(threadID: "n")
         XCTAssertEqual(MateUpdates.role(of: "m", on: board), .mateWithMinion)
         XCTAssertEqual(MateUpdates.role(of: "n", on: board), .minion)
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mateWithMinion).count, 28, "… plus v14 inbox sooner, no doubles, v15 missions, v16 agent questions, v17 mission canvas, v18 mission mentions, v19 canvas pictures, v20 mission mates, v21 answers to the captain's questions, v22 decision brief, v23 board canvas beside the chat, v24 mate renamed captain, v25 canvas tidying, v26 mission stage DAG and Waves, v27 4-lens scoping, AC chain, frozen digests & UI-only amendments")
-        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .minion).count, 18, "v16 agent questions go to the captain, v14 no doubles, v1 canvas, v2 events, v3 subtasks, v4 inbox, v5 writing, v6 sketch, v7 multi-step, v8 rename, v10 themed canvases + canvas organizing, v11 no question tool, v13 watch PRs, v19 canvas pictures, v21 the captain's own questions, v24 mate renamed captain, v25 canvas tidying")
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .mateWithMinion).count, 29, "… plus v14 inbox sooner, no doubles, v15 missions, v16 agent questions, v17 mission canvas, v18 mission mentions, v19 canvas pictures, v20 mission mates, v21 answers to the captain's questions, v22 decision brief, v23 board canvas beside the chat, v24 mate renamed captain, v25 canvas tidying, v26 mission stage DAG and Waves, v27 4-lens scoping, AC chain, frozen digests & UI-only amendments, v28 structured 5-lens plan review")
+        XCTAssertEqual(MateUpdates.pending(since: nil, board: board, role: .minion).count, 19, "v16 agent questions go to the captain, v14 no doubles, v1 canvas, v2 events, v3 subtasks, v4 inbox, v5 writing, v6 sketch, v7 multi-step, v8 rename, v10 themed canvases + canvas organizing, v11 no question tool, v13 watch PRs, v19 canvas pictures, v21 the captain's own questions, v24 mate renamed captain, v25 canvas tidying, v28 structured 5-lens plan review")
         XCTAssertTrue(MateUpdates.pending(since: MateUpdates.currentVersion, board: board, role: .mate).isEmpty)
         XCTAssertNil(MateUpdates.message(since: MateUpdates.currentVersion, board: board, role: .mate))
     }
@@ -143,7 +143,7 @@ final class MateUpdatesTests: XCTestCase {
             let msg = MateUpdates.message(since: 25, board: board, role: role) ?? ""
             XCTAssertTrue(msg.contains("write_scopes") && msg.contains("Waves"), "\(role): \(msg)")
         }
-        XCTAssertTrue(MateUpdates.pending(since: 25, board: board, role: .minion).isEmpty)
+        XCTAssertTrue(MateUpdates.pending(since: 25, board: board, role: .minion).filter { $0.version == 26 }.isEmpty)
     }
 
     func testVersion27TeachesMissionScopingAcceptanceAndAmendments() {
@@ -153,7 +153,16 @@ final class MateUpdatesTests: XCTestCase {
             let msg = MateUpdates.message(since: 26, board: board, role: role) ?? ""
             XCTAssertTrue(msg.contains("scoping") && msg.contains("originalPlanDigest") && msg.contains("pending_amendment") && msg.contains("passing_ac"), "\(role): \(msg)")
         }
-        XCTAssertTrue(MateUpdates.pending(since: 26, board: board, role: .minion).isEmpty)
+        XCTAssertTrue(MateUpdates.pending(since: 26, board: board, role: .minion).filter { $0.version == 27 }.isEmpty)
+    }
+
+    func testVersion28TeachesStructuredFiveLensPlanReview() {
+        XCTAssertGreaterThanOrEqual(MateUpdates.currentVersion, 28)
+        let board = Board(name: "B", columns: Board.personalColumns())
+        for role in [MateSession.Role.mate, .mateWithMinion, .minion, .missionMate(UUID())] {
+            let msg = MateUpdates.message(since: 27, board: board, role: role) ?? ""
+            XCTAssertTrue(msg.contains("plan_revision") && msg.contains("disagreements") && msg.contains("effectiveVerdict"), "\(role): \(msg)")
+        }
     }
 
     func testFailedSendKeepsTheVersionAndRetriesLater() async {

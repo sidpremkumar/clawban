@@ -342,6 +342,7 @@ enum DemoData {
                              MissionDecision(number: 2, question: "Can links expire?", answer: "Yes, after 30 days, renewable.")]
         sharing.agentDefaults = ["Links are 10-character random ids"]
         sharing.plan = "Links first (W1, D1), then public page and expiry in parallel (W2, D2), then share analytics (W3). Disjoint write scopes let W2 ship concurrently in isolated worktrees."
+        sharing.planRevision = 2
         let brief = { (goal: String) in
             "**Goal** \(goal)\n**Context** Mission Trail sharing, decisions D1 and D2.\n**Steps** 1. Write it. 2. Test it.\n"
                 + "**Done when**\n- [ ] It works in the running app\n**Verify** Run the app and open a shared link.\n**Out of scope** Accounts.\n"
@@ -395,10 +396,62 @@ enum DemoData {
             MissionAcceptanceItem(id: "AC-4", text: "Open count increments on unique visits and logs renewals",
                                   stageTag: "S4", proofSignal: "Visit shared link twice and verify counter + audit row")
         ]
-        sharing.review = MissionReview(verdict: .needsWork, summary: "Clean parallel Wave 2; one gap in S2.",
-                                       findings: ["S2 doesn't say what a revoked or expired link shows.",
-                                                  "S2 and S3 write disjoint scopes so Wave 2 runs safely in parallel."],
-                                       by: "minion")
+        let approvePending = ProcessInfo.processInfo.arguments.contains("-demo-approve-pending")
+        if approvePending {
+            store.setMinion(MateLink(threadID: "demo-minion"), for: boardID)
+            sharing.review = nil
+            sharing.reviewRequestedAt = .now.addingTimeInterval(-45)
+        } else {
+            sharing.review = MissionReview(
+                verdict: .needsWork,
+                summary: "Clean parallel Wave 2; Design and Security flag revoked-link UX and token-entropy gaps.",
+                findings: [],
+                by: "minion",
+                lenses: [
+                    MissionLensVerdict(
+                        lens: .product,
+                        verdict: .pass,
+                        summary: "Covers public link viewing (D1) and 30-day renewable expiry (D2) with no account bloat.",
+                        findings: ["S4 analytics stays tightly scoped to open counts and renewals."]
+                    ),
+                    MissionLensVerdict(
+                        lens: .architecture,
+                        verdict: .pass,
+                        summary: "Clean 3-wave DAG; S2 and S3 write disjoint scopes so Wave 2 runs safely in parallel.",
+                        findings: ["S1 schema cleanly isolates link storage from expiry policy in S3."]
+                    ),
+                    MissionLensVerdict(
+                        lens: .design,
+                        verdict: .needsWork,
+                        summary: "Public trail page needs explicit revoked and expired link states.",
+                        findings: [
+                            "S2: specify the 410 expired-link screen and owner renewal prompt before building.",
+                            "S2: show a clear read-only badge so viewers know sign-in is not required."
+                        ]
+                    ),
+                    MissionLensVerdict(
+                        lens: .devex,
+                        verdict: .pass,
+                        summary: "Every stage has a concrete proof signal and isolated test targets.",
+                        findings: ["S3 expiry clock should inject Date for deterministic unit tests."]
+                    ),
+                    MissionLensVerdict(
+                        lens: .security,
+                        verdict: .needsWork,
+                        summary: "10-char random IDs need CSPRNG entropy guarantees and public lookup rate limiting.",
+                        findings: [
+                            "S1: use 128-bit base62 tokens (22 chars) instead of 10-char IDs to prevent enumeration.",
+                            "S2: add per-IP rate limiting on unauthenticated trail resolution."
+                        ]
+                    )
+                ],
+                disagreements: [
+                    "Security vs Product/Design: Security asks for 22-char unguessable tokens, while Product/Design prefer shorter 10-char URLs (currently an agent default).",
+                    "Security vs DevEx: Per-IP rate limiting on S2 adds shared state not currently listed in S2's write_scopes."
+                ],
+                planRevision: 2
+            )
+        }
         var missions = [offline, search, sharing]
         var open = ProcessInfo.processInfo.arguments.contains("-demo-approve") ? sharing.id : offline.id
         let linear = ProcessInfo.processInfo.arguments.contains("-demo-missions-linear")

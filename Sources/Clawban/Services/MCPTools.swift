@@ -1017,14 +1017,33 @@ final class ToolRouter {
                   "board": boardArg],
                  required: ["proof"]),
             tool("clawban_review_plan",
-                 "The vet pass on a submitted mission plan, by the board's minion (or the captain when there's no minion). Call it "
-                 + "with only `mission` to read the whole plan: goal, decisions, assumptions, every stage's brief. Then call it "
-                 + "once with your verdict. The user sees it on the approve card and the captain hears it.",
+                 "The structured 5-lens vet pass on a submitted mission plan, by the board's minion (or the captain when there's no minion). "
+                 + "Call it with only `mission` to read the whole plan: `plan_revision`, goal, decisions, assumptions, scoping, acceptance criteria, "
+                 + "and every stage's brief, deps, and write_scopes. Then call it once with your verdict (`plan_revision`, overall `verdict`, "
+                 + "`summary`, optional 5-lens `lenses` array requiring all 5 unique lenses when present, optional `disagreements` max 10, and "
+                 + "optional `findings`). `effectiveVerdict` takes the max severity (`blocked > needs_work > pass`) across overall `verdict` and "
+                 + "every lens. Stale `plan_revision` writes are rejected. Legacy flat `{verdict, summary, findings}` remains supported. "
+                 + "The user sees it on the approve card and the captain hears it.",
                  ["verdict": ["type": "string", "enum": ["pass", "needs_work", "blocked"],
                               "description": "blocked: it would build the wrong thing or break something. needs_work: fixable gaps."],
-                  "summary": str("One line: the verdict's reason."),
+                  "summary": str("One line: the overall verdict's reason."),
                   "findings": ["type": "array", "items": ["type": "string"],
-                               "description": "Each one sentence, naming the stage (S1, S2...)."],
+                               "description": "Optional general findings (each one sentence, naming the stage S1, S2...)."],
+                  "lenses": ["type": "array",
+                             "description": "Optional structured 5-lens verdicts. When passed, must include all 5 unique lenses: product, architecture, design, devex, security.",
+                             "items": ["type": "object",
+                                       "properties": [
+                                           "lens": enumStr(["product", "architecture", "design", "devex", "security"], "Review lens."),
+                                           "verdict": enumStr(["pass", "needs_work", "blocked"], "Lens verdict."),
+                                           "summary": str("One-line summary for this lens."),
+                                           "findings": ["type": "array", "items": ["type": "string"],
+                                                        "description": "Optional stage-specific findings for this lens."]
+                                       ],
+                                       "required": ["lens", "verdict", "summary"]]],
+                  "disagreements": ["type": "array", "items": ["type": "string"],
+                                    "description": "Optional tensions or tradeoffs between lenses (max 10), e.g. \"Security vs DevEx: ...\"."],
+                  "plan_revision": ["type": "integer",
+                                    "description": "Plan revision read from `clawban_review_plan`; rejected if the plan was resubmitted since."],
                   "mission": str("The mission (id or name). Default: the live one."),
                   "board": boardArg]),
             tool("clawban_check_result",
@@ -3570,6 +3589,7 @@ final class ToolRouter {
         d["agent_defaults"] = m.agentDefaults
         d["waiting_on_user"] = m.questions.map { $0.question }
         if let plan = m.plan { d["plan"] = plan }
+        if let rev = m.planRevision { d["plan_revision"] = rev }
         if !m.stages.isEmpty {
             let waveNums = Missions.waves(of: m)
             d["stages"] = m.stages.enumerated().map { i, st -> [String: Any] in
@@ -3608,7 +3628,31 @@ final class ToolRouter {
                 return e
             }
         }
-        if let r = m.review { d["review"] = ["verdict": r.verdict.rawValue, "summary": r.summary, "findings": r.findings, "by": r.by] }
+        if let r = m.review {
+            var revDict: [String: Any] = [
+                "verdict": r.effectiveVerdict.rawValue,
+                "raw_verdict": r.verdict.rawValue,
+                "summary": r.summary,
+                "findings": r.findings,
+                "by": r.by
+            ]
+            if let rev = r.planRevision { revDict["plan_revision"] = rev }
+            if let lenses = r.lenses, !lenses.isEmpty {
+                revDict["lenses"] = lenses.map { lv -> [String: Any] in
+                    [
+                        "lens": lv.lens.rawValue,
+                        "label": lv.lens.label,
+                        "verdict": lv.verdict.rawValue,
+                        "summary": lv.summary,
+                        "findings": lv.findings
+                    ]
+                }
+            }
+            if let disagreements = r.disagreements, !disagreements.isEmpty {
+                revDict["disagreements"] = disagreements
+            }
+            d["review"] = revDict
+        }
         if let scoping = m.scoping, !scoping.isEmpty {
             d["scoping"] = scoping.map { s -> [String: Any] in
                 var e: [String: Any] = ["lens": s.lens.rawValue, "status": s.status.rawValue, "citations": s.citations]
@@ -4317,6 +4361,7 @@ final class ToolRouter {
         store.updateMissions(boardID: b.id) { list in
             guard let i = list.firstIndex(where: { $0.id == m.id }) else { return }
             list[i].plan = String(summary.prefix(2000))
+            list[i].planRevision = (list[i].planRevision ?? 0) + 1
             list[i].stages = stages
             if let submittedScoping { list[i].scoping = submittedScoping }
             if let submittedAcceptance { list[i].acceptance = submittedAcceptance }
@@ -4547,7 +4592,81 @@ final class ToolRouter {
         return fencedResult(text, Self.missionInfo(now))
     }
 
-    /// `clawban_review_plan`: the minion (or the captain) reads the plan, then records one verdict.
+    /// Parses structured 5-lens review entries. When passed, requires all 5 unique lenses
+    /// (`product`, `architecture`, `design`, `devex`, `security`).
+    private static func parseReviewLenses(_ raw: Any) throws -> [MissionLensVerdict] {
+        guard let list = raw as? [Any] else {
+            throw ToolError("`lenses` must be an array of {lens, verdict, summary, findings?} covering all 5 unique lenses.")
+        }
+        var seen = Set<MissionReviewLens>()
+        var parsed: [MissionLensVerdict] = []
+        let validNames = MissionReviewLens.allCases.map(\.rawValue).joined(separator: ", ")
+        for entry in list {
+            guard let dict = entry as? [String: Any] else {
+                throw ToolError("Each `lenses` entry must be an object {lens, verdict, summary, findings?}.")
+            }
+            let rawLens = (dict["lens"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+            guard let lens = MissionReviewLens(rawValue: rawLens) else {
+                throw ToolError("Invalid review lens \"\(rawLens)\". Expected one of: \(validNames).")
+            }
+            guard seen.insert(lens).inserted else {
+                throw ToolError("Duplicate lens \"\(lens.rawValue)\" in `lenses`. Provide each of the 5 lenses once.")
+            }
+            let rawVerdict = (dict["verdict"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let verdict = MissionVerdict(rawValue: rawVerdict) else {
+                throw ToolError("Lens \"\(lens.rawValue)\" verdict must be pass, needs_work or blocked.")
+            }
+            let summary = (dict["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !summary.isEmpty else {
+                throw ToolError("Lens \"\(lens.rawValue)\" is missing a non-empty `summary`.")
+            }
+            var findings: [String] = []
+            if let rawFindings = dict["findings"], !(rawFindings is NSNull) {
+                guard let fList = rawFindings as? [Any] else {
+                    throw ToolError("Lens \"\(lens.rawValue)\" `findings` must be an array of strings.")
+                }
+                for item in fList {
+                    guard let s = item as? String else {
+                        throw ToolError("Lens \"\(lens.rawValue)\" `findings` entries must be strings.")
+                    }
+                    let clean = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !clean.isEmpty { findings.append(String(clean.prefix(400))) }
+                }
+                if findings.count > 10 { findings = Array(findings.prefix(10)) }
+            }
+            parsed.append(MissionLensVerdict(
+                lens: lens,
+                verdict: verdict,
+                summary: String(summary.prefix(400)),
+                findings: findings
+            ))
+        }
+        let missing = MissionReviewLens.allCases.filter { !seen.contains($0) }
+        if !missing.isEmpty {
+            let names = missing.map(\.rawValue).joined(separator: ", ")
+            throw ToolError("Structured `lenses` review requires all 5 unique lenses; missing: \(names).")
+        }
+        let order = Dictionary(uniqueKeysWithValues: MissionReviewLens.allCases.enumerated().map { ($0.element, $0.offset) })
+        parsed.sort { (order[$0.lens] ?? 0) < (order[$1.lens] ?? 0) }
+        return parsed
+    }
+
+    /// Parses optional `plan_revision` integer (rejecting booleans and non-integer numbers).
+    private static func parsePlanRevision(_ raw: Any) throws -> Int {
+        if raw is Bool {
+            throw ToolError("`plan_revision` must be an integer.")
+        }
+        if let n = raw as? Int { return n }
+        if let n = raw as? NSNumber {
+            let d = n.doubleValue
+            if d.isFinite && d.rounded() == d && d >= Double(Int.min) && d <= Double(Int.max) {
+                return n.intValue
+            }
+        }
+        throw ToolError("`plan_revision` must be an integer.")
+    }
+
+    /// `clawban_review_plan`: the minion (or the captain) reads the plan, then records a structured 5-lens (or legacy flat) verdict.
     private func reviewPlan(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
         let b = try callerBoard(args, context: context, caller: caller, tool: "clawban_review_plan")
         let isMinion = caller.role == .minion || (context.t3ThreadID != nil && context.t3ThreadID == b.minion?.threadID)
@@ -4563,6 +4682,10 @@ final class ToolRouter {
         }
         guard let raw = args["verdict"] as? String else {
             var data = Self.missionInfo(m)
+            data["plan_revision"] = m.planRevision ?? 0
+            data["expected_lenses"] = MissionReviewLens.allCases.map(\.rawValue)
+            if data["scoping"] == nil { data["scoping"] = [] }
+            if data["acceptance"] == nil { data["acceptance"] = [] }
             let waveNums = Missions.waves(of: m)
             data["stages"] = m.stages.enumerated().map { i, st -> [String: Any] in
                 var entry: [String: Any] = ["id": Mission.stageTag(i), "title": st.title, "brief": st.brief, "wave": waveNums[i]]
@@ -4571,24 +4694,88 @@ final class ToolRouter {
                 if let size = st.size, !size.isEmpty { entry["size"] = size }
                 return entry
             }
-            return result("The plan for \"\(m.title)\". Vet it, then call clawban_review_plan with a verdict.", data)
+            return result("The plan for \"\(m.title)\" (plan_revision \(m.planRevision ?? 0)). Vet all 5 lenses, then call clawban_review_plan with a verdict.", data)
         }
         guard let verdict = MissionVerdict(rawValue: raw) else { throw ToolError("verdict must be pass, needs_work or blocked.") }
         guard let summary = (args["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else {
             throw ToolError("Missing `summary`: one line on the verdict's reason.")
         }
+        let expectedRevision = m.planRevision ?? 0
+        if let rawRevision = args["plan_revision"], !(rawRevision is NSNull) {
+            let providedRevision = try Self.parsePlanRevision(rawRevision)
+            guard providedRevision == expectedRevision else {
+                throw ToolError("Stale plan review: submitted for plan_revision \(providedRevision), but \"\(m.title)\" is now at plan_revision \(expectedRevision). Reread the current plan with `clawban_review_plan` before submitting a verdict.")
+            }
+        }
+        let parsedLenses: [MissionLensVerdict]?
+        if let rawLenses = args["lenses"], !(rawLenses is NSNull) {
+            parsedLenses = try Self.parseReviewLenses(rawLenses)
+        } else {
+            parsedLenses = nil
+        }
+        let parsedDisagreements: [String]?
+        if let rawDis = args["disagreements"], !(rawDis is NSNull) {
+            guard let disList = rawDis as? [Any] else {
+                throw ToolError("`disagreements` must be an array of strings (max \(Missions.maxReviewDisagreements)).")
+            }
+            var items: [String] = []
+            for entry in disList {
+                guard let str = entry as? String else {
+                    throw ToolError("`disagreements` entries must be strings.")
+                }
+                let clean = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty { items.append(String(clean.prefix(400))) }
+            }
+            let capped = Array(items.prefix(Missions.maxReviewDisagreements))
+            parsedDisagreements = capped.isEmpty ? nil : capped
+        } else {
+            parsedDisagreements = nil
+        }
         let findings = ((args["findings"] as? [Any]) ?? []).compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }.prefix(12).map { String($0.prefix(400)) }
-        let review = MissionReview(verdict: verdict, summary: String(summary.prefix(400)), findings: findings,
-                                   by: isMinion ? "minion" : "mate")
+        let review = MissionReview(
+            verdict: verdict,
+            summary: String(summary.prefix(400)),
+            findings: findings,
+            by: isMinion ? "minion" : "mate",
+            lenses: parsedLenses,
+            disagreements: parsedDisagreements,
+            planRevision: m.planRevision
+        )
+        let effective = review.effectiveVerdict
+        var saved = false
         store.updateMissions(boardID: b.id) { list in
-            if let i = list.firstIndex(where: { $0.id == m.id }) { list[i].review = review; list[i].updatedAt = .now }
+            guard let i = list.firstIndex(where: { $0.id == m.id }),
+                  list[i].phase == .approve,
+                  (list[i].planRevision ?? 0) == expectedRevision
+            else { return }
+            list[i].review = review
+            list[i].updatedAt = .now
+            saved = true
+        }
+        guard saved else {
+            throw ToolError("Stale plan review: \"\(m.title)\" changed while submitting this review. Reread the current plan with `clawban_review_plan`.")
         }
         if isMinion, let mate = m.mate ?? b.mate {
             try? await sendCoordinatorMessage(mate, Missions.reviewMessage(m, review))
         }
-        return result("Recorded \(verdict.label) on \"\(m.title)\". The user sees it on the approve card"
-                      + (isMinion ? " and the captain was told." : "."), ["mission": m.title, "verdict": verdict.rawValue])
+        var out: [String: Any] = [
+            "mission": m.title,
+            "verdict": effective.rawValue,
+            "raw_verdict": verdict.rawValue
+        ]
+        if let rev = review.planRevision { out["plan_revision"] = rev }
+        if let lenses = review.lenses {
+            out["lenses"] = lenses.map { ["lens": $0.lens.rawValue, "verdict": $0.verdict.rawValue] }
+        }
+        if let disagreements = review.disagreements, !disagreements.isEmpty {
+            out["disagreements"] = disagreements
+        }
+        let escalated = effective != verdict
+            ? " (rolled up from \(verdict.label) to \(effective.label) by max lens severity)"
+            : ""
+        return result("Recorded \(effective.label)\(escalated) on \"\(m.title)\". The user sees it on the approve card"
+                      + (isMinion ? " and the captain was told." : "."), out)
     }
 
     /// `clawban_tell_minion` (from the captain).

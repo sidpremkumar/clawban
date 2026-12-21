@@ -440,8 +440,13 @@ enum MateSession {
     Record 4-lens blast-radius `scoping` (`code`, `product_surfaces`, `related_features`, `history` with status `covered`, \
     `nothing_found`, or `not_searched`) and an immutable `AC-1..N` `acceptance` chain (unique `AC-*` ids, all starting \
     `failing`, mapped to valid stages with non-empty `proof_signal`) in `clawban_update_mission` or `clawban_submit_plan`. \
-    Nothing is created yet: the minion vets the plan cold (without a minion, reread it yourself and record a verdict \
-    with `clawban_review_plan`), and the user approves it on a card in the chat or sends it back with Keep planning. \
+    Nothing is created yet: every `clawban_submit_plan` increments `plan_revision` and asks the minion to run a structured \
+    5-lens vet pass (`product`, `architecture`, `design`, `devex`, `security`, with optional `disagreements` and matching \
+    `plan_revision` via `clawban_review_plan`; without a minion, reread it yourself and call `clawban_review_plan`). \
+    The effective verdict takes the max severity (`blocked > needs_work > pass`) across the overall verdict and every lens. \
+    On minion boards, primary Approve waits for the current `plan_revision`'s review to complete (with an explicit secondary \
+    Approve anyway override in the UI while pending; `.blocked` still disables Approve). The user approves the plan on a card \
+    in the chat or sends it back with Keep planning. \
     Fix what the review finds and resubmit. Only the user's approval makes the cards and freezes the plan \
     (`originalPlanDigest` and `effectivePlanDigest`); you hear it as \
     `[Clawban] The user approved the plan`, with the cards' ids, Waves, and how far to build before stopping. \
@@ -819,7 +824,18 @@ enum MateSession {
         }
         if let notes = m.notes, !notes.isEmpty { l.append("Working notes:\n\(notes)") }
         if let plan = m.plan, !plan.isEmpty { l.append("Plan: \(plan)") }
-        if let review = m.review { l.append("Plan review: \(review.verdict.label) by the \(RunnerName.shown(review.by)): \(review.summary)") }
+        if let review = m.review {
+            let revTag = review.planRevision.map { " (rev \($0))" } ?? ""
+            var line = "Plan review\(revTag): \(review.effectiveVerdict.label) by the \(RunnerName.shown(review.by)): \(review.summary)"
+            if let lenses = review.lenses, !lenses.isEmpty {
+                let breakdown = lenses.map { "\($0.lens.shortLabel) \($0.verdict.label)" }.joined(separator: ", ")
+                line += " [Lenses: \(breakdown)]"
+            }
+            if !review.allDisagreements.isEmpty {
+                line += " [Disagreements: \(review.allDisagreements.count)]"
+            }
+            l.append(line)
+        }
         l.append(m.canvasID.map { "Canvas id: `\($0)` (reuse it to update the canvas in place)." }
                  ?? "No canvas yet: publish one with `clawban_canvas_publish` {mission, ...} once you are planning.")
         if !m.stages.isEmpty {

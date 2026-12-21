@@ -69,7 +69,7 @@ final class MissionMateRoutingTests: XCTestCase {
         m.stages = [MissionStage(title: "Stage 1", brief: Self.brief), MissionStage(title: "Stage 2", brief: Self.brief)]
         m.mate = mate
         store.updateMissions(boardID: boardID) { $0 = [m] }
-        let done = try XCTUnwrap(store.approveMission(m.id, boardID: boardID))
+        let done = try XCTUnwrap(store.approveMission(m.id, boardID: boardID, overridePendingReview: true))
         XCTAssertEqual(done.mission.phase, .build)
         return done.mission
     }

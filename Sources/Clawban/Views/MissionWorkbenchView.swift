@@ -513,6 +513,31 @@ private struct MissionBlueprintPane: View {
                     if mission.isFrozen {
                         MissionDigestChip(mission: mission)
                     }
+                    if let r = mission.review, mission.hasCompletedReviewForCurrentRevision || r.effectiveVerdict == .blocked {
+                        let v = r.effectiveVerdict
+                        let c: Color = v == .pass ? Theme.green : v == .needsWork ? Theme.amber : Theme.red
+                        Text((r.isStructuredFiveLens ? "5-lens · " : "Review · ") + v.label)
+                            .uiFont(size: 10, weight: .bold, design: .monospaced)
+                            .foregroundStyle(c)
+                            .padding(.horizontal, 6).padding(.vertical, 2.5)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(c.opacity(0.14)))
+                            .help("Effective review verdict: \(v.label) — \(r.summary)")
+                        if !r.allDisagreements.isEmpty {
+                            Text("\(r.allDisagreements.count) disagreement\(r.allDisagreements.count == 1 ? "" : "s")")
+                                .uiFont(size: 10, weight: .bold)
+                                .foregroundStyle(Theme.amber)
+                                .padding(.horizontal, 6).padding(.vertical, 2.5)
+                                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.14)))
+                                .help(r.allDisagreements.joined(separator: "\n"))
+                        }
+                    } else if mission.isWaitingForMinionReview(hasMinion: board.minion != nil) {
+                        Text("Awaiting 5-lens review")
+                            .uiFont(size: 10, weight: .semibold)
+                            .foregroundStyle(Theme.amber)
+                            .padding(.horizontal, 6).padding(.vertical, 2.5)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.14)))
+                            .help("Waiting for the minion to complete the 5-lens plan review for rev \(mission.planRevision ?? 1)")
+                    }
                     if !mission.allAcceptance.isEmpty {
                         let active = mission.allAcceptance.filter { $0.status != .superseded }
                         let passing = active.filter { $0.status == .passing }.count
@@ -675,6 +700,13 @@ private struct MissionBlueprintPane: View {
                             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
                         }
                     }
+                }
+
+                if let r = mission.review, mission.hasCompletedReviewForCurrentRevision || r.effectiveVerdict == .blocked {
+                    MissionFiveLensReviewView(review: r, planRevision: mission.planRevision)
+                        .padding(12)
+                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 0.75))
                 }
 
                 if !mission.allScoping.isEmpty {
