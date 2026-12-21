@@ -340,16 +340,7 @@ private struct WorkbenchHeader: View {
                     Image(systemName: "sidebar.left")
                         .dsFont(.meta, weight: .semibold)
                 }
-                .buttonStyle(ActionButtonStyle(tier: .icon))
-                .foregroundStyle(sidebarVisible ? Theme.text : Theme.textDim)
-                .background(
-                    RoundedRectangle(cornerRadius: DS.Radius.sm)
-                        .fill(sidebarVisible ? Theme.selectionFill : .clear)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: DS.Radius.sm)
-                        .strokeBorder(sidebarVisible ? Theme.selectionBorder : .clear, lineWidth: 1)
-                )
+                .buttonStyle(ActionButtonStyle(tier: .icon, isSelected: sidebarVisible))
                 .help(sidebarVisible ? "Hide missions sidebar" : "Show missions sidebar")
 
                 Text(mission.title)

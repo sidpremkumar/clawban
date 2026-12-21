@@ -110,16 +110,7 @@ struct ShippingYardView: View {
                         Image(systemName: "rectangle.lefthalf.inset.filled")
                             .dsFont(.meta, weight: .semibold)
                     }
-                    .buttonStyle(ActionButtonStyle(tier: .icon))
-                    .foregroundStyle(showsBoardCanvas ? Theme.text : Theme.textDim)
-                    .background(
-                        RoundedRectangle(cornerRadius: DS.Radius.sm)
-                            .fill(showsBoardCanvas ? Theme.selectionFill : .clear)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.Radius.sm)
-                            .strokeBorder(showsBoardCanvas ? Theme.selectionBorder : .clear, lineWidth: 1)
-                    )
+                    .buttonStyle(ActionButtonStyle(tier: .icon, isSelected: showsBoardCanvas))
                     .help(showsBoardCanvas ? "Hide the board's canvas" : "Show the board's canvas beside the chat")
                     .accessibilityLabel(showsBoardCanvas ? "Hide the board canvas" : "Show the board canvas")
                 }
@@ -156,7 +147,6 @@ struct ShippingYardView: View {
 /// for that.
 private struct MateThreadList: View {
     @Environment(AppStore.self) private var store
-    @Environment(\.uiTextScale) private var textScale
     var board: Board
     var selected: UUID?
     var close: () -> Void
@@ -173,28 +163,24 @@ private struct MateThreadList: View {
         let agentCard = store.agentChatCard(for: board.id)?.id
         let matesOpen = store.matePanel(for: board.id).matesOpen && agentCard == nil
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 7) {
-                Image(systemName: ShippingYard.symbol)
-                    .dsFont(.body, weight: .semibold)
-                    .foregroundStyle(Theme.textDim)
-                Text(ShippingYard.title)
-                    .dsFont(.body, weight: .semibold)
-                    .foregroundStyle(Theme.text)
-                    .lineLimit(1)
-                Text("·")
-                    .dsFont(.meta)
-                    .foregroundStyle(Theme.textFaint)
-                Text(board.name)
-                    .dsFont(.meta)
-                    .foregroundStyle(Theme.textFaint)
-                    .lineLimit(1)
-                Spacer(minLength: 0)
+            WorkspaceHeader {
+                HStack(spacing: 7) {
+                    Image(systemName: ShippingYard.symbol)
+                        .dsFont(.body, weight: .semibold)
+                        .foregroundStyle(Theme.textDim)
+                    Text(ShippingYard.title)
+                        .dsFont(.body, weight: .semibold)
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                    Text("·")
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.textFaint)
+                    Text(board.name)
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.textFaint)
+                        .lineLimit(1)
+                }
             }
-            .padding(.horizontal, 12)
-            .frame(minHeight: DS.BarHeight.workspaceHeader(scale: textScale))
-            .background(Theme.toolbar)
-
-            Rectangle().fill(Theme.hairline).frame(height: 1)
 
             UpNextCard(steps: steps, shipping: open.count, act: act)
                 .padding(.horizontal, 10)

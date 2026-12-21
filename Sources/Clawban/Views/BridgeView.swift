@@ -455,13 +455,7 @@ struct BridgeView: View {
             BridgeRow.openCard(cardID, store: store)
         case .missionContinue(let ask):
             if let message = store.continueMission(ask.mission.id, boardID: item.boardID, startingCardIDs: agents.startingCardIDs) {
-                let store = store, boardID = item.boardID, missionID = ask.mission.id
-                Task { @MainActor in
-                    await MissionMates.send(message, missionID: missionID, boardID: boardID, store: store, fallback: { text in
-                        guard let mate = await MainActor.run(body: { store.board(boardID)?.mate }) else { return }
-                        try? await MissionMates.defaultSender(mate, text, false)
-                    })
-                }
+                BridgeRow.missionSend(ask.mission.id, boardID: item.boardID, store: store)(message)
             }
         case .agentRequest, .missionQuestion, .inbox:
             focusRightPane()
@@ -584,77 +578,19 @@ private struct BridgeQueueRow: View {
     }
 }
 
-// MARK: Right Detail Pane (2-Pane Inbox)
+// MARK: Shared Item Body
 
-private struct BridgeDetailPane: View {
+/// Renders the actionable form or rich card summary for one `Bridge.Item`, shared by both the 2-pane right detail pane
+/// and the `<720pt` single-column fallback row.
+private struct BridgeItemBody: View {
     var item: Bridge.Item
+    var waitingAgentMaxHeight: CGFloat
     @Environment(AppStore.self) private var store
 
-    /// `.card`, `.missionQuestion`, and `.missionContinue` each provide their own single navigation/open action inside
-    /// the card body, so the top breadcrumb omits a duplicate open link for those kinds.
-    private var showsHeaderOpenAction: Bool {
-        switch item.kind {
-        case .agentRequest, .inbox: true
-        case .card, .missionQuestion, .missionContinue: false
-        }
-    }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            breadcrumb
-            detailBody
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var breadcrumb: some View {
-        HStack(spacing: 8) {
-            if let board = store.board(item.boardID) {
-                Button { BridgeRow.showBoard(item.boardID, store: store) } label: {
-                    HStack(spacing: 5) {
-                        BoardIconView(board: board, size: 12)
-                        Text(item.boardName).lineLimit(1)
-                    }
-                    .dsFont(.meta, weight: .medium)
-                    .foregroundStyle(Theme.textDim)
-                }
-                .buttonStyle(.plain)
-                .help("Show the board")
-            }
-            Text(item.tier == .blocking ? "Blocking" : "Review")
-                .dsFont(.micro)
-                .foregroundStyle(item.tier == .blocking ? Theme.amberText : Theme.textDim)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(
-                    (item.tier == .blocking ? Theme.amber : Theme.ink).opacity(Theme.isDark ? 0.12 : 0.10),
-                    in: RoundedRectangle(cornerRadius: DS.Radius.sm)
-                )
-            if let since = item.since {
-                Text("waiting \(InboxActions.duration(Date.now.timeIntervalSince(since)))")
-                    .dsFont(.mono)
-                    .foregroundStyle(Theme.textFaint)
-            }
-            Spacer(minLength: 4)
-            if showsHeaderOpenAction {
-                Button { BridgeRow.open(item, store: store) } label: {
-                    HStack(spacing: 4) {
-                        Text(BridgeRow.openLabel(item))
-                        Image(systemName: "arrow.right")
-                            .dsFont(.micro)
-                    }
-                }
-                .buttonStyle(ActionButtonStyle(tier: .secondary))
-                .help("Go to where this lives. Back (⌘[) or ⇧⌘B returns to the Bridge.")
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var detailBody: some View {
         switch item.kind {
         case .agentRequest(let waiting):
-            WaitingAgentRow(agent: waiting, maxHeight: 480)
+            WaitingAgentRow(agent: waiting, maxHeight: waitingAgentMaxHeight)
         case .missionQuestion(let ask):
             if let board = store.board(item.boardID) {
                 let missionID = ask.mission.id
@@ -688,6 +624,64 @@ private struct BridgeDetailPane: View {
     }
 }
 
+// MARK: Right Detail Pane (2-Pane Inbox)
+
+private struct BridgeDetailPane: View {
+    var item: Bridge.Item
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            breadcrumb
+            BridgeItemBody(item: item, waitingAgentMaxHeight: 480)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var breadcrumb: some View {
+        HStack(spacing: 8) {
+            if let board = store.board(item.boardID) {
+                Button { BridgeRow.showBoard(item.boardID, store: store) } label: {
+                    HStack(spacing: 5) {
+                        BoardIconView(board: board, size: 12)
+                        Text(item.boardName).lineLimit(1)
+                    }
+                    .dsFont(.meta, weight: .medium)
+                    .foregroundStyle(Theme.textDim)
+                }
+                .buttonStyle(.plain)
+                .help("Show the board")
+            }
+            Text(item.tier == .blocking ? "Blocking" : "Review")
+                .dsFont(.micro)
+                .foregroundStyle(item.tier == .blocking ? Theme.amberText : Theme.textDim)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    (item.tier == .blocking ? Theme.amber : Theme.ink).opacity(Theme.isDark ? 0.12 : 0.10),
+                    in: RoundedRectangle(cornerRadius: DS.Radius.sm)
+                )
+            if let since = item.since {
+                Text("waiting \(InboxActions.duration(Date.now.timeIntervalSince(since)))")
+                    .dsFont(.mono)
+                    .foregroundStyle(Theme.textFaint)
+            }
+            Spacer(minLength: 4)
+            if BridgeRow.showsHeaderOpenAction(for: item) {
+                Button { BridgeRow.open(item, store: store) } label: {
+                    HStack(spacing: 4) {
+                        Text(BridgeRow.openLabel(item))
+                        Image(systemName: "arrow.right")
+                            .dsFont(.micro)
+                    }
+                }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
+                .help("Go to where this lives. Back (⌘[) or ⇧⌘B returns to the Bridge.")
+            }
+        }
+    }
+}
+
 /// One thing waiting on the user in the single-column (<720pt) fallback: where it comes from, how long it has waited,
 /// and the form that answers it, or a rich card summary when there's nothing to answer inline.
 struct BridgeRow: View {
@@ -697,8 +691,9 @@ struct BridgeRow: View {
     var isSelected: Bool
     @Environment(AppStore.self) private var store
 
-    /// Omit the header open link when the row's body already renders its own primary/open button.
-    private var showsHeaderOpenAction: Bool {
+    /// `.card`, `.missionQuestion`, and `.missionContinue` each provide their own single navigation/open action inside
+    /// the card body, so the header omits a duplicate open link for those kinds.
+    static func showsHeaderOpenAction(for item: Bridge.Item) -> Bool {
         switch item.kind {
         case .agentRequest, .inbox: true
         case .card, .missionQuestion, .missionContinue: false
@@ -708,7 +703,7 @@ struct BridgeRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             origin
-            content
+            BridgeItemBody(item: item, waitingAgentMaxHeight: 420)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -744,7 +739,7 @@ struct BridgeRow: View {
                     .help("How long it has waited")
             }
             Spacer(minLength: 4)
-            if showsHeaderOpenAction {
+            if Self.showsHeaderOpenAction(for: item) {
                 Button { Self.open(item, store: store) } label: {
                     HStack(spacing: 3) {
                         Text(Self.openLabel(item))
@@ -756,43 +751,6 @@ struct BridgeRow: View {
                 .buttonStyle(.plain)
                 .help("Go to where this lives. Back (⌘[) or ⇧⌘B returns to the Bridge.")
             }
-        }
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        switch item.kind {
-        case .agentRequest(let waiting):
-            WaitingAgentRow(agent: waiting, maxHeight: 420)
-        case .missionQuestion(let ask):
-            if let board = store.board(item.boardID) {
-                let missionID = ask.mission.id
-                DecisionCard(
-                    board: board,
-                    mission: ask.mission,
-                    question: ask.question,
-                    queueBadge: ask.waiting > 1 ? "1 of \(ask.waiting)" : nil,
-                    openMission: { Navigator.open(.mission(missionID), store: store) },
-                    send: Self.missionSend(missionID, boardID: item.boardID, store: store)
-                )
-            }
-        case .missionContinue(let ask):
-            if let board = store.board(item.boardID) {
-                let missionID = ask.mission.id
-                ContinueAskCard(
-                    board: board,
-                    ask: ask,
-                    openMission: { Navigator.open(.mission(missionID), store: store) },
-                    send: Self.missionSend(missionID, boardID: item.boardID, store: store)
-                )
-            }
-        case .inbox(let inboxItem):
-            let boardID = item.boardID
-            InboxRow(item: inboxItem, boardID: boardID, onDiscussed: {
-                Navigator.open(.mate(boardID), store: store)
-            })
-        case .card(let cardID, let title, let need, let detail):
-            BridgeCardDetail(cardID: cardID, title: title, need: need, detail: detail, item: item)
         }
     }
 
@@ -867,7 +825,7 @@ private struct BridgeCardDetail: View {
         let statusTextTint: Color = need.failed ? Theme.redText : Theme.amberText
         let lastMessage = agent?.lastMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
         let failureText = agent?.failure?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let prs = agent?.pullRequests ?? []
+        let prs = CardPRListLogic.deduplicated(agent?.pullRequests ?? [])
 
         VStack(alignment: .leading, spacing: 12) {
             // Title + Linear identifier + status breadcrumb
@@ -1026,18 +984,9 @@ private struct BridgeCardDetail: View {
     private func prBadge(_ pr: PullRequestRef) -> some View {
         let details = agents.prs.details(pr.url)
         let state = PRLogic.state(pr, details)
-        let (symbol, color): (String, Color) = switch state {
-        case .open: ("arrow.triangle.pull", Theme.green)
-        case .draft: ("arrow.triangle.pull", Theme.textDim)
-        case .merged: ("arrow.triangle.merge", Theme.purple)
-        case .closed: ("xmark.circle", Theme.redText)
-        case .unknown: ("arrow.triangle.pull", Theme.textDim)
-        }
         return Button { PRActions.open(pr.url) } label: {
             HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .dsFont(.micro)
-                    .foregroundStyle(color)
+                PRStateIcon(state: state, size: 10)
                 Text(verbatim: PRLogic.numberLabel(pr.number))
                     .dsFont(.mono, weight: .semibold)
                     .foregroundStyle(Theme.text)
