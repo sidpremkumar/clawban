@@ -633,21 +633,26 @@ enum Missions {
     }
 
     /// One line per stage for the sweeps: its card, its PR and its recorded proof.
-    static func stageLines(_ m: Mission, cards: [Card], proofLimit: Int = 300) -> [String] {
+    static func stageLines(_ m: Mission, cards: [Card], proofLimit: Int = 300, nonce: String? = nil) -> [String] {
         m.stages.enumerated().map { i, st in
             let card = card(for: st, in: cards)
             var s = "\(Mission.stageTag(i)) \"\(st.title)\""
             if let id = st.cardID { s += " (card \(id.uuidString))" }
             if let pr = pullRequest(of: card) { s += ", PR #\(pr.number) \(pr.url)" } else { s += ", no PR recorded" }
-            s += st.hasProof
-                ? (st.proofFromPR ? ", proof (from PR): " : ", proof: ") + String((st.proof ?? "").prefix(proofLimit))
-                : ", no proof recorded"
+            if st.hasProof {
+                let raw = String((st.proof ?? "").prefix(proofLimit))
+                let rendered = nonce.map { MCPFencing.wrapInline(raw, nonce: $0) } ?? raw
+                s += (st.proofFromPR ? ", proof (from PR): " : ", proof: ") + rendered
+            } else {
+                s += ", no proof recorded"
+            }
             return s
         }
     }
 
     /// Asks the minion (else the captain) to run both closing checks, reading the build cold.
     static func checkRequest(_ m: Mission, cards: [Card], toMinion: Bool) -> String {
+        let proofNonce = m.stages.contains(where: \.hasProof) ? MCPFencing.randomNonce() : nil
         var s = "[Clawban] Run the closing checks for mission \"\(m.title)\" (id \(m.id.uuidString)). Every stage is merged. "
         s += toMinion
             ? "You didn't build it, so read it with fresh eyes, as a reviewer looking for what the build got wrong. "
@@ -656,8 +661,13 @@ enum Missions {
         if !m.decisions.isEmpty {
             s += " The user's decisions (binding): " + m.decisions.map { "\($0.tag) \($0.answer)" }.joined(separator: "; ") + "."
         }
-        s += " Stages: " + stageLines(m, cards: cards).joined(separator: " | ") + "."
-        s += " The checks: " + MissionCheckKind.allCases.map { sweepMeaning($0) }.joined(separator: " ")
+        s += " Stages: " + stageLines(m, cards: cards, nonce: proofNonce).joined(separator: " | ") + "."
+        if let proofNonce {
+            s += "\n" + MCPFencing.instruction(nonce: proofNonce) + "\n"
+        } else {
+            s += " "
+        }
+        s += "The checks: " + MissionCheckKind.allCases.map { sweepMeaning($0) }.joined(separator: " ")
         s += " Call `clawban_check_result` with only `mission` to read every stage, PR, proof and decision again. Then call it once "
             + "per check with `check` (performance or bugs), `result` (pass or fail), a one-line `summary`, and `findings` (each one "
             + "sentence, naming the stage and the file or number). Fail only for something that should be fixed before the mission "

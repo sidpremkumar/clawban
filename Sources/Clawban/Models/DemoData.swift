@@ -22,7 +22,7 @@ enum DemoData {
         func agent(_ status: AgentStatus, ago: TimeInterval, pending: Int = 0, prs: [PullRequestRef] = []) -> CardAgent {
             CardAgent(threadID: UUID().uuidString, link: nil, status: status, pendingRequestCount: pending,
                       branch: "clawban/trl", pullRequests: prs, startedAt: .now.addingTimeInterval(-ago),
-                      updatedAt: .now.addingTimeInterval(-ago / 3))
+                      updatedAt: .now.addingTimeInterval(-ago / 3), launchedByClawban: true)
         }
         let pr = { (n: Int, s: String) in PullRequestRef(number: n, url: "https://github.com/demo/trailhead/pull/\(n)", state: s) }
 
@@ -834,6 +834,50 @@ enum DemoLanding {
             try? await Task.sleep(for: .seconds(2))
             Navigator.land(NotificationTap(link: .card(card.id), t3Link: card.agent?.link ?? "t3://demo",
                                            origin: origin, title: "Agent finished, your turn"))
+        }
+    }
+}
+
+/// `-demo -demo-handsoff <pngPath>`: selects TRL-7, toggles Hands-off ON via `AppStore.setHandsOff`, logs to
+/// `moves.log`, and snapshots the live app window to `<pngPath>` so the running UI can be verified directly.
+@MainActor
+enum DemoHandsOffProof {
+    static func startIfRequested(store: AppStore) {
+        let args = ProcessInfo.processInfo.arguments
+        guard ClawbanApp.isDemo, let i = args.firstIndex(of: "-demo-handsoff"), i + 1 < args.count else { return }
+        let path = args[i + 1]
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard let card = store.data.cards.first(where: { $0.linear?.identifier == "TRL-7" })
+                    ?? store.cardsWithAgents.first else { return }
+            store.selectedBoardID = card.boardID
+            store.selectedCardID = card.id
+            store.setHandsOff(true, cardID: card.id)
+            try? await Task.sleep(for: .milliseconds(800))
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width >= 600 }),
+                  let contentView = window.contentView else { return }
+            contentView.layoutSubtreeIfNeeded()
+            let bounds = contentView.bounds
+            let scale = Int(max(window.backingScaleFactor, 2))
+            guard let rep = NSBitmapImageRep(
+                bitmapDataPlanes: nil,
+                pixelsWide: Int(bounds.width) * scale,
+                pixelsHigh: Int(bounds.height) * scale,
+                bitsPerSample: 8,
+                samplesPerPixel: 4,
+                hasAlpha: true,
+                isPlanar: false,
+                colorSpaceName: .deviceRGB,
+                bytesPerRow: 0,
+                bitsPerPixel: 0
+            ) else { return }
+            rep.size = bounds.size
+            contentView.cacheDisplay(in: bounds, to: rep)
+            if let png = rep.representation(using: .png, properties: [:]) {
+                let url = URL(fileURLWithPath: path)
+                try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? png.write(to: url, options: .atomic)
+            }
         }
     }
 }

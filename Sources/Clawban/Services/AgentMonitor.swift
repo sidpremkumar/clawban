@@ -209,6 +209,20 @@ final class AgentMonitor {
         if ClawbanApp.isDemo { prs.seed(DemoData.pullRequestDetails) }
         prs.onDetailsChanged = { [weak self] old, new in self?.prDetailsBatchChanged([(old, new)]) }
         prs.onDetailsBatchChanged = { [weak self] changes in self?.prDetailsBatchChanged(changes) }
+        store.onHandsOffEnabled = { [weak self] cardID in
+            self?.suppressAutomationForHandsOff(cardID: cardID) ?? 0
+        }
+    }
+
+    /// Suppresses any card-bound queued messages/nudges in the coordinator outbox when hands-off is turned ON.
+    @discardableResult
+    func suppressAutomationForHandsOff(cardID: UUID) -> Int {
+        loggedBlockedSettleCards.remove(cardID)
+        let dropped = mateOutbox.drop(cardID: cardID)
+        if !dropped.droppedPREvents.isEmpty {
+            prEvents.set(dropped.droppedPREvents, .dropped)
+        }
+        return dropped.removedLines
     }
 
     @discardableResult
@@ -625,6 +639,7 @@ final class AgentMonitor {
             var agent = CardAgent(threadID: result.id, link: result.link, status: .starting)
             agent.startedAt = now()
             agent.titlePrefixed = generate ? false : true
+            agent.launchedByClawban = true
             store.setAgent(agent, for: cardID)
             mateState.setBaseline(cardID: cardID, agent: agent)
             lastError = nil
@@ -699,7 +714,7 @@ final class AgentMonitor {
         if let mate = MateNotifications.mateThread(for: card, board: board, agent: agent) {
             let event = MateEvent.userMessaged(text, via: via)
             queueForMate(mate, MateNotifications.line(for: card, text: MateNotifications.describe(event, runtime: agent.effectiveRuntime)
-                                                      + answeredElsewhereHint(for: card)))
+                                                      + answeredElsewhereHint(for: card)), cardID: card.id)
         } else if let board, !board.isCompleted, let owner = board.eventsThreadID, !board.isCoordinator(agent.threadID),
                   !board.openAsks(aboutCard: card.id).isEmpty {
             let words = "the user wrote to the agent directly (in \(via)) — \"\(MateNotifications.oneLine(text, limit: 600))\". "
@@ -999,13 +1014,16 @@ final class AgentMonitor {
     @ObservationIgnored var canSettle: () -> Bool = { T3Server.hasToken }
     /// Failed automatic settles this session, per card: how many and when the last one ran.
     @ObservationIgnored private var autoSettleAttempts: [UUID: (count: Int, last: Date)] = [:]
+    /// Deduplicates `moves.log` entries for hands-off auto-settle / PR-watch suppression across polls.
+    @ObservationIgnored private var loggedBlockedSettleCards: Set<UUID> = []
+    @ObservationIgnored private var loggedBlockedWatchKeys: Set<String> = []
     nonisolated static let autoSettleRetryInterval: TimeInterval = 180
     nonisolated static let autoSettleMaxAttempts = 3
 
     /// Settle the T3 thread of every card sitting in a Done column, once per stay there, however it got there
     /// (auto-move, drag, menu, MCP, Linear pull), including cards already in Done when this first runs. Skips
-    /// captain threads, agents still working (settled once they stop), boards with the setting off, and runs while
-    /// T3 isn't connected. Leaving Done never unsettles; it only re-arms the card for its next time in Done.
+    /// hands-off cards, captain threads, agents still working (settled once they stop), boards with the setting off,
+    /// and runs while T3 isn't connected. Leaving Done never unsettles; it only re-arms the card for its next time in Done.
     /// Failures retry every few minutes and stop after a few attempts until the next launch.
     func settleDoneCards() async {
         let boards = store.storage.boards
@@ -1024,11 +1042,19 @@ final class AgentMonitor {
             let inDone = store.doneColumnIDs(for: board.id).contains(card.columnID)
             guard inDone else {
                 autoSettleAttempts[card.id] = nil
+                loggedBlockedSettleCards.remove(card.id)
                 if agent.doneSettleHandled == true { clearHandledIDs.append(card.id) }
                 continue
             }
             guard agent.doneSettleHandled != true, !mates.contains(agent.threadID),
                   board.settlesThreadsOnDone else { continue }
+            guard CardAutomationGate.allows(.autoSettle, on: card) else {
+                if loggedBlockedSettleCards.insert(card.id).inserted {
+                    CardAutomationGate.logSuppressed(.autoSettle, card: card, boardName: board.name)
+                }
+                continue
+            }
+            loggedBlockedSettleCards.remove(card.id)
             if agent.isSettled {
                 markHandledIDs.append(card.id)
                 continue
@@ -1041,6 +1067,8 @@ final class AgentMonitor {
                 guard let runtime = runtimes.runtime(for: .rex) else { continue }
                 if let a = autoSettleAttempts[card.id],
                    a.count >= Self.autoSettleMaxAttempts || now().timeIntervalSince(a.last) < Self.autoSettleRetryInterval { continue }
+                // Re-check live hands-off state right before executing settle + optional worktree removal.
+                guard CardAutomationGate.allows(.autoSettle, cardID: card.id, in: store) else { continue }
                 let attempt = (autoSettleAttempts[card.id]?.count ?? 0) + 1
                 autoSettleAttempts[card.id] = (attempt, now())
                 do {
@@ -1062,6 +1090,7 @@ final class AgentMonitor {
             guard connected == true else { continue }
             if let a = autoSettleAttempts[card.id],
                a.count >= Self.autoSettleMaxAttempts || now().timeIntervalSince(a.last) < Self.autoSettleRetryInterval { continue }
+            guard CardAutomationGate.allows(.autoSettle, cardID: card.id, in: store) else { continue }
             let attempt = (autoSettleAttempts[card.id]?.count ?? 0) + 1
             autoSettleAttempts[card.id] = (attempt, now())
             do {
@@ -1532,10 +1561,10 @@ final class AgentMonitor {
         }
         if !dueRex.isEmpty, let rexRuntime {
             for item in dueRex {
-                let nonce = PromptFraming.randomNonce()
-                let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(item.message, nonce: nonce)
                 do {
-                    try await rexRuntime.sendToCoordinator(item.mate, message: framed, automated: true)
+                    // Inbox prose is already fenced at the field level in `InboxActions.digestMessage`,
+                    // keeping Clawban's triage instructions outside untrusted tags with zero double-framing.
+                    try await rexRuntime.sendToCoordinator(item.mate, message: item.message, automated: true)
                     store.markInboxDigested(item.itemIDs, boardID: item.boardID, at: t)
                 } catch {
                     Self.log.error("Deferred/blocked Rex inbox digest for board \(item.boardID, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -1560,7 +1589,7 @@ final class AgentMonitor {
             guard var agent = card.agent,
                   let bi = store.boardIndex(for: card.boardID) else { continue }
             let board = store.storage.boards[bi]
-            guard !board.isCompleted,
+            guard !board.isCompleted, CardAutomationGate.allows(.nudge, on: card),
                   let mate = MateNotifications.mateThread(for: card, board: board, agent: agent) else { continue }
             let coverage: Nudger.InboxCoverage
             if let existing = coverageByBoard[board.id] {
@@ -1572,7 +1601,7 @@ final class AgentMonitor {
             }
             guard let due = Nudger.due(card, on: board, now: t, coverage: coverage) else { continue }
             queueForMate(mate, Nudger.line(for: card, reason: due.reason, state: due.state,
-                                           hasMinion: board.minion != nil, now: t))
+                                           hasMinion: board.minion != nil, now: t), cardID: card.id)
             agent.nudge = due.state
             updates.append((card.id, agent))
         }
@@ -2339,6 +2368,7 @@ final class AgentMonitor {
         let asker = takeAsker(for: agent.threadID, events: events, eventsThread: mate)
         var lines: [String] = []
         var prIDs: [UUID] = []
+        let eventNonce = MCPFencing.randomNonce()
         for event in events {
             if case .answered = event {
                 answeredAt[agent.threadID] = now()
@@ -2348,7 +2378,7 @@ final class AgentMonitor {
                     Task { [weak self] in
                         let reply = await read(threadID)
                         guard let self else { return }
-                        self.queueForMate(mate, self.answeredLine(card, reply: reply))
+                        self.queueForMate(mate, self.answeredLine(card, reply: reply), cardID: card.id)
                     }
                 } else {
                     lines.append(answeredLine(card, reply: nil))
@@ -2359,21 +2389,21 @@ final class AgentMonitor {
                       talker != mate {
                 // The agent's question goes to the thread that talks with the user (the captain, not the minion): it
                 // asks the user and passes their answer on.
-                mateOutbox.enqueue(MateNotifications.line(for: card, event), for: talker)
-            } else if let asker = asker, let reply = MateNotifications.replyForAsker(event) {
+                mateOutbox.enqueue(MateNotifications.fencedLine(for: card, event), for: talker, cardID: card.id)
+            } else if let asker = asker, let reply = MateNotifications.replyForAsker(event, nonce: eventNonce) {
                 // The captain asked this agent something: its answer goes back to the captain, which promised it to the
                 // user. The minion still hears it, told the captain has it.
-                mateOutbox.enqueue(MateNotifications.line(for: card, text: reply), for: asker)
+                mateOutbox.enqueue(MateNotifications.line(for: card, text: reply), for: asker, cardID: card.id)
                 var note = ""
                 if case .completed = event { note = MateNotifications.askerHasTheReply }
-                lines.append(MateNotifications.line(for: card, text: MateNotifications.describe(event, runtime: agent.effectiveRuntime) + note))
+                lines.append(MateNotifications.line(for: card, text: MateNotifications.describe(event, runtime: agent.effectiveRuntime, nonce: eventNonce) + note))
                 if let id = prEvents.add(at: now(), threadID: mate, event: event) { prIDs.append(id) }
             } else {
-                lines.append(MateNotifications.line(for: card, event))
+                lines.append(MateNotifications.line(for: card, event, nonce: eventNonce))
                 if let id = prEvents.add(at: now(), threadID: mate, event: event) { prIDs.append(id) }
             }
         }
-        mateOutbox.enqueue(lines, for: mate, prEventIDs: prIDs)
+        mateOutbox.enqueue(lines, for: mate, prEventIDs: prIDs, cardID: card.id)
         scheduleMateFlush()
     }
 
@@ -2426,7 +2456,7 @@ final class AgentMonitor {
                 }
                 guard let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent),
                       !watchedPairs.contains(mate + "|" + new.url) else { continue }
-                queueForMate(mate, MateNotifications.line(for: card, event), event: event)
+                queueForMate(mate, MateNotifications.fencedLine(for: card, event), event: event, cardID: card.id)
             }
         }
         for item in rexTransitions {
@@ -2459,7 +2489,7 @@ final class AgentMonitor {
         }
         guard let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent),
               !isWatched(new.url, by: mate) else { return }
-        queueForMate(mate, MateNotifications.line(for: card, event), event: event)
+        queueForMate(mate, MateNotifications.fencedLine(for: card, event), event: event, cardID: card.id)
     }
 
     /// Syncs authoritative GitHub `PRDetails.state` (`open`/`merged`/`closed`) onto Rex `CardAgent.pullRequests`
@@ -2510,14 +2540,14 @@ final class AgentMonitor {
         let ref = agent.pullRequests.first { $0.url == new.url } ?? PullRequestRef(number: new.number, url: new.url)
         if set.merged {
             if mateState.claimMerged(cardID: card.id, threadID: agent.threadID, number: ref.number) {
-                queueForMate(mate, MateNotifications.line(for: card, .prMerged(ref)), event: .prMerged(ref))
+                queueForMate(mate, MateNotifications.fencedLine(for: card, .prMerged(ref)), event: .prMerged(ref), cardID: card.id)
             }
             return
         }
         guard !PRChange.isWatched(ref.number, by: agent) else { return }
         for change in set.changes {
             let event = MateEvent.prChanged(ref, title: new.title, change)
-            queueForMate(mate, MateNotifications.line(for: card, event), event: event)
+            queueForMate(mate, MateNotifications.fencedLine(for: card, event), event: event, cardID: card.id)
         }
     }
 
@@ -2575,7 +2605,7 @@ final class AgentMonitor {
             let event = announceReady(card: card, ref: ref, details: d)
             if let mate = MateNotifications.mateThread(for: card, board: store.board(card.boardID), agent: agent),
                !isWatched(url, by: mate) {
-                queueForMate(mate, MateNotifications.line(for: card, event), event: event)
+                queueForMate(mate, MateNotifications.fencedLine(for: card, event), event: event, cardID: card.id)
             }
         }
     }
@@ -2606,6 +2636,7 @@ final class AgentMonitor {
         }
         var silentUpdates: [(boardID: UUID, url: String, threadID: String, snap: PRWatchSnapshot)] = []
         var staleByBoard: [(boardID: UUID, keys: Set<String>)] = []
+        var threadNonces: [String: String] = [:]
 
         for board in store.storage.boards where !board.prWatches.isEmpty {
             let coordSet = Set(board.coordinatorThreadIDs)
@@ -2619,6 +2650,14 @@ final class AgentMonitor {
             for watch in board.prWatches {
                 let key = watch.threadID + "|" + watch.url
                 guard !staleKeys.contains(key), !watchSending.contains(key), let d = prs.details(watch.url) else { continue }
+                let linkedCardID = watch.cardID ?? store.cardWithPR(watch.url)?.id
+                if let linkedCardID, !CardAutomationGate.allows(.prWatch, cardID: linkedCardID, in: store) {
+                    if loggedBlockedWatchKeys.insert(key).inserted, let card = store.card(linkedCardID) {
+                        CardAutomationGate.logSuppressed(.prWatch, card: card, boardName: board.name, detail: "PR #\(watch.number)")
+                    }
+                    continue
+                }
+                loggedBlockedWatchKeys.remove(key)
                 if let f = watchFailedAt[key], t.timeIntervalSince(f) < PRWatches.retry { continue }
                 let snap = PRWatchSnapshot(d)
                 guard snap != watch.lastReported else { continue }
@@ -2639,8 +2678,13 @@ final class AgentMonitor {
                     }
                 }
                 guard PRWatches.isDue(final: snap.isFinal, changedAt: prChangedAt[watch.url], now: t, toMate: toMate, lull: lull) else { continue }
+                let nonce = threadNonces[watch.threadID] ?? {
+                    let generated = MCPFencing.randomNonce()
+                    threadNonces[watch.threadID] = generated
+                    return generated
+                }()
                 due[watch.threadID, default: []].append((board.id, watch, snap,
-                                                         PRWatches.line(watch, title: d.title, changes: changes, now: snap)))
+                                                         PRWatches.line(watch, title: d.title, changes: changes, now: snap, nonce: nonce)))
             }
         }
         if !staleByBoard.isEmpty || !silentUpdates.isEmpty {
@@ -2662,7 +2706,13 @@ final class AgentMonitor {
         guard !due.isEmpty else { return }
         let send = sendToThread
         let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime
-        for (thread, items) in due.sorted(by: { $0.key < $1.key }) {
+        for (thread, rawItems) in due.sorted(by: { $0.key < $1.key }) {
+            // Re-check hands-off gate right before delivery (hands-off could have flipped during lull checks).
+            let items = rawItems.filter { item in
+                let linkedCardID = item.watch.cardID ?? store.cardWithPR(item.watch.url)?.id
+                return CardAutomationGate.allows(.prWatch, cardID: linkedCardID, in: store)
+            }
+            guard !items.isEmpty else { continue }
             let keys = items.map { thread + "|" + $0.watch.url }
             watchSending.formUnion(keys)
             let toMate = mateThreads.contains(thread)
@@ -2670,10 +2720,10 @@ final class AgentMonitor {
             let ok: Bool
             if let rexLink = rexCoords[thread] {
                 if let rexRuntime {
-                    let nonce = PromptFraming.randomNonce()
-                    let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(message, nonce: nonce)
                     do {
-                        try await rexRuntime.sendToCoordinator(rexLink, message: framed, automated: true)
+                        // External PR titles are already fenced at the field level in `PRWatches.line`,
+                        // keeping Clawban's own instructions outside untrusted tags with zero double-framing.
+                        try await rexRuntime.sendToCoordinator(rexLink, message: message, automated: true)
                         ok = true
                     } catch {
                         Self.log.error("Deferred/blocked Rex watched-PR update for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
@@ -2795,9 +2845,11 @@ final class AgentMonitor {
     }
 
     /// Queue `line` for `mate`; `event`, when it's about a PR, is also recorded in `prEvents`.
-    func queueForMate(_ mate: String, _ line: String, event: MateEvent? = nil) {
+    /// `cardID` binds the line to its card so toggling hands-off ON can suppress ONLY that card's queued messages.
+    func queueForMate(_ mate: String, _ line: String, event: MateEvent? = nil, cardID: UUID? = nil) {
+        if let cardID, !CardAutomationGate.allows(.mateEvent, cardID: cardID, in: store) { return }
         let prID = event.flatMap { prEvents.add(at: now(), threadID: mate, event: $0) }
-        mateOutbox.enqueue(line, for: mate, prEventIDs: prID.map { [$0] } ?? [])
+        mateOutbox.enqueue(line, for: mate, prEventIDs: prID.map { [$0] } ?? [], cardID: cardID)
         scheduleMateFlush()
     }
 
@@ -2823,15 +2875,15 @@ final class AgentMonitor {
     }
 
     /// Sends `message` to a coordinator: a T3 thread through `sendToThread`, a Rex pane as an automated message.
+    /// Untrusted external fields are fenced at the field level where messages are built (`InboxActions`, `Missions`,
+    /// `PRWatches`, `MateNotifications`), so Clawban's own directives stay outside untrusted tags with no double-wrapping.
     func sendToCoordinator(_ link: MateLink, _ message: String) async throws {
         guard link.effectiveRuntime == .rex else { return try await sendToThread(link.threadID, message) }
         if let custom = sendToRexCoordinator { return try await custom(link, message) }
         guard let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime else {
             throw T3Error(message: "Rex runtime is not enabled.")
         }
-        let nonce = PromptFraming.randomNonce()
-        let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(message, nonce: nonce)
-        try await rexRuntime.sendToCoordinator(link, message: framed, automated: true)
+        try await rexRuntime.sendToCoordinator(link, message: message, automated: true)
     }
 
     // MARK: Finished missions' mates
@@ -2879,18 +2931,31 @@ final class AgentMonitor {
         // T3 down or restarting: hold T3 batches back instead of spending their attempts on sends that can't work.
         let t3Open = outboxT3Gate?() ?? (t3Reachable != false)
         for batch in batches {
-            var message = MateNotifications.message(lines: batch.lines)
+            let liveLines: [String]
+            if let cardIDs = batch.lineCardIDs {
+                let aligned = CoordinatorOutbox.alignedCardIDs(cardIDs, count: batch.lines.count)
+                liveLines = zip(batch.lines, aligned).compactMap { line, cid in
+                    CardAutomationGate.allows(.mateEvent, cardID: cid, in: store) ? line : nil
+                }
+            } else {
+                liveLines = batch.lines
+            }
+            guard !liveLines.isEmpty else {
+                mateOutbox.succeeded(batch.id)
+                prEvents.set(batch.prEventIDs, .dropped)
+                continue
+            }
+            var message = MateNotifications.message(lines: liveLines)
             // A send that failed (a 60s timeout, say) may still have arrived: say so, so nothing is acted on twice.
             if batch.failedSends > 0 { message = CoordinatorOutbox.retriedNote + "\n" + message }
             let thread = batch.threadID, id = batch.id
             if let rexLink = rexCoordinator(for: thread) {
                 guard let rexRuntime else { settleBatch(id, .failed("Rex runtime is not enabled.")); continue }
                 prEvents.set(batch.prEventIDs, .sending)
-                let nonce = PromptFraming.randomNonce()
-                let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(message, nonce: nonce)
                 Task.detached { [weak self] in
                     do {
-                        try await rexRuntime.sendToCoordinator(rexLink, message: framed, automated: true)
+                        // External prose is already fenced at the field level in each line; send without whole-message wrap.
+                        try await rexRuntime.sendToCoordinator(rexLink, message: message, automated: true)
                         await self?.settleBatch(id, .delivered)
                     } catch RexClient.ClientError.automatedSendBlocked(let reason) {
                         // The pane is busy, waits on the user or has no fresh hook state: nothing was sent.
@@ -3088,6 +3153,12 @@ final class AgentMonitor {
     /// Auto-move as the agent progresses. (Notifications are `notifyChanges`.)
     private func transitions(card: Card, old: CardAgent, new: CardAgent) {
         guard store.effectiveAutoMoveCards(for: card) else { return }
+        guard CardAutomationGate.allows(.autoMove, cardID: card.id, in: store) else {
+            if let live = store.card(card.id), let board = store.board(live.boardID) {
+                CardAutomationGate.logSuppressed(.autoMove, card: live, boardName: board.name, detail: "agent transition")
+            }
+            return
+        }
         if new.status.isActive, !old.status.isActive { advance(card.id, to: .inProgress, why: "its agent started running") }
         if old.isSettled, !new.isSettled, !unsettlingCardIDs.contains(card.id) {
             reopen(card.id, why: "its thread was unsettled in T3")
@@ -3114,10 +3185,14 @@ final class AgentMonitor {
     ]
 
     /// Move a card forward only: never pull a card back out of a column the user put it in. Never moves a card
-    /// whose auto-move the user turned off.
+    /// whose auto-move the user turned off or whose hands-off lock is ON.
     private func advance(_ cardID: UUID, to role: ColumnRole, why: String) {
-        guard let card = store.card(cardID), card.movesWithAgent, let board = store.board(card.boardID),
-              let current = board.columns.first(where: { $0.id == card.columnID }),
+        guard let card = store.card(cardID), card.movesWithAgent, let board = store.board(card.boardID) else { return }
+        guard CardAutomationGate.allows(.autoMove, on: card) else {
+            CardAutomationGate.logSuppressed(.autoMove, card: card, boardName: board.name, detail: why)
+            return
+        }
+        guard let current = board.columns.first(where: { $0.id == card.columnID }),
               (Self.roleRank[current.role] ?? 0) < (Self.roleRank[role] ?? 0) else { return }
         // Boards without a review column go straight on to the next one that exists.
         if board.column(for: role) == nil, role == .review { return }
@@ -3125,19 +3200,28 @@ final class AgentMonitor {
     }
 
     /// Move a card in Done back to Review (In Progress on boards without one) when a new PR opens after its work
-    /// merged. Honors the card's auto-move, and leaves it on: the card goes back to Done when that PR merges.
+    /// merged. Honors the card's auto-move and hands-off gate, and leaves auto-move on.
     private func returnToReview(_ cardID: UUID) {
-        guard let card = store.card(cardID), card.movesWithAgent, let board = store.board(card.boardID),
-              board.columns.first(where: { $0.id == card.columnID })?.role == .done else { return }
+        guard let card = store.card(cardID), card.movesWithAgent, let board = store.board(card.boardID) else { return }
+        guard CardAutomationGate.allows(.returnToReview, on: card) else {
+            CardAutomationGate.logSuppressed(.returnToReview, card: card, boardName: board.name)
+            return
+        }
+        guard board.columns.first(where: { $0.id == card.columnID })?.role == .done else { return }
         let role: ColumnRole = board.column(for: .review) == nil ? .inProgress : .review
         store.moveCard(cardID, toRole: role, by: "auto-move: its agent opened another PR after its work merged")
     }
 
     /// Move a card back to In Progress from any other column (the only backward auto-move). An unsettle is the
-    /// user's own signal, so it reopens the card even when the card's auto-move is off (the board's switch still gates it).
+    /// user's own signal, so it reopens the card even when the card's auto-move is off (the board's switch and
+    /// hands-off lock still gate it).
     private func reopen(_ cardID: UUID, why: String) {
-        guard let card = store.card(cardID), let board = store.board(card.boardID),
-              board.columns.first(where: { $0.id == card.columnID })?.role != .inProgress else { return }
+        guard let card = store.card(cardID), let board = store.board(card.boardID) else { return }
+        guard CardAutomationGate.allows(.reopen, on: card) else {
+            CardAutomationGate.logSuppressed(.reopen, card: card, boardName: board.name, detail: why)
+            return
+        }
+        guard board.columns.first(where: { $0.id == card.columnID })?.role != .inProgress else { return }
         store.moveCard(cardID, toRole: .inProgress, by: "auto-move: \(why)")
         // Reopened work goes back to Done only by hand, like a card the user dragged out of Done.
         store.stopAutoMoveAfterReopen(cardID: cardID)

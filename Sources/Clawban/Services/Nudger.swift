@@ -92,7 +92,8 @@ enum Nudger {
     }
 
     static func due(_ card: Card, on board: Board, now: Date, coverage: InboxCoverage?) -> (reason: Reason, state: State)? {
-        guard !board.isCompleted, !card.isHandsOff, let (reason, since) = waiting(card, on: board) else { return nil }
+        guard !board.isCompleted, CardAutomationGate.allows(.nudge, on: card),
+              let (reason, since) = waiting(card, on: board) else { return nil }
         let age = now.timeIntervalSince(since)
         let covered = coverage?.covers(card.id, since: since) ?? isCovered(card, on: board, since: since)
         guard age >= firstAfter, age <= maxAge, !covered else { return nil }

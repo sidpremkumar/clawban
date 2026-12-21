@@ -215,14 +215,19 @@ struct MateNotifications {
         title.flatMap { $0.isEmpty ? nil : " \"\(oneLine($0, limit: 100))\"" } ?? ""
     }
 
-    static func describe(_ event: MateEvent, runtime: AgentRuntimeKind = .t3) -> String {
-        let quoted = { (m: String?) in m.map { " — \"\(oneLine($0, limit: 300))\"" } ?? "" }
+    static func describe(_ event: MateEvent, runtime: AgentRuntimeKind = .t3, nonce: String? = nil) -> String {
+        let quoted = { (m: String?, limit: Int) -> String in
+            guard let m else { return "" }
+            let trimmed = oneLine(m, limit: limit)
+            if let nonce { return " — " + MCPFencing.wrapInline(trimmed, nonce: nonce) }
+            return " — \"\(trimmed)\""
+        }
         switch event {
         case .needsInput(let m):
             if runtime == .rex {
-                return "agent needs your input" + quoted(m) + ". This is the user's to answer in Rex: do not answer it or message the agent; tell the user it is waiting"
+                return "agent needs your input" + quoted(m, 300) + ". This is the user's to answer in Rex: do not answer it or message the agent; tell the user it is waiting"
             }
-            return "agent needs your input" + quoted(m) + ". If it asked the user a question, ask them it here with your "
+            return "agent needs your input" + quoted(m, 300) + ". If it asked the user a question, ask them it here with your "
                 + "question tool (`clawban_read_agent` shows the exact questions and options), then pass on exactly what they "
                 + "answer with `clawban_answer_agent`; never answer it yourself, and don't send them to T3. An approval or a "
                 + "secret is theirs alone: tell them to use the card's Answer button in Clawban"
@@ -232,7 +237,7 @@ struct MateNotifications {
         case .prOpened(let pr): return "agent opened PR #\(pr.number) \(pr.url)"
         case .prMerged(let pr): return "PR #\(pr.number) was merged"
         case .completed(let m):
-            let last = m.map { " — \"\(oneLine($0, limit: 1500))\"" } ?? ""
+            let last = quoted(m, 1500)
             return "agent finished" + last + ". Its run has ended, so it is doing nothing until someone messages it. "
                 + "Read it (`clawban_read_agent`) before deciding: the quote may be cut. If it ends with a plan, a proposal or "
                 + "questions for the user, it is waiting on them: bring it to them as an Inbox item whose summary is the one "
@@ -276,7 +281,7 @@ struct MateNotifications {
                 + "against it, and don't repeat it to the agent"
         case .failed(let m, let fix):
             let fix = fix.hasSuffix(".") ? String(fix.dropLast()) : fix
-            return "agent failed — \"\(oneLine(m, limit: 600))\". Suggested fix: \(fix)"
+            return "agent failed" + quoted(m, 600) + ". Suggested fix: \(fix)"
         }
     }
 
@@ -291,15 +296,22 @@ struct MateNotifications {
     /// For the thread that messaged the agent (`clawban_send_to_agent`) while its events go to another thread (the
     /// minion, or a mission's mate): the run that followed has ended. Nil for events that don't end it, and for
     /// `.needsInput`, which already goes to the thread that talks with the user.
-    static func replyForAsker(_ event: MateEvent) -> String? {
+    static func replyForAsker(_ event: MateEvent, nonce: String? = nil) -> String? {
         switch event {
         case .completed(let m):
-            return "agent answered the message you sent it" + (m.map { " — \"\(oneLine($0, limit: 1500))\"" } ?? "")
+            let quoted: String
+            if let m {
+                let trimmed = oneLine(m, limit: 1500)
+                quoted = nonce.map { " — " + MCPFencing.wrapInline(trimmed, nonce: $0) } ?? " — \"\(trimmed)\""
+            } else {
+                quoted = ""
+            }
+            return "agent answered the message you sent it" + quoted
                 + ". You asked it, so bring the answer to the user: read it in full first (`clawban_read_agent`; the quote "
                 + "may be cut). If it's still on an earlier task and hasn't got to your message, say so and wait for the "
                 + "next one. The board's events still go to the minion, which handles the board side"
         case .stopped, .failed:
-            return describe(event) + ". You were waiting on its answer to the message you sent it: tell the user it "
+            return describe(event, nonce: nonce) + ". You were waiting on its answer to the message you sent it: tell the user it "
                 + "didn't answer, and send it on again if it should retry"
         default:
             return nil
@@ -311,8 +323,14 @@ struct MateNotifications {
         + "the user: don't put it in the Inbox; update the board and canvas if it changes anything"
 
     /// One line per card event, e.g. `[Clawban] PLA-1 "Title": agent needs your input — "…". Card: clawban://card/<id>.`
-    static func line(for card: Card, _ event: MateEvent) -> String {
-        line(for: card, text: describe(event, runtime: card.agent?.effectiveRuntime ?? .t3))
+    static func line(for card: Card, _ event: MateEvent, nonce: String? = nil) -> String {
+        line(for: card, text: describe(event, runtime: card.agent?.effectiveRuntime ?? .t3, nonce: nonce))
+    }
+
+    /// One line per card event with any untrusted external prose (agent replies, failure text, PR titles) fenced
+    /// with a fresh random nonce while keeping Clawban's directives and card metadata outside the tags.
+    static func fencedLine(for card: Card, _ event: MateEvent, nonce: String = MCPFencing.randomNonce()) -> String {
+        line(for: card, event, nonce: nonce)
     }
 
     static func line(for card: Card, text: String) -> String {
@@ -437,7 +455,14 @@ struct MateNotifications {
     }
 
     static func message(lines: [String]) -> String {
-        lines.count == 1 ? lines[0] + " " + replyHint : (lines + [replyHint]).joined(separator: "\n")
+        let nonces = MCPFencing.extractNonces(in: lines)
+        let notices = nonces.map { MCPFencing.instruction(nonce: $0) }
+        if lines.count == 1 {
+            let base = lines[0] + " " + replyHint
+            guard !notices.isEmpty else { return base }
+            return base + "\n" + notices.joined(separator: "\n")
+        }
+        return (lines + notices + [replyHint]).joined(separator: "\n")
     }
 }
 

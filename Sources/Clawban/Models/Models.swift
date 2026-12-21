@@ -730,8 +730,19 @@ struct CardAgent: Codable, Hashable {
     var runtime: AgentRuntimeKind? = nil
     /// Live Rex pane coordinates when `effectiveRuntime == .rex`. Omitted when encoding T3 records.
     var rex: RexAgentRef? = nil
+    /// Whether Clawban itself launched this T3 card agent (true) vs imported a user's existing T3 thread (false).
+    /// Optional so older store.json files decode cleanly (older records fall back to `titlePrefixed != nil`).
+    var launchedByClawban: Bool? = nil
 
     var effectiveRuntime: AgentRuntimeKind { runtime ?? (rex != nil ? .rex : .t3) }
+
+    /// True for T3 card agents launched by Clawban (excluding imported user T3 threads).
+    /// Used for defense-in-depth `cardAllowedTools` + own-card scoping in `ToolRouter.resolveCaller`.
+    var isClawbanLaunchedT3: Bool {
+        guard effectiveRuntime == .t3 else { return false }
+        if let launchedByClawban { return launchedByClawban }
+        return titlePrefixed != nil
+    }
     /// What the nudger sent the minion about the current wait on the user (`Nudger`). Optional so older files decode.
     var nudge: Nudger.State?
     /// What the person was reminded about the current wait (`YourTurnFocus`). Optional so older files decode.

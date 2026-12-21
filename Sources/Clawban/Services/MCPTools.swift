@@ -295,8 +295,13 @@ final class ToolRouter {
                                       agentID: nil, blockID: nil, enforcesStrictAllowlist: false)
             }
             if let card = store.cardWithT3Thread(thread), !card.pendingArchive {
+                // Defense-in-depth ONLY (not a cryptographic boundary: T3 shares the master bearer token in
+                // LocalAPIServer.swift and reports T3CODE_THREAD_ID via ToolContext). Apply strict card allowlist
+                // + own-card/board scoping ONLY to T3 card agents launched by Clawban; imported user T3 threads
+                // and T3 captain/minion threads remain unaffected.
+                let strict = card.agent?.isClawbanLaunchedT3 == true
                 return ResolvedCaller(role: .card, boardID: card.boardID, cardID: card.id,
-                                      agentID: nil, blockID: nil, enforcesStrictAllowlist: false)
+                                      agentID: nil, blockID: nil, enforcesStrictAllowlist: strict)
             }
         }
         return ResolvedCaller(role: .interactive, boardID: nil, cardID: nil,
@@ -1409,6 +1414,21 @@ final class ToolRouter {
         ToolResult(text: summary + "\n\n" + Self.json(data), data: data)
     }
 
+    /// Formats `summary` + JSON `data` into `result.text`, fencing ONLY untrusted external prose fields with a
+    /// fresh random nonce while keeping `summary` (Clawban's directives), structured lookup keys, and `result.data`
+    /// intact.
+    private func fencedResult(_ summary: String, _ data: Any, rootContextKey: String? = nil) -> ToolResult {
+        ToolResult(
+            text: MCPFencing.fencedToolText(
+                summary: summary,
+                data: data,
+                jsonSerializer: Self.json,
+                rootContextKey: rootContextKey
+            ),
+            data: data
+        )
+    }
+
     // MARK: Read tools
 
     private func listBoards() -> ToolResult {
@@ -1439,7 +1459,7 @@ final class ToolRouter {
                     "cards": colCards.map { cardInfo($0, board: b, relations: relations) }]
         }
         info["inbox"] = b.openInbox.map { inboxInfo($0, board: b) }
-        return result("Board \"\(b.name)\". \(DeepLink.board(b.id).markdown)", info)
+        return fencedResult("Board \"\(b.name)\". \(DeepLink.board(b.id).markdown)", info)
     }
 
     private func requireLinear() throws -> (LinearSync, LinearClient) {
@@ -1895,13 +1915,13 @@ final class ToolRouter {
         let info = cardInfo(card, board: board)
         switch outcome {
         case .existing:
-            return result("\(issue.identifier) is already on \"\(board.name)\"; nothing added. \(DeepLink.card(card.id).markdown)",
-                          ["board": board.name, "added": false, "card": info])
+            return fencedResult("\(issue.identifier) is already on \"\(board.name)\"; nothing added. \(DeepLink.card(card.id).markdown)",
+                                ["board": board.name, "added": false, "card": info])
         case .added:
             var summary = "Imported \(issue.identifier) to \"\(board.name)\" · \(columnName(card, board)). \(DeepLink.card(card.id).markdown)"
             summary += board.isLinear ? "\nIt syncs with Linear like the board's other cards."
                                       : "\nIt stays local: edits don't sync and deleting it doesn't touch Linear."
-            return result(summary, ["board": board.name, "added": true, "card": info])
+            return fencedResult(summary, ["board": board.name, "added": true, "card": info])
         }
     }
 
@@ -2186,7 +2206,7 @@ final class ToolRouter {
         let now = store.card(card.id) ?? card
         let summary = changed.isEmpty ? "Nothing changed on \"\(now.title)\"."
             : "Updated \"\(now.title)\": \(changed.joined(separator: ", "))." + (AppStore.syncs(now, board) ? " Syncing to Linear." : "")
-        return result(summary + " \(DeepLink.card(now.id).markdown)", cardInfo(now, board: board))
+        return fencedResult(summary + " \(DeepLink.card(now.id).markdown)", cardInfo(now, board: board))
     }
 
     /// Sets or (with "") clears `card`'s parent from `raw` (card id, Linear identifier or title). Returns whether it changed.
@@ -2368,6 +2388,13 @@ final class ToolRouter {
         let openInbox = b.openInbox
         let openInboxCardIDs = Set(openInbox.compactMap(\.linkedCardID))
 
+        let nonce = MCPFencing.randomNonce()
+        var fencedAny = false
+        func fenceProse(_ text: String) -> String {
+            fencedAny = true
+            return MCPFencing.wrapInline(text, nonce: nonce)
+        }
+
         var lines = ["Board \"\(b.name)\" — " + counts.map { "\($0.0): \($0.1)" }.joined(separator: " · ")]
         func section(_ title: String, _ items: [String]) {
             guard !items.isEmpty else { return }
@@ -2390,7 +2417,8 @@ final class ToolRouter {
                 + " \(DeepLink.card(c.id).string)"
         })
         section("Agents that stopped badly", failed.map { c in
-            "\(label(c)): \(c.agent?.status.rawValue ?? "")" + (c.agent?.failure.map { " — \(MateNotifications.oneLine($0, limit: 200))" } ?? "")
+            "\(label(c)): \(c.agent?.status.rawValue ?? "")"
+                + (c.agent?.failure.map { " — \(fenceProse(MateNotifications.oneLine($0, limit: 200)))" } ?? "")
         })
         section("Open PRs", openPRs.map { "#\($0.1.number) \($0.1.url) (\(label($0.0)))\(pullRequestSuffix($0.1))" })
         section("Merged PRs", mergedPRs.map { "#\($0.1.number) (\(label($0.0)))" })
@@ -2404,7 +2432,7 @@ final class ToolRouter {
             return line + Self.parentColumnHint(r.rollup, parent: p, board: b)
         })
         section("Inbox (waiting on the user)", openInbox.map { item in
-            "\(item.id) [\(item.kind.rawValue)] \(item.summary)"
+            "\(item.id) [\(item.kind.rawValue)] \(fenceProse(item.summary))"
                 + (item.cardID.flatMap { store.card($0) }.map { " (\(label($0)))" } ?? "") + " — \(InboxActions.age(of: item, now: .now)) old"
         })
         let openMissions = b.allMissions.filter(\.isOpen)
@@ -2415,11 +2443,11 @@ final class ToolRouter {
         })
         let recentMessages = Array((b.mateMessages ?? []).suffix(Self.statusMessageCount))
         section("Message board (oldest first; mission mates and the board's captain)", recentMessages.map { msg in
-            "\(msg.from)" + (msg.to.map { " -> \($0)" } ?? "") + ": " + MateNotifications.oneLine(msg.text, limit: 240)
+            "\(msg.from)" + (msg.to.map { " -> \($0)" } ?? "") + ": " + fenceProse(MateNotifications.oneLine(msg.text, limit: 240))
         })
         section("Hands-off (the user handles these; do not act on them)", handsOff.map { "\(label($0)) [\(colName($0))] \(DeepLink.card($0.id).string)" })
         if running.isEmpty && waiting.isEmpty && yourTurn.isEmpty && withMate.isEmpty && failed.isEmpty { lines.append("No agents running.") }
-        if let e = b.linear?.lastSyncError { lines.append("Linear sync error: \(e)") }
+        if let e = b.linear?.lastSyncError { lines.append("Linear sync error: \(fenceProse(e))") }
         if !b.linkedCanvases.isEmpty {
             lines.append("Board canvas (the tracking page; keep it current): "
                 + b.linkedCanvases.map { "\($0.title) \($0.url.absoluteString)" }.joined(separator: ", "))
@@ -2430,6 +2458,9 @@ final class ToolRouter {
         if let m = b.minion { lines.append("Minion thread: \(m.threadID)") }
         lines.append(MateNotifications.reminder(board: b, caller: context.t3ThreadID))
         lines.append(DeepLink.board(b.id).markdown)
+        if fencedAny {
+            lines.insert(MCPFencing.instruction(nonce: nonce), at: 0)
+        }
 
         let data: [String: Any] = [
             "board": b.name,
@@ -3153,9 +3184,9 @@ final class ToolRouter {
         store.addInboxItem(item, to: b.id)
         // No notification yet: the captain triages the Inbox and settles what it can. Clawban notifies the user later,
         // only for what is still open (`AgentMonitor.notifyUnsettledInbox`).
-        return result("Added \(item.id) (\(kind.rawValue)) to the user's inbox on \"\(b.name)\". Their answer comes back as a "
-                      + "[User] Re: … message; carry on with other work meanwhile.",
-                      inboxInfo(item, board: b))
+        return fencedResult("Added \(item.id) (\(kind.rawValue)) to the user's inbox on \"\(b.name)\". Their answer comes back as a "
+                            + "[User] Re: … message; carry on with other work meanwhile.",
+                            inboxInfo(item, board: b), rootContextKey: "inbox")
     }
 
     /// An inbox item for the tools. `includeDetail` false leaves out the full message and the options.
@@ -3194,7 +3225,7 @@ final class ToolRouter {
             data["resolved"] = resolved
             text += " \(resolved.count) resolved."
         }
-        return result(text + " \(DeepLink.inbox(b.id).markdown)", data)
+        return fencedResult(text + " \(DeepLink.inbox(b.id).markdown)", data)
     }
 
     private func inboxResolve(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
@@ -3253,8 +3284,8 @@ final class ToolRouter {
             throw ToolError("Couldn't send the answer to the minion: \(error.localizedDescription).")
         }
         let resolved = store.inboxItem(item.id)?.item ?? item
-        return result(answer.isEmpty ? "Dismissed \(item.id)." : "Resolved \(item.id); the minion has the answer.",
-                      inboxInfo(resolved, board: b))
+        return fencedResult(answer.isEmpty ? "Dismissed \(item.id)." : "Resolved \(item.id); the minion has the answer.",
+                            inboxInfo(resolved, board: b), rootContextKey: "inbox")
     }
 
     // MARK: Watched PRs
@@ -3293,16 +3324,25 @@ final class ToolRouter {
                                        : "You're watching \(mine.count) PR(s) on \"\(b.name)\".",
                           ["board": b.name, "watching": mine.map(Self.watchInfo)])
         }
-        let known = store.cards(in: b.id).flatMap { $0.agent?.pullRequests.map(\.url) ?? [] }
+        let boardCards = store.cards(in: b.id)
+        let known = boardCards.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] }
         guard let url = PRWatches.canonicalURL(raw, repo: args["repo"] as? String, known: known),
               let (_, _, number) = PRLogic.repoParts(url) else {
             throw ToolError("Couldn't tell which PR \"\(raw)\" is. Pass its GitHub URL (https://github.com/owner/repo/pull/123), "
                             + "owner/repo#123, or the number with `repo`.")
         }
+        let linkedCard: Card? = boardCards.first { card in
+            card.agent?.pullRequests.contains { pr in
+                pr.url == url || PRWatches.canonicalURL(pr.url, repo: nil, known: []) == url
+            } == true
+        }
         if (args["stop"] as? Bool) == true {
             let had = b.prWatches.contains { $0.url == url && $0.threadID == watcher }
             store.updatePRWatches(boardID: b.id) { $0.removeAll { $0.url == url && $0.threadID == watcher } }
             return result(had ? "Stopped watching PR #\(number)." : "You weren't watching PR #\(number).", ["url": url])
+        }
+        if let linkedCard {
+            try refuseHandsOff(linkedCard, tool: "clawban_watch_pr")
         }
         let why = (args["why"] as? String).map { MateNotifications.oneLine($0, limit: 200) }.flatMap { $0.isEmpty ? nil : $0 }
         let existing = b.prWatches.first { $0.url == url && $0.threadID == watcher }
@@ -3321,8 +3361,10 @@ final class ToolRouter {
             if let i = list.firstIndex(where: { $0.url == url && $0.threadID == watcher }) {
                 if let why { list[i].why = why }
                 if let snapshot { list[i].lastReported = snapshot }
+                if let cid = linkedCard?.id { list[i].cardID = cid }
             } else {
-                list.append(PRWatch(url: url, number: number, threadID: watcher, since: .now, why: why, lastReported: snapshot))
+                list.append(PRWatch(url: url, number: number, threadID: watcher, since: .now, why: why,
+                                    lastReported: snapshot, cardID: linkedCard?.id))
             }
         }
         var data: [String: Any] = ["url": url, "number": number, "watching": true]
@@ -3352,6 +3394,25 @@ final class ToolRouter {
         } else {
             try await t3Send(target.threadID, message)
         }
+    }
+
+    /// Sends a coordinator message whose untrusted prose `untrustedBody` is fenced with `MCPFencing` while
+    /// Clawban's own `prefix` and `suffix` directives stay outside the untrusted tags (works identically for
+    /// both T3 and Rex coordinators with zero double-framing).
+    private func sendCoordinatorMessage(
+        _ target: MateLink,
+        prefix: String,
+        untrustedBody: String,
+        suffix: String = "",
+        inline: Bool = false
+    ) async throws {
+        let formatted = MCPFencing.coordinatorMessage(
+            prefix: prefix,
+            untrustedBody: untrustedBody,
+            suffix: suffix,
+            inline: inline
+        )
+        try await sendCoordinatorMessage(target, formatted)
     }
 
     private func missionMate(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller, tool: String) throws -> Board {
@@ -3702,8 +3763,8 @@ final class ToolRouter {
             list[k].updatedAt = .now
         }
         let now = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? m
-        return result("Recorded proof for \(Mission.stageTag(i)) \"\(now.stages[i].title)\". The user sees it on the Build card.",
-                      infoWithBuild(now, board: b))
+        return fencedResult("Recorded proof for \(Mission.stageTag(i)) \"\(now.stages[i].title)\". The user sees it on the Build card.",
+                            infoWithBuild(now, board: b))
     }
 
     /// `missionInfo` with each stage's status and PR, read from its card.
@@ -3743,8 +3804,8 @@ final class ToolRouter {
                 return e
             }
             data["sweeps"] = MissionCheckKind.allCases.map { ["check": $0.tag, "means": Missions.sweepMeaning($0)] }
-            return result("Mission \"\(m.title)\": every stage, PR, proof and decision for the closing checks. Run each sweep, then call "
-                          + "clawban_check_result once per check with check, result (pass or fail), summary and findings.", data)
+            return fencedResult("Mission \"\(m.title)\": every stage, PR, proof and decision for the closing checks. Run each sweep, then call "
+                                + "clawban_check_result once per check with check, result (pass or fail), summary and findings.", data)
         }
         guard let kind = MissionCheckKind(rawValue: rawCheck ?? "") else { throw ToolError("`check` must be performance or bugs.") }
         guard let outcome = rawResult, ["pass", "fail"].contains(outcome) else { throw ToolError("`result` must be pass or fail.") }
@@ -3776,7 +3837,7 @@ final class ToolRouter {
         } else {
             text += "."
         }
-        return result(text, Self.missionInfo(now))
+        return fencedResult(text, Self.missionInfo(now))
     }
 
     /// `clawban_review_plan`: the minion (or the captain) reads the plan, then records one verdict.
@@ -3845,7 +3906,12 @@ final class ToolRouter {
             ? " (Do it; put only what the user needs in their inbox with clawban_tell_mate.)"
             : " (From the board's minion. Tell the user only what is theirs to know, decide or do; answer it with clawban_tell_minion.)"
         do {
-            try await sendCoordinatorMessage(target, prefix + message + hint)
+            if toMinion {
+                // Captain -> minion carries the user's/captain's own directives (never wrap directives in untrusted tags).
+                try await sendCoordinatorMessage(target, prefix + message + hint)
+            } else {
+                try await sendCoordinatorMessage(target, prefix: prefix, untrustedBody: message, suffix: hint, inline: true)
+            }
         } catch let e as ToolError {
             throw e
         } catch {
@@ -3882,7 +3948,8 @@ final class ToolRouter {
                           ["mission": own.title, "delivered": false])
         }
         do {
-            try await sendCoordinatorMessage(target, "[Clawban] Mission mate for \"\(own.title)\": \(body)")
+            try await sendCoordinatorMessage(target, prefix: "[Clawban] Mission mate for \"\(own.title)\": ",
+                                             untrustedBody: body, inline: true)
         } catch {
             return result("Posted to the board, but couldn't reach the board's captain (\(error.localizedDescription)); it will see "
                           + "the post in clawban_board_status.", ["mission": own.title, "delivered": false])
@@ -3952,8 +4019,8 @@ final class ToolRouter {
             throw ToolError("That's this chat's own thread; you can't ask yourself.")
         }
         let body = String(question.prefix(MateMessage.textLimit))
-        let framed = "[Clawban] The user is in a PR review chat and its review agent asks \(name):\n\n\(body)\n\n"
-            + "(Answer here in plain text, concisely; your reply is passed back to that chat. Don't change anything for this.)"
+        let askPrefix = "[Clawban] The user is in a PR review chat and its review agent asks \(name):\n\n"
+        let askSuffix = "(Answer here in plain text, concisely; your reply is passed back to that chat. Don't change anything for this.)"
 
         // What the thread already said, so only the answer to this question counts as the reply.
         let isT3 = target.effectiveRuntime != .rex
@@ -3963,7 +4030,7 @@ final class ToolRouter {
             seen = Set(before.messages.filter { !$0.isUser }.map(key))
         }
         do {
-            try await sendCoordinatorMessage(target, framed)
+            try await sendCoordinatorMessage(target, prefix: askPrefix, untrustedBody: body, suffix: askSuffix)
         } catch {
             throw ToolError("Couldn't reach \(name): \(error.localizedDescription).")
         }
@@ -3991,15 +4058,15 @@ final class ToolRouter {
                           + "The question is delivered; its answer will be in its chat (\(home)). Tell the user "
                           + "and carry on without it.", info.merging(["answered": false]) { $1 })
         }
-        let nonce = PromptFraming.randomNonce()
+        let nonce = MCPFencing.randomNonce()
         let text = SecretRedactor.shared.redact(latest.map(\.text).joined(separator: "\n\n"))
         let cut = text.count > Self.agentMessageLimit ? String(text.prefix(Self.agentMessageLimit)) + "…" : text
         var data = info
         data["answered"] = true
         data["still_working"] = !settled
         data["untrusted_nonce"] = nonce
-        data["reply"] = PromptFraming.wrap(cut, nonce: nonce)
-        return result(PromptFraming.instruction(nonce: nonce) + "\n\(name.prefix(1).uppercased() + name.dropFirst()) answered" + (settled ? "." : " (partly; it was still writing)."), data)
+        data["reply"] = MCPFencing.wrap(cut, nonce: nonce)
+        return result(MCPFencing.instruction(nonce: nonce) + "\n\(name.prefix(1).uppercased() + name.dropFirst()) answered" + (settled ? "." : " (partly; it was still writing)."), data)
     }
 
     /// `clawban_tell_mission_mate`: the board's captain writes to a mission's own mate.
@@ -4065,13 +4132,13 @@ final class ToolRouter {
                 needsInput = agent.needsInput
                 rawLines = agent.lastMessage.map { [$0] } ?? []
             }
-            let nonce = PromptFraming.randomNonce()
+            let nonce = MCPFencing.randomNonce()
             let cut = { (t: String) in
                 let clean = SecretRedactor.shared.redact(t)
                 return clean.count > Self.agentMessageLimit ? String(clean.prefix(Self.agentMessageLimit)) + "…" : clean
             }
             let framedMessages = rawLines.suffix(count).map { line -> [String: String] in
-                ["role": "assistant", "text": PromptFraming.wrap(cut(line), nonce: nonce)]
+                ["role": "assistant", "text": MCPFencing.wrap(cut(line), nonce: nonce)]
             }
             var data: [String: Any] = [
                 "card": card.title, "card_link": DeepLink.card(card.id).string, "thread_id": agent.threadID,
@@ -4082,7 +4149,7 @@ final class ToolRouter {
                 "messages": framedMessages,
             ]
             if let branch = agent.branch { data["branch"] = branch }
-            return result(PromptFraming.instruction(nonce: nonce) + "\nRex agent on \"\(card.title)\": \(status.rawValue)"
+            return result(MCPFencing.instruction(nonce: nonce) + "\nRex agent on \"\(card.title)\": \(status.rawValue)"
                           + "\(needsInput ? ", needs input" : ""), \(framedMessages.count) message(s). \(DeepLink.card(card.id).markdown)", data)
         }
         let convo: (snapshot: T3ThreadSnapshot, messages: [T3Message])
@@ -4110,8 +4177,8 @@ final class ToolRouter {
             asks = " It asked the user a question (pending_questions): ask them it with your question tool, then pass on "
                 + "their answer with clawban_answer_agent."
         }
-        return result("Agent on \"\(card.title)\": \(snap.status.rawValue)\(needsInput ? ", needs input" : ""), "
-                      + "\(messages.count) message(s).\(asks) \(DeepLink.card(card.id).markdown)", data)
+        return fencedResult("Agent on \"\(card.title)\": \(snap.status.rawValue)\(needsInput ? ", needs input" : ""), "
+                            + "\(messages.count) message(s).\(asks) \(DeepLink.card(card.id).markdown)", data)
     }
 
     /// `pending_questions` (each question of every open question request) and `other_requests` (approvals, secrets,

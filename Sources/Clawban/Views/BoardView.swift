@@ -1979,9 +1979,9 @@ struct CardMenu: View {
             }
         }
         Divider()
-        Toggle(isOn: Binding(get: { card.isHandsOff }, set: { on in
-            var c = card; c.mateHandsOff = on ? true : nil; store.updateCard(c)
-        })) { Label("Captain hands-off (I handle this)", systemImage: "hand.raised") }
+        Toggle(isOn: Binding(get: { card.isHandsOff }, set: { store.setHandsOff($0, cardID: card.id) })) {
+            Label("Captain hands-off (I handle this)", systemImage: "hand.raised")
+        }
         if card.agent != nil {
             Toggle(isOn: Binding(get: { card.movesWithAgent }, set: { store.setAutoMove($0, cardID: card.id) })) {
                 Label("Auto-move with agent", systemImage: "arrow.right.circle")

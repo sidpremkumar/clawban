@@ -57,6 +57,7 @@ struct ClawbanApp: App {
             DemoAgentChurn.startIfRequested(store: store)
             DemoFactory.startIfRequested(store: store)
             DemoHang.startIfRequested()
+            DemoHandsOffProof.startIfRequested(store: store)
         } else if Self.isSecondCopy {
             // A dev build next to the running app: its own throwaway data, never the real store file.
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("clawban-second-copy.json")
@@ -88,7 +89,15 @@ struct ClawbanApp: App {
         _dueToday = State(initialValue: dueToday)
         let router = ToolRouter(store: store, linear: linear, agents: agents)
         router.dueToday = dueToday
-        let api = LocalAPIServer(router: router, tokenStore: tokenStore)
+        let api: LocalAPIServer
+        if Self.isDemo && ProcessInfo.processInfo.arguments.contains("-demo-mcp") {
+            let demoConfig = FileManager.default.temporaryDirectory
+                .appendingPathComponent("clawban-demo-mcp", isDirectory: true)
+                .appendingPathComponent("mcp.json")
+            api = LocalAPIServer(router: router, tokenStore: tokenStore, configURL: demoConfig, preferredPort: 0)
+        } else {
+            api = LocalAPIServer(router: router, tokenStore: tokenStore)
+        }
         _api = State(initialValue: api)
         AgentOpener.rexFocusHandler = { sessionID, blockID in
             if Self.isDemoRex { return nil }
@@ -108,6 +117,13 @@ struct ClawbanApp: App {
     /// Sync, agent polling and the local MCP API. Safe to call more than once.
     static func startServices(linear: LinearSync, agents: AgentMonitor, api: LocalAPIServer, dueToday: DueTodayAutomation) {
         if !isTesting { ThemeStore.shared.start() }
+        if isDemo && ProcessInfo.processInfo.arguments.contains("-demo-mcp") {
+            if !servicesStarted {
+                servicesStarted = true
+                api.start()
+            }
+            return
+        }
         guard !isDemo, !isTesting, !servicesStarted else { return }
         servicesStarted = true
         linear.start()

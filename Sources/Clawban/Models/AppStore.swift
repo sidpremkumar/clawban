@@ -44,6 +44,8 @@ final class AppStore {
     }
 
     @ObservationIgnored private var batchDepth = 0
+    /// Hook wired by `AgentMonitor` so turning hands-off ON atomically suppresses card-bound queued messages/nudges.
+    @ObservationIgnored var onHandsOffEnabled: ((UUID) -> Int)?
     /// The state before the open batch's first write (nil: nothing written yet).
     @ObservationIgnored private var batchStart: AppData?
     /// True when `save()` was called inside an open `batch`, so it runs once when the batch finishes.
@@ -2204,6 +2206,55 @@ final class AppStore {
             }
         }
         save()
+    }
+
+    /// Toggles `mateHandsOff` atomically behind the centralized per-card automation gate (`CardAutomationGate`).
+    /// When turning hands-off ON, clears ONLY this card's pending PR watches and queued nudges/messages (leaving
+    /// unrelated watches and cards undisturbed) and appends an audit line to `moves.log`.
+    func setHandsOff(_ on: Bool, cardID: UUID) {
+        guard let i = cardIndex(for: cardID) else { return }
+        let before = storage.cards[i]
+        guard before.isHandsOff != on else { return }
+
+        let boardID = before.boardID
+        let boardName = board(boardID)?.name ?? "Unknown board"
+        let cardPRURLs: Set<String> = Set(
+            (before.agent?.pullRequests ?? []).flatMap { pr -> [String] in
+                var urls = [pr.url]
+                if let canonical = PRWatches.canonicalURL(pr.url, repo: nil, known: []) { urls.append(canonical) }
+                return urls
+            }
+        )
+
+        var clearedWatches = 0
+        batch {
+            writeCard(at: i) { card in
+                card.mateHandsOff = on ? true : nil
+                if on {
+                    card.agent?.nudge = nil
+                }
+            }
+            if on {
+                updatePRWatches(boardID: boardID) { list in
+                    let beforeCount = list.count
+                    list.removeAll { watch in
+                        if let watchCardID = watch.cardID { return watchCardID == cardID }
+                        return !cardPRURLs.isEmpty && cardPRURLs.contains(watch.url)
+                    }
+                    clearedWatches = beforeCount - list.count
+                }
+            }
+        }
+
+        let suppressedQueued = on ? (onHandsOffEnabled?(cardID) ?? 0) : 0
+        let updated = card(cardID) ?? before
+        CardAutomationGate.logHandsOffChange(
+            card: updated,
+            boardName: boardName,
+            enabled: on,
+            clearedWatches: clearedWatches,
+            clearedOutboxLines: suppressedQueued
+        )
     }
 
     /// The column Linear has a pinned card in, when that differs from where the card sits.

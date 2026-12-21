@@ -93,18 +93,20 @@ final class AutoSettleTests: XCTestCase {
     }
 
     func testExistingDoneCardsSweptOnce() async throws {
-        // A card already in Done from before this update (no handled flag), hands-off included.
+        // An ordinary card already in Done (no handled flag) is swept once; a hands-off card is NOT auto-settled.
         let r = try rig(column: .done, agent: CardAgent(threadID: "t-1", status: .completed, pullRequests: [mergedPR]))
-        var c = try XCTUnwrap(r.store.card(r.card.id))
-        c.mateHandsOff = true
-        r.store.updateCard(c)
+        let handsOff = try XCTUnwrap(r.store.addCard(title: "Hands-off done", boardID: r.board.id,
+                                                     columnID: try XCTUnwrap(r.board.column(for: .done)).id))
+        r.store.setAgent(CardAgent(threadID: "t-ho", status: .completed, pullRequests: [mergedPR]), for: handsOff.id)
+        r.store.setHandsOff(true, cardID: handsOff.id)
         let other = try XCTUnwrap(r.store.addCard(title: "Old", boardID: r.board.id,
                                                   columnID: try XCTUnwrap(r.board.column(for: .done)).id))
         r.store.setAgent(CardAgent(threadID: "t-2", status: .idle, settled: true), for: other.id)
         await r.monitor.settleDoneCards()
         await r.monitor.settleDoneCards()
-        XCTAssertEqual(r.fake.calls, ["t-1"], "Already-settled threads aren't settled again")
+        XCTAssertEqual(r.fake.calls, ["t-1"], "Non-hands-off card settled once; hands-off and already-settled skipped")
         XCTAssertEqual(r.store.card(other.id)?.agent?.doneSettleHandled, true)
+        XCTAssertNotEqual(r.store.card(handsOff.id)?.agent?.isSettled, true)
 
         // A new monitor (next launch) doesn't settle them again.
         let next = AgentMonitor(store: r.store)

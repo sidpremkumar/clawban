@@ -660,6 +660,9 @@ final class LocalAPIServer {
             }
             let rawArgs = body["arguments"] as? [String: Any] ?? [:]
             let rawCtx = body["context"] as? [String: Any]
+            // Note: T3 agents share the master bearer token (`authenticatedCaller == nil`) and self-report
+            // `t3ThreadId` in `context`. Any T3 `.card` allowlist enforcement in `ToolRouter.resolveCaller` is
+            // therefore defense-in-depth, NOT a cryptographic boundary (unlike scoped per-agent Rex tokens).
             let context = ToolContext(json: rawCtx, authenticatedCaller: authenticatedCaller)
             let box = UncheckedSendableDict(rawArgs)
             Task { @MainActor in
