@@ -1660,6 +1660,20 @@ final class MissionTests: XCTestCase {
         XCTAssertNotEqual(askW3.id, askW2.id, "Wave 3 ContinueAsk.id must differ from Wave 2")
     }
 
+    func testParallelStageLimitIsASettingWithADefaultAndACeiling() throws {
+        let name = "mission-parallel-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        XCTAssertEqual(Missions.maxParallelStages(defaults), Missions.defaultMaxParallelStages, "Unset means the default")
+        defaults.set(5, forKey: Missions.maxParallelStagesKey)
+        XCTAssertEqual(Missions.maxParallelStages(defaults), 5)
+        defaults.set(99, forKey: Missions.maxParallelStagesKey)
+        XCTAssertEqual(Missions.maxParallelStages(defaults), Missions.maxStages, "Never more than a plan can hold")
+        defaults.set(-3, forKey: Missions.maxParallelStagesKey)
+        XCTAssertEqual(Missions.maxParallelStages(defaults), Missions.defaultMaxParallelStages, "Nonsense falls back to the default")
+    }
+
     func testParallelLaunchSafetyCapStartingCardIDsWorktreeAndUnknownScopes() async throws {
         let t = try await buildingDAG(.runToEnd)
         let board = { t.store.board(t.board)! }

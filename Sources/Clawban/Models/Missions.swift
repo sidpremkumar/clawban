@@ -843,8 +843,19 @@ enum Missions {
     static let maxOptions = 4
     /// Most stages in one plan. A bigger job is two missions.
     static let maxStages = 12
-    /// Maximum number of mission stages allowed to run concurrently in isolated worktrees.
-    static let maxParallelStages = 2
+    /// Settings key for how many mission stages may run at once (Settings → Captain & Daily → Missions).
+    static let maxParallelStagesKey = "missionMaxParallelStages"
+    /// How many stages run at once when the user hasn't chosen.
+    static let defaultMaxParallelStages = 2
+    /// Maximum number of mission stages allowed to run concurrently in isolated worktrees: the user's setting,
+    /// else `defaultMaxParallelStages`. Stages still only run together when their write scopes don't overlap.
+    static var maxParallelStages: Int { maxParallelStages(.standard) }
+
+    static func maxParallelStages(_ defaults: UserDefaults) -> Int {
+        let chosen = defaults.integer(forKey: maxParallelStagesKey)
+        guard chosen > 0 else { return defaultMaxParallelStages }
+        return min(chosen, maxStages)
+    }
     /// Maximum number of cross-lens disagreements recorded per mission plan review.
     static let maxReviewDisagreements = 10
     /// Maximum number of acceptance criteria accepted on a mission plan.
@@ -1248,7 +1259,7 @@ enum Missions {
     /// 1. `isReplanning == false`
     /// 2. Frozen stage brief-drift guard (`card.notes` matches the stage's approved frozen brief)
     /// 3. All DAG/linear `prerequisites` confirmed merged
-    /// 4. Active + `startingCardIDs` mission stages `< maxParallelStages` (2)
+    /// 4. Active + `startingCardIDs` mission stages `< maxParallelStages`
     /// 5. When launching a parallel sibling (`activeOthers >= 1`): isolated worktrees enabled (`worktree != false`),
     ///    non-empty `writeScopes` on both stages (unknown scopes serialize), and non-overlapping `writeScopes`.
     static func startGateRefusal(
@@ -1306,7 +1317,7 @@ enum Missions {
             }
         }
 
-        // 2. Parallel concurrency cap (active + startingCardIDs < 2).
+        // 2. Parallel concurrency cap (active + startingCardIDs < maxParallelStages).
         let activeOthers = activeMissionStageIndices(in: mission, cardsByID: byID, startingCardIDs: startingCardIDs)
             .filter { $0 != stageIndex }
         guard !activeOthers.isEmpty else { return nil }

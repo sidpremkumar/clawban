@@ -23,6 +23,7 @@ struct SettingsView: View {
     @AppStorage(PROpener.templateKey) private var prTemplate = ""
     @AppStorage(SessionLinkTarget.key) private var sessionLinkTarget = SessionLinkTarget.clawban.rawValue
     @AppStorage(MateInstructions.globalKey) private var mateInstructions = ""
+    @AppStorage(Missions.maxParallelStagesKey) private var missionParallelStages = Missions.defaultMaxParallelStages
     @State private var registering = false
     @State private var registerSteps: [MCPSetup.Step] = []
     @State private var t3Connecting = false
@@ -107,6 +108,7 @@ struct SettingsView: View {
 
         case .captain:
             mateInstructionsSection
+            missionsSection
             dueTodaySection
 
         case .t3:
@@ -289,6 +291,23 @@ struct SettingsView: View {
                 .padding(6)
                 .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
                 .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
+        }
+    }
+
+    private var missionsSection: some View {
+        SettingsCard(
+            title: "Missions",
+            footer: "How many of a mission's stages can build at the same time, each in its own worktree. Stages only run "
+                + "together when the plan says they write different files. Applies to the next stage that starts."
+        ) {
+            SettingsLabeledRow(label: "Stages in parallel") {
+                Stepper(value: $missionParallelStages, in: 1...Missions.maxStages) {
+                    Text("\(missionParallelStages)")
+                        .dsFont(.body)
+                        .monospacedDigit()
+                }
+                .fixedSize()
+            }
         }
     }
 
