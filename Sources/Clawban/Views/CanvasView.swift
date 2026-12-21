@@ -34,7 +34,7 @@ struct MateCanvasSurface: View {
                 }
                 if showsPicker, let about = canvas.summary {
                     Text(about)
-                        .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                        .dsFont(.meta).foregroundStyle(Theme.textDim)
                         .lineLimit(1).truncationMode(.tail)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 12).padding(.top, canvases.count > 1 ? 0 : 6).padding(.bottom, 6)
@@ -71,9 +71,9 @@ struct MateCanvasSurface: View {
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "rectangle.on.rectangle.angled").uiFont(size: 28).foregroundStyle(Theme.textFaint)
-                Text("No canvas yet").uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
+                Text("No canvas yet").dsFont(.title).foregroundStyle(Theme.text)
                 Text("The captain keeps a page here: status, where things are, what's left, diagrams. Ask it to draw one.")
-                    .uiFont(.callout).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
+                    .dsFont(.body).foregroundStyle(Theme.textDim).multilineTextAlignment(.center)
             }
             .padding(30)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -130,19 +130,19 @@ struct CanvasTabRow: View {
         } label: {
             HStack(spacing: 4) {
                 if c.isFavorite {
-                    Image(systemName: "star.fill").uiFont(size: 9).foregroundStyle(Theme.amber)
+                    Image(systemName: "star.fill").dsFont(.micro).foregroundStyle(Theme.amberText)
                 }
                 Text(c.title).lineLimit(1).frame(maxWidth: 220)
             }
-            .uiFont(size: 11.5, weight: picked ? .semibold : .regular)
+            .dsFont(.meta, weight: picked ? .semibold : .medium)
             .foregroundStyle(picked ? Theme.text : Theme.textDim)
-            .padding(.horizontal, 10).padding(.vertical, 4)
-            .background(picked ? Theme.accent.opacity(0.18) : Theme.cardHover, in: Capsule())
-            .overlay(Capsule().strokeBorder(picked ? Theme.accent.opacity(0.7) : Theme.hairlineStrong, lineWidth: 0.75))
-            .contentShape(Capsule())
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .background(picked ? Theme.selectionFill : Theme.cardHover, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(picked ? Theme.selectionBorder : Theme.hairlineStrong, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: DS.Radius.md))
         }
         .buttonStyle(.plain)
-        .modifier(MateMentionHint(active: true, cornerRadius: 12))
+        .modifier(MateMentionHint(active: true, cornerRadius: DS.Radius.md))
         .help((c.summary ?? c.title) + "\n⌘-click to mention this canvas in the chat")
         .contextMenu {
             Button(c.isFavorite ? "Unfavorite" : "Favorite") { setFavorite(c.id, !c.isFavorite) }
@@ -315,14 +315,14 @@ struct InlineHTMLCard: View {
         VStack(spacing: 0) {
             if !page.title.isEmpty || natural > 420 {
                 HStack(spacing: 6) {
-                    Image(systemName: "doc.richtext").uiFont(size: 10).foregroundStyle(Theme.indigo)
-                    Text(page.title).uiFont(size: 11.5, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
+                    Image(systemName: "doc.richtext").dsFont(.micro).foregroundStyle(Theme.indigo)
+                    Text(page.title).dsFont(.meta, weight: .semibold).foregroundStyle(Theme.text).lineLimit(1)
                     Spacer()
                     if natural > 420 {
                         Button { withAnimation(Theme.snappy) { tall.toggle() } } label: {
                             Image(systemName: tall ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                         }
-                        .buttonStyle(.plain).foregroundStyle(Theme.textDim).help(tall ? "Shrink" : "Show all")
+                        .buttonStyle(ActionButtonStyle(tier: .icon)).help(tall ? "Shrink" : "Show all")
                     }
                 }
                 .padding(.horizontal, 10).padding(.vertical, 6)
@@ -333,12 +333,12 @@ struct InlineHTMLCard: View {
                               onPick: onPick)
                     .frame(height: CGFloat(height))
             } else {
-                Text("This page is no longer available.").uiFont(.caption).foregroundStyle(Theme.textDim).padding(12)
+                Text("This page is no longer available.").dsFont(.meta).foregroundStyle(Theme.textDim).padding(12)
             }
         }
-        .background(Theme.column, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .background(Theme.column, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg))
     }
 }
 
@@ -357,15 +357,15 @@ struct InboxHTMLCard: View {
                 .frame(height: tall ? natural : min(natural, Self.cap))
             if natural > Self.cap {
                 Button { withAnimation(Theme.snappy) { tall.toggle() } } label: {
-                    Text(tall ? "Show less" : "Show all").uiFont(size: 10).foregroundStyle(Theme.textDim)
+                    Text(tall ? "Show less" : "Show all").dsFont(.micro).foregroundStyle(Theme.textDim)
                         .frame(maxWidth: .infinity).padding(.vertical, 4)
                 }
                 .buttonStyle(.plain)
             }
         }
-        .background(Theme.column, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .background(Theme.column, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg))
     }
 }
 
@@ -374,7 +374,7 @@ struct PlainHTMLView: NSViewRepresentable {
     var key: String
     /// Wrap with the app's theme (Inbox pages) instead of leaving the page's own styling.
     var themed = false
-    var palette: ThemePalette = .classic
+    var palette: ThemePalette = .mapleWarmDark
     /// The page's content height after it loads.
     var onHeight: (CGFloat) -> Void = { _ in }
     /// A part of the page was ⌘-clicked. With it the page gets the picker; without it, none.

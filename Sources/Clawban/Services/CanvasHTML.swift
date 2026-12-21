@@ -8,10 +8,10 @@ enum CanvasHTML {
         + "img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'"
 
     /// The full document the web view loads.
-    static func document(for html: String, palette: ThemePalette = .classic) -> String {
+    static func document(for html: String, palette: ThemePalette = .mapleWarmDark) -> String {
         inject("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
             + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-            + "<style id=\"clawban-theme\">\(css(for: palette))</style><script id=\"clawban-runtime\">\(runtime)</script>"
+            + "<style id=\"clawban-theme\">\(css(for: palette))</style><script id=\"clawban-runtime\">\(runtime(for: palette))</script>"
             + "<script id=\"clawban-readable\">\(readabilityGuard)</script>", into: html)
     }
 
@@ -22,7 +22,7 @@ enum CanvasHTML {
 
     /// A page an agent drew for an Inbox item: the app's active theme (its `.card`, `.grid`, `.badge` classes) and the
     /// network block, tightened for the small tray. No runtime, no board data.
-    static func inboxDocument(for html: String, palette: ThemePalette = .classic) -> String {
+    static func inboxDocument(for html: String, palette: ThemePalette = .mapleWarmDark) -> String {
         inject("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
             + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             + "<style id=\"clawban-theme\">\(css(for: palette))body{padding:8px 10px 10px;max-width:none}</style>"
@@ -44,7 +44,23 @@ enum CanvasHTML {
         return "<!doctype html><html><head>\(head)</head><body>\(html)</body></html>"
     }
 
-    static var css: String { css(for: .classic) }
+    static var css: String { css(for: .mapleWarmDark) }
+
+    /// 8-color chart series palette derived strictly from validated `ThemeColor.cssString` values on `ThemePalette`
+    /// (never raw custom theme strings) so malformed custom themes cannot inject CSS or script into canvases.
+    static func chartPalette(for p: ThemePalette) -> [String] {
+        let warmMix = p.amberColor.blended(with: p.redColor, by: 0.45)
+        return [
+            p.blueColor,
+            p.greenColor,
+            p.amberColor,
+            p.purpleColor,
+            p.cyanColor,
+            p.redColor,
+            p.indigoColor,
+            warmMix,
+        ].map(\.cssString)
+    }
 
     static func css(for p: ThemePalette) -> String {
         let scheme = p.isDark ? "dark" : "light"
@@ -54,7 +70,7 @@ enum CanvasHTML {
         return """
         :root{color-scheme:\(scheme);--bg:\(p.columnColor.cssString);--panel:\(p.cardColor.cssString);--panel2:\(p.cardHoverColor.cssString);--line:\(p.hairlineColor.cssString);--line2:\(p.hairlineStrongColor.cssString);
         --text:\(p.textColor.cssString);--dim:\(p.textDimColor.cssString);--faint:\(p.textFaintColor.cssString);
-        --accent:\(p.accentColor.cssString);--blue:\(p.blueColor.cssString);--indigo:\(p.indigoColor.cssString);--amber:\(p.amberColor.cssString);--green:\(p.greenColor.cssString);--purple:\(p.purpleColor.cssString);--red:\(p.redColor.cssString);--cyan:\(p.cyanColor.cssString);
+        --accent:\(p.accentColor.cssString);--blue:\(p.blueColor.cssString);--indigo:\(p.indigoColor.cssString);--amber:\(p.amberColor.cssString);--amber-text:\(p.amberTextColor.cssString);--green:\(p.greenColor.cssString);--purple:\(p.purpleColor.cssString);--red:\(p.redColor.cssString);--red-text:\(p.redTextColor.cssString);--cyan:\(p.cyanColor.cssString);
         --subtle:\(subtle);--code-bg:\(p.codeBackgroundColor.cssString);
         --font:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;--mono:ui-monospace,"SF Mono",Menlo,monospace}
         *{box-sizing:border-box}
@@ -65,20 +81,20 @@ enum CanvasHTML {
         p{margin:0 0 10px}a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
         code,pre{font-family:var(--mono);font-size:12px}code{background:var(--subtle);padding:1px 5px;border-radius:4px}
         pre{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;overflow:auto}
-        .dim{color:var(--dim)}.faint{color:var(--faint)}.mono{font-family:var(--mono)}
+        .dim{color:var(--dim)}.faint{color:var(--faint)}.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
         .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
         .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-        .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
-        .kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
-        .kpi .v{font-size:26px;font-weight:650;line-height:1.1}.kpi .l{font-size:11px;color:var(--dim);margin-top:4px}
-        .badge{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:5px;background:var(--subtle);color:var(--dim);border:1px solid var(--line)}
+        .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+        .kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px 14px;font-variant-numeric:tabular-nums}
+        .kpi .v{font-size:26px;font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums}.kpi .l{font-size:11px;color:var(--dim);margin-top:4px}
+        .badge{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:4px;background:var(--subtle);color:var(--dim);border:1px solid var(--line)}
         .badge.green,.ok{color:var(--green);background:rgba(77,204,133,.12);border-color:rgba(77,204,133,.3)}
-        .badge.amber,.warn{color:var(--amber);background:rgba(250,184,56,.12);border-color:rgba(250,184,56,.3)}
-        .badge.red,.bad{color:var(--red);background:rgba(245,97,97,.12);border-color:rgba(245,97,97,.3)}
+        .badge.amber,.warn{color:var(--amber-text);background:rgba(250,184,56,.12);border-color:rgba(250,184,56,.3)}
+        .badge.red,.bad{color:var(--red-text);background:rgba(245,97,97,.12);border-color:rgba(245,97,97,.3)}
         .badge.blue{color:var(--blue);background:rgba(92,133,255,.14);border-color:rgba(92,133,255,.3)}
         .badge.purple{color:var(--purple);background:rgba(179,122,250,.14);border-color:rgba(179,122,250,.3)}
         .bar{height:6px;border-radius:3px;background:\(barBg);overflow:hidden}.bar>i{display:block;height:100%;background:var(--green)}
-        table{width:100%;border-collapse:collapse;font-size:12.5px}th{text-align:left;font-weight:600;color:var(--dim);font-size:11px;padding:6px 8px;border-bottom:1px solid var(--line2)}
+        table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}th{text-align:left;font-weight:600;color:var(--dim);font-size:11px;padding:6px 8px;border-bottom:1px solid var(--line2)}
         td{padding:6px 8px;border-bottom:1px solid var(--line)}tr:last-child td{border-bottom:0}
         .callout{border-left:3px solid var(--accent);background:var(--subtle);padding:8px 12px;border-radius:0 8px 8px 0;margin:10px 0}
         .callout.warn{border-color:var(--amber);background:rgba(250,184,56,.08);color:var(--text)}.callout.bad{border-color:var(--red);background:rgba(245,97,97,.08);color:var(--text)}
@@ -94,7 +110,7 @@ enum CanvasHTML {
         html.cb-busy::before{opacity:1;transition-delay:.35s}
         @keyframes cb-bar{from{background-position:-40% 0}to{background-position:140% 0}}
         @media (prefers-reduced-motion:reduce){.cb-skel::after,html::before{animation:none}}
-        .cb-tip{position:absolute;pointer-events:none;z-index:5;min-width:110px;padding:6px 9px;border-radius:7px;background:var(--panel2);border:1px solid var(--line2);box-shadow:0 4px 14px rgba(0,0,0,.25);font-size:11.5px;line-height:1.45;color:var(--text);white-space:nowrap}
+        .cb-tip{position:absolute;pointer-events:none;z-index:5;min-width:110px;padding:6px 9px;border-radius:6px;background:var(--panel2);border:1px solid var(--line2);box-shadow:0 4px 14px rgba(0,0,0,.25);font-size:11.5px;line-height:1.45;color:var(--text);white-space:nowrap}
         .cb-tip b{display:block;font-weight:600;color:var(--dim);margin-bottom:2px}.cb-tip div{display:flex;align-items:center;gap:6px}.cb-tip i{width:8px;height:8px;border-radius:2px;flex:none}.cb-tip span{margin-left:auto;padding-left:12px;font-variant-numeric:tabular-nums;font-weight:600}
         """
     }
@@ -123,14 +139,18 @@ enum CanvasHTML {
     })();
     """#
 
-    static let runtime = #"""
+    static var runtime: String { runtime(for: .mapleWarmDark) }
+
+    static func runtime(for palette: ThemePalette) -> String {
+        let palLiteral = chartPalette(for: palette).map { "'\($0)'" }.joined(separator: ",")
+        return #"""
     (function(){
     var post=function(m){try{window.webkit.messageHandlers.clawban.postMessage(m)}catch(e){}};
     var pending={},seq=0,listeners=[],refreshers=[];
     // A thin bar across the top while any query is out (after a short delay, so cached answers don't flash it).
     var busy=function(){document.documentElement.classList.toggle('cb-busy',Object.keys(pending).length>0)};
     var skel=function(t,h){t.innerHTML='<div class="cb-skel" style="--h:'+(h||120)+'px"></div>'};
-    var PAL=['#5C85FF','#4DCC85','#FAB838','#B37AFA','#40C7E0','#F56161','#6B73F2','#E0A458'];
+    var PAL=[\#(palLiteral)];
     var esc=function(s){return String(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
     var num=function(n){n=+n;if(!isFinite(n))return'–';var a=Math.abs(n);if(a>=1e9)return(n/1e9).toFixed(1)+'B';if(a>=1e6)return(n/1e6).toFixed(1)+'M';if(a>=1e4)return(n/1e3).toFixed(1)+'k';return a>=100?String(Math.round(n)):String(+n.toFixed(2))};
     var timeFmt=function(t){var d=new Date(t);return d.getHours()+':'+('0'+d.getMinutes()).slice(-2)};
@@ -210,4 +230,5 @@ enum CanvasHTML {
     \#(CanvasFlow.script)
     })();
     """#
+    }
 }
