@@ -106,6 +106,33 @@ struct AgentChatPane: View {
         VStack(spacing: 0) {
             header
             Rectangle().fill(Theme.hairline).frame(height: 1)
+            if let loop = agent.loopState, loop.showsBadge {
+                let tint = loop.isPaused ? Theme.red : Theme.amber
+                HStack(spacing: 8) {
+                    Label(loop.badgeLabel, systemImage: loop.kind.symbol)
+                        .uiFont(size: 11, weight: .semibold)
+                        .foregroundStyle(tint)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(tint.opacity(0.15), in: Capsule())
+                    if let summary = loop.summary, !summary.isEmpty {
+                        Text(summary)
+                            .uiFont(size: 11.5)
+                            .foregroundStyle(Theme.textDim)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Button("Reset Loop & Resume") {
+                        CardLoopGuard.reset(cardID: card.id, in: store, reason: "Reset from Agent Chat")
+                    }
+                    .buttonStyle(CardButtonStyle(tint: tint, prominent: true))
+                    .accessibilityLabel("Reset Loop & Resume")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(tint.opacity(0.08))
+                Rectangle().fill(tint.opacity(0.25)).frame(height: 1)
+            }
             MateConversation(board: board, chat: chat, who: "agent", agentCard: card)
                 .id(agent.threadID)
                 .frame(maxWidth: ShippingYardView.readableWidth)

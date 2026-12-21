@@ -728,8 +728,9 @@ final class AgentMonitor {
     func userMessaged(cardID: UUID, message: String) async {
         guard let agent = store.card(cardID)?.agent else { return }
         bumpRefreshGeneration(for: cardID)
+        CardLoopGuard.reset(cardID: cardID, in: store, reason: "Human replied in Clawban", at: now())
         if agent.effectiveRuntime == .rex {
-            var updated = agent
+            var updated = store.card(cardID)?.agent ?? agent
             updated.status = .running
             updated.pendingRequestCount = 0
             updated.waitingRequest = nil
@@ -1627,6 +1628,7 @@ final class AgentMonitor {
                   let bi = store.boardIndex(for: card.boardID) else { continue }
             let board = store.storage.boards[bi]
             guard !board.isCompleted, CardAutomationGate.allows(.nudge, on: card),
+                  !agent.isLoopPaused,
                   let mate = MateNotifications.mateThread(for: card, board: board, agent: agent) else { continue }
             let coverage: Nudger.InboxCoverage
             if let existing = coverageByBoard[board.id] {
@@ -1791,6 +1793,10 @@ final class AgentMonitor {
         // A running thread's update time moves on every poll; that alone isn't worth rewriting the store (and
         // redrawing everything that reads it) every few seconds.
         if agent != old && !Self.onlyUpdateTimeDrifted(agent, old) { store.setAgent(agent, for: cardID) }
+        if agent.status == .failed {
+            recordAgentFailureLoop(cardID: cardID, agent: agent, at: now())
+            if let fresh = store.card(cardID)?.agent { agent = fresh }
+        }
         if var c = store.card(cardID), c.titleFollowsThread == true,
            let title = Self.followedTitle(cardTitle: c.title, lastThreadTitle: old.threadTitle, threadTitle: snap.title) {
             c.title = title
@@ -1991,14 +1997,19 @@ final class AgentMonitor {
                     if anyLinearTitleSync { store.onLocalLinearChange?() }
                 }
                 for action in postActions {
+                    var latestAgent = action.agent
+                    if latestAgent.status == .failed {
+                        recordAgentFailureLoop(cardID: action.card.id, agent: latestAgent, at: now())
+                        if let fresh = store.card(action.card.id)?.agent { latestAgent = fresh }
+                    }
                     if !action.newPRs.isEmpty {
                         let prs = prs
                         let urls = action.newPRs
                         Task { await prs.refresh(urls, force: true) }
                         labeler.labelNew(cardID: action.card.id, urls: urls)
                     }
-                    transitions(card: action.card, old: action.old, new: action.agent)
-                    notifyChanges(card: store.card(action.card.id) ?? action.card, agent: action.agent,
+                    transitions(card: action.card, old: action.old, new: latestAgent)
+                    notifyChanges(card: store.card(action.card.id) ?? action.card, agent: latestAgent,
                                   newFailure: action.newFailure)
                     await retitleIfDue(cardID: action.card.id)
                 }
@@ -2204,6 +2215,10 @@ final class AgentMonitor {
 
         if agent != old && !Self.onlyUpdateTimeDrifted(agent, old) {
             store.setAgent(agent, for: card.id)
+        }
+        if agent.status == .failed {
+            recordAgentFailureLoop(cardID: card.id, agent: agent, at: now())
+            if let fresh = store.card(card.id)?.agent { agent = fresh }
         }
         let newPRs = agent.pullRequests.filter { !old.pullRequests.contains($0) }.map(\.url)
         return (card, old, agent, newPRs, newFailure)
@@ -2478,10 +2493,12 @@ final class AgentMonitor {
                 if !PRTransition.isReady(new) { readySince[new.url] = nil }
                 readyAnnounced.saw(new)
                 let card = store.cardWithPR(new.url)
-                reportPRChanges(old: old, new: new, card: card, watchedPairs: watchedPairs)
+                updateLoopGuardForPR(new, card: card, at: t)
+                let freshCard = card.flatMap { store.card($0.id) } ?? card
+                reportPRChanges(old: old, new: new, card: freshCard, watchedPairs: watchedPairs)
                 rexTransitions.append(contentsOf: syncRexPRState(from: new, notifyImmediately: false))
                 guard let transition = PRTransition.between(old: old, new: new, baseline: startupPRs.contains(new.url)),
-                      let card, let agent = card.agent else { continue }
+                      let card = freshCard, let agent = card.agent else { continue }
                 let ref = agent.pullRequests.first { $0.url == new.url } ?? PullRequestRef(number: new.number, url: new.url)
                 let event: MateEvent
                 switch transition {
@@ -2507,14 +2524,17 @@ final class AgentMonitor {
     /// Hands-off cards keep the captain out, but the user is still told.
     func prDetailsChanged(old: PRDetails?, new: PRDetails) {
         HangWatchdog.mark("AgentMonitor.prDetailsChanged")
-        prChangedAt[new.url] = now()
+        let t = now()
+        prChangedAt[new.url] = t
         if !PRTransition.isReady(new) { readySince[new.url] = nil }
         readyAnnounced.saw(new)
         let card = store.cardWithPR(new.url)
-        reportPRChanges(old: old, new: new, card: card, watchedPairs: nil)
+        updateLoopGuardForPR(new, card: card, at: t)
+        let freshCard = card.flatMap { store.card($0.id) } ?? card
+        reportPRChanges(old: old, new: new, card: freshCard, watchedPairs: nil)
         _ = syncRexPRState(from: new, notifyImmediately: true)
         guard let transition = PRTransition.between(old: old, new: new, baseline: startupPRs.contains(new.url)),
-              let card, let agent = card.agent else { return }
+              let card = freshCard, let agent = card.agent else { return }
         let ref = agent.pullRequests.first { $0.url == new.url } ?? PullRequestRef(number: new.number, url: new.url)
         let event: MateEvent
         switch transition {
@@ -2605,9 +2625,11 @@ final class AgentMonitor {
         for card in store.cardsWithAgents {
             guard let agent = card.agent, agent.effectiveRuntime == .t3 else { continue }
             let board = store.boardIndex(for: card.boardID).map { store.storage.boards[$0] }
-            // Cards whose agent nobody is told about are still read when the Inbox asks something about them.
+            // Cards whose agent nobody is told about are still read when the Inbox asks something about them
+            // or when a per-card loop circuit breaker is tracking bounces on the card.
             guard MateNotifications.mateThread(for: card, board: board, agent: agent) != nil
-                    || openAskCardsByBoard[card.boardID]?.contains(card.id) == true else { continue }
+                    || openAskCardsByBoard[card.boardID]?.contains(card.id) == true
+                    || agent.loopState != nil else { continue }
             targets[agent.threadID] = card
         }
         guard !targets.isEmpty else { return }
@@ -2618,7 +2640,72 @@ final class AgentMonitor {
         for (thread, message) in fresh.sorted(by: { $0.key < $1.key }) {
             guard let target = targets[thread] else { continue }
             if let answered = answeredAt[thread], at.timeIntervalSince(answered) < 120 { continue }
+            CardLoopGuard.reset(cardID: target.id, in: store, reason: "Human replied in T3", at: at)
             tellUserMessaged(store.card(target.id) ?? target, message.text, via: "T3")
+        }
+    }
+
+    // MARK: Per-card loop circuit breaker
+
+    /// Records a distinct failed agent run into `CardLoopGuard`. Repeated polls of the same failure keep
+    /// the same `failedAt` timestamp and normalized signature, so they deduplicate to 1.
+    private func recordAgentFailureLoop(cardID: UUID, agent: CardAgent, at date: Date) {
+        guard agent.status == .failed, !agent.isSettled else { return }
+        let failedEpoch = Int((agent.failedAt ?? agent.updatedAt ?? date).timeIntervalSince1970)
+        let runID = "agent:\(agent.threadID)|\(failedEpoch)"
+        let failureText = agent.failure ?? T3Failures.genericMessage
+        CardLoopGuard.recordFailure(
+            cardID: cardID,
+            runOrHeadID: runID,
+            failureText: failureText,
+            defaultKind: .steerLoop,
+            summary: T3Failures.summary(agent.failure),
+            in: store,
+            now: date
+        )
+    }
+
+    /// Updates `CardLoopGuard` from a PR's latest check rollup state:
+    /// - `PRChecks.passing` resets the loop cleanly (independent of draft/review readiness in `PRTransition.isReady`),
+    ///   provided no other open PR on the card is currently failing.
+    /// - `PRChecks.failing` records a distinct attempt keyed by `(prURL, headSHA)`, so repeated polls of the
+    ///   same failing commit count once while 3 distinct failing commits auto-pause automated steering.
+    private func updateLoopGuardForPR(_ new: PRDetails, card: Card?, at date: Date) {
+        guard let card, let agent = card.agent else { return }
+        let state = new.state.lowercased()
+        guard state == "open" else {
+            if state == "merged", agent.loopState?.kind == .ciLoop {
+                CardLoopGuard.reset(cardID: card.id, in: store, reason: "PR #\(new.number) merged", at: date)
+            }
+            return
+        }
+        switch new.checks {
+        case .passing:
+            let anotherOpenPRFailing = agent.pullRequests.contains { ref in
+                ref.url != new.url && PRLogic.isFailing(ref, prs.details(ref.url))
+            }
+            if !anotherOpenPRFailing, agent.loopState != nil {
+                CardLoopGuard.reset(cardID: card.id, in: store, reason: "PR #\(new.number) checks passing", at: date)
+            }
+        case .failing:
+            let headID = new.headSHA.flatMap { $0.isEmpty ? nil : $0 }
+                ?? new.headRefName.flatMap { $0.isEmpty ? nil : $0 }
+                ?? "pr-\(new.number)"
+            let runOrHeadID = "pr:\(new.url)|\(headID)"
+            let shortSHA = new.headSHA.map { " (\($0.prefix(7)))" } ?? ""
+            let summary = "PR #\(new.number) checks failing\(shortSHA)"
+            let failureText = "PR #\(new.number) CI checks failing: \(new.title)"
+            CardLoopGuard.recordFailure(
+                cardID: card.id,
+                runOrHeadID: runOrHeadID,
+                failureText: failureText,
+                defaultKind: .ciLoop,
+                summary: summary,
+                in: store,
+                now: date
+            )
+        case .pending, .none:
+            break
         }
     }
 

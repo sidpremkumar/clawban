@@ -26,6 +26,35 @@ enum DemoData {
         }
         let pr = { (n: Int, s: String) in PullRequestRef(number: n, url: "https://github.com/demo/trailhead/pull/\(n)", state: s) }
 
+        let trl15LoopInboxID = "ib-loop15"
+        var trl15Agent = agent(.completed, ago: 2400, prs: [pr(36, "open"), pr(35, "open"), pr(34, "open"), pr(32, "merged")])
+        trl15Agent.loopState = CardLoopState(
+            kind: .ciLoop,
+            bounceCount: 3,
+            seenAttemptKeys: [
+                "pr:https://github.com/demo/trailhead/pull/34|c01a2b3|pr #34 ci checks failing: search: filter by distance and difficulty",
+                "pr:https://github.com/demo/trailhead/pull/34|d04e5f6|pr #34 ci checks failing: search: filter by distance and difficulty",
+                "pr:https://github.com/demo/trailhead/pull/34|e07a8b9|pr #34 ci checks failing: search: filter by distance and difficulty",
+            ],
+            lastFailureSignature: "pr #34 ci checks failing: search: filter by distance and difficulty",
+            pausedAt: .now.addingTimeInterval(-420),
+            inboxItemID: trl15LoopInboxID,
+            summary: "PR #34 failed CI checks across 3 distinct commits (ios-tests)"
+        )
+        let trl15Card = card("Trail search with filters and saved queries", .review, id: 15, priority: .high,
+                             labels: ["feature", "large"], agent: trl15Agent)
+        project.inbox = [
+            InboxItem(
+                id: trl15LoopInboxID,
+                kind: .action,
+                summary: "Loop paused: TRL-15 — Loop paused · 3x CI",
+                detail: "Automated steering and nudges are paused for \(DeepLink.card(trl15Card.id).markdown) after **3** distinct failed CI attempts (`ci_loop`).\n\nLatest failure: PR #34 failed CI checks across 3 distinct commits (ios-tests)\n\nOpen the card to fix the blocker and click **Reset Loop & Resume** (or send with `reset_loop: true`).",
+                cardID: trl15Card.id,
+                createdAt: .now.addingTimeInterval(-420),
+                reviewedAt: .now.addingTimeInterval(-420)
+            )
+        ]
+
         var chores = Board(name: "Chores", symbol: "house", columns: Board.personalColumns())
         let cc = chores.columns.map(\.id)
         chores.sortOrder = 0
@@ -52,8 +81,7 @@ enum DemoData {
                      }()),
                 card("Trail page with an elevation chart", .review, id: 4, priority: .medium, labels: ["feature"],
                      agent: agent(.completed, ago: 900, prs: [pr(31, "open")])),
-                card("Trail search with filters and saved queries", .review, id: 15, priority: .high, labels: ["feature", "large"],
-                     agent: agent(.completed, ago: 2400, prs: [pr(36, "open"), pr(35, "open"), pr(34, "open"), pr(32, "merged")])),
+                trl15Card,
                 card("Save trails to a wishlist", .review, id: 8, labels: ["feature"], due: -1,
                      agent: agent(.failed, ago: 1200)),
                 card("Fix map tiles flickering on zoom", .done, id: 6, priority: .urgent, labels: ["bug"],
@@ -83,7 +111,9 @@ enum DemoData {
             // The captain panel on a staged board chat, without missions. Add `-demo-full` for the Shipping Yard.
             store.setMate(MateLink(threadID: mateThreadID), for: project.id)
             store.updateMatePanel(for: project.id) {
-                $0.isOpen = true; $0.tab = .chat; $0.fullView = args.contains("-demo-full")
+                $0.isOpen = true
+                $0.tab = args.contains("-demo-inbox") ? .inbox : .chat
+                $0.fullView = args.contains("-demo-full")
             }
         }
         if args.contains("-demo-obligations") { addObligations(to: store, boardID: project.id) }
@@ -1127,6 +1157,8 @@ enum DemoWindowSnapshot {
         let path = args[i + 1]
         let triggerContinue = args.contains("-demo-continue-wave")
         let triggerApproveAmendment = args.contains("-demo-approve-amendment")
+        let selectCardIdentifier = args.firstIndex(of: "-demo-select-card").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+        let triggerResetLoop = args.contains("-demo-reset-loop")
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
             if triggerContinue, let boardID = store.selectedBoardID,
@@ -1137,6 +1169,18 @@ enum DemoWindowSnapshot {
                let mission = store.board(boardID)?.allMissions.first(where: { $0.phase == .build }),
                let pendingSeq = mission.pendingAmendments.first?.seq {
                 _ = store.resolveMissionAmendment(pendingSeq, approved: true, missionID: mission.id, boardID: boardID)
+            }
+            if let ident = selectCardIdentifier,
+               let card = store.data.cards.first(where: { $0.linear?.identifier == ident }) {
+                store.selectedBoardID = card.boardID
+                store.selectedCardID = card.id
+                if triggerResetLoop {
+                    try? await Task.sleep(for: .milliseconds(600))
+                    CardLoopGuard.reset(cardID: card.id, in: store, reason: "Reset from Card Detail")
+                    if args.contains("-demo-inbox") {
+                        store.selectedCardID = nil
+                    }
+                }
             }
             try? await Task.sleep(for: .seconds(1.0))
             guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width >= 600 }),
@@ -1158,6 +1202,70 @@ enum DemoWindowSnapshot {
             ) else { return }
             rep.size = bounds.size
             contentView.cacheDisplay(in: bounds, to: rep)
+            // Composite any visible child popover (e.g. CardDetailView) onto the main window bitmap.
+            func findHostingView(in root: NSView) -> NSView? {
+                if NSStringFromClass(type(of: root)).contains("Hosting") { return root }
+                for sub in root.subviews {
+                    if let hit = findHostingView(in: sub) { return hit }
+                }
+                return nil
+            }
+            let childWindows = (window.childWindows ?? []).filter { $0.isVisible && $0.contentView != nil }
+            if !childWindows.isEmpty, let ctx = NSGraphicsContext(bitmapImageRep: rep) {
+                let mainOrigin = window.convertPoint(toScreen: .zero)
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = ctx
+                for child in childWindows {
+                    guard let childView = child.contentView else { continue }
+                    childView.layoutSubtreeIfNeeded()
+                    let renderView = findHostingView(in: childView) ?? childView
+                    renderView.layoutSubtreeIfNeeded()
+                    let cb = renderView.bounds
+                    guard cb.width > 1, cb.height > 1,
+                          let childRep = NSBitmapImageRep(
+                            bitmapDataPlanes: nil,
+                            pixelsWide: Int(cb.width) * scale,
+                            pixelsHigh: Int(cb.height) * scale,
+                            bitsPerSample: 8,
+                            samplesPerPixel: 4,
+                            hasAlpha: true,
+                            isPlanar: false,
+                            colorSpaceName: .deviceRGB,
+                            bytesPerRow: 0,
+                            bitsPerPixel: 0
+                          ) else { continue }
+                    childRep.size = cb.size
+                    renderView.cacheDisplay(in: cb, to: childRep)
+                    let isDark = ThemeStore.shared.colorScheme == .dark
+                        || window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                    let bgColor = isDark
+                        ? NSColor(red: 0.14, green: 0.12, blue: 0.21, alpha: 0.98)
+                        : NSColor(white: 0.98, alpha: 0.98)
+                    let borderColor = isDark
+                        ? NSColor(white: 1.0, alpha: 0.18)
+                        : NSColor(white: 0.0, alpha: 0.14)
+                    let bottomLeftInView = NSPoint(x: 0, y: renderView.isFlipped ? cb.height : 0)
+                    let viewInWindow = renderView.convert(bottomLeftInView, to: nil)
+                    let childOrigin = child.convertPoint(toScreen: viewInWindow)
+                    let destRect = NSRect(
+                        x: childOrigin.x - mainOrigin.x,
+                        y: childOrigin.y - mainOrigin.y,
+                        width: cb.width,
+                        height: cb.height
+                    )
+                    let clipPath = NSBezierPath(roundedRect: destRect, xRadius: 10, yRadius: 10)
+                    NSGraphicsContext.saveGraphicsState()
+                    clipPath.addClip()
+                    bgColor.setFill()
+                    clipPath.fill()
+                    childRep.draw(in: destRect)
+                    NSGraphicsContext.restoreGraphicsState()
+                    borderColor.setStroke()
+                    clipPath.lineWidth = 1
+                    clipPath.stroke()
+                }
+                NSGraphicsContext.restoreGraphicsState()
+            }
             if let png = rep.representation(using: .png, properties: [:]) {
                 let url = URL(fileURLWithPath: path)
                 try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

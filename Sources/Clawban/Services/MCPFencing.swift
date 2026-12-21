@@ -115,6 +115,7 @@ enum MCPFencing {
         "inbox",
         "checks",
         "review",
+        "loop_state",
     ]
 
     /// Formats `summary` + serialized JSON `data` for MCP `result.text`, fencing ONLY untrusted external prose

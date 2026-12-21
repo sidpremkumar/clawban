@@ -1171,7 +1171,9 @@ final class ToolRouter {
             tool("clawban_send_to_agent",
                  "Send a message to the T3 agent working on a card: give feedback or ask for changes. Refused while the "
                  + "agent waits on the user's answer to its question: ask the user, then pass their answer on with "
-                 + "clawban_answer_agent. Errors if the card has no agent. Refused on hands-off cards.",
+                 + "clawban_answer_agent. Errors if the card has no agent. Refused on hands-off cards, and refused for "
+                 + "automated captain/minion calls when the card's loop circuit breaker is paused unless `reset_loop: true` "
+                 + "is passed.",
                  ["card": cardArg, "board": str("Optional board to narrow the card lookup."),
                   "message": str("The message to send to the agent's thread."),
                   "deliver": enumStr(["queue", "now", "interrupt"], "queue (default): the message waits for the agent's "
@@ -1181,7 +1183,10 @@ final class ToolRouter {
                                      + "ahead of anything else queued. Use now when waiting would do harm and the agent should "
                                      + "adjust as it goes; use interrupt when the current turn must not go on at all (it is "
                                      + "about to publish, push, merge or delete, or is working on the wrong thing), or when a "
-                                     + "steer didn't take. Otherwise queue.")],
+                                     + "steer didn't take. Otherwise queue."),
+                  "reset_loop": ["type": "boolean", "description": "Reset a tripped per-card CI/retry loop circuit breaker "
+                                 + "(and resolve its linked Inbox item) before sending. Required for automated captain/minion "
+                                 + "calls once a card is loop-paused."]],
                  required: ["card", "message"]),
             tool("clawban_read_agent",
                  "Read the T3 agent on a card: status, whether it needs input, branch, PRs, and its last messages "
@@ -1453,6 +1458,19 @@ final class ToolRouter {
             if let failure = a.failure {
                 ad["failure"] = failure
                 ad["suggested_fix"] = T3Failures.suggestedFix(failure, branch: a.branch)
+            }
+            if let loop = a.loopState {
+                var ld: [String: Any] = [
+                    "kind": loop.kind.rawValue,
+                    "bounce_count": loop.bounceCount,
+                    "is_paused": loop.isPaused,
+                    "badge": loop.badgeLabel,
+                ]
+                if let sig = loop.lastFailureSignature { ld["last_failure_signature"] = sig }
+                if let pausedAt = loop.pausedAt { ld["paused_at"] = Self.isoFormatter.string(from: pausedAt) }
+                if let inboxID = loop.inboxItemID { ld["inbox_item_id"] = inboxID }
+                if let summary = loop.summary { ld["summary"] = summary }
+                ad["loop_state"] = ld
             }
             if !a.pullRequests.isEmpty {
                 ad["pull_requests"] = a.pullRequests.map(pullRequestInfo)
@@ -3207,6 +3225,13 @@ final class ToolRouter {
         guard let message = (args["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !message.isEmpty else {
             throw ToolError("Missing `message`.")
         }
+        let resetLoop = (args["reset_loop"] as? Bool) == true
+        let isAutomated = caller.role == .mate || caller.role == .minion
+        if resetLoop {
+            CardLoopGuard.reset(cardID: card.id, in: store, reason: "Reset via clawban_send_to_agent (reset_loop: true)")
+        } else if isAutomated, let paused = (store.card(card.id) ?? card).agent?.loopState, paused.isPaused {
+            throw ToolError(CardLoopGuard.pausedErrorMessage(card: card, state: paused))
+        }
         if agent.effectiveRuntime == .rex {
             if (args["deliver"] as? String) == "now" {
                 let errData: [String: Any] = ["error": "unsupported_on_rex", "hint": "omit deliver or use default"]
@@ -3216,6 +3241,10 @@ final class ToolRouter {
             if agent.needsInput || agent.status == .waiting {
                 throw ToolError("The Rex agent on \"\(card.title)\" is waiting for the user's answer in Rex. Don't answer or steer it. "
                                 + DeepLink.card(card.id).markdown)
+            }
+            if isAutomated && !resetLoop, let liveCard = store.card(card.id),
+               let paused = liveCard.agent?.loopState, paused.isPaused {
+                throw ToolError(CardLoopGuard.pausedErrorMessage(card: liveCard, state: paused))
             }
             do {
                 if let rexSend {
@@ -3247,6 +3276,11 @@ final class ToolRouter {
                             + "take messages now. Read the question with clawban_read_agent, ask the user it with your "
                             + "question tool (same questions and options), then pass on exactly what they answer with "
                             + "clawban_answer_agent. Never answer it yourself. " + DeepLink.card(card.id).markdown)
+        }
+        // TOCTOU guard: recheck live loopState AFTER the async T3 conversation lookup, immediately before sending.
+        if isAutomated && !resetLoop, let liveCard = store.card(card.id),
+           let paused = liveCard.agent?.loopState, paused.isPaused {
+            throw ToolError(CardLoopGuard.pausedErrorMessage(card: liveCard, state: paused))
         }
         var how = ""
         if (args["deliver"] as? String) == "interrupt" {

@@ -1099,9 +1099,14 @@ final class AppStore {
         board(card.boardID)?.hasFailedAgent(card) ?? false
     }
 
-    /// The card waits on the user: its agent failed or needs input, or it's the user's turn.
+    /// The card's loop circuit breaker is paused (see `Board.hasLoopPausedAgent(_:)`).
+    func hasLoopPausedAgent(_ card: Card) -> Bool {
+        board(card.boardID)?.hasLoopPausedAgent(card) ?? false
+    }
+
+    /// The card waits on the user: its agent failed, is loop-paused, needs input, or it's the user's turn.
     func needsUser(_ card: Card) -> Bool {
-        hasFailedAgent(card) || card.agent?.needsInput == true || awaitsUser(card)
+        hasFailedAgent(card) || hasLoopPausedAgent(card) || card.agent?.needsInput == true || awaitsUser(card)
     }
 
     /// The card's agent is done and has an open PR waiting on review or merge: not working, not needing input,
@@ -1128,7 +1133,7 @@ final class AppStore {
             guard let a = c.agent else { continue }
             let isOpenOnBoard = closedColumnIDsByBoard[c.boardID].map { !$0.contains(c.columnID) } ?? false
             let inFlight = a.isWorking
-                || (isOpenOnBoard && a.hasFailed)
+                || (isOpenOnBoard && (a.hasFailed || a.isLoopPaused))
                 || a.needsInput
                 || (isOpenOnBoard && a.finishedAwaitingUser)
                 || (isOpenOnBoard && a.hasOpenPR && !a.isWorking && !a.needsInput && !a.isSettled)
@@ -1161,7 +1166,7 @@ final class AppStore {
     /// `agentGroup` with the card's board already looked up.
     func agentGroup(_ card: Card, on board: Board?) -> AgentGroup? {
         guard let a = card.agent else { return nil }
-        if board?.hasFailedAgent(card) ?? false { return .failed }
+        if (board?.hasFailedAgent(card) ?? false) || (board?.hasLoopPausedAgent(card) ?? false) { return .failed }
         if a.needsInput { return .needsInput }
         if board?.awaitsUser(card) ?? false { return .yourTurn }
         if isToReview(card, on: board) { return .toReview }
@@ -1190,7 +1195,7 @@ final class AppStore {
             let card = storage.cards[ci]
             guard let a = card.agent else { continue }
             let isOpenOnBoard = closedColumnIDsByBoard[card.boardID].map { !$0.contains(card.columnID) } ?? false
-            let hasFailed = isOpenOnBoard && a.hasFailed
+            let hasFailed = isOpenOnBoard && (a.hasFailed || a.isLoopPaused)
             let awaits = isOpenOnBoard && a.finishedAwaitingUser
             let toReview = isOpenOnBoard && a.hasOpenPR && !a.isWorking && !a.needsInput && !a.isSettled
             if !hasFailed && !a.needsInput && !awaits && !toReview && !a.status.isActive && !a.isBackgroundWorking
@@ -1245,7 +1250,7 @@ final class AppStore {
             guard let a = card.agent else { continue }
             let isOpenOnBoard = closedColumnIDsByBoard[card.boardID].map { !$0.contains(card.columnID) } ?? false
             let group: AgentGroup?
-            if isOpenOnBoard && a.hasFailed {
+            if isOpenOnBoard && (a.hasFailed || a.isLoopPaused) {
                 group = .failed
             } else if a.needsInput {
                 group = .needsInput
@@ -1277,13 +1282,13 @@ final class AppStore {
             let card = storage.cards[ci]
             guard let a = card.agent else { continue }
             let isOpenOnBoard = closedColumnIDsByBoard[card.boardID].map { !$0.contains(card.columnID) } ?? false
-            let isFailed = isOpenOnBoard && a.hasFailed
+            let isFailed = isOpenOnBoard && (a.hasFailed || a.isLoopPaused)
             if isFailed {
                 failed.append(card)
             } else if a.needsInput {
                 input.append(card)
             }
-            if isOpenOnBoard && a.finishedAwaitingUser && !mateHasIt(card, now: .now) {
+            if !isFailed && isOpenOnBoard && a.finishedAwaitingUser && !mateHasIt(card, now: .now) {
                 turn.append(card)
             }
         }
