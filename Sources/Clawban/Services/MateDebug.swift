@@ -22,6 +22,8 @@ enum MateDebug {
         var prEvents: PREventLog? = nil
         /// Batches that failed every send (`AgentMonitor.coordinatorDeadLetters`); other boards' are left out.
         var deadLetters: [CoordinatorOutbox.Batch] = []
+        /// Compaction-aware context pressure by thread ID (`AgentMonitor.contextHealthByThread`).
+        var contextHealth: [String: ContextHealth] = [:]
     }
 
     static func clip(_ s: String, _ n: Int = 220) -> String {
@@ -46,6 +48,19 @@ enum MateDebug {
         out.append("instructions: current v\(MateUpdates.currentVersion); captain v\(board.mate?.instructionsVersion.map(String.init) ?? "nil"), minion v\(board.minion?.instructionsVersion.map(String.init) ?? "nil")")
         out.append("captain thread: \(board.mate?.threadID ?? "none") · \(run(c.mateRun, c.now, isRex: isRex))")
         out.append("minion thread: \(board.minion?.threadID ?? "none") · \(run(c.minionRun, c.now, isRex: isRex))")
+        let mateCtx = board.mate.flatMap { c.contextHealth[$0.threadID]?.debugSummary } ?? "unknown"
+        let minionCtx = board.minion.flatMap { c.contextHealth[$0.threadID]?.debugSummary } ?? "none"
+        out.append("context health: captain \(mateCtx); minion \(minionCtx)")
+        if let digest = board.handoffDigest {
+            out.append("handoff digest (captain): session \(digest.sessionID) · written \(ago(digest.writtenAt, c.now)) · \(digest.pathOrCanvasID)")
+        } else {
+            out.append("handoff digest (captain): none")
+        }
+        for mission in board.allMissions where mission.isOpen {
+            if let own = mission.mate, let h = c.contextHealth[own.threadID] {
+                out.append("context health (mission \"\(clip(mission.title, 60))\"): \(h.debugSummary)")
+            }
+        }
         out.append("T3 reachable: \(c.t3Reachable.map { $0 ? "yes" : "NO" } ?? "unknown") · can message threads: \(c.canMessage)")
         if board.effectiveRuntime == .rex || c.rexReachable != nil || c.rexTelemetryTier != nil {
             out.append("Rex reachable: \(c.rexReachable.map { $0 ? "yes" : "NO" } ?? "unknown") · tier: \(c.rexTelemetryTier ?? "tier2") · hook age: \(ago(c.rexHookUpdatedAt, c.now))")

@@ -47,6 +47,13 @@ final class AgentMonitor {
     /// Each board's open obligations, as `refreshObligations` last worked them out; boards that are owed nothing
     /// have no entry. The obligations pill watches this, so its view body reads no database and no outbox.
     private(set) var obligationsByBoard: [UUID: [CoordinatorObligations.Obligation]] = [:]
+    /// Compaction-aware context pressure by coordinator/agent thread ID, measured off MainActor by `contextTracker`.
+    private(set) var contextHealthByThread: [String: ContextHealth] = [:]
+    @ObservationIgnored let contextTracker = ContextPressureTracker()
+    @ObservationIgnored private var lastContextCheck: Date?
+    nonisolated static let contextCheckInterval: TimeInterval = 15
+    /// Optional override for context-pressure batch reads (used in tests to avoid touching the local T3 SQLite DB).
+    @ObservationIgnored var contextPressureReader: (@Sendable ([ContextPressureRequest]) async -> [String: ContextHealth])?
     /// PR events sent to captains and minions since launch, for the debug report (`MateDebug`).
     @ObservationIgnored private(set) var prEvents = PREventLog()
     /// PRs that were already on cards when the app launched: their first fetch only records a baseline, so a PR that
@@ -1332,6 +1339,7 @@ final class AgentMonitor {
         await sendInboxDigests()
         dropOrphanedBatches()
         refreshObligations()
+        await refreshContextPressure()
         sendNudges()
         sendUserReminders()
         await settleDoneCards()
@@ -3286,6 +3294,111 @@ final class AgentMonitor {
     func seedDeadLetter(threadID: String, lines: [String], error: String, failedAt: Date) {
         mateOutbox.addDeadLetter(threadID: threadID, lines: lines, error: error, failedAt: failedAt)
         syncDeadLetters()
+    }
+
+    /// Seeds context health for a thread (used by `-demo` mode and unit tests).
+    func seedContextHealth(_ health: ContextHealth?, for threadID: String) {
+        contextHealthByThread[threadID] = health
+    }
+
+    /// Snapshot of pending, retrying, and dead-lettered coordinator outbox batches (for tests & diagnostics).
+    var outboxSnapshot: CoordinatorOutbox.Snapshot { mateOutbox.snapshot }
+
+    /// Atomically migrates in-memory coordinator state (`CoordinatorOutbox` + `awaitingReply`) when a session is
+    /// recycled from `oldThreadID` to `newThreadID`. Called synchronously right after `MateLink` swap and `PRWatches` re-key.
+    func migrateCoordinatorThread(from oldThreadID: String, to newThreadID: String) {
+        guard oldThreadID != newThreadID else { return }
+        mateOutbox.move(from: oldThreadID, to: newThreadID)
+        for (agentThread, wait) in awaitingReply where wait.asker == oldThreadID {
+            awaitingReply[agentThread] = (asker: newThreadID, at: wait.at)
+        }
+        contextHealthByThread.removeValue(forKey: oldThreadID)
+        let tracker = contextTracker
+        Task { await tracker.invalidate(threadID: oldThreadID) }
+        syncDeadLetters()
+        scheduleMateFlush()
+        scheduleMateRetry()
+    }
+
+    /// Refreshes compaction-aware context health for active board coordinators off MainActor.
+    func refreshContextPressure(force: Bool = false, turnCompletedThreads: Set<String> = []) async {
+        guard !ClawbanApp.isDemo || contextPressureReader != nil else { return }
+        let t = now()
+        if !force, turnCompletedThreads.isEmpty, let last = lastContextCheck,
+           t.timeIntervalSince(last) < Self.contextCheckInterval {
+            return
+        }
+        lastContextCheck = t
+
+        var requests: [ContextPressureRequest] = []
+        var activeIDs = Set<String>()
+        for board in store.storage.boards where !board.isCompleted {
+            let repoRoot = board.rex?.repoPath ?? board.t3?.workspaceRoot
+            if let mate = board.mate, !mate.isSettled {
+                let model = mate.rex?.model ?? T3Client.configuredModel(for: .mate, board: board)?.model
+                let provider = mate.rex?.cli.rawValue ?? T3Client.configuredModel(for: .mate, board: board)?.provider
+                requests.append(ContextPressureRequest(
+                    threadID: mate.threadID,
+                    runtime: mate.effectiveRuntime,
+                    modelSlug: model,
+                    provider: provider,
+                    rex: mate.rex,
+                    workspaceRoot: repoRoot,
+                    turnCompleted: turnCompletedThreads.contains(mate.threadID)
+                ))
+                activeIDs.insert(mate.threadID)
+            }
+            if let minion = board.minion, !minion.isSettled {
+                let model = minion.rex?.model ?? T3Client.configuredModel(for: .minion, board: board)?.model
+                let provider = minion.rex?.cli.rawValue ?? T3Client.configuredModel(for: .minion, board: board)?.provider
+                requests.append(ContextPressureRequest(
+                    threadID: minion.threadID,
+                    runtime: minion.effectiveRuntime,
+                    modelSlug: model,
+                    provider: provider,
+                    rex: minion.rex,
+                    workspaceRoot: repoRoot,
+                    turnCompleted: turnCompletedThreads.contains(minion.threadID)
+                ))
+                activeIDs.insert(minion.threadID)
+            }
+            for mission in board.allMissions where mission.isOpen {
+                if let own = mission.mate, !own.isSettled {
+                    let model = own.rex?.model ?? T3Client.configuredModel(for: .mate, board: board)?.model
+                    let provider = own.rex?.cli.rawValue ?? T3Client.configuredModel(for: .mate, board: board)?.provider
+                    requests.append(ContextPressureRequest(
+                        threadID: own.threadID,
+                        runtime: own.effectiveRuntime,
+                        modelSlug: model,
+                        provider: provider,
+                        rex: own.rex,
+                        workspaceRoot: repoRoot,
+                        turnCompleted: turnCompletedThreads.contains(own.threadID)
+                    ))
+                    activeIDs.insert(own.threadID)
+                }
+            }
+        }
+        guard !requests.isEmpty else {
+            if !contextHealthByThread.isEmpty { contextHealthByThread = [:] }
+            return
+        }
+
+        let measured: [String: ContextHealth]
+        if let reader = contextPressureReader {
+            measured = await reader(requests)
+        } else {
+            let telemetry = rexRuntime?.telemetry
+            measured = await contextTracker.measureBatch(requests, rexTelemetry: telemetry)
+        }
+
+        var next = contextHealthByThread.filter { activeIDs.contains($0.key) }
+        for (tid, health) in measured {
+            next[tid] = health
+        }
+        if next != contextHealthByThread {
+            contextHealthByThread = next
+        }
     }
 
     /// Auto-move as the agent progresses. (Notifications are `notifyChanges`.)

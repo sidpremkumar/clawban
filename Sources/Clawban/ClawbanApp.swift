@@ -84,6 +84,9 @@ struct ClawbanApp: App {
         if Self.isDemo, !Self.isDemoRex, ProcessInfo.processInfo.arguments.contains("-demo-obligations") {
             DemoData.seedObligations(into: agents)
         }
+        if Self.isDemo, !Self.isDemoRex {
+            DemoData.seedContextPressure(into: agents, store: store)
+        }
         _linear = State(initialValue: linear)
         _agents = State(initialValue: agents)
         let dueToday = DueTodayAutomation(store: store, linear: linear)

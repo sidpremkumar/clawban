@@ -233,6 +233,14 @@ struct RexAgentRef: Codable, Hashable, Sendable {
     var paneCount: Int? = nil
 }
 
+/// Session-bound provenance for a coordinator's handoff digest. Never inferred from `Mission.updatedAt`
+/// (which bumps whenever proof arrives); updated only when the live coordinator session writes a handoff digest.
+struct HandoffDigestProvenance: Codable, Hashable, Sendable {
+    var sessionID: String
+    var writtenAt: Date
+    var pathOrCanvasID: String
+}
+
 /// The one thread (or Rex pane) that coordinates a board ("captain"). Optional on Board so older store files decode.
 struct MateLink: Codable, Hashable {
     var threadID: String
@@ -442,6 +450,10 @@ struct Board: Codable, Identifiable, Hashable {
     /// Set on PR review boards (docs/pr-review.md): where the board's PRs come from and how it was left.
     /// Optional so older store files decode.
     var review: PRReviewConfig?
+    /// Explicit session-bound provenance for the board captain's latest handoff digest. Optional so older store files decode.
+    var handoffDigest: HandoffDigestProvenance? = nil
+    /// Explicit session-bound provenance for the board minion's latest handoff digest. Optional so older store files decode.
+    var minionHandoffDigest: HandoffDigestProvenance? = nil
     var createdAt: Date = .now
     var sortOrder: Double = 0
 
@@ -449,7 +461,8 @@ struct Board: Codable, Identifiable, Hashable {
     enum CodingKeys: String, CodingKey, CaseIterable {
         case id, name, symbol, columns, linear, t3, rex, minion, icon, prLabels, prLabelError, lastTaskProjectID
         case createTicketForSessions, autoSettleOnDone, canvases, localCanvases, dueToday, sectionID, completedAt
-        case inbox, models, watchedPRs, missions, mateMessages, liveMissionID, review, createdAt, sortOrder
+        case inbox, models, watchedPRs, missions, mateMessages, liveMissionID, review, handoffDigest, minionHandoffDigest
+        case createdAt, sortOrder
         case mate = "master", notifyMate = "notifyMaster", mateInstructions = "masterInstructions"
     }
 

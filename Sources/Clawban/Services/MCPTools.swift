@@ -2990,6 +2990,14 @@ final class ToolRouter {
             store.setMissionCanvas(canvas.id, missionID: m.id, boardID: b.id)
             text += ". It is the canvas of mission \"\(m.title)\""
         }
+        recordLiveHandoffDigestIfApplicable(
+            board: store.board(b.id) ?? b,
+            missionID: caller.missionID ?? planOf?.id,
+            context: context,
+            caller: caller,
+            pathOrCanvasID: "canvas:\(canvas.id)",
+            plainText: SessionRecycler.stripHTML(html)
+        )
         if canvas.isFavorite { text += " (a favorite: one of the board's main canvases)" }
         if canvas.summary == nil {
             warnings.append("This canvas has no description. Publish it again with `description`: one line on what it is for.")
@@ -3010,6 +3018,60 @@ final class ToolRouter {
     static func flag(_ v: Any?) -> Bool? {
         if let b = v as? Bool { return b }
         switch (v as? String)?.lowercased() { case "true": return true; case "false": return false; default: return nil }
+    }
+
+    /// Records explicit session-bound `HandoffDigestProvenance` when a live coordinator writes a handoff digest
+    /// to its canvas or mission notes. Never overwrites a complete live-session digest with an incomplete update.
+    private func recordLiveHandoffDigestIfApplicable(
+        board: Board,
+        missionID: UUID?,
+        context: ToolContext,
+        caller: ResolvedCaller,
+        pathOrCanvasID: String,
+        plainText: String
+    ) {
+        let matchesLink: (MateLink?) -> Bool = { link in
+            guard let link, !link.isSettled else { return false }
+            if let t3ID = context.t3ThreadID, link.threadID == t3ID { return true }
+            if let agentID = caller.agentID ?? context.clawbanAgentID, link.rex?.agentID == agentID { return true }
+            if let blockID = caller.blockID ?? context.rexBlockID,
+               link.rex?.blockID == blockID || link.threadID == "rex:\(blockID)" { return true }
+            return false
+        }
+
+        var targets: [(role: SessionRecycler.TargetRole, sessionID: String)] = []
+        if let missionID,
+           let mission = board.allMissions.first(where: { $0.id == missionID }),
+           matchesLink(mission.mate),
+           let sid = mission.mate?.threadID {
+            targets.append((.missionMate(missionID), sid))
+        } else if matchesLink(board.mate), let sid = board.mate?.threadID {
+            targets.append((.mate, sid))
+        } else if matchesLink(board.minion), let sid = board.minion?.threadID {
+            targets.append((.minion, sid))
+        }
+        guard !targets.isEmpty else { return }
+
+        let isCompleteDigest = SessionRecycler.missingSections(in: plainText).isEmpty
+        let now = agents?.now() ?? Date.now
+        for target in targets {
+            let existing = SessionRecycler.storedProvenance(on: board, role: target.role)
+            // Keep an already-valid fresh digest from this same live session intact if this call was just a quick sketch/note.
+            if !isCompleteDigest,
+               let existing,
+               existing.sessionID == target.sessionID,
+               now.timeIntervalSince(existing.writtenAt) <= SessionRecycler.maxDigestAge {
+                continue
+            }
+            if isCompleteDigest || existing == nil || existing?.sessionID != target.sessionID {
+                let prov = HandoffDigestProvenance(
+                    sessionID: target.sessionID,
+                    writtenAt: now,
+                    pathOrCanvasID: pathOrCanvasID
+                )
+                store.setHandoffDigest(prov, for: board.id, role: target.role)
+            }
+        }
     }
 
     /// `clawban_sketch`: describe a drawing (flow / compare / steps / note blocks); Clawban draws it napkin-style and
@@ -4245,6 +4307,16 @@ final class ToolRouter {
             )
         }
         let now = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? m
+        if let updatedNotes = text("notes"), !updatedNotes.isEmpty {
+            recordLiveHandoffDigestIfApplicable(
+                board: store.board(b.id) ?? b,
+                missionID: m.id,
+                context: context,
+                caller: caller,
+                pathOrCanvasID: "mission-notes:\(m.id.uuidString)",
+                plainText: updatedNotes
+            )
+        }
         var recorded = made.isEmpty ? "" : " Recorded " + made.map { "\($0.tag) (\($0.question) -> \($0.answer))" }
             .joined(separator: ", ") + "; their cards are gone."
         if let proposedAmendment {

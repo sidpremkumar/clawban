@@ -671,6 +671,9 @@ struct Mission: Codable, Hashable, Identifiable {
     var amendments: [MissionAmendment]?
     /// Escapes discovered during Build (scope, design, or plan gaps).
     var escapes: [MissionEscape]?
+    /// Explicit session-bound provenance for this mission's latest handoff digest. Never bumped by proof arrival.
+    /// Optional so older saved missions decode.
+    var handoffDigest: HandoffDigestProvenance? = nil
     var createdAt: Date = .now
     var updatedAt: Date = .now
 

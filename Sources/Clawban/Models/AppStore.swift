@@ -1419,6 +1419,46 @@ final class AppStore {
         save()
     }
 
+    /// Re-keys every `PRWatch` on `boardID` from `oldThreadID` to `newThreadID` (deduplicating by URL so an
+    /// atomic session recycle never drops watches on the next poll).
+    func rekeyPRWatches(boardID: UUID, from oldThreadID: String, to newThreadID: String) {
+        guard oldThreadID != newThreadID else { return }
+        updatePRWatches(boardID: boardID) { list in
+            var seenURLsForNew = Set(list.filter { $0.threadID == newThreadID }.map(\.url))
+            var next: [PRWatch] = []
+            next.reserveCapacity(list.count)
+            for var watch in list {
+                if watch.threadID == oldThreadID {
+                    guard seenURLsForNew.insert(watch.url).inserted else { continue }
+                    watch.threadID = newThreadID
+                }
+                next.append(watch)
+            }
+            list = next
+        }
+    }
+
+    /// Records explicit session-bound handoff digest provenance for a board coordinator or mission mate.
+    func setHandoffDigest(_ provenance: HandoffDigestProvenance?, for boardID: UUID, role: SessionRecycler.TargetRole) {
+        guard let i = boardIndex(for: boardID) else { return }
+        switch role {
+        case .mate:
+            guard live.boards[i].handoffDigest != provenance else { return }
+            live.boards[i].handoffDigest = provenance
+            save()
+        case .minion:
+            guard live.boards[i].minionHandoffDigest != provenance else { return }
+            live.boards[i].minionHandoffDigest = provenance
+            save()
+        case .missionMate(let missionID):
+            updateMissions(boardID: boardID) { list in
+                guard let k = list.firstIndex(where: { $0.id == missionID }),
+                      list[k].handoffDigest != provenance else { return }
+                list[k].handoffDigest = provenance
+            }
+        }
+    }
+
     /// Change a board's missions. Saves only when something changed.
     func updateMissions(boardID: UUID, _ change: (inout [Mission]) -> Void) {
         guard let i = boardIndex(for: boardID) else { return }
