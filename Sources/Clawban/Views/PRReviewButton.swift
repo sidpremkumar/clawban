@@ -56,24 +56,6 @@ struct PRReviewButton: View {
     }
 }
 
-/// A small icon button that lights up blue on hover, sized for a sidebar row.
-struct CompactIconButtonStyle: ButtonStyle {
-    @State private var hovering = false
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .dsFont(.meta, weight: .semibold)
-            .foregroundStyle(hovering ? Theme.accent : Theme.textDim)
-            .padding(.horizontal, 3)
-            .padding(.vertical, 1.5)
-            .background(Theme.accent.opacity(configuration.isPressed ? 0.28 : (hovering ? 0.16 : 0)),
-                        in: RoundedRectangle(cornerRadius: DS.Radius.sm))
-            .contentShape(Rectangle())
-            .onHover { hovering = $0 }
-            .animation(Theme.snappy, value: hovering)
-    }
-}
-
 // MARK: Picker
 
 /// The popover behind a Review button with several PRs: searchable, virtualized for hundreds of open PRs,

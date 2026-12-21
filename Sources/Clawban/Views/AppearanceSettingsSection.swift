@@ -27,120 +27,152 @@ struct AppearanceSettingsSection: View {
         return list
     }
 
+    private var swatchRows: [[Option]] {
+        let cols = 4
+        let opts = swatchOptions
+        return stride(from: 0, to: opts.count, by: cols).map { start in
+            Array(opts[start..<min(start + cols, opts.count)])
+        }
+    }
+
     var body: some View {
         @Bindable var themes = themes
-        Section {
-            Picker("Theme", selection: $themes.selection) {
-                Text("Sync with T3 Code").tag(ThemeStore.syncSelection)
-                Divider()
-                Text("Clawban Classic").tag(T3BuiltInThemes.classicID)
-                ForEach(T3BuiltInThemes.all) { preset in
-                    Text(preset.name).tag(preset.id)
-                }
-                if !themes.customThemes.isEmpty {
+        SettingsCard(
+            section: .appearance,
+            footer: "Sync with T3 Code follows your active T3 theme, light/dark appearance, split light/dark halves, "
+                + "and custom themes in ~/.t3/userdata/themes."
+        ) {
+            SettingsLabeledRow(label: "Theme") {
+                Picker("Theme", selection: $themes.selection) {
+                    Text("Sync with T3 Code").tag(ThemeStore.syncSelection)
                     Divider()
-                    ForEach(themes.customThemes) { custom in
-                        Text(custom.name).tag(custom.id)
+                    Text("Clawban Classic").tag(T3BuiltInThemes.classicID)
+                    ForEach(T3BuiltInThemes.all) { preset in
+                        Text(preset.name).tag(preset.id)
+                    }
+                    if !themes.customThemes.isEmpty {
+                        Divider()
+                        ForEach(themes.customThemes) { custom in
+                            Text(custom.name).tag(custom.id)
+                        }
                     }
                 }
+                .labelsHidden()
+                .frame(maxWidth: 220)
             }
 
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 84, maximum: 110), spacing: 8)], spacing: 8) {
-                ForEach(swatchOptions) { opt in
-                    ThemeSwatchTile(
-                        title: opt.title,
-                        palette: themes.previewPalette(for: opt.id),
-                        selected: themes.selection == opt.id,
-                        syncedBadge: opt.id == ThemeStore.syncSelection
-                    ) {
-                        themes.selection = opt.id
+            // Non-lazy chunked rows avoid macOS 26 ScrollView + LazyVGrid CPU/freeze hazards.
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(swatchRows.enumerated()), id: \.offset) { _, row in
+                    HStack(spacing: 8) {
+                        ForEach(row) { opt in
+                            ThemeSwatchTile(
+                                title: opt.title,
+                                palette: themes.previewPalette(for: opt.id),
+                                selected: themes.selection == opt.id,
+                                syncedBadge: opt.id == ThemeStore.syncSelection
+                            ) {
+                                themes.selection = opt.id
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        if row.count < 4 {
+                            ForEach(0..<(4 - row.count), id: \.self) { _ in
+                                Color.clear.frame(maxWidth: .infinity).frame(height: 1)
+                            }
+                        }
                     }
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 2)
 
             if themes.isSyncingWithT3 {
                 HStack(spacing: 8) {
-                    Circle()
-                        .fill(themes.palette.accent)
-                        .frame(width: 8, height: 8)
+                    StatusDot(color: themes.palette.accent, size: 7)
                     Text(themes.syncStatusText)
-                        .uiFont(.caption)
-                        .foregroundStyle(.secondary)
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.textDim)
                     Spacer()
                     Button("Refresh") { themes.refreshFromT3() }
-                        .controlSize(.small)
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
             }
 
+            if themes.selectionSupportsAppearancePicker {
+                SettingsCardDivider()
+                SettingsLabeledRow(label: "Appearance") {
+                    Picker("Appearance", selection: $themes.appearanceMode) {
+                        ForEach(AppearanceMode.allCases, id: \.self) { mode in
+                            Text(mode.label).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 220)
+                }
+            }
+
+            SettingsCardDivider()
+
             Toggle("Color columns and cards by status", isOn: $statusColors)
+                .dsFont(.body)
                 .help("Tints each column and its cards in the column's color: Backlog, To Do, In Progress and so on.")
 
             Toggle("Sync status colors from Linear", isOn: $themes.syncLinearStatusColors)
+                .dsFont(.body)
                 .help("Uses each workflow state's color from Linear when available. Columns you customize keep their own color.")
 
             DisclosureGroup(isExpanded: $showStatusColors) {
-                ForEach(ColumnRole.allCases) { role in
-                    HStack {
-                        Text(role.label)
-                        Spacer()
-                        if let hex = themes.customRoleColorHex(for: role) {
-                            Text(hex)
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(ColumnRole.allCases) { role in
+                        HStack(spacing: 8) {
+                            Text(role.label)
+                                .dsFont(.body)
+                                .foregroundStyle(Theme.text)
+                            Spacer()
+                            if let hex = themes.customRoleColorHex(for: role) {
+                                MonoBadge(text: hex)
+                            }
+                            StatusColorPickerButton(
+                                title: role.label,
+                                resolvedColor: Theme.roleColor(role),
+                                customHex: themes.customRoleColorHex(for: role),
+                                fallbackColor: Theme.defaultRoleColor(role),
+                                resetLabel: "Reset to theme default",
+                                subtitle: themes.customRoleColorHex(for: role) != nil ? "Custom default" : "Theme default"
+                            ) { hex in
+                                themes.setCustomRoleColor(hex, for: role)
+                            }
                         }
-                        StatusColorPickerButton(
-                            title: role.label,
-                            resolvedColor: Theme.roleColor(role),
-                            customHex: themes.customRoleColorHex(for: role),
-                            fallbackColor: Theme.defaultRoleColor(role),
-                            resetLabel: "Reset to theme default",
-                            subtitle: themes.customRoleColorHex(for: role) != nil ? "Custom default" : "Theme default"
-                        ) { hex in
-                            themes.setCustomRoleColor(hex, for: role)
+                    }
+                    if themes.hasCustomRoleColors {
+                        HStack {
+                            Spacer()
+                            Button("Reset All to Theme Defaults") { themes.resetCustomRoleColors() }
+                                .buttonStyle(ActionButtonStyle(tier: .secondary))
                         }
                     }
                 }
-                if themes.hasCustomRoleColors {
-                    HStack {
-                        Spacer()
-                        Button("Reset All to Theme Defaults") { themes.resetCustomRoleColors() }
-                            .controlSize(.small)
-                    }
-                }
+                .padding(.top, 6)
             } label: {
                 HStack(spacing: 8) {
                     Text("Default status colors")
+                        .dsFont(.body)
+                        .foregroundStyle(Theme.text)
                     Spacer()
-                    HStack(spacing: 4) {
+                    HStack(spacing: 5) {
                         ForEach(ColumnRole.allCases) { role in
-                            RoundedRectangle(cornerRadius: 2.5)
-                                .fill(Theme.roleColor(role).gradient)
-                                .overlay(RoundedRectangle(cornerRadius: 2.5).strokeBorder(Theme.hairlineStrong.opacity(0.5), lineWidth: 0.5))
-                                .frame(width: 9, height: 9)
+                            StatusDot(color: Theme.roleColor(role), size: 8)
                         }
                     }
                 }
             }
 
-            Toggle("Animated border while an agent is working", isOn: $loudWorking)
-                .help("A light circles the border of a card an agent is working on.")
+            SettingsCardDivider()
 
-            if themes.selectionSupportsAppearancePicker {
-                Picker("Appearance", selection: $themes.appearanceMode) {
-                    ForEach(AppearanceMode.allCases, id: \.self) { mode in
-                        Text(mode.label).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-        } header: {
-            SettingsHeader(.appearance)
-        } footer: {
-            Text("Sync with T3 Code follows your active T3 theme, light/dark appearance, split light/dark halves, "
-                 + "and custom themes in ~/.t3/userdata/themes.")
-                .uiFont(.caption)
-                .foregroundStyle(.secondary)
+            Toggle("Animated border while an agent is working", isOn: $loudWorking)
+                .dsFont(.body)
+                .help("A light circles the border of a card an agent is working on.")
         }
         .onAppear { themes.refreshFromT3() }
     }
@@ -180,19 +212,21 @@ private struct ThemeSwatchTile: View {
                 }
                 .padding(4)
                 .frame(height: 40)
-                .background(palette.canvas, in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(selected ? palette.accent : palette.hairlineStrong, lineWidth: selected ? 1.75 : 0.75))
+                .background(palette.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.md)
+                        .strokeBorder(selected ? Theme.focusRing : palette.hairlineStrong, lineWidth: selected ? 1.75 : 1)
+                )
 
                 HStack(spacing: 3) {
                     if syncedBadge {
                         Image(systemName: "arrow.triangle.2.circlepath")
-                            .uiFont(size: 8.5, weight: .semibold)
-                            .foregroundStyle(selected ? palette.accent : .secondary)
+                            .dsFont(.micro)
+                            .foregroundStyle(selected ? Theme.text : Theme.textFaint)
                     }
                     Text(title)
-                        .uiFont(size: 10.5, weight: selected ? .semibold : .regular)
-                        .foregroundStyle(selected ? .primary : .secondary)
+                        .dsFont(.meta, weight: selected ? .semibold : .regular)
+                        .foregroundStyle(selected ? Theme.text : Theme.textDim)
                         .lineLimit(1)
                 }
             }

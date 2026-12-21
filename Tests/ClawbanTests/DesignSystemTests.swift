@@ -224,4 +224,27 @@ final class DesignSystemTests: XCTestCase {
         XCTAssertGreaterThan(host.fittingSize.width, 0)
         XCTAssertGreaterThan(host.fittingSize.height, 0)
     }
+
+    // MARK: S6 Settings Category Partition & Deep-Link Coverage
+
+    func testSettingsCategoriesPartitionAllSettingsSections() {
+        XCTAssertEqual(SettingsCategory.allCases.count, 9)
+        var covered = Set<SettingsSection>()
+        for category in SettingsCategory.allCases {
+            XCTAssertFalse(category.title.isEmpty)
+            XCTAssertFalse(category.symbol.isEmpty)
+            XCTAssertFalse(category.subtitle.isEmpty)
+            XCTAssertFalse(category.sections.isEmpty)
+            for section in category.sections {
+                XCTAssertEqual(SettingsCategory.category(for: section), category)
+                XCTAssertTrue(covered.insert(section).inserted, "Duplicate section \(section) across categories")
+            }
+        }
+        XCTAssertEqual(covered, Set(SettingsSection.allCases))
+        for kind in IntegrationStatus.Kind.allCases {
+            let section = SettingsSection(kind)
+            let category = SettingsCategory.category(for: section)
+            XCTAssertTrue(category.sections.contains(section))
+        }
+    }
 }

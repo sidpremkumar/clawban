@@ -67,57 +67,66 @@ struct LinkCanvasSheet: View {
     var boardID: UUID
     @State private var text = ""
     @State private var title = ""
-    @FocusState private var focused: Bool
+    @FocusState private var focused: Field?
+
+    private enum Field { case url, title }
 
     private var parsed: String? { LinkedCanvas.parseID(text) }
     private var board: Board? { store.board(boardID) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SheetHeader(title: "Link Canvas", systemImage: "rectangle.on.rectangle",
-                        subtitle: "Paste a Vitalize canvas to use as this board's status page. It shows in the bar "
-                            + "above the columns, and the board's agents can read and update it.")
-            TextField("https://studio.vitalize.build/c/…", text: $text)
-                .textFieldStyle(.roundedBorder)
-                .focused($focused)
-                .onSubmit(save)
-            TextField("Title (optional)", text: $title)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit(save)
-            if !text.trimmingCharacters(in: .whitespaces).isEmpty && parsed == nil {
-                Text("That isn't a Studio canvas link or id.").uiFont(size: 11).foregroundStyle(Theme.red)
-            }
-            if let board, !board.linkedCanvases.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Linked").uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textFaint)
-                    ForEach(board.linkedCanvases) { c in
-                        HStack {
-                            Text(c.title).foregroundStyle(Theme.text)
-                            Text(c.id).uiFont(size: 11, design: .monospaced).foregroundStyle(Theme.textFaint)
-                            Spacer()
-                            Button { store.unlinkCanvas(id: c.id, from: boardID) } label: { Image(systemName: "minus.circle") }
-                                .buttonStyle(.plain).foregroundStyle(Theme.textDim)
-                                .help("Unlink")
+        SheetChrome(
+            title: "Link Canvas",
+            systemImage: "rectangle.on.rectangle",
+            subtitle: "Paste a Vitalize canvas to use as this board's status page. It shows in the bar "
+                + "above the columns, and the board's agents can read and update it.",
+            cancelTitle: "Close",
+            cancelShortcut: .cancelAction,
+            onCancel: { dismiss() },
+            primaryTitle: "Link",
+            primaryDisabled: parsed == nil,
+            primaryShortcut: .defaultAction,
+            onPrimary: save
+        ) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    TextField("https://studio.vitalize.build/c/…", text: $text)
+                        .dsFont(.mono)
+                        .focused($focused, equals: .url)
+                        .panelField(focused: focused == .url)
+                        .onSubmit(save)
+                    TextField("Title (optional)", text: $title)
+                        .dsFont(.body)
+                        .focused($focused, equals: .title)
+                        .panelField(focused: focused == .title)
+                        .onSubmit(save)
+                    if !text.trimmingCharacters(in: .whitespaces).isEmpty && parsed == nil {
+                        Text("That isn't a Studio canvas link or id.")
+                            .dsFont(.meta)
+                            .foregroundStyle(Theme.redText)
+                    }
+                    if let board, !board.linkedCanvases.isEmpty {
+                        SettingsCard(title: "Linked") {
+                            ForEach(board.linkedCanvases) { c in
+                                HStack(spacing: 8) {
+                                    Text(c.title).dsFont(.body).foregroundStyle(Theme.text)
+                                    MonoBadge(text: c.id)
+                                    Spacer()
+                                    Button { store.unlinkCanvas(id: c.id, from: boardID) } label: {
+                                        Image(systemName: "minus.circle")
+                                    }
+                                    .buttonStyle(ActionButtonStyle(tier: .icon))
+                                    .help("Unlink")
+                                }
+                            }
                         }
-                        .uiFont(size: 12)
                     }
                 }
-            }
-            HStack {
-                Spacer()
-                Button("Close") { dismiss() }
-                    .buttonStyle(CardButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                Button("Link") { save() }
-                    .buttonStyle(CardButtonStyle(prominent: true))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(parsed == nil)
+                .padding(16)
             }
         }
-        .padding(18)
-        .frame(width: 480)
-        .background(Theme.column)
-        .onAppear { focused = true }
+        .frame(width: 500, height: 340)
+        .onAppear { focused = .url }
     }
 
     private func save() {

@@ -25,30 +25,51 @@ struct AgentSearchSheet: View {
     var body: some View {
         let results = results
         let current = current(in: results)
-        VStack(alignment: .leading, spacing: 10) {
-            SheetHeader(title: "Find an Agent", systemImage: "magnifyingglass",
-                        subtitle: "Jump to any card with an agent, on any board.")
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(Theme.textDim)
-                TextField("Find an agent by title, Linear id, board, PR number or PR URL", text: $query)
-                    .textFieldStyle(.plain)
-                    .uiFont(size: 14)
-                    .focused($fieldFocused)
-                    .onSubmit { if let current { openThread(current) } }
-                    .onKeyPress(.downArrow) { move(1, in: results); return .handled }
-                    .onKeyPress(.upArrow) { move(-1, in: results); return .handled }
+        SheetChrome(
+            title: "Find an Agent",
+            systemImage: "magnifyingglass",
+            subtitle: "Jump to any card with an agent, on any board.",
+            cancelTitle: "Close",
+            cancelShortcut: .cancelAction,
+            onCancel: { dismiss() },
+            primaryTitle: "Open Chat",
+            primaryDisabled: current == nil,
+            onPrimary: { if let current { openThread(current) } }
+        ) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .dsFont(.body)
+                        .foregroundStyle(Theme.textDim)
+                    TextField("Find an agent by title, Linear id, board, PR number or PR URL", text: $query)
+                        .textFieldStyle(.plain)
+                        .dsFont(.body)
+                        .focused($fieldFocused)
+                        .onSubmit { if let current { openThread(current) } }
+                        .onKeyPress(.downArrow) { move(1, in: results); return .handled }
+                        .onKeyPress(.upArrow) { move(-1, in: results); return .handled }
+                    if !query.isEmpty {
+                        Button { query = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .dsFont(.meta)
+                                .foregroundStyle(Theme.textFaint)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .panelField(focused: fieldFocused)
+
+                list(results, current: current)
             }
-            .panelField(focused: fieldFocused)
-            list(results, current: current)
+            .padding(16)
+        } footerLeading: {
             HStack(spacing: 8) {
-                Text("↩ open chat · ⌘↩ show on board · esc close")
-                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
-                Spacer()
-                Button("Close") { dismiss() }
-                    .buttonStyle(CardButtonStyle())
-                    .keyboardShortcut(.cancelAction)
+                Text("↩ open · ⌘↩ board · esc close")
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textFaint)
+                    .lineLimit(1)
                 Button("Show on Board") { if let current { showOnBoard(current) } }
-                    .buttonStyle(CardButtonStyle())
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(current == nil)
                 AgentOpenIconButton(runtime: current?.agent?.effectiveRuntime ?? .t3) {
@@ -58,14 +79,9 @@ struct AgentSearchSheet: View {
                     dismiss()
                 }
                 .disabled(current == nil)
-                Button { if let current { openThread(current) } } label: { Label("Open Chat", systemImage: "bubble.left.fill") }
-                .buttonStyle(CardButtonStyle(prominent: true))
-                .disabled(current == nil)
             }
         }
-        .padding(16)
-        .frame(width: 620)
-        .background(Theme.column)
+        .frame(width: 620, height: 500)
         .onAppear { fieldFocused = true }
         .onChange(of: query) {
             highlighted = nil
@@ -82,7 +98,9 @@ struct AgentSearchSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     if results.isEmpty {
                         Text(store.cardsWithAgents.isEmpty ? "No cards have an agent yet." : "No matching agents.")
-                            .uiFont(size: 11.5).foregroundStyle(Theme.textDim).padding(.vertical, 6)
+                            .dsFont(.meta)
+                            .foregroundStyle(Theme.textDim)
+                            .padding(.vertical, 8)
                     }
                     ForEach(shown) { card in
                         row(card, highlighted: card.id == current?.id).id(card.id)
@@ -93,15 +111,17 @@ struct AgentSearchSheet: View {
                             visibleLimit = min(results.count, visibleLimit + Self.windowStep)
                         } label: {
                             Label("Show \(nextBatch) more (\(hiddenCount) hidden)", systemImage: "chevron.down")
-                                .uiFont(size: 11, weight: .medium).foregroundStyle(Theme.textDim)
-                                .frame(maxWidth: .infinity).padding(.vertical, 6)
+                                .dsFont(.meta, weight: .medium)
+                                .foregroundStyle(Theme.textDim)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 6)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
-            .frame(height: 360)
+            .frame(maxHeight: .infinity)
             .onChange(of: highlighted) { _, id in
                 if let id { proxy.scrollTo(id) }
             }
@@ -113,27 +133,39 @@ struct AgentSearchSheet: View {
         let prs = card.agent?.pullRequests ?? []
         return HStack(spacing: 8) {
             Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
-                .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? .secondary)
+                .dsFont(.body)
+                .foregroundStyle(card.agent?.tint(awaitingUser: yourTurn) ?? Theme.textDim)
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 2) {
-                Text(card.title).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
+                Text(card.title)
+                    .dsFont(.body, weight: highlighted ? .medium : .regular)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
                 HStack(spacing: 6) {
                     if let board = store.board(card.boardID) { Text(board.name) }
                     if let agent = card.agent { Text("· " + agent.displayState(awaitingUser: yourTurn)) }
                 }
-                .uiFont(size: 11).foregroundStyle(Theme.textFaint).lineLimit(1)
+                .dsFont(.meta)
+                .foregroundStyle(Theme.textFaint)
+                .lineLimit(1)
             }
             Spacer(minLength: 4)
-            if let id = card.linearIssue?.identifier { Chip(text: id, mono: true) }
+            if let id = card.linearIssue?.identifier { MonoBadge(text: id) }
             ForEach(prs.prefix(3), id: \.url) { pr in
-                Chip(text: PRLogic.numberLabel(pr.number),
-                     tint: pr.state == "merged" ? Theme.purple : pr.state == "open" ? Theme.green : nil, mono: true)
+                MonoBadge(
+                    text: PRLogic.numberLabel(pr.number),
+                    tint: pr.state == "merged" ? Theme.purple : pr.state == "open" ? Theme.green : nil
+                )
             }
-            if prs.count > 3 { Chip(text: "+\(prs.count - 3)") }
+            if prs.count > 3 { MonoBadge(text: "+\(prs.count - 3)") }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(Theme.ink.opacity(highlighted ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 6))
+        .background(highlighted ? Theme.selectionFill : .clear, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.md)
+                .strokeBorder(highlighted ? Theme.selectionBorder : .clear, lineWidth: 1)
+        )
         .contentShape(Rectangle())
         .gesture(TapGesture(count: 2).onEnded { openThread(card) }
             .exclusively(before: TapGesture().onEnded { self.highlighted = card.id }))

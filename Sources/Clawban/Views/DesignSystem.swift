@@ -256,10 +256,13 @@ struct SheetChrome<HeaderAccessory: View, Content: View, FooterLeading: View>: V
     var systemImage: String? = nil
     var subtitle: String? = nil
     var cancelTitle: String? = "Cancel"
+    var cancelShortcut: KeyboardShortcut? = nil
     var onCancel: (() -> Void)? = nil
     var primaryTitle: String
     var primaryTint: Color? = nil
     var primaryDisabled: Bool = false
+    var primaryShortcut: KeyboardShortcut? = nil
+    var primaryHelp: String? = nil
     var onPrimary: () -> Void
     var headerAccessory: HeaderAccessory
     var bodyContent: Content
@@ -270,10 +273,13 @@ struct SheetChrome<HeaderAccessory: View, Content: View, FooterLeading: View>: V
         systemImage: String? = nil,
         subtitle: String? = nil,
         cancelTitle: String? = "Cancel",
+        cancelShortcut: KeyboardShortcut? = nil,
         onCancel: (() -> Void)? = nil,
         primaryTitle: String,
         primaryTint: Color? = nil,
         primaryDisabled: Bool = false,
+        primaryShortcut: KeyboardShortcut? = nil,
+        primaryHelp: String? = nil,
         onPrimary: @escaping () -> Void,
         @ViewBuilder headerAccessory: () -> HeaderAccessory,
         @ViewBuilder body: () -> Content,
@@ -283,10 +289,13 @@ struct SheetChrome<HeaderAccessory: View, Content: View, FooterLeading: View>: V
         self.systemImage = systemImage
         self.subtitle = subtitle
         self.cancelTitle = cancelTitle
+        self.cancelShortcut = cancelShortcut
         self.onCancel = onCancel
         self.primaryTitle = primaryTitle
         self.primaryTint = primaryTint
         self.primaryDisabled = primaryDisabled
+        self.primaryShortcut = primaryShortcut
+        self.primaryHelp = primaryHelp
         self.onPrimary = onPrimary
         self.headerAccessory = headerAccessory()
         self.bodyContent = body()
@@ -340,10 +349,13 @@ struct SheetChrome<HeaderAccessory: View, Content: View, FooterLeading: View>: V
                 if let cancelTitle, let onCancel {
                     Button(cancelTitle, action: onCancel)
                         .buttonStyle(ActionButtonStyle(tier: .secondary))
+                        .keyboardShortcut(cancelShortcut)
                 }
                 Button(primaryTitle, action: onPrimary)
                     .buttonStyle(ActionButtonStyle(tier: .primary, tint: primaryTint))
+                    .keyboardShortcut(primaryShortcut)
                     .disabled(primaryDisabled)
+                    .help(primaryHelp ?? "")
             }
             .padding(.horizontal, 16)
             .frame(minHeight: barHeight)
@@ -359,10 +371,13 @@ extension SheetChrome where HeaderAccessory == EmptyView, FooterLeading == Empty
         systemImage: String? = nil,
         subtitle: String? = nil,
         cancelTitle: String? = "Cancel",
+        cancelShortcut: KeyboardShortcut? = nil,
         onCancel: (() -> Void)? = nil,
         primaryTitle: String,
         primaryTint: Color? = nil,
         primaryDisabled: Bool = false,
+        primaryShortcut: KeyboardShortcut? = nil,
+        primaryHelp: String? = nil,
         onPrimary: @escaping () -> Void,
         @ViewBuilder body: () -> Content
     ) {
@@ -371,10 +386,13 @@ extension SheetChrome where HeaderAccessory == EmptyView, FooterLeading == Empty
             systemImage: systemImage,
             subtitle: subtitle,
             cancelTitle: cancelTitle,
+            cancelShortcut: cancelShortcut,
             onCancel: onCancel,
             primaryTitle: primaryTitle,
             primaryTint: primaryTint,
             primaryDisabled: primaryDisabled,
+            primaryShortcut: primaryShortcut,
+            primaryHelp: primaryHelp,
             onPrimary: onPrimary,
             headerAccessory: { EmptyView() },
             body: body,
@@ -389,10 +407,13 @@ extension SheetChrome where HeaderAccessory == EmptyView {
         systemImage: String? = nil,
         subtitle: String? = nil,
         cancelTitle: String? = "Cancel",
+        cancelShortcut: KeyboardShortcut? = nil,
         onCancel: (() -> Void)? = nil,
         primaryTitle: String,
         primaryTint: Color? = nil,
         primaryDisabled: Bool = false,
+        primaryShortcut: KeyboardShortcut? = nil,
+        primaryHelp: String? = nil,
         onPrimary: @escaping () -> Void,
         @ViewBuilder body: () -> Content,
         @ViewBuilder footerLeading: () -> FooterLeading
@@ -402,10 +423,13 @@ extension SheetChrome where HeaderAccessory == EmptyView {
             systemImage: systemImage,
             subtitle: subtitle,
             cancelTitle: cancelTitle,
+            cancelShortcut: cancelShortcut,
             onCancel: onCancel,
             primaryTitle: primaryTitle,
             primaryTint: primaryTint,
             primaryDisabled: primaryDisabled,
+            primaryShortcut: primaryShortcut,
+            primaryHelp: primaryHelp,
             onPrimary: onPrimary,
             headerAccessory: { EmptyView() },
             body: body,
@@ -420,10 +444,13 @@ extension SheetChrome where FooterLeading == EmptyView {
         systemImage: String? = nil,
         subtitle: String? = nil,
         cancelTitle: String? = "Cancel",
+        cancelShortcut: KeyboardShortcut? = nil,
         onCancel: (() -> Void)? = nil,
         primaryTitle: String,
         primaryTint: Color? = nil,
         primaryDisabled: Bool = false,
+        primaryShortcut: KeyboardShortcut? = nil,
+        primaryHelp: String? = nil,
         onPrimary: @escaping () -> Void,
         @ViewBuilder headerAccessory: () -> HeaderAccessory,
         @ViewBuilder body: () -> Content
@@ -433,10 +460,13 @@ extension SheetChrome where FooterLeading == EmptyView {
             systemImage: systemImage,
             subtitle: subtitle,
             cancelTitle: cancelTitle,
+            cancelShortcut: cancelShortcut,
             onCancel: onCancel,
             primaryTitle: primaryTitle,
             primaryTint: primaryTint,
             primaryDisabled: primaryDisabled,
+            primaryShortcut: primaryShortcut,
+            primaryHelp: primaryHelp,
             onPrimary: onPrimary,
             headerAccessory: headerAccessory,
             body: body,

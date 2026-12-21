@@ -55,60 +55,79 @@ struct LinkLinearIssueSheet: View {
         return "Nothing is sent to Linear: the card takes the ticket's details and syncs from then on."
     }
 
+    private var primaryTitle: String {
+        if let candidate {
+            return moving ? "Move and Link \(candidate.identifier)" : "Link \(candidate.identifier)"
+        }
+        if let reference {
+            return "Find \(reference)"
+        }
+        return "Link Ticket"
+    }
+
+    private var primaryDisabled: Bool {
+        if candidate != nil { return waitingForSync }
+        return reference == nil || fetching != nil || linear.client == nil
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            SheetHeader(title: "Link Linear Ticket", systemImage: "link",
-                        subtitle: card.map { "Attach a Linear ticket to “\($0.title)”. Search by title, or paste the ticket's ID or link." }
-                            ?? "Attach a Linear ticket to this card.")
-            if linear.client == nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Connect Linear in Settings to link tickets.")
-                        .uiFont(size: 12).foregroundStyle(Theme.amber)
-                    Button("Open Settings…") { openSettings() }.buttonStyle(CardButtonStyle())
-                }
-            } else if let candidate {
-                preview(candidate)
-            } else {
-                TextField("PLA-123, a Linear issue URL, or search by title", text: $query)
-                    .textFieldStyle(.plain)
-                    .focused($fieldFocused)
-                    .panelField(focused: fieldFocused)
-                    .onSubmit { if let reference { fetch(reference) } }
-                    .disabled(fetching != nil)
-                results
+        SheetChrome(
+            title: "Link Linear Ticket",
+            systemImage: "link",
+            subtitle: card.map { "Attach a Linear ticket to “\($0.title)”. Search by title, or paste the ticket's ID or link." }
+                ?? "Attach a Linear ticket to this card.",
+            cancelTitle: "Cancel",
+            cancelShortcut: .cancelAction,
+            onCancel: { dismiss() },
+            primaryTitle: primaryTitle,
+            primaryDisabled: primaryDisabled,
+            primaryShortcut: candidate != nil ? .defaultAction : nil,
+            onPrimary: {
+                if let candidate { link(candidate) }
+                else if let reference { fetch(reference) }
             }
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .uiFont(size: 11.5).foregroundStyle(Theme.amber)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-            HStack {
-                Text(footnote)
-                    .uiFont(size: 11).foregroundStyle(Theme.textFaint)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                if fetching != nil { Spinner(color: Theme.indigo, size: 12) }
-                Button("Cancel") { dismiss() }
-                    .buttonStyle(CardButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-                if let candidate {
-                    Button { link(candidate) } label: {
-                        Label(moving ? "Move and Link \(candidate.identifier)" : "Link \(candidate.identifier)", systemImage: "link")
+        ) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if linear.client == nil {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Connect Linear in Settings to link tickets.")
+                                .dsFont(.body)
+                                .foregroundStyle(Theme.amberText)
+                            Button("Open Settings…") { openSettings() }
+                                .buttonStyle(ActionButtonStyle(tier: .secondary))
+                        }
+                    } else if let candidate {
+                        preview(candidate)
+                    } else {
+                        TextField("PLA-123, a Linear issue URL, or search by title", text: $query)
+                            .dsFont(.body)
+                            .focused($fieldFocused)
+                            .panelField(focused: fieldFocused)
+                            .onSubmit { if let reference { fetch(reference) } }
+                            .disabled(fetching != nil)
+                        results
                     }
-                        .buttonStyle(CardButtonStyle(prominent: true))
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(waitingForSync)
-                } else if let reference {
-                    Button { fetch(reference) } label: { Label("Find \(reference)", systemImage: "magnifyingglass") }
-                        .buttonStyle(CardButtonStyle(prominent: true))
-                        .disabled(fetching != nil || linear.client == nil)
+                    if let error {
+                        Label(error, systemImage: "exclamationmark.triangle.fill")
+                            .dsFont(.meta)
+                            .foregroundStyle(Theme.amberText)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
                 }
+                .padding(16)
+            }
+        } footerLeading: {
+            HStack(spacing: 6) {
+                if fetching != nil { Spinner(color: Theme.indigo, size: 11) }
+                Text(footnote)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textFaint)
+                    .lineLimit(2)
             }
         }
-        .padding(18)
-        .frame(width: 520)
-        .background(Theme.column)
+        .frame(width: 540, height: 420)
         .onAppear { fieldFocused = true }
         .task(id: query) { await search() }
     }
@@ -116,42 +135,49 @@ struct LinkLinearIssueSheet: View {
     // MARK: Confirm
 
     private func preview(_ issue: LinearIssueDetail) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        SettingsCard {
             HStack(spacing: 8) {
-                Chip(text: issue.identifier, tint: Theme.indigo, mono: true)
-                Text(issue.title).uiFont(size: 13, weight: .medium).foregroundStyle(Theme.text).lineLimit(2)
+                MonoBadge(text: issue.identifier, tint: Theme.indigo)
+                Text(issue.title)
+                    .dsFont(.body, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(2)
                 Spacer(minLength: 4)
                 Chip(text: issue.state.name)
             }
+            SettingsCardDivider()
             Toggle("Use ticket title", isOn: $useTicketTitle)
-                .uiFont(size: 12)
+                .dsFont(.body)
                 .help(isPersonal && !moving
                       ? "Rename the card to the ticket's title. Off: the card keeps its title."
                       : "Rename the card to the ticket's title. Off: the card keeps its title (until the ticket changes in Linear).")
             if let target = syncTarget {
                 Toggle("Move to \(target.name) and sync with Linear", isOn: $moveToSyncingBoard)
-                    .uiFont(size: 12)
+                    .dsFont(.body)
                     .disabled(syncedCopy != nil)
                     .help("Move the card (with its agent) to \(target.name), the board that syncs \(issue.identifier). "
                           + "Off: the card stays here and shows the ticket for reference only.")
                 if let copy = syncedCopy {
                     Text("\(issue.identifier) already syncs on \(store.board(copy.boardID).map { "“\($0.name)”" } ?? "another board") "
                          + "(card “\(copy.title)”), so this card can only keep it for reference.")
-                        .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.textDim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if isPersonal && !moving {
                 Text("The card keeps its notes, priority and column; only the ticket's ID and link are added.")
-                    .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textDim)
             } else if let card, !card.notes.isEmpty, card.notes != (issue.description ?? "") {
                 Text("The card's notes are replaced by the ticket's description.")
-                    .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textDim)
             }
             if waitingForSync {
                 HStack(spacing: 6) {
                     Spinner(color: Theme.indigo, size: 10)
-                    Text("Waiting for the current sync to finish…").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                    Text("Waiting for the current sync to finish…").dsFont(.meta).foregroundStyle(Theme.textDim)
                 }
             }
             Button("Choose another ticket") {
@@ -160,8 +186,7 @@ struct LinkLinearIssueSheet: View {
                 error = nil
                 fieldFocused = true
             }
-            .buttonStyle(.link)
-            .uiFont(size: 11.5)
+            .buttonStyle(ActionButtonStyle(tier: .secondary))
         }
     }
 
@@ -171,18 +196,21 @@ struct LinkLinearIssueSheet: View {
     private var results: some View {
         if let reference {
             Text("Press Return to look up \(reference).")
-                .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                .dsFont(.meta)
+                .foregroundStyle(Theme.textDim)
         } else if searchTerm.count >= 2 {
             VStack(alignment: .leading, spacing: 2) {
                 if searching && hits.isEmpty {
                     HStack(spacing: 6) {
                         Spinner(color: Theme.indigo, size: 10)
-                        Text("Searching…").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                        Text("Searching…").dsFont(.meta).foregroundStyle(Theme.textDim)
                     }
                     .padding(.vertical, 6)
                 } else if hits.isEmpty && !searching && error == nil {
                     Text("No matching issues\(board?.linear.map { " in \($0.projectName ?? $0.teamName)" } ?? "").")
-                        .uiFont(size: 11.5).foregroundStyle(Theme.textDim).padding(.vertical, 6)
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.textDim)
+                        .padding(.vertical, 6)
                 }
                 ForEach(hits) { hit in hitRow(hit) }
             }
@@ -192,11 +220,11 @@ struct LinkLinearIssueSheet: View {
     private func hitRow(_ hit: LinearIssueHit) -> some View {
         Button { fetch(hit.identifier) } label: {
             HStack(spacing: 8) {
-                Text(hit.identifier)
-                    .uiFont(size: 11.5, weight: .semibold, design: .monospaced)
-                    .foregroundStyle(Theme.textFaint)
-                    .frame(minWidth: 64, alignment: .leading)
-                Text(hit.title).uiFont(size: 12.5).foregroundStyle(Theme.text).lineLimit(1)
+                MonoBadge(text: hit.identifier)
+                Text(hit.title)
+                    .dsFont(.body)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
                 Spacer(minLength: 4)
                 if let state = hit.state?.name { Chip(text: state) }
                 if fetching == hit.identifier { Spinner(color: Theme.indigo, size: 10) }

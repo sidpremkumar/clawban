@@ -141,28 +141,35 @@ struct RexSettingsSection: View {
     }
 
     var body: some View {
-        Section {
+        SettingsCard(section: .rex) {
             if rexEnabled {
                 enableToggle
+                SettingsCardDivider()
                 readinessSection
+                SettingsCardDivider()
                 localReposSection
+                SettingsCardDivider()
                 globalRoleDefaultsSection
+                SettingsCardDivider()
                 customArgsSection
             } else {
                 DisclosureGroup(isExpanded: $expanded) {
-                    enableToggle
-                    Text("Run agents locally in Rex terminal panes using Claude Code, Codex, or Antigravity (agy). "
-                         + "Off by default; existing T3 Code boards are unaffected.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 8) {
+                        enableToggle
+                        Text("Run agents locally in Rex terminal panes using Claude Code, Codex, or Antigravity (agy). "
+                             + "Off by default; existing T3 Code boards are unaffected.")
+                            .dsFont(.meta)
+                            .foregroundStyle(Theme.textDim)
+                    }
+                    .padding(.top, 6)
                 } label: {
                     Text("Rex Runtime (optional)")
+                        .dsFont(.body, weight: .medium)
+                        .foregroundStyle(Theme.text)
                         .accessibilityLabel("Rex Runtime optional settings")
                         .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 }
             }
-        } header: {
-            SettingsHeader(.rex)
         }
         .task(id: rexEnabled) {
             guard rexEnabled else {
@@ -179,6 +186,7 @@ struct RexSettingsSection: View {
 
     private var enableToggle: some View {
         Toggle("Enable Rex Runtime", isOn: $rexEnabled)
+            .dsFont(.body)
             .accessibilityLabel("Enable Rex Runtime")
             .accessibilityValue(rexEnabled ? "On" : "Off")
     }
@@ -188,11 +196,11 @@ struct RexSettingsSection: View {
     @ViewBuilder
     private var readinessSection: some View {
         HStack {
-            Text("Readiness").font(.subheadline.weight(.medium))
+            Text("Readiness").dsFont(.body, weight: .semibold).foregroundStyle(Theme.text)
             Spacer()
-            if probing { ProgressView().controlSize(.small) }
+            if probing { Spinner(color: Theme.textDim, size: 11) }
             Button("Refresh") { Task { await runProbes() } }
-                .controlSize(.small)
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
                 .disabled(probing)
                 .accessibilityLabel("Refresh Rex readiness checks")
         }
@@ -203,17 +211,18 @@ struct RexSettingsSection: View {
             readinessRow("3. Clove", state: r.clove)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text("4. Coding CLIs").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                Text("4. Coding CLIs").dsFont(.meta, weight: .semibold).foregroundStyle(Theme.textDim)
                 ForEach(RexCLIProvider.allCases) { cli in
                     let path = r.cliPaths[cli] ?? nil
                     HStack(spacing: 6) {
                         Image(systemName: path != nil ? "checkmark.circle.fill" : "minus.circle")
-                            .foregroundStyle(path != nil ? Color.green : Color.secondary)
-                        Text(cli.displayName)
+                            .dsFont(.meta)
+                            .foregroundStyle(path != nil ? Theme.green : Theme.textFaint)
+                        Text(cli.displayName).dsFont(.body).foregroundStyle(Theme.text)
                         Spacer()
                         Text(path.map(abbreviate) ?? "Not found")
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
+                            .dsFont(.mono)
+                            .foregroundStyle(Theme.textDim)
                             .lineLimit(1)
                             .truncationMode(.middle)
                     }
@@ -224,10 +233,10 @@ struct RexSettingsSection: View {
                 switch r.codexTrust {
                 case .trusted:
                     Label("Codex hooks trusted", systemImage: "checkmark.circle.fill")
-                        .font(.caption).foregroundStyle(.green)
+                        .dsFont(.meta).foregroundStyle(Theme.green)
                 case .untrusted(let hint):
                     Label(hint, systemImage: "exclamationmark.triangle.fill")
-                        .font(.caption).foregroundStyle(.orange)
+                        .dsFont(.meta).foregroundStyle(Theme.amberText)
                         .accessibilityLabel("Codex hook trust warning")
                         .accessibilityValue(hint)
                 case .notInstalled:
@@ -236,37 +245,38 @@ struct RexSettingsSection: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("5. Signed Lifecycle Hooks").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                Text("5. Signed Lifecycle Hooks").dsFont(.meta, weight: .semibold).foregroundStyle(Theme.textDim)
                 ForEach(RexCLIProvider.allCases) { cli in
                     let installed = r.hooksInstalled[cli] == true
                     HStack {
                         Image(systemName: installed ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(installed ? Color.green : Color.secondary)
-                        Text(cli.displayName)
+                            .dsFont(.meta)
+                            .foregroundStyle(installed ? Theme.green : Theme.textFaint)
+                        Text(cli.displayName).dsFont(.body).foregroundStyle(Theme.text)
                         Spacer()
-                        if hookBusy == cli { ProgressView().controlSize(.small) }
+                        if hookBusy == cli { Spinner(color: Theme.textDim, size: 11) }
                         if installed {
                             Button("Uninstall") { toggleHook(cli: cli, install: false) }
-                                .controlSize(.small)
+                                .buttonStyle(ActionButtonStyle(tier: .secondary))
                                 .disabled(hookBusy != nil)
                                 .accessibilityLabel("Uninstall \(cli.displayName) hooks")
                         } else {
                             Button("Install") { toggleHook(cli: cli, install: true) }
-                                .controlSize(.small)
+                                .buttonStyle(ActionButtonStyle(tier: .secondary))
                                 .disabled(hookBusy != nil)
                                 .accessibilityLabel("Install \(cli.displayName) hooks")
                         }
                     }
                 }
                 if let hookError {
-                    Text(hookError).font(.caption).foregroundStyle(.red)
+                    Text(hookError).dsFont(.meta).foregroundStyle(Theme.redText)
                 }
                 Text("Installs signed clawban-rex-hook entries for waiting/completion telemetry. Preserves existing hooks and writes a .clawban.bak backup.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsFont(.meta).foregroundStyle(Theme.textDim)
             }
         } else if probing {
             Text("Checking Rex CLI, server, Clove, CLIs, and hooks…")
-                .font(.caption).foregroundStyle(.secondary)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
         }
     }
 
@@ -275,14 +285,14 @@ struct RexSettingsSection: View {
         let color: Color
         let detail: String
         switch state {
-        case .ok(let text): icon = "checkmark.circle.fill"; color = .green; detail = text
-        case .warning(let text): icon = "exclamationmark.triangle.fill"; color = .orange; detail = text
-        case .error(let text): icon = "xmark.octagon.fill"; color = .red; detail = text
-        case .optional(let text): icon = "info.circle"; color = .secondary; detail = text
+        case .ok(let text): icon = "checkmark.circle.fill"; color = Theme.green; detail = text
+        case .warning(let text): icon = "exclamationmark.triangle.fill"; color = Theme.amberText; detail = text
+        case .error(let text): icon = "xmark.octagon.fill"; color = Theme.redText; detail = text
+        case .optional(let text): icon = "info.circle"; color = Theme.textDim; detail = text
         }
-        return LabeledContent(title) {
+        return SettingsLabeledRow(label: title) {
             Label(detail, systemImage: icon)
-                .font(.caption)
+                .dsFont(.meta)
                 .foregroundStyle(color)
                 .multilineTextAlignment(.trailing)
                 .fixedSize(horizontal: false, vertical: true)
@@ -297,60 +307,55 @@ struct RexSettingsSection: View {
     @ViewBuilder
     private var localReposSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Local Repositories").font(.subheadline.weight(.medium))
+            HStack(spacing: 6) {
+                Text("Local Repositories").dsFont(.body, weight: .semibold).foregroundStyle(Theme.text)
                 Spacer()
-                if refreshingClove { ProgressView().controlSize(.small) }
+                if refreshingClove { Spinner(color: Theme.textDim, size: 11) }
                 Button("Refresh Clove") { Task { await refreshCloveRepos() } }
-                    .controlSize(.small)
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
                     .disabled(refreshingClove)
                     .accessibilityLabel("Refresh Clove repositories")
                 Button("Add Repository…", action: addLocalRepo)
-                    .controlSize(.small)
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
                     .accessibilityLabel("Add local git repository")
             }
             if localRepos.isEmpty {
                 Text("No local repositories registered yet. Add a git repo here or directly in Board Settings.")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .dsFont(.meta).foregroundStyle(Theme.textDim)
             } else {
                 ForEach(localRepos) { repo in
                     HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 1) {
+                        VStack(alignment: .leading, spacing: 2) {
                             HStack(spacing: 6) {
-                                Text(repo.title).font(.callout.weight(.medium))
+                                Text(repo.title).dsFont(.body, weight: .medium).foregroundStyle(Theme.text)
                                 if repo.isCloveInitialized {
-                                    Text("Clove")
-                                        .font(.caption2.weight(.medium))
-                                        .padding(.horizontal, 5).padding(.vertical, 1)
-                                        .background(Color.accentColor.opacity(0.18), in: Capsule())
+                                    MonoBadge(text: "clove", tint: Theme.accent)
                                 }
-                                Text(repo.defaultBranch)
-                                    .font(.caption2.monospaced())
-                                    .foregroundStyle(.secondary)
+                                MonoBadge(text: repo.defaultBranch)
                             }
                             Text(abbreviate(repo.repoPath))
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
+                                .dsFont(.mono)
+                                .foregroundStyle(Theme.textDim)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
                         Spacer()
-                        Button(role: .destructive) {
+                        Button {
                             LocalRepoDefaults.remove(repoPath: repo.repoPath)
                             localRepos = LocalRepoDefaults.load()
                         } label: {
                             Image(systemName: "trash")
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(ActionButtonStyle(tier: .icon, tint: Theme.redText))
                         .accessibilityLabel("Remove repository \(repo.title)")
                     }
                 }
             }
             if let repoError {
-                Text(repoError).font(.caption).foregroundStyle(.red)
+                Text(repoError).dsFont(.meta).foregroundStyle(Theme.redText)
             }
             Text("Inspect and manually sweep clean git/Clove worktrees per board in Board Settings → Worktrees (protected by the 7-rule safety guard).")
-                .font(.caption).foregroundStyle(.secondary)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
         }
     }
 
@@ -359,79 +364,95 @@ struct RexSettingsSection: View {
     @ViewBuilder
     private var globalRoleDefaultsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Default Rex CLIs (all Rex boards)").font(.subheadline.weight(.medium))
+            Text("Default Rex CLIs (all Rex boards)").dsFont(.body, weight: .semibold).foregroundStyle(Theme.text)
             cliPicker(title: "Card", selection: $cardCLI)
             cliPicker(title: "Captain", selection: $mateCLI)
             cliPicker(title: "Minion", selection: $minionCLI)
             Text("Used when a Rex board leaves a role on Use Settings. Individual boards can override each role in Board Settings.")
-                .font(.caption).foregroundStyle(.secondary)
+                .dsFont(.meta).foregroundStyle(Theme.textDim)
         }
     }
 
     private func cliPicker(title: String, selection: Binding<String>) -> some View {
         let current = RexCLIProvider(rawValue: selection.wrappedValue) ?? .claude
-        return Picker(title, selection: selection) {
-            ForEach(RexCLIProvider.allCases) { cli in
-                Text(cli.displayName).tag(cli.rawValue)
+        return SettingsLabeledRow(label: title) {
+            Picker(title, selection: selection) {
+                ForEach(RexCLIProvider.allCases) { cli in
+                    Text(cli.displayName).tag(cli.rawValue)
+                }
             }
+            .labelsHidden()
+            .frame(width: 180)
+            .accessibilityLabel("Default Rex CLI for \(title)")
+            .accessibilityValue(current.displayName)
         }
-        .accessibilityLabel("Default Rex CLI for \(title)")
-        .accessibilityValue(current.displayName)
     }
 
     // MARK: - Structured [String] Custom CLI Args Editor
 
     private var customArgsSection: some View {
-        DisclosureGroup("Custom CLI Arguments (Advanced)", isExpanded: $showCustomArgs) {
-            Picker("CLI", selection: $customArgsCLI) {
-                ForEach(RexCLIProvider.allCases) { cli in
-                    Text(cli.displayName).tag(cli)
-                }
-            }
-            .onChange(of: customArgsCLI) { _, cli in
-                customArgs = CLIModelCatalog.customArgs(for: cli)
-                newArgDraft = ""
-                newArgWarning = nil
-            }
-            .accessibilityLabel("CLI for custom arguments")
-
-            if customArgs.isEmpty {
-                Text("No custom arguments set for \(customArgsCLI.displayName).")
-                    .font(.caption).foregroundStyle(.secondary)
-            } else {
-                ForEach(Array(customArgs.enumerated()), id: \.offset) { idx, token in
-                    HStack {
-                        Text(token).font(.caption.monospaced())
-                        Spacer()
-                        Button {
-                            guard customArgs.indices.contains(idx) else { return }
-                            customArgs.remove(at: idx)
-                            CLIModelCatalog.setCustomArgs(customArgs, for: customArgsCLI)
-                            newArgWarning = Self.blockedPairWarning(in: customArgs, for: customArgsCLI)
-                        } label: {
-                            Image(systemName: "minus.circle")
+        DisclosureGroup(isExpanded: $showCustomArgs) {
+            VStack(alignment: .leading, spacing: 8) {
+                SettingsLabeledRow(label: "CLI") {
+                    Picker("CLI", selection: $customArgsCLI) {
+                        ForEach(RexCLIProvider.allCases) { cli in
+                            Text(cli.displayName).tag(cli)
                         }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Remove argument \(token)")
+                    }
+                    .labelsHidden()
+                    .frame(width: 180)
+                    .onChange(of: customArgsCLI) { _, cli in
+                        customArgs = CLIModelCatalog.customArgs(for: cli)
+                        newArgDraft = ""
+                        newArgWarning = nil
+                    }
+                    .accessibilityLabel("CLI for custom arguments")
+                }
+
+                if customArgs.isEmpty {
+                    Text("No custom arguments set for \(customArgsCLI.displayName).")
+                        .dsFont(.meta).foregroundStyle(Theme.textDim)
+                } else {
+                    ForEach(Array(customArgs.enumerated()), id: \.offset) { idx, token in
+                        HStack {
+                            MonoBadge(text: token)
+                            Spacer()
+                            Button {
+                                guard customArgs.indices.contains(idx) else { return }
+                                customArgs.remove(at: idx)
+                                CLIModelCatalog.setCustomArgs(customArgs, for: customArgsCLI)
+                                newArgWarning = Self.blockedPairWarning(in: customArgs, for: customArgsCLI)
+                            } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .buttonStyle(ActionButtonStyle(tier: .icon))
+                            .accessibilityLabel("Remove argument \(token)")
+                        }
                     }
                 }
-            }
 
-            HStack {
-                TextField("Single argv token (e.g. --verbose)", text: $newArgDraft)
-                    .font(.caption.monospaced())
-                    .onSubmit(appendCustomArg)
-                    .accessibilityLabel("New custom argument token")
-                Button("Add", action: appendCustomArg)
-                    .controlSize(.small)
-                    .disabled(newArgDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
+                HStack(spacing: 8) {
+                    TextField("Single argv token (e.g. --verbose)", text: $newArgDraft)
+                        .dsFont(.mono)
+                        .panelField()
+                        .onSubmit(appendCustomArg)
+                        .accessibilityLabel("New custom argument token")
+                    Button("Add", action: appendCustomArg)
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
+                        .disabled(newArgDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
 
-            if let newArgWarning {
-                Text(newArgWarning).font(.caption).foregroundStyle(.orange)
+                if let newArgWarning {
+                    Text(newArgWarning).dsFont(.meta).foregroundStyle(Theme.amberText)
+                }
+                Text("Stored as individual argv tokens (never passed through a shell). Dangerous permission-bypass flags are automatically stripped at launch.")
+                    .dsFont(.meta).foregroundStyle(Theme.textDim)
             }
-            Text("Stored as individual argv tokens (never passed through a shell). Dangerous permission-bypass flags are automatically stripped at launch.")
-                .font(.caption).foregroundStyle(.secondary)
+            .padding(.top, 6)
+        } label: {
+            Text("Custom CLI Arguments (Advanced)")
+                .dsFont(.body, weight: .medium)
+                .foregroundStyle(Theme.text)
         }
     }
 
