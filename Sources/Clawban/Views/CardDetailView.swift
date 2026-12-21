@@ -124,11 +124,7 @@ struct CardDetailView: View {
         }
         Toggle("Hands-off: the captain leaves this card alone", isOn: Binding(
             get: { card.isHandsOff },
-            set: { on in
-                var c = card
-                c.mateHandsOff = on ? true : nil
-                store.updateCard(c)
-            }
+            set: { store.setHandsOff($0, cardID: id) }
         ))
         if card.agent != nil || AppStore.effectiveWorkspaceRoot(card, board) != nil {
             Button("PR labels…") {

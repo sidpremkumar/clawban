@@ -116,7 +116,8 @@ enum T3Import {
     }
 
     /// The card's agent for an imported thread, filled from the listing so the first refresh sees no false changes.
-    /// `titlePrefixed` stays nil: Clawban never adds its `[🦞 board]` mark to a thread the user started.
+    /// `titlePrefixed` stays nil and `launchedByClawban` is false: Clawban never adds its `[🦞 board]` mark or
+    /// applies Clawban-launched card-agent tool restrictions to a thread the user started.
     static func agent(for thread: T3ThreadSummary, now: Date = .now) -> CardAgent {
         var agent = CardAgent(threadID: thread.id, link: thread.link, status: thread.status,
                               pullRequests: thread.pullRequests)
@@ -124,6 +125,7 @@ enum T3Import {
         agent.updatedAt = thread.updatedAt
         agent.settled = thread.settled == true ? true : nil
         agent.threadTitle = thread.title
+        agent.launchedByClawban = false
         return agent
     }
 

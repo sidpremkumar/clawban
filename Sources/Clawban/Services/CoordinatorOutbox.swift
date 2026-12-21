@@ -13,6 +13,8 @@ struct CoordinatorOutbox {
         let id: UUID
         var threadID: String
         var lines: [String]
+        /// Optional card provenance aligned 1-to-1 with `lines` (nil when no line is card-bound; older snapshots omit it).
+        var lineCardIDs: [UUID?]? = nil
         /// The `PREventLog` entries its lines are about.
         var prEventIDs: [UUID] = []
         /// Sends that failed since it was queued (or since the user retried it as a dead letter).
@@ -60,6 +62,8 @@ struct CoordinatorOutbox {
     /// Lines not yet in a batch, with the PR events they are about.
     struct Pending: Equatable, Codable {
         var lines: [String] = []
+        /// Optional card provenance aligned 1-to-1 with `lines` (nil when no line is card-bound).
+        var lineCardIDs: [UUID?]? = nil
         var prEventIDs: [UUID] = []
     }
 
@@ -92,14 +96,37 @@ struct CoordinatorOutbox {
 
     /// Queues `line` for `threadID`. `prEventIDs` are the `PREventLog` entries the line is about: they are bound
     /// here, so each batch settles exactly the events whose lines it carries, whatever else is queued by then.
-    mutating func enqueue(_ line: String, for threadID: String, prEventIDs: [UUID] = []) {
-        enqueue([line], for: threadID, prEventIDs: prEventIDs)
+    /// `cardID` records optional card provenance so toggling hands-off ON can suppress ONLY that card's queued lines.
+    mutating func enqueue(_ line: String, for threadID: String, prEventIDs: [UUID] = [], cardID: UUID? = nil) {
+        enqueue([line], for: threadID, prEventIDs: prEventIDs, cardID: cardID)
     }
 
-    mutating func enqueue(_ lines: [String], for threadID: String, prEventIDs: [UUID] = []) {
+    mutating func enqueue(_ lines: [String], for threadID: String, prEventIDs: [UUID] = [], cardID: UUID? = nil) {
         guard !lines.isEmpty else { return }
-        pending[threadID, default: Pending()].lines += lines
-        pending[threadID, default: Pending()].prEventIDs += prEventIDs
+        var entry = pending[threadID, default: Pending()]
+        let existingCount = entry.lines.count
+        entry.lines += lines
+        entry.prEventIDs += prEventIDs
+        if cardID != nil || entry.lineCardIDs != nil {
+            var ids = Self.alignedCardIDs(entry.lineCardIDs, count: existingCount)
+            ids += Array(repeating: cardID, count: lines.count)
+            entry.lineCardIDs = ids
+        }
+        pending[threadID] = entry
+    }
+
+    /// Returns a `[UUID?]` of exact length `count`, padding or truncating safely if an older/partial list was loaded.
+    static func alignedCardIDs(_ raw: [UUID?]?, count: Int) -> [UUID?] {
+        guard let raw else { return Array(repeating: nil, count: count) }
+        if raw.count == count { return raw }
+        if raw.count < count { return raw + Array(repeating: nil, count: count - raw.count) }
+        return Array(raw.prefix(count))
+    }
+
+    private static func combinedCardIDs(_ first: [UUID?]?, firstCount: Int, _ second: [UUID?]?, secondCount: Int) -> [UUID?]? {
+        guard first != nil || second != nil else { return nil }
+        let merged = alignedCardIDs(first, count: firstCount) + alignedCardIDs(second, count: secondCount)
+        return merged.contains(where: { $0 != nil }) ? merged : nil
     }
 
     /// The batches to send now, one per thread, moved to `inFlight`. A thread's new lines go out with its waiting
@@ -115,10 +142,14 @@ struct CoordinatorOutbox {
         for (thread, fresh) in pending.sorted(by: { $0.key < $1.key }) where !fresh.lines.isEmpty && !busy.contains(thread) {
             pending[thread] = nil
             if let i = due.firstIndex(where: { $0.threadID == thread }) {
+                let existingCount = due[i].lines.count
                 due[i].lines += fresh.lines
+                due[i].lineCardIDs = Self.combinedCardIDs(due[i].lineCardIDs, firstCount: existingCount,
+                                                          fresh.lineCardIDs, secondCount: fresh.lines.count)
                 due[i].prEventIDs += fresh.prEventIDs
             } else {
-                due.append(Batch(id: UUID(), threadID: thread, lines: fresh.lines, prEventIDs: fresh.prEventIDs))
+                due.append(Batch(id: UUID(), threadID: thread, lines: fresh.lines,
+                                 lineCardIDs: fresh.lineCardIDs, prEventIDs: fresh.prEventIDs))
             }
         }
         pending = pending.filter { !$0.value.lines.isEmpty }
@@ -178,7 +209,10 @@ struct CoordinatorOutbox {
         for dead in revived {
             if let i = retrying.firstIndex(where: { $0.threadID == dead.threadID }) {
                 // Older than what waits: its lines go first.
+                let existingCount = retrying[i].lines.count
                 retrying[i].lines = dead.lines + retrying[i].lines
+                retrying[i].lineCardIDs = Self.combinedCardIDs(dead.lineCardIDs, firstCount: dead.lines.count,
+                                                               retrying[i].lineCardIDs, secondCount: existingCount)
                 retrying[i].prEventIDs = dead.prEventIDs + retrying[i].prEventIDs
                 retrying[i].failedSends += dead.failedSends
                 retrying[i].attempts = 0
@@ -206,6 +240,65 @@ struct CoordinatorOutbox {
         return gone.flatMap(\.prEventIDs) + unsent
     }
 
+    /// Drops ONLY lines tagged with `cardID` from `pending` and `retrying` (leaving unrelated cards' lines intact).
+    /// Returns the number of lines suppressed and any PR event IDs from batches that became completely empty.
+    @discardableResult
+    mutating func drop(cardID: UUID) -> (removedLines: Int, droppedPREvents: [UUID]) {
+        var removed = 0
+        var droppedEvents: [UUID] = []
+
+        for thread in Array(pending.keys) {
+            guard var entry = pending[thread], let ids = entry.lineCardIDs else { continue }
+            let aligned = Self.alignedCardIDs(ids, count: entry.lines.count)
+            var keptLines: [String] = []
+            var keptIDs: [UUID?] = []
+            for (line, cid) in zip(entry.lines, aligned) {
+                if cid == cardID {
+                    removed += 1
+                } else {
+                    keptLines.append(line)
+                    keptIDs.append(cid)
+                }
+            }
+            if keptLines.isEmpty {
+                droppedEvents += entry.prEventIDs
+                pending[thread] = nil
+            } else if keptLines.count != entry.lines.count {
+                entry.lines = keptLines
+                entry.lineCardIDs = keptIDs.contains(where: { $0 != nil }) ? keptIDs : nil
+                pending[thread] = entry
+            }
+        }
+
+        var nextRetrying: [Batch] = []
+        for var batch in retrying {
+            guard let ids = batch.lineCardIDs else {
+                nextRetrying.append(batch)
+                continue
+            }
+            let aligned = Self.alignedCardIDs(ids, count: batch.lines.count)
+            var keptLines: [String] = []
+            var keptIDs: [UUID?] = []
+            for (line, cid) in zip(batch.lines, aligned) {
+                if cid == cardID {
+                    removed += 1
+                } else {
+                    keptLines.append(line)
+                    keptIDs.append(cid)
+                }
+            }
+            if keptLines.isEmpty {
+                droppedEvents += batch.prEventIDs
+            } else {
+                batch.lines = keptLines
+                batch.lineCardIDs = keptIDs.contains(where: { $0 != nil }) ? keptIDs : nil
+                nextRetrying.append(batch)
+            }
+        }
+        retrying = nextRetrying
+        return (removed, droppedEvents)
+    }
+
     /// Re-addresses everything queued, waiting or dead-lettered for thread `old` to thread `new` (a coordinator
     /// handed over to a fresh thread). Order is kept: `old`'s lines go ahead of what `new` already has waiting.
     /// A send already in flight to `old` is left to finish there.
@@ -213,12 +306,20 @@ struct CoordinatorOutbox {
         guard old != new else { return }
         if let fresh = pending.removeValue(forKey: old) {
             let existing = pending[new] ?? Pending()
-            pending[new] = Pending(lines: fresh.lines + existing.lines, prEventIDs: fresh.prEventIDs + existing.prEventIDs)
+            pending[new] = Pending(
+                lines: fresh.lines + existing.lines,
+                lineCardIDs: Self.combinedCardIDs(fresh.lineCardIDs, firstCount: fresh.lines.count,
+                                                  existing.lineCardIDs, secondCount: existing.lines.count),
+                prEventIDs: fresh.prEventIDs + existing.prEventIDs
+            )
         }
         if let i = retrying.firstIndex(where: { $0.threadID == old }) {
             var moved = retrying.remove(at: i)
             if let j = retrying.firstIndex(where: { $0.threadID == new }) {
+                let existingCount = retrying[j].lines.count
                 retrying[j].lines = moved.lines + retrying[j].lines
+                retrying[j].lineCardIDs = Self.combinedCardIDs(moved.lineCardIDs, firstCount: moved.lines.count,
+                                                               retrying[j].lineCardIDs, secondCount: existingCount)
                 retrying[j].prEventIDs = moved.prEventIDs + retrying[j].prEventIDs
                 retrying[j].failedSends += moved.failedSends
                 retrying[j].nextAttemptAt = [retrying[j].nextAttemptAt, moved.nextAttemptAt].compactMap { $0 }.min()
