@@ -25,13 +25,87 @@ final class AgentMonitor {
     @ObservationIgnored private var controlLoop: Task<Void, Never>?
     @ObservationIgnored private var lastSlowPoll: [UUID: Date] = [:]
     @ObservationIgnored private var mateState = MateNotifications()
+    /// Serialized, coalescing off-main writer for `CoordinatorOutbox` snapshots.
+    /// Keeps `@MainActor` free of synchronous disk I/O while preserving latest-write ordering and atomic `0600` writes.
+    private final class OutboxPersistence: @unchecked Sendable {
+        typealias Writer = @Sendable (CoordinatorOutbox.Snapshot, URL) throws -> Void
+
+        private let queue = DispatchQueue(label: "com.sidpremkumar.clawban.outbox", qos: .utility)
+        private let lock = NSLock()
+        private var latest: (snapshot: CoordinatorOutbox.Snapshot, url: URL, writer: Writer)?
+        private var workerActive = false
+        private var drainWaiters: [CheckedContinuation<Void, Never>] = []
+
+        func enqueue(_ snapshot: CoordinatorOutbox.Snapshot, to url: URL, writer: Writer? = nil) {
+            let saveFn: Writer = writer ?? { try CoordinatorOutbox.save($0, to: $1) }
+            let shouldStart: Bool = lock.withLock {
+                latest = (snapshot, url, saveFn)
+                if workerActive { return false }
+                workerActive = true
+                return true
+            }
+            guard shouldStart else { return }
+            queue.async { [self] in
+                self.drainLoop()
+            }
+        }
+
+        func flush() async {
+            await withCheckedContinuation { continuation in
+                let resumeNow: Bool = lock.withLock {
+                    if !workerActive && latest == nil {
+                        return true
+                    }
+                    drainWaiters.append(continuation)
+                    return false
+                }
+                if resumeNow { continuation.resume() }
+            }
+        }
+
+        func flushSync() {
+            queue.sync {
+                self.drainLoop()
+            }
+        }
+
+        private func drainLoop() {
+            while true {
+                let step: (work: (snapshot: CoordinatorOutbox.Snapshot, url: URL, writer: Writer)?,
+                           waiters: [CheckedContinuation<Void, Never>]) = lock.withLock {
+                    if let next = latest {
+                        latest = nil
+                        return (next, [])
+                    }
+                    workerActive = false
+                    let waiters = drainWaiters
+                    drainWaiters.removeAll()
+                    return (nil, waiters)
+                }
+                if let work = step.work {
+                    do {
+                        try work.writer(work.snapshot, work.url)
+                    } catch {
+                        AgentMonitor.log.error("Couldn't save the coordinator outbox: \(error.localizedDescription, privacy: .public)")
+                    }
+                } else {
+                    for waiter in step.waiters { waiter.resume() }
+                    return
+                }
+            }
+        }
+    }
+
     /// Lines waiting to go to coordinator threads, batched per thread; failed sends wait here to be tried again.
     @ObservationIgnored private var mateOutbox = CoordinatorOutbox() { didSet { saveOutbox() } }
     /// Where the outbox is saved after each change, so a waiting batch or a dead letter survives a quit or an
     /// update. nil (tests, the demo) saves nothing. Set by `loadOutbox(from:)`.
     @ObservationIgnored private(set) var outboxURL: URL?
-    /// What `outboxURL` holds now, so a change that alters nothing on disk writes nothing.
+    /// What `outboxURL` holds (or is queued to hold), so a change that alters nothing on disk writes nothing.
     @ObservationIgnored private var savedOutbox = CoordinatorOutbox.Snapshot()
+    @ObservationIgnored private let outboxPersistence = OutboxPersistence()
+    /// Optional test hook overriding the off-main outbox file writer (defaults to `CoordinatorOutbox.save`).
+    @ObservationIgnored var outboxWriter: (@Sendable (CoordinatorOutbox.Snapshot, URL) throws -> Void)?
     @ObservationIgnored private var mateFlush: Task<Void, Never>?
     /// Wakes up when the earliest failed batch may be sent again.
     @ObservationIgnored private var mateRetry: Task<Void, Never>?
@@ -1272,6 +1346,7 @@ final class AgentMonitor {
     }
 
     func stopRexEventStream() {
+        outboxPersistence.flushSync()
         if let rawRex = runtimes.registeredRuntimeIgnoringGate(for: .rex) as? RexRuntime {
             rawRex.telemetry.stopEventStream()
         }
@@ -2669,10 +2744,15 @@ final class AgentMonitor {
 
     /// Records a distinct failed agent run into `CardLoopGuard`. Repeated polls of the same failure keep
     /// the same `failedAt` timestamp and normalized signature, so they deduplicate to 1.
-    private func recordAgentFailureLoop(cardID: UUID, agent: CardAgent, at date: Date) {
+    func recordAgentFailureLoop(cardID: UUID, agent: CardAgent, at date: Date) {
         guard agent.status == .failed, !agent.isSettled else { return }
-        let failedEpoch = Int((agent.failedAt ?? agent.updatedAt ?? date).timeIntervalSince1970)
-        let runID = "agent:\(agent.threadID)|\(failedEpoch)"
+        guard CardAutomationGate.allows(.nudge, cardID: cardID, in: store) else { return }
+        let runID: String
+        if let timestamp = agent.failedAt ?? agent.updatedAt {
+            runID = "agent:\(agent.threadID)|\(Int(timestamp.timeIntervalSince1970))"
+        } else {
+            runID = "agent:\(agent.threadID)|unknown"
+        }
         let failureText = agent.failure ?? T3Failures.genericMessage
         CardLoopGuard.recordFailure(
             cardID: cardID,
@@ -2692,6 +2772,7 @@ final class AgentMonitor {
     ///   same failing commit count once while 3 distinct failing commits auto-pause automated steering.
     private func updateLoopGuardForPR(_ new: PRDetails, card: Card?, at date: Date) {
         guard let card, let agent = card.agent else { return }
+        guard CardAutomationGate.allows(.nudge, on: card) else { return }
         let state = new.state.lowercased()
         guard state == "open" else {
             if state == "merged", agent.loopState?.kind == .ciLoop {
@@ -3284,6 +3365,8 @@ final class AgentMonitor {
         if let loaded = CoordinatorOutbox.load(from: url) {
             savedOutbox = loaded.snapshot
             mateOutbox = loaded
+        } else {
+            savedOutbox = CoordinatorOutbox.Snapshot()
         }
         syncDeadLetters()
         scheduleMateFlush()
@@ -3294,12 +3377,18 @@ final class AgentMonitor {
         guard let outboxURL else { return }
         let snapshot = mateOutbox.snapshot
         guard snapshot != savedOutbox else { return }
-        do {
-            try CoordinatorOutbox.save(snapshot, to: outboxURL)
-            savedOutbox = snapshot
-        } catch {
-            Self.log.error("Couldn't save the coordinator outbox: \(error.localizedDescription, privacy: .public)")
-        }
+        savedOutbox = snapshot
+        outboxPersistence.enqueue(snapshot, to: outboxURL, writer: outboxWriter)
+    }
+
+    /// Waits for all queued off-main outbox persistence writes to finish (for deterministic tests).
+    func flushOutboxPersistence() async {
+        await outboxPersistence.flush()
+    }
+
+    /// Synchronously drains pending off-main outbox writes (used during app shutdown).
+    func flushOutboxSync() {
+        outboxPersistence.flushSync()
     }
 
     /// Adds a dead letter for `threadID` as if its sends had failed (`-demo-obligations`, tests).

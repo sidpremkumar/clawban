@@ -391,4 +391,75 @@ final class CardLoopGuardTests: XCTestCase {
         XCTAssertNil(decoded.loopState)
         XCTAssertFalse(decoded.isLoopPaused)
     }
+
+    // MARK: 7. Hands-off suppression & nil-timestamp dedup
+
+    func testHandsOffCardsNeverTripAgentOrPRLoopBreakerOrFileInbox() throws {
+        let (store, board, card) = try makeStoreAndCard(withMate: true, status: .failed)
+        let monitor = AgentMonitor(store: store)
+        store.setHandsOff(true, cardID: card.id)
+
+        // PR failures via both single and batch handlers must be ignored while hands-off is ON.
+        for sha in ["111aaaa", "222bbbb", "333cccc"] {
+            monitor.prDetailsChanged(old: nil, new: prDetails(checks: .failing, headSHA: sha))
+        }
+        monitor.prDetailsBatchChanged([(old: nil, new: prDetails(checks: .failing, headSHA: "444dddd"))])
+        XCTAssertNil(store.card(card.id)?.agent?.loopState)
+        XCTAssertTrue(store.board(board.id)?.openInbox.isEmpty == true)
+
+        // Agent failure polls with distinct timestamps must also be ignored while hands-off is ON.
+        let base = Date(timeIntervalSince1970: 2_000_000)
+        for i in 0..<4 {
+            var agent = try XCTUnwrap(store.card(card.id)?.agent)
+            agent.status = .failed
+            agent.failure = "Build failed"
+            agent.failedAt = base.addingTimeInterval(Double(i * 60))
+            monitor.recordAgentFailureLoop(cardID: card.id, agent: agent, at: base.addingTimeInterval(Double(i * 60)))
+        }
+        XCTAssertNil(store.card(card.id)?.agent?.loopState)
+        XCTAssertTrue(store.board(board.id)?.openInbox.isEmpty == true)
+
+        // Once hands-off is turned OFF, 3 distinct failing SHAs trip normally.
+        store.setHandsOff(false, cardID: card.id)
+        for sha in ["555eeee", "666ffff", "7770000"] {
+            monitor.prDetailsChanged(old: nil, new: prDetails(checks: .failing, headSHA: sha))
+        }
+        XCTAssertTrue(store.card(card.id)?.agent?.isLoopPaused == true)
+        XCTAssertEqual(store.board(board.id)?.openInbox.count, 1)
+    }
+
+    func testLegacyAgentFailureWithoutTimestampsDeduplicatesAcrossConsecutivePolls() throws {
+        let (store, board, card) = try makeStoreAndCard(withMate: true, status: .failed, prURL: nil)
+        let monitor = AgentMonitor(store: store)
+        var legacyAgent = try XCTUnwrap(store.card(card.id)?.agent)
+        legacyAgent.status = .failed
+        legacyAgent.failure = "Exit code 1"
+        legacyAgent.failedAt = nil
+        legacyAgent.updatedAt = nil
+        store.setAgent(legacyAgent, for: card.id)
+
+        // Polling the same timestamp-less failure at 5 different wall-clock times must count ONCE, never trip.
+        let t0 = Date(timeIntervalSince1970: 2_000_000)
+        for step in 0..<5 {
+            monitor.recordAgentFailureLoop(cardID: card.id, agent: legacyAgent, at: t0.addingTimeInterval(Double(step * 15)))
+        }
+        let afterLegacyPolls = try XCTUnwrap(store.card(card.id)?.agent?.loopState)
+        XCTAssertEqual(afterLegacyPolls.bounceCount, 1)
+        XCTAssertFalse(afterLegacyPolls.isPaused)
+        XCTAssertTrue(store.board(board.id)?.openInbox.isEmpty == true)
+
+        // Two subsequent distinct timestamped failures do advance bounceCount to 3 and pause.
+        var retry2 = legacyAgent
+        retry2.failedAt = t0.addingTimeInterval(300)
+        monitor.recordAgentFailureLoop(cardID: card.id, agent: retry2, at: t0.addingTimeInterval(300))
+        XCTAssertEqual(store.card(card.id)?.agent?.loopState?.bounceCount, 2)
+        XCTAssertFalse(store.card(card.id)?.agent?.isLoopPaused == true)
+
+        var retry3 = legacyAgent
+        retry3.failedAt = t0.addingTimeInterval(600)
+        monitor.recordAgentFailureLoop(cardID: card.id, agent: retry3, at: t0.addingTimeInterval(600))
+        XCTAssertEqual(store.card(card.id)?.agent?.loopState?.bounceCount, 3)
+        XCTAssertTrue(store.card(card.id)?.agent?.isLoopPaused == true)
+        XCTAssertEqual(store.board(board.id)?.openInbox.count, 1)
+    }
 }

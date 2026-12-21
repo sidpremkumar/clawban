@@ -285,6 +285,7 @@ final class CoordinatorOutboxTests: XCTestCase {
         monitor.seedDeadLetter(threadID: "mate-1", lines: ["TRL-9: checks failed."], error: "T3 is down", failedAt: clock.now)
         monitor.queueForMate("minion-1", "TRL-1: PR #7 merged.")
         try await flush(monitor)
+        await monitor.flushOutboxPersistence()
         XCTAssertEqual(sends.attempts, 1, "Failed once: waits 30s")
 
         // Clawban quits and starts again 10 minutes later.
@@ -299,6 +300,7 @@ final class CoordinatorOutboxTests: XCTestCase {
         XCTAssertEqual(again.coordinatorDeadLetters.map(\.lines), [["TRL-9: checks failed."]])
         XCTAssertEqual(again.obligations(for: board).map(\.isDeadLetter), [true], "The dead letter is back in the pill")
         try await flush(again)
+        await again.flushOutboxPersistence()
         XCTAssertEqual(later.texts.count, 1, "The waiting batch goes out; the dead letter waits for the user")
         XCTAssertTrue(later.texts[0].hasPrefix(CoordinatorOutbox.retriedNote), later.texts[0])
         XCTAssertTrue(later.texts[0].contains("PR #7 merged"), later.texts[0])
@@ -307,6 +309,77 @@ final class CoordinatorOutboxTests: XCTestCase {
         let saved = try XCTUnwrap(CoordinatorOutbox.load(from: url))
         XCTAssertTrue(saved.retrying.isEmpty)
         XCTAssertEqual(saved.deadLetters.count, 1)
+    }
+
+    func testDeadLettersAreCappedAtMaxNewestEvictingOldest() throws {
+        var box = CoordinatorOutbox()
+        let total = CoordinatorOutbox.maxDeadLetters + 25
+        for i in 0..<total {
+            box.addDeadLetter(threadID: "mate-\(i)", lines: ["line-\(i)"], error: "down", failedAt: t0 + Double(i))
+        }
+        XCTAssertEqual(box.deadLetters.count, CoordinatorOutbox.maxDeadLetters)
+        XCTAssertEqual(box.deadLetters.first?.lines, ["line-25"], "Oldest dead letters must be evicted first")
+        XCTAssertEqual(box.deadLetters.last?.lines, ["line-\(total - 1)"], "Newest dead letter must be preserved")
+
+        // Trigger one more dead letter through the real 5-attempt failure path -> stays capped and evicts line-25.
+        box.enqueue("via-failed", for: "minion-cap")
+        var now = t0 + 10_000
+        for _ in 0..<CoordinatorOutbox.maxAttempts {
+            let batch = try XCTUnwrap(box.takeDue(now: now).first)
+            if case .retry(let at) = box.failed(batch.id, error: "down", now: now) { now = at }
+        }
+        XCTAssertEqual(box.deadLetters.count, CoordinatorOutbox.maxDeadLetters)
+        XCTAssertEqual(box.deadLetters.first?.lines, ["line-26"])
+        XCTAssertEqual(box.deadLetters.last?.lines, ["via-failed"])
+
+        // Loading an oversized pre-cap snapshot also trims to the newest maxDeadLetters entries.
+        let oversized = (0..<(CoordinatorOutbox.maxDeadLetters + 10)).map { i in
+            CoordinatorOutbox.Batch(id: UUID(), threadID: "t-\(i)", lines: ["snap-\(i)"], attempts: 5, failedSends: 5)
+        }
+        let trimmed = CoordinatorOutbox(snapshot: CoordinatorOutbox.Snapshot(deadLetters: oversized))
+        XCTAssertEqual(trimmed.deadLetters.count, CoordinatorOutbox.maxDeadLetters)
+        XCTAssertEqual(trimmed.deadLetters.first?.lines, ["snap-10"])
+        XCTAssertEqual(trimmed.deadLetters.last?.lines, ["snap-\(CoordinatorOutbox.maxDeadLetters + 9)"])
+    }
+
+    func testOutboxPersistsAsynchronouslyOffMainThreadPreservingOrderAndPermissions() async throws {
+        final class WriteProbe: @unchecked Sendable {
+            private let lock = NSLock()
+            private var _sawMainThread = false
+            private var _writeCount = 0
+            var sawMainThread: Bool { lock.withLock { _sawMainThread } }
+            var writeCount: Int { lock.withLock { _writeCount } }
+            func record(isMain: Bool) {
+                lock.withLock {
+                    if isMain { _sawMainThread = true }
+                    _writeCount += 1
+                }
+            }
+        }
+
+        let (_, monitor, _, clock, _) = monitorSetup()
+        let url = dir.appendingPathComponent("async/outbox.json")
+        let probe = WriteProbe()
+        monitor.outboxWriter = { snapshot, targetURL in
+            probe.record(isMain: Thread.isMainThread)
+            try CoordinatorOutbox.save(snapshot, to: targetURL)
+        }
+        monitor.loadOutbox(from: url)
+
+        // Rapid burst on @MainActor must coalesce off-main and persist the final state with 0600 permissions.
+        for i in 0..<20 {
+            monitor.seedDeadLetter(threadID: "mate-1", lines: ["burst-\(i)"], error: "down", failedAt: clock.now + Double(i))
+        }
+        await monitor.flushOutboxPersistence()
+
+        XCTAssertFalse(probe.sawMainThread, "Outbox persistence must never run synchronously on MainActor")
+        XCTAssertGreaterThanOrEqual(probe.writeCount, 1)
+        let mode = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)
+        XCTAssertEqual(mode.intValue, 0o600)
+
+        let loaded = try XCTUnwrap(CoordinatorOutbox.load(from: url))
+        XCTAssertEqual(loaded.deadLetters.count, 20)
+        XCTAssertEqual(loaded.deadLetters.last?.lines, ["burst-19"])
     }
 
     func testFiveFailedSendsDeadLetterAndRetryOutboxDeliversThem() async throws {

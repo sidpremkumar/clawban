@@ -7,9 +7,9 @@ import Foundation
 /// A value type with no clock: `AgentMonitor` passes the time in and does the sending. `AgentMonitor` also saves
 /// `snapshot` to disk after each change (`save(_:to:)`) and reads it back at launch (`load(from:)`), so quitting or
 /// updating Clawban loses neither a waiting batch nor a dead letter.
-struct CoordinatorOutbox {
+struct CoordinatorOutbox: Sendable {
     /// One message for one thread: its lines, and how its sends have gone.
-    struct Batch: Identifiable, Equatable, Codable {
+    struct Batch: Identifiable, Equatable, Codable, Sendable {
         let id: UUID
         var threadID: String
         var lines: [String]
@@ -32,7 +32,7 @@ struct CoordinatorOutbox {
     }
 
     /// What a failed send did to its batch.
-    enum Failure: Equatable {
+    enum Failure: Equatable, Sendable {
         /// Waiting to be sent again at this time.
         case retry(at: Date)
         /// Out of attempts: kept as a dead letter.
@@ -43,6 +43,8 @@ struct CoordinatorOutbox {
 
     /// A batch is sent at most this many times before it becomes a dead letter.
     static let maxAttempts = 5
+    /// Maximum number of dead-letter batches retained; oldest entries are evicted once exceeded.
+    static let maxDeadLetters = 100
     /// The wait after the first failed send; it doubles after each further one.
     static let firstRetryDelay: TimeInterval = 30
     /// No wait between two sends is longer than this.
@@ -60,7 +62,7 @@ struct CoordinatorOutbox {
     }
 
     /// Lines not yet in a batch, with the PR events they are about.
-    struct Pending: Equatable, Codable {
+    struct Pending: Equatable, Codable, Sendable {
         var lines: [String] = []
         /// Optional card provenance aligned 1-to-1 with `lines` (nil when no line is card-bound).
         var lineCardIDs: [UUID?]? = nil
@@ -176,6 +178,7 @@ struct CoordinatorOutbox {
         if batch.attempts >= Self.maxAttempts {
             batch.nextAttemptAt = nil
             deadLetters.append(batch)
+            trimDeadLetters()
             return .deadLettered
         }
         let at = now.addingTimeInterval(Self.retryDelay(afterAttempts: batch.attempts))
@@ -334,7 +337,7 @@ struct CoordinatorOutbox {
     // MARK: On disk
 
     /// Everything that must outlive the app: unsent lines, waiting batches, dead letters.
-    struct Snapshot: Equatable, Codable {
+    struct Snapshot: Equatable, Codable, Sendable {
         var pending: [String: Pending] = [:]
         var retrying: [Batch] = []
         var deadLetters: [Batch] = []
@@ -362,6 +365,7 @@ struct CoordinatorOutbox {
         pending = snapshot.pending
         retrying = snapshot.retrying
         deadLetters = snapshot.deadLetters
+        trimDeadLetters()
     }
 
     /// Reads a saved outbox. nil when there is no file or it can't be read.
@@ -397,5 +401,12 @@ struct CoordinatorOutbox {
         deadLetters.append(Batch(id: UUID(), threadID: threadID, lines: lines, attempts: Self.maxAttempts,
                                  failedSends: Self.maxAttempts,
                                  firstFailedAt: failedAt, lastFailedAt: failedAt, lastError: error))
+        trimDeadLetters()
+    }
+
+    private mutating func trimDeadLetters() {
+        if deadLetters.count > Self.maxDeadLetters {
+            deadLetters.removeFirst(deadLetters.count - Self.maxDeadLetters)
+        }
     }
 }
