@@ -139,6 +139,10 @@ final class ToolRouter {
     var auditLog: RexAuditLog = .shared
     /// Whether Rex runtime is enabled for MCP operations (`D1` zero-spawn gate); replaced in tests.
     var isRexEnabled: () -> Bool = { RuntimeRegistry.rexEnabled() }
+    /// Validates a submitted mission plan off MainActor; replaced in tests to simulate concurrent mutations across `await`.
+    var validateMissionPlan: (_ specs: [MissionPlanValidator.StageInput], _ workspaceRoot: String?) async -> MissionPlanValidator.ValidationResult = {
+        await MissionPlanValidator.validate(specs: $0, workspaceRoot: $1)
+    }
 
     static let cardAllowedTools: Set<String> = [
         "clawban_get_board",
@@ -3686,30 +3690,39 @@ final class ToolRouter {
         d["waiting_on_user"] = m.questions.map { $0.question }
         if let plan = m.plan { d["plan"] = plan }
         if let rev = m.planRevision { d["plan_revision"] = rev }
+        var stagePRStateByTag: [String: (stageProofSHA: String?, currentHeadSHA: String?, prIsOpen: Bool)] = [:]
         if !m.stages.isEmpty {
             let waveNums = Missions.waves(of: m)
             d["stages"] = m.stages.enumerated().map { i, st -> [String: Any] in
-                var e: [String: Any] = ["id": Mission.stageTag(i), "title": st.title, "wave": waveNums[i]]
+                let tag = Mission.stageTag(i)
+                var e: [String: Any] = ["id": tag, "title": st.title, "wave": waveNums[i]]
                 if st.depStageIDs != nil { e["deps"] = Missions.dependencyTags(of: i, in: m) }
                 if let scopes = st.writeScopes, !scopes.isEmpty { e["write_scopes"] = scopes }
                 if let size = st.size, !size.isEmpty { e["size"] = size }
                 if let c = st.cardID { e["card"] = c.uuidString }
                 if let all = stageStatuses, i < all.count { e["status"] = all[i].rawValue }
                 if let all = prs, i < all.count, let pr = all[i] { e["pr"] = pr.number; e["pr_url"] = pr.url }
+                var stageCurrentHeadSHA: String?
+                var stagePRIsOpen = false
+                if let allDetails = prDetails, i < allDetails.count {
+                    let details = allDetails[i]
+                    stageCurrentHeadSHA = details?.headSHA
+                    if let allPRs = prs, i < allPRs.count, let pr = allPRs[i] {
+                        let prState = PRLogic.state(pr, details)
+                        stagePRIsOpen = prState == .open || prState == .draft
+                    } else if let details, st.proofPRURL != nil {
+                        stagePRIsOpen = details.state.lowercased() == "open"
+                    }
+                }
+                stagePRStateByTag[tag.uppercased()] = (st.proofHeadSHA, stageCurrentHeadSHA, stagePRIsOpen)
                 if m.phase == .build || m.phase == .checks {
                     e["proof"] = st.proof ?? "missing"
                     if st.proofFromPR { e["proof_source"] = "pr" }
                     if let sha = st.proofHeadSHA { e["proof_head_sha"] = sha }
                     if let prURL = st.proofPRURL { e["proof_pr_url"] = prURL }
-                    if let allDetails = prDetails, i < allDetails.count,
-                       let allPRs = prs, i < allPRs.count, let pr = allPRs[i] {
-                        let details = allDetails[i]
-                        let prState = PRLogic.state(pr, details)
-                        let prIsOpen = prState == .open || prState == .draft
-                        if st.isProofStale(currentHeadSHA: details?.headSHA, prIsOpen: prIsOpen) {
-                            e["proof_stale"] = true
-                            if let cur = details?.headSHA { e["current_head_sha"] = cur }
-                        }
+                    if st.isProofStale(currentHeadSHA: stageCurrentHeadSHA, prIsOpen: stagePRIsOpen) {
+                        e["proof_stale"] = true
+                        if let cur = stageCurrentHeadSHA { e["current_head_sha"] = cur }
                     }
                 }
                 return e
@@ -3765,21 +3778,33 @@ final class ToolRouter {
                 if let sup = a.supersededBy { e["superseded_by"] = sup }
                 if let ev = a.evidence { e["evidence"] = ev }
                 if let sha = a.proofHeadSHA { e["proof_head_sha"] = sha }
-                if let at = a.verifiedAt { e["verified_at"] = ISO8601DateFormatter().string(from: at) }
+                if let at = a.verifiedAt { e["verified_at"] = Self.isoFormatter.string(from: at) }
+                if a.status == .passing,
+                   let stState = stagePRStateByTag[a.stageTag.uppercased()],
+                   let diff = a.staleSHADiff(
+                       stageProofHeadSHA: stState.stageProofSHA,
+                       currentHeadSHA: stState.currentHeadSHA,
+                       prIsOpen: stState.prIsOpen
+                   ) {
+                    e["proof_stale"] = true
+                    e["effective_status"] = "stale"
+                    e["stale_diff"] = diff
+                    if let cur = stState.currentHeadSHA { e["current_head_sha"] = cur }
+                }
                 return e
             }
         }
         if let orig = m.originalPlanDigest { d["original_plan_digest"] = orig }
         if let eff = m.effectivePlanDigest { d["effective_plan_digest"] = eff }
-        if let frozenAt = m.frozenAt { d["frozen_at"] = ISO8601DateFormatter().string(from: frozenAt) }
+        if let frozenAt = m.frozenAt { d["frozen_at"] = Self.isoFormatter.string(from: frozenAt) }
         if let amendments = m.amendments, !amendments.isEmpty {
             d["amendments"] = amendments.map { a -> [String: Any] in
                 var e: [String: Any] = [
                     "seq": a.seq, "reason": a.reason, "affected_stages": a.affectedStages,
                     "summary": a.summary, "status": a.status.rawValue,
-                    "proposed_at": ISO8601DateFormatter().string(from: a.proposedAt)
+                    "proposed_at": Self.isoFormatter.string(from: a.proposedAt)
                 ]
-                if let at = a.approvedAt { e["approved_at"] = ISO8601DateFormatter().string(from: at) }
+                if let at = a.approvedAt { e["approved_at"] = Self.isoFormatter.string(from: at) }
                 if let sup = a.supersedesAC, !sup.isEmpty {
                     e["supersedes_ac"] = sup.map { [
                         "id": $0.id, "replacement_id": $0.replacementID,
@@ -3796,7 +3821,7 @@ final class ToolRouter {
         if let escapes = m.escapes, !escapes.isEmpty {
             d["escapes"] = escapes.map { [
                 "stage": $0.stageTag, "kind": $0.kind.rawValue, "description": $0.description,
-                "recorded_at": ISO8601DateFormatter().string(from: $0.recordedAt)
+                "recorded_at": Self.isoFormatter.string(from: $0.recordedAt)
             ] }
         }
         return d
@@ -3915,6 +3940,9 @@ final class ToolRouter {
         guard let list = raw as? [[String: Any]] else {
             throw ToolError("`scoping` must be an array of {lens, status, citations?, limit_reason?}.")
         }
+        guard list.count <= MissionScopeLens.allCases.count else {
+            throw ToolError("At most \(MissionScopeLens.allCases.count) scoping lenses (got \(list.count)).")
+        }
         var parsed: [MissionScopeCoverage] = []
         var seen = Set<MissionScopeLens>()
         for entry in list {
@@ -3963,6 +3991,9 @@ final class ToolRouter {
     private static func parseAcceptance(_ raw: Any, stageCount: Int?) throws -> [MissionAcceptanceItem] {
         guard let list = raw as? [[String: Any]] else {
             throw ToolError("`acceptance` must be an array of {id, text, stage, proof_signal}.")
+        }
+        guard list.count <= Missions.maxAcceptanceItems else {
+            throw ToolError("At most \(Missions.maxAcceptanceItems) acceptance criteria per mission (got \(list.count)).")
         }
         var items: [MissionAcceptanceItem] = []
         var seenIDs = Set<String>()
@@ -4036,12 +4067,21 @@ final class ToolRouter {
         guard m.isFrozen else {
             throw ToolError("Mission \"\(m.title)\" is not frozen yet; edit the plan directly during Plan instead of filing an amendment.")
         }
+        guard m.phase == .build else {
+            throw ToolError("Mission \"\(m.title)\" is in \(m.phase.label); plan amendments can only be proposed during Build.")
+        }
+        guard m.allAmendments.count < Missions.maxAmendments else {
+            throw ToolError("Mission \"\(m.title)\" already has \(Missions.maxAmendments) amendments (the maximum allowed).")
+        }
         let reason = (dict["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !reason.isEmpty else { throw ToolError("`pending_amendment` requires a non-empty `reason`.") }
         let summary = (dict["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !summary.isEmpty else { throw ToolError("`pending_amendment` requires a non-empty `summary`.") }
         guard let rawStages = (dict["affected_stages"] ?? dict["affectedStages"]) as? [Any], !rawStages.isEmpty else {
             throw ToolError("`pending_amendment` requires a non-empty `affected_stages` array (e.g. [\"S2\"]).")
+        }
+        guard rawStages.count <= Missions.maxStages else {
+            throw ToolError("At most \(Missions.maxStages) `affected_stages` entries per amendment (got \(rawStages.count)).")
         }
         var stages: [String] = []
         var seenStages = Set<String>()
@@ -4058,8 +4098,21 @@ final class ToolRouter {
             guard let list = rawSup as? [[String: Any]] else {
                 throw ToolError("`supersedes_ac` must be an array of {id, replacement_id, replacement_text, stage_tag, proof_signal}.")
             }
+            guard list.count <= Missions.maxSupersedesPerAmendment else {
+                throw ToolError("At most \(Missions.maxSupersedesPerAmendment) `supersedes_ac` entries per amendment (got \(list.count)).")
+            }
             let existingACs = m.allAcceptance
             var existingIDs = Set(existingACs.map { $0.id.uppercased() })
+            var pendingTargetSeqByID: [String: Int] = [:]
+            var pendingReplacementSeqByID: [String: Int] = [:]
+            for pending in m.pendingAmendments {
+                for s in pending.supersedesAC ?? [] {
+                    let targetKey = s.id.uppercased()
+                    if pendingTargetSeqByID[targetKey] == nil { pendingTargetSeqByID[targetKey] = pending.seq }
+                    let repKey = s.replacementID.uppercased()
+                    if pendingReplacementSeqByID[repKey] == nil { pendingReplacementSeqByID[repKey] = pending.seq }
+                }
+            }
             var supersededInProposal = Set<String>()
             var parsedSup: [MissionACSupersession] = []
             for entry in list {
@@ -4069,6 +4122,9 @@ final class ToolRouter {
                 }
                 guard target.status != .superseded else {
                     throw ToolError("AC \"\(target.id)\" is already superseded by \(target.supersededBy ?? "another AC").")
+                }
+                if let pendingSeq = pendingTargetSeqByID[target.id.uppercased()] {
+                    throw ToolError("AC \"\(target.id)\" is already targeted by pending Amendment #\(pendingSeq). Resolve it first before proposing another supersession.")
                 }
                 guard supersededInProposal.insert(target.id.uppercased()).inserted else {
                     throw ToolError("AC \"\(target.id)\" is listed more than once in `supersedes_ac`.")
@@ -4080,6 +4136,9 @@ final class ToolRouter {
                 }
                 guard !existingIDs.contains(repID.uppercased()) else {
                     throw ToolError("`replacement_id` \"\(repID)\" collides with an existing AC id.")
+                }
+                if let pendingSeq = pendingReplacementSeqByID[repID.uppercased()] {
+                    throw ToolError("`replacement_id` \"\(repID)\" collides with pending Amendment #\(pendingSeq).")
                 }
                 existingIDs.insert(repID.uppercased())
                 let repText = ((entry["replacement_text"] ?? entry["replacementText"]) as? String)?
@@ -4106,6 +4165,9 @@ final class ToolRouter {
             guard let list = rawBriefs as? [[String: Any]] else {
                 throw ToolError("`updated_briefs` must be an array of {stage, brief}.")
             }
+            guard list.count <= Missions.maxStages else {
+                throw ToolError("At most \(Missions.maxStages) `updated_briefs` entries per amendment (got \(list.count)).")
+            }
             var parsedBriefs: [MissionStageBriefUpdate] = []
             var seenBriefStages = Set<String>()
             for entry in list {
@@ -4116,6 +4178,9 @@ final class ToolRouter {
                 }
                 let brief = (entry["brief"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 guard !brief.isEmpty else { throw ToolError("`updated_briefs` entry for \(stageTag) needs non-empty `brief`.") }
+                guard brief.count <= Missions.maxStageBriefLength else {
+                    throw ToolError("`updated_briefs` brief for \(stageTag) exceeds \(Missions.maxStageBriefLength) characters (got \(brief.count)).")
+                }
                 parsedBriefs.append(MissionStageBriefUpdate(stageTag: stageTag, brief: brief))
             }
             if !parsedBriefs.isEmpty { briefUpdates = parsedBriefs }
@@ -4135,9 +4200,12 @@ final class ToolRouter {
         )
     }
 
-    private static func parseEscapes(_ raw: Any, stageCount: Int) throws -> [MissionEscape] {
+    private static func parseEscapes(_ raw: Any, stageCount: Int, existingCount: Int = 0) throws -> [MissionEscape] {
         guard let list = raw as? [[String: Any]] else {
             throw ToolError("`escapes` must be an array of {stage, kind, description}.")
+        }
+        guard list.count <= Missions.maxEscapes, existingCount + list.count <= Missions.maxEscapes else {
+            throw ToolError("At most \(Missions.maxEscapes) escapes per mission (currently \(existingCount), attempted to add \(list.count)).")
         }
         var out: [MissionEscape] = []
         for entry in list {
@@ -4174,11 +4242,14 @@ final class ToolRouter {
         func text(_ key: String) -> String? {
             (args[key] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         }
-        // Frozen plan guard on direct scoping / acceptance edits.
+        // Phase & frozen plan guard on direct scoping / acceptance edits (allowed only in `.planning`).
         var newScoping: [MissionScopeCoverage]?
         if let rawScoping = args["scoping"], !(rawScoping is NSNull) {
             guard !m.isFrozen else {
                 throw ToolError("Mission \"\(m.title)\" is frozen (`originalPlanDigest` locked); scoping cannot be edited directly after approval. File an escape (`escapes`) or propose a `pending_amendment` for UI approval.")
+            }
+            guard m.phase == .planning else {
+                throw ToolError("Mission \"\(m.title)\" is in \(m.phase.label); `scoping` can only be edited via `clawban_update_mission` during Plan (resubmit with `clawban_submit_plan` to revise a plan in Approve).")
             }
             newScoping = try Self.parseScoping(rawScoping)
         }
@@ -4186,6 +4257,9 @@ final class ToolRouter {
         if let rawAcceptance = args["acceptance"], !(rawAcceptance is NSNull) {
             guard !m.isFrozen else {
                 throw ToolError("Mission \"\(m.title)\" is frozen (`originalPlanDigest` locked); direct edits to `acceptance` are refused. Propose a `pending_amendment` with `supersedes_ac` for the user to approve in the Clawban UI.")
+            }
+            guard m.phase == .planning else {
+                throw ToolError("Mission \"\(m.title)\" is in \(m.phase.label); `acceptance` can only be edited via `clawban_update_mission` during Plan (resubmit with `clawban_submit_plan` to revise a plan in Approve).")
             }
             let stageCount = m.stages.isEmpty ? nil : m.stages.count
             newAcceptance = try Self.parseAcceptance(rawAcceptance, stageCount: stageCount)
@@ -4196,7 +4270,7 @@ final class ToolRouter {
         }
         var newEscapes: [MissionEscape] = []
         if let rawEscapes = args["escapes"], !(rawEscapes is NSNull) {
-            newEscapes = try Self.parseEscapes(rawEscapes, stageCount: m.stages.count)
+            newEscapes = try Self.parseEscapes(rawEscapes, stageCount: m.stages.count, existingCount: m.allEscapes.count)
         }
         var attach: [UUID] = [], detach: [UUID] = []
         for ref in strings("add_cards") ?? [] {
@@ -4274,16 +4348,19 @@ final class ToolRouter {
             if let n = text("notes") { list[i].notes = n.isEmpty ? nil : String(n.prefix(4000)) }
             if let d = strings("agent_defaults") { list[i].agentDefaults = Array(d.prefix(30)) }
             if let baseBranch { list[i].baseBranch = baseBranch.isEmpty ? nil : baseBranch }
-            if let newScoping { list[i].scoping = newScoping }
-            if let newAcceptance { list[i].acceptance = newAcceptance }
-            if let proposedAmendment {
+            if let newScoping, !list[i].isFrozen, list[i].phase == .planning { list[i].scoping = newScoping }
+            if let newAcceptance, !list[i].isFrozen, list[i].phase == .planning { list[i].acceptance = newAcceptance }
+            if let proposedAmendment, list[i].isFrozen, list[i].phase == .build {
                 var all = list[i].amendments ?? []
-                all.append(proposedAmendment)
-                list[i].amendments = all
+                if all.count < Missions.maxAmendments {
+                    all.append(proposedAmendment)
+                    list[i].amendments = all
+                }
             }
             if !newEscapes.isEmpty {
                 var all = list[i].escapes ?? []
                 all.append(contentsOf: newEscapes)
+                if all.count > Missions.maxEscapes { all = Array(all.prefix(Missions.maxEscapes)) }
                 list[i].escapes = all
             }
             for (id, answer) in decided {
@@ -4363,6 +4440,9 @@ final class ToolRouter {
         case .proposed: throw ToolError("The user hasn't started planning \"\(m.title)\" yet.")
         default: throw ToolError("\"\(m.title)\" is past approval (\(m.phase.label)); its cards already exist.")
         }
+        guard !m.isFrozen else {
+            throw ToolError("\"\(m.title)\" is already frozen; propose a `pending_amendment` instead of resubmitting the plan.")
+        }
         if !m.questions.isEmpty {
             throw ToolError("\(m.questions.count) decision(s) still wait on the user. Submit the plan once they've answered.")
         }
@@ -4440,7 +4520,7 @@ final class ToolRouter {
         }
         // Validate DAG, write_scopes, and Waves off MainActor (loads `git ls-tree -r -z HEAD` when a repo root exists).
         let workspaceRoot = b.rex?.repoPath ?? b.t3?.workspaceRoot
-        let validation = await MissionPlanValidator.validate(specs: inputs, workspaceRoot: workspaceRoot)
+        let validation = await validateMissionPlan(inputs, workspaceRoot)
         if !validation.isValid {
             let reasons = validation.issues.map(\.formatted).joined(separator: "\n")
             throw ToolError("Plan validation failed:\n\(reasons)")
@@ -4464,8 +4544,35 @@ final class ToolRouter {
         let defaults = (args["agent_defaults"] as? [Any])?.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         var submitted = m
+        var submitError: String?
+        // Revalidate phase, freeze status, and pending questions inside `updateMissions` after `await` so a concurrent
+        // approval/cancellation/question cannot be overwritten (TOCTOU guard).
         store.updateMissions(boardID: b.id) { list in
-            guard let i = list.firstIndex(where: { $0.id == m.id }) else { return }
+            guard let i = list.firstIndex(where: { $0.id == m.id }) else {
+                submitError = "Mission \"\(m.title)\" no longer exists."
+                return
+            }
+            let current = list[i]
+            guard current.phase == .planning || current.phase == .approve else {
+                submitError = "\"\(current.title)\" moved to \(current.phase.label) while validating the plan; submission aborted so live Build stages and cards stay intact."
+                return
+            }
+            guard !current.isFrozen else {
+                submitError = "\"\(current.title)\" was frozen while validating the plan; submission aborted. Propose a `pending_amendment` instead."
+                return
+            }
+            guard current.questions.isEmpty else {
+                submitError = "\(current.questions.count) decision(s) still wait on the user. Submit the plan once they've answered."
+                return
+            }
+            if submittedAcceptance == nil, let existing = current.acceptance, !existing.isEmpty {
+                do {
+                    try Self.validateAcceptanceItems(existing, stageCount: stages.count)
+                } catch {
+                    submitError = error.localizedDescription
+                    return
+                }
+            }
             list[i].plan = String(summary.prefix(2000))
             list[i].planRevision = (list[i].planRevision ?? 0) + 1
             list[i].stages = stages
@@ -4478,6 +4585,7 @@ final class ToolRouter {
             list[i].updatedAt = .now
             submitted = list[i]
         }
+        if let submitError { throw ToolError(submitError) }
         let waveCount = Missions.waveGroups(of: submitted).count
         let waveText = Missions.hasParallelWaves(submitted) ? " across \(waveCount) wave\(waveCount == 1 ? "" : "s")" : ""
         var summaryText = "Submitted the plan for \"\(submitted.title)\" (\(stages.count) stage\(stages.count == 1 ? "" : "s")\(waveText)). "
@@ -4486,7 +4594,11 @@ final class ToolRouter {
             do {
                 try await sendCoordinatorMessage(minion, Missions.vetRequest(submitted))
                 store.updateMissions(boardID: b.id) { list in
-                    if let i = list.firstIndex(where: { $0.id == m.id }) { list[i].reviewRequestedAt = .now }
+                    if let i = list.firstIndex(where: { $0.id == m.id }),
+                       list[i].phase == .approve,
+                       list[i].planRevision == submitted.planRevision {
+                        list[i].reviewRequestedAt = .now
+                    }
                 }
                 summaryText += "The minion is vetting it; you'll get a [Clawban] message with its verdict."
             } catch {
@@ -4704,6 +4816,9 @@ final class ToolRouter {
         guard let list = raw as? [Any] else {
             throw ToolError("`lenses` must be an array of {lens, verdict, summary, findings?} covering all 5 unique lenses.")
         }
+        guard list.count <= MissionReviewLens.allCases.count else {
+            throw ToolError("At most \(MissionReviewLens.allCases.count) lenses allowed in `lenses` (got \(list.count)). Provide each of the 5 lenses once.")
+        }
         var seen = Set<MissionReviewLens>()
         var parsed: [MissionLensVerdict] = []
         let validNames = MissionReviewLens.allCases.map(\.rawValue).joined(separator: ", ")
@@ -4807,7 +4922,12 @@ final class ToolRouter {
             throw ToolError("Missing `summary`: one line on the verdict's reason.")
         }
         let expectedRevision = m.planRevision ?? 0
-        if let rawRevision = args["plan_revision"], !(rawRevision is NSNull) {
+        let hasLenses = args["lenses"] != nil && !(args["lenses"] is NSNull)
+        let hasPlanRevision = args["plan_revision"] != nil && !(args["plan_revision"] is NSNull)
+        if hasLenses && !hasPlanRevision {
+            throw ToolError("Structured 5-lens `clawban_review_plan` requires `plan_revision` (current plan_revision is \(expectedRevision)). Reread the current plan with `clawban_review_plan` and include its `plan_revision`.")
+        }
+        if hasPlanRevision, let rawRevision = args["plan_revision"] {
             let providedRevision = try Self.parsePlanRevision(rawRevision)
             guard providedRevision == expectedRevision else {
                 throw ToolError("Stale plan review: submitted for plan_revision \(providedRevision), but \"\(m.title)\" is now at plan_revision \(expectedRevision). Reread the current plan with `clawban_review_plan` before submitting a verdict.")

@@ -551,11 +551,35 @@ enum MissionPlanValidator {
         guard !globsA.isEmpty, !globsB.isEmpty else { return nil }
         if let files = splitRepoFiles {
             // Base-tree expansion against `git ls-tree -r -z HEAD` naming the exact conflicting file.
+            var matchedA = Array(repeating: false, count: globsA.count)
+            var matchedB = Array(repeating: false, count: globsB.count)
             for file in files {
-                guard let hitA = globsA.first(where: { globMatchesPath(pattern: $0.segments, path: file.segments) }),
-                      let hitB = globsB.first(where: { globMatchesPath(pattern: $0.segments, path: file.segments) })
-                else { continue }
-                return "Unordered stages \(stageA) and \(stageB) have overlapping write_scopes on \"\(file.path)\" (\(stageA): \"\(hitA.normalized)\", \(stageB): \"\(hitB.normalized)\"). Add a dependency or narrow write_scopes."
+                var firstA: Int?
+                for idx in globsA.indices where firstA == nil || !matchedA[idx] {
+                    if globMatchesPath(pattern: globsA[idx].segments, path: file.segments) {
+                        matchedA[idx] = true
+                        if firstA == nil { firstA = idx }
+                    }
+                }
+                var firstB: Int?
+                for idx in globsB.indices where (firstA != nil && firstB == nil) || !matchedB[idx] {
+                    if globMatchesPath(pattern: globsB[idx].segments, path: file.segments) {
+                        matchedB[idx] = true
+                        if firstB == nil { firstB = idx }
+                    }
+                }
+                if let aIdx = firstA, let bIdx = firstB {
+                    return "Unordered stages \(stageA) and \(stageB) have overlapping write_scopes on \"\(file.path)\" (\(stageA): \"\(globsA[aIdx].normalized)\", \(stageB): \"\(globsB[bIdx].normalized)\"). Add a dependency or narrow write_scopes."
+                }
+            }
+            // Fallback for untracked/new directories: when neither glob matched any tracked HEAD file,
+            // run segment-level glob intersection so overlapping globs over new directories still trigger PKT-SCOPE-002.
+            for i in globsA.indices where !matchedA[i] {
+                for j in globsB.indices where !matchedB[j] {
+                    if globsIntersect(globsA[i].segments, globsB[j].segments) {
+                        return "Unordered stages \(stageA) and \(stageB) have overlapping write_scopes (\"\(globsA[i].normalized)\" intersects \"\(globsB[j].normalized)\"). Add a dependency or narrow write_scopes."
+                    }
+                }
             }
             return nil
         } else {

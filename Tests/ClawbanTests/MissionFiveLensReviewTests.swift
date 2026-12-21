@@ -508,6 +508,60 @@ final class MissionFiveLensReviewTests: XCTestCase {
         XCTAssertTrue(updated.canApprove(hasMinion: true))
     }
 
+    // MARK: 6. Structured 5-Lens Revision Requirement & Safe Duplicate Lens Decoding
+
+    func testStructuredFiveLensReviewRejectsMissingPlanRevision() async throws {
+        let (store, b, router, _) = makeHarness(minion: true)
+        _ = await submitPlan(router)
+        // Resubmit so plan is at revision 2.
+        _ = await submitPlan(router, summary: "Plan v2")
+        XCTAssertEqual(store.board(b.id)?.allMissions.first?.planRevision, 2)
+
+        // Submitting structured `lenses` WITHOUT `plan_revision` must be rejected so stale reviews cannot bypass revision checking.
+        let missingRev = await router.call(name: "clawban_review_plan", arguments: [
+            "verdict": "pass",
+            "summary": "Structured review missing plan_revision",
+            "lenses": allFiveLenses()
+        ], context: minion)
+        XCTAssertTrue(missingRev.isError, "Structured 5-lens review without plan_revision must be rejected")
+        XCTAssertTrue(missingRev.text.contains("plan_revision"), missingRev.text)
+        XCTAssertNil(store.board(b.id)?.allMissions.first?.review, "Rejected review must not mutate stored review")
+
+        // Exceeding 5 lenses is rejected up-front.
+        var sixLenses = allFiveLenses()
+        sixLenses.append(["lens": "product", "verdict": "pass", "summary": "Extra lens"])
+        let tooMany = await router.call(name: "clawban_review_plan", arguments: [
+            "plan_revision": 2,
+            "verdict": "pass",
+            "summary": "Too many lenses",
+            "lenses": sixLenses
+        ], context: minion)
+        XCTAssertTrue(tooMany.isError)
+    }
+
+    func testDuplicateDecodedReviewLensesDeduplicateSafelyWithoutCrashing() throws {
+        let duplicateJSON = """
+        {
+            "verdict": "pass",
+            "summary": "Duplicate lens payload from hand-edited store.json",
+            "findings": [],
+            "by": "minion",
+            "at": 1700000000,
+            "planRevision": 1,
+            "lenses": [
+                {"lens": "product", "verdict": "pass", "summary": "Old product"},
+                {"lens": "product", "verdict": "needs_work", "summary": "Latest product", "findings": ["Updated note"]},
+                {"lens": "security", "verdict": "blocked", "summary": "Auth hole"}
+            ]
+        }
+        """
+        let decoded = try JSONDecoder().decode(MissionReview.self, from: Data(duplicateJSON.utf8))
+        let ordered = MissionFiveLensReviewView.orderedLenses(from: decoded.allLenses)
+        XCTAssertEqual(ordered.map(\.lens), [.product, .security])
+        XCTAssertEqual(ordered.first(where: { $0.lens == .product })?.summary, "Latest product")
+        XCTAssertEqual(MissionFiveLensReviewView.defaultSelectedLens(for: decoded), .security)
+    }
+
     // MARK: Helpers
 
     private func extractJSON(from toolText: String) -> [String: Any]? {

@@ -462,9 +462,16 @@ private struct MissionBlueprintPane: View {
         }
     }
 
+    private var staleACDiffs: [String: String] {
+        Missions.staleAcceptanceDiffs(
+            for: mission,
+            cardLookup: { store.card($0) },
+            details: { agents.prs.details($0) }
+        )
+    }
+
     private var progressLabel: String {
-        let cards = store.cards(in: board.id)
-        let p = Missions.progress(of: mission, cards: cards, board: board)
+        let p = store.summary(for: board.id).missionProgress[mission.id] ?? BoardSummary.MissionProgress(done: 0, total: 0)
         if p.total > 0 { return "\(p.done)/\(p.total) cards" }
         let decided = mission.decisions.count
         let total = decided + mission.questions.count
@@ -543,15 +550,22 @@ private struct MissionBlueprintPane: View {
                             .help("Waiting for the minion to complete the 5-lens plan review for rev \(mission.planRevision ?? 1)")
                     }
                     if !mission.allAcceptance.isEmpty {
+                        let staleDiffs = staleACDiffs
                         let active = mission.allAcceptance.filter { $0.status != .superseded }
-                        let passing = active.filter { $0.status == .passing }.count
-                        let allGreen = !active.isEmpty && passing == active.count
-                        Text("AC \(passing)/\(active.count)")
+                        let staleCount = active.filter { $0.status == .passing && staleDiffs[$0.id.uppercased()] != nil }.count
+                        let freshPassing = active.filter { $0.status == .passing && staleDiffs[$0.id.uppercased()] == nil }.count
+                        let allGreen = !active.isEmpty && freshPassing == active.count && staleCount == 0
+                        let hasStale = staleCount > 0
+                        let fg: Color = hasStale ? Theme.amber : (allGreen ? Theme.green : Theme.textDim)
+                        let bg: Color = hasStale ? Theme.amber.opacity(0.14) : (allGreen ? Theme.green.opacity(0.13) : Theme.cardHover)
+                        Text(hasStale ? "AC \(freshPassing)/\(active.count) · \(staleCount) stale" : "AC \(freshPassing)/\(active.count)")
                             .uiFont(size: 10, weight: .bold, design: .monospaced)
-                            .foregroundStyle(allGreen ? Theme.green : Theme.textDim)
+                            .foregroundStyle(fg)
                             .padding(.horizontal, 6).padding(.vertical, 2.5)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(allGreen ? Theme.green.opacity(0.13) : Theme.cardHover))
-                            .help("\(passing) of \(active.count) active acceptance criteria passing")
+                            .background(RoundedRectangle(cornerRadius: 5).fill(bg))
+                            .help(hasStale
+                                  ? "\(freshPassing) of \(active.count) active acceptance criteria verified at current HEAD; \(staleCount) stale after new PR commits"
+                                  : "\(freshPassing) of \(active.count) active acceptance criteria passing")
                     }
                     if !mission.pendingAmendments.isEmpty {
                         Text("\(mission.pendingAmendments.count) amendment\(mission.pendingAmendments.count == 1 ? "" : "s")")
@@ -707,7 +721,7 @@ private struct MissionBlueprintPane: View {
                 }
 
                 if let r = mission.review, mission.hasCompletedReviewForCurrentRevision || r.effectiveVerdict == .blocked {
-                    MissionFiveLensReviewView(review: r, planRevision: mission.planRevision)
+                    MissionFiveLensReviewView(review: r, planRevision: mission.planRevision, missionID: mission.id)
                         .padding(12)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
                         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 0.75))
@@ -721,7 +735,7 @@ private struct MissionBlueprintPane: View {
                 }
 
                 if !mission.allAcceptance.isEmpty {
-                    MissionAcceptanceChecklist(items: mission.allAcceptance)
+                    MissionAcceptanceChecklist(items: mission.allAcceptance, staleDiffsByACID: staleACDiffs)
                         .padding(12)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
                         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 0.75))

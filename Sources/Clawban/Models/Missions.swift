@@ -102,7 +102,7 @@ struct MissionStage: Codable, Hashable, Identifiable {
         String(sha.trimmingCharacters(in: .whitespacesAndNewlines).prefix(7))
     }
 
-    private static func shasMatch(_ a: String, _ b: String) -> Bool {
+    static func shasMatch(_ a: String, _ b: String) -> Bool {
         let la = a.lowercased(), lb = b.lowercased()
         if la == lb { return true }
         let (short, long) = la.count <= lb.count ? (la, lb) : (lb, la)
@@ -486,6 +486,31 @@ struct MissionAcceptanceItem: Codable, Hashable, Identifiable, Sendable {
         proofHeadSHA = try c.decodeIfPresent(String.self, forKey: .proofHeadSHA)
         verifiedAt = try c.decodeIfPresent(Date.self, forKey: .verifiedAt)
     }
+
+    /// True ONLY when this passing AC's linked stage has an open PR whose `headRefOid` advanced past
+    /// the AC's recorded `proofHeadSHA` (falling back to the stage's `proofHeadSHA` when absent).
+    func isProofStale(stageProofHeadSHA: String? = nil, currentHeadSHA: String?, prIsOpen: Bool) -> Bool {
+        guard status == .passing, prIsOpen,
+              let current = currentHeadSHA?.trimmingCharacters(in: .whitespacesAndNewlines), !current.isEmpty
+        else { return false }
+        let rawRecorded = (proofHeadSHA?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? proofHeadSHA
+            : stageProofHeadSHA
+        guard let recorded = rawRecorded?.trimmingCharacters(in: .whitespacesAndNewlines), !recorded.isEmpty
+        else { return false }
+        return !MissionStage.shasMatch(recorded, current)
+    }
+
+    /// Short SHA diff (e.g. `abc1234 → def5678`) when `isProofStale` is true; nil otherwise.
+    func staleSHADiff(stageProofHeadSHA: String? = nil, currentHeadSHA: String?, prIsOpen: Bool) -> String? {
+        guard isProofStale(stageProofHeadSHA: stageProofHeadSHA, currentHeadSHA: currentHeadSHA, prIsOpen: prIsOpen),
+              let current = currentHeadSHA else { return nil }
+        let rawRecorded = (proofHeadSHA?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+            ? proofHeadSHA
+            : stageProofHeadSHA
+        guard let recorded = rawRecorded else { return nil }
+        return "\(MissionStage.shortSHA(recorded)) → \(MissionStage.shortSHA(current))"
+    }
 }
 
 /// Named Codable replacement entry inside a `MissionAmendment` superseding an existing AC item.
@@ -804,6 +829,7 @@ extension Mission {
         frozenAt = try c.decodeIfPresent(Date.self, forKey: .frozenAt)
         amendments = try c.decodeIfPresent([MissionAmendment].self, forKey: .amendments)
         escapes = try c.decodeIfPresent([MissionEscape].self, forKey: .escapes)
+        handoffDigest = try c.decodeIfPresent(HandoffDigestProvenance.self, forKey: .handoffDigest)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? .now
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? .now
     }
@@ -821,6 +847,16 @@ enum Missions {
     static let maxParallelStages = 2
     /// Maximum number of cross-lens disagreements recorded per mission plan review.
     static let maxReviewDisagreements = 10
+    /// Maximum number of acceptance criteria accepted on a mission plan.
+    static let maxAcceptanceItems = 40
+    /// Maximum number of frozen-plan amendments tracked per mission.
+    static let maxAmendments = 30
+    /// Maximum number of `supersedes_ac` entries per amendment.
+    static let maxSupersedesPerAmendment = 20
+    /// Maximum number of recorded build escapes per mission.
+    static let maxEscapes = 50
+    /// Maximum character length for a stage brief supplied in `updated_briefs`.
+    static let maxStageBriefLength = 16_000
     /// The checks a mission runs after its cards are done. They are checks, not PRs.
     static let closingChecks = ["Performance sweep", "Bug sweep"]
 
@@ -1326,6 +1362,35 @@ enum Missions {
         let d = details(pr.url)
         let state = PRLogic.state(pr, d)
         return (d?.headSHA, state == .open || state == .draft)
+    }
+
+    /// Maps uppercased AC id -> stale SHA diff (`abc1234 → def5678`) for passing ACs whose linked stage
+    /// has an open PR whose `headRefOid` advanced past the recorded proof SHA.
+    static func staleAcceptanceDiffs(
+        for mission: Mission,
+        cardLookup: (UUID) -> Card?,
+        details: (String) -> PRDetails?
+    ) -> [String: String] {
+        guard !mission.allAcceptance.isEmpty, !mission.stages.isEmpty else { return [:] }
+        var prStateByStageTag: [String: (stageProofSHA: String?, currentHeadSHA: String?, prIsOpen: Bool)] = [:]
+        prStateByStageTag.reserveCapacity(mission.stages.count)
+        for (idx, st) in mission.stages.enumerated() {
+            let stageCard = st.cardID.flatMap { cardLookup($0) }.flatMap { $0.pendingArchive ? nil : $0 }
+            let prState = proofPRState(for: st, card: stageCard, details: details)
+            prStateByStageTag[Mission.stageTag(idx).uppercased()] = (st.proofHeadSHA, prState.currentHeadSHA, prState.prIsOpen)
+        }
+        var out: [String: String] = [:]
+        for item in mission.allAcceptance where item.status == .passing {
+            guard let state = prStateByStageTag[item.stageTag.uppercased()] else { continue }
+            if let diff = item.staleSHADiff(
+                stageProofHeadSHA: state.stageProofSHA,
+                currentHeadSHA: state.currentHeadSHA,
+                prIsOpen: state.prIsOpen
+            ) {
+                out[item.id.uppercased()] = diff
+            }
+        }
+        return out
     }
 
     /// Pure: the notes due for `board`'s missions in Build. Each is due once.
@@ -2248,40 +2313,70 @@ extension AppStore {
                     amendments[aIdx].status = .approved
                     amendments[aIdx].approvedAt = now
 
-                    // Apply AC supersessions atomically.
-                    if let supersedes = amendments[aIdx].supersedesAC, !supersedes.isEmpty {
-                        var items = list[mIdx].acceptance ?? []
-                        for s in supersedes {
-                            if let acIdx = items.firstIndex(where: {
-                                $0.id.caseInsensitiveCompare(s.id) == .orderedSame && $0.status != .superseded
-                            }) {
-                                items[acIdx].status = .superseded
-                                items[acIdx].supersededBy = s.replacementID
-                            }
-                            if !items.contains(where: { $0.id.caseInsensitiveCompare(s.replacementID) == .orderedSame }) {
-                                items.append(MissionAcceptanceItem(
-                                    id: s.replacementID,
-                                    text: s.replacementText,
-                                    stageTag: s.stageTag.uppercased(),
-                                    proofSignal: s.proofSignal,
-                                    status: .failing
-                                ))
+                    // Replay ALL approved amendments in canonical ascending `seq` order so out-of-order UI
+                    // approvals keep live `acceptance`, `stage.brief`, `card.notes`, and `effectivePlanDigest`
+                    // 100% identical.
+                    let approvedInSeqOrder = amendments
+                        .filter { $0.status == .approved && $0.approvedAt != nil }
+                        .sorted { $0.seq < $1.seq }
+
+                    // Apply AC supersessions in canonical `seq` order while preserving runtime proof state on existing items.
+                    let approvedReplacementIDs = Set(
+                        approvedInSeqOrder.flatMap { ($0.supersedesAC ?? []).map { $0.replacementID.uppercased() } }
+                    )
+                    if !approvedReplacementIDs.isEmpty {
+                        let existingItems = list[mIdx].acceptance ?? []
+                        var existingByUpperID: [String: MissionAcceptanceItem] = [:]
+                        existingByUpperID.reserveCapacity(existingItems.count)
+                        for item in existingItems {
+                            existingByUpperID[item.id.uppercased()] = item
+                        }
+                        var items = existingItems.filter { !approvedReplacementIDs.contains($0.id.uppercased()) }
+                        for approved in approvedInSeqOrder {
+                            guard let supersedes = approved.supersedesAC, !supersedes.isEmpty else { continue }
+                            for s in supersedes {
+                                if let acIdx = items.firstIndex(where: {
+                                    $0.id.caseInsensitiveCompare(s.id) == .orderedSame
+                                }) {
+                                    items[acIdx].status = .superseded
+                                    items[acIdx].supersededBy = s.replacementID
+                                }
+                                let repUpper = s.replacementID.uppercased()
+                                if !items.contains(where: { $0.id.caseInsensitiveCompare(s.replacementID) == .orderedSame }) {
+                                    if let preserved = existingByUpperID[repUpper] {
+                                        items.append(preserved)
+                                    } else {
+                                        items.append(MissionAcceptanceItem(
+                                            id: s.replacementID,
+                                            text: s.replacementText,
+                                            stageTag: s.stageTag.uppercased(),
+                                            proofSignal: s.proofSignal,
+                                            status: .failing
+                                        ))
+                                    }
+                                }
                             }
                         }
                         list[mIdx].acceptance = items
                     }
 
-                    // Apply approved brief updates to frozen stages and queue linked card note sync.
-                    if let briefUpdates = amendments[aIdx].updatedBriefs, !briefUpdates.isEmpty {
+                    // Apply approved brief updates in canonical `seq` order so higher-seq amendments always win,
+                    // matching `MissionPlanDigest.effectiveDigest`, and queue linked card note sync.
+                    var effectiveBriefByStageIndex: [Int: String] = [:]
+                    for approved in approvedInSeqOrder {
+                        guard let briefUpdates = approved.updatedBriefs, !briefUpdates.isEmpty else { continue }
                         for u in briefUpdates {
                             if let sIdx = list[mIdx].stages.indices.first(where: {
                                 Mission.stageTag($0).caseInsensitiveCompare(u.stageTag) == .orderedSame
                             }) {
-                                list[mIdx].stages[sIdx].brief = u.brief
-                                if let cid = list[mIdx].stages[sIdx].cardID {
-                                    cardBriefUpdates.append((cid, u.brief))
-                                }
+                                effectiveBriefByStageIndex[sIdx] = u.brief
                             }
+                        }
+                    }
+                    for (sIdx, canonicalBrief) in effectiveBriefByStageIndex {
+                        list[mIdx].stages[sIdx].brief = canonicalBrief
+                        if let cid = list[mIdx].stages[sIdx].cardID {
+                            cardBriefUpdates.append((cid, canonicalBrief))
                         }
                     }
 
