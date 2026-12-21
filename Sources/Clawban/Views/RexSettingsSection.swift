@@ -349,6 +349,8 @@ struct RexSettingsSection: View {
             if let repoError {
                 Text(repoError).font(.caption).foregroundStyle(.red)
             }
+            Text("Inspect and manually sweep clean git/Clove worktrees per board in Board Settings → Worktrees (protected by the 7-rule safety guard).")
+                .font(.caption).foregroundStyle(.secondary)
         }
     }
 

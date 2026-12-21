@@ -113,36 +113,51 @@ struct BoardSettingsSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 20)
                 .padding(.top, 16)
-            Form {
-                Section {
-                    TextField("Name", text: $name, prompt: Text(kind == .personal ? "Chores" : "Project name"))
-                    iconPicker
-                    if isNew {
-                        Picker("Type", selection: $kind) {
-                            ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+            ScrollViewReader { scrollProxy in
+                Form {
+                    Section {
+                        TextField("Name", text: $name, prompt: Text(kind == .personal ? "Chores" : "Project name"))
+                        iconPicker
+                        if isNew {
+                            Picker("Type", selection: $kind) {
+                                ForEach(Kind.allCases) { Text($0.rawValue).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            Text(kind == .personal
+                                 ? "Lives only on this Mac. Good for chores and odds and ends."
+                                 : kind == .dueDay
+                                 ? "A personal board filled with the open Linear tickets assigned to you that are due on a day."
+                                 : "Mirrors a Linear team (optionally one project). Columns are the team's workflow states; edits sync both ways.")
+                                .uiFont(.caption).foregroundStyle(.secondary)
                         }
-                        .pickerStyle(.segmented)
-                        Text(kind == .personal
-                             ? "Lives only on this Mac. Good for chores and odds and ends."
-                             : kind == .dueDay
-                             ? "A personal board filled with the open Linear tickets assigned to you that are due on a day."
-                             : "Mirrors a Linear team (optionally one project). Columns are the team's workflow states; edits sync both ways.")
-                            .uiFont(.caption).foregroundStyle(.secondary)
+                    }
+
+                    if kind == .linear { linearSection }
+                    if kind == .dueDay && isNew { dueDaySection }
+                    reviewSection
+                    t3Section
+                    if isNew && kind == .linear { newMateSection }
+                    if showsModels { modelsSection }
+                    if showsRexModels { rexModelsSection }
+                    if showsPRLabels { prLabelsSection }
+                    if !isNew, let wtRepo = worktreeRepoRoot {
+                        WorktreeSweepSection(
+                            repoRoot: wtRepo,
+                            approveCloveSteps: activeRuntime == .rex ? rexApproveCloveSteps : false
+                        )
+                        .id("worktrees-section")
+                    }
+                    if !isNew { mateSection }
+                    columnsSection
+                }
+                .formStyle(.grouped)
+                .task {
+                    if ClawbanApp.isDemo && ProcessInfo.processInfo.arguments.contains("-demo-open-board-settings") {
+                        try? await Task.sleep(for: .milliseconds(350))
+                        scrollProxy.scrollTo("worktrees-section", anchor: .center)
                     }
                 }
-
-                if kind == .linear { linearSection }
-                if kind == .dueDay && isNew { dueDaySection }
-                reviewSection
-                t3Section
-                if isNew && kind == .linear { newMateSection }
-                if showsModels { modelsSection }
-                if showsRexModels { rexModelsSection }
-                if showsPRLabels { prLabelsSection }
-                if !isNew { mateSection }
-                columnsSection
             }
-            .formStyle(.grouped)
             .onChange(of: kind) { _, _ in suggestDueName() }
             .onChange(of: dueDate) { _, _ in suggestDueName() }
 
@@ -583,7 +598,7 @@ struct BoardSettingsSheet: View {
             Toggle("Auto-remove clean worktrees when cards move to Done", isOn: $rexAutoRemoveCleanWorktree)
                 .accessibilityLabel("Auto-remove clean worktrees on Done")
                 .accessibilityValue(rexAutoRemoveCleanWorktree ? "On" : "Off")
-            Text("Off by default. Always skips dirty worktrees or panes with multiple tabs unless confirmed.")
+            Text("Off by default. Enforces the 7-rule safety guard (strictly merged PR, clean tree, no live processes, unlocked) and skips multi-pane windows.")
                 .uiFont(.caption).foregroundStyle(.secondary)
         }
         Toggle("Move cards as agents progress", isOn: $autoMove)
@@ -623,6 +638,16 @@ struct BoardSettingsSheet: View {
 
     /// The chosen T3 project's folder.
     private var selectedT3Root: String? { t3Projects.first { $0.id == t3ProjectID }?.workspaceRoot }
+
+    /// Repository root for the Board Settings → Worktrees sweep section (Rex or T3 workspace).
+    private var worktreeRepoRoot: String? {
+        if activeRuntime == .rex {
+            let path = rexRepoPath ?? existing?.rex?.repoPath
+            return (path?.isEmpty == false) ? path : nil
+        }
+        let path = selectedT3Root ?? existing?.t3?.workspaceRoot
+        return (path?.isEmpty == false) ? path : nil
+    }
 
     @ViewBuilder
     private var cloveRows: some View {

@@ -954,8 +954,11 @@ final class AgentMonitor {
             }()
             do {
                 if let rexRT = runtime as? RexRuntime {
+                    let policy: WorktreeManager.SafetyPolicy = byUser ? .localOnly : .strict
+                    let knownPRs = old.pullRequests.compactMap { prs.details($0.url) }
                     try await rexRT.settle(agent: old, settled: true, removeWorktree: removeWorktree,
-                                           keepForks: keepForks, approveCloveSteps: approveCloveSteps)
+                                           keepForks: keepForks, approveCloveSteps: approveCloveSteps,
+                                           policy: policy, knownPRDetails: knownPRs)
                 } else {
                     try await runtime.settle(agent: old, settled: true, removeWorktree: removeWorktree)
                 }
@@ -1117,8 +1120,17 @@ final class AgentMonitor {
                 let attempt = (autoSettleAttempts[card.id]?.count ?? 0) + 1
                 autoSettleAttempts[card.id] = (attempt, now())
                 do {
-                    let removeWorktree = AppStore.effectiveRex(card, board)?.autoRemovesCleanWorktree == true
-                    try await runtime.settle(agent: agent, settled: true, removeWorktree: removeWorktree)
+                    let effectiveRex = AppStore.effectiveRex(card, board)
+                    let removeWorktree = effectiveRex?.autoRemovesCleanWorktree == true
+                    let approveCloveSteps = effectiveRex?.approvesCloveSteps ?? false
+                    if let rexRT = runtime as? RexRuntime {
+                        let knownPRs = agent.pullRequests.compactMap { prs.details($0.url) }
+                        try await rexRT.settle(agent: agent, settled: true, removeWorktree: removeWorktree,
+                                               keepForks: false, approveCloveSteps: approveCloveSteps,
+                                               policy: .strict, knownPRDetails: knownPRs)
+                    } else {
+                        try await runtime.settle(agent: agent, settled: true, removeWorktree: removeWorktree)
+                    }
                     autoSettleAttempts[card.id] = nil
                     bumpRefreshGeneration(for: card.id)
                     guard var latest = store.card(card.id)?.agent, latest.threadID == agent.threadID else { continue }

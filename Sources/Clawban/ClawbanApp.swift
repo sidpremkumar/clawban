@@ -37,6 +37,7 @@ struct ClawbanApp: App {
             try? FileManager.default.removeItem(at: url)
             store = AppStore(fileURL: url)
             DemoData.loadRex(into: store)
+            DemoWindowSnapshot.startIfRequested(store: store)
         } else if Self.isDemo {
             // UI work without touching real data, Linear or T3: `open Clawban.app --args -demo`.
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("clawban-demo.json")
@@ -309,6 +310,7 @@ extension Notification.Name {
     /// Open the selected board's Import T3 Session sheet (⇧⌘T).
     static let importT3Session = Notification.Name("clawban.importT3Session")
     static let editBoard = Notification.Name("clawban.editBoard")
+    static let demoSweepWorktrees = Notification.Name("clawban.demoSweepWorktrees")
     /// Toggle the ⌘K agent search in the main window.
     static let findAgent = Notification.Name("clawban.findAgent")
     /// Open the Getting Started tour (Help → Getting Started).

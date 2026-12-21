@@ -1243,8 +1243,17 @@ enum DemoWindowSnapshot {
         let selectCardIdentifier = args.firstIndex(of: "-demo-select-card").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
         let triggerResetLoop = args.contains("-demo-reset-loop")
         let openContextPopover = args.contains("-demo-open-context-popover")
+        let openBoardSettings = args.contains("-demo-open-board-settings")
+        let triggerSweepWorktrees = args.contains("-demo-sweep-worktrees")
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
+            if openBoardSettings {
+                NotificationCenter.default.post(name: .editBoard, object: nil)
+                if triggerSweepWorktrees {
+                    try? await Task.sleep(for: .milliseconds(900))
+                    NotificationCenter.default.post(name: .demoSweepWorktrees, object: nil)
+                }
+            }
             if openContextPopover, let boardID = store.selectedBoardID {
                 NotificationCenter.default.post(name: .openContextPressurePopover, object: boardID)
             }
@@ -1297,7 +1306,11 @@ enum DemoWindowSnapshot {
                 }
                 return nil
             }
-            let childWindows = (window.childWindows ?? []).filter { $0.isVisible && $0.contentView != nil }
+            var childWindows = (window.childWindows ?? []).filter { $0.isVisible && $0.contentView != nil }
+            if let sheet = window.attachedSheet, sheet.isVisible, sheet.contentView != nil,
+               !childWindows.contains(where: { $0 === sheet }) {
+                childWindows.append(sheet)
+            }
             if !childWindows.isEmpty, let ctx = NSGraphicsContext(bitmapImageRep: rep) {
                 let mainOrigin = window.convertPoint(toScreen: .zero)
                 NSGraphicsContext.saveGraphicsState()
@@ -1324,10 +1337,11 @@ enum DemoWindowSnapshot {
                     childRep.size = cb.size
                     renderView.cacheDisplay(in: cb, to: childRep)
                     let isDark = ThemeStore.shared.colorScheme == .dark
+                        || child.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                         || window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                     let bgColor = isDark
-                        ? NSColor(red: 0.14, green: 0.12, blue: 0.21, alpha: 0.98)
-                        : NSColor(white: 0.98, alpha: 0.98)
+                        ? NSColor(red: 0.14, green: 0.14, blue: 0.16, alpha: 1.0)
+                        : NSColor(white: 0.96, alpha: 1.0)
                     let borderColor = isDark
                         ? NSColor(white: 1.0, alpha: 0.18)
                         : NSColor(white: 0.0, alpha: 0.14)

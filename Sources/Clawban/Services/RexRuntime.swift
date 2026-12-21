@@ -145,8 +145,12 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
     private let defaults: UserDefaults
     private let tier1StateProvider: @Sendable (_ agentID: String, _ blockID: String) -> RexTier1HookState?
     private let worktreeCreator: @Sendable (_ repoRoot: String, _ branch: String, _ baseBranch: String, _ useClove: Bool, _ approveSteps: Bool) async throws -> WorktreeManager.CreatedWorktree
-    private let worktreeRemover: @Sendable (_ repoRoot: String, _ worktreePath: String, _ kind: WorktreeKind, _ approveSteps: Bool, _ keepForks: Bool) async throws -> Void
-    private let worktreeDirtyChecker: @Sendable (_ worktreePath: String) async -> Bool
+    private let worktreeRemover: (@Sendable (_ repoRoot: String, _ worktreePath: String, _ kind: WorktreeKind, _ approveSteps: Bool, _ keepForks: Bool) async throws -> Void)?
+    private let safeWorktreeRemover: (@Sendable (_ repoRoot: String, _ worktreePath: String, _ kind: WorktreeKind, _ approveSteps: Bool, _ keepForks: Bool, _ policy: WorktreeManager.SafetyPolicy, _ precomputedReport: WorktreeManager.SafetyReport?) async throws -> Void)?
+    private let worktreeDirtyChecker: (@Sendable (_ worktreePath: String) async -> Bool)?
+    private let worktreeSafetyEvaluator: (@Sendable (_ repoRoot: String, _ worktreePath: String, _ policy: WorktreeManager.SafetyPolicy, _ branchHint: String?, _ knownPRs: [PRDetails]) async -> WorktreeManager.SafetyReport)?
+    private let paneExitPollAttempts: Int
+    private let paneExitPollDelay: Duration
 
     init(
         rexClient: RexClient = RexClient(),
@@ -160,12 +164,12 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         worktreeCreator: @escaping @Sendable (_ repoRoot: String, _ branch: String, _ baseBranch: String, _ useClove: Bool, _ approveSteps: Bool) async throws -> WorktreeManager.CreatedWorktree = { repo, branch, base, useClove, approve in
             try await WorktreeManager.create(repoRoot: repo, branch: branch, baseBranch: base, useClove: useClove, approveCloveSteps: approve)
         },
-        worktreeRemover: @escaping @Sendable (_ repoRoot: String, _ worktreePath: String, _ kind: WorktreeKind, _ approveSteps: Bool, _ keepForks: Bool) async throws -> Void = { repo, path, kind, approve, keepForks in
-            try await WorktreeManager.remove(repoRoot: repo, worktreePath: path, kind: kind, approveCloveSteps: approve, keepForks: keepForks)
-        },
-        worktreeDirtyChecker: @escaping @Sendable (_ worktreePath: String) async -> Bool = { path in
-            await WorktreeManager.isDirty(worktreePath: path)
-        }
+        worktreeRemover: (@Sendable (_ repoRoot: String, _ worktreePath: String, _ kind: WorktreeKind, _ approveSteps: Bool, _ keepForks: Bool) async throws -> Void)? = nil,
+        safeWorktreeRemover: (@Sendable (_ repoRoot: String, _ worktreePath: String, _ kind: WorktreeKind, _ approveSteps: Bool, _ keepForks: Bool, _ policy: WorktreeManager.SafetyPolicy, _ precomputedReport: WorktreeManager.SafetyReport?) async throws -> Void)? = nil,
+        worktreeDirtyChecker: (@Sendable (_ worktreePath: String) async -> Bool)? = nil,
+        worktreeSafetyEvaluator: (@Sendable (_ repoRoot: String, _ worktreePath: String, _ policy: WorktreeManager.SafetyPolicy, _ branchHint: String?, _ knownPRs: [PRDetails]) async -> WorktreeManager.SafetyReport)? = nil,
+        paneExitPollAttempts: Int = 8,
+        paneExitPollDelay: Duration = .milliseconds(50)
     ) {
         self.rexClient = rexClient
         self.tokenStore = tokenStore
@@ -180,7 +184,11 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         }
         self.worktreeCreator = worktreeCreator
         self.worktreeRemover = worktreeRemover
+        self.safeWorktreeRemover = safeWorktreeRemover
         self.worktreeDirtyChecker = worktreeDirtyChecker
+        self.worktreeSafetyEvaluator = worktreeSafetyEvaluator
+        self.paneExitPollAttempts = max(1, paneExitPollAttempts)
+        self.paneExitPollDelay = paneExitPollDelay
     }
 
     /// Serializes session lookup + creation per board so concurrent starts never spawn duplicate `clawban-<slug>` sessions.
@@ -320,12 +328,26 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         }
 
         let agentID = Self.generateAgentID()
-        let tokenURL = try tokenStore.issuePendingToken(
-            role: .card,
-            boardID: request.boardID,
-            cardID: request.cardID,
-            agentID: agentID
-        )
+        let tokenURL: URL
+        do {
+            tokenURL = try tokenStore.issuePendingToken(
+                role: .card,
+                boardID: request.boardID,
+                cardID: request.cardID,
+                agentID: agentID
+            )
+        } catch {
+            await rollbackFailedStart(
+                repoRoot: workspace.repoPath,
+                worktreePath: worktreePath,
+                worktreeKind: worktreeKind,
+                approveCloveSteps: workspace.approvesCloveSteps,
+                branchHint: createdBranch,
+                agentID: nil,
+                createdWindow: nil
+            )
+            throw error
+        }
 
         let model = request.rexModel ?? workspace.models?.agent?.model
         let userArgs = CLIModelCatalog.customArgs(for: cli, defaults: defaults)
@@ -342,10 +364,15 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
                 allowBlockedUserArgs: false
             )
         } catch {
-            tokenStore.revokeToken(agentID: agentID)
-            if let wt = worktreePath, worktreeKind != .none {
-                try? await worktreeRemover(workspace.repoPath, wt, worktreeKind, workspace.approvesCloveSteps, true)
-            }
+            await rollbackFailedStart(
+                repoRoot: workspace.repoPath,
+                worktreePath: worktreePath,
+                worktreeKind: worktreeKind,
+                approveCloveSteps: workspace.approvesCloveSteps,
+                branchHint: createdBranch,
+                agentID: agentID,
+                createdWindow: nil
+            )
             throw error
         }
 
@@ -361,11 +388,12 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         ]
 
         let created: RexClient.CreatedWindow
+        var createdWindowForRollback: RexClient.CreatedWindow?
         do {
             let rexClient = self.rexClient
             let cwdCopy = workingDir
             let argvCopy = launch.fullArgv
-            created = try await sessionSerializer.run(boardID: request.boardID) {
+            let win = try await sessionSerializer.run(boardID: request.boardID) {
                 let existingSession = (try? await rexClient.listSessions())?.first { $0.label == sessionLabel }
                 if let existingSession {
                     return try await rexClient.createWindow(
@@ -386,13 +414,19 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
                     )
                 }
             }
-            try tokenStore.activateToken(agentID: agentID, blockID: created.blockID)
+            createdWindowForRollback = win
+            try tokenStore.activateToken(agentID: agentID, blockID: win.blockID)
+            created = win
         } catch {
-            tokenStore.revokeToken(agentID: agentID)
-            CLIModelCatalog.deletePromptFile(agentID: agentID, promptsDirectory: promptsDirectory)
-            if let wt = worktreePath, worktreeKind != .none {
-                try? await worktreeRemover(workspace.repoPath, wt, worktreeKind, workspace.approvesCloveSteps, true)
-            }
+            await rollbackFailedStart(
+                repoRoot: workspace.repoPath,
+                worktreePath: worktreePath,
+                worktreeKind: worktreeKind,
+                approveCloveSteps: workspace.approvesCloveSteps,
+                branchHint: createdBranch,
+                agentID: agentID,
+                createdWindow: createdWindowForRollback
+            )
             throw error
         }
 
@@ -704,12 +738,161 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
         )
     }
 
+    /// Unified launch-failure rollback across all 3 failure points in `start(_:)` (token issuance, launch command
+    /// construction, and window/session creation or token activation). Closes any already-created pane and confirms exit
+    /// before removing the freshly created worktree using `SafetyPolicy.localOnly` (`requireMergedPR: false`, keeping
+    /// dirty, unpushed, lsof, lock, main-root, and allowed-root protections active).
+    private func rollbackFailedStart(
+        repoRoot: String,
+        worktreePath: String?,
+        worktreeKind: WorktreeKind,
+        approveCloveSteps: Bool,
+        branchHint: String?,
+        agentID: String?,
+        createdWindow: RexClient.CreatedWindow?
+    ) async {
+        if let created = createdWindow {
+            try? await rexClient.closeBlock(sessionID: created.sessionID, blockID: created.blockID)
+            _ = await confirmPaneExited(sessionID: created.sessionID, blockID: created.blockID)
+        }
+        if let agentID {
+            tokenStore.revokeToken(agentID: agentID)
+            CLIModelCatalog.deletePromptFile(agentID: agentID, promptsDirectory: promptsDirectory)
+        }
+        if let wt = worktreePath, worktreeKind != .none {
+            try? await removeWorktreeChecked(
+                repoRoot: repoRoot,
+                worktreePath: wt,
+                kind: worktreeKind,
+                approveCloveSteps: approveCloveSteps,
+                keepForks: true,
+                policy: .localOnly,
+                branchHint: branchHint,
+                knownPRDetails: []
+            )
+        }
+    }
+
+    private func evaluateWorktreeSafety(
+        repoRoot: String,
+        worktreePath: String,
+        policy: WorktreeManager.SafetyPolicy,
+        branchHint: String?,
+        knownPRs: [PRDetails]
+    ) async -> WorktreeManager.SafetyReport {
+        if let evaluator = worktreeSafetyEvaluator {
+            return await evaluator(repoRoot, worktreePath, policy, branchHint, knownPRs)
+        }
+        return await WorktreeManager.evaluateSafety(
+            repoRoot: repoRoot,
+            worktreePath: worktreePath,
+            policy: policy,
+            branchHint: branchHint,
+            knownPRs: knownPRs
+        )
+    }
+
+    /// Confirms that `blockID` has disappeared from `sessionID` after `closeBlock` (bounded poll).
+    @discardableResult
+    private func confirmPaneExited(sessionID: String, blockID: String) async -> Bool {
+        for attempt in 0..<paneExitPollAttempts {
+            do {
+                let inspection = try await rexClient.inspectSession(sessionID: sessionID)
+                if inspection.window(containing: blockID) == nil {
+                    return true
+                }
+            } catch {
+                // Session gone or Rex reported it closed.
+                return true
+            }
+            if attempt + 1 < paneExitPollAttempts {
+                try? await Task.sleep(for: paneExitPollDelay)
+            }
+        }
+        return false
+    }
+
+    private func removeWorktreeChecked(
+        repoRoot: String,
+        worktreePath: String,
+        kind: WorktreeKind,
+        approveCloveSteps: Bool,
+        keepForks: Bool,
+        policy: WorktreeManager.SafetyPolicy,
+        branchHint: String?,
+        knownPRDetails: [PRDetails]
+    ) async throws {
+        if let customDirty = worktreeDirtyChecker {
+            let dirty = await customDirty(worktreePath)
+            if dirty { throw RuntimeError.dirtyWorktree(worktreePath) }
+        }
+        if let safeRemover = safeWorktreeRemover {
+            let report = await evaluateWorktreeSafety(
+                repoRoot: repoRoot,
+                worktreePath: worktreePath,
+                policy: policy,
+                branchHint: branchHint,
+                knownPRs: knownPRDetails
+            )
+            guard report.isSafe else {
+                throw WorktreeManager.WorktreeError.unsafeWorktree(report)
+            }
+            try await safeRemover(repoRoot, worktreePath, kind, approveCloveSteps, keepForks, policy, report)
+            return
+        }
+        if let customRemover = worktreeRemover {
+            if worktreeSafetyEvaluator != nil {
+                let report = await evaluateWorktreeSafety(
+                    repoRoot: repoRoot,
+                    worktreePath: worktreePath,
+                    policy: policy,
+                    branchHint: branchHint,
+                    knownPRs: knownPRDetails
+                )
+                guard report.isSafe else {
+                    throw WorktreeManager.WorktreeError.unsafeWorktree(report)
+                }
+            }
+            try await customRemover(repoRoot, worktreePath, kind, approveCloveSteps, keepForks)
+            return
+        }
+        let report = await evaluateWorktreeSafety(
+            repoRoot: repoRoot,
+            worktreePath: worktreePath,
+            policy: policy,
+            branchHint: branchHint,
+            knownPRs: knownPRDetails
+        )
+        guard report.isSafe else {
+            throw WorktreeManager.WorktreeError.unsafeWorktree(report)
+        }
+        try await WorktreeManager.remove(
+            repoRoot: repoRoot,
+            worktreePath: worktreePath,
+            kind: kind,
+            approveCloveSteps: approveCloveSteps,
+            force: false,
+            keepForks: keepForks,
+            policy: policy,
+            branchHint: branchHint,
+            knownPRs: knownPRDetails,
+            precomputedReport: report
+        )
+    }
+
     func settle(agent: CardAgent, settled: Bool, removeWorktree: Bool) async throws {
         try await settle(agent: agent, settled: settled, removeWorktree: removeWorktree, keepForks: false)
     }
 
-    func settle(agent: CardAgent, settled: Bool, removeWorktree: Bool, keepForks: Bool,
-                approveCloveSteps: Bool = false) async throws {
+    func settle(
+        agent: CardAgent,
+        settled: Bool,
+        removeWorktree: Bool,
+        keepForks: Bool,
+        approveCloveSteps: Bool = false,
+        policy: WorktreeManager.SafetyPolicy = .localOnly,
+        knownPRDetails: [PRDetails] = []
+    ) async throws {
         guard settled else { throw RuntimeError.unsettleUnsupported }
         guard let rex = agent.rex else { throw RuntimeError.missingRexRef }
 
@@ -725,26 +908,60 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
             throw RuntimeError.multiPaneWindow(livePaneCount)
         }
 
-        // Validate clean worktree + true main repo root BEFORE closing the pane or revoking its token.
+        // Step 1 (Preflight): Validate non-occupancy safety + true main repo root BEFORE closing the pane or revoking its token.
         var resolvedRepoRoot: String?
-        if removeWorktree, let wtPath = agent.worktreePath, !wtPath.isEmpty, rex.worktreeKind != .none {
-            let dirty = await worktreeDirtyChecker(wtPath)
-            if dirty {
-                throw RuntimeError.dirtyWorktree(wtPath)
+        let wantsRemoval = removeWorktree && !(agent.worktreePath ?? "").isEmpty && rex.worktreeKind != .none
+        if wantsRemoval, let wtPath = agent.worktreePath {
+            if let customDirty = worktreeDirtyChecker {
+                let dirty = await customDirty(wtPath)
+                if dirty {
+                    throw RuntimeError.dirtyWorktree(wtPath)
+                }
             }
             guard let mainRoot = await Self.mainRepoRoot(forWorktree: wtPath, kind: rex.worktreeKind) else {
                 throw WorktreeManager.WorktreeError.invalidRepo(wtPath)
             }
             resolvedRepoRoot = mainRoot
+
+            if worktreeSafetyEvaluator != nil || (worktreeDirtyChecker == nil && worktreeRemover == nil) {
+                let preflight = await evaluateWorktreeSafety(
+                    repoRoot: mainRoot,
+                    worktreePath: wtPath,
+                    policy: policy,
+                    branchHint: agent.branch,
+                    knownPRs: knownPRDetails
+                )
+                if !preflight.isSafeIgnoringOccupancy {
+                    if !policy.requireMergedPR, !preflight.hasHardViolation,
+                       preflight.violations.contains(where: { if case .dirtyWorktree = $0 { return true }; return false }) {
+                        throw RuntimeError.dirtyWorktree(wtPath)
+                    }
+                    throw WorktreeManager.WorktreeError.unsafeWorktree(preflight)
+                }
+            }
         }
 
-        // Remove worktree first when requested (if Clove refuses forks, pane stays alive and card stays open for recovery).
-        if let mainRoot = resolvedRepoRoot, let wtPath = agent.worktreePath {
-            try await worktreeRemover(mainRoot, wtPath, rex.worktreeKind, approveCloveSteps, keepForks)
-        }
-
-        // Close the pane in Rex if it still exists and revoke credentials/prompt/state files.
+        // Step 2: Close the intended Rex pane and confirm exit before revalidating occupancy & removing the worktree.
         try? await rexClient.closeBlock(sessionID: rex.sessionID, blockID: rex.blockID)
+        if wantsRemoval {
+            _ = await confirmPaneExited(sessionID: rex.sessionID, blockID: rex.blockID)
+        }
+
+        // Step 3: Re-run ALL safety checks immediately before removal (never ignoring unrelated live processes).
+        if let mainRoot = resolvedRepoRoot, let wtPath = agent.worktreePath {
+            try await removeWorktreeChecked(
+                repoRoot: mainRoot,
+                worktreePath: wtPath,
+                kind: rex.worktreeKind,
+                approveCloveSteps: approveCloveSteps,
+                keepForks: keepForks,
+                policy: policy,
+                branchHint: agent.branch,
+                knownPRDetails: knownPRDetails
+            )
+        }
+
+        // Step 4: Revoke credentials and clean up prompt/telemetry state files.
         tokenStore.revokeToken(agentID: rex.agentID)
         CLIModelCatalog.deletePromptFile(agentID: rex.agentID, promptsDirectory: promptsDirectory)
         telemetry.deleteStateFiles(agentID: rex.agentID)

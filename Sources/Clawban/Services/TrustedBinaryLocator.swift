@@ -286,6 +286,33 @@ enum TrustedBinaryLocator {
                home: home, currentUID: currentUID)
     }
 
+    static func locateLsof(
+        trustedDirectories: [String]? = nil,
+        home: String = defaultHome,
+        currentUID: uid_t = getuid()
+    ) -> String? {
+        locate("lsof", trustedDirectories: trustedDirectories ?? ["/usr/sbin", "/usr/bin"],
+               home: home, currentUID: currentUID)
+    }
+
+    static func locateGH(
+        trustedDirectories: [String]? = nil,
+        home: String = defaultHome,
+        currentUID: uid_t = getuid()
+    ) -> String? {
+        locate("gh", trustedDirectories: trustedDirectories ?? ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"],
+               home: home, currentUID: currentUID)
+    }
+
+    static func locateDu(
+        trustedDirectories: [String]? = nil,
+        home: String = defaultHome,
+        currentUID: uid_t = getuid()
+    ) -> String? {
+        locate("du", trustedDirectories: trustedDirectories ?? ["/usr/bin", "/bin"],
+               home: home, currentUID: currentUID)
+    }
+
     static func locateCLI(
         _ provider: RexCLIProvider,
         trustedDirectories: [String]? = nil,
