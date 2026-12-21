@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import Clawban
 
@@ -172,6 +173,98 @@ final class MateChatComposerTests: XCTestCase {
         // Plain text isn't an attachment drop.
         let textProvider = NSItemProvider(object: "just words" as NSString)
         XCTAssertFalse(MateAttachments.loadDropped([textProvider]) { _ in XCTFail("Should not attach plain text") })
+    }
+
+    private func keyEvent(chars: String, keyCode: UInt16, modifiers: NSEvent.ModifierFlags) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: modifiers,
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            characters: chars,
+            charactersIgnoringModifiers: chars,
+            isARepeat: false,
+            keyCode: keyCode
+        ))
+    }
+
+    func testSteerShortcutMatchesCmdShiftReturnAndKeypadEnterOnly() throws {
+        XCTAssertTrue(ComposerNSTextView.isSteerShortcut(try keyEvent(chars: "\r", keyCode: 36, modifiers: [.command, .shift])))
+        XCTAssertTrue(ComposerNSTextView.isSteerShortcut(try keyEvent(chars: "\u{03}", keyCode: 76, modifiers: [.command, .shift, .numericPad])))
+        XCTAssertFalse(ComposerNSTextView.isSteerShortcut(try keyEvent(chars: "\r", keyCode: 36, modifiers: [])))
+        XCTAssertFalse(ComposerNSTextView.isSteerShortcut(try keyEvent(chars: "\r", keyCode: 36, modifiers: [.shift])))
+        XCTAssertFalse(ComposerNSTextView.isSteerShortcut(try keyEvent(chars: "\r", keyCode: 36, modifiers: [.command])))
+        XCTAssertFalse(ComposerNSTextView.isSteerShortcut(try keyEvent(chars: "\r", keyCode: 36, modifiers: [.command, .shift, .option])))
+        XCTAssertFalse(ComposerNSTextView.isSteerShortcut(try keyEvent(chars: "\r", keyCode: 36, modifiers: [.command, .shift, .control])))
+        XCTAssertFalse(ComposerNSTextView.isSteerShortcut(try keyEvent(chars: "a", keyCode: 0, modifiers: [.command, .shift])))
+    }
+
+    func testComposerPerformKeyEquivalentSteersWhenFocused() throws {
+        var steers = 0
+        var submits = 0
+        var text = "pivot to sqlite"
+        var height: CGFloat = ComposerTextView.minHeight
+        let view = ComposerTextView(
+            text: Binding(get: { text }, set: { text = $0 }),
+            height: Binding(get: { height }, set: { height = $0 }),
+            focusRequest: 0,
+            onSubmit: { submits += 1 },
+            onSteer: { steers += 1 },
+            onImages: { _ in },
+            onFocusChange: { _ in }
+        )
+        let coordinator = view.makeCoordinator()
+        let tv = ComposerNSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
+        tv.delegate = coordinator
+        tv.coordinator = coordinator
+
+        let window = NSWindow.forTest(NSRect(x: 0, y: 0, width: 300, height: 100))
+        window.contentView?.addSubview(tv)
+        defer { window.close() }
+        XCTAssertTrue(window.makeFirstResponder(tv))
+
+        let event = try keyEvent(chars: "\r", keyCode: 36, modifiers: [.command, .shift])
+        XCTAssertTrue(tv.performKeyEquivalent(with: event))
+        XCTAssertEqual(steers, 1)
+        XCTAssertEqual(submits, 0)
+
+        // Active IME composition is never interrupted.
+        tv.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: 0, length: 0))
+        XCTAssertFalse(tv.performKeyEquivalent(with: event))
+        XCTAssertEqual(steers, 1)
+        tv.unmarkText()
+
+        // Without onSteer (e.g. QuickTaskSheet), the shortcut is ignored.
+        coordinator.parent.onSteer = nil
+        XCTAssertFalse(tv.performKeyEquivalent(with: event))
+        XCTAssertEqual(steers, 1)
+    }
+
+    func testMateChatSendSteerRoutesToSteerSenderAndHandlesFailure() async {
+        final class Log: @unchecked Sendable {
+            var events: [String] = []
+        }
+        let log = Log()
+        let chat = MateChat(threadID: "th-steer-1")
+        chat.t3Sender = { threadID, msg in log.events.append("queue:\(threadID):\(msg)") }
+        chat.t3SteerSender = { threadID, msg in log.events.append("steer:\(threadID):\(msg)") }
+
+        let queuedOK = await chat.send("first", images: [])
+        let steeredOK = await chat.send("actually do B", images: [], steer: true)
+        XCTAssertTrue(queuedOK)
+        XCTAssertTrue(steeredOK)
+        XCTAssertEqual(log.events, ["queue:th-steer-1:first", "steer:th-steer-1:actually do B"])
+        XCTAssertNil(chat.error)
+        XCTAssertEqual(chat.queue.count, 2)
+        XCTAssertTrue(chat.queue.allSatisfy(\.delivered))
+
+        chat.t3SteerSender = { _, _ in throw T3Error(message: "T3 isn't running.") }
+        let failed = await chat.send("nope", images: [], steer: true)
+        XCTAssertFalse(failed)
+        XCTAssertEqual(chat.error, "T3 isn't running.")
+        XCTAssertEqual(chat.queue.count, 2, "Failed steer is dropped from optimistic queue")
     }
 }
 

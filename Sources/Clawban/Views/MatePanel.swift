@@ -104,6 +104,9 @@ final class MateChat {
     private(set) var isUpdatingModel = false
     /// Test hook overriding `T3Server.setModelSelection` so unit tests never touch a real T3 server.
     @ObservationIgnored var modelSelectionUpdater: (@Sendable (T3ThreadModelSelection, String?, String) async throws -> Void)?
+    /// Test hooks overriding `T3Client.send` and `T3Server.sendNow` so unit tests never touch a real T3 server.
+    @ObservationIgnored var t3Sender: (@Sendable (String, String) async throws -> Void)?
+    @ObservationIgnored var t3SteerSender: (@Sendable (String, String) async throws -> Void)?
     private(set) var items: [TranscriptItem] = []
     private(set) var runState: MateRunState = .idle
     private(set) var error: String?
@@ -535,9 +538,10 @@ final class MateChat {
     }
 
     /// Sends a message. On Rex, exit 0 confirms immediately without leaving a T3 queued entry.
-    /// On T3, queues as the next turn while busy. Returns false on failure so the caller restores the draft.
+    /// On T3, queues as the next turn while busy unless `steer` is true (sends via `T3Server.sendNow` to steer the
+    /// running turn right away). Returns false on failure so the caller restores the draft.
     @discardableResult
-    func send(_ text: String, images: [ComposerImage], note: String = "") async -> Bool {
+    func send(_ text: String, images: [ComposerImage], note: String = "", steer: Bool = false) async -> Bool {
         let typed = MateAttachments.messageText(text, images: images)
         guard !typed.isEmpty else { return false }
         let message = typed + note
@@ -600,12 +604,25 @@ final class MateChat {
             return ok
         }
 
-        // One CLI call at a time, so quick successive messages keep their order.
+        // One send at a time, so quick successive messages keep their order.
         let previous = sendChain
+        let customSend = t3Sender
+        let customSteer = t3SteerSender
         let task = Task { @MainActor () -> Bool in
             await previous?.value
             do {
-                try await T3Client.send(threadID: threadID, message: message)
+                if steer {
+                    if let customSteer {
+                        try await customSteer(threadID, message)
+                    } else {
+                        if !T3Server.hasToken { try await T3Server.connect() }
+                        try await T3Server.sendNow(threadID: threadID, message: message)
+                    }
+                } else if let customSend {
+                    try await customSend(threadID, message)
+                } else {
+                    try await T3Client.send(threadID: threadID, message: message)
+                }
                 error = nil
                 if let i = queue.firstIndex(where: { $0.id == entry.id }) { queue[i].delivered = true }
                 return true
@@ -618,6 +635,7 @@ final class MateChat {
         sendChain = Task { _ = await task.value }
         let ok = await task.value
         guard ok else { return false }
+        if ClawbanApp.isTesting && (customSend != nil || customSteer != nil) { return true }
         // Poll quickly until T3 records the message so the optimistic bubble hands over cleanly.
         for _ in 0..<20 where queue.contains(where: { $0.id == entry.id }) {
             await pollTranscript()
@@ -1688,13 +1706,14 @@ private struct MateComposerSection: View {
                     if chat.draft.isEmpty {
                         Text(!chat.draftImages.isEmpty ? "Add a message, or just send the files"
                              : chat.needsInput ? "Message the \(who) (waits until you've answered)…"
-                             : (chat.isActive && chat.runtime != .rex) ? "Message the \(who) (queued until this turn ends)…" : "Message the \(who), @ for a card, / for a skill…")
+                             : (chat.isActive && chat.runtime != .rex) ? "Message the \(who) (⏎ queues, ⌘⇧⏎ steers)…" : "Message the \(who), @ for a card, / for a skill…")
                             .uiFont(size: 12.5).foregroundStyle(Theme.textFaint)
                             .padding(.leading, 4).padding(.top, 1)
                             .allowsHitTesting(false)
                     }
                     ComposerTextView(text: $chat.draft, height: $composerHeight, focusRequest: focusRequest,
-                                     onSubmit: send,
+                                     onSubmit: { send() },
+                                     onSteer: { send(steer: true) },
                                      onImages: { chat.draftImages.append(contentsOf: $0) },
                                      onFocusChange: { composerFocused = $0 },
                                      onCursorChange: { text, cursor in
@@ -1744,7 +1763,7 @@ private struct MateComposerSection: View {
                     .help("Stop the agent's current turn. Queued messages stay queued.")
                     .accessibilityLabel("Stop")
                 } else {
-                Button(action: send) {
+                Button(action: { send() }) {
                     Image(systemName: "arrow.up").uiFont(size: 11.5, weight: .bold)
                         .foregroundStyle(canSend ? Theme.accentForeground : Theme.textFaint)
                         .frame(width: 24, height: 24)
@@ -1754,8 +1773,18 @@ private struct MateComposerSection: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!canSend)
-                .help("Send (⏎). ⇧⏎ starts a new line.")
+                .help(chat.runtime == .t3
+                      ? "Send (⏎). ⌘⇧⏎ steers the running turn. ⇧⏎ starts a new line."
+                      : "Send (⏎). ⇧⏎ starts a new line.")
                 .accessibilityLabel("Send")
+                .background {
+                    Button("") { send(steer: true) }
+                        .keyboardShortcut(.return, modifiers: [.command, .shift])
+                        .disabled(!canSend)
+                        .opacity(0)
+                        .frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
                 }
             }
         }
@@ -2073,7 +2102,7 @@ private struct MateComposerSection: View {
         }
     }
 
-    private func send() {
+    private func send(steer: Bool = false) {
         guard canSend, !mentionOpen, !slashOpen else { return }
         let text = chat.draft, imgs = chat.draftImages
         chat.draft = ""
@@ -2089,7 +2118,7 @@ private struct MateComposerSection: View {
         let sentAt = Date.now
         Task {
             // If T3 refuses it, put the words back so nothing typed is lost.
-            let ok = await chat.send(text, images: imgs, note: note.text)
+            let ok = await chat.send(text, images: imgs, note: note.text, steer: steer)
             if ok, let id = agentCard?.id {
                 await agents.userMessaged(cardID: id, message: MateAttachments.messageText(text, images: imgs))
             }

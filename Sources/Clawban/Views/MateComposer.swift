@@ -2,13 +2,15 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The captain chat's text field: an NSTextView so Return sends, Shift+Return adds a line, IME composition is
-/// left alone, and pasted or dropped files become attachments.
+/// The captain chat's text field: an NSTextView so Return sends, Shift+Return adds a line, Cmd+Shift+Return steers,
+/// IME composition is left alone, and pasted or dropped files become attachments.
 struct ComposerTextView: NSViewRepresentable {
     @Binding var text: String
     @Binding var height: CGFloat
     var focusRequest: Int
     var onSubmit: () -> Void
+    /// Called on ⌘⇧Return when set (steers the active chat turn instead of queueing).
+    var onSteer: (() -> Void)? = nil
     var onImages: ([ComposerImage]) -> Void
     var onFocusChange: (Bool) -> Void
     var fontSize: CGFloat = 12.5
@@ -179,6 +181,11 @@ struct ComposerTextView: NSViewRepresentable {
             guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
             // An IME candidate being confirmed never reaches here, but be safe.
             let flags = NSApp.currentEvent?.modifierFlags ?? []
+            if flags.intersection([.command, .shift, .option, .control]) == [.command, .shift],
+               let onSteer = parent.onSteer {
+                onSteer()
+                return true
+            }
             if flags.contains(.shift) || flags.contains(.option) {
                 // ``` + Shift+Return opens a code block; on a list line it continues the list.
                 if let edit = ComposerMarkdown.smartNewline(in: tv.string, cursor: tv.selectedRange().location),
@@ -222,6 +229,12 @@ struct ComposerTextView: NSViewRepresentable {
 
         func setDragTargeted(_ targeted: Bool) {
             parent.onDragTargeted?(targeted)
+        }
+
+        func handleSteerShortcut() -> Bool {
+            guard let onSteer = parent.onSteer else { return false }
+            onSteer()
+            return true
         }
     }
 }
@@ -310,15 +323,33 @@ final class ComposerNSTextView: NSTextView {
         super.readablePasteboardTypes + [.png, .tiff, .fileURL]
     }
 
+    /// True for Return or numpad Enter with ⌘⇧ (and no ⌥/⌃), allowing extra hardware flags like `.numericPad`.
+    static func isSteerShortcut(_ event: NSEvent) -> Bool {
+        guard event.type == .keyDown else { return false }
+        guard event.modifierFlags.intersection([.command, .shift, .option, .control]) == [.command, .shift] else {
+            return false
+        }
+        if event.keyCode == 36 || event.keyCode == 76 { return true }
+        return event.charactersIgnoringModifiers == "\r" || event.charactersIgnoringModifiers == "\u{03}"
+    }
+
     /// ⌘V with an image on the clipboard attaches it, without waiting on the menu's validation.
+    /// ⌘⇧Return steers the active chat turn instead of queueing.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if window?.firstResponder === self,
-           event.type == .keyDown,
-           event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-           event.charactersIgnoringModifiers?.lowercased() == "v",
-           let c = coordinator, MateAttachments.canRead(.general),
-           MainActor.assumeIsolated({ c.images(from: .general) }) {
-            return true
+        if window?.firstResponder === self, event.type == .keyDown {
+            let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+            if mods == .command,
+               event.charactersIgnoringModifiers?.lowercased() == "v",
+               let c = coordinator, MateAttachments.canRead(.general),
+               MainActor.assumeIsolated({ c.images(from: .general) }) {
+                return true
+            }
+            if !hasMarkedText(),
+               Self.isSteerShortcut(event),
+               let c = coordinator,
+               MainActor.assumeIsolated({ c.handleSteerShortcut() }) {
+                return true
+            }
         }
         return super.performKeyEquivalent(with: event)
     }
