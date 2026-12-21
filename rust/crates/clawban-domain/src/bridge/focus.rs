@@ -6,6 +6,7 @@ use crate::board::{Board, BoardContext};
 use crate::card::Card;
 use crate::chat::text::one_line;
 use crate::coordinator::nudge::{self, ReminderState};
+use crate::coordinator::report::UserNotice;
 use crate::inbox::InboxItem;
 use crate::time::{Span, Timestamp};
 
@@ -110,26 +111,19 @@ pub fn reminder_due(
     ReminderState::next(sent, since, now, REMIND_EVERY, MAX_REMINDERS)
 }
 
-/// A notification.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Notice {
-    pub title: String,
-    pub body: String,
-}
-
 /// The reminder's words.
-pub fn reminder_text(card: &Card, on: &Board, state: ReminderState, now: Timestamp) -> Notice {
+pub fn reminder_text(card: &Card, on: &Board, state: ReminderState, now: Timestamp) -> UserNotice {
     let waited = now.since(state.since).compact();
     let name = one_line(&card.title, 60);
-    Notice {
+    UserNotice {
         title: if state.count > 1 {
             format!("Still waiting on you ({waited})")
         } else {
             format!("Waiting on you for {waited}")
         },
-        body: match ask(card, on) {
+        body: Some(match ask(card, on) {
             Some(ask) => format!("{name} — {}", one_line(&ask.summary, 90)),
             None => name,
-        },
+        }),
     }
 }

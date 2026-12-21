@@ -389,7 +389,7 @@ fn reminder_text_names_the_ask() {
     };
     let text = reminder_text(&f.a, &f.board, state, after(5 * HOUR));
     assert_eq!(text.title, "Still waiting on you (5h)");
-    assert_eq!(text.body, "A — Run terraform apply");
+    assert_eq!(text.body.as_deref(), Some("A — Run terraform apply"));
 }
 
 #[test]

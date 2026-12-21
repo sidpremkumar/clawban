@@ -535,7 +535,7 @@ pub fn talker_thread<'a>(card: &Card, on: BoardContext<'a>) -> Option<&'a Thread
         .map(|t| &t.thread_id)
 }
 
-/// A macOS notification about a card's agent.
+/// A macOS notification about a card.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserNotice {
     pub title: String,

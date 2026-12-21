@@ -66,8 +66,8 @@ pub fn is_captain_title(title: &str) -> bool {
     title.trim().starts_with(CAPTAIN_MARK)
 }
 
-/// A captain thread's title with the mark: `current` kept, minus any card mark and the mark captains had when they were
-/// called mates, when it has a real name; else the board's name. `None` when it's already marked.
+/// A captain thread's title with the mark: `current` kept, minus any card mark, the mark captains had when they were
+/// called mates and a leading 👑, when it has a real name; else the board's name. `None` when it's already marked.
 pub fn captain_title_for(current: Option<&str>, board: &str) -> Option<String> {
     let raw = current.unwrap_or_default();
     if is_captain_title(raw) {
@@ -75,7 +75,8 @@ pub fn captain_title_for(current: Option<&str>, board: &str) -> Option<String> {
     }
     let name = stripped(raw);
     let name = name.strip_prefix(MISSION_MATE_MARK).unwrap_or(name).trim();
-    let name = name.strip_prefix(':').unwrap_or(name).trim();
+    let name = name.strip_prefix(':').unwrap_or(name);
+    let name = name.trim_start_matches(|c: char| c == '👑' || c.is_whitespace());
     Some(captain_title(if name.is_empty() { board } else { name }))
 }
 

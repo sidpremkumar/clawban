@@ -98,6 +98,20 @@ fn followed_title_ignores_mark() {
     );
 }
 
+#[test]
+fn captain_titles_replace_older_marks() {
+    let marked = |title| captain_title_for(Some(title), "Eng");
+    for old in ["[⚓ mate]: Platform", "👑 Platform", "[🦞 Eng] Platform"] {
+        assert_eq!(
+            marked(old).as_deref(),
+            Some("[⚓ captain]: Platform"),
+            "{old}"
+        );
+    }
+    assert_eq!(marked("👑 ").as_deref(), Some("[⚓ captain]: Eng"));
+    assert_eq!(marked("[⚓ captain]: Platform"), None);
+}
+
 // CardLoopGuardTests
 
 #[test]
