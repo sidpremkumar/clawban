@@ -431,6 +431,7 @@ private struct PhaseStepper: View {
 
 private struct MissionBlueprintPane: View {
     @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
     var board: Board
     var mission: Mission
     var send: (String) -> Void
@@ -440,6 +441,20 @@ private struct MissionBlueprintPane: View {
 
     private var canvas: MateCanvas? {
         mission.canvasID.flatMap { id in board.boardCanvases.first { $0.id == id } }
+    }
+
+    private func staleDiff(for stage: MissionStage) -> String? {
+        let stageCard = stage.cardID.flatMap { store.card($0) }.flatMap { $0.pendingArchive ? nil : $0 }
+        let prState = Missions.proofPRState(for: stage, card: stageCard, details: { agents.prs.details($0) })
+        return stage.staleSHADiff(currentHeadSHA: prState.currentHeadSHA, prIsOpen: prState.prIsOpen)
+    }
+
+    private var staleProofStages: [(tag: String, stage: MissionStage, diff: String)] {
+        guard mission.phase == .build else { return [] }
+        return mission.stages.enumerated().compactMap { idx, st in
+            guard let diff = staleDiff(for: st) else { return nil }
+            return (Mission.stageTag(idx), st, diff)
+        }
     }
 
     private var progressLabel: String {
@@ -490,6 +505,9 @@ private struct MissionBlueprintPane: View {
                     if mission.decisions.isEmpty && mission.questions.isEmpty {
                         Text("No decisions locked yet")
                             .uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                    }
+                    ForEach(staleProofStages, id: \.stage.id) { item in
+                        StageProofBadge(stage: item.stage, tag: item.tag, staleDiff: "\(item.tag) · \(item.diff)")
                     }
                     if !mission.agentDefaults.isEmpty {
                         Button { showAssumptions.toggle() } label: {
@@ -635,6 +653,10 @@ private struct MissionBlueprintPane: View {
                                 Text(Mission.stageTag(idx)).uiFont(size: 10, weight: .bold, design: .monospaced)
                                     .foregroundStyle(Theme.accent).frame(width: 24, alignment: .leading)
                                 Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text)
+                                Spacer(minLength: 4)
+                                if let diff = staleDiff(for: st) {
+                                    StageProofBadge(stage: st, tag: Mission.stageTag(idx), staleDiff: diff)
+                                }
                             }
                             .padding(.horizontal, 10).padding(.vertical, 7)
                             .frame(maxWidth: .infinity, alignment: .leading)

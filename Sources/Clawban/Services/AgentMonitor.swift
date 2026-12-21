@@ -440,6 +440,8 @@ final class AgentMonitor {
             if let l = card.linearIssue { p += "Linear issue: \(l.identifier) (\(l.url))\n\n" }
             if !card.notes.isEmpty { p += PromptFraming.wrap(card.notes, nonce: nonce) + "\n\n" }
             if !extra.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { p += extra + "\n\n" }
+            // A mission stage's proof is read from its PR (`PRProof`), so its agent must write it there.
+            if card.missionID != nil { p += CardBrief.proofInPR + "\n\n" }
             return p + BoardCanvasPrompt.section(board) + promptFooter(identifier: card.linearIssue?.identifier)
         }
         var p = "# \(card.title)\n\n"
@@ -2777,7 +2779,8 @@ final class AgentMonitor {
             let board = store.board(snapshot.id) ?? snapshot
             let byID = store.activeCardMap(in: board.id)
             let doneCols = store.doneColumnIDs(for: board.id)
-            for note in Missions.buildNotes(board: board, cardsByID: byID, doneColumns: doneCols) {
+            for note in Missions.buildNotes(board: board, cardsByID: byID, doneColumns: doneCols,
+                                            details: { [prs] in prs.details($0) }) {
                 // The mission's own mate when it has one; missions from before mission mates stay with the board's captain.
                 guard let mate = board.mateLink(forMission: note.missionID) else { continue }
                 let key = "\(note.missionID)|\(note.kind)"
@@ -2787,22 +2790,34 @@ final class AgentMonitor {
                     Self.log.error("Couldn't tell the captain about a mission stage: \(error.localizedDescription, privacy: .public)")
                     continue
                 }
-                if let userNote = note.userNote, let m = board.allMissions.first(where: { $0.id == note.missionID }) {
+                // Revalidate live mission phase/stage/question state after the async send in case the mission changed
+                // (e.g. cancelled, replanned, or edited) while the send was in flight.
+                guard let liveMission = store.board(board.id)?.allMissions.first(where: { $0.id == note.missionID }),
+                      liveMission.phase == .build else { continue }
+                let stillValid: Bool = switch note.kind {
+                case .checkpoint(let stageID), .merged(let stageID):
+                    liveMission.stages.contains(where: { $0.id == stageID })
+                case .allMerged:
+                    liveMission.questions.isEmpty
+                }
+                guard stillValid else { continue }
+                if let userNote = note.userNote, liveMission.questions.isEmpty {
                     // The build now waits on the user: say so where they'll see it, not only in the captain's reply.
-                    missionNotifier("Continue \"\(MateNotifications.oneLine(m.title, limit: 60))\"?", userNote,
+                    missionNotifier("Continue \"\(MateNotifications.oneLine(liveMission.title, limit: 60))\"?", userNote,
                                     "mission-continue-\(note.missionID.uuidString)|\(note.kind)", .mission(note.missionID))
                 }
                 store.updateMissions(boardID: board.id) { list in
-                    guard let i = list.firstIndex(where: { $0.id == note.missionID }) else { return }
+                    guard let i = list.firstIndex(where: { $0.id == note.missionID }), list[i].phase == .build else { return }
                     switch note.kind {
                     case .checkpoint(let stageID):
-                        if let k = list[i].stages.firstIndex(where: { $0.id == stageID }) { list[i].stages[k].checkpointAt = now() }
+                        guard let k = list[i].stages.firstIndex(where: { $0.id == stageID }) else { return }
+                        list[i].stages[k].checkpointAt = list[i].stages[k].checkpointAt ?? now()
                     case .merged(let stageID):
-                        if let k = list[i].stages.firstIndex(where: { $0.id == stageID }) {
-                            list[i].stages[k].mergedNoteAt = now()
-                            list[i].stages[k].checkpointAt = list[i].stages[k].checkpointAt ?? now()
-                        }
+                        guard let k = list[i].stages.firstIndex(where: { $0.id == stageID }) else { return }
+                        list[i].stages[k].mergedNoteAt = list[i].stages[k].mergedNoteAt ?? now()
+                        list[i].stages[k].checkpointAt = list[i].stages[k].checkpointAt ?? now()
                     case .allMerged:
+                        guard list[i].questions.isEmpty else { return }
                         list[i].phase = .checks
                         list[i].checks = MissionCheckKind.allCases.map { MissionCheck(kind: $0) }
                         list[i].checkRequestedAt = nil
