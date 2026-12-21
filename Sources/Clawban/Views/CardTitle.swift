@@ -25,7 +25,7 @@ struct CardTitleSection<Header: View>: View {
             Group {
                 if editing != nil { editor } else { label }
             }
-            .uiFont(size: 13, weight: .semibold)
+            .dsFont(.body, weight: .semibold)
             .foregroundStyle(color)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -79,6 +79,7 @@ struct CardTitle: View {
 private struct CardHoverControls: View {
     @Environment(AppStore.self) private var store
     @Environment(\.rowHovered) private var hovered
+    @Environment(\.uiTextScale) private var textScale
     var card: Card
     var board: Board
     var onEdit: () -> Void
@@ -93,11 +94,11 @@ private struct CardHoverControls: View {
                     })
                 } label: {
                     HStack(spacing: 4) {
-                        Circle().fill(column.map(Theme.accent(for:)) ?? Theme.textFaint).frame(width: 7, height: 7)
+                        StatusDot(color: column.map(Theme.accent(for:)) ?? Theme.textFaint, size: 7)
                         MenuChevron()
                     }
                     .padding(.horizontal, 6)
-                    .frame(height: 22)
+                    .frame(height: UIZoom.scaled(24, by: textScale))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -106,8 +107,8 @@ private struct CardHoverControls: View {
                 HeaderIconButton(symbol: "pencil", help: "Edit title", action: onEdit)
                     .accessibilityLabel("Edit title")
             }
-            .background(Theme.cardHover, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
+            .background(Theme.cardHover, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
             .fixedSize()
             .offset(x: 3, y: -4)
         }

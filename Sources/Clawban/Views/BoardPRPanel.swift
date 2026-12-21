@@ -33,7 +33,7 @@ struct BoardPRPanel: View {
             Rectangle().fill(Theme.hairline).frame(height: 1)
             if flat.isEmpty {
                 Text(items.isEmpty ? "No pull requests on this board yet." : "Nothing here.")
-                    .uiFont(size: 12)
+                    .dsFont(.body)
                     .foregroundStyle(Theme.textFaint)
                     .frame(maxWidth: .infinity, minHeight: 90)
             } else {
@@ -97,10 +97,10 @@ struct BoardPRPanel: View {
 
     private func header(openCount: Int, total: Int) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: "arrow.triangle.pull").foregroundStyle(Theme.textDim)
-            Text("Pull requests").uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
+            Image(systemName: "arrow.triangle.pull").dsFont(.body).foregroundStyle(Theme.textDim)
+            Text("Pull requests").dsFont(.title).foregroundStyle(Theme.text)
             Text("\(openCount) open · \(total) total")
-                .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                .dsFont(.mono).foregroundStyle(Theme.textDim)
             Spacer()
             RefreshButton()
         }
@@ -139,7 +139,7 @@ struct BoardPRPanel: View {
                     Task { await agents.setSettled(!a.isSettled, cardID: card.id) }
                 }
                 .buttonStyle(.plain)
-                .uiFont(size: 10.5, weight: .medium)
+                .dsFont(.micro, weight: .semibold)
                 .foregroundStyle(a.isSettled ? Theme.textFaint : Theme.green)
                 .disabled(!a.isSettled && a.status.isActive)
                 .help(a.isSettled ? "Bring the T3 thread back into the active list" : "Mark the T3 thread done (settle it)")
@@ -157,10 +157,10 @@ struct BoardPRPanel: View {
         } label: {
             HStack(spacing: 6) {
                 if let l = card.linearIssue {
-                    Text(l.identifier).uiFont(size: 10.5, weight: .semibold, design: .monospaced).foregroundStyle(Theme.textFaint)
+                    Text(l.identifier).dsFont(.mono, weight: .semibold).foregroundStyle(Theme.textFaint)
                 }
-                Text(card.title).uiFont(size: 11.5, weight: .semibold).foregroundStyle(Theme.textDim).lineLimit(1)
-                Image(systemName: "chevron.right").uiFont(size: 8, weight: .bold).foregroundStyle(Theme.textFaint)
+                Text(card.title).dsFont(.meta, weight: .semibold).foregroundStyle(Theme.textDim).lineLimit(1)
+                Image(systemName: "chevron.right").dsFont(.micro, weight: .bold).foregroundStyle(Theme.textFaint)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8)
@@ -175,7 +175,7 @@ struct BoardPRPanel: View {
             GHHint()
             Spacer()
             Text("↑↓ select · ↩ open · ⌘C copy link")
-                .uiFont(size: 10.5)
+                .dsFont(.mono)
                 .foregroundStyle(Theme.textFaint)
         }
         .padding(.horizontal, 12)
@@ -188,13 +188,12 @@ private struct RefreshButton: View {
     @Environment(AgentMonitor.self) private var agents
     var body: some View {
         if agents.prs.isRefreshing {
-            Spinner(color: Theme.textDim, size: 11).frame(width: 18, height: 18)
+            Spinner(color: Theme.textDim, size: 11).frame(width: 24, height: 24)
         } else {
             Button { agents.prs.refreshAll() } label: {
-                Image(systemName: "arrow.clockwise").uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textDim)
-                    .frame(width: 18, height: 18).contentShape(Rectangle())
+                Image(systemName: "arrow.clockwise")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ActionButtonStyle(tier: .icon))
             .disabled(agents.prs.gh == .missing || agents.prs.gh == .signedOut)
             .help("Refresh from GitHub")
         }
@@ -226,9 +225,8 @@ struct BoardPRButton: View {
                 Image(systemName: "arrow.triangle.pull")
                 if open > 0 {
                     Text(verbatim: String(open))
-                        .uiFont(size: 11, weight: .semibold)
-                        .monospacedDigit()
-                        .foregroundStyle(failing > 0 ? Theme.red : Color.primary)
+                        .dsFont(.mono, weight: .semibold)
+                        .foregroundStyle(failing > 0 ? Theme.redText : Color.primary)
                 }
             }
         }

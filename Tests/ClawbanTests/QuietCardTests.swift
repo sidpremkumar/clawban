@@ -70,4 +70,59 @@ final class QuietCardTests: XCTestCase {
         XCTAssertEqual(PRLogic.cardLine([(pr(1, "open"), nil), (pr(2, "merged"), nil)]), "1 PR open, 1 merged")
         XCTAssertEqual(PRLogic.cardLine([(pr(1, "merged"), nil)]), "Merged · PR #1")
     }
+
+    /// `"Linear sync failed"` must survive every responsive NextBar tier (full, compact, narrow), and NextBar
+    /// must fit cleanly at 1440pt, 1000pt, and 720pt widths without overflowing its 32pt telemetry height.
+    @MainActor
+    func testNextBarResponsiveTiersPreserveLinearSyncError() {
+        for tier in NextBarTier.allCases {
+            XCTAssertTrue(tier.showsLinearSyncError, "Linear sync failed must survive tier \(tier)")
+        }
+        XCTAssertTrue(NextBarTier.full.showsRepoAndNormalSync)
+        XCTAssertFalse(NextBarTier.compact.showsRepoAndNormalSync)
+        XCTAssertTrue(NextBarTier.compact.showsTitle)
+        XCTAssertFalse(NextBarTier.narrow.showsTitle)
+
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("nextbar-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let store = AppStore(fileURL: tmp)
+        var b = Board(name: "Engineering", columns: Board.projectColumns())
+        b.t3 = T3Link(projectID: "p-1", projectTitle: "clawban-monorepo", workspaceRoot: "/tmp/clawban", baseBranch: "main")
+        b.linear = LinearLink(teamID: "team-1", teamKey: "ENG", teamName: "Engineering", lastSyncError: "401 Unauthorized")
+        b = store.addBoard(b)
+
+        let inProgress = b.column(for: .inProgress)!.id
+        var waiting1 = Card(
+            boardID: b.id,
+            columnID: inProgress,
+            title: "Refactor authentication token rotation across all background sync workers without dropping active sessions"
+        )
+        var a1 = CardAgent(threadID: "t-1", status: .waiting, pendingRequestCount: 1)
+        a1.waitingKind = .approval
+        a1.waitingRequest = "Run migration"
+        waiting1.agent = a1
+
+        var waiting2 = Card(boardID: b.id, columnID: inProgress, title: "Fix flaky retry backoff")
+        waiting2.agent = CardAgent(threadID: "t-2", status: .failed, failure: "Tests failed")
+
+        store.syncMutate { $0.cards = [waiting1, waiting2] }
+        let agents = AgentMonitor(store: store)
+        let linear = LinearSync(store: store)
+        let themes = ThemeStore.shared
+
+        for width in [CGFloat(1440), 1000, 720] {
+            let host = NSHostingView(
+                rootView: NextBar(board: b)
+                    .frame(width: width)
+                    .environment(store)
+                    .environment(linear)
+                    .environment(agents)
+                    .environment(themes)
+            )
+            host.layoutSubtreeIfNeeded()
+            let size = host.fittingSize
+            XCTAssertLessThanOrEqual(size.width, width + 1, "NextBar must fit cleanly inside \(width)pt")
+            XCTAssertEqual(size.height, DS.BarHeight.telemetryStrip(scale: 1), accuracy: 1, "NextBar height must be 32pt at 1x")
+        }
+    }
 }

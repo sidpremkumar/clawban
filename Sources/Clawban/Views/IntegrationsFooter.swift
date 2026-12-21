@@ -6,6 +6,8 @@ struct IntegrationsFooter: View {
     @Environment(AppStore.self) private var store
     @Environment(LinearSync.self) private var linear
     @Environment(AgentMonitor.self) private var agents
+    @Environment(\.openSettings) private var openSettings
+    @Environment(\.uiTextScale) private var textScale
     @AppStorage(RuntimeRegistry.rexEnabledKey) private var rexEnabled = false
     /// Opens the guided "Use Rex Runtime" + session-import sheet from the footer.
     var onOpenRexOnboarding: () -> Void = {}
@@ -13,6 +15,21 @@ struct IntegrationsFooter: View {
     @State private var hovering = false
     @State private var grafana: IntegrationStatus.GrafanaCheck = .off
     @State private var rexInstalled = false
+
+    static let railBaseHeight: CGFloat = 28
+
+    static func railHeight(scale: Double = 1) -> CGFloat {
+        UIZoom.scaled(railBaseHeight, by: scale)
+    }
+
+    static func railShortName(for kind: IntegrationStatus.Kind) -> String {
+        switch kind {
+        case .t3: "T3"
+        case .linear: "Linear"
+        case .rex: "Rex"
+        case .grafana: "Grafana"
+        }
+    }
 
     /// True ONLY on T3-absent Macs when Rex is installed and not yet enabled (`D1`: false whenever T3 is installed).
     static func showsRexDetectedOffer(t3Installed: Bool, rexEnabled: Bool, rexInstalled: Bool) -> Bool {
@@ -69,53 +86,82 @@ struct IntegrationsFooter: View {
 
     var body: some View {
         let all = statuses
+        let railItems = all.filter { $0.kind != .grafana || $0.level != .off }
         let summary = IntegrationStatus.summary(all)
         VStack(spacing: 0) {
             Rectangle().fill(Theme.sidebarBorder).frame(height: 1)
             if showsRexOffer {
                 Button(action: onOpenRexOnboarding) {
-                    HStack(spacing: 7) {
-                        Circle().fill(Theme.accent).frame(width: 7, height: 7)
-                        Text("Rex detected · Enable Rex Runtime…")
-                            .font(.caption).lineLimit(2).multilineTextAlignment(.leading)
+                    HStack(spacing: 6) {
+                        StatusDot(color: Theme.accent, size: 6)
+                        Text("Rex detected · Enable…")
+                            .dsFont(.meta)
+                            .lineLimit(1)
                             .foregroundStyle(Theme.sidebarText)
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.sidebarMuted)
+                            .dsFont(.micro, weight: .semibold)
+                            .foregroundStyle(Theme.sidebarMuted)
                     }
-                    .padding(.horizontal, 8).padding(.vertical, 6)
-                    .background(Theme.sidebarRowHover.opacity(0.6), in: RoundedRectangle(cornerRadius: 7))
-                    .contentShape(RoundedRectangle(cornerRadius: 7))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Theme.sidebarRowHover.opacity(0.6), in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                    .contentShape(RoundedRectangle(cornerRadius: DS.Radius.md))
                 }
                 .buttonStyle(.plain)
                 .help("Rex is installed on this Mac. Click to enable Rex Runtime and import active sessions.")
                 .accessibilityLabel("Rex detected. Enable Rex Runtime.")
-                .padding(.horizontal, 6).padding(.top, 6)
+                .padding(.horizontal, 6)
+                .padding(.top, 5)
             }
-            Button { showing.toggle() } label: {
-                HStack(spacing: 7) {
-                    // Only for trouble; the popover's rows show a dot for every state.
-                    if summary.level.needsAttention { IntegrationDot(level: summary.level) }
-                    Text(summary.text).uiFont(.caption).lineLimit(2).multilineTextAlignment(.leading)
-                        .foregroundStyle(summary.level.needsAttention ? Theme.sidebarText : Theme.sidebarMuted)
-                    Spacer(minLength: 4)
-                    Image(systemName: "chevron.up.chevron.down")
-                        .uiFont(size: 9, weight: .semibold).foregroundStyle(Theme.sidebarMuted)
+            HStack(spacing: 4) {
+                Button { showing.toggle() } label: {
+                    HStack(spacing: 5) {
+                        ForEach(Array(railItems.enumerated()), id: \.element.id) { index, item in
+                            if index > 0 {
+                                Text("·")
+                                    .dsFont(.micro)
+                                    .foregroundStyle(Theme.sidebarMuted.opacity(0.6))
+                            }
+                            HStack(spacing: 4) {
+                                Text(Self.railShortName(for: item.kind))
+                                    .dsFont(.micro, weight: item.level.needsAttention ? .semibold : .medium)
+                                    .foregroundStyle(item.level.needsAttention ? Theme.sidebarText : Theme.sidebarMuted)
+                                IntegrationDot(level: item.level, size: 6)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .lineLimit(1)
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: UIZoom.scaled(22, by: textScale))
+                    .background(hovering || showing ? Theme.sidebarRowHover : .clear,
+                                in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                    .contentShape(RoundedRectangle(cornerRadius: DS.Radius.sm))
                 }
-                .padding(.horizontal, 8).padding(.vertical, 6)
-                .background(hovering || showing ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
-                .contentShape(RoundedRectangle(cornerRadius: 7))
+                .buttonStyle(.plain)
+                .onHover { hovering = $0 }
+                .help("Integrations · \(summary.text)")
+                .accessibilityLabel("Integrations: \(summary.text)")
+                .popover(isPresented: $showing, arrowEdge: .top) {
+                    IntegrationsPopover(statuses: all, onEnableRex: {
+                        showing = false
+                        onOpenRexOnboarding()
+                    }) { showing = false }
+                }
+
+                Button {
+                    SettingsTarget.shared.section = nil
+                    openSettings()
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .buttonStyle(ActionButtonStyle(tier: .icon))
+                .help("Settings (⌘,)")
+                .accessibilityLabel("Open Settings")
             }
-            .buttonStyle(.plain)
-            .onHover { hovering = $0 }
-            .help("Integrations")
-            .padding(6)
-            .popover(isPresented: $showing, arrowEdge: .top) {
-                IntegrationsPopover(statuses: all, onEnableRex: {
-                    showing = false
-                    onOpenRexOnboarding()
-                }) { showing = false }
-            }
+            .padding(.horizontal, 6)
+            .frame(minHeight: Self.railHeight(scale: textScale))
         }
         .background(Theme.sidebar)
         // At launch, each time the popover opens or closes, and when rexEnabled toggles.
@@ -156,9 +202,10 @@ struct IntegrationsFooter: View {
 
 private struct IntegrationDot: View {
     var level: IntegrationStatus.Level
+    var size: CGFloat = 7
 
     var body: some View {
-        Circle().fill(color).frame(width: 7, height: 7)
+        StatusDot(color: color, size: size)
     }
 
     private var color: Color {
@@ -184,8 +231,8 @@ private struct IntegrationsPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Integrations").uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.text)
-                .padding(.horizontal, 12).padding(.top, 11).padding(.bottom, 7)
+            Text("Integrations").dsFont(.body, weight: .semibold).foregroundStyle(Theme.text)
+                .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 7)
             ForEach(statuses) { status in
                 Rectangle().fill(Theme.hairline).frame(height: 1)
                 row(status)
@@ -200,9 +247,9 @@ private struct IntegrationsPopover: View {
         return HStack(alignment: .top, spacing: 9) {
             IntegrationDot(level: status.level).padding(.top, 4.5)
             VStack(alignment: .leading, spacing: 2) {
-                Text(status.kind.name).uiFont(size: 12.5, weight: .medium).foregroundStyle(Theme.text)
-                Text(error ?? status.detail).uiFont(size: 11)
-                    .foregroundStyle(error == nil ? Theme.textDim : Theme.red)
+                Text(status.kind.name).dsFont(.body, weight: .medium).foregroundStyle(Theme.text)
+                Text(error ?? status.detail).dsFont(.meta)
+                    .foregroundStyle(error == nil ? Theme.textDim : Theme.redText)
                     .lineLimit(5).fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
@@ -210,16 +257,15 @@ private struct IntegrationsPopover: View {
             if let action = status.action, let title = status.actionTitle {
                 let busy = action == .connectT3 && connecting
                 Button(busy ? "Connecting…" : title) { run(action, for: status.kind) }
-                    .buttonStyle(CardButtonStyle(prominent: status.level.needsAttention))
+                    .buttonStyle(ActionButtonStyle(tier: status.level.needsAttention ? .primary : .secondary))
                     .disabled(busy)
                     .fixedSize()
             }
             if status.action != .setUp {
                 Button { settings(status.kind) } label: {
-                    Image(systemName: "gearshape").uiFont(size: 12).foregroundStyle(Theme.textDim)
-                        .frame(width: 22, height: 22).contentShape(Rectangle())
+                    Image(systemName: "gearshape")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ActionButtonStyle(tier: .icon))
                 .help("\(status.kind.name) settings")
                 .accessibilityLabel("\(status.kind.name) settings")
             }

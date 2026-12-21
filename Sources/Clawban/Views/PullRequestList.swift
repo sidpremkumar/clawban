@@ -184,10 +184,10 @@ struct PullRequestRow: View {
         HStack(spacing: 7) {
             PRStateIcon(state: state)
             Text(verbatim: PRLogic.numberLabel(ref.number))
-                .uiFont(size: 11, weight: .semibold, design: .monospaced)
+                .dsFont(.mono, weight: .semibold)
                 .foregroundStyle(Theme.textDim)
             Text(title)
-                .uiFont(size: 12)
+                .dsFont(.body)
                 .foregroundStyle(state.isLive ? Theme.text : Theme.textDim)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -203,9 +203,9 @@ struct PullRequestRow: View {
                 if let a = d.additions, let r = d.deletions {
                     HStack(spacing: 3) {
                         Text(verbatim: "+\(a)").foregroundStyle(Theme.green.opacity(0.9))
-                        Text(verbatim: "−\(r)").foregroundStyle(Theme.red.opacity(0.9))
+                        Text(verbatim: "−\(r)").foregroundStyle(Theme.redText.opacity(0.9))
                     }
-                    .uiFont(size: 10.5, weight: .medium, design: .monospaced)
+                    .dsFont(.mono)
                     .fixedSize()
                 }
             }
@@ -215,22 +215,18 @@ struct PullRequestRow: View {
                 Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
             } label: {
                 Image(systemName: copied ? "checkmark" : "link")
-                    .uiFont(size: 10.5, weight: .semibold)
-                    .foregroundStyle(copied ? Theme.green : Theme.textDim)
-                    .frame(width: 16, height: 16)
-                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(ActionButtonStyle(tier: .icon, tint: copied ? Theme.green : nil))
             .help("Copy link")
             Button("Open") { PRActions.open(ref.url) }
-                .buttonStyle(CardButtonStyle(tint: selected ? Theme.accent : nil))
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
                 .help(PROpener.currentTarget == .browser ? "Open in the browser" : "Open in your chosen app (Settings)")
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(selected ? Theme.accent.opacity(0.16) : (hovering ? Theme.ink.opacity(0.05) : .clear),
-                    in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? Theme.accent.opacity(0.45) : .clear, lineWidth: 1))
+        .background(selected ? Theme.selectionFill : (hovering ? Theme.ink.opacity(0.05) : .clear),
+                    in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(selected ? Theme.selectionBorder : .clear, lineWidth: 1))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .prLabelPrefetch(ref.url)
@@ -364,26 +360,21 @@ struct CardPRRow: View {
                     Task { try? await Task.sleep(for: .seconds(1.2)); copied = false }
                 } label: {
                     Image(systemName: copied ? "checkmark" : "link")
-                        .uiFont(size: 10, weight: .semibold)
-                        .foregroundStyle(copied ? Theme.green : Theme.textDim)
-                        .frame(width: 20, height: 20)
-                        .background(Theme.ink.opacity(0.07), in: RoundedRectangle(cornerRadius: 4))
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ActionButtonStyle(tier: .icon, tint: copied ? Theme.green : nil))
                 .help("Copy PR link")
                 .accessibilityLabel("Copy PR link")
             }
 
             Image(systemName: "arrow.up.right")
-                .uiFont(size: 9.5, weight: .semibold)
-                .foregroundStyle(hovering ? Theme.accent : Theme.textFaint)
+                .dsFont(.micro, weight: .semibold)
+                .foregroundStyle(hovering ? Theme.text : Theme.textFaint)
                 .frame(width: 12)
                 .allowsHitTesting(false)
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, style == .compact ? 6 : 5)
-        .background(hovering ? Theme.ink.opacity(0.06) : .clear, in: RoundedRectangle(cornerRadius: 6))
+        .padding(.vertical, style == .compact ? 5.5 : 4.5)
+        .background(hovering ? Theme.ink.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: DS.Radius.md))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .animation(Theme.snappy, value: hovering)
@@ -401,11 +392,11 @@ struct CardPRRow: View {
             HStack(spacing: 6) {
                 PRStateIcon(state: state)
                 Text(verbatim: numberText)
-                    .uiFont(size: 11, weight: .semibold, design: .monospaced)
-                    .foregroundStyle(hovering ? Theme.accent : Theme.textDim)
+                    .dsFont(.mono, weight: .semibold)
+                    .foregroundStyle(hovering ? Theme.text : Theme.textDim)
                     .fixedSize()
                 Text(titleText)
-                    .uiFont(size: 12, weight: state.isLive ? .medium : .regular)
+                    .dsFont(.body, weight: state.isLive ? .medium : .regular)
                     .foregroundStyle(hovering ? Theme.text : (state.isLive ? Theme.text : Theme.textDim))
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -419,20 +410,20 @@ struct CardPRRow: View {
                             ReviewChip(review: d.review)
                             if d.autoMerge && !d.inMergeQueue { Chip(text: "Auto-merge", symbol: "bolt.horizontal") }
                         } else if state == .draft {
-                            Text("Draft").uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                            Text("Draft").dsFont(.micro).foregroundStyle(Theme.textFaint)
                         }
                         if let a = d.additions, let r = d.deletions {
                             HStack(spacing: 2.5) {
                                 Text(verbatim: "+\(a)").foregroundStyle(Theme.green.opacity(0.85))
-                                Text(verbatim: "−\(r)").foregroundStyle(Theme.red.opacity(0.85))
+                                Text(verbatim: "−\(r)").foregroundStyle(Theme.redText.opacity(0.85))
                             }
-                            .uiFont(size: 10, weight: .medium, design: .monospaced)
+                            .dsFont(.mono)
                             .fixedSize()
                         }
                     }
                     if showsSeparateRepo {
                         Text(PRActions.shortRepo(ref))
-                            .uiFont(size: 10, design: .monospaced)
+                            .dsFont(.mono)
                             .foregroundStyle(Theme.textFaint)
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -449,18 +440,18 @@ struct CardPRRow: View {
         HStack(spacing: 7) {
             PRStateIcon(state: state)
             Text(verbatim: numberText)
-                .uiFont(size: 11, weight: .semibold, design: .monospaced)
-                .foregroundStyle(hovering ? Theme.accent : Theme.textDim)
+                .dsFont(.mono, weight: .semibold)
+                .foregroundStyle(hovering ? Theme.text : Theme.textDim)
                 .fixedSize()
             Text(titleText)
-                .uiFont(size: 12, weight: state.isLive ? .medium : .regular)
+                .dsFont(.body, weight: state.isLive ? .medium : .regular)
                 .foregroundStyle(hovering ? Theme.text : (state.isLive ? Theme.text : Theme.textDim))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if showsSeparateRepo {
                 Text(PRActions.shortRepo(ref))
-                    .uiFont(size: 10.5, design: .monospaced)
+                    .dsFont(.mono)
                     .foregroundStyle(Theme.textFaint)
                     .lineLimit(1)
                     .fixedSize()
@@ -475,9 +466,9 @@ struct CardPRRow: View {
                 if let a = d.additions, let r = d.deletions {
                     HStack(spacing: 2.5) {
                         Text(verbatim: "+\(a)").foregroundStyle(Theme.green.opacity(0.85))
-                        Text(verbatim: "−\(r)").foregroundStyle(Theme.red.opacity(0.85))
+                        Text(verbatim: "−\(r)").foregroundStyle(Theme.redText.opacity(0.85))
                     }
-                    .uiFont(size: 10.5, weight: .medium, design: .monospaced)
+                    .dsFont(.mono)
                     .fixedSize()
                 }
             }
@@ -516,7 +507,7 @@ struct CardPRRow: View {
 /// - 6+ PRs: search field, smart non-zero state filter chips, and a bounded windowed `VStack`.
 struct PullRequestList: View {
     enum Style {
-        /// Inside `CardDetailView` (340pt wide): compact 2-line rows and a tighter scroll height.
+        /// Inside `CardDetailView` (380pt wide): compact 2-line rows and a tighter scroll height.
         case compact
         /// Inside `CardPRPopover` or expanded `CardDetailView` (480pt wide): single-line rows and a taller viewport.
         case wide
@@ -594,24 +585,19 @@ struct PullRequestList: View {
     }
 
     private func header(counts: CardPRCounts, isLarge: Bool) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 6) {
             Image(systemName: "arrow.triangle.pull")
-                .uiFont(size: 10, weight: .semibold)
+                .dsFont(.micro, weight: .semibold)
                 .foregroundStyle(Theme.textDim)
             Text(counts.total == 1 ? "Pull request" : "Pull requests")
-                .uiFont(size: 11, weight: .semibold)
+                .dsFont(.meta, weight: .semibold)
                 .foregroundStyle(Theme.textDim)
             if counts.total > 1 {
-                Text(verbatim: "\(counts.total)")
-                    .uiFont(size: 10, weight: .semibold, design: .monospaced)
-                    .foregroundStyle(Theme.textDim)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(Theme.ink.opacity(0.08), in: Capsule())
+                MonoBadge(text: "\(counts.total)")
             }
             if counts.total > 1, !counts.summary.isEmpty {
                 Text(counts.summary)
-                    .uiFont(size: 10.5)
+                    .dsFont(.mono)
                     .foregroundStyle(Theme.textFaint)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -623,13 +609,8 @@ struct PullRequestList: View {
             if let onToggleExpand, isLarge {
                 Button(action: onToggleExpand) {
                     Image(systemName: isExpanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        .uiFont(size: 10, weight: .semibold)
-                        .foregroundStyle(Theme.textDim)
-                        .frame(width: 20, height: 18)
-                        .background(Theme.ink.opacity(0.06), in: RoundedRectangle(cornerRadius: 4))
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ActionButtonStyle(tier: .icon))
                 .help(isExpanded ? "Compact pull request list" : "Expand pull request list")
                 .accessibilityLabel(isExpanded ? "Compact pull request list" : "Expand pull request list")
             }
@@ -639,17 +620,17 @@ struct PullRequestList: View {
     private var searchBar: some View {
         HStack(spacing: 5) {
             Image(systemName: "magnifyingglass")
-                .uiFont(size: 10.5)
+                .dsFont(.micro)
                 .foregroundStyle(Theme.textFaint)
             TextField("Filter #number, title, repo…", text: $query)
                 .textFieldStyle(.plain)
-                .uiFont(size: 11.5)
+                .dsFont(.meta)
                 .foregroundStyle(Theme.text)
                 .accessibilityLabel("Filter pull requests")
             if !query.isEmpty {
                 Button { query = "" } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .uiFont(size: 10.5)
+                        .dsFont(.micro)
                         .foregroundStyle(Theme.textFaint)
                 }
                 .buttonStyle(.plain)
@@ -659,8 +640,8 @@ struct PullRequestList: View {
         }
         .padding(.horizontal, 7)
         .padding(.vertical, 4.5)
-        .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
+        .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
     }
 
     private func filterBar(filters: [CardPRFilter], counts: CardPRCounts, activeFilter: CardPRFilter) -> some View {
@@ -758,8 +739,8 @@ struct PullRequestList: View {
                 .frame(height: Self.scrollHeight(rowCount: visible.count, style: style, textScale: textScale))
             }
         }
-        .background(Theme.ink.opacity(Theme.isDark ? 0.03 : 0.025), in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
+        .background(Theme.ink.opacity(Theme.isDark ? 0.03 : 0.025), in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
     }
 
     @ViewBuilder
