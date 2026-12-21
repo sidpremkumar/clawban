@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 25
+    static let currentVersion = 26
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -90,6 +90,9 @@ enum MateUpdates {
         Entry(version: 24, applies: { _, role in role.isMissionMate }, text: renamedForCaptainMissionMate),
         // Mates delete canvases that stopped being useful instead of letting them pile up.
         Entry(version: 25, applies: { _, _ in true }, text: MateSession.canvasTidying),
+        // Mission stage DAGs (`deps`, `write_scopes`, `size`), automatic Waves, and 1-Continue-per-Wave parallel handoffs.
+        // Newly launched Rex coordinators also pick up the updated prompt automatically from `MateSession.missions`.
+        Entry(version: 26, applies: { _, role in role != .minion }, text: missionStageDAGAndWaves),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's captain nor its minion.
@@ -116,6 +119,19 @@ enum MateUpdates {
         return "[Clawban] Your instructions as this \(who) have been updated. What changed:\n\n" + list
             + "\n\nThese replace anything older in your starting instructions. Reply in one line to confirm."
     }
+
+    // MARK: Version 26
+
+    static let missionStageDAGAndWaves = """
+    **Mission stage DAGs, write scopes, and Waves.** `clawban_submit_plan` now accepts optional per-stage `deps` \
+    (stage tags like `["S1"]`, or `[]` for Wave 1 roots; omit on all stages for legacy linear order), `write_scopes` \
+    (repo-relative globs like `"Sources/Foo/*.swift"` or `"new: Sources/Foo/Bar.swift"`), and `size` (`XS`/`S`/`M`/`L`/`XL`). \
+    Clawban validates the DAG (rejecting cycles and overlapping unordered `write_scopes`) and groups stages into Waves \
+    automatically. Up to 2 non-overlapping stages can run in parallel in isolated worktrees (`worktree` must not be false; \
+    stages without `write_scopes` run serialized). Under "pause after each stage", one Continue authorizes the entire next \
+    Wave (`clawban_update_mission` `{continue: "W2"}` or a stage tag in that Wave), dispatching up to 2 ready stages and \
+    refilling slots in that Wave as siblings merge without another Continue.
+    """
 
     // MARK: Version 20
 

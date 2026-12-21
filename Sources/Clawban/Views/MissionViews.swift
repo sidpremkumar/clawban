@@ -361,8 +361,8 @@ private struct MissionHeader: View {
             Button("Review plan") { setFolded(false) }
                 .buttonStyle(CardButtonStyle(prominent: true)).controlSize(.small)
         } else if mission.phase == .build, !mission.isReplanning,
-                  let i = Missions.continuable(mission, cards: cards, board: board), mission.stages[i].continuedAt == nil {
-            Button("Continue \(Mission.stageTag(i))") {
+                  let cw = Missions.continuableWave(mission, cards: cards, board: board), cw.needsContinue {
+            Button(cw.isMultiStage ? "Continue W\(cw.wave)" : "Continue \(Mission.stageTag(cw.primaryStageIndex))") {
                 if let message = store.continueMission(mission.id, boardID: board.id) { send(message) }
             }
             .buttonStyle(CardButtonStyle(prominent: true)).controlSize(.small)
@@ -505,18 +505,23 @@ struct ShowOnBoardToggle: View {
     }
 }
 
-/// A paused mission's next stage, waiting on the user's Continue: asked on the Board tab where the user is looking, so
-/// the mate never has to say "I'd press Continue". Pressing it tells the mission's mate to start the stage.
+/// A paused mission's next Wave, waiting on the user's Continue: asked on the Board tab where the user is looking, so
+/// the mate never has to say "I'd press Continue". Pressing it authorizes the entire Wave and tells the mission's mate.
 struct ContinueAskCard: View {
     @Environment(AppStore.self) private var store
+    @Environment(AgentMonitor.self) private var agents
     var board: Board
     var ask: Missions.ContinueAsk
     var openMission: () -> Void
     var send: (String) -> Void
 
     var body: some View {
-        let m = ask.mission, i = ask.stageIndex
-        let tag = Mission.stageTag(i), prev = Mission.stageTag(i - 1)
+        let m = ask.mission
+        let targetTags = ask.stageIndices.map { Mission.stageTag($0) }.joined(separator: ", ")
+        let prereqTags = ask.prerequisiteIndices.map { Mission.stageTag($0) }.joined(separator: ", ")
+        let headlineTarget = ask.isMultiStage ? "Wave \(ask.wave) (\(targetTags))" : Mission.stageTag(ask.stageIndex)
+        let prereqPrefix = prereqTags.isEmpty ? "The previous wave" : prereqTags
+        let prereqVerb = ask.prerequisiteIndices.count > 1 ? "are" : "is"
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
                 Image(systemName: "flag.fill").uiFont(size: 9).foregroundStyle(Theme.accent)
@@ -528,17 +533,27 @@ struct ContinueAskCard: View {
                     .uiFont(size: 10.5, weight: .medium).foregroundStyle(Theme.textDim)
                     .help("Switch to the mission's own chat, to talk it through with its mate")
             }
-            Text("\(prev) is \(ask.previousMerged ? "merged" : "up for review"). Continue to \(tag)?")
+            Text("\(prereqPrefix) \(prereqVerb) \(ask.previousMerged ? "merged" : "up for review"). Continue to \(headlineTarget)?")
                 .uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
-            Text("\(tag): \(m.stages[i].title)").uiFont(size: 12).foregroundStyle(Theme.textDim)
-                .fixedSize(horizontal: false, vertical: true)
-            if !ask.previousMerged {
-                Text("\(tag) builds on \(prev), so its agent starts once \(prev)'s PR is merged. Merging stays your call.")
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(ask.stageIndices, id: \.self) { idx in
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        if ask.isMultiStage {
+                            StageWavePill(wave: ask.wave)
+                        }
+                        Text("\(Mission.stageTag(idx)): \(m.stages[idx].title)")
+                            .uiFont(size: 12).foregroundStyle(Theme.textDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            if !ask.previousMerged && !prereqTags.isEmpty {
+                Text("\(headlineTarget) depends on \(prereqTags), so dependent agents start once \(ask.prerequisiteIndices.count > 1 ? "those PRs merge" : "\(prereqTags)'s PR is merged"). Merging stays your call.")
                     .uiFont(size: 11).foregroundStyle(Theme.textDim)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Button("Continue to \(tag)") {
-                if let message = store.continueMission(m.id, boardID: board.id) { send(message) }
+            Button(ask.isMultiStage ? "Continue to Wave \(ask.wave)" : "Continue to \(Mission.stageTag(ask.stageIndex))") {
+                if let message = store.continueMission(m.id, boardID: board.id, startingCardIDs: agents.startingCardIDs) { send(message) }
             }
             .buttonStyle(CardButtonStyle(prominent: true))
         }
@@ -838,15 +853,43 @@ struct ApproveCard: View {
                     }
                 }
             }
-            Text("STAGES  ·  ONE CARD AND ONE PR EACH").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(mission.stages.enumerated()), id: \.element.id) { i, st in
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(Mission.stageTag(i)).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.accent)
-                            .frame(width: 22, alignment: .leading)
-                        Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text)
+            let groups = Missions.waveGroups(of: mission)
+            let showDAG = Missions.hasDAGMetadata(mission)
+            let showParallel = Missions.hasParallelWaves(mission)
+            Text(showParallel
+                 ? "STAGES  ·  \(groups.count) WAVES  ·  UP TO \(Missions.maxParallelStages) IN PARALLEL"
+                 : "STAGES  ·  ONE CARD AND ONE PR EACH")
+                .uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
+            VStack(alignment: .leading, spacing: showParallel ? 8 : 4) {
+                ForEach(groups, id: \.wave) { group in
+                    VStack(alignment: .leading, spacing: 4) {
+                        if showParallel {
+                            StageWaveHeader(wave: group.wave, stageCount: group.indices.count)
+                        }
+                        ForEach(group.indices, id: \.self) { i in
+                            let st = mission.stages[i]
+                            let deps = Missions.dependencyTags(of: i, in: mission)
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    if showDAG {
+                                        StageWavePill(wave: group.wave)
+                                    }
+                                    Text(Mission.stageTag(i)).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.accent)
+                                        .frame(width: 22, alignment: .leading)
+                                    Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text)
+                                    Spacer(minLength: 4)
+                                    if let size = st.size, !size.isEmpty {
+                                        StageSizeChip(size: size)
+                                    }
+                                }
+                                if !deps.isEmpty || !(st.writeScopes ?? []).isEmpty {
+                                    StageDAGChips(deps: deps, writeScopes: st.writeScopes)
+                                        .padding(.leading, showDAG ? 56 : 28)
+                                }
+                            }
+                            .help(st.brief)
+                        }
                     }
-                    .help(st.brief)
                 }
             }
             Text("THEN CLOSING CHECKS").uiFont(size: 9.5, weight: .semibold).foregroundStyle(Theme.textFaint)
@@ -1003,21 +1046,33 @@ struct BuildCard: View {
             }
         }
         let statuses = Missions.statuses(of: mission, cardsByID: stageCardsByID, doneColumns: store.doneColumnIDs(for: board.id))
-        let next = Missions.continuable(mission, statuses: statuses)
+        let nextWave = Missions.continuableWave(mission, statuses: statuses)
+        let groups = Missions.waveGroups(of: mission)
+        let showDAG = Missions.hasDAGMetadata(mission)
+        let showParallel = Missions.hasParallelWaves(mission)
         return VStack(alignment: .leading, spacing: 8) {
-            VStack(alignment: .leading, spacing: 5) {
-                ForEach(Array(mission.stages.enumerated()), id: \.element.id) { i, st in
-                    let stageCard = st.cardID.flatMap { stageCardsByID[$0] }
-                    let prState = Missions.proofPRState(for: st, card: stageCard, details: { agents.prs.details($0) })
-                    let staleDiff = st.staleSHADiff(currentHeadSHA: prState.currentHeadSHA, prIsOpen: prState.prIsOpen)
-                    row(i, st, statuses[i], pr: Missions.pullRequest(of: stageCard), staleDiff: staleDiff)
+            VStack(alignment: .leading, spacing: showParallel ? 8 : 5) {
+                ForEach(groups, id: \.wave) { group in
+                    VStack(alignment: .leading, spacing: 5) {
+                        if showParallel {
+                            StageWaveHeader(wave: group.wave, stageCount: group.indices.count)
+                        }
+                        ForEach(group.indices, id: \.self) { i in
+                            let st = mission.stages[i]
+                            let stageCard = st.cardID.flatMap { stageCardsByID[$0] }
+                            let prState = Missions.proofPRState(for: st, card: stageCard, details: { agents.prs.details($0) })
+                            let staleDiff = st.staleSHADiff(currentHeadSHA: prState.currentHeadSHA, prIsOpen: prState.prIsOpen)
+                            row(i, st, wave: showDAG ? group.wave : nil, status: statuses[i],
+                                pr: Missions.pullRequest(of: stageCard), staleDiff: staleDiff)
+                        }
+                    }
                 }
             }
             if mission.isReplanning {
                 Label("Waiting on your decision", systemImage: "questionmark.bubble")
                     .uiFont(size: 11.5, weight: .medium).foregroundStyle(Theme.amber)
-            } else if let i = next {
-                continueRow(i, previous: statuses[i - 1])
+            } else if let cw = nextWave {
+                continueRow(cw, statuses: statuses)
             }
         }
         .padding(10)
@@ -1026,13 +1081,20 @@ struct BuildCard: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.accent.opacity(0.6)))
     }
 
-    private func row(_ i: Int, _ st: MissionStage, _ status: StageStatus, pr: PullRequestRef?, staleDiff: String?) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+    private func row(_ i: Int, _ st: MissionStage, wave: Int?, status: StageStatus, pr: PullRequestRef?, staleDiff: String?) -> some View {
+        let deps = Missions.dependencyTags(of: i, in: mission)
+        return VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
+                if let wave {
+                    StageWavePill(wave: wave)
+                }
                 Text(Mission.stageTag(i)).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.accent)
                     .frame(width: 22, alignment: .leading)
                 Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text).lineLimit(1)
                 Spacer(minLength: 4)
+                if let size = st.size, !size.isEmpty {
+                    StageSizeChip(size: size)
+                }
                 if let pr {
                     Button { PRActions.open(pr.url) } label: {
                         HStack(spacing: 2) {
@@ -1054,9 +1116,13 @@ struct BuildCard: View {
                 }
                 chip(status)
             }
+            if !deps.isEmpty || !(st.writeScopes ?? []).isEmpty {
+                StageDAGChips(deps: deps, writeScopes: st.writeScopes)
+                    .padding(.leading, wave != nil ? 56 : 28)
+            }
             if let staleDiff {
                 StageProofBadge(stage: st, tag: Mission.stageTag(i), staleDiff: staleDiff)
-                    .padding(.leading, 28)
+                    .padding(.leading, wave != nil ? 56 : 28)
             }
         }
         .help(st.brief)
@@ -1074,21 +1140,47 @@ struct BuildCard: View {
             .background(RoundedRectangle(cornerRadius: 5).fill(color.opacity(0.15)))
     }
 
-    @ViewBuilder private func continueRow(_ i: Int, previous: StageStatus) -> some View {
-        let tag = Mission.stageTag(i)
-        if mission.stages[i].continuedAt != nil {
-            Text("Asked the mate to start \(tag)"
-                 + (previous == .merged ? "." : "; it starts after \(Mission.stageTag(i - 1)) merges."))
-                .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+    @ViewBuilder private func continueRow(_ cw: Missions.ContinuableWave, statuses: [StageStatus]) -> some View {
+        let unmergedPrereqs = cw.prerequisiteIndices.filter { statuses[$0] != .merged }
+        let unmergedTags = unmergedPrereqs.map { Mission.stageTag($0) }.joined(separator: ", ")
+        let readyNow = cw.stageIndices.filter { idx in
+            Missions.prerequisites(of: idx, in: mission).allSatisfy { statuses[$0] == .merged }
+        }
+        if !cw.needsContinue {
+            if cw.isMultiStage {
+                let statusText: String = if unmergedPrereqs.isEmpty {
+                    "Authorized Wave \(cw.wave) (\(cw.stageTagsLabel)) — up to \(Missions.maxParallelStages) run in parallel; remaining slots refill as siblings merge."
+                } else if !readyNow.isEmpty {
+                    "Authorized Wave \(cw.wave) (\(cw.stageTagsLabel)) — \(readyNow.map { Mission.stageTag($0) }.joined(separator: ", ")) can start now; remaining stages wait on \(unmergedTags) to merge."
+                } else {
+                    "Authorized Wave \(cw.wave) (\(cw.stageTagsLabel)); starts after \(unmergedTags) \(unmergedPrereqs.count > 1 ? "merge" : "merges")."
+                }
+                Text(statusText).uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+            } else {
+                let tag = Mission.stageTag(cw.primaryStageIndex)
+                Text("Asked the mate to start \(tag)"
+                     + (unmergedPrereqs.isEmpty ? "." : "; it starts after \(unmergedTags) \(unmergedPrereqs.count > 1 ? "merge" : "merges")."))
+                    .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+            }
         } else {
             VStack(alignment: .leading, spacing: 4) {
-                Button("Continue to \(tag)") {
-                    if let message = store.continueMission(mission.id, boardID: board.id) { send(message) }
+                Button(cw.isMultiStage ? "Continue to Wave \(cw.wave) (\(cw.stageTagsLabel))" : "Continue to \(Mission.stageTag(cw.primaryStageIndex))") {
+                    if let message = store.continueMission(mission.id, boardID: board.id, startingCardIDs: agents.startingCardIDs) { send(message) }
                 }
                 .buttonStyle(CardButtonStyle(prominent: true))
-                if previous != .merged {
-                    Text("\(tag) builds on \(Mission.stageTag(i - 1)), so it starts once that PR is merged.")
-                        .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                if !unmergedPrereqs.isEmpty {
+                    if cw.isMultiStage && !readyNow.isEmpty {
+                        let readyTags = readyNow.map { Mission.stageTag($0) }.joined(separator: ", ")
+                        let waitTags = cw.stageIndices.filter { !readyNow.contains($0) }.map { Mission.stageTag($0) }.joined(separator: ", ")
+                        Text("One Continue authorizes all of Wave \(cw.wave): \(readyTags) starts immediately; \(waitTags) starts once \(unmergedTags) merges.")
+                            .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                    } else if cw.isMultiStage {
+                        Text("One Continue authorizes all of Wave \(cw.wave) (\(cw.stageTagsLabel)); starts once \(unmergedTags) \(unmergedPrereqs.count > 1 ? "merge" : "merges").")
+                            .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                    } else {
+                        Text("\(Mission.stageTag(cw.primaryStageIndex)) builds on \(unmergedTags), so it starts once \(unmergedPrereqs.count > 1 ? "those PRs merge" : "that PR is merged").")
+                            .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                    }
                 }
             }
         }
@@ -1201,5 +1293,110 @@ private struct CompactLabelStyle: LabelStyle {
         } else {
             HStack(spacing: 4) { configuration.icon; configuration.title }
         }
+    }
+}
+
+// MARK: Stage DAG Wave / Dep / Write-Scope Badges
+
+/// Compact Wave pill (`W1`, `W2`, …) shown on DAG stages in Approve, Build, and Workbench views.
+struct StageWavePill: View {
+    var wave: Int
+
+    var body: some View {
+        Text("W\(wave)")
+            .uiFont(size: 9.5, weight: .bold, design: .monospaced)
+            .foregroundStyle(Theme.accent)
+            .padding(.horizontal, 5).padding(.vertical, 1.5)
+            .background(RoundedRectangle(cornerRadius: 4).fill(Theme.accent.opacity(0.14)))
+            .fixedSize()
+    }
+}
+
+/// Section header grouping stages in the same Wave (highlighting parallel waves).
+struct StageWaveHeader: View {
+    var wave: Int
+    var stageCount: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text("Wave \(wave)")
+                .uiFont(size: 10, weight: .bold)
+                .foregroundStyle(Theme.textDim)
+            if stageCount > 1 {
+                Text("\(stageCount) parallel")
+                    .uiFont(size: 9.5, weight: .semibold)
+                    .foregroundStyle(Theme.green)
+                    .padding(.horizontal, 5).padding(.vertical, 1)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(Theme.green.opacity(0.13)))
+            }
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+        }
+    }
+}
+
+/// Optional size chip (`XS`, `S`, `M`, `L`, `XL`).
+struct StageSizeChip: View {
+    var size: String
+
+    var body: some View {
+        Text(size)
+            .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+            .foregroundStyle(Theme.textFaint)
+            .padding(.horizontal, 4.5).padding(.vertical, 1)
+            .background(RoundedRectangle(cornerRadius: 4).fill(Theme.cardHover))
+            .fixedSize()
+    }
+}
+
+/// Compact inline chips for explicit stage dependencies (`← S1, S2`) and `write_scopes` globs.
+struct StageDAGChips: View {
+    var deps: [String]
+    var writeScopes: [String]?
+
+    var body: some View {
+        let scopes = writeScopes ?? []
+        let shownScopes = Array(scopes.prefix(2))
+        let overflow = max(0, scopes.count - shownScopes.count)
+        HStack(spacing: 4) {
+            if !deps.isEmpty {
+                HStack(spacing: 2.5) {
+                    Image(systemName: "arrow.turn.down.right")
+                        .font(.system(size: 7.5, weight: .semibold))
+                    Text(deps.joined(separator: ", "))
+                }
+                .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+                .foregroundStyle(Theme.amber)
+                .padding(.horizontal, 5).padding(.vertical, 1.5)
+                .background(RoundedRectangle(cornerRadius: 4).fill(Theme.amber.opacity(0.12)))
+                .fixedSize()
+                .help("Depends on: \(deps.joined(separator: ", "))")
+            }
+            ForEach(shownScopes, id: \.self) { scope in
+                Text(Self.shortScope(scope))
+                    .uiFont(size: 9.5, weight: .medium, design: .monospaced)
+                    .foregroundStyle(Theme.textDim)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 5).padding(.vertical, 1.5)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(Theme.cardHover))
+                    .help("Write scope: \(scope)")
+            }
+            if overflow > 0 {
+                Text("+\(overflow)")
+                    .uiFont(size: 9.5, weight: .semibold, design: .monospaced)
+                    .foregroundStyle(Theme.textFaint)
+                    .padding(.horizontal, 4).padding(.vertical, 1.5)
+                    .background(RoundedRectangle(cornerRadius: 4).fill(Theme.cardHover))
+                    .fixedSize()
+                    .help("All write scopes:\n" + scopes.joined(separator: "\n"))
+            }
+        }
+    }
+
+    private static func shortScope(_ scope: String) -> String {
+        guard scope.count > 34 else { return scope }
+        let prefix = scope.prefix(16)
+        let suffix = scope.suffix(15)
+        return "\(prefix)…\(suffix)"
     }
 }

@@ -879,17 +879,28 @@ final class ToolRouter {
                                                        "answer": str("What the user said, in their words.")],
                                         "required": ["question", "answer"]],
                               "description": "Question cards the user answered in the chat instead of on the card."],
-                  "continue": str("The stage to continue to (e.g. \"S4\"), when the user told you in the chat to go on."),
+                  "continue": str("The stage or Wave to continue to (e.g. \"S4\" or \"W2\"), when the user told you in the chat to go on. Under pause_each_stage, one Continue authorizes the entire next Wave."),
                   "board": boardArg]),
             tool("clawban_submit_plan",
                  "Captain or mission mate: submit a mission's plan for approval once its decisions are in. Each stage becomes one card and one "
-                 + "PR, but only when the user approves: until then nothing is created. Clawban asks the board's minion to vet "
-                 + "the plan (without a minion, you vet it yourself with clawban_review_plan), and the user sees an approve card "
-                 + "with the stages and the verdict. Resubmitting replaces the stages and clears the old verdict. Write each "
-                 + "brief as a full card brief: " + CardBrief.missionSections,
+                 + "PR, but only when the user approves: until then nothing is created. Stages may form a DAG via optional `deps` "
+                 + "(e.g. `[\"S1\"]`, or `[]` for Wave 1 roots; omit on all stages for linear order), `write_scopes` (repo-relative globs or "
+                 + "`new: <path>`, validated for non-overlapping unordered stages), and `size` (`XS`/`S`/`M`/`L`/`XL`). Clawban groups "
+                 + "stages into Waves automatically, asks the board's minion to vet the plan (without a minion, you vet it yourself with "
+                 + "clawban_review_plan), and shows the user an approve card with Waves and the verdict. Resubmitting replaces the stages "
+                 + "and clears the old verdict. Write each brief as a full card brief: " + CardBrief.missionSections,
                  ["summary": str("The plan in a few sentences: the approach and the order, citing decisions (D1, D2...)."),
-                  "stages": ["type": "array", "description": "In build order, 1-\(Missions.maxStages). Each is one card and one PR.",
-                             "items": ["type": "object", "properties": ["title": str("Card title."), "brief": str("The card's notes.")],
+                  "stages": ["type": "array", "description": "1-\(Missions.maxStages) stages. Each is one card and one PR.",
+                             "items": ["type": "object",
+                                       "properties": [
+                                           "title": str("Card title."),
+                                           "brief": str("The card's notes."),
+                                           "deps": ["type": "array", "items": ["type": "string"],
+                                                    "description": "Optional stage tags this stage depends on (e.g. [\"S1\"], or [] for Wave 1 root). Omit on all stages for linear order."],
+                                           "write_scopes": ["type": "array", "items": ["type": "string"],
+                                                            "description": "Optional repo-relative globs (e.g. \"Sources/Foo/*.swift\") or \"new: <path>\". Required on parallel stages to run concurrently."],
+                                           "size": enumStr(["XS", "S", "M", "L", "XL"], "Optional size estimate.")
+                                       ],
                                        "required": ["title", "brief"]]],
                   "agent_defaults": ["type": "array", "items": ["type": "string"],
                                      "description": "What you still assume (replaces the list). The user sees these before approving."],
@@ -2253,8 +2264,15 @@ final class ToolRouter {
         let stageMission = card.missionID.flatMap { mid in board.allMissions.first(where: { $0.id == mid }) }
             ?? board.allMissions.first(where: { m in m.stages.contains(where: { $0.cardID == card.id }) })
         if let stageMission,
-           let refusal = Missions.startGateRefusal(for: card.id, in: stageMission, cards: store.cards(in: board.id),
-                                                   board: board, details: { [agents] in agents?.prs.details($0) }) {
+           let refusal = Missions.startGateRefusal(
+               for: card.id,
+               in: stageMission,
+               cards: store.cards(in: board.id),
+               board: board,
+               startingCardIDs: agents?.startingCardIDs ?? [],
+               useWorktree: args["worktree"] as? Bool,
+               details: { [agents] in agents?.prs.details($0) }
+           ) {
             throw ToolError(refusal)
         }
         if let a = card.agent, a.isLive {
@@ -3457,8 +3475,12 @@ final class ToolRouter {
         d["waiting_on_user"] = m.questions.map { $0.question }
         if let plan = m.plan { d["plan"] = plan }
         if !m.stages.isEmpty {
+            let waveNums = Missions.waves(of: m)
             d["stages"] = m.stages.enumerated().map { i, st -> [String: Any] in
-                var e: [String: Any] = ["id": Mission.stageTag(i), "title": st.title]
+                var e: [String: Any] = ["id": Mission.stageTag(i), "title": st.title, "wave": waveNums[i]]
+                if st.depStageIDs != nil { e["deps"] = Missions.dependencyTags(of: i, in: m) }
+                if let scopes = st.writeScopes, !scopes.isEmpty { e["write_scopes"] = scopes }
+                if let size = st.size, !size.isEmpty { e["size"] = size }
                 if let c = st.cardID { e["card"] = c.uuidString }
                 if let all = stageStatuses, i < all.count { e["status"] = all[i].rawValue }
                 if let all = prs, i < all.count, let pr = all[i] { e["pr"] = pr.number; e["pr_url"] = pr.url }
@@ -3620,16 +3642,27 @@ final class ToolRouter {
                 if !decided.contains(where: { $0.id == q.id }) { decided.append((q.id, answer)) }
             }
         }
-        var continueTo: Int?
+        var continueAsk: Missions.ContinueAsk?
         if let ref = text("continue"), !ref.isEmpty {
-            guard let i = Missions.continueAsks(on: b, cards: store.cards(in: b.id)).first(where: { $0.mission.id == m.id })?.stageIndex else {
+            guard let ask = Missions.continueAsks(on: b, cards: store.cards(in: b.id)).first(where: { $0.mission.id == m.id }) else {
                 throw ToolError("\"\(m.title)\" has no stage waiting on Continue"
                                 + (m.autonomy == .pauseEachStage ? "." : " (it runs to the end; Clawban starts each stage itself)."))
             }
-            guard ref.uppercased() == Mission.stageTag(i) || ref == m.stages[i].title else {
-                throw ToolError("The stage waiting on Continue is \(Mission.stageTag(i)) \"\(m.stages[i].title)\", not \"\(ref)\".")
+            let upper = ref.uppercased()
+            let matchesWave = upper == "W\(ask.wave)" || upper == "WAVE \(ask.wave)" || upper == "WAVE\(ask.wave)"
+            let matchesStage = ask.stageIndices.contains { idx in
+                upper == Mission.stageTag(idx) || ref == m.stages[idx].title
             }
-            continueTo = i
+            guard matchesWave || matchesStage else {
+                if ask.isMultiStage {
+                    let tags = ask.stageIndices.map { Mission.stageTag($0) }.joined(separator: ", ")
+                    throw ToolError("The wave waiting on Continue is Wave \(ask.wave) (\(tags)), not \"\(ref)\".")
+                } else {
+                    let i = ask.stageIndex
+                    throw ToolError("The stage waiting on Continue is \(Mission.stageTag(i)) \"\(m.stages[i].title)\", not \"\(ref)\".")
+                }
+            }
+            continueAsk = ask
         }
         // nil: not given. Empty: clear it, so the mission's cards start from the board's base branch again.
         let baseBranch = text("base_branch")
@@ -3638,7 +3671,7 @@ final class ToolRouter {
         }
         let changes = args["goal"] != nil || args["title"] != nil || args["notes"] != nil || args["agent_defaults"] != nil
             || baseBranch != nil
-            || !attach.isEmpty || !detach.isEmpty || !decided.isEmpty || continueTo != nil
+            || !attach.isEmpty || !detach.isEmpty || !decided.isEmpty || continueAsk != nil
         guard changes else { return result("Mission \"\(m.title)\".", infoWithBuild(m, board: b)) }
         var made: [MissionDecision] = []
         store.updateMissions(boardID: b.id) { list in
@@ -3670,18 +3703,21 @@ final class ToolRouter {
             recorded += told ? " Passed on to the mission's mate."
                 : " Couldn't reach the mission's mate; tell it with clawban_tell_mission_mate."
         }
-        if let i = continueTo, let message = store.continueMission(now.id, boardID: b.id) {
-            let tag = Mission.stageTag(i)
+        if let ask = continueAsk,
+           let message = store.continueMission(now.id, boardID: b.id, startingCardIDs: agents?.startingCardIDs ?? []) {
+            let label = ask.isMultiStage
+                ? "Wave \(ask.wave) (\(ask.stageIndices.map { Mission.stageTag($0) }.joined(separator: ", ")))"
+                : Mission.stageTag(ask.stageIndex)
             if caller.missionID != now.id, let own = now.mate, !own.isSettled {
                 do {
                     try await sendCoordinatorMessage(own, message)
-                    recorded += " Pressed Continue to \(tag); the mission's mate has been told to start it."
+                    recorded += " Pressed Continue to \(label); the mission's mate has been told to start it."
                 } catch {
-                    recorded += " Pressed Continue to \(tag), but couldn't reach the mission's mate; tell it with "
+                    recorded += " Pressed Continue to \(label), but couldn't reach the mission's mate; tell it with "
                         + "clawban_tell_mission_mate: \(message)"
                 }
             } else {
-                recorded += " Pressed Continue to \(tag). " + message
+                recorded += " Pressed Continue to \(label). " + message
             }
         }
         let after = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? now
@@ -3709,14 +3745,62 @@ final class ToolRouter {
         guard specs.count <= Missions.maxStages else {
             throw ToolError("At most \(Missions.maxStages) stages (got \(specs.count)). A bigger job is two missions.")
         }
-        var stages: [MissionStage] = []
+        var inputs: [MissionPlanValidator.StageInput] = []
         var thin: [String] = [], noProof: [String] = []
         for (i, spec) in specs.enumerated() {
+            let tag = Mission.stageTag(i)
             let title = (spec["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let brief = (spec["brief"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !title.isEmpty else { throw ToolError("Stage \(Mission.stageTag(i)) has no title.") }
-            if CardBrief.isThin(brief) { thin.append(Mission.stageTag(i)) } else if !CardBrief.hasProof(brief) { noProof.append(Mission.stageTag(i)) }
-            stages.append(MissionStage(title: title, brief: brief))
+            guard !title.isEmpty else { throw ToolError("Stage \(tag) has no title.") }
+            if CardBrief.isThin(brief) { thin.append(tag) } else if !CardBrief.hasProof(brief) { noProof.append(tag) }
+
+            let deps: [String]?
+            if let rawDeps = spec["deps"], !(rawDeps is NSNull) {
+                guard let list = rawDeps as? [Any] else {
+                    throw ToolError("Stage \(tag) `deps` must be an array of stage tags (e.g. [\"S1\"]).")
+                }
+                var parsed: [String] = []
+                for entry in list {
+                    guard let str = entry as? String else {
+                        throw ToolError("Stage \(tag) `deps` entries must be strings (e.g. \"S1\").")
+                    }
+                    parsed.append(str)
+                }
+                deps = parsed
+            } else {
+                deps = nil
+            }
+
+            let writeScopes: [String]?
+            if let rawScopes = spec["write_scopes"], !(rawScopes is NSNull) {
+                guard let list = rawScopes as? [Any] else {
+                    throw ToolError("Stage \(tag) `write_scopes` must be an array of repo-relative globs or `new: <path>` strings.")
+                }
+                var parsed: [String] = []
+                for entry in list {
+                    guard let str = entry as? String else {
+                        throw ToolError("Stage \(tag) `write_scopes` entries must be strings.")
+                    }
+                    parsed.append(str)
+                }
+                writeScopes = parsed
+            } else {
+                writeScopes = nil
+            }
+
+            let size: String?
+            if let rawSize = spec["size"], !(rawSize is NSNull) {
+                guard let str = rawSize as? String else {
+                    throw ToolError("Stage \(tag) `size` must be a string (XS, S, M, L, or XL).")
+                }
+                size = str
+            } else {
+                size = nil
+            }
+
+            inputs.append(MissionPlanValidator.StageInput(
+                title: title, brief: brief, deps: deps, writeScopes: writeScopes, size: size
+            ))
         }
         if !thin.isEmpty {
             throw ToolError("These briefs are too thin to hand to an agent: \(thin.joined(separator: ", ")). " + CardBrief.missionSections)
@@ -3724,6 +3808,14 @@ final class ToolRouter {
         if !noProof.isEmpty {
             throw ToolError("These briefs have no **Proof** section: \(noProof.joined(separator: ", ")). " + CardBrief.proof)
         }
+        // Validate DAG, write_scopes, and Waves off MainActor (loads `git ls-tree -r -z HEAD` when a repo root exists).
+        let workspaceRoot = b.rex?.repoPath ?? b.t3?.workspaceRoot
+        let validation = await MissionPlanValidator.validate(specs: inputs, workspaceRoot: workspaceRoot)
+        if !validation.isValid {
+            let reasons = validation.issues.map(\.formatted).joined(separator: "\n")
+            throw ToolError("Plan validation failed:\n\(reasons)")
+        }
+        let stages = validation.stages
         let defaults = (args["agent_defaults"] as? [Any])?.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         var submitted = m
@@ -3738,7 +3830,9 @@ final class ToolRouter {
             list[i].updatedAt = .now
             submitted = list[i]
         }
-        var summaryText = "Submitted the plan for \"\(submitted.title)\" (\(stages.count) stage\(stages.count == 1 ? "" : "s")). "
+        let waveCount = Missions.waveGroups(of: submitted).count
+        let waveText = Missions.hasParallelWaves(submitted) ? " across \(waveCount) wave\(waveCount == 1 ? "" : "s")" : ""
+        var summaryText = "Submitted the plan for \"\(submitted.title)\" (\(stages.count) stage\(stages.count == 1 ? "" : "s")\(waveText)). "
             + "The user sees an approve card; no cards exist until they approve. "
         if let minion = b.minion {
             do {
@@ -3892,8 +3986,13 @@ final class ToolRouter {
         }
         guard let raw = args["verdict"] as? String else {
             var data = Self.missionInfo(m)
-            data["stages"] = m.stages.enumerated().map { i, st in
-                ["id": Mission.stageTag(i), "title": st.title, "brief": st.brief]
+            let waveNums = Missions.waves(of: m)
+            data["stages"] = m.stages.enumerated().map { i, st -> [String: Any] in
+                var entry: [String: Any] = ["id": Mission.stageTag(i), "title": st.title, "brief": st.brief, "wave": waveNums[i]]
+                if st.depStageIDs != nil { entry["deps"] = Missions.dependencyTags(of: i, in: m) }
+                if let scopes = st.writeScopes, !scopes.isEmpty { entry["write_scopes"] = scopes }
+                if let size = st.size, !size.isEmpty { entry["size"] = size }
+                return entry
             }
             return result("The plan for \"\(m.title)\". Vet it, then call clawban_review_plan with a verdict.", data)
         }

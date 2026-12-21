@@ -58,7 +58,7 @@ struct ClawbanApp: App {
             DemoFactory.startIfRequested(store: store)
             DemoHang.startIfRequested()
             DemoHandsOffProof.startIfRequested(store: store)
-            DemoWindowSnapshot.startIfRequested()
+            DemoWindowSnapshot.startIfRequested(store: store)
         } else if Self.isSecondCopy {
             // A dev build next to the running app: its own throwaway data, never the real store file.
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("clawban-second-copy.json")

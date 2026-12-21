@@ -509,6 +509,15 @@ private struct MissionBlueprintPane: View {
                     ForEach(staleProofStages, id: \.stage.id) { item in
                         StageProofBadge(stage: item.stage, tag: item.tag, staleDiff: "\(item.tag) · \(item.diff)")
                     }
+                    if Missions.hasParallelWaves(mission) {
+                        let waveCount = Missions.waveGroups(of: mission).count
+                        Text("\(waveCount) waves · parallel")
+                            .uiFont(size: 10, weight: .semibold, design: .monospaced)
+                            .foregroundStyle(Theme.accent)
+                            .padding(.horizontal, 6).padding(.vertical, 2.5)
+                            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.accent.opacity(0.13)))
+                            .help("Stages are grouped into \(waveCount) Waves (up to \(Missions.maxParallelStages) non-overlapping stages in parallel)")
+                    }
                     if !mission.agentDefaults.isEmpty {
                         Button { showAssumptions.toggle() } label: {
                             Text("\(mission.agentDefaults.count) assumed")
@@ -646,21 +655,44 @@ private struct MissionBlueprintPane: View {
                 }
 
                 if !mission.stages.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("STAGES").uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
-                        ForEach(Array(mission.stages.enumerated()), id: \.element.id) { idx, st in
-                            HStack(spacing: 8) {
-                                Text(Mission.stageTag(idx)).uiFont(size: 10, weight: .bold, design: .monospaced)
-                                    .foregroundStyle(Theme.accent).frame(width: 24, alignment: .leading)
-                                Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text)
-                                Spacer(minLength: 4)
-                                if let diff = staleDiff(for: st) {
-                                    StageProofBadge(stage: st, tag: Mission.stageTag(idx), staleDiff: diff)
+                    let groups = Missions.waveGroups(of: mission)
+                    let showDAG = Missions.hasDAGMetadata(mission)
+                    let showParallel = Missions.hasParallelWaves(mission)
+                    VStack(alignment: .leading, spacing: showParallel ? 10 : 6) {
+                        Text(showParallel ? "STAGES  ·  \(groups.count) WAVES" : "STAGES")
+                            .uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
+                        ForEach(groups, id: \.wave) { group in
+                            VStack(alignment: .leading, spacing: 6) {
+                                if showParallel {
+                                    StageWaveHeader(wave: group.wave, stageCount: group.indices.count)
+                                }
+                                ForEach(group.indices, id: \.self) { idx in
+                                    let st = mission.stages[idx]
+                                    let deps = Missions.dependencyTags(of: idx, in: mission)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack(spacing: 8) {
+                                            if showDAG { StageWavePill(wave: group.wave) }
+                                            Text(Mission.stageTag(idx)).uiFont(size: 10, weight: .bold, design: .monospaced)
+                                                .foregroundStyle(Theme.accent).frame(width: 24, alignment: .leading)
+                                            Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text)
+                                            Spacer(minLength: 4)
+                                            if let size = st.size, !size.isEmpty {
+                                                StageSizeChip(size: size)
+                                            }
+                                            if let diff = staleDiff(for: st) {
+                                                StageProofBadge(stage: st, tag: Mission.stageTag(idx), staleDiff: diff)
+                                            }
+                                        }
+                                        if !deps.isEmpty || !(st.writeScopes ?? []).isEmpty {
+                                            StageDAGChips(deps: deps, writeScopes: st.writeScopes)
+                                                .padding(.leading, showDAG ? 58 : 32)
+                                        }
+                                    }
+                                    .padding(.horizontal, 10).padding(.vertical, 7)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
                                 }
                             }
-                            .padding(.horizontal, 10).padding(.vertical, 7)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
                         }
                     }
                 }

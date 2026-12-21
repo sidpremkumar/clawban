@@ -341,18 +341,44 @@ enum DemoData {
         sharing.decisions = [MissionDecision(number: 1, question: "Who can open a shared link?", answer: "Anyone with the link, no account."),
                              MissionDecision(number: 2, question: "Can links expire?", answer: "Yes, after 30 days, renewable.")]
         sharing.agentDefaults = ["Links are 10-character random ids"]
-        sharing.plan = "Links first (D1), then the public page, then expiry (D2). Each stage ships alone behind the sharing flag."
+        sharing.plan = "Links first (W1, D1), then public page and expiry in parallel (W2, D2), then share analytics (W3). Disjoint write scopes let W2 ship concurrently in isolated worktrees."
         let brief = { (goal: String) in
             "**Goal** \(goal)\n**Context** Mission Trail sharing, decisions D1 and D2.\n**Steps** 1. Write it. 2. Test it.\n"
                 + "**Done when**\n- [ ] It works in the running app\n**Verify** Run the app and open a shared link.\n**Out of scope** Accounts.\n"
                 + "**Proof** Run the app, open a shared link in a private window, and save a screenshot of the page to /tmp/proof.png."
         }
-        sharing.stages = [MissionStage(title: "Share links: create and store", brief: brief("Create a share link for a trail.")),
-                          MissionStage(title: "Public trail page", brief: brief("A page that shows a shared trail without an account.")),
-                          MissionStage(title: "Link expiry and renew", brief: brief("Links expire after 30 days and can be renewed."))]
-        sharing.review = MissionReview(verdict: .needsWork, summary: "Sound order; one gap in S2.",
+        let shareS1 = MissionStage(
+            title: "Share links: create and store",
+            brief: brief("Create a share link for a trail."),
+            depStageIDs: [],
+            writeScopes: ["Sources/Share/ShareLinkStore.swift", "new: Sources/Share/ShareLink.swift"],
+            size: "S"
+        )
+        let shareS2 = MissionStage(
+            title: "Public trail page",
+            brief: brief("A page that shows a shared trail without an account."),
+            depStageIDs: [shareS1.id],
+            writeScopes: ["Sources/Web/PublicTrailView.swift"],
+            size: "M"
+        )
+        let shareS3 = MissionStage(
+            title: "Link expiry and renew",
+            brief: brief("Links expire after 30 days and can be renewed."),
+            depStageIDs: [shareS1.id],
+            writeScopes: ["Sources/Share/ExpiryPolicy.swift", "Tests/ShareExpiryTests.swift"],
+            size: "S"
+        )
+        let shareS4 = MissionStage(
+            title: "Share analytics and audit log",
+            brief: brief("Track open counts and link renewals."),
+            depStageIDs: [shareS2.id, shareS3.id],
+            writeScopes: ["Sources/Analytics/ShareMetrics.swift"],
+            size: "S"
+        )
+        sharing.stages = [shareS1, shareS2, shareS3, shareS4]
+        sharing.review = MissionReview(verdict: .needsWork, summary: "Clean parallel Wave 2; one gap in S2.",
                                        findings: ["S2 doesn't say what a revoked or expired link shows.",
-                                                  "S1 and S3 both touch ShareLink.swift; keep them in order."],
+                                                  "S2 and S3 write disjoint scopes so Wave 2 runs safely in parallel."],
                                        by: "minion")
         var missions = [offline, search, sharing]
         var open = ProcessInfo.processInfo.arguments.contains("-demo-approve") ? sharing.id : offline.id
@@ -472,17 +498,43 @@ enum DemoData {
         return items
     }
 
-    /// A mission in Build on Trailhead with its three cards: S1 merged (proof taken from its PR's `## Proof` section,
-    /// with a post-merge SHA that does NOT stay stale), S2 with its PR open and commits pushed past its proof SHA
-    /// (showing the amber `Proof stale` indicator), and S3 not started. Autonomy is pause after each stage, so S3 offers Continue.
+    /// A mission in Build on Trailhead with two parallel Waves:
+    /// - Wave 1: S1 merged (proof fresh, post-merge SHA), S2 PR open with commits pushed past proof SHA (amber `Proof stale`)
+    /// - Wave 2 (parallel): S3 (deps: S1, S2) and S4 (deps: S1) both not started, so one Continue authorizes the entire Wave 2.
     private static func addBuildMission(to store: AppStore, boardID: UUID, brief: (String) -> String) -> Mission {
         var m = Mission(title: "Trail export", goal: "Export a saved trail as GPX, shareable from the trail page")
         m.phase = .build
         m.autonomy = .pauseEachStage
         m.decisions = [MissionDecision(number: 1, question: "Which formats?", answer: "GPX only for now.")]
-        m.stages = [MissionStage(title: "GPX writer for a trail", brief: brief("Write a trail as a GPX file.")),
-                    MissionStage(title: "Export button on the trail page", brief: brief("Add an Export button that saves the GPX.")),
-                    MissionStage(title: "Share the exported file", brief: brief("Let the user share the exported GPX file."))]
+        let s1 = MissionStage(
+            title: "GPX writer for a trail",
+            brief: brief("Write a trail as a GPX file."),
+            depStageIDs: [],
+            writeScopes: ["Sources/Export/GPXWriter.swift"],
+            size: "S"
+        )
+        let s2 = MissionStage(
+            title: "Export button on the trail page",
+            brief: brief("Add an Export button that saves the GPX."),
+            depStageIDs: [],
+            writeScopes: ["Sources/Views/TrailExportButton.swift"],
+            size: "S"
+        )
+        let s3 = MissionStage(
+            title: "Share the exported file",
+            brief: brief("Let the user share the exported GPX file."),
+            depStageIDs: [s1.id, s2.id],
+            writeScopes: ["Sources/Export/GPXShareSheet.swift"],
+            size: "S"
+        )
+        let s4 = MissionStage(
+            title: "Batch export saved trails",
+            brief: brief("Export multiple saved trails into a zip archive."),
+            depStageIDs: [s1.id],
+            writeScopes: ["Sources/Export/BatchExporter.swift", "new: Sources/Export/ZipArchive.swift"],
+            size: "M"
+        )
+        m.stages = [s1, s2, s3, s4]
         m.stages[0].proof = buildS1Proof
         m.stages[0].proofSource = MissionStage.fromPR
         m.stages[0].proofHeadSHA = "7a1c4e9f2b8d3a6c1e0f4b2a9d8c7e6f5a4b3c2d"
@@ -498,7 +550,7 @@ enum DemoData {
         m.stages[1].checkpointAt = .now.addingTimeInterval(-1100)
         // The mission's canvas: the plan at a glance, which the chat links to.
         if let canvas = try? store.publishCanvas(boardID: boardID, id: nil, title: "Trail export plan", html: trailExportPlan,
-                                                 queries: nil, summary: "Mission plan: GPX export in three stages",
+                                                 queries: nil, summary: "Mission plan: GPX export across 2 parallel Waves",
                                                  favorite: false) {
             m.canvasID = canvas.id
         }
@@ -512,6 +564,7 @@ enum DemoData {
         var cards: [Card] = []
         for (i, spec) in [(M: ColumnRole.done, A: agent(.completed, ago: 5000, pr: pr(41, "merged")) as CardAgent?),
                           (.review, agent(.completed, ago: 900, pr: pr(42, "open"))),
+                          (.todo, nil),
                           (.todo, nil)].enumerated() {
             var c = Card(boardID: boardID, columnID: col[spec.M]!, title: m.stages[i].title, notes: m.stages[i].brief,
                          sortOrder: Double(100 + i), agent: spec.A)
@@ -525,17 +578,30 @@ enum DemoData {
 
     private static let trailExportPlan = """
         <style>
-        body{font:14px -apple-system,sans-serif;margin:20px}
-        .flow{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
-        .s{border:1px solid #8884;border-radius:8px;padding:8px 10px;min-width:150px}
-        .s b{display:block;font-size:12px;opacity:.7}.done{border-color:#3a3}.open{border-color:#48f}
+        body{font:13.5px -apple-system,sans-serif;margin:20px;color:var(--text,#e5e7eb)}
+        .waves{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center;margin:16px 0}
+        .wave{border:1px solid #8884;border-radius:10px;padding:10px;background:#8881}
+        .whead{font-size:10.5px;font-weight:700;letter-spacing:.05em;opacity:.7;margin-bottom:8px;text-transform:uppercase}
+        .s{border:1px solid #8884;border-radius:8px;padding:8px 10px;margin-bottom:8px}
+        .s:last-child{margin-bottom:0}
+        .s b{display:block;font-size:11.5px;opacity:.8}.meta{font:10.5px ui-monospace,monospace;opacity:.65;margin-top:3px}
+        .done{border-color:#22c55e88;background:#22c55e14}.open{border-color:#f59e0b88;background:#f59e0b14}
+        .arrow{font-size:18px;opacity:.55}
         </style>
-        <h2>Trail export</h2>
-        <p>Export a saved trail as GPX, shareable from the trail page.</p>
-        <div class="flow">
-          <div class="s done"><b>S1 · merged</b>GPX writer</div>→
-          <div class="s open"><b>S2 · PR open</b>Export button</div>→
-          <div class="s"><b>S3 · not started</b>Share the file</div>
+        <h2>Trail export — Stage DAG &amp; Waves</h2>
+        <p>Export a saved trail as GPX, shareable from the trail page. Disjoint write scopes let each Wave run up to 2 stages in parallel.</p>
+        <div class="waves">
+          <div class="wave">
+            <div class="whead">Wave 1 · 2 parallel</div>
+            <div class="s done"><b>W1 · S1 · Merged</b>GPX writer for a trail<div class="meta">Sources/Export/GPXWriter.swift</div></div>
+            <div class="s open"><b>W1 · S2 · PR open (Proof stale)</b>Export button on the trail page<div class="meta">Sources/Views/TrailExportButton.swift</div></div>
+          </div>
+          <div class="arrow">→</div>
+          <div class="wave">
+            <div class="whead">Wave 2 · 2 parallel (1 Continue)</div>
+            <div class="s"><b>W2 · S3 · ← S1, S2</b>Share the exported file<div class="meta">Sources/Export/GPXShareSheet.swift</div></div>
+            <div class="s"><b>W2 · S4 · ← S1</b>Batch export saved trails<div class="meta">Sources/Export/BatchExporter.swift</div></div>
+          </div>
         </div>
         <h3>Decided</h3><p>D1 GPX only for now.</p>
         """
@@ -907,14 +973,21 @@ enum DemoHandsOffProof {
 }
 
 /// `-demo -demo-snapshot <pngPath>`: snapshots the live demo window to `<pngPath>` once laid out, for UI proof.
+/// Add `-demo-continue-wave` to also trigger `continueMission` on the live Build mission before snapshotting.
 @MainActor
 enum DemoWindowSnapshot {
-    static func startIfRequested() {
+    static func startIfRequested(store: AppStore) {
         let args = ProcessInfo.processInfo.arguments
         guard ClawbanApp.isDemo, let i = args.firstIndex(of: "-demo-snapshot"), i + 1 < args.count else { return }
         let path = args[i + 1]
+        let triggerContinue = args.contains("-demo-continue-wave")
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2.5))
+            try? await Task.sleep(for: .seconds(1.5))
+            if triggerContinue, let boardID = store.selectedBoardID,
+               let mission = store.board(boardID)?.allMissions.first(where: { $0.phase == .build }) {
+                _ = store.continueMission(mission.id, boardID: boardID)
+            }
+            try? await Task.sleep(for: .seconds(1.0))
             guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width >= 600 }),
                   let contentView = window.contentView else { return }
             contentView.layoutSubtreeIfNeeded()

@@ -432,24 +432,30 @@ enum MateSession {
     in `clawban_update_mission` notes as you go, so you can resume the mission after the user switches to another \
     (`[Clawban] The user switched to mission ...`: save where the old one stands, then read the new one). Attach \
     cards the board already has with add_cards; a card is in at most one mission. When the decisions are in, submit \
-    the plan with `clawban_submit_plan` {summary, stages}: each stage is one card and one PR, with a full card brief. \
+    the plan with `clawban_submit_plan` {summary, stages}: each stage is one card and one PR, with a full card brief, \
+    plus optional `deps` (stage tags like `["S1"]`, or `[]` for Wave 1 roots; omit on all stages for linear order), \
+    `write_scopes` (repo-relative globs like `"Sources/Foo/*.swift"` or `"new: Sources/Foo/Bar.swift"` — validated for \
+    non-overlapping unordered stages and required for concurrent siblings), and `size` (`XS`/`S`/`M`/`L`/`XL`). \
+    Clawban validates the DAG (no cycles, no overlapping unordered write scopes) and groups stages into Waves automatically. \
     Nothing is created yet: the minion vets the plan cold (without a minion, reread it yourself and record a verdict \
     with `clawban_review_plan`), and the user approves it on a card in the chat or sends it back with Keep planning. \
     Fix what the review finds and resubmit. Only the user's approval makes the cards; you hear it as \
-    `[Clawban] The user approved the plan`, with the cards' ids and how far to build before stopping. \
+    `[Clawban] The user approved the plan`, with the cards' ids, Waves, and how far to build before stopping. \
     **Build.** Each brief you submit must have a **Proof** section: the steps to run in the running app, what should \
     be seen, and a screenshot path; green tests alone are not proof, and a brief without one is refused. One PR per \
-    card, in order; each stage builds on the one before it, so start a stage's agent (`clawban_start_agent`) only \
-    after the previous stage's PR has merged. Agents put their proof in the PR description under a `## Proof` \
+    card, following stage dependencies: start a stage's agent (`clawban_start_agent`) only after all of its prerequisite \
+    stages have merged (for legacy linear plans, after the previous stage has merged). Independent non-overlapping stages \
+    in the same Wave can run up to 2 in parallel in isolated worktrees (`worktree` must not be false); stages without \
+    `write_scopes` run serialized. Agents put their proof in the PR description under a `## Proof` \
     heading, and Clawban reads a PR's Proof section automatically and records it for the stage. When a PR has none, \
     record what its agent showed with `clawban_stage_proof` {stage: "S1", proof} (yours replaces any); the user sees \
     on the Build card which stages have proof. Clawban \
     tells you once per stage when its PR is up (`[Clawban] ... PR up`): record proof if it's missing and tell the \
-    user the PR is ready. Under "pause after each stage", stop there; the next stage starts only when the user \
-    presses Continue, and you hear `[Clawban] The user pressed Continue`: if the previous PR is merged, start the next \
-    agent; if not, tell the user it is waiting on that merge and start it only when Clawban says it merged. Under \
-    "run to the end", don't start the next stage until Clawban tells you the previous one merged, then start it at \
-    once. If the build shows the plan is wrong (not a style or error-path issue), stop that card's agent and ask the \
+    user the PR is ready. Under "pause after each stage", stop at each Wave boundary; one Continue authorizes the entire \
+    next Wave (dispatching up to 2 ready non-overlapping stages and refilling slots in that Wave as siblings merge without \
+    needing another Continue). When the user presses Continue, you hear `[Clawban] The user pressed Continue`: if prerequisites \
+    are merged, start up to 2 ready stages now; otherwise wait for Clawban's merge message. Under "run to the end", don't \
+    start a dependent stage until Clawban tells you its prerequisites merged, then start ready stages at once (up to cap 2). If the build shows the plan is wrong (not a style or error-path issue), stop that card's agent and ask the \
     new decision with `clawban_mission_ask`; the mission shows Plan again until the user answers, and nothing runs on \
     a guess. \
     **Checks.** When every stage is merged the mission moves to Checks and Clawban tells you. Two closing checks run: \
@@ -807,10 +813,17 @@ enum MateSession {
         l.append(m.canvasID.map { "Canvas id: `\($0)` (reuse it to update the canvas in place)." }
                  ?? "No canvas yet: publish one with `clawban_canvas_publish` {mission, ...} once you are planning.")
         if !m.stages.isEmpty {
+            let waveNums = Missions.waves(of: m)
+            let showDAG = Missions.hasDAGMetadata(m)
             let rows = m.stages.enumerated().map { i, st -> String in
                 let card = Missions.card(for: st, in: cards)
                 let status = Missions.stageStatus(st, card: card, board: board).label
-                var row = "- \(Mission.stageTag(i)) \(st.title): \(status)"
+                let wavePrefix = showDAG ? "[W\(waveNums[i])] " : ""
+                var row = "- \(wavePrefix)\(Mission.stageTag(i)) \(st.title): \(status)"
+                let deps = Missions.dependencyTags(of: i, in: m)
+                if !deps.isEmpty { row += ", deps: \(deps.joined(separator: ", "))" }
+                if let size = st.size, !size.isEmpty { row += ", size: \(size)" }
+                if let scopes = st.writeScopes, !scopes.isEmpty { row += ", scopes: \(scopes.joined(separator: ", "))" }
                 if let card { row += ", card \"\(card.title)\" (\(card.id.uuidString))" } else { row += ", no card yet" }
                 if let pr = Missions.pullRequest(of: card) { row += ", PR #\(pr.number) \(pr.state)" }
                 if st.hasProof { row += ", proof recorded" }
