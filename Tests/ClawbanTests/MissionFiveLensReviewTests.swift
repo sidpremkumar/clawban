@@ -562,7 +562,116 @@ final class MissionFiveLensReviewTests: XCTestCase {
         XCTAssertEqual(MissionFiveLensReviewView.defaultSelectedLens(for: decoded), .security)
     }
 
+    // MARK: 7. JSONSerialization NSNumber(0/1) vs CFBoolean Regression
+
+    func testJSONDecodedPlanRevisionZeroAndOneSucceedForStructuredFiveLensReview() async throws {
+        let (store, b, router, _) = makeHarness(minion: true)
+        let sub = await submitPlan(router)
+        XCTAssertFalse(sub.isError, sub.text)
+        XCTAssertEqual(store.board(b.id)?.allMissions.first?.planRevision, 1)
+
+        // Exact wire path from LocalAPIServer.swift:656 (JSONSerialization.jsonObject decodes 1 as __NSCFNumber).
+        let rev1Args = try decodeJSONObject("""
+        {
+            "plan_revision": 1,
+            "verdict": "pass",
+            "summary": "All 5 lenses pass on first submission.",
+            "lenses": [
+                {"lens": "product", "verdict": "pass", "summary": "Product fits goal.", "findings": []},
+                {"lens": "architecture", "verdict": "pass", "summary": "DAG and scopes clean.", "findings": []},
+                {"lens": "design", "verdict": "pass", "summary": "UI states checked.", "findings": []},
+                {"lens": "devex", "verdict": "pass", "summary": "Tests and verify solid.", "findings": []},
+                {"lens": "security", "verdict": "pass", "summary": "Token entropy checked.", "findings": []}
+            ]
+        }
+        """)
+        let rev1Res = await router.call(name: "clawban_review_plan", arguments: rev1Args, context: minion)
+        XCTAssertFalse(rev1Res.isError, rev1Res.text)
+        let savedRev1 = try XCTUnwrap(store.board(b.id)?.allMissions.first?.review)
+        XCTAssertEqual(savedRev1.planRevision, 1)
+        XCTAssertTrue(savedRev1.isStructuredFiveLens)
+        XCTAssertEqual(savedRev1.effectiveVerdict, .pass)
+
+        // Revision 0 (when expectedRevision == 0) must also accept JSON 0.
+        store.updateMissions(boardID: b.id) { list in
+            list[0].planRevision = 0
+            list[0].review = nil
+        }
+        let rev0Args = try decodeJSONObject("""
+        {
+            "plan_revision": 0,
+            "verdict": "pass",
+            "summary": "All 5 lenses pass on revision 0.",
+            "lenses": [
+                {"lens": "product", "verdict": "pass", "summary": "Product fits goal."},
+                {"lens": "architecture", "verdict": "pass", "summary": "DAG and scopes clean."},
+                {"lens": "design", "verdict": "pass", "summary": "UI states checked."},
+                {"lens": "devex", "verdict": "pass", "summary": "Tests and verify solid."},
+                {"lens": "security", "verdict": "pass", "summary": "Token entropy checked."}
+            ]
+        }
+        """)
+        let rev0Res = await router.call(name: "clawban_review_plan", arguments: rev0Args, context: minion)
+        XCTAssertFalse(rev0Res.isError, rev0Res.text)
+        let savedRev0 = try XCTUnwrap(store.board(b.id)?.allMissions.first?.review)
+        XCTAssertEqual(savedRev0.planRevision, 0)
+        XCTAssertTrue(savedRev0.isStructuredFiveLens)
+    }
+
+    func testPlanRevisionRejectsJSONBooleansNativeBoolsAndNonIntegerNumbers() async throws {
+        let (store, b, router, _) = makeHarness(minion: true)
+        _ = await submitPlan(router)
+        XCTAssertEqual(store.board(b.id)?.allMissions.first?.planRevision, 1)
+
+        // JSON true / false (decoded as __NSCFBoolean) and fractional 1.5 must all be rejected.
+        for rawLiteral in ["true", "false", "1.5"] {
+            let args = try decodeJSONObject("""
+            {
+                "plan_revision": \(rawLiteral),
+                "verdict": "pass",
+                "summary": "Invalid plan_revision \(rawLiteral)",
+                "lenses": [
+                    {"lens": "product", "verdict": "pass", "summary": "ok"},
+                    {"lens": "architecture", "verdict": "pass", "summary": "ok"},
+                    {"lens": "design", "verdict": "pass", "summary": "ok"},
+                    {"lens": "devex", "verdict": "pass", "summary": "ok"},
+                    {"lens": "security", "verdict": "pass", "summary": "ok"}
+                ]
+            }
+            """)
+            let res = await router.call(name: "clawban_review_plan", arguments: args, context: minion)
+            XCTAssertTrue(res.isError, "JSON plan_revision \(rawLiteral) must be rejected")
+            XCTAssertTrue(res.text.contains("`plan_revision` must be an integer."), "Unexpected error for \(rawLiteral): \(res.text)")
+            XCTAssertNil(store.board(b.id)?.allMissions.first?.review)
+        }
+
+        // Native Swift Bool, fractional Double, NaN, and Infinity must all be rejected.
+        let invalidNativeValues: [(String, Any)] = [
+            ("native true", true),
+            ("native false", false),
+            ("Double 1.5", 1.5),
+            ("Double.nan", Double.nan),
+            ("Double.infinity", Double.infinity)
+        ]
+        for (label, value) in invalidNativeValues {
+            let res = await router.call(name: "clawban_review_plan", arguments: [
+                "plan_revision": value,
+                "verdict": "pass",
+                "summary": "Invalid \(label)",
+                "lenses": allFiveLenses()
+            ], context: minion)
+            XCTAssertTrue(res.isError, "\(label) must be rejected")
+            XCTAssertTrue(res.text.contains("`plan_revision` must be an integer."), "Unexpected error for \(label): \(res.text)")
+            XCTAssertNil(store.board(b.id)?.allMissions.first?.review)
+        }
+    }
+
     // MARK: Helpers
+
+    private func decodeJSONObject(_ json: String) throws -> [String: Any] {
+        let obj = try JSONSerialization.jsonObject(with: Data(json.utf8))
+        return try XCTUnwrap(obj as? [String: Any])
+    }
 
     private func extractJSON(from toolText: String) -> [String: Any]? {
         guard let start = toolText.firstIndex(of: "{") else { return nil }

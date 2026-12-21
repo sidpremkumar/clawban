@@ -1347,8 +1347,8 @@ final class ToolRouter {
     }
 
     static func parsePriority(_ value: Any?) throws -> Priority? {
-        if value == nil || value is NSNull { return nil }
-        if let i = value as? Int, let p = Priority(rawValue: i) { return p }
+        guard let value, !(value is NSNull) else { return nil }
+        if !isBoolean(value), let i = value as? Int, let p = Priority(rawValue: i) { return p }
         guard let s = value as? String else { throw ToolError("priority must be urgent, high, medium, low or none.") }
         switch normalize(s) {
         case "urgent": return .urgent
@@ -3140,11 +3140,11 @@ final class ToolRouter {
         guard let html = store.canvasHTML(id: c.id), !html.isEmpty else { throw ToolError("Canvas \"\(c.title)\" has no page to draw.") }
 
         var options = CanvasRenderer.Options()
-        if let w = (args["width"] as? NSNumber)?.intValue {
+        if let w = Self.nonBoolNumber(args["width"])?.intValue {
             guard CanvasRenderer.Options.widthRange.contains(w) else { throw ToolError("`width` must be between 320 and 2400.") }
             options.width = w
         }
-        if let sc = (args["scale"] as? NSNumber)?.intValue {
+        if let sc = Self.nonBoolNumber(args["scale"])?.intValue {
             guard CanvasRenderer.Options.scaleRange.contains(sc) else { throw ToolError("`scale` must be 1, 2 or 3.") }
             options.scale = sc
         }
@@ -3559,7 +3559,7 @@ final class ToolRouter {
         } else {
             throw ToolError("\"\(b.name)\" has no captain to tell about the PR.")
         }
-        guard let raw = (args["pr"] as? String) ?? (args["pr"] as? NSNumber)?.stringValue,
+        guard let raw = (args["pr"] as? String) ?? Self.nonBoolNumber(args["pr"])?.stringValue,
               !raw.trimmingCharacters(in: .whitespaces).isEmpty else {
             let mine = b.prWatches.filter { $0.threadID == watcher }
             return result(mine.isEmpty ? "You aren't watching any PRs on \"\(b.name)\"."
@@ -4298,7 +4298,7 @@ final class ToolRouter {
                 throw ToolError("`decided` must be a list of {question, answer}.")
             }
             for entry in list {
-                let ref = (entry["question"] as? String) ?? (entry["question"] as? NSNumber).map { "Q\($0.intValue)" } ?? ""
+                let ref = (entry["question"] as? String) ?? Self.nonBoolNumber(entry["question"]).map { "Q\($0.intValue)" } ?? ""
                 let answer = (entry["answer"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 guard let q = Missions.findQuestion(ref, in: m) else {
                     let waiting = m.questions.enumerated().map { "\(Missions.questionTag($0.offset)) \"\($0.element.question)\"" }
@@ -4872,16 +4872,32 @@ final class ToolRouter {
         return parsed
     }
 
+    /// True for native Swift `Bool` and Foundation/JSON `CFBoolean` (`__NSCFBoolean`),
+    /// while returning `false` for `NSNumber(value: 0)` / `NSNumber(value: 1)` on Darwin.
+    private static func isBoolean(_ raw: Any) -> Bool {
+        if type(of: raw) == Bool.self { return true }
+        if let n = raw as? NSNumber {
+            return CFGetTypeID(n) == CFBooleanGetTypeID()
+        }
+        return false
+    }
+
+    /// Returns `raw` as `NSNumber` only when it is a number (not a Swift `Bool` or `CFBoolean`).
+    private static func nonBoolNumber(_ raw: Any?) -> NSNumber? {
+        guard let raw, !isBoolean(raw) else { return nil }
+        return raw as? NSNumber
+    }
+
     /// Parses optional `plan_revision` integer (rejecting booleans and non-integer numbers).
     private static func parsePlanRevision(_ raw: Any) throws -> Int {
-        if raw is Bool {
+        if isBoolean(raw) {
             throw ToolError("`plan_revision` must be an integer.")
         }
         if let n = raw as? Int { return n }
         if let n = raw as? NSNumber {
             let d = n.doubleValue
-            if d.isFinite && d.rounded() == d && d >= Double(Int.min) && d <= Double(Int.max) {
-                return n.intValue
+            if d.isFinite && d.rounded() == d, let exact = Int(exactly: n) {
+                return exact
             }
         }
         throw ToolError("`plan_revision` must be an integer.")
@@ -5231,7 +5247,7 @@ final class ToolRouter {
 
     private func readAgent(_ args: [String: Any], caller: ResolvedCaller) async throws -> ToolResult {
         let (card, agent) = try agentCard(args, tool: "clawban_read_agent", caller: caller)
-        let count = min(max((args["messages"] as? NSNumber)?.intValue ?? 10, 1), 50)
+        let count = min(max(Self.nonBoolNumber(args["messages"])?.intValue ?? 10, 1), 50)
         if agent.effectiveRuntime == .rex {
             let status: AgentStatus
             let needsInput: Bool

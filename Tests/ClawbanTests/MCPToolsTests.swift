@@ -795,6 +795,14 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertNil(PRLogic.statusSummary([]))
         XCTAssertEqual(PRLogic.menuTitle(o(25120), title: "Fix"), "#25120 · Fix · open")
     }
+
+    func testParsePriorityAcceptsJSONIntegersAndRejectsJSONBooleans() throws {
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(#"{"p0":0,"p1":1,"t":true,"f":false}"#.utf8)) as? [String: Any])
+        XCTAssertEqual(try ToolRouter.parsePriority(json["p0"]), Priority.none)
+        XCTAssertEqual(try ToolRouter.parsePriority(json["p1"]), .urgent)
+        XCTAssertThrowsError(try ToolRouter.parsePriority(json["t"]))
+        XCTAssertThrowsError(try ToolRouter.parsePriority(json["f"]))
+    }
 }
 
 private final class SettleLog: @unchecked Sendable {
