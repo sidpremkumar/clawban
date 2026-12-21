@@ -66,11 +66,10 @@ struct MissionWorkbenchView: View {
             WorkbenchHeader(board: board, mission: mission, mateLink: shownLink, chat: chat,
                             note: route.note, dispatcher: dispatcher,
                             sidebarVisible: $sidebarVisible, close: close)
-            Rectangle().fill(Theme.hairline).frame(height: 1)
             GeometryReader { geo in
                 let clampedRail = clampRail(liveRailWidth ?? railWidth, totalWidth: geo.size.width)
                 HStack(spacing: 0) {
-                    MissionBlueprintPane(board: board, mission: mission, send: sendToMission)
+                    MissionBlueprintPane(board: board, mission: mission, mateLink: shownLink, chat: chat, send: sendToMission)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     WorkbenchDivider(currentWidth: clampedRail, totalWidth: geo.size.width,
                                      liveWidth: $liveRailWidth, dragStartWidth: $dragStartRailWidth) { finalWidth in
@@ -129,7 +128,7 @@ struct MissionWorkbenchView: View {
                                      send: sendToMission)
                         if !q.options.isEmpty {
                             Text("Press 1–\(min(q.options.count, 4)) to lock an option, or expand chat below to ask the mate first.")
-                                .uiFont(size: 10.5)
+                                .dsFont(.meta)
                                 .foregroundStyle(Theme.textFaint)
                                 .padding(.horizontal, 2)
                         }
@@ -184,20 +183,24 @@ struct MissionWorkbenchView: View {
 
     private var questionSwitcher: some View {
         HStack(spacing: 5) {
-            Text("Queued decisions").uiFont(size: 10, weight: .semibold).foregroundStyle(Theme.textFaint)
+            Text("QUEUED DECISIONS")
+                .dsFont(.micro)
+                .tracking(0.5)
+                .foregroundStyle(Theme.textFaint)
             ForEach(Array(mission.questions.enumerated()), id: \.element.id) { idx, q in
                 let selected = activeQuestion?.id == q.id
                 Button {
                     withAnimation(Theme.snappy) { activeQuestionID = q.id }
                 } label: {
                     Text("D\(mission.nextDecisionNumber + idx)")
-                        .uiFont(size: 10, weight: .bold, design: .monospaced)
-                        .foregroundStyle(selected ? Theme.amber : Theme.textDim)
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 4.5)
-                            .fill(selected ? Theme.amber.opacity(0.18) : Theme.card))
-                        .overlay(RoundedRectangle(cornerRadius: 4.5)
-                            .strokeBorder(selected ? Theme.amber.opacity(0.65) : Theme.hairline, lineWidth: 0.75))
+                        .dsFont(.mono, weight: .semibold)
+                        .foregroundStyle(selected ? Theme.text : Theme.textDim)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.sm)
+                            .fill(selected ? Theme.selectionFill : Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm)
+                            .strokeBorder(selected ? Theme.selectionBorder : Theme.hairline, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
             }
@@ -211,14 +214,14 @@ struct MissionWorkbenchView: View {
         } label: {
             HStack(spacing: 7) {
                 Image(systemName: "bubble.left.and.text.bubble.right")
-                    .uiFont(size: 10.5)
+                    .dsFont(.meta)
                     .foregroundStyle(Theme.textDim)
                 Text(route.missionMate == nil ? "Board captain chat" : "Mission mate chat")
-                    .uiFont(size: 11.5, weight: .semibold)
+                    .dsFont(.meta, weight: .semibold)
                     .foregroundStyle(Theme.text)
                 if let preview = latestChatSummary {
-                    Text("·  \(preview)")
-                        .uiFont(size: 11)
+                    Text("· \(preview)")
+                        .dsFont(.meta)
                         .foregroundStyle(Theme.textFaint)
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -226,9 +229,9 @@ struct MissionWorkbenchView: View {
                 Spacer(minLength: 4)
                 HStack(spacing: 3) {
                     Text(chatExpanded ? "Hide" : "Expand")
-                        .uiFont(size: 10.5, weight: .medium)
+                        .dsFont(.meta)
                     Image(systemName: chatExpanded ? "chevron.down" : "chevron.up")
-                        .font(.system(size: 8.5, weight: .bold))
+                        .dsFont(.micro, weight: .bold)
                 }
                 .foregroundStyle(Theme.textDim)
             }
@@ -327,74 +330,73 @@ private struct WorkbenchHeader: View {
     var close: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            Button {
-                withAnimation(Theme.snappy) { sidebarVisible.toggle() }
-            } label: {
-                Image(systemName: "sidebar.left")
-                    .uiFont(size: 12, weight: .medium)
-                    .foregroundStyle(sidebarVisible ? Theme.text : Theme.textDim)
-                    .padding(5)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(sidebarVisible ? Theme.cardHover : .clear))
-            }
-            .buttonStyle(.plain)
-            .help(sidebarVisible ? "Hide missions sidebar" : "Show missions sidebar")
-
-            Text(mission.title)
-                .uiFont(size: 13, weight: .semibold)
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .layoutPriority(1)
-
-            PhaseStepper(current: mission.shownPhase)
-
-            if let note {
-                Text(note)
-                    .uiFont(size: 10.5, weight: .medium)
-                    .foregroundStyle(Theme.textFaint)
-                    .fixedSize()
-            }
-
-            Spacer(minLength: 8)
-
-            let targetRole: SessionRecycler.TargetRole = mission.mate?.threadID == mateLink.threadID
-                ? .missionMate(mission.id) : .mate
-            ContextPressurePill(boardID: board.id, targetRole: targetRole, mateLink: mateLink, chat: chat)
-
-            MateBayPill(chat: chat, mission: mission, dispatcher: dispatcher)
-
-            ShowOnBoardToggle(board: board, mission: mission, inFullView: true, compact: true)
-
-            AgentOpenIconButton(runtime: mateLink.effectiveRuntime) {
-                let fallback = chat.snapshot?.link
-                Task { @MainActor in _ = await AgentOpener.open(mate: mateLink, fallbackLink: fallback, store: store) }
-            }
-            .disabled(!AgentOpener.canOpen(mate: mateLink, fallbackLink: chat.snapshot?.link))
-
-            // ⌘-click mentions the board in the mission chat (the mission mate can then read its cards and canvases)
-            // instead of going back to it.
-            Button {
-                if NSEvent.modifierFlags.contains(.command) {
-                    Navigator.mention(text: BoardMentions.reference(for: board), boardID: board.id, store: store)
-                } else {
-                    close()
+        let targetRole: SessionRecycler.TargetRole = mission.mate?.threadID == mateLink.threadID
+            ? .missionMate(mission.id) : .mate
+        WorkspaceHeader {
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(Theme.snappy) { sidebarVisible.toggle() }
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .dsFont(.meta, weight: .semibold)
                 }
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: "arrow.down.right.and.arrow.up.left").uiFont(size: 10, weight: .semibold)
-                    Text("Board").uiFont(size: 11, weight: .medium)
+                .buttonStyle(ActionButtonStyle(tier: .icon))
+                .foregroundStyle(sidebarVisible ? Theme.text : Theme.textDim)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.Radius.sm)
+                        .fill(sidebarVisible ? Theme.selectionFill : .clear)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.sm)
+                        .strokeBorder(sidebarVisible ? Theme.selectionBorder : .clear, lineWidth: 1)
+                )
+                .help(sidebarVisible ? "Hide missions sidebar" : "Show missions sidebar")
+
+                Text(mission.title)
+                    .dsFont(.title)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .layoutPriority(1)
+
+                PhaseStepper(current: mission.shownPhase)
+
+                if let note {
+                    Text(note)
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.textFaint)
+                        .fixedSize()
                 }
-                .foregroundStyle(Theme.textDim)
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.cardHover))
             }
-            .buttonStyle(.plain)
-            .modifier(MateMentionHint(active: true, cornerRadius: 6))
-            .keyboardShortcut(sidebarVisible ? nil : KeyboardShortcut(.escape, modifiers: []))
-            .help("Back to the board (Esc). ⌘-click to mention the board in the chat")
+        } trailing: {
+            HStack(spacing: 6) {
+                ObligationsPill(boardID: board.id)
+                ContextPressurePill(boardID: board.id, targetRole: targetRole, mateLink: mateLink, chat: chat)
+                MateBayPill(chat: chat, mission: mission, dispatcher: dispatcher)
+                ShowOnBoardToggle(board: board, mission: mission, inFullView: true, compact: true)
+
+                // ⌘-click mentions the board in the mission chat (the mission mate can then read its cards and canvases)
+                // instead of going back to it.
+                Button {
+                    if NSEvent.modifierFlags.contains(.command) {
+                        Navigator.mention(text: BoardMentions.reference(for: board), boardID: board.id, store: store)
+                    } else {
+                        close()
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Board")
+                        Text("⎋")
+                            .dsFont(.micro, tabular: true)
+                            .foregroundStyle(Theme.textFaint)
+                    }
+                }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
+                .modifier(MateMentionHint(active: true, cornerRadius: DS.Radius.md))
+                .keyboardShortcut(sidebarVisible ? nil : KeyboardShortcut(.escape, modifiers: []))
+                .help("Back to the board (Esc). ⌘-click to mention the board in the chat")
+            }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 }
 
@@ -406,24 +408,31 @@ private struct PhaseStepper: View {
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 3) {
             ForEach(Array(MissionPhase.steps.enumerated()), id: \.element) { idx, step in
                 let isDone = idx < currentIndex
                 let isActive = idx == currentIndex
                 HStack(spacing: 3) {
                     if isDone {
-                        Image(systemName: "checkmark").font(.system(size: 8, weight: .bold))
+                        Image(systemName: "checkmark").dsFont(.micro, weight: .bold)
                     }
                     Text(step.label)
                 }
-                .uiFont(size: 10, weight: isActive ? .semibold : .medium)
-                .foregroundStyle(isActive ? Theme.accentForeground : (isDone ? Theme.green : Theme.textFaint))
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(RoundedRectangle(cornerRadius: 4.5)
-                    .fill(isActive ? Theme.accent : (isDone ? Theme.green.opacity(0.12) : .clear)))
+                .dsFont(.micro, weight: isActive ? .semibold : .medium)
+                .foregroundStyle(isActive ? Theme.text : (isDone ? Theme.green : Theme.textFaint))
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    RoundedRectangle(cornerRadius: DS.Radius.sm)
+                        .fill(isActive ? Theme.selectionFill : (isDone ? Theme.green.opacity(0.11) : .clear))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.sm)
+                        .strokeBorder(isActive ? Theme.selectionBorder : .clear, lineWidth: 1)
+                )
                 if idx < MissionPhase.steps.count - 1 {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 7, weight: .semibold))
+                        .dsFont(.micro)
                         .foregroundStyle(Theme.textFaint.opacity(0.55))
                 }
             }
@@ -437,8 +446,11 @@ private struct PhaseStepper: View {
 private struct MissionBlueprintPane: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
+    @Environment(\.uiTextScale) private var textScale
     var board: Board
     var mission: Mission
+    var mateLink: MateLink
+    var chat: MateChat
     var send: (String) -> Void
     @State private var inspectedDecision: MissionDecision?
     @State private var showAssumptions = false
@@ -502,21 +514,22 @@ private struct MissionBlueprintPane: View {
                         decisionPill(d)
                     }
                     ForEach(Array(mission.questions.enumerated()), id: \.element.id) { idx, q in
-                        HStack(spacing: 3) {
-                            Circle().fill(Theme.amber).frame(width: 5, height: 5)
+                        HStack(spacing: 4) {
+                            StatusDot(color: Theme.amber, size: 5)
                             Text("D\(mission.nextDecisionNumber + idx)")
                         }
-                        .uiFont(size: 10, weight: .bold, design: .monospaced)
-                        .foregroundStyle(Theme.amber)
-                        .padding(.horizontal, 6).padding(.vertical, 2.5)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.12)))
-                        .overlay(RoundedRectangle(cornerRadius: 5)
-                            .strokeBorder(Theme.amber.opacity(0.7), style: StrokeStyle(lineWidth: 0.9, dash: [3, 2])))
+                        .dsFont(.mono, weight: .semibold)
+                        .foregroundStyle(Theme.amberText)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.amber.opacity(Theme.isDark ? 0.12 : 0.10)))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm)
+                            .strokeBorder(Theme.amber.opacity(0.65), style: StrokeStyle(lineWidth: 0.9, dash: [3, 2])))
                         .help("Waiting on you: \(q.question)")
                     }
                     if mission.decisions.isEmpty && mission.questions.isEmpty {
                         Text("No decisions locked yet")
-                            .uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                            .dsFont(.meta)
+                            .foregroundStyle(Theme.textFaint)
                     }
                     ForEach(staleProofStages, id: \.stage.id) { item in
                         StageProofBadge(stage: item.stage, tag: item.tag, staleDiff: "\(item.tag) · \(item.diff)")
@@ -526,27 +539,28 @@ private struct MissionBlueprintPane: View {
                     }
                     if let r = mission.review, mission.hasCompletedReviewForCurrentRevision || r.effectiveVerdict == .blocked {
                         let v = r.effectiveVerdict
-                        let c: Color = v == .pass ? Theme.green : v == .needsWork ? Theme.amber : Theme.red
+                        let fillTint: Color = v == .pass ? Theme.green : v == .needsWork ? Theme.amber : Theme.red
+                        let textTint: Color = v == .pass ? Theme.green : v == .needsWork ? Theme.amberText : Theme.redText
                         Text((r.isStructuredFiveLens ? "5-lens · " : "Review · ") + v.label)
-                            .uiFont(size: 10, weight: .bold, design: .monospaced)
-                            .foregroundStyle(c)
-                            .padding(.horizontal, 6).padding(.vertical, 2.5)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(c.opacity(0.14)))
+                            .dsFont(.micro, tabular: true)
+                            .foregroundStyle(textTint)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(fillTint.opacity(Theme.isDark ? 0.14 : 0.11)))
                             .help("Effective review verdict: \(v.label) — \(r.summary)")
                         if !r.allDisagreements.isEmpty {
                             Text("\(r.allDisagreements.count) disagreement\(r.allDisagreements.count == 1 ? "" : "s")")
-                                .uiFont(size: 10, weight: .bold)
-                                .foregroundStyle(Theme.amber)
-                                .padding(.horizontal, 6).padding(.vertical, 2.5)
-                                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.14)))
+                                .dsFont(.micro, tabular: true)
+                                .foregroundStyle(Theme.amberText)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.amber.opacity(Theme.isDark ? 0.14 : 0.11)))
                                 .help(r.allDisagreements.joined(separator: "\n"))
                         }
                     } else if mission.isWaitingForMinionReview(hasMinion: board.minion != nil) {
                         Text("Awaiting 5-lens review")
-                            .uiFont(size: 10, weight: .semibold)
-                            .foregroundStyle(Theme.amber)
-                            .padding(.horizontal, 6).padding(.vertical, 2.5)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.14)))
+                            .dsFont(.micro)
+                            .foregroundStyle(Theme.amberText)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.amber.opacity(Theme.isDark ? 0.14 : 0.11)))
                             .help("Waiting for the minion to complete the 5-lens plan review for rev \(mission.planRevision ?? 1)")
                     }
                     if !mission.allAcceptance.isEmpty {
@@ -556,49 +570,53 @@ private struct MissionBlueprintPane: View {
                         let freshPassing = active.filter { $0.status == .passing && staleDiffs[$0.id.uppercased()] == nil }.count
                         let allGreen = !active.isEmpty && freshPassing == active.count && staleCount == 0
                         let hasStale = staleCount > 0
-                        let fg: Color = hasStale ? Theme.amber : (allGreen ? Theme.green : Theme.textDim)
-                        let bg: Color = hasStale ? Theme.amber.opacity(0.14) : (allGreen ? Theme.green.opacity(0.13) : Theme.cardHover)
+                        let fg: Color = hasStale ? Theme.amberText : (allGreen ? Theme.green : Theme.textDim)
+                        let bg: Color = hasStale ? Theme.amber.opacity(Theme.isDark ? 0.14 : 0.11) : (allGreen ? Theme.green.opacity(0.13) : Theme.cardHover)
                         Text(hasStale ? "AC \(freshPassing)/\(active.count) · \(staleCount) stale" : "AC \(freshPassing)/\(active.count)")
-                            .uiFont(size: 10, weight: .bold, design: .monospaced)
+                            .dsFont(.mono, weight: .semibold)
                             .foregroundStyle(fg)
-                            .padding(.horizontal, 6).padding(.vertical, 2.5)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(bg))
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(bg))
                             .help(hasStale
                                   ? "\(freshPassing) of \(active.count) active acceptance criteria verified at current HEAD; \(staleCount) stale after new PR commits"
                                   : "\(freshPassing) of \(active.count) active acceptance criteria passing")
                     }
                     if !mission.pendingAmendments.isEmpty {
                         Text("\(mission.pendingAmendments.count) amendment\(mission.pendingAmendments.count == 1 ? "" : "s")")
-                            .uiFont(size: 10, weight: .bold)
-                            .foregroundStyle(Theme.amber)
-                            .padding(.horizontal, 6).padding(.vertical, 2.5)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.amber.opacity(0.14)))
+                            .dsFont(.micro, tabular: true)
+                            .foregroundStyle(Theme.amberText)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.amber.opacity(Theme.isDark ? 0.14 : 0.11)))
                             .help("Pending plan amendment awaiting your approval in the right rail")
                     }
                     if Missions.hasParallelWaves(mission) {
                         let waveCount = Missions.waveGroups(of: mission).count
                         Text("\(waveCount) waves · parallel")
-                            .uiFont(size: 10, weight: .semibold, design: .monospaced)
-                            .foregroundStyle(Theme.accent)
-                            .padding(.horizontal, 6).padding(.vertical, 2.5)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.accent.opacity(0.13)))
+                            .dsFont(.mono, weight: .semibold)
+                            .foregroundStyle(Theme.textDim)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.cardHover))
                             .help("Stages are grouped into \(waveCount) Waves (up to \(Missions.maxParallelStages) non-overlapping stages in parallel)")
                     }
                     if !mission.agentDefaults.isEmpty {
                         Button { showAssumptions.toggle() } label: {
                             Text("\(mission.agentDefaults.count) assumed")
-                                .uiFont(size: 10, weight: .medium)
+                                .dsFont(.micro, tabular: true)
                                 .foregroundStyle(Theme.textDim)
-                                .padding(.horizontal, 6).padding(.vertical, 2.5)
-                                .background(RoundedRectangle(cornerRadius: 5).fill(Theme.cardHover))
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.cardHover))
                         }
                         .buttonStyle(.plain)
                         .popover(isPresented: $showAssumptions, arrowEdge: .bottom) {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text("ASSUMED BY MATE · NOT YET DECIDED")
-                                    .uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
+                                    .dsFont(.micro)
+                                    .tracking(0.5)
+                                    .foregroundStyle(Theme.textFaint)
                                 ForEach(mission.agentDefaults, id: \.self) { item in
-                                    Text("•  \(item)").uiFont(size: 11.5).foregroundStyle(Theme.text)
+                                    Text("•  \(item)")
+                                        .dsFont(.body)
+                                        .foregroundStyle(Theme.text)
                                         .fixedSize(horizontal: false, vertical: true)
                                 }
                             }
@@ -612,43 +630,59 @@ private struct MissionBlueprintPane: View {
             Spacer(minLength: 4)
 
             Text(progressLabel)
-                .uiFont(size: 10.5, weight: .medium, design: .monospaced)
+                .dsFont(.mono)
                 .foregroundStyle(Theme.textDim)
                 .fixedSize()
 
             Button { showMissionInfo.toggle() } label: {
                 Image(systemName: "slider.horizontal.3")
-                    .uiFont(size: 11, weight: .medium)
-                    .foregroundStyle(Theme.textDim)
-                    .padding(4)
-                    .background(RoundedRectangle(cornerRadius: 5).fill(Theme.cardHover))
+                    .dsFont(.meta)
             }
-            .buttonStyle(.plain)
-            .help("Mission goal, autonomy, Linear sync, and blueprint refresh")
+            .buttonStyle(ActionButtonStyle(tier: .icon))
+            .help("Mission goal, autonomy, Linear sync, external thread, and blueprint refresh")
             .popover(isPresented: $showMissionInfo, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("MISSION DETAILS").uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
-                    Text(mission.goal).uiFont(size: 12).foregroundStyle(Theme.text)
+                    Text("MISSION DETAILS")
+                        .dsFont(.micro)
+                        .tracking(0.5)
+                        .foregroundStyle(Theme.textFaint)
+                    Text(mission.goal)
+                        .dsFont(.body)
+                        .foregroundStyle(Theme.text)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(mission.autonomy.label + (mission.milestone.map { "  ·  \($0)" } ?? "") + "  ·  merging stays your call")
-                        .uiFont(size: 11).foregroundStyle(Theme.textDim)
+                    Text(mission.autonomy.label + (mission.milestone.map { " · \($0)" } ?? "") + " · merging stays your call")
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.textDim)
                     MissionLinearRow(board: board, mission: mission)
-                    Divider()
-                    Button {
-                        showMissionInfo = false
-                        send(Missions.canvasRequest(mission))
-                    } label: {
-                        Label(canvas == nil ? "Ask mate to draw blueprint canvas" : "Ask mate to refresh blueprint",
-                              systemImage: "arrow.triangle.2.circlepath")
-                            .uiFont(size: 11.5, weight: .medium)
+                    Rectangle().fill(Theme.hairline).frame(height: 1)
+                    HStack(spacing: 8) {
+                        Button {
+                            showMissionInfo = false
+                            send(Missions.canvasRequest(mission))
+                        } label: {
+                            Label(canvas == nil ? "Draw blueprint canvas" : "Refresh blueprint",
+                                  systemImage: "arrow.triangle.2.circlepath")
+                        }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
+
+                        if AgentOpener.canOpen(mate: mateLink, fallbackLink: chat.snapshot?.link) {
+                            Button {
+                                showMissionInfo = false
+                                let fallback = chat.snapshot?.link
+                                Task { @MainActor in _ = await AgentOpener.open(mate: mateLink, fallbackLink: fallback, store: store) }
+                            } label: {
+                                AgentOpenLabel(runtime: mateLink.effectiveRuntime)
+                            }
+                            .buttonStyle(ActionButtonStyle(tier: .secondary))
+                        }
                     }
-                    .buttonStyle(CardButtonStyle())
                 }
                 .padding(12)
-                .frame(width: 340, alignment: .leading)
+                .frame(width: 360, alignment: .leading)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 7)
+        .padding(.horizontal, 12)
+        .frame(minHeight: DS.BarHeight.telemetryStrip(scale: textScale))
         .background(Theme.column.opacity(0.65))
     }
 
@@ -658,13 +692,13 @@ private struct MissionBlueprintPane: View {
         } label: {
             HStack(spacing: 3) {
                 Text(d.tag)
-                Image(systemName: "checkmark").font(.system(size: 8, weight: .bold))
+                Image(systemName: "checkmark").dsFont(.micro, weight: .bold)
             }
-            .uiFont(size: 10, weight: .bold, design: .monospaced)
+            .dsFont(.mono, weight: .semibold)
             .foregroundStyle(Theme.green)
-            .padding(.horizontal, 6).padding(.vertical, 2.5)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Theme.green.opacity(0.13)))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.green.opacity(0.35), lineWidth: 0.75))
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.green.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.green.opacity(0.32), lineWidth: 0.75))
         }
         .buttonStyle(.plain)
         .help("\(d.tag): \(d.answer)")
@@ -673,11 +707,17 @@ private struct MissionBlueprintPane: View {
             set: { if !$0 { inspectedDecision = nil } }
         ), arrowEdge: .bottom) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("\(d.tag)  ·  LOCKED DECISION")
-                    .uiFont(size: 9.5, weight: .bold, design: .monospaced).foregroundStyle(Theme.green)
-                Text(d.question).uiFont(size: 11.5, weight: .medium).foregroundStyle(Theme.textDim)
+                Text("\(d.tag) · LOCKED DECISION")
+                    .dsFont(.micro)
+                    .tracking(0.5)
+                    .foregroundStyle(Theme.green)
+                Text(d.question)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textDim)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(d.answer).uiFont(size: 12.5, weight: .semibold).foregroundStyle(Theme.text)
+                Text(d.answer)
+                    .dsFont(.body, weight: .semibold)
+                    .foregroundStyle(Theme.text)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -691,31 +731,46 @@ private struct MissionBlueprintPane: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("GOAL").uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
-                    Text(mission.goal).uiFont(size: 14, weight: .semibold).foregroundStyle(Theme.text)
+                    Text("GOAL")
+                        .dsFont(.micro)
+                        .tracking(0.5)
+                        .foregroundStyle(Theme.textFaint)
+                    Text(mission.goal)
+                        .dsFont(.title)
+                        .foregroundStyle(Theme.text)
                         .textSelection(.enabled)
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
 
                 if !mission.decisions.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("LOCKED DECISIONS").uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
+                        Text("LOCKED DECISIONS")
+                            .dsFont(.micro)
+                            .tracking(0.5)
+                            .foregroundStyle(Theme.textFaint)
                         ForEach(mission.decisions) { d in
                             VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
-                                    Text(d.tag).uiFont(size: 10, weight: .bold, design: .monospaced).foregroundStyle(Theme.green)
-                                    Text(d.question).uiFont(size: 11).foregroundStyle(Theme.textDim).lineLimit(1)
+                                    Text(d.tag)
+                                        .dsFont(.mono, weight: .semibold)
+                                        .foregroundStyle(Theme.green)
+                                    Text(d.question)
+                                        .dsFont(.meta)
+                                        .foregroundStyle(Theme.textDim)
+                                        .lineLimit(1)
                                 }
-                                Text(d.answer).uiFont(size: 12.5, weight: .medium).foregroundStyle(Theme.text)
+                                Text(d.answer)
+                                    .dsFont(.body, weight: .medium)
+                                    .foregroundStyle(Theme.text)
                                     .textSelection(.enabled)
                             }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
-                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                            .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card))
+                            .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
                         }
                     }
                 }
@@ -723,22 +778,22 @@ private struct MissionBlueprintPane: View {
                 if let r = mission.review, mission.hasCompletedReviewForCurrentRevision || r.effectiveVerdict == .blocked {
                     MissionFiveLensReviewView(review: r, planRevision: mission.planRevision, missionID: mission.id)
                         .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
                 }
 
                 if !mission.allScoping.isEmpty {
                     MissionScopingStrip(scoping: mission.allScoping)
                         .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
                 }
 
                 if !mission.allAcceptance.isEmpty {
                     MissionAcceptanceChecklist(items: mission.allAcceptance, staleDiffsByACID: staleACDiffs)
                         .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                        .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
                 }
 
                 if !mission.stages.isEmpty {
@@ -746,8 +801,10 @@ private struct MissionBlueprintPane: View {
                     let showDAG = Missions.hasDAGMetadata(mission)
                     let showParallel = Missions.hasParallelWaves(mission)
                     VStack(alignment: .leading, spacing: showParallel ? 10 : 6) {
-                        Text(showParallel ? "STAGES  ·  \(groups.count) WAVES" : "STAGES")
-                            .uiFont(size: 9.5, weight: .bold).foregroundStyle(Theme.textFaint)
+                        Text(showParallel ? "STAGES · \(groups.count) WAVES" : "STAGES")
+                            .dsFont(.micro)
+                            .tracking(0.5)
+                            .foregroundStyle(Theme.textFaint)
                         ForEach(groups, id: \.wave) { group in
                             VStack(alignment: .leading, spacing: 6) {
                                 if showParallel {
@@ -759,9 +816,13 @@ private struct MissionBlueprintPane: View {
                                     VStack(alignment: .leading, spacing: 4) {
                                         HStack(spacing: 8) {
                                             if showDAG { StageWavePill(wave: group.wave) }
-                                            Text(Mission.stageTag(idx)).uiFont(size: 10, weight: .bold, design: .monospaced)
-                                                .foregroundStyle(Theme.accent).frame(width: 24, alignment: .leading)
-                                            Text(st.title).uiFont(size: 12).foregroundStyle(Theme.text)
+                                            Text(Mission.stageTag(idx))
+                                                .dsFont(.mono, weight: .semibold)
+                                                .foregroundStyle(Theme.textDim)
+                                                .frame(width: 24, alignment: .leading)
+                                            Text(st.title)
+                                                .dsFont(.body)
+                                                .foregroundStyle(Theme.text)
                                             Spacer(minLength: 4)
                                             if let size = st.size, !size.isEmpty {
                                                 StageSizeChip(size: size)
@@ -777,7 +838,8 @@ private struct MissionBlueprintPane: View {
                                     }
                                     .padding(.horizontal, 10).padding(.vertical, 7)
                                     .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RoundedRectangle(cornerRadius: 8).fill(Theme.card))
+                                    .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card))
+                                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
                                 }
                             }
                         }
@@ -786,20 +848,22 @@ private struct MissionBlueprintPane: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("No visual blueprint canvas yet")
-                        .uiFont(size: 12.5, weight: .semibold).foregroundStyle(Theme.text)
+                        .dsFont(.body, weight: .semibold)
+                        .foregroundStyle(Theme.text)
                     Text("Ask the mission mate to publish a live HTML diagram of the system boundary, decisions, and stages here.")
-                        .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.textDim)
                     Button {
                         send(Missions.canvasRequest(mission))
                     } label: {
                         Label("Draw Blueprint Canvas", systemImage: "rectangle.badge.plus")
                     }
-                    .buttonStyle(CardButtonStyle(prominent: true))
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card.opacity(0.6)))
-                .overlay(RoundedRectangle(cornerRadius: 10)
+                .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card.opacity(0.6)))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg)
                     .strokeBorder(Theme.hairlineStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
             }
             .padding(18)
@@ -820,24 +884,24 @@ private struct MissionCaughtUpCard: View {
             HStack(spacing: 8) {
                 AgentClaw(working: chat.isActive, color: chat.isActive ? Theme.working : Theme.green, size: 15)
                 Text(chat.isActive ? "Mate is updating the plan…" : "All caught up on decisions")
-                    .uiFont(size: 12.5, weight: .semibold)
+                    .dsFont(.body, weight: .semibold)
                     .foregroundStyle(Theme.text)
             }
             Text(chat.isActive
                  ? "The mission mate is incorporating your locked decisions and preparing the next question or blueprint update."
                  : "No open decisions right now. Use the chat below to steer the mate or add constraints.")
-                .uiFont(size: 11.5)
+                .dsFont(.meta)
                 .foregroundStyle(Theme.textDim)
                 .fixedSize(horizontal: false, vertical: true)
             if !hasCanvas {
                 Button("Draw blueprint canvas", action: requestCanvas)
-                    .buttonStyle(CardButtonStyle())
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Theme.card))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairlineStrong, lineWidth: 0.75))
+        .background(RoundedRectangle(cornerRadius: DS.Radius.lg).fill(Theme.card))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
     }
 }
 
@@ -854,7 +918,7 @@ struct WorkbenchDivider: View {
 
     var body: some View {
         Rectangle()
-            .fill(hovering || dragStartWidth != nil ? Theme.accent.opacity(0.6) : Theme.hairlineStrong)
+            .fill(hovering || dragStartWidth != nil ? Theme.selectionBorder : Theme.hairlineStrong)
             .frame(width: 1)
             .overlay {
                 Color.clear

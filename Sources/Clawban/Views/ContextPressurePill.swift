@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Subtle context-pressure pill shown in the Captain Panel and Shipping Yard headers once a coordinator reaches
-/// elevated (>= 65%, amber) or high (>= 80%, red) context usage. Hidden while healthy.
+/// Subtle context-pressure pill shown in the Captain Panel, Shipping Yard, and Mission Workbench headers once a
+/// coordinator reaches elevated (>= 65%, amber) or high (>= 80%, red) context usage. Hidden while healthy.
 /// Clicking opens the digest-check popover with a one-click manual **Recycle with Digest** action (D5: never auto-recycles).
 struct ContextPressurePill: View {
     @Environment(AppStore.self) private var store
@@ -20,22 +20,30 @@ struct ContextPressurePill: View {
     var body: some View {
         Group {
             if let health, (!health.isHealthy || showing) {
-                let tint: Color = health.level == .high ? Theme.red : (health.level == .elevated ? Theme.amber : Theme.green)
+                let fillTint: Color = health.level == .high ? Theme.red : (health.level == .elevated ? Theme.amber : Theme.green)
+                let textTint: Color = health.level == .high ? Theme.redText : (health.level == .elevated ? Theme.amberText : Theme.green)
                 let symbol: String = health.level == .high
                     ? "gauge.with.dots.needle.100percent"
                     : (health.level == .elevated ? "gauge.with.dots.needle.67percent" : "checkmark.circle.fill")
                 Button { showing.toggle() } label: {
                     HStack(spacing: 4) {
                         Image(systemName: symbol)
-                            .uiFont(size: 9.5, weight: .semibold)
+                            .dsFont(.micro)
                         Text(health.pillLabel)
-                            .uiFont(size: 10.5, weight: .semibold)
-                            .monospacedDigit()
+                            .uiFont(size: DS.TypeRole.micro.pointSize, weight: DS.TypeRole.micro.defaultWeight, design: .monospaced) { $0.monospacedDigit() }
                             .lineLimit(1)
                     }
-                    .foregroundStyle(tint)
-                    .padding(.horizontal, 7).padding(.vertical, 2.5)
-                    .background(tint.opacity(0.16), in: Capsule())
+                    .foregroundStyle(textTint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        fillTint.opacity(Theme.isDark ? 0.12 : 0.10),
+                        in: RoundedRectangle(cornerRadius: DS.Radius.sm)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.Radius.sm)
+                            .strokeBorder(fillTint.opacity(0.35), lineWidth: 0.75)
+                    )
                     .fixedSize()
                 }
                 .buttonStyle(.plain)
@@ -91,45 +99,47 @@ private struct ContextRecyclePopover: View {
     }
 
     var body: some View {
-        let tint: Color = health.level == .high ? Theme.red : (health.level == .elevated ? Theme.amber : Theme.green)
+        let fillTint: Color = health.level == .high ? Theme.red : (health.level == .elevated ? Theme.amber : Theme.green)
+        let textTint: Color = health.level == .high ? Theme.redText : (health.level == .elevated ? Theme.amberText : Theme.green)
         VStack(alignment: .leading, spacing: 11) {
             // Header row
             HStack(spacing: 8) {
                 Image(systemName: health.level == .high ? "gauge.with.dots.needle.100percent" : "gauge.with.dots.needle.67percent")
-                    .uiFont(size: 13, weight: .semibold)
-                    .foregroundStyle(tint)
+                    .dsFont(.title)
+                    .foregroundStyle(textTint)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Context pressure · \(health.pillLabel)")
-                        .uiFont(size: 12.5, weight: .semibold)
+                        .dsFont(.body, weight: .semibold)
                         .foregroundStyle(Theme.text)
                     Text("\(health.compactRatioLabel) · \(health.isApproximate ? "post-compaction estimate" : "exact token usage")")
-                        .uiFont(size: 10.5)
+                        .dsFont(.mono)
                         .foregroundStyle(Theme.textDim)
-                        .monospacedDigit()
                 }
                 Spacer(minLength: 4)
                 Text(health.level.label.uppercased())
-                    .uiFont(size: 9.5, weight: .bold)
-                    .foregroundStyle(tint)
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(tint.opacity(0.16), in: Capsule())
+                    .dsFont(.micro, weight: .bold)
+                    .foregroundStyle(textTint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(fillTint.opacity(Theme.isDark ? 0.14 : 0.11), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(fillTint.opacity(0.35), lineWidth: 0.75))
             }
 
-            Divider()
+            Rectangle().fill(Theme.hairline).frame(height: 1)
 
             // Session-bound handoff digest status
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Image(systemName: digestStatus.isFresh ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                        .uiFont(size: 11.5)
-                        .foregroundStyle(digestStatus.isFresh ? Theme.green : Theme.amber)
+                        .dsFont(.meta, weight: .semibold)
+                        .foregroundStyle(digestStatus.isFresh ? Theme.green : Theme.amberText)
                     Text(digestStatus.isFresh ? "Session-bound handoff digest ready" : "Handoff digest check")
-                        .uiFont(size: 11.5, weight: .semibold)
+                        .dsFont(.meta, weight: .semibold)
                         .foregroundStyle(Theme.text)
                 }
 
                 Text(digestStatus.humanSummary)
-                    .uiFont(size: 11)
+                    .dsFont(.meta)
                     .foregroundStyle(Theme.textDim)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -140,13 +150,12 @@ private struct ContextRecyclePopover: View {
                                 .foregroundStyle(Theme.textFaint)
                             Text("\(Self.relativeTime(prov.writtenAt, now: agents.now())) (\(prov.writtenAt.formatted(date: .omitted, time: .shortened)))")
                                 .foregroundStyle(Theme.text)
-                                .monospacedDigit()
                         }
                         HStack(spacing: 4) {
                             Text("Session:")
                                 .foregroundStyle(Theme.textFaint)
                             Text(prov.sessionID)
-                                .foregroundStyle(prov.sessionID == liveLink.threadID ? Theme.green : Theme.amber)
+                                .foregroundStyle(prov.sessionID == liveLink.threadID ? Theme.green : Theme.amberText)
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
@@ -159,10 +168,11 @@ private struct ContextRecyclePopover: View {
                                 .truncationMode(.middle)
                         }
                     }
-                    .uiFont(size: 10.5)
+                    .dsFont(.mono)
                     .padding(8)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(Theme.cardHover.opacity(0.65)))
+                    .background(RoundedRectangle(cornerRadius: DS.Radius.md).fill(Theme.canvas))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
                 }
             }
 
@@ -170,11 +180,11 @@ private struct ContextRecyclePopover: View {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
                     Text("Waiting for fresh digest…")
-                        .uiFont(size: 11, weight: .medium)
-                        .foregroundStyle(Theme.amber)
+                        .dsFont(.meta, weight: .medium)
+                        .foregroundStyle(Theme.amberText)
                     if let sent = promptSentAt {
                         Text("prompted \(Self.relativeTime(sent, now: agents.now()))")
-                            .uiFont(size: 10)
+                            .dsFont(.micro, tabular: true)
                             .foregroundStyle(Theme.textFaint)
                     }
                 }
@@ -183,10 +193,10 @@ private struct ContextRecyclePopover: View {
             if let recycledNotice {
                 HStack(spacing: 6) {
                     Image(systemName: "checkmark.circle.fill")
-                        .uiFont(size: 11)
+                        .dsFont(.meta)
                         .foregroundStyle(Theme.green)
                     Text(recycledNotice)
-                        .uiFont(size: 11)
+                        .dsFont(.meta)
                         .foregroundStyle(Theme.green)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -194,8 +204,8 @@ private struct ContextRecyclePopover: View {
 
             if let errorMessage {
                 Text(errorMessage)
-                    .uiFont(size: 11)
-                    .foregroundStyle(Theme.red)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.redText)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
@@ -209,22 +219,21 @@ private struct ContextRecyclePopover: View {
                             ProgressView().controlSize(.mini)
                         } else {
                             Image(systemName: "arrow.triangle.2.circlepath")
-                                .uiFont(size: 10.5, weight: .semibold)
+                                .dsFont(.micro)
                         }
                         Text(isRecycling ? "Recycling…" : (waitingForDigest ? "Waiting for fresh digest…" : "Recycle with Digest"))
                     }
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(digestStatus.isFresh ? Theme.accent : Theme.amber)
+                .buttonStyle(ActionButtonStyle(tier: .primary, tint: digestStatus.isFresh ? Theme.accent : Theme.amber))
                 .disabled(isRecycling)
                 .accessibilityIdentifier("recycle-with-digest-button")
 
                 Button("Re-check") {
                     refreshDigestStatus()
                 }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
                 .disabled(isRecycling)
             }
-            .controlSize(.small)
         }
         .padding(14)
         .frame(width: 390, alignment: .leading)

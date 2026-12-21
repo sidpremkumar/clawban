@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// The obligations health pill in the captain panel's and the Shipping Yard's header: shows only while the board's
-/// coordinators are owed something (`CoordinatorObligations`): events that never reached a thread, inbox items the
-/// captain hasn't triaged. Click it for the list, with Retry outbox and Re-send
-/// inbox digest. It only shows; it never posts a notification.
+/// The obligations health pill in the captain panel's, Shipping Yard's, and Mission Workbench's headers: shows only
+/// while the board's coordinators are owed something (`CoordinatorObligations`): events that never reached a thread,
+/// inbox items the captain hasn't triaged. Click it for the list, with Retry outbox and Re-send inbox digest.
+/// It only shows; it never posts a notification.
 struct ObligationsPill: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
@@ -16,17 +16,28 @@ struct ObligationsPill: View {
         let open = agents.obligationsByBoard[boardID] ?? []
         return Group {
             if !open.isEmpty || showing {
-                let tint = open.contains(where: \.isDeadLetter) ? Theme.red : Theme.amber
+                let isCritical = open.contains(where: \.isDeadLetter)
+                let fillTint: Color = open.isEmpty ? Theme.green : (isCritical ? Theme.red : Theme.amber)
+                let textTint: Color = open.isEmpty ? Theme.green : (isCritical ? Theme.redText : Theme.amberText)
                 Button { showing.toggle() } label: {
                     HStack(spacing: 4) {
                         Image(systemName: open.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                            .uiFont(size: 9, weight: .semibold)
+                            .dsFont(.micro)
                         Text(open.isEmpty ? "all clear" : CoordinatorObligations.summary(open))
-                            .uiFont(size: 10.5, weight: .semibold).lineLimit(1)
+                            .uiFont(size: DS.TypeRole.micro.pointSize, weight: DS.TypeRole.micro.defaultWeight, design: .monospaced) { $0.monospacedDigit() }
+                            .lineLimit(1)
                     }
-                    .foregroundStyle(open.isEmpty ? Theme.green : tint)
-                    .padding(.horizontal, 7).padding(.vertical, 2.5)
-                    .background((open.isEmpty ? Theme.green : tint).opacity(0.16), in: Capsule())
+                    .foregroundStyle(textTint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        fillTint.opacity(Theme.isDark ? 0.12 : 0.10),
+                        in: RoundedRectangle(cornerRadius: DS.Radius.sm)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.Radius.sm)
+                            .strokeBorder(fillTint.opacity(0.35), lineWidth: 0.75)
+                    )
                     .fixedSize()
                 }
                 .buttonStyle(.plain)
@@ -59,27 +70,37 @@ private struct ObligationsPopover: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(obligations.isEmpty ? "Nothing is owed" : "Open obligations")
-                .uiFont(size: 12.5, weight: .semibold).foregroundStyle(Theme.text)
+                .dsFont(.body, weight: .semibold)
+                .foregroundStyle(Theme.text)
             if obligations.isEmpty {
                 Text("Every event reached its thread and the captain has triaged the inbox.")
-                    .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textDim)
             }
             ForEach(obligations) { o in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: symbol(o)).uiFont(size: 11)
-                        .foregroundStyle(o.isDeadLetter ? Theme.red : Theme.amber)
+                    Image(systemName: symbol(o))
+                        .dsFont(.meta)
+                        .foregroundStyle(o.isDeadLetter ? Theme.redText : Theme.amberText)
                         .frame(width: 14)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(o.title).uiFont(size: 12).foregroundStyle(Theme.text)
+                        Text(o.title)
+                            .dsFont(.body, weight: .medium)
+                            .foregroundStyle(Theme.text)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(o.detail).uiFont(size: 11).foregroundStyle(Theme.textDim)
+                        Text(o.detail)
+                            .dsFont(.meta)
+                            .foregroundStyle(Theme.textDim)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .accessibilityElement(children: .combine)
             }
             if let error {
-                Text(error).uiFont(size: 11).foregroundStyle(Theme.red).fixedSize(horizontal: false, vertical: true)
+                Text(error)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.redText)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if hasDeadLetters || hasUntriaged {
                 HStack(spacing: 8) {
@@ -88,6 +109,7 @@ private struct ObligationsPopover: View {
                             error = nil
                             agents.retryDeadLetters(boardID: boardID)
                         }
+                        .buttonStyle(ActionButtonStyle(tier: .primary))
                         .help("Send the undelivered events again, with a fresh set of attempts")
                     }
                     if hasUntriaged {
@@ -99,15 +121,16 @@ private struct ObligationsPopover: View {
                                 resending = false
                             }
                         }
+                        .buttonStyle(ActionButtonStyle(tier: hasDeadLetters ? .secondary : .primary))
                         .disabled(resending)
                         .help("Send the captain the items it hasn't triaged again. You are still only notified once it has reviewed them.")
                     }
                 }
-                .controlSize(.small)
             }
         }
         .padding(14)
         .frame(width: 380, alignment: .leading)
+        .background(Theme.card)
     }
 
     private func symbol(_ o: CoordinatorObligations.Obligation) -> String {

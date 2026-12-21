@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Clawban
 
@@ -77,5 +79,28 @@ final class ShippingYardTests: XCTestCase {
         // The chat on show is never hidden.
         XCTAssertTrue(ShippingYard.isSectionOpen("Running", toggled: [], holdsSelection: true))
         XCTAssertTrue(ShippingYard.isSectionOpen("Your Turn", toggled: ["Your Turn"], holdsSelection: true))
+    }
+
+    func testPublicInitSignaturesAndLayoutSmoke() throws {
+        let store = store()
+        let agents = AgentMonitor(store: store)
+        var b = Board(name: "Yard", columns: Board.projectColumns())
+        b.mate = MateLink(threadID: "mate-yard")
+        b.missions = [mission("Rollout", .planning, questions: 1)]
+        let saved = store.addBoard(b)
+
+        let root = UIZoomContainer {
+            VStack(spacing: 0) {
+                ShippingYardToolbarLabel(board: saved, isOpen: false)
+                ShippingYardView(board: saved)
+            }
+            .environment(store)
+            .environment(agents)
+            .frame(width: 1000, height: 640)
+        }
+        let host = NSHostingView(rootView: root)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(host.fittingSize.width, 0)
+        XCTAssertGreaterThan(host.fittingSize.height, 0)
     }
 }
