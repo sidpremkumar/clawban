@@ -56,4 +56,33 @@ final class MateDebugTests: XCTestCase {
         XCTAssertEqual(MateDebug.clip("a\nb", 10), "a ⏎ b")
         XCTAssertEqual(MateDebug.clip(String(repeating: "x", count: 30), 5), "xxxxx…")
     }
+
+    func testReportListsObligationsAndDeadLetterCounts() {
+        var board = Board(name: "Infra", columns: [])
+        board.mate = MateLink(threadID: "m-1")
+        board.minion = MateLink(threadID: "n-1")
+        let now = Date()
+        board.inbox = [InboxItem(kind: .decision, summary: "Which DB?", detail: "x",
+                                 createdAt: now.addingTimeInterval(-1300), digestedAt: now.addingTimeInterval(-1200))]
+        var box = CoordinatorOutbox()
+        box.addDeadLetter(threadID: "n-1", lines: ["a", "b"], error: "connection refused", failedAt: now.addingTimeInterval(-300))
+        box.addDeadLetter(threadID: "other-board", lines: ["c"], error: "x", failedAt: now)
+        let text = MateDebug.report(board: board, chatItems: [], context: .init(
+            now: now, t3Reachable: false, canMessage: true, lastDigestCheck: nil, lastDigestAttempt: nil,
+            mateRun: nil, minionRun: nil, deadLetters: box.deadLetters))
+        XCTAssertTrue(text.contains("obligations (2 open, 1 dead-lettered batch, 2 undelivered events):"), text)
+        XCTAssertTrue(text.contains("- 2 events never reached the minion · Failed 5 sends: connection refused · since 5m ago"), text)
+        XCTAssertTrue(text.contains("- Decision awaits captain triage: Which DB? · Sent to the captain 20m ago, not triaged"), text)
+        XCTAssertTrue(text.contains("dead letter → minion (n-1): 2 lines · 5 attempts · last failed 5m ago"), text)
+        XCTAssertFalse(text.contains("other-board"), text)
+    }
+
+    func testReportSaysWhenNothingIsOwed() {
+        var board = Board(name: "Infra", columns: [])
+        board.mate = MateLink(threadID: "m-1")
+        let text = MateDebug.report(board: board, chatItems: [], context: .init(
+            now: Date(), t3Reachable: true, canMessage: true, lastDigestCheck: nil, lastDigestAttempt: nil,
+            mateRun: nil, minionRun: nil))
+        XCTAssertTrue(text.contains("obligations (0 open, 0 dead-lettered batches, 0 undelivered events):\n- none"), text)
+    }
 }

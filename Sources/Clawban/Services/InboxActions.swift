@@ -145,11 +145,15 @@ enum InboxActions {
 
     /// What the captain hears when items come in and it's quiet: one line each with its id. It settles what it can
     /// and tells the user in a line or two about the rest.
-    static func digestMessage(_ items: [InboxItem], withdrawn: [InboxItem] = [], boardID: UUID, cards: [Card]) -> String {
+    /// `resend`: the user asked to send it again (the obligations pill's Re-send inbox digest); the items aren't new.
+    static func digestMessage(_ items: [InboxItem], withdrawn: [InboxItem] = [], boardID: UUID, cards: [Card],
+                              resend: Bool = false) -> String {
         var parts: [String] = []
         if !items.isEmpty {
             let count = items.count == 1 ? "1 new item" : "\(items.count) new items"
-            parts.append("[Clawban] Inbox triage: \(count) from the minion.\n" + itemLines(items, cards: cards).joined(separator: "\n")
+            let waiting = items.count == 1 ? "1 item still waits" : "\(items.count) items still wait"
+            let head = resend ? "\(waiting) for your triage (sent again; you may have seen some)." : "\(count) from the minion."
+            parts.append("[Clawban] Inbox triage: \(head)\n" + itemLines(items, cards: cards).joined(separator: "\n")
                          + "\n\n" + MateSession.inboxTriage(inboxLink: DeepLink.inbox(boardID).string))
         }
         if !withdrawn.isEmpty {

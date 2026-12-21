@@ -192,6 +192,38 @@ final class MissionTests: XCTestCase {
         XCTAssertEqual(store.board(b.id)?.allMissions[0].questions.count, Missions.pendingQuestionLimit)
     }
 
+    func testUpdateSetsValidatesAndClearsTheMissionsBaseBranch() async throws {
+        let (store, b, r) = setup()
+        _ = await r.call(name: "clawban_start_mission", arguments: ["goal": "Saved trails work offline"], context: mate)
+        func base() -> String? { store.board(b.id)?.allMissions.first?.baseBranch }
+        XCTAssertNil(base())
+
+        let set = await r.call(name: "clawban_update_mission", arguments: ["base_branch": " feat/offline-trails "], context: mate)
+        XCTAssertFalse(set.isError, set.text)
+        XCTAssertEqual(base(), "feat/offline-trails")
+        let read = await r.call(name: "clawban_update_mission", arguments: [:], context: mate)
+        XCTAssertTrue(read.text.contains("feat/offline-trails"), read.text)
+
+        for bad in ["--upload-pack=x", "a b", "feat/..x"] {
+            let res = await r.call(name: "clawban_update_mission", arguments: ["base_branch": bad], context: mate)
+            XCTAssertTrue(res.isError, "\(bad) must be refused")
+            XCTAssertEqual(base(), "feat/offline-trails", "A refused name changes nothing")
+        }
+
+        let cleared = await r.call(name: "clawban_update_mission", arguments: ["base_branch": ""], context: mate)
+        XCTAssertFalse(cleared.isError, cleared.text)
+        XCTAssertNil(base())
+    }
+
+    func testAMissionSavedBeforeBaseBranchStillDecodesAndTheFieldRoundTrips() throws {
+        let old = try JSONDecoder().decode(Mission.self, from: Data(#"{"title":"Offline","goal":"Works offline"}"#.utf8))
+        XCTAssertNil(old.baseBranch)
+        var m = old
+        m.baseBranch = "feat/x"
+        let back = try JSONDecoder().decode(Mission.self, from: JSONEncoder().encode(m))
+        XCTAssertEqual(back.baseBranch, "feat/x")
+    }
+
     func testUpdateKeepsNotesDefaultsAndCards() async throws {
         let (store, b, r) = setup()
         _ = await r.call(name: "clawban_start_mission", arguments: ["goal": "Saved trails work offline"], context: mate)

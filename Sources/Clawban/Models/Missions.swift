@@ -197,6 +197,9 @@ struct Mission: Codable, Hashable, Identifiable {
     /// When Clawban asked the minion (or captain) to run the checks; nil until the request has been sent, so a failed send
     /// is tried again. Cleared by Run checks again.
     var checkRequestedAt: Date?
+    /// The branch this mission's cards start their worktrees from, in place of the board's base branch; nil uses the
+    /// board's. A mission that lands staged PRs on an integration branch sets it to that branch.
+    var baseBranch: String?
     /// The Linear milestone this mission mirrors, once made (see `MissionLinear`).
     var linear: MissionLinear?
     /// Mirror the mission to a Linear milestone (on a Linear board with a project). Opt in: off until the user turns it
@@ -286,6 +289,7 @@ extension Mission {
         reviewRequestedAt = try c.decodeIfPresent(Date.self, forKey: .reviewRequestedAt)
         checks = try c.decodeIfPresent([MissionCheck].self, forKey: .checks) ?? []
         checkRequestedAt = try c.decodeIfPresent(Date.self, forKey: .checkRequestedAt)
+        baseBranch = try c.decodeIfPresent(String.self, forKey: .baseBranch)
         linear = try c.decodeIfPresent(MissionLinear.self, forKey: .linear)
         syncToLinear = try c.decodeIfPresent(Bool.self, forKey: .syncToLinear) ?? false
         linearNote = try c.decodeIfPresent(String.self, forKey: .linearNote)

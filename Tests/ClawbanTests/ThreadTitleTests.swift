@@ -110,6 +110,34 @@ final class ThreadTitleTests: XCTestCase {
         XCTAssertEqual(t3.starts.map(\.model), [boards, given])
     }
 
+    // MARK: Base branch
+
+    func testStartAgentStartsFromTheMissionsBaseBranchElseTheBoards() async throws {
+        let (store, monitor, t3, _, board) = setUp(token: true)
+        monitor.isGitRepo = { _ in true }
+        var staged = Mission(title: "Learnings", goal: "Land staged PRs on one branch")
+        staged.baseBranch = "feat/agentic-workflow-learnings"
+        let plain = Mission(title: "Other", goal: "No branch of its own")
+        store.updateMissions(boardID: board.id) { $0 += [staged, plain] }
+        func card(_ title: String, mission: UUID?) throws -> Card {
+            var c = try XCTUnwrap(store.addCard(title: title, boardID: board.id, columnID: board.columns[0].id))
+            c.missionID = mission
+            store.updateCard(c)
+            return c
+        }
+        let inStaged = try card("S2", mission: staged.id)
+        let inPlain = try card("Other work", mission: plain.id)
+        let loose = try card("No mission", mission: nil)
+        for c in [inStaged, inPlain, loose] { await monitor.startAgent(cardID: c.id, useWorktree: true) }
+        XCTAssertEqual(t3.starts.map(\.baseBranch), ["feat/agentic-workflow-learnings", project.baseBranch, project.baseBranch])
+        XCTAssertNotEqual(project.baseBranch, "feat/agentic-workflow-learnings")
+
+        // Without a worktree no base branch is passed, whatever the mission says.
+        let noTree = try card("In place", mission: staged.id)
+        await monitor.startAgent(cardID: noTree.id, useWorktree: false)
+        XCTAssertNil(t3.starts.last?.baseBranch)
+    }
+
     // MARK: Taken branches
 
     func testStartAgentTakesTheNextBranchNameWhenItsOwnIsTaken() async throws {

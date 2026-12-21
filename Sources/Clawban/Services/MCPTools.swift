@@ -863,6 +863,8 @@ final class ToolRouter {
                   "goal": str("A corrected goal."),
                   "title": str("A corrected short name."),
                   "notes": str("Your notes on where the mission stands, for resuming after a switch."),
+                  "base_branch": str("The branch this mission's cards start their worktrees from, in place of the board's "
+                                     + "base branch (e.g. an integration branch the staged PRs land on). Empty clears it."),
                   "agent_defaults": ["type": "array", "items": ["type": "string"]],
                   "add_cards": ["type": "array", "items": ["type": "string"], "description": "Card ids, Linear identifiers or titles."],
                   "remove_cards": ["type": "array", "items": ["type": "string"]],
@@ -3376,6 +3378,7 @@ final class ToolRouter {
         var d: [String: Any] = ["id": m.id.uuidString, "title": m.title, "goal": m.goal, "phase": m.phase.rawValue,
                                 "autonomy": m.autonomy.rawValue, "link": DeepLink.mission(m.id).string]
         if let milestone = m.milestone { d["milestone"] = milestone }
+        if let base = m.baseBranch { d["base_branch"] = base }
         if let notes = m.notes { d["notes"] = notes }
         if let canvas = m.canvasID { d["canvas"] = canvas }
         d["decisions"] = m.decisions.map { ["id": $0.tag, "question": $0.question, "answer": $0.answer] }
@@ -3545,7 +3548,13 @@ final class ToolRouter {
             }
             continueTo = i
         }
+        // nil: not given. Empty: clear it, so the mission's cards start from the board's base branch again.
+        let baseBranch = text("base_branch")
+        if let baseBranch, !baseBranch.isEmpty, !WorktreeManager.isValidRef(baseBranch) {
+            throw ToolError("\"\(baseBranch)\" isn't a valid branch name for base_branch.")
+        }
         let changes = args["goal"] != nil || args["title"] != nil || args["notes"] != nil || args["agent_defaults"] != nil
+            || baseBranch != nil
             || !attach.isEmpty || !detach.isEmpty || !decided.isEmpty || continueTo != nil
         guard changes else { return result("Mission \"\(m.title)\".", infoWithBuild(m, board: b)) }
         var made: [MissionDecision] = []
@@ -3555,6 +3564,7 @@ final class ToolRouter {
             if let t = text("title"), !t.isEmpty { list[i].title = t }
             if let n = text("notes") { list[i].notes = n.isEmpty ? nil : String(n.prefix(4000)) }
             if let d = strings("agent_defaults") { list[i].agentDefaults = Array(d.prefix(30)) }
+            if let baseBranch { list[i].baseBranch = baseBranch.isEmpty ? nil : baseBranch }
             for (id, answer) in decided {
                 if let d = list[i].answer(id, with: answer) { made.append(d) }
             }

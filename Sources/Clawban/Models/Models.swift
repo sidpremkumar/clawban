@@ -495,6 +495,13 @@ struct Board: Codable, Identifiable, Hashable {
         guard let id, let m = allMissions.first(where: { $0.id == id }) else { return mate }
         return mateLink(for: m)
     }
+    /// The branch `card`'s worktree starts from when its mission names one (`Mission.baseBranch`); nil means the
+    /// board's or workspace's base branch.
+    func missionBaseBranch(forCard card: Card) -> String? {
+        guard let id = card.missionID, let m = allMissions.first(where: { $0.id == id }),
+              let branch = m.baseBranch?.trimmingCharacters(in: .whitespacesAndNewlines), !branch.isEmpty else { return nil }
+        return branch
+    }
     /// The own mate of the open mission `card` belongs to, when it has one (not settled).
     func missionMate(forCard card: Card) -> MateLink? {
         guard let id = card.missionID, let m = allMissions.first(where: { $0.id == id }), m.isOpen,

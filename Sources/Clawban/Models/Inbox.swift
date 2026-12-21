@@ -56,6 +56,9 @@ struct InboxItem: Codable, Identifiable, Hashable {
     var resolution: String?
     /// When it went out in an `[Clawban] Inbox triage` digest (or busy note) to the captain.
     var digestedAt: Date?
+    /// When Clawban sent it to the captain again on its own, because the captain's run failed after it got it.
+    /// Set once and never cleared: an item is sent again automatically at most one time.
+    var autoResentAt: Date?
     /// When the captain finished a clean run after receiving this item and left it open for the user.
     /// Nil while the item hasn't reached the captain yet or the captain is still working on it.
     var reviewedAt: Date?
@@ -77,7 +80,7 @@ struct InboxItem: Codable, Identifiable, Hashable {
 
     enum CodingKeys: String, CodingKey {
         case id, kind, summary, detail, cardID, html, options, pick, createdAt, resolvedAt, resolution
-        case digestedAt, reviewedAt, notifiedAt, discussedAt, userSpokeAt, withdrawnUnheardAt
+        case digestedAt, autoResentAt, reviewedAt, notifiedAt, discussedAt, userSpokeAt, withdrawnUnheardAt
     }
 
     init(
@@ -93,6 +96,7 @@ struct InboxItem: Codable, Identifiable, Hashable {
         resolvedAt: Date? = nil,
         resolution: String? = nil,
         digestedAt: Date? = nil,
+        autoResentAt: Date? = nil,
         reviewedAt: Date? = nil,
         notifiedAt: Date? = nil,
         discussedAt: Date? = nil,
@@ -111,6 +115,7 @@ struct InboxItem: Codable, Identifiable, Hashable {
         self.resolvedAt = resolvedAt
         self.resolution = resolution
         self.digestedAt = digestedAt
+        self.autoResentAt = autoResentAt
         self.reviewedAt = reviewedAt
         self.notifiedAt = notifiedAt
         self.discussedAt = discussedAt
@@ -133,6 +138,7 @@ struct InboxItem: Codable, Identifiable, Hashable {
         resolvedAt = try c.decodeIfPresent(Date.self, forKey: .resolvedAt)
         resolution = try c.decodeIfPresent(String.self, forKey: .resolution)
         digestedAt = try c.decodeIfPresent(Date.self, forKey: .digestedAt)
+        autoResentAt = try c.decodeIfPresent(Date.self, forKey: .autoResentAt)
         reviewedAt = try c.decodeIfPresent(Date.self, forKey: .reviewedAt)
         notifiedAt = try c.decodeIfPresent(Date.self, forKey: .notifiedAt)
         discussedAt = try c.decodeIfPresent(Date.self, forKey: .discussedAt)
@@ -145,7 +151,7 @@ struct InboxItem: Codable, Identifiable, Hashable {
         lhs.id == rhs.id && lhs.kind == rhs.kind && lhs.summary == rhs.summary && lhs.detail == rhs.detail
             && lhs.cardID == rhs.cardID && lhs.html == rhs.html && lhs.options == rhs.options && lhs.pick == rhs.pick
             && lhs.createdAt == rhs.createdAt && lhs.resolvedAt == rhs.resolvedAt && lhs.resolution == rhs.resolution
-            && lhs.digestedAt == rhs.digestedAt && lhs.reviewedAt == rhs.reviewedAt && lhs.notifiedAt == rhs.notifiedAt
+            && lhs.digestedAt == rhs.digestedAt && lhs.autoResentAt == rhs.autoResentAt && lhs.reviewedAt == rhs.reviewedAt && lhs.notifiedAt == rhs.notifiedAt
             && lhs.discussedAt == rhs.discussedAt && lhs.userSpokeAt == rhs.userSpokeAt
             && lhs.withdrawnUnheardAt == rhs.withdrawnUnheardAt
     }
@@ -163,6 +169,7 @@ struct InboxItem: Codable, Identifiable, Hashable {
         hasher.combine(resolvedAt)
         hasher.combine(resolution)
         hasher.combine(digestedAt)
+        hasher.combine(autoResentAt)
         hasher.combine(reviewedAt)
         hasher.combine(notifiedAt)
         hasher.combine(discussedAt)

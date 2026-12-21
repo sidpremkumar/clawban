@@ -25,9 +25,28 @@ final class AgentMonitor {
     @ObservationIgnored private var controlLoop: Task<Void, Never>?
     @ObservationIgnored private var lastSlowPoll: [UUID: Date] = [:]
     @ObservationIgnored private var mateState = MateNotifications()
-    /// Captain messages waiting to be batched, per captain thread id.
-    @ObservationIgnored private var mateOutbox: [String: [String]] = [:]
+    /// Lines waiting to go to coordinator threads, batched per thread; failed sends wait here to be tried again.
+    @ObservationIgnored private var mateOutbox = CoordinatorOutbox() { didSet { saveOutbox() } }
+    /// Where the outbox is saved after each change, so a waiting batch or a dead letter survives a quit or an
+    /// update. nil (tests, the demo) saves nothing. Set by `loadOutbox(from:)`.
+    @ObservationIgnored private(set) var outboxURL: URL?
+    /// What `outboxURL` holds now, so a change that alters nothing on disk writes nothing.
+    @ObservationIgnored private var savedOutbox = CoordinatorOutbox.Snapshot()
     @ObservationIgnored private var mateFlush: Task<Void, Never>?
+    /// Wakes up when the earliest failed batch may be sent again.
+    @ObservationIgnored private var mateRetry: Task<Void, Never>?
+    /// Whether outbox batches for T3 threads may be sent now. nil: yes, unless T3 is known to be down
+    /// (`t3Reachable == false`). Not `canMessageThreads()`: that asks whether T3 is installed on this Mac, which
+    /// says nothing about a thread that already exists. Replaced by `-demo-obligations` and in tests.
+    @ObservationIgnored var outboxT3Gate: (() -> Bool)?
+    /// Batches that failed `CoordinatorOutbox.maxAttempts` sends, for the obligations pill and the debug report.
+    /// A copy of `mateOutbox.deadLetters` that views can watch.
+    private(set) var coordinatorDeadLetters: [CoordinatorOutbox.Batch] = []
+    /// Each board's captain's latest run as the inbox digest loop last read it, for `CoordinatorObligations`.
+    @ObservationIgnored private(set) var mateRuns: [UUID: InboxActions.LatestRun] = [:]
+    /// Each board's open obligations, as `refreshObligations` last worked them out; boards that are owed nothing
+    /// have no entry. The obligations pill watches this, so its view body reads no database and no outbox.
+    private(set) var obligationsByBoard: [UUID: [CoordinatorObligations.Obligation]] = [:]
     /// PR events sent to captains and minions since launch, for the debug report (`MateDebug`).
     @ObservationIgnored private(set) var prEvents = PREventLog()
     /// PRs that were already on cards when the app launched: their first fetch only records a baseline, so a PR that
@@ -551,7 +570,7 @@ final class AgentMonitor {
                 boardName: board.name,
                 title: card.title,
                 prompt: promptOverride ?? Self.prompt(for: card, board: board, extra: extraInstructions),
-                baseBranch: worktree ? rexWorkspace.baseBranch : nil,
+                baseBranch: worktree ? (board.missionBaseBranch(forCard: card) ?? rexWorkspace.baseBranch) : nil,
                 branch: worktree ? Self.branchName(for: card) : nil,
                 useWorktree: worktree,
                 rexWorkspace: rexWorkspace,
@@ -598,7 +617,7 @@ final class AgentMonitor {
         let request = StartRequest(
             projectID: t3.projectID, title: generate ? nil : ThreadTitle.prefixed(base, board: board.name),
             prompt: promptOverride ?? Self.prompt(for: card, board: board, extra: extraInstructions),
-            baseBranch: worktree ? t3.baseBranch : nil,
+            baseBranch: worktree ? (board.missionBaseBranch(forCard: card) ?? t3.baseBranch) : nil,
             branch: worktree ? Self.branchName(for: card) : nil,
             model: model ?? T3Client.configuredModel(for: .agent, board: board))
         do {
@@ -929,9 +948,9 @@ final class AgentMonitor {
         let plan = BoardCompletion.plan(board: board, cards: store.cards(in: boardID))
         store.setCompleted(true, boardID: boardID)
         for thread in plan.coordinatorThreads + plan.missionMateThreads {
-            mateOutbox[thread] = nil
-            prEvents.set(prEvents.queued(for: thread), .dropped)
+            prEvents.set(mateOutbox.drop(threadID: thread), .dropped)
         }
+        syncDeadLetters()
         // The open missions' own mates are settled with the board's captain (finished missions' mates settle on their own).
         let t3Coordinators = [board.mate, board.minion].compactMap { $0 }.filter { $0.effectiveRuntime == .t3 }.map(\.threadID)
             + plan.missionMateThreads
@@ -1244,6 +1263,8 @@ final class AgentMonitor {
         await sendInstructionUpdates()
         await recoverLostConnections()
         await sendInboxDigests()
+        dropOrphanedBatches()
+        refreshObligations()
         sendNudges()
         sendUserReminders()
         await settleDoneCards()
@@ -1429,6 +1450,7 @@ final class AgentMonitor {
         let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime
         var dueT3: [(boardID: UUID, threadID: String, itemIDs: Set<String>, message: String)] = []
         var dueRex: [(boardID: UUID, mate: MateLink, itemIDs: Set<String>, message: String)] = []
+        var dueAgain: [(boardID: UUID, itemIDs: Set<String>)] = []
         for board in store.storage.boards where !board.isCompleted && board.inboxAwaitsMateReview {
             guard let mateLink = board.mate else { continue }
             let unreviewed = board.openInbox.filter { !$0.isHeld && $0.digestedAt != nil && $0.reviewedAt == nil }
@@ -1454,11 +1476,21 @@ final class AgentMonitor {
                 run = await Task.detached(operation: { read(mate) }).value
             }
 
+            if let run, mateRuns[board.id] != run { mateRuns[board.id] = run }
             if !unreviewed.isEmpty {
                 let reviewed = unreviewed.filter { InboxActions.hasMateReviewed($0, mateRun: run, now: t) }
                 if !reviewed.isEmpty {
                     store.markInboxReviewed(Set(reviewed.map(\.id)), boardID: board.id, at: t)
                 }
+            }
+
+            // The triage run failed: one automatic re-send of the items it had. They are still unreviewed (a failed
+            // run never counts as a review), so nothing here notifies the user.
+            if let run, spacingAllows, canSendDigest {
+                let failed = unreviewed.filter {
+                    $0.autoResentAt == nil && CoordinatorObligations.captainRunFailed(after: $0, mateRun: run)
+                }
+                if !failed.isEmpty { dueAgain.append((board.id, Set(failed.map(\.id)))) }
             }
 
             guard needsDigest, let run, InboxActions.isLull(run, now: t) else { continue }
@@ -1510,6 +1542,7 @@ final class AgentMonitor {
                 }
             }
         }
+        await resendAfterFailedTriage(dueAgain)
     }
 
     @ObservationIgnored private var lastNudgeCheck: Date?
@@ -2305,6 +2338,7 @@ final class AgentMonitor {
         }
         let asker = takeAsker(for: agent.threadID, events: events, eventsThread: mate)
         var lines: [String] = []
+        var prIDs: [UUID] = []
         for event in events {
             if case .answered = event {
                 answeredAt[agent.threadID] = now()
@@ -2325,21 +2359,21 @@ final class AgentMonitor {
                       talker != mate {
                 // The agent's question goes to the thread that talks with the user (the captain, not the minion): it
                 // asks the user and passes their answer on.
-                mateOutbox[talker, default: []].append(MateNotifications.line(for: card, event))
+                mateOutbox.enqueue(MateNotifications.line(for: card, event), for: talker)
             } else if let asker = asker, let reply = MateNotifications.replyForAsker(event) {
                 // The captain asked this agent something: its answer goes back to the captain, which promised it to the
                 // user. The minion still hears it, told the captain has it.
-                mateOutbox[asker, default: []].append(MateNotifications.line(for: card, text: reply))
+                mateOutbox.enqueue(MateNotifications.line(for: card, text: reply), for: asker)
                 var note = ""
                 if case .completed = event { note = MateNotifications.askerHasTheReply }
                 lines.append(MateNotifications.line(for: card, text: MateNotifications.describe(event, runtime: agent.effectiveRuntime) + note))
-                prEvents.add(at: now(), threadID: mate, event: event)
+                if let id = prEvents.add(at: now(), threadID: mate, event: event) { prIDs.append(id) }
             } else {
                 lines.append(MateNotifications.line(for: card, event))
-                prEvents.add(at: now(), threadID: mate, event: event)
+                if let id = prEvents.add(at: now(), threadID: mate, event: event) { prIDs.append(id) }
             }
         }
-        if !lines.isEmpty { mateOutbox[mate, default: []] += lines }
+        mateOutbox.enqueue(lines, for: mate, prEventIDs: prIDs)
         scheduleMateFlush()
     }
 
@@ -2761,14 +2795,14 @@ final class AgentMonitor {
     }
 
     /// Queue `line` for `mate`; `event`, when it's about a PR, is also recorded in `prEvents`.
-    private func queueForMate(_ mate: String, _ line: String, event: MateEvent? = nil) {
-        mateOutbox[mate, default: []].append(line)
-        if let event { prEvents.add(at: now(), threadID: mate, event: event) }
+    func queueForMate(_ mate: String, _ line: String, event: MateEvent? = nil) {
+        let prID = event.flatMap { prEvents.add(at: now(), threadID: mate, event: $0) }
+        mateOutbox.enqueue(line, for: mate, prEventIDs: prID.map { [$0] } ?? [])
         scheduleMateFlush()
     }
 
     private func scheduleMateFlush() {
-        guard mateFlush == nil, !mateOutbox.isEmpty else { return }
+        guard mateFlush == nil, mateOutbox.hasPending else { return }
         let delay = mateBatchDelay
         mateFlush = Task { [weak self] in
             try? await Task.sleep(for: delay)
@@ -2810,7 +2844,7 @@ final class AgentMonitor {
         for board in store.boards {
             for m in board.allMissions where !m.isOpen {
                 guard let link = m.mate, !link.isSettled, t.timeIntervalSince(m.updatedAt) >= missionMateSettleDelay,
-                      mateOutbox[link.threadID]?.isEmpty ?? true else { continue }
+                      !mateOutbox.hasLive(for: link.threadID) else { continue }
                 if link.effectiveRuntime == .rex {
                     (runtimes.runtime(for: .rex) as? RexRuntime)?.revokeCoordinator(link)
                 } else {
@@ -2820,6 +2854,9 @@ final class AgentMonitor {
                         continue
                     }
                 }
+                // Its dead letters go with it: nothing can be sent to a settled thread.
+                prEvents.set(mateOutbox.drop(threadID: link.threadID), .dropped)
+                syncDeadLetters()
                 var done = link
                 done.settled = true
                 store.setMissionMate(done, missionID: m.id, boardID: board.id)
@@ -2827,49 +2864,225 @@ final class AgentMonitor {
         }
     }
 
-    /// Send what's queued, one message per captain thread. Sends run on their own so polling never waits on them.
+    /// Send what's due, one message per coordinator thread: the lines queued since the last flush, and the batches
+    /// whose earlier send failed and whose wait is over (`CoordinatorOutbox`). Sends run on their own so polling never
+    /// waits on them. A failed send is never dropped: its batch waits and is sent again, up to
+    /// `CoordinatorOutbox.maxAttempts` times, then is kept as a dead letter (`coordinatorDeadLetters`).
     /// Rex coordinator sends route through `RexRuntime.sendToCoordinator(..., automated: true)` which fails closed
     /// unless a present, fresh Tier 1 hook confirms `state != .waiting` (and `.completed` on `agy`).
     func flushMateOutbox() {
         mateFlush = nil
-        let outbox = mateOutbox
-        mateOutbox = [:]
+        dropOrphanedBatches()
+        let batches = mateOutbox.takeDue(now: now())
         let send = sendToThread
         let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime
-        for (thread, lines) in outbox where !lines.isEmpty {
-            let message = MateNotifications.message(lines: lines)
-            let prIDs = prEvents.queued(for: thread)
+        // T3 down or restarting: hold T3 batches back instead of spending their attempts on sends that can't work.
+        let t3Open = outboxT3Gate?() ?? (t3Reachable != false)
+        for batch in batches {
+            var message = MateNotifications.message(lines: batch.lines)
+            // A send that failed (a 60s timeout, say) may still have arrived: say so, so nothing is acted on twice.
+            if batch.failedSends > 0 { message = CoordinatorOutbox.retriedNote + "\n" + message }
+            let thread = batch.threadID, id = batch.id
             if let rexLink = rexCoordinator(for: thread) {
-                guard let rexRuntime else { prEvents.set(prIDs, .dropped); continue }
-                prEvents.set(prIDs, .sending)
+                guard let rexRuntime else { settleBatch(id, .failed("Rex runtime is not enabled.")); continue }
+                prEvents.set(batch.prEventIDs, .sending)
                 let nonce = PromptFraming.randomNonce()
                 let framed = PromptFraming.instruction(nonce: nonce) + "\n" + PromptFraming.wrap(message, nonce: nonce)
                 Task.detached { [weak self] in
                     do {
                         try await rexRuntime.sendToCoordinator(rexLink, message: framed, automated: true)
-                        await self?.settlePREvents(prIDs, .delivered)
+                        await self?.settleBatch(id, .delivered)
+                    } catch RexClient.ClientError.automatedSendBlocked(let reason) {
+                        // The pane is busy, waits on the user or has no fresh hook state: nothing was sent.
+                        await self?.settleBatch(id, .deferred(reason))
                     } catch {
-                        Self.log.error("Deferred/blocked Rex captain update for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                        await self?.settlePREvents(prIDs, .failed)
+                        Self.log.error("Rex captain update failed for \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                        await self?.settleBatch(id, .failed(error.localizedDescription))
                     }
                 }
             } else {
-                prEvents.set(prIDs, .sending)
+                guard t3Open else { settleBatch(id, .deferred("T3 isn't reachable")); continue }
+                prEvents.set(batch.prEventIDs, .sending)
                 Task.detached { [weak self] in
                     do {
                         try await send(thread, message)
-                        await self?.settlePREvents(prIDs, .delivered)
+                        await self?.settleBatch(id, .delivered)
                     } catch {
                         Self.log.error("Couldn't notify captain thread \(thread, privacy: .public): \(error.localizedDescription, privacy: .public)")
-                        await self?.settlePREvents(prIDs, .failed)
+                        await self?.settleBatch(id, .failed(error.localizedDescription))
                     }
                 }
             }
         }
     }
 
-    private func settlePREvents(_ ids: [UUID], _ outcome: PREventLog.Outcome) {
-        prEvents.set(ids, outcome)
+    /// How one send of an outbox batch ended.
+    enum SendOutcome {
+        case delivered
+        /// The send was tried and failed: costs the batch an attempt.
+        case failed(String)
+        /// Nothing was sent, because the thread can't take a message now: costs no attempt.
+        case deferred(String)
+    }
+
+    /// Records how the send of batch `id` went. A failed batch waits for its next attempt or becomes a dead letter;
+    /// a deferred one waits `CoordinatorOutbox.deferDelay` and keeps its attempts.
+    private func settleBatch(_ id: UUID, _ outcome: SendOutcome) {
+        guard let batch = mateOutbox.inFlight.first(where: { $0.id == id }) else { return }
+        switch outcome {
+        case .delivered:
+            mateOutbox.succeeded(id)
+            prEvents.set(batch.prEventIDs, .delivered)
+            // Lines queued for this thread while the send was in flight waited for it.
+            scheduleMateFlush()
+        case .deferred(let reason):
+            prEvents.set(batch.prEventIDs, .queued)
+            mateOutbox.deferred(id, reason: reason, now: now())
+            scheduleMateRetry()
+        case .failed(let error):
+            prEvents.set(batch.prEventIDs, .failed)
+            switch mateOutbox.failed(id, error: error, now: now()) {
+            case .retry: scheduleMateRetry()
+            case .deadLettered:
+                Self.log.error("Gave up sending to \(batch.threadID, privacy: .public) after \(CoordinatorOutbox.maxAttempts) attempts; kept as a dead letter")
+                syncDeadLetters()
+                // Lines queued behind it go out on their own.
+                scheduleMateFlush()
+            case .gone: break
+            }
+        }
+    }
+
+    /// Drops what waits for a thread that is no longer any board's captain, minion or mission mate (the user picked
+    /// another thread, removed the coordinator, or deleted the board): nothing reads that thread for this board any
+    /// more, and its dead letters would belong to no board, so no pill would ever show them.
+    private func dropOrphanedBatches() {
+        let threads = mateOutbox.threadIDs
+        guard !threads.isEmpty else { return }
+        var known: Set<String> = []
+        for board in store.storage.boards { known.formUnion(board.coordinatorRoles.keys) }
+        for thread in threads where !known.contains(thread) {
+            Self.log.notice("Dropping the outbox of \(thread, privacy: .public): it is no longer a coordinator thread")
+            prEvents.set(mateOutbox.drop(threadID: thread), .dropped)
+        }
+        syncDeadLetters()
+    }
+
+    /// Sleeps until the earliest failed batch may be sent again, then flushes.
+    private func scheduleMateRetry() {
+        mateRetry?.cancel()
+        mateRetry = nil
+        guard let at = mateOutbox.nextRetryAt else { return }
+        let delay = max(0, at.timeIntervalSince(now()))
+        mateRetry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self else { return }
+            self.flushMateOutbox()
+            self.scheduleMateRetry()
+        }
+    }
+
+    private func syncDeadLetters() {
+        guard coordinatorDeadLetters != mateOutbox.deadLetters else { return }
+        coordinatorDeadLetters = mateOutbox.deadLetters
+        refreshObligations()
+    }
+
+    /// Works out every board's open obligations again and publishes them when they changed. Called on each poll
+    /// (items stall by the clock), when a dead letter appears or goes, and after the pill's actions. Reads only
+    /// what's in memory: the store, the dead letters and the captain runs the digest loop already read.
+    func refreshObligations() {
+        let t = now()
+        var next: [UUID: [CoordinatorObligations.Obligation]] = [:]
+        for board in store.storage.boards {
+            let open = obligations(for: board, at: t)
+            if !open.isEmpty { next[board.id] = open }
+        }
+        if next != obligationsByBoard { obligationsByBoard = next }
+    }
+
+    // MARK: Coordinator obligations
+
+    /// What this board's coordinators are still owed (`CoordinatorObligations`): dead-lettered sends, inbox items
+    /// the captain hasn't triaged, mission decisions nobody answered. Derived each time from live state.
+    func obligations(for board: Board, at t: Date? = nil) -> [CoordinatorObligations.Obligation] {
+        CoordinatorObligations.open(board: board, deadLetters: coordinatorDeadLetters,
+                                    mateRun: mateRuns[board.id], now: t ?? now())
+    }
+
+    /// Retry outbox: sends this board's dead letters again, with a fresh set of attempts. Returns how many batches
+    /// went back in line.
+    @discardableResult
+    func retryDeadLetters(boardID: UUID) -> Int {
+        guard let board = store.board(boardID) else { return 0 }
+        let revived = mateOutbox.retryDeadLetters(for: Set(board.coordinatorRoles.keys), now: now())
+        guard revived > 0 else { return 0 }
+        syncDeadLetters()
+        flushMateOutbox()
+        return revived
+    }
+
+    /// Re-send inbox digest: sends the captain the open items it hasn't finished triaging, now, without waiting for a
+    /// lull, and restarts their triage clock. Never notifies the user: an item still notifies only once the captain
+    /// has reviewed it (`InboxActions.shouldNotify`). Returns an error message when the send failed.
+    /// `only`: send just these items. `automatic`: Clawban is sending on its own (`resendAfterFailedTriage`).
+    @discardableResult
+    func resendInboxDigest(boardID: UUID, only: Set<String>? = nil, automatic: Bool = false) async -> String? {
+        guard let board = store.board(boardID), let mate = board.mate else { return "This board has no captain." }
+        let items = board.openInbox.filter { board.isPendingMateReview($0) && (only?.contains($0.id) ?? true) }
+        guard !items.isEmpty else { return nil }
+        digestAttempts[boardID] = now()
+        let message = InboxActions.digestMessage(items, boardID: boardID, cards: store.cards(in: boardID), resend: true)
+        do { try await sendToCoordinator(mate, message) } catch {
+            Self.log.error("Couldn't re-send the inbox digest to \(mate.threadID, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return error.localizedDescription
+        }
+        store.markInboxDigested(Set(items.map(\.id)), boardID: boardID, at: now(), again: true, automatic: automatic)
+        refreshObligations()
+        return nil
+    }
+
+    /// The captain's run ended badly (failed, cancelled, interrupted) after it got these items, so its review won't
+    /// come on its own: sends them to it one more time. At most once per item (`InboxItem.autoResentAt`); after
+    /// that a failed triage stays in the obligations pill for the user. A send that fails is tried again on the
+    /// next check, `InboxActions.digestSpacing` apart. Never notifies the user: `InboxActions.shouldNotify` still
+    /// waits for the captain's review.
+    private func resendAfterFailedTriage(_ due: [(boardID: UUID, itemIDs: Set<String>)]) async {
+        for item in due {
+            await resendInboxDigest(boardID: item.boardID, only: item.itemIDs, automatic: true)
+        }
+    }
+
+    /// Reads the outbox saved at `url` by an earlier run and saves every later change there. What it held goes out
+    /// again: batches that were waiting (or mid-send when Clawban quit) are due at once, dead letters show in the
+    /// obligations pill. A batch for a thread that is no longer a coordinator is dropped at the first flush.
+    func loadOutbox(from url: URL) {
+        outboxURL = url
+        if let loaded = CoordinatorOutbox.load(from: url) {
+            savedOutbox = loaded.snapshot
+            mateOutbox = loaded
+        }
+        syncDeadLetters()
+        scheduleMateFlush()
+        scheduleMateRetry()
+    }
+
+    private func saveOutbox() {
+        guard let outboxURL else { return }
+        let snapshot = mateOutbox.snapshot
+        guard snapshot != savedOutbox else { return }
+        do {
+            try CoordinatorOutbox.save(snapshot, to: outboxURL)
+            savedOutbox = snapshot
+        } catch {
+            Self.log.error("Couldn't save the coordinator outbox: \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// Adds a dead letter for `threadID` as if its sends had failed (`-demo-obligations`, tests).
+    func seedDeadLetter(threadID: String, lines: [String], error: String, failedAt: Date) {
+        mateOutbox.addDeadLetter(threadID: threadID, lines: lines, error: error, failedAt: failedAt)
+        syncDeadLetters()
     }
 
     /// Auto-move as the agent progresses. (Notifications are `notifyChanges`.)

@@ -86,6 +86,7 @@ enum DemoData {
                 $0.isOpen = true; $0.tab = .chat; $0.fullView = args.contains("-demo-full")
             }
         }
+        if args.contains("-demo-obligations") { addObligations(to: store, boardID: project.id) }
         store.selectedBoardID = project.id
         if let i = args.firstIndex(of: "-demo-chat-agent"), args.indices.contains(i + 1),
            let id = store.data.cards.first(where: { $0.linear?.identifier == args[i + 1] })?.id {
@@ -93,6 +94,38 @@ enum DemoData {
             store.openAgentChat(cardID: id)
         }
         if ClawbanApp.isDemoBig { addBigBoards(to: store) }
+    }
+
+    static let minionThreadID = "demo-minion"
+
+    /// `-demo -demo-chat -demo-obligations`: Trailhead gets a minion (so its inbox runs captain triage) and an inbox
+    /// decision the captain got 25 minutes ago and never triaged. `seedObligations` adds the dead-lettered send. Both
+    /// show in the obligations pill; neither notifies, since the captain never reviewed the item.
+    static func addObligations(to store: AppStore, boardID: UUID) {
+        if store.board(boardID)?.mate == nil { store.setMate(MateLink(threadID: mateThreadID), for: boardID) }
+        store.syncMutate { data in
+            guard let i = data.boards.firstIndex(where: { $0.id == boardID }) else { return }
+            data.boards[i].minion = MateLink(threadID: minionThreadID)
+            data.boards[i].inbox = (data.boards[i].inbox ?? []) + [InboxItem(
+                id: "ib-stall1", kind: .decision,
+                summary: "Ship offline maps behind a flag, or wait for the tile cache?",
+                detail: "The tile cache lands next week. A flag ships today but doubles the QA pass.",
+                options: [.init(label: "Flag it now"), .init(label: "Wait for the cache")], pick: 0,
+                createdAt: .now.addingTimeInterval(-26 * 60), digestedAt: .now.addingTimeInterval(-25 * 60))]
+        }
+    }
+
+    /// The other half of `-demo-obligations`: two PR events for the minion that failed every send, and sends that
+    /// work from now on, so Retry outbox clears them. Demo runs never reach T3.
+    @MainActor
+    static func seedObligations(into agents: AgentMonitor) {
+        agents.sendToThread = { _, _ in try await Task.sleep(for: .milliseconds(600)) }
+        agents.outboxT3Gate = { true }
+        agents.seedDeadLetter(
+            threadID: minionThreadID,
+            lines: ["TRL-15 \"Trail search with filters and saved queries\": PR #36 merged.",
+                    "TRL-8 \"Save trails to a wishlist\": the agent failed."],
+            error: "T3 isn't reachable (connection refused)", failedAt: .now.addingTimeInterval(-9 * 60))
     }
 
     /// Standalone `-demo-rex` fixture showcasing every Rex card state (running, waiting, multi-pane, missing,
