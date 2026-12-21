@@ -32,6 +32,8 @@ struct NavLocation: Equatable {
     var boardID: UUID?
     var cardID: UUID?
     var mate: MateSpot?
+    /// The Bridge is on show over the board.
+    var bridge = false
 }
 
 /// A browser's back/forward list over `NavLocation`s. Pure, so it's testable.
@@ -117,6 +119,10 @@ final class NavigationHistory {
 
     /// The place as it can be shown now: nil when its board is gone, without its card when that's gone.
     static func resolve(_ place: NavLocation, in store: AppStore) -> NavLocation? {
+        // The Bridge needs no board of its own.
+        if place.bridge, place.boardID.flatMap({ store.board($0) }) == nil {
+            return NavLocation(boardID: nil, cardID: nil, mate: nil, bridge: true)
+        }
         guard let boardID = place.boardID, store.board(boardID) != nil else { return nil }
         var place = place
         if let cardID = place.cardID, store.card(cardID)?.boardID != boardID { place.cardID = nil }
@@ -140,6 +146,8 @@ final class NavigationHistory {
         store.selectedBoardID = place.boardID
         store.selectedCardID = place.cardID
         if let boardID = place.boardID, let spot = place.mate { Self.show(spot, boardID: boardID, in: store) }
+        // Last: selecting the board and card above leaves the Bridge.
+        if store.showingBridge != place.bridge { store.showingBridge = place.bridge }
     }
 
     /// Puts the board's captain view back on `spot`. A conversation that wasn't on show is opened in the docked panel

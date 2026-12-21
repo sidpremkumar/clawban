@@ -1278,6 +1278,8 @@ enum DemoWindowSnapshot {
                     }
                 }
             }
+            // `-demo-bridge`: the Bridge in place of the board.
+            if args.contains("-demo-bridge") { store.showingBridge = true }
             try? await Task.sleep(for: .seconds(1.0))
             guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width >= 600 }),
                   let contentView = window.contentView else { return }

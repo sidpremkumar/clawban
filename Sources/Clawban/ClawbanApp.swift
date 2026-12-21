@@ -205,6 +205,11 @@ struct ClawbanApp: App {
                 Button("Forward") { NotificationCenter.default.post(name: .navigateForward, object: nil) }
                     .keyboardShortcut("]", modifiers: [.command])
                 Divider()
+                Button("The Bridge") {
+                    openWindow(id: "main")
+                    NotificationCenter.default.post(name: .showBridge, object: nil)
+                }
+                .keyboardShortcut("b", modifiers: [.command, .shift])
                 Button("Find Agent…") { AgentSearchRequest.show { openWindow(id: "main") } }
                     .keyboardShortcut("k", modifiers: [.command])
                 Divider()
@@ -321,6 +326,8 @@ extension Notification.Name {
     static let importT3Session = Notification.Name("clawban.importT3Session")
     static let editBoard = Notification.Name("clawban.editBoard")
     static let demoSweepWorktrees = Notification.Name("clawban.demoSweepWorktrees")
+    /// Show the Bridge in the main window, or go back to the board under it (⇧⌘B).
+    static let showBridge = Notification.Name("clawban.showBridge")
     /// Toggle the ⌘K agent search in the main window.
     static let findAgent = Notification.Name("clawban.findAgent")
     /// Open the Getting Started tour (Help → Getting Started).
