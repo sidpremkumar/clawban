@@ -44,6 +44,34 @@ extension AppStore {
     }
 }
 
+/// Shared menu items listing the captain (optional) and active card agents for switching chats.
+struct AgentChatMenuItems: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var groups: [AppStore.AgentGroupEntry]
+    var includeCaptain: Bool = true
+
+    var body: some View {
+        if includeCaptain, board.mate != nil {
+            Button("Captain", systemImage: "sailboat") {
+                store.updateMatePanel(for: board.id) { $0.agentCardID = nil }
+            }
+        }
+        ForEach(groups, id: \.group) { entry in
+            Section(entry.group.title) {
+                ForEach(entry.ids, id: \.self) { id in
+                    if let card = store.card(id) {
+                        Button(MateNotifications.oneLine(card.title, limit: 60)) {
+                            store.openAgentChat(cardID: id)
+                        }
+                        .disabled(card.agent?.canChat != true)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The name of the chat on show; click it to switch between the captain and the board's agents.
 struct ChatSwitcher: View {
     @Environment(AppStore.self) private var store
@@ -57,19 +85,7 @@ struct ChatSwitcher: View {
             label(chevron: false)
         } else {
             Menu {
-                if board.mate != nil {
-                    Button("Captain", systemImage: "sailboat") { store.updateMatePanel(for: board.id) { $0.agentCardID = nil } }
-                }
-                ForEach(groups, id: \.group) { entry in
-                    Section(entry.group.title) {
-                        ForEach(entry.ids, id: \.self) { id in
-                            if let card = store.card(id) {
-                                Button(MateNotifications.oneLine(card.title, limit: 60)) { store.openAgentChat(cardID: id) }
-                                    .disabled(card.agent?.canChat != true)
-                            }
-                        }
-                    }
-                }
+                AgentChatMenuItems(board: board, groups: groups)
             } label: {
                 label(chevron: true)
             }

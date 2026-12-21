@@ -8,6 +8,8 @@ struct ObligationsPill: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     var boardID: UUID
+    /// Disable when a parent view (such as `MatePanel`) already owns the inbox obligation refresh trigger.
+    var autoRefresh: Bool = true
     @State private var showing = false
 
     var body: some View {
@@ -52,7 +54,9 @@ struct ObligationsPill: View {
             }
         }
         // The user answering or dismissing an item shows at once, without waiting for the next poll.
-        .onChange(of: store.board(boardID)?.inbox, initial: true) { agents.refreshObligations() }
+        .onChange(of: store.board(boardID)?.inbox, initial: true) {
+            if autoRefresh { agents.refreshObligations() }
+        }
     }
 }
 

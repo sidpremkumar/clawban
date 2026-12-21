@@ -1056,13 +1056,14 @@ struct MatePanel: View {
                     }
                     .help(MateStatusDot.helpText(for: minionChat, role: "Minion") + " — runs the board day to day")
                 }
-                ObligationsPill(boardID: board.id)
+                ObligationsPill(boardID: board.id, autoRefresh: false)
                 if let active = activeCoordinatorForContextPill {
                     ContextPressurePill(
                         boardID: board.id,
                         targetRole: active.role,
                         mateLink: active.link,
-                        chat: chat(for: active.link)
+                        chat: chat(for: active.link),
+                        autoRefresh: false
                     )
                 }
                 Spacer(minLength: 4)
@@ -1109,18 +1110,7 @@ struct MatePanel: View {
         return Menu {
             if !groups.isEmpty {
                 Menu("Switch to Agent Chat") {
-                    ForEach(groups, id: \.group) { entry in
-                        Section(entry.group.title) {
-                            ForEach(entry.ids, id: \.self) { id in
-                                if let card = store.card(id) {
-                                    Button(MateNotifications.oneLine(card.title, limit: 60)) {
-                                        store.openAgentChat(cardID: id)
-                                    }
-                                    .disabled(card.agent?.canChat != true)
-                                }
-                            }
-                        }
-                    }
+                    AgentChatMenuItems(board: board, groups: groups, includeCaptain: false)
                 }
                 Divider()
             }
@@ -1274,9 +1264,10 @@ struct MatePanel: View {
     }
 }
 
-/// Quiet flat status dot for a captain or minion in the 36pt header or 24pt mono subline.
+/// Quiet flat status dot for a captain or minion in the 36pt header, 24pt mono subline, or `MateStatusChip`.
 struct MateStatusDot: View {
     var chat: MateChat
+    var showHealthyDot: Bool = true
 
     var body: some View {
         Group {
@@ -1286,7 +1277,7 @@ struct MateStatusDot: View {
                 Spinner(color: Theme.blue, size: 9)
             } else if let s = chat.status, s.isFinishedBadly {
                 StatusDot(color: Theme.red, size: 6)
-            } else {
+            } else if showHealthyDot {
                 StatusDot(color: Theme.green.opacity(0.85), size: 6)
             }
         }
@@ -1304,6 +1295,13 @@ struct MateStatusDot: View {
     }
 
     @MainActor
+    static func statusLabel(for chat: MateChat) -> String? {
+        if let compact = compactStatusText(for: chat) { return compact }
+        guard let s = chat.status else { return nil }
+        return s == .unknown ? "…" : s.rawValue.replacingOccurrences(of: "_", with: " ")
+    }
+
+    @MainActor
     static func statusTextColor(for chat: MateChat) -> Color {
         if chat.needsInput { return Theme.amberText }
         if chat.isActive { return Theme.blue }
@@ -1313,10 +1311,7 @@ struct MateStatusDot: View {
 
     @MainActor
     static func helpText(for chat: MateChat, role: String = "Captain") -> String {
-        if let detail = compactStatusText(for: chat) { return "\(role): \(detail)" }
-        if let s = chat.status, s != .unknown {
-            return "\(role): \(s.rawValue.replacingOccurrences(of: "_", with: " "))"
-        }
+        if let label = statusLabel(for: chat), label != "…" { return "\(role): \(label)" }
         return "\(role) ready"
     }
 }
@@ -1335,23 +1330,7 @@ private struct MateHeaderStatusDot: View {
                 .accessibilityLabel(MateStatusDot.helpText(for: chat))
         } else {
             Menu {
-                if board.mate != nil {
-                    Button("Captain", systemImage: "sailboat") {
-                        store.updateMatePanel(for: board.id) { $0.agentCardID = nil }
-                    }
-                }
-                ForEach(groups, id: \.group) { entry in
-                    Section(entry.group.title) {
-                        ForEach(entry.ids, id: \.self) { id in
-                            if let card = store.card(id) {
-                                Button(MateNotifications.oneLine(card.title, limit: 60)) {
-                                    store.openAgentChat(cardID: id)
-                                }
-                                .disabled(card.agent?.canChat != true)
-                            }
-                        }
-                    }
-                }
+                AgentChatMenuItems(board: board, groups: groups)
             } label: {
                 MateStatusDot(chat: chat)
             }
@@ -1369,15 +1348,9 @@ struct MateStatusChip: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            if chat.needsInput {
-                PulseDot(color: Theme.amber, size: 6)
-                Text("needs you").foregroundStyle(Theme.amberText)
-            } else if chat.isActive {
-                Spinner(color: Theme.blue, size: 9)
-                Text(chat.isSending ? "sending" : "working").foregroundStyle(Theme.blue)
-            } else if let s = chat.status {
-                if s.isFinishedBadly { StatusDot(color: Theme.red, size: 6) }
-                Text(s == .unknown ? "…" : s.rawValue.replacingOccurrences(of: "_", with: " ")).foregroundStyle(Theme.textDim)
+            MateStatusDot(chat: chat, showHealthyDot: false)
+            if let label = MateStatusDot.statusLabel(for: chat) {
+                Text(label).foregroundStyle(MateStatusDot.statusTextColor(for: chat))
             }
         }
         .dsFont(.meta)

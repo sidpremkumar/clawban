@@ -95,12 +95,9 @@ struct ApprovalForm: View {
             }
             if approval.options.contains(where: \.declines) {
                 TextField("Why not? (optional, sent with Decline)", text: $feedback, axis: .vertical)
-                    .textFieldStyle(.plain).dsFont(.body).lineLimit(1...3)
+                    .dsFont(.body).lineLimit(1...3)
                     .focused($feedbackFocused)
-                    .padding(.horizontal, 8).padding(.vertical, 5)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.md))
-                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.md)
-                        .strokeBorder(feedbackFocused ? Theme.focusRing : Theme.hairlineStrong, lineWidth: 1))
+                    .panelField(focused: feedbackFocused, fill: Theme.card, verticalPadding: 5)
             }
             if let error { FormError(text: error) }
             let shown = approval.options.filter(\.declines) + approval.options.filter { !$0.declines }.reversed()
@@ -209,12 +206,9 @@ struct SecretForm: View {
                 .help(url.absoluteString)
             }
             SecureField(prompt.placeholder ?? "Paste the secret", text: $secret)
-                .textFieldStyle(.plain).dsFont(.body)
+                .dsFont(.body)
                 .focused($secretFocused)
-                .padding(.horizontal, 8).padding(.vertical, 6)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.md))
-                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md)
-                    .strokeBorder(secretFocused ? Theme.focusRing : Theme.hairlineStrong, lineWidth: 1))
+                .panelField(focused: secretFocused, fill: Theme.card)
                 .privacySensitive()
                 .disabled(busy != nil)
                 .onSubmit { submit(save: true) }

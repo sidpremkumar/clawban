@@ -130,12 +130,9 @@ struct QuestionForm: View {
             TextField(q.options.isEmpty ? "Type your answer" : "Or type your own answer",
                       text: Binding(get: { answers.entries[i].typed }, set: { answers.type($0, question: i) }),
                       axis: .vertical)
-                .textFieldStyle(.plain).dsFont(.body).lineLimit(1...5)
+                .dsFont(.body).lineLimit(1...5)
                 .focused($focusedQuestion, equals: i)
-                .padding(.horizontal, 8).padding(.vertical, 6)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.md))
-                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md)
-                    .strokeBorder(focusedQuestion == i ? Theme.focusRing : Theme.hairlineStrong, lineWidth: 1))
+                .panelField(focused: focusedQuestion == i, fill: Theme.card)
                 .onSubmit(submit)
         }
     }

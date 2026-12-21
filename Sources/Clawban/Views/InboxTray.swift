@@ -407,12 +407,9 @@ struct InboxRow: View {
     private var replyField: some View {
         HStack(spacing: 6) {
             TextField("Reply to the minion", text: $reply)
-                .textFieldStyle(.plain).dsFont(.body)
+                .dsFont(.body)
                 .focused($replyFocused)
-                .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
-                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md)
-                    .strokeBorder(replyFocused ? Theme.focusRing : Theme.hairlineStrong, lineWidth: 1))
+                .panelField(focused: replyFocused, verticalPadding: 5)
                 .onSubmit(sendReply)
                 .disabled(busy)
             Button("Send", action: sendReply)

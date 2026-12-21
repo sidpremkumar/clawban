@@ -10,6 +10,8 @@ struct ContextPressurePill: View {
     var targetRole: SessionRecycler.TargetRole
     var mateLink: MateLink
     var chat: MateChat? = nil
+    /// Disable when a parent view (such as `MatePanel`) already owns the turn-completion refresh hook.
+    var autoRefresh: Bool = true
 
     @State private var showing = false
 
@@ -64,6 +66,7 @@ struct ContextPressurePill: View {
             }
         }
         .onChange(of: chat?.runState) { oldState, newState in
+            guard autoRefresh else { return }
             if oldState == .running, let newState, newState != .running {
                 let tid = mateLink.threadID
                 Task { await agents.refreshContextPressure(force: true, turnCompletedThreads: [tid]) }

@@ -145,14 +145,9 @@ private struct MateMessageBoardComposer: View {
             HStack(alignment: .bottom, spacing: 6) {
                 TextField(chosen.map { "Write to the \($0.missionID == nil ? "board's captain" : "mate of \"\($0.label)\"")…" }
                           ?? "No one to write to", text: $draft, axis: .vertical)
-                    .textFieldStyle(.plain).dsFont(.body).lineLimit(1...5)
+                    .dsFont(.body).lineLimit(1...5)
                     .focused($draftFocused)
-                    .padding(.horizontal, 8).padding(.vertical, 6)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.md))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.Radius.md)
-                            .strokeBorder(draftFocused ? Theme.focusRing : Theme.hairlineStrong, lineWidth: 1)
-                    )
+                    .panelField(focused: draftFocused, fill: Theme.card)
                     .onSubmit { post(to: chosen) }
                 Button("Send") { post(to: chosen) }
                     .buttonStyle(ActionButtonStyle(tier: .primary))
