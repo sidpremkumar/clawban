@@ -29,6 +29,8 @@ enum ShippingYard {
         case approve(missionID: UUID, title: String)
         /// A card's agent stopped for the person: failed, needs input, or finished and handed back.
         case card(cardID: UUID, title: String, headline: String)
+        /// Decisions and actions the minion brought to the board's Inbox, reviewed by the captain and left for the person.
+        case inbox(count: Int)
 
         /// What to do, as a verb first: "Answer 2 questions", "Approve the plan".
         var action: String {
@@ -36,6 +38,7 @@ enum ShippingYard {
             case let .answer(_, _, n): n == 1 ? "Answer 1 question" : "Answer \(n) questions"
             case .approve: "Approve the plan"
             case let .card(_, _, headline): headline
+            case let .inbox(n): n == 1 ? "Decide 1 inbox item" : "Decide \(n) inbox items"
             }
         }
 
@@ -43,6 +46,7 @@ enum ShippingYard {
         var subject: String {
             switch self {
             case let .answer(_, t, _), let .approve(_, t), let .card(_, t, _): t
+            case .inbox: "Open the Inbox"
             }
         }
 
@@ -51,6 +55,7 @@ enum ShippingYard {
             case .answer: "questionmark.bubble.fill"
             case .approve: "checkmark.seal.fill"
             case .card: "person.fill.badge.plus"
+            case .inbox: "tray.fill"
             }
         }
     }
@@ -67,6 +72,8 @@ enum ShippingYard {
             guard let why = NeedsYou.of(card, on: board) else { continue }
             steps.append(.card(cardID: card.id, title: card.title, headline: why.headline))
         }
+        let inbox = board.inbox?.filter { board.inboxItemNeedsUser($0) }.count ?? 0
+        if inbox > 0 { steps.append(.inbox(count: inbox)) }
         return steps
     }
 

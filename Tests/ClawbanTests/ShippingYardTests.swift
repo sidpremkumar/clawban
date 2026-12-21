@@ -38,6 +38,16 @@ final class ShippingYardTests: XCTestCase {
         XCTAssertTrue(ShippingYard.nextSteps(board: b, cards: []).isEmpty)
     }
 
+    func testInboxDecisionsWaitOnYouButFYIsDoNot() {
+        var b = Board(name: "Work", columns: Board.projectColumns())   // no captain: nothing awaits review
+        b.inbox = [InboxItem(kind: .decision, summary: "Which table?", detail: ""),
+                   InboxItem(kind: .action, summary: "Rotate keys", detail: ""),
+                   InboxItem(kind: .fyi, summary: "Merged", detail: "")]
+        let steps = ShippingYard.nextSteps(board: b, cards: [])
+        XCTAssertEqual(steps.map(\.action), ["Decide 2 inbox items"])
+        XCTAssertEqual(steps, [.inbox(count: b.inboxNeedsUserCount)], "the yard and the inbox badge agree")
+    }
+
     func testMissionsWaitingOnYouComeFirstInBoardOrder() {
         var b = Board(name: "Work", columns: Board.projectColumns())
         b.missions = [mission("A build", .build), mission("B approve", .approve), mission("C checks", .checks),
