@@ -107,9 +107,29 @@ final class MateChat {
     /// Test hooks overriding `T3Client.send` and `T3Server.sendNow` so unit tests never touch a real T3 server.
     @ObservationIgnored var t3Sender: (@Sendable (String, String) async throws -> Void)?
     @ObservationIgnored var t3SteerSender: (@Sendable (String, String) async throws -> Void)?
+    /// A source-tagged error event so views can surface each user-triggered failure as a toast even when the same
+    /// message repeats, while keeping background refresh polls from re-popping dismissed toasts.
+    struct ErrorEvent: Equatable, Sendable {
+        enum Source: Equatable, Sendable {
+            case send
+            case steer
+            case modelChange
+            case stop
+            case queueAction
+            case refresh
+        }
+
+        var id = UUID()
+        var message: String
+        var source: Source
+    }
+
     private(set) var items: [TranscriptItem] = []
     private(set) var runState: MateRunState = .idle
     private(set) var error: String?
+    private(set) var lastErrorEvent: ErrorEvent?
+    /// Last message that failed to send, kept for one-click recovery even when sent outside the composer.
+    private(set) var lastFailedSend: (text: String, images: [ComposerImage])?
     private(set) var loaded = false
     /// Messages typed here that T3 doesn't show yet, as optimistic bubbles in send order.
     private(set) var queue: [PendingSend] = []
@@ -157,6 +177,38 @@ final class MateChat {
         if runtime == .rex, self.rexTranscriptSource == nil {
             self.rexTranscriptSource = Self.makeRexTranscriptSource(rex: rex, workspaceRoot: workspaceRoot, rexRuntime: rexRuntime)
         }
+    }
+
+    /// Records a chat error and bumps `lastErrorEvent` so the UI surfaces it in a toast.
+    func recordError(_ message: String, source: ErrorEvent.Source) {
+        error = message
+        lastErrorEvent = ErrorEvent(message: message, source: source)
+    }
+
+    /// Clears the current chat error and its event (called on recovery or a successful user action).
+    func clearError() {
+        error = nil
+        lastErrorEvent = nil
+        lastFailedSend = nil
+    }
+
+    /// Returns the unsent draft (or last failed send if the draft is empty) to forward after session recovery.
+    func pendingMessageForRecovery() -> (text: String, images: [ComposerImage])? {
+        if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftImages.isEmpty {
+            return (draft, draftImages)
+        }
+        if let failed = lastFailedSend,
+           !failed.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !failed.images.isEmpty {
+            return failed
+        }
+        return nil
+    }
+
+    /// Clears the composer draft and failed-send cache once recovery forwards them to a replacement session.
+    func clearPendingMessageAfterRecovery() {
+        draft = ""
+        draftImages = []
+        lastFailedSend = nil
     }
 
     /// Shows `items` without reading T3 (tests).
@@ -233,9 +285,11 @@ final class MateChat {
             snapshot = r.snapshot
             if modelSelection == nil, let sel = r.snapshot.modelSelection { modelSelection = sel }
             if usingCLIFallback { applyCLIMessages(r.messages) }
-            if error?.hasPrefix("T3:") == true || !usingCLIFallback { error = nil }
+            if lastErrorEvent?.source == .refresh || (lastErrorEvent == nil && error?.hasPrefix("T3:") == true) {
+                clearError()
+            }
         } catch {
-            self.error = error.localizedDescription
+            recordError(error.localizedDescription, source: .refresh)
         }
         await refreshModelSelection()
         if !loaded { await pollTranscript() }
@@ -246,11 +300,11 @@ final class MateChat {
         if ClawbanApp.isDemoRex && rex.sessionID.hasPrefix("session:de") {
             rexStatus = .completed
             runState = .done
-            error = nil
+            if lastErrorEvent?.source == .refresh { clearError() }
             return
         }
         guard let rexRuntime else {
-            self.error = "Rex runtime is disabled in Settings."
+            recordError("Rex runtime is disabled in Settings.", source: .refresh)
             return
         }
         let synthetic = CardAgent(threadID: threadID, status: rexStatus ?? .running,
@@ -267,9 +321,9 @@ final class MateChat {
             default: .idle
             }
             if mapped != runState { runState = mapped }
-            error = nil
+            if lastErrorEvent?.source == .refresh { clearError() }
         } catch {
-            self.error = error.localizedDescription
+            recordError(error.localizedDescription, source: .refresh)
         }
     }
 
@@ -443,11 +497,11 @@ final class MateChat {
                 if !T3Server.hasToken { try await T3Server.connect() }
                 try await T3Server.setModelSelection(next, currentProvider: previous?.provider, threadID: threadID)
             }
-            error = nil
+            clearError()
             succeeded = true
         } catch {
             modelSelection = previous
-            self.error = "Couldn't change model: \(error.localizedDescription)"
+            recordError("Couldn't change model: \(error.localizedDescription)", source: .modelChange)
         }
         isUpdatingModel = false
         if succeeded {
@@ -493,9 +547,9 @@ final class MateChat {
         do {
             if !T3Server.hasToken { try await T3Server.connect() }
             try await T3Server.stop(threadID: threadID)
-            error = nil
+            clearError()
         } catch {
-            self.error = "Couldn't stop the agent: \(error.localizedDescription)"
+            recordError("Couldn't stop the agent: \(error.localizedDescription)", source: .stop)
         }
         await pollTranscript()
     }
@@ -514,9 +568,9 @@ final class MateChat {
         do {
             if !T3Server.hasToken { try await T3Server.connect() }
             try await body(threadID)
-            error = nil
+            clearError()
         } catch {
-            self.error = "\(failure): \(error.localizedDescription)"
+            recordError("\(failure): \(error.localizedDescription)", source: .queueAction)
         }
         await pollTranscript()
     }
@@ -566,7 +620,7 @@ final class MateChat {
                     }
                     // Confirm immediately on exit 0 (never leave a T3-style queued item, and preserve across
                     // transcript polls until JSONL / capture catches up).
-                    error = nil
+                    clearError()
                     queue.removeAll { $0.id == entry.id }
                     let nextOrd = (items.last?.ordinal ?? 0) + 1
                     let sentImages = images.map {
@@ -593,7 +647,8 @@ final class MateChat {
                     applyRexTranscript(sourceItems: lastRexSourceItems)
                     return true
                 } catch {
-                    self.error = error.localizedDescription
+                    lastFailedSend = (trimmed, images)
+                    recordError(error.localizedDescription, source: .send)
                     queue.removeAll { $0.id == entry.id }
                     return false
                 }
@@ -623,11 +678,12 @@ final class MateChat {
                 } else {
                     try await T3Client.send(threadID: threadID, message: message)
                 }
-                error = nil
+                clearError()
                 if let i = queue.firstIndex(where: { $0.id == entry.id }) { queue[i].delivered = true }
                 return true
             } catch {
-                self.error = error.localizedDescription
+                lastFailedSend = (trimmed, images)
+                recordError(error.localizedDescription, source: steer ? .steer : .send)
                 queue.removeAll { $0.id == entry.id }
                 return false
             }
@@ -1458,6 +1514,10 @@ struct MateConversation: View {
     var agentCard: Card?
     /// A mission's own mate, when this chat is with it (`who` is then "mission mate").
     var mateLink: MateLink?
+    /// Mission ID when `who == "mission mate"`, so workspace recovery can hand off to a fresh mission mate.
+    var missionID: UUID? = nil
+    /// Optional recovery override for specialized hosts such as `PRChatPane`.
+    var customRecovery: ChatCustomRecovery? = nil
     /// Inside `MissionWorkbenchView` the live canvas is already pinned on the left, so show a 1-line pill instead of
     /// duplicating a 340 pt web view in the transcript.
     var compactCanvases = false
@@ -1469,6 +1529,40 @@ struct MateConversation: View {
     @State private var dropTargeted = false
     @State private var textDropTargeted = false
     @State private var panelHeight: CGFloat = 600
+    @State private var pickingCaptainThread = false
+    @State private var switchingCardThread = false
+    @State private var lastShownErrorID: UUID?
+    @State private var lastShownRefreshMessage: String?
+
+    private var toastDedupKey: String { "chat-error:\(chat.threadID)" }
+
+    private var recoveryRole: ChatRecoveryRole {
+        if let customRecovery { return customRecovery.role }
+        if let agentCard { return .cardAgent(agentCard.id) }
+        if who == "minion" { return .minion }
+        if who == "mission mate", let missionID { return .missionMate(missionID) }
+        return .captain
+    }
+
+    private var canStartFreshSession: Bool {
+        if customRecovery != nil { return board.t3 != nil }
+        if let agentCard {
+            return AppStore.effectiveT3(agentCard, board) != nil || AppStore.effectiveRex(agentCard, board) != nil
+        }
+        return board.hasAgentWorkspace
+    }
+
+    private var canSwitchThread: Bool {
+        switch recoveryRole {
+        case .captain: board.hasAgentWorkspace
+        case .cardAgent: agentCard != nil && chat.runtime == .t3
+        case .minion, .missionMate, .prChat, .reviewBuddy: false
+        }
+    }
+
+    private var hasPendingDraft: Bool {
+        chat.pendingMessageForRecovery() != nil
+    }
 
     private var targetMate: MateLink? {
         if let agentCard { return agentCard.agent?.chatLink }
@@ -1503,13 +1597,6 @@ struct MateConversation: View {
                 onPreview: { preview = $0 }
             )
             .modifier(ChatLinkScope(boardID: board.id))
-            if let e = chat.error {
-                Label(e, systemImage: "exclamationmark.triangle.fill")
-                    .dsFont(.meta).foregroundStyle(Theme.amberText).lineLimit(3)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(Theme.amber.opacity(0.08))
-            }
             // The form has its own header, so the bar would only repeat it.
             if form == nil {
                 RunStateBar(state: chat.runState, sending: chat.isSending, queued: chat.runtime == .rex ? 0 : chat.t3Queue.count,
@@ -1565,6 +1652,213 @@ struct MateConversation: View {
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .bottom)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
         .sheet(item: $preview) { p in ImagePreviewSheet(url: p.url, name: p.name) }
+        .sheet(isPresented: $pickingCaptainThread) {
+            if board.rex != nil || board.mate?.effectiveRuntime == .rex {
+                RexMatePicker(board: board) { link in
+                    let newChat = MateChat.forAgent(link.threadID, runtime: link.effectiveRuntime, rex: link.rex,
+                                                    workspaceRoot: board.rex?.repoPath, rexRuntime: agents.rexRuntime)
+                    ChatErrorRecovery.transferDraft(from: chat, to: newChat)
+                    if let oldMate = store.board(board.id)?.mate, oldMate.effectiveRuntime == .rex {
+                        agents.rexRuntime?.revokeCoordinator(oldMate)
+                    }
+                    chat.clearError()
+                    store.toasts.dismiss(dedupKey: toastDedupKey)
+                    store.setMate(link, for: board.id)
+                }
+            } else {
+                ThreadPicker(board: board) { t in
+                    let newChat = MateChat.forThread(t.id)
+                    ChatErrorRecovery.transferDraft(from: chat, to: newChat)
+                    chat.clearError()
+                    store.toasts.dismiss(dedupKey: toastDedupKey)
+                    store.setMate(MateLink(threadID: t.id, link: t.link, startedAt: .now), for: board.id)
+                }
+            }
+        }
+        .sheet(isPresented: $switchingCardThread) {
+            if let card = agentCard {
+                ThreadSwitchSheet(cardID: card.id)
+            }
+        }
+        .onAppear {
+            if let event = chat.lastErrorEvent { presentErrorToast(event) }
+        }
+        .onChange(of: chat.lastErrorEvent) { _, event in
+            if let event { presentErrorToast(event) }
+        }
+        .onChange(of: chat.error) { _, error in
+            if error == nil {
+                lastShownRefreshMessage = nil
+                store.toasts.dismiss(dedupKey: toastDedupKey)
+            }
+        }
+        .onChange(of: chat.threadID) { oldID, _ in
+            store.toasts.dismiss(dedupKey: "chat-error:\(oldID)")
+            lastShownErrorID = nil
+            lastShownRefreshMessage = nil
+        }
+        .onChange(of: agentCard?.agent?.threadID) { oldID, newID in
+            guard let oldID, let newID, oldID != newID else { return }
+            let oldChat = MateChat.forAgent(oldID, runtime: chat.runtime)
+            let newChat = MateChat.forAgent(newID, runtime: agentCard?.agent?.effectiveRuntime ?? .t3)
+            ChatErrorRecovery.transferDraft(from: oldChat, to: newChat)
+            oldChat.clearError()
+            store.toasts.dismiss(dedupKey: "chat-error:\(oldID)")
+        }
+    }
+
+    private func presentErrorToast(_ event: MateChat.ErrorEvent) {
+        guard event.id != lastShownErrorID else { return }
+        if event.source == .refresh {
+            guard event.message != lastShownRefreshMessage else { return }
+            lastShownRefreshMessage = event.message
+        }
+        lastShownErrorID = event.id
+
+        let role = recoveryRole
+        let pres = ChatErrorRecovery.presentation(
+            for: event.message,
+            role: role,
+            hasPendingDraft: hasPendingDraft,
+            canStartFreshSession: canStartFreshSession,
+            canSwitchThread: canSwitchThread
+        )
+
+        var actions: [ToastAction] = []
+        if let primaryTitle = pres.primaryActionTitle {
+            actions.append(ToastAction(
+                title: primaryTitle,
+                systemImage: "arrow.clockwise",
+                tier: .primary,
+                tint: Theme.amber
+            ) {
+                await recoverSession(role: role)
+            })
+        }
+        if pres.showsSwitchThread {
+            actions.append(ToastAction(title: "Switch Thread…", tier: .secondary) {
+                switch role {
+                case .captain: pickingCaptainThread = true
+                case .cardAgent: switchingCardThread = true
+                default: break
+                }
+                return false
+            })
+        }
+
+        var iconActions: [ToastIconAction] = []
+        if let openInRuntime {
+            iconActions.append(ToastIconAction(
+                systemImage: "arrow.up.forward.square",
+                help: chat.runtime == .rex ? "Open in Rex" : "Open in T3 Code",
+                handler: openInRuntime
+            ))
+        }
+
+        store.toasts.show(ToastItem(
+            dedupKey: toastDedupKey,
+            tone: pres.tone,
+            title: pres.title,
+            detail: pres.detail,
+            rawDetail: pres.rawDetail,
+            actions: actions,
+            iconActions: iconActions,
+            duration: pres.isPersistent ? nil : .seconds(6)
+        ))
+    }
+
+    private func recoverSession(role: ChatRecoveryRole) async -> Bool {
+        let boardID = board.id
+        let oldChat = chat
+        let oldThreadID = oldChat.threadID
+        do {
+            let sentDraft: Bool
+            if let customRecovery {
+                let pending = oldChat.pendingMessageForRecovery()
+                sentDraft = try await customRecovery.recover(pending?.text ?? "", pending?.images ?? [])
+                oldChat.clearError()
+                if sentDraft {
+                    oldChat.clearPendingMessageAfterRecovery()
+                }
+            } else {
+                switch role {
+                case .captain:
+                    let result = try await ChatErrorRecovery.recoverCoordinator(
+                        role: .mate,
+                        boardID: boardID,
+                        oldChat: oldChat,
+                        store: store,
+                        agents: agents,
+                        startMate: {
+                            try await MateSession.start(boardID: boardID, store: store, rexRuntime: agents.rexRuntime)
+                        }
+                    )
+                    sentDraft = result.sentDraft
+                case .minion:
+                    let result = try await ChatErrorRecovery.recoverCoordinator(
+                        role: .minion,
+                        boardID: boardID,
+                        oldChat: oldChat,
+                        store: store,
+                        agents: agents,
+                        startMate: {
+                            try await MateSession.startMinion(boardID: boardID, store: store, rexRuntime: agents.rexRuntime)
+                        }
+                    )
+                    sentDraft = result.sentDraft
+                case .missionMate(let targetMissionID):
+                    let result = try await ChatErrorRecovery.recoverCoordinator(
+                        role: .missionMate(targetMissionID),
+                        boardID: boardID,
+                        oldChat: oldChat,
+                        store: store,
+                        agents: agents,
+                        startMate: {
+                            try await MateSession.startMissionMate(
+                                boardID: boardID,
+                                missionID: targetMissionID,
+                                store: store,
+                                handoff: true,
+                                rexRuntime: agents.rexRuntime
+                            )
+                        }
+                    )
+                    sentDraft = result.sentDraft
+                case .cardAgent(let cardID):
+                    let pending = oldChat.pendingMessageForRecovery()
+                    let extra = pending.map { MateAttachments.messageText($0.text, images: $0.images) } ?? ""
+                    if let refusal = await agents.startAgent(cardID: cardID, extraInstructions: extra, allowReplacingLiveAgent: true) {
+                        throw T3Error(message: refusal)
+                    }
+                    guard let updatedThread = store.card(cardID)?.agent?.threadID, updatedThread != oldThreadID else {
+                        throw T3Error(message: agents.lastError ?? "Couldn't start a new agent thread for this card.")
+                    }
+                    oldChat.clearError()
+                    oldChat.clearPendingMessageAfterRecovery()
+                    sentDraft = !extra.isEmpty
+                case .prChat, .reviewBuddy:
+                    return false
+                }
+            }
+
+            store.toasts.show(ToastItem(
+                dedupKey: "chat-recovered:\(boardID.uuidString)",
+                tone: .success,
+                title: role.recoveredSuccessTitle(sentDraft: sentDraft),
+                duration: .seconds(3.5)
+            ))
+            return true
+        } catch {
+            store.toasts.show(ToastItem(
+                dedupKey: "chat-recovery-failed:\(oldThreadID)",
+                tone: .error,
+                title: "Couldn't start new \(role.shortName)",
+                detail: error.localizedDescription,
+                rawDetail: error.localizedDescription,
+                duration: .seconds(6)
+            ))
+            return false
+        }
     }
 
     private func handleDrop(_ providers: [NSItemProvider]) -> Bool {

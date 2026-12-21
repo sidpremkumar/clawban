@@ -39,7 +39,9 @@ struct MissionChatArea: View {
                     .frame(maxWidth: readableWidth)
                     .frame(maxWidth: .infinity)
                     MateConversation(board: board, chat: chat(for: shownLink), openCanvas: openCanvas,
-                                     who: route.missionMate == nil ? "captain" : "mission mate", mateLink: route.missionMate)
+                                     who: route.missionMate == nil ? "captain" : "mission mate",
+                                     mateLink: route.missionMate,
+                                     missionID: route.missionMate != nil ? mission?.id : nil)
                         .id(shownLink.threadID)
                         .frame(maxWidth: readableWidth)
                         .frame(maxWidth: .infinity)
@@ -124,7 +126,6 @@ private struct MateMessageBoardComposer: View {
     @State private var draft = ""
     @State private var recipientID = MateBoardPost.boardID
     @State private var sending = false
-    @State private var error: String?
     @FocusState private var draftFocused: Bool
 
     var body: some View {
@@ -153,9 +154,6 @@ private struct MateMessageBoardComposer: View {
                     .buttonStyle(ActionButtonStyle(tier: .primary))
                     .disabled(sending || chosen == nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            if let error {
-                Text(error).dsFont(.meta).foregroundStyle(Theme.amberText).lineLimit(3)
-            }
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
     }
@@ -165,11 +163,28 @@ private struct MateMessageBoardComposer: View {
         let text = draft
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         draft = ""
-        error = nil
         sending = true
         let boardID = board.id, store = store
         Task {
-            error = await MateBoardPost.send(text, to: recipient, boardID: boardID, store: store)
+            if let err = await MateBoardPost.send(text, to: recipient, boardID: boardID, store: store) {
+                if draft.isEmpty { draft = text }
+                let role: ChatRecoveryRole = recipient.missionID.map(ChatRecoveryRole.missionMate) ?? .captain
+                let pres = ChatErrorRecovery.presentation(
+                    for: err,
+                    role: role,
+                    hasPendingDraft: false,
+                    canStartFreshSession: false,
+                    canSwitchThread: false
+                )
+                store.toasts.show(ToastItem(
+                    dedupKey: "crew-board-error:\(boardID.uuidString)",
+                    tone: pres.tone,
+                    title: pres.title,
+                    detail: pres.detail,
+                    rawDetail: pres.rawDetail,
+                    duration: .seconds(6)
+                ))
+            }
             sending = false
         }
     }

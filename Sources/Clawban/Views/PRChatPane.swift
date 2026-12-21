@@ -27,7 +27,7 @@ struct PRChatPane: View {
             if let buddy, let key, let detail = model.detail(key) { bringIn(buddy, key: key, summary: detail.summary) }
             if let thread {
                 let chat = MateChat.forThread(thread.threadID)
-                MateConversation(board: board, chat: chat, who: "agent")
+                MateConversation(board: board, chat: chat, who: "agent", customRecovery: prChatRecovery)
                     .id(thread.threadID)
                     .modifier(MateThreadPolling(boardID: board.id, mateLink: thread, workspaceRoot: board.t3?.workspaceRoot,
                                                 updateMateLink: false))
@@ -301,6 +301,68 @@ struct PRChatPane: View {
             $0.threads?[key.id] = nil
             if $0.threads?.isEmpty == true { $0.threads = nil }
         }
+    }
+
+    private var prChatRecovery: ChatCustomRecovery? {
+        guard let t3 = board.t3 else { return nil }
+        let boardID = board.id
+        let agentModel = T3Client.configuredModel(for: .agent, board: board)
+        if let buddy {
+            let buddyID = buddy.id
+            let buddyName = buddy.name
+            let buddyEmoji = buddy.emoji
+            let repo = key?.repo
+            return ChatCustomRecovery(role: .reviewBuddy) { draft, images in
+                let result = try await T3Client.startThread(
+                    projectID: t3.projectID,
+                    title: "[\(buddyEmoji) \(buddyName)] review buddy",
+                    prompt: PRReviewChat.buddyOpening(name: buddyName, repo: repo),
+                    baseBranch: nil,
+                    branch: nil,
+                    model: agentModel
+                )
+                let newLink = MateLink(threadID: result.id, link: result.link, startedAt: .now)
+                store.updateReview(boardID) { r in
+                    if let idx = r.buddies?.firstIndex(where: { $0.id == buddyID }) {
+                        r.buddies?[idx].thread = newLink
+                    }
+                }
+                let hasPending = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty
+                guard hasPending else { return false }
+                let newChat = MateChat.forThread(result.id)
+                let sent = await newChat.send(draft, images: images)
+                if !sent, newChat.draft.isEmpty, newChat.draftImages.isEmpty {
+                    newChat.draft = draft
+                    newChat.draftImages = images
+                }
+                return sent
+            }
+        }
+        if let key, let detail = model.detail(key) {
+            let files = model.files(key)
+            let title = "[🔍 review] \(MateNotifications.oneLine(detail.summary.title, limit: 60)) (\(key.name)#\(key.number))"
+            return ChatCustomRecovery(role: .prChat) { draft, images in
+                let message = MateAttachments.messageText(draft, images: images)
+                let question = message.isEmpty ? "Let's continue reviewing this PR." : message
+                let prompt = PRReviewChat.opening(detail: detail, files: files, question: question)
+                let result = try await T3Client.startThread(
+                    projectID: t3.projectID,
+                    title: title,
+                    prompt: prompt,
+                    baseBranch: nil,
+                    branch: nil,
+                    model: agentModel
+                )
+                let link = MateLink(threadID: result.id, link: result.link, startedAt: .now)
+                store.updateReview(boardID) {
+                    var all = $0.threads ?? [:]
+                    all[key.id] = link
+                    $0.threads = all
+                }
+                return !message.isEmpty
+            }
+        }
+        return nil
     }
 }
 

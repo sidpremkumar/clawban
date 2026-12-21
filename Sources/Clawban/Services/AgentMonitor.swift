@@ -613,13 +613,13 @@ final class AgentMonitor {
     /// Why a new agent can't start on the card now, or nil: its agent is still running, waiting or needs input,
     /// a start is already in flight, or a mission stage gate (prerequisites, replanning, concurrency cap 2 counting
     /// `startingCardIDs`, isolated worktree for parallel siblings, write-scope overlap/serialization) refuses it.
-    func startRefusal(cardID: UUID, useWorktree: Bool? = nil) -> String? {
+    func startRefusal(cardID: UUID, useWorktree: Bool? = nil, allowReplacingLiveAgent: Bool = false) -> String? {
         let card = store.card(cardID)
         let board = card.flatMap { store.board($0.boardID) }
         let isRex = (card?.effectiveRuntime ?? board?.effectiveRuntime) == .rex
         let target = isRex ? "Rex" : "T3"
         if startingCardIDs.contains(cardID) { return "This card's agent is already starting; open it in \(target) once it's up." }
-        if card?.agent?.isLive == true { return "This card's agent is already running; open it in \(target)." }
+        if !allowReplacingLiveAgent && card?.agent?.isLive == true { return "This card's agent is already running; open it in \(target)." }
         if let card, let board {
             let stageMission = card.missionID.flatMap { mid in board.allMissions.first(where: { $0.id == mid }) }
                 ?? board.allMissions.first(where: { m in m.stages.contains(where: { $0.cardID == card.id }) })
@@ -657,8 +657,9 @@ final class AgentMonitor {
     @discardableResult
     func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool? = nil,
                     promptOverride: String? = nil, model: T3ModelChoice? = nil,
-                    rexCLI: RexCLIProvider? = nil, rexModel: String? = nil) async -> String? {
-        if let refusal = startRefusal(cardID: cardID, useWorktree: useWorktree) {
+                    rexCLI: RexCLIProvider? = nil, rexModel: String? = nil,
+                    allowReplacingLiveAgent: Bool = false) async -> String? {
+        if let refusal = startRefusal(cardID: cardID, useWorktree: useWorktree, allowReplacingLiveAgent: allowReplacingLiveAgent) {
             lastError = refusal
             return refusal
         }
