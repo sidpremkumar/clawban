@@ -177,25 +177,7 @@ enum PRStyle {
         return pr.state.prefix(1) + pr.state.dropFirst().lowercased()
     }
 
-    static func stateSymbol(_ pr: PRSummary) -> String {
-        switch prState(pr) {
-        case .merged: "arrow.triangle.merge"
-        case .closed: "xmark.circle"
-        case .draft: "circle.dashed"
-        case .open, .unknown: "arrow.triangle.pull"
-        }
-    }
-
     @MainActor static func ciColor(_ state: String?) -> Color {
-        switch state {
-        case "SUCCESS": return Theme.green
-        case "FAILURE", "ERROR": return Theme.red
-        case "PENDING", "EXPECTED": return Theme.amber
-        default: return Theme.textFaint
-        }
-    }
-
-    @MainActor static func ciTextColor(_ state: String?) -> Color {
         switch state {
         case "SUCCESS": return Theme.green
         case "FAILURE", "ERROR": return Theme.redText
@@ -205,15 +187,6 @@ enum PRStyle {
     }
 
     @MainActor static func outcomeColor(_ o: PRCheck.Outcome) -> Color {
-        switch o {
-        case .passed: return Theme.green
-        case .failed: return Theme.red
-        case .pending: return Theme.amber
-        case .skipped: return Theme.textFaint
-        }
-    }
-
-    @MainActor static func outcomeTextColor(_ o: PRCheck.Outcome) -> Color {
         switch o {
         case .passed: return Theme.green
         case .failed: return Theme.redText
@@ -262,21 +235,13 @@ enum PRStyle {
     }
 
     @MainActor static func color(hex: String) -> Color {
-        let v = UInt32(hex, radix: 16) ?? 0x888888
-        var r = Double((v >> 16) & 0xff) / 255
-        var g = Double((v >> 8) & 0xff) / 255
-        var b = Double(v & 0xff) / 255
-        // Lift dark GitHub label colors on dark surfaces so micro pill text stays legible (matching GitHub Dark).
-        if Theme.isDark {
-            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
-            if luma < 0.42 {
-                let lift = min(0.55, (0.48 - luma) * 1.15)
-                r = r + (1 - r) * lift
-                g = g + (1 - g) * lift
-                b = b + (1 - b) * lift
-            }
-        }
-        return Color(red: r, green: g, blue: b)
+        let raw = hex.hasPrefix("#") ? hex : "#\(hex)"
+        let parsed = ThemeColor.parse(raw) ?? ThemeColor(r: 0.53, g: 0.53, b: 0.53)
+        return parsed.ensuringContrast(
+            against: Theme.palette.canvasColor,
+            minRatio: 4.5,
+            toward: Theme.isDark ? .white : .black
+        ).color
     }
 }
 

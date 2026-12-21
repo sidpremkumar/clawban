@@ -34,31 +34,11 @@ struct PRDetailView: View {
     var board: Board
     var key: PRKey
     var model: PRReviewModel
-    var initialComposingLine: Int? = nil
-    @State private var tab: Tab
-    @State private var stripOpen: Bool
+    @State private var tab: Tab = .conversation
+    @State private var stripOpen = false
     @State private var copiedLink = false
-    private let initialReviewOpen: Bool
 
     enum Tab: String { case conversation = "Conversation", files = "Files" }
-
-    init(
-        board: Board,
-        key: PRKey,
-        model: PRReviewModel,
-        initialTab: Tab = .conversation,
-        initialStripOpen: Bool = false,
-        initialReviewOpen: Bool = false,
-        initialComposingLine: Int? = nil
-    ) {
-        self.board = board
-        self.key = key
-        self.model = model
-        self.initialComposingLine = initialComposingLine
-        self.initialReviewOpen = initialReviewOpen
-        _tab = State(initialValue: initialTab)
-        _stripOpen = State(initialValue: initialStripOpen)
-    }
 
     private var config: PRReviewConfig { board.review ?? PRReviewConfig() }
 
@@ -71,10 +51,10 @@ struct PRDetailView: View {
                 Rectangle().fill(Theme.hairline).frame(height: 1)
                 switch tab {
                 case .conversation: PRConversationView(board: board, key: key, detail: d, model: model, showFiles: { tab = .files })
-                case .files: PRFilesView(board: board, key: key, detail: d, model: model, initialComposingLine: initialComposingLine)
+                case .files: PRFilesView(board: board, key: key, detail: d, model: model)
                 }
                 Rectangle().fill(Theme.hairline).frame(height: 1)
-                PRReviewBar(board: board, key: key, detail: d, model: model, initialReviewOpen: initialReviewOpen)
+                PRReviewBar(board: board, key: key, detail: d, model: model)
             } else if let e = model.detailErrors[key.id] {
                 VStack(spacing: 10) {
                     Label(e, systemImage: "exclamationmark.triangle.fill")
@@ -176,27 +156,12 @@ struct PRDetailView: View {
                     .lineLimit(1)
                     .fixedSize()
                 HStack(spacing: 4) {
-                    Text(verbatim: d.headRef)
-                        .dsFont(.mono)
-                        .foregroundStyle(Theme.textDim)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Theme.ink.opacity(Theme.isDark ? 0.05 : 0.06), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
-                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.hairline, lineWidth: 0.5))
+                    MonoBadge(text: d.headRef, truncationMode: .middle)
                     Image(systemName: "arrow.right")
                         .dsFont(.micro)
                         .foregroundStyle(Theme.textFaint)
-                    Text(verbatim: d.baseRef)
-                        .dsFont(.mono)
-                        .foregroundStyle(Theme.textDim)
-                        .lineLimit(1)
+                    MonoBadge(text: d.baseRef)
                         .fixedSize()
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Theme.ink.opacity(Theme.isDark ? 0.05 : 0.06), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
-                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.hairline, lineWidth: 0.5))
                 }
                 if s.reviewDecision == "APPROVED" {
                     PRPill(text: "Approved", symbol: "checkmark", tint: Theme.green, filled: false)
@@ -458,7 +423,7 @@ private struct PRCheckRow: View {
         HStack(spacing: 8) {
             Image(systemName: PRStyle.outcomeSymbol(check.outcome))
                 .dsFont(.meta, weight: .semibold)
-                .foregroundStyle(PRStyle.outcomeTextColor(check.outcome))
+                .foregroundStyle(PRStyle.outcomeColor(check.outcome))
                 .frame(width: 16)
             Text(check.name)
                 .dsFont(.body)
@@ -638,20 +603,12 @@ private struct PRReviewBar: View {
     var detail: PRDetail
     var model: PRReviewModel
     @AppStorage("review.mergeMethod") private var methodRaw = PRMergeMethod.squash.rawValue
-    @State private var reviewOpen: Bool
+    @State private var reviewOpen = false
     @State private var verdict: PRReviewVerdict = .comment
     @State private var reviewBody = ""
     @State private var armed = false
     @State private var runner = ReviewActionRunner.shared
     @AppStorage(ReviewAction.storageKey) private var actionsRaw = ""
-
-    init(board: Board, key: PRKey, detail: PRDetail, model: PRReviewModel, initialReviewOpen: Bool = false) {
-        self.board = board
-        self.key = key
-        self.detail = detail
-        self.model = model
-        _reviewOpen = State(initialValue: initialReviewOpen)
-    }
     /// `actionsRaw` is read so the bar redraws when the shared list is saved.
     private var actions: [ReviewAction] {
         _ = actionsRaw

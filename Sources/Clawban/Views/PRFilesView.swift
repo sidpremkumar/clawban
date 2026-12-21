@@ -7,7 +7,6 @@ struct PRFilesView: View {
     var key: PRKey
     var detail: PRDetail
     var model: PRReviewModel
-    var initialComposingLine: Int? = nil
     @State private var filter = ""
     @State private var folded: Set<String> = []
     /// The files whose diff is unfolded. Viewed files fold themselves, like GitHub.
@@ -54,8 +53,7 @@ struct PRFilesView: View {
                                                isViewed: viewed.contains(file.path),
                                                toggleViewed: { toggleViewed(file.path) },
                                                step: { step(file.path, $0) },
-                                               scrollTo: { id in withAnimation { proxy.scrollTo(id, anchor: .center) } },
-                                               initialComposingLine: file.path == files.first?.path ? initialComposingLine : nil)
+                                               scrollTo: { id in withAnimation { proxy.scrollTo(id, anchor: .center) } })
                                     .id(Self.headerID(file.path))
                             }
                         }
@@ -360,7 +358,6 @@ private struct PRFileDiffView: View {
     var toggleViewed: () -> Void
     var step: (Int) -> Void
     var scrollTo: (String) -> Void
-    var initialComposingLine: Int? = nil
 
     @State private var lines: [PRDiffLine] = []
     @State private var limit = 500
@@ -395,11 +392,7 @@ private struct PRFileDiffView: View {
                 guard !Task.isCancelled else { return }
                 lines = parsed
                 limit = Self.initialLimit
-                if let line = initialComposingLine {
-                    composing = LineSelection(side: "RIGHT", start: line, end: line)
-                } else {
-                    composing = nil
-                }
+                composing = nil
             }
             // A citation from the chat can arrive before the diff is read: finish the jump now.
             if let line = model.jumpLine[key.id], model.selectedFile[key.id] == file.path {

@@ -61,10 +61,6 @@ struct PRReviewBoardView: View {
     var board: Board
     /// Opens Board Settings (the chat needs a T3 project).
     var openBoardSettings: () -> Void = {}
-    var initialTab: PRDetailView.Tab = .conversation
-    var initialStripOpen: Bool = false
-    var initialReviewOpen: Bool = false
-    var initialComposingLine: Int? = nil
     @State private var model: PRReviewModel
     @State private var addOpen = false
     /// How wide the chat column is: dragged by its left edge, kept between launches.
@@ -73,20 +69,9 @@ struct PRReviewBoardView: View {
     @State private var totalWidth: CGFloat = 0
     @State private var settingsOpen = false
 
-    init(
-        board: Board,
-        openBoardSettings: @escaping () -> Void = {},
-        initialTab: PRDetailView.Tab = .conversation,
-        initialStripOpen: Bool = false,
-        initialReviewOpen: Bool = false,
-        initialComposingLine: Int? = nil
-    ) {
+    init(board: Board, openBoardSettings: @escaping () -> Void = {}) {
         self.board = board
         self.openBoardSettings = openBoardSettings
-        self.initialTab = initialTab
-        self.initialStripOpen = initialStripOpen
-        self.initialReviewOpen = initialReviewOpen
-        self.initialComposingLine = initialComposingLine
         _model = State(initialValue: PRReviewModel.forBoard(board.id))
     }
 
@@ -104,15 +89,7 @@ struct PRReviewBoardView: View {
                 .frame(width: 290)
             Rectangle().fill(Theme.hairline).frame(width: 1)
             if let key = selected {
-                PRDetailView(
-                    board: board,
-                    key: key,
-                    model: model,
-                    initialTab: initialTab,
-                    initialStripOpen: initialStripOpen,
-                    initialReviewOpen: initialReviewOpen,
-                    initialComposingLine: initialComposingLine
-                )
+                PRDetailView(board: board, key: key, model: model)
                     .id(key.id)
                     .frame(maxWidth: .infinity)
             } else {
@@ -561,7 +538,7 @@ private struct PRQueueRow: View {
                     if pr.state == "OPEN", let ci = pr.ci {
                         let ciGlyph = ci == "SUCCESS" ? "✓" : (ci == "PENDING" || ci == "EXPECTED") ? "⋯" : "✗"
                         Text(verbatim: ciGlyph)
-                            .foregroundStyle(PRStyle.ciTextColor(ci))
+                            .foregroundStyle(PRStyle.ciColor(ci))
                             .help("CI: \(ci.lowercased())")
                     }
                     if botThreads > 0 {
