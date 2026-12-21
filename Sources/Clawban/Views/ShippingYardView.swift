@@ -292,6 +292,7 @@ private struct MateThreadList: View {
         switch step {
         case let .answer(id, _, _), let .approve(id, _): select(id)
         case let .card(id, _, _): _ = store.openAgentChat(cardID: id)
+        case .inbox: store.openMatePanel(for: board.id, tab: .inbox)
         }
     }
 
