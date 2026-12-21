@@ -573,7 +573,7 @@ final class ThemeStore {
         revision += 1
     }
 
-    private(set) var palette: ThemePalette = .mapleWarmDark
+    private(set) var palette: ThemePalette = .classic
     private(set) var t3Snapshot: T3ThemeSnapshot = .none
     /// Incremented whenever `palette` changes, so WebViews and AppKit views know to refresh.
     private(set) var revision: Int = 0
@@ -589,7 +589,7 @@ final class ThemeStore {
         if let resolved = t3Snapshot.resolve(systemDark: systemDark) {
             return "Following T3 Code: \(resolved.definition.name) (\(resolved.appearance.label))"
         }
-        return "T3 Code theme not detected — using Maple Warm Dark"
+        return "T3 Code theme not detected — using Clawban Classic"
     }
 
     /// Whether the currently selected manual theme supports choosing Light vs Dark.
@@ -688,22 +688,22 @@ final class ThemeStore {
     func previewPalette(for id: String) -> ThemePalette {
         if id == T3BuiltInThemes.classicID { return .classic }
         if id == Self.syncSelection {
-            return t3Snapshot.resolve(systemDark: systemDark)?.palette ?? .mapleWarmDark
+            return t3Snapshot.resolve(systemDark: systemDark)?.palette ?? .classic
         }
-        let def = definition(for: id) ?? T3BuiltInThemes.mapleWarmDark
+        let def = definition(for: id) ?? T3BuiltInThemes.t3Default
         return def.palette(for: appearanceMode.resolve(systemDark: systemDark))
     }
 
     private func recomputePalette() {
         let next: ThemePalette
         if selection == Self.syncSelection {
-            next = t3Snapshot.resolve(systemDark: systemDark)?.palette ?? .mapleWarmDark
+            next = t3Snapshot.resolve(systemDark: systemDark)?.palette ?? .classic
         } else if selection == T3BuiltInThemes.classicID {
             next = .classic
         } else if let def = definition(for: selection) {
             next = def.palette(for: appearanceMode.resolve(systemDark: systemDark))
         } else {
-            next = .mapleWarmDark
+            next = .classic
         }
         if next != palette {
             palette = next

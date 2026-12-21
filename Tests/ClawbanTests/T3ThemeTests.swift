@@ -241,10 +241,10 @@ final class T3ThemeTests: XCTestCase {
             environmentIDURL: URL(fileURLWithPath: "/nonexistent/env-id")
         ), readInitial: false)
 
-        // Default selection is sync; with no T3 detected, falls back to Maple Warm Dark.
+        // Default selection is sync; with no T3 detected, falls back to Clawban Classic.
         XCTAssertEqual(store.selection, ThemeStore.syncSelection)
-        XCTAssertEqual(store.palette, .mapleWarmDark)
-        XCTAssertTrue(store.syncStatusText.contains("Maple Warm Dark"))
+        XCTAssertEqual(store.palette, .classic)
+        XCTAssertTrue(store.syncStatusText.contains("Clawban Classic"))
 
         // When a T3 Iris snapshot arrives, palette updates live and increments revision.
         let rev0 = store.revision
@@ -262,13 +262,6 @@ final class T3ThemeTests: XCTestCase {
         XCTAssertEqual(store.palette.id, "iris")
         XCTAssertEqual(store.palette.appearance, .light)
         XCTAssertEqual(store.colorScheme, .light)
-
-        // Maple Warm Dark supports both dark and light appearances.
-        store.selection = T3BuiltInThemes.mapleWarmDarkID
-        XCTAssertTrue(store.selectionSupportsAppearancePicker)
-        XCTAssertEqual(store.palette, .mapleWarmLight)
-        store.appearanceMode = .dark
-        XCTAssertEqual(store.palette, .mapleWarmDark)
 
         // Clawban Classic restores original dark palette.
         store.selection = T3BuiltInThemes.classicID

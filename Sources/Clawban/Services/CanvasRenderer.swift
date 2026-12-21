@@ -47,11 +47,11 @@ enum CanvasRenderer {
         }
     }
 
-    /// A light palette for pictures that go on GitHub; `mapleWarmDark` is the standalone dark default.
+    /// A light palette for pictures that go on GitHub; `classic` is the app's dark one.
     static func palette(named theme: String?, app: ThemePalette) -> ThemePalette {
         switch theme?.lowercased() {
-        case "light": return app.isDark ? T3BuiltInThemes.mapleWarmDark.palette(for: .light) : app
-        case "dark": return app.isDark ? app : .mapleWarmDark
+        case "light": return ThemePalette.fromT3Colors(id: "render-light", name: "Light", appearance: .light, colors: [:])
+        case "dark": return app.isDark ? app : .classic
         default: return app
         }
     }

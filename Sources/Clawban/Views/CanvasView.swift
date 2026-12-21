@@ -374,7 +374,7 @@ struct PlainHTMLView: NSViewRepresentable {
     var key: String
     /// Wrap with the app's theme (Inbox pages) instead of leaving the page's own styling.
     var themed = false
-    var palette: ThemePalette = .mapleWarmDark
+    var palette: ThemePalette = .classic
     /// The page's content height after it loads.
     var onHeight: (CGFloat) -> Void = { _ in }
     /// A part of the page was ⌘-clicked. With it the page gets the picker; without it, none.

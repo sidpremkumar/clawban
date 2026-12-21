@@ -368,90 +368,6 @@ struct ThemePalette: Equatable, Sendable {
     var selectionBorder: Color { selectionBorderColor.color }
     var focusRing: Color { focusRingColor.color }
 
-    /// Maple Warm Dark: Clawban's standalone default preset (warm near-black canvas, crisp elevated cards,
-    /// warm hairline borders, `#E86F00` primary CTA with dark ink, neutral warm-ink selection/focus rings).
-    static let mapleWarmDark = ThemePalette(
-        id: T3BuiltInThemes.mapleWarmDarkID,
-        name: "Maple Warm Dark",
-        appearance: .dark,
-        canvasColor: ThemeColor(r: 20.0 / 255, g: 18.0 / 255, blue: 16.0 / 255),             // #141210
-        toolbarColor: ThemeColor(r: 20.0 / 255, g: 18.0 / 255, blue: 16.0 / 255),            // #141210
-        toolbarBorderColor: ThemeColor(r: 42.0 / 255, g: 37.0 / 255, blue: 32.0 / 255),      // #2A2520
-        sidebarColor: ThemeColor(r: 17.0 / 255, g: 15.0 / 255, blue: 13.0 / 255),            // #110F0D
-        sidebarTextColor: ThemeColor(r: 243.0 / 255, g: 239.0 / 255, blue: 234.0 / 255),     // #F3EFEA
-        sidebarMutedColor: ThemeColor(r: 168.0 / 255, g: 159.0 / 255, blue: 149.0 / 255),    // #A89F95
-        sidebarRowHoverColor: ThemeColor(r: 26.0 / 255, g: 23.0 / 255, blue: 20.0 / 255),    // #1A1714
-        sidebarRowSelectedColor: ThemeColor(r: 36.0 / 255, g: 32.0 / 255, blue: 28.0 / 255), // #24201C
-        sidebarBorderColor: ThemeColor(r: 42.0 / 255, g: 37.0 / 255, blue: 32.0 / 255),      // #2A2520
-        columnColor: ThemeColor(r: 21.0 / 255, g: 19.0 / 255, blue: 17.0 / 255),             // #151311
-        cardColor: ThemeColor(r: 28.0 / 255, g: 25.0 / 255, blue: 22.0 / 255),               // #1C1916
-        cardHoverColor: ThemeColor(r: 35.0 / 255, g: 31.0 / 255, blue: 27.0 / 255),          // #231F1B
-        cardBorderColor: ThemeColor(r: 42.0 / 255, g: 37.0 / 255, blue: 32.0 / 255),         // #2A2520
-        hairlineColor: ThemeColor(r: 42.0 / 255, g: 37.0 / 255, blue: 32.0 / 255),           // #2A2520
-        hairlineStrongColor: ThemeColor(r: 58.0 / 255, g: 51.0 / 255, blue: 44.0 / 255),     // #3A332C
-        textColor: ThemeColor(r: 243.0 / 255, g: 239.0 / 255, blue: 234.0 / 255),            // #F3EFEA
-        textDimColor: ThemeColor(r: 181.0 / 255, g: 173.0 / 255, blue: 164.0 / 255),         // #B5ADA4
-        textFaintColor: ThemeColor(r: 144.0 / 255, g: 135.0 / 255, blue: 125.0 / 255),       // #90877D (>= 4.5:1 on card & canvas)
-        accentColor: ThemeColor(r: 232.0 / 255, g: 111.0 / 255, blue: 0.0),                  // #E86F00
-        accentForegroundColor: ThemeColor(r: 20.0 / 255, g: 18.0 / 255, blue: 16.0 / 255),   // #141210 (~5.97:1 on #E86F00)
-        codeBackgroundColor: ThemeColor(r: 15.0 / 255, g: 13.0 / 255, blue: 11.0 / 255),     // #0F0D0B
-        codeForegroundColor: ThemeColor(r: 230.0 / 255, g: 223.0 / 255, blue: 214.0 / 255),  // #E6DFD6
-        blueColor: ThemeColor(r: 91.0 / 255, g: 141.0 / 255, blue: 239.0 / 255),             // #5B8DEF
-        indigoColor: ThemeColor(r: 124.0 / 255, g: 131.0 / 255, blue: 247.0 / 255),          // #7C83F7
-        amberColor: ThemeColor(r: 245.0 / 255, g: 179.0 / 255, blue: 53.0 / 255),            // #F5B335
-        greenColor: ThemeColor(r: 76.0 / 255, g: 195.0 / 255, blue: 138.0 / 255),            // #4CC38A
-        purpleColor: ThemeColor(r: 176.0 / 255, g: 132.0 / 255, blue: 245.0 / 255),          // #B084F5
-        redColor: ThemeColor(r: 242.0 / 255, g: 109.0 / 255, blue: 109.0 / 255),             // #F26D6D
-        cyanColor: ThemeColor(r: 71.0 / 255, g: 191.0 / 255, blue: 212.0 / 255),             // #47BFD4
-        amberTextColor: ThemeColor(r: 245.0 / 255, g: 179.0 / 255, blue: 53.0 / 255),        // #F5B335 (~9.2:1 on card)
-        redTextColor: ThemeColor(r: 242.0 / 255, g: 109.0 / 255, blue: 109.0 / 255),         // #F26D6D (~6.0:1 on card)
-        selectionFillColor: ThemeColor(r: 243.0 / 255, g: 239.0 / 255, blue: 234.0 / 255, a: 0.12),
-        selectionBorderColor: ThemeColor(r: 243.0 / 255, g: 239.0 / 255, blue: 234.0 / 255, a: 0.24),
-        focusRingColor: ThemeColor(r: 243.0 / 255, g: 239.0 / 255, blue: 234.0 / 255, a: 0.32)
-    )
-
-    /// WCAG AA light counterpart for Maple Warm Dark: warm alabaster surfaces, deep burnt-maple CTA,
-    /// >= 4.5:1 faint/amber/red text across canvas, column, and card surfaces, and neutral warm-ink selection.
-    static let mapleWarmLight = ThemePalette(
-        id: T3BuiltInThemes.mapleWarmDarkID,
-        name: "Maple Warm Dark",
-        appearance: .light,
-        canvasColor: ThemeColor(r: 248.0 / 255, g: 246.0 / 255, blue: 242.0 / 255),          // #F8F6F2
-        toolbarColor: ThemeColor(r: 248.0 / 255, g: 246.0 / 255, blue: 242.0 / 255),         // #F8F6F2
-        toolbarBorderColor: ThemeColor(r: 227.0 / 255, g: 221.0 / 255, blue: 212.0 / 255),   // #E3DDD4
-        sidebarColor: ThemeColor(r: 243.0 / 255, g: 239.0 / 255, blue: 233.0 / 255),         // #F3EFE9
-        sidebarTextColor: ThemeColor(r: 28.0 / 255, g: 25.0 / 255, blue: 22.0 / 255),        // #1C1916
-        sidebarMutedColor: ThemeColor(r: 94.0 / 255, g: 86.0 / 255, blue: 77.0 / 255),       // #5E564D
-        sidebarRowHoverColor: ThemeColor(r: 234.0 / 255, g: 228.0 / 255, blue: 220.0 / 255), // #EAE4DC
-        sidebarRowSelectedColor: ThemeColor(r: 226.0 / 255, g: 219.0 / 255, blue: 208.0 / 255), // #E2DBD0
-        sidebarBorderColor: ThemeColor(r: 227.0 / 255, g: 221.0 / 255, blue: 212.0 / 255),   // #E3DDD4
-        columnColor: ThemeColor(r: 240.0 / 255, g: 236.0 / 255, blue: 229.0 / 255),          // #F0ECE5
-        cardColor: ThemeColor(r: 252.0 / 255, g: 251.0 / 255, blue: 249.0 / 255),            // #FCFBF9
-        cardHoverColor: ThemeColor(r: 244.0 / 255, g: 240.0 / 255, blue: 233.0 / 255),       // #F4F0E9
-        cardBorderColor: ThemeColor(r: 221.0 / 255, g: 214.0 / 255, blue: 203.0 / 255),      // #DDD6CB
-        hairlineColor: ThemeColor(r: 227.0 / 255, g: 221.0 / 255, blue: 212.0 / 255),        // #E3DDD4
-        hairlineStrongColor: ThemeColor(r: 201.0 / 255, g: 192.0 / 255, blue: 179.0 / 255),  // #C9C0B3
-        textColor: ThemeColor(r: 28.0 / 255, g: 25.0 / 255, blue: 22.0 / 255),               // #1C1916
-        textDimColor: ThemeColor(r: 82.0 / 255, g: 75.0 / 255, blue: 67.0 / 255),            // #524B43
-        textFaintColor: ThemeColor(r: 108.0 / 255, g: 99.0 / 255, blue: 89.0 / 255),         // #6C6359 (>= 5.0:1 on card/canvas/column)
-        accentColor: ThemeColor(r: 176.0 / 255, g: 78.0 / 255, blue: 0.0),                   // #B04E00 (>= 4.9:1 on light surfaces)
-        accentForegroundColor: .white,                                                       // #FFFFFF (~5.3:1 on #B04E00)
-        codeBackgroundColor: ThemeColor(r: 239.0 / 255, g: 234.0 / 255, blue: 226.0 / 255),  // #EFEAE2
-        codeForegroundColor: ThemeColor(r: 28.0 / 255, g: 25.0 / 255, blue: 22.0 / 255),     // #1C1916
-        blueColor: ThemeColor(r: 30.0 / 255, g: 86.0 / 255, blue: 197.0 / 255),              // #1E56C5
-        indigoColor: ThemeColor(r: 70.0 / 255, g: 73.0 / 255, blue: 184.0 / 255),            // #4649B8
-        amberColor: ThemeColor(r: 154.0 / 255, g: 77.0 / 255, blue: 0.0),                    // #9A4D00 (>= 5.2:1)
-        greenColor: ThemeColor(r: 22.0 / 255, g: 121.0 / 255, blue: 75.0 / 255),             // #16794B
-        purpleColor: ThemeColor(r: 110.0 / 255, g: 60.0 / 255, blue: 194.0 / 255),           // #6E3CC2
-        redColor: ThemeColor(r: 190.0 / 255, g: 38.0 / 255, blue: 43.0 / 255),               // #BE262B (>= 5.1:1)
-        cyanColor: ThemeColor(r: 13.0 / 255, g: 110.0 / 255, blue: 130.0 / 255),             // #0D6E82
-        amberTextColor: ThemeColor(r: 154.0 / 255, g: 77.0 / 255, blue: 0.0),                // #9A4D00
-        redTextColor: ThemeColor(r: 190.0 / 255, g: 38.0 / 255, blue: 43.0 / 255),           // #BE262B
-        selectionFillColor: ThemeColor(r: 28.0 / 255, g: 25.0 / 255, blue: 22.0 / 255, a: 0.10),
-        selectionBorderColor: ThemeColor(r: 28.0 / 255, g: 25.0 / 255, blue: 22.0 / 255, a: 0.24),
-        focusRingColor: ThemeColor(r: 28.0 / 255, g: 25.0 / 255, blue: 22.0 / 255, a: 0.30)
-    )
-
     /// The original Clawban dark palette (Yardmaster-inspired): black canvas, slightly lifted columns, hairline borders.
     static let classic = ThemePalette(
         id: "clawban-classic",
@@ -691,9 +607,6 @@ struct T3ThemeDefinition: Identifiable, Equatable, Sendable {
 
     func palette(for appearance: ThemeAppearance) -> ThemePalette {
         let resolved = resolvedAppearance(preferred: appearance)
-        if id == T3BuiltInThemes.mapleWarmDarkID {
-            return resolved == .dark ? .mapleWarmDark : .mapleWarmLight
-        }
         let map = colors(for: resolved) ?? colors(for: defaultAppearance) ?? [:]
         return ThemePalette.fromT3Colors(id: id, name: name, appearance: resolved, colors: map)
     }
@@ -739,7 +652,6 @@ struct T3ThemeDefinition: Identifiable, Equatable, Sendable {
 enum T3BuiltInThemes {
     static let defaultID = "t3-default"
     static let classicID = "clawban-classic"
-    static let mapleWarmDarkID = "maple-warm-dark"
 
     /// Maps legacy T3 theme ids (e.g. `t3-iris`, `t3-chat-dark`) and default aliases (`system`, `light`, `dark`, `t3-code`, `""`)
     /// onto canonical built-in theme ids.
@@ -747,7 +659,6 @@ enum T3BuiltInThemes {
         let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         switch trimmed {
         case "", "system", "light", "dark", "t3-code", defaultID: return defaultID
-        case "maple", mapleWarmDarkID: return mapleWarmDarkID
         case "t3-chat-dark": return "t3-chat"
         case "t3-grove": return "grove"
         case "t3-ocean": return "ocean"
@@ -757,9 +668,8 @@ enum T3BuiltInThemes {
         }
     }
 
-    /// All built-in presets in display order.
+    /// All built-in T3 Code themes in display order.
     static let all: [T3ThemeDefinition] = [
-        mapleWarmDark,
         t3Default,
         iris,
         t3Chat,
@@ -772,68 +682,6 @@ enum T3BuiltInThemes {
         let norm = normalizeID(id)
         return all.first { $0.id == norm }
     }
-
-    static let mapleWarmDark = T3ThemeDefinition(
-        id: mapleWarmDarkID,
-        name: "Maple Warm Dark",
-        defaultAppearance: .dark,
-        lightColors: [
-            "canvas": "#F8F6F2",
-            "toolbar": "#F8F6F2",
-            "toolbarBorder": "#E3DDD4",
-            "sidebar": "#F3EFE9",
-            "sidebarForeground": "#1C1916",
-            "sidebarMutedForeground": "#5E564D",
-            "sidebarRowHover": "#EAE4DC",
-            "sidebarRowSelected": "#E2DBD0",
-            "sidebarBorder": "#E3DDD4",
-            "surface": "#FCFBF9",
-            "surfaceRaised": "#FCFBF9",
-            "surfaceOverlay": "#F4F0E9",
-            "muted": "#F0ECE5",
-            "secondary": "#FCFBF9",
-            "accentSurface": "#F4F0E9",
-            "border": "#E3DDD4",
-            "input": "#C9C0B3",
-            "text": "#1C1916",
-            "textMuted": "#524B43",
-            "accent": "#B04E00",
-            "accentForeground": "#FFFFFF",
-            "focus": "#1C1916",
-            "error": "#BE262B",
-            "warning": "#9A4D00",
-            "codeBackground": "#EFEAE2",
-            "codeForeground": "#1C1916",
-        ],
-        darkColors: [
-            "canvas": "#141210",
-            "toolbar": "#141210",
-            "toolbarBorder": "#2A2520",
-            "sidebar": "#110F0D",
-            "sidebarForeground": "#F3EFEA",
-            "sidebarMutedForeground": "#A89F95",
-            "sidebarRowHover": "#1A1714",
-            "sidebarRowSelected": "#24201C",
-            "sidebarBorder": "#2A2520",
-            "surface": "#151311",
-            "surfaceRaised": "#1C1916",
-            "surfaceOverlay": "#231F1B",
-            "muted": "#151311",
-            "secondary": "#1C1916",
-            "accentSurface": "#231F1B",
-            "border": "#2A2520",
-            "input": "#3A332C",
-            "text": "#F3EFEA",
-            "textMuted": "#B5ADA4",
-            "accent": "#E86F00",
-            "accentForeground": "#141210",
-            "focus": "#F3EFEA",
-            "error": "#F26D6D",
-            "warning": "#F5B335",
-            "codeBackground": "#0F0D0B",
-            "codeForeground": "#E6DFD6",
-        ]
-    )
 
     static let t3Default = T3ThemeDefinition(
         id: defaultID,

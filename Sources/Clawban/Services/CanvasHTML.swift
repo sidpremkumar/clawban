@@ -8,7 +8,7 @@ enum CanvasHTML {
         + "img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'"
 
     /// The full document the web view loads.
-    static func document(for html: String, palette: ThemePalette = .mapleWarmDark) -> String {
+    static func document(for html: String, palette: ThemePalette = .classic) -> String {
         inject("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
             + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             + "<style id=\"clawban-theme\">\(css(for: palette))</style><script id=\"clawban-runtime\">\(runtime(for: palette))</script>"
@@ -22,7 +22,7 @@ enum CanvasHTML {
 
     /// A page an agent drew for an Inbox item: the app's active theme (its `.card`, `.grid`, `.badge` classes) and the
     /// network block, tightened for the small tray. No runtime, no board data.
-    static func inboxDocument(for html: String, palette: ThemePalette = .mapleWarmDark) -> String {
+    static func inboxDocument(for html: String, palette: ThemePalette = .classic) -> String {
         inject("<meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"\(csp)\">"
             + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
             + "<style id=\"clawban-theme\">\(css(for: palette))body{padding:8px 10px 10px;max-width:none}</style>"
@@ -44,7 +44,7 @@ enum CanvasHTML {
         return "<!doctype html><html><head>\(head)</head><body>\(html)</body></html>"
     }
 
-    static var css: String { css(for: .mapleWarmDark) }
+    static var css: String { css(for: .classic) }
 
     /// 8-color chart series palette derived strictly from validated `ThemeColor.cssString` values on `ThemePalette`
     /// (never raw custom theme strings) so malformed custom themes cannot inject CSS or script into canvases.
@@ -139,7 +139,7 @@ enum CanvasHTML {
     })();
     """#
 
-    static var runtime: String { runtime(for: .mapleWarmDark) }
+    static var runtime: String { runtime(for: .classic) }
 
     static func runtime(for palette: ThemePalette) -> String {
         let palLiteral = chartPalette(for: palette).map { "'\($0)'" }.joined(separator: ",")
