@@ -33,10 +33,10 @@ struct BoardIconPreview: View {
                     if let img = BoardIconCache.shared.image(name, in: directory) {
                         AnimatedImageView(image: img)
                     } else {
-                        Image(systemName: symbol)
+                        Image(systemName: symbol).uiFont(size: max(size * 0.8, 10))
                     }
                 case nil:
-                    Image(systemName: symbol)
+                    Image(systemName: symbol).uiFont(size: max(size * 0.8, 10))
                 }
             }
         }

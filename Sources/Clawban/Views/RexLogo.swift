@@ -30,7 +30,7 @@ struct RexLogo: View {
         if let icon = Self.sizedIcon(size) {
             Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size)
         } else {
-            Image(systemName: "terminal.fill").font(.system(size: max(size - 2, 9)))
+            Image(systemName: "terminal.fill").uiFont(size: max(size - 2, 9))
         }
     }
 }
@@ -93,7 +93,7 @@ struct AgentOpenIconButton: View {
 
     var body: some View {
         Button(action: action) { AgentRuntimeLogo(runtime: runtime, size: 14).opacity(isEnabled ? 1 : 0.35) }
-            .buttonStyle(CompactIconButtonStyle())
+            .buttonStyle(ActionButtonStyle(tier: .icon))
             .help(help ?? AgentOpener.openLabel(for: runtime))
             .accessibilityLabel(help ?? AgentOpener.openLabel(for: runtime))
     }

@@ -15,6 +15,12 @@ enum UIZoom {
 
     static func zoomedIn(_ z: Double) -> Double { clamped(z + step) }
     static func zoomedOut(_ z: Double) -> Double { clamped(z - step) }
+
+    /// Scales a layout metric (bar height, icon hit target) by `uiTextScale`, guarding against non-finite or tiny scales.
+    static func scaled(_ base: CGFloat, by scale: Double) -> CGFloat {
+        let safe = scale.isFinite ? max(range.lowerBound, scale) : 1
+        return base * CGFloat(safe)
+    }
 }
 
 /// Wraps the window content and hands the text scale down to every `uiFont`, sheet and popover inside.

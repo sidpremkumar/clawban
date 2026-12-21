@@ -73,7 +73,7 @@ struct AgentPill: View {
     /// It's the user's turn: show "Your turn" in amber, like needs-input.
     var awaitingUser = false
     var body: some View {
-        let tint = agent.tint(awaitingUser: awaitingUser)
+        let tint = resolvedTint
         // A layer-driven spinner while it runs: SwiftUI's own symbol effects redraw the window every frame.
         Label {
             Text(agent.displayState(awaitingUser: awaitingUser))
@@ -84,12 +84,22 @@ struct AgentPill: View {
                 Image(systemName: agent.symbol(awaitingUser: awaitingUser))
             }
         }
-            .uiFont(.caption2) { $0.weight(.semibold) }
+            .dsFont(.micro)
             .foregroundStyle(tint)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(tint.opacity(0.12), in: Capsule())
+            .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.Radius.sm)
+                    .strokeBorder(tint.opacity(0.28), lineWidth: 0.5)
+            )
             .help(awaitingUser && !agent.needsInput ? YourTurn.help : "")
+    }
+
+    @MainActor private var resolvedTint: Color {
+        if agent.needsInput || awaitingUser { return Theme.amberText }
+        if agent.status.isFinishedBadly { return Theme.redText }
+        return agent.tint(awaitingUser: awaitingUser)
     }
 }
 

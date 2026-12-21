@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Dynamic palette backed by `ThemeStore.shared` (syncs with T3 Code's active theme or a user-picked preset,
-/// defaulting to the classic dark Yardmaster look when T3 isn't detected).
+/// defaulting to Maple Warm Dark when T3 isn't detected).
 enum Theme {
     @MainActor static var palette: ThemePalette { ThemeStore.shared.palette }
     @MainActor static var isDark: Bool { palette.isDark }
@@ -38,6 +38,15 @@ enum Theme {
     @MainActor static var purple: Color { palette.purple }
     @MainActor static var red: Color { palette.red }
     @MainActor static var cyan: Color { palette.cyan }
+
+    /// WCAG AA (>= 4.5:1) small-text amber and red labels across light and dark modes.
+    @MainActor static var amberText: Color { palette.amberText }
+    @MainActor static var redText: Color { palette.redText }
+
+    /// Neutral ink selection/focus chrome (never collides with blocker amber).
+    @MainActor static var selectionFill: Color { palette.selectionFill }
+    @MainActor static var selectionBorder: Color { palette.selectionBorder }
+    @MainActor static var focusRing: Color { palette.focusRing }
 
     /// Readable foreground color on top of an arbitrary prominent tint.
     @MainActor static func onColor(_ bg: Color) -> Color {
@@ -125,19 +134,16 @@ enum Theme {
 
 // MARK: Columns
 
-/// The toy block from the app icon, in its column's color.
+/// Flat status dot in its column's color (zero gradient).
 struct ColumnBlock: View {
     var column: BoardColumn
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 3.5).fill(Theme.accent(for: column).gradient)
-            .overlay(RoundedRectangle(cornerRadius: 3.5).strokeBorder(Theme.hairlineStrong.opacity(0.6), lineWidth: 0.5))
-            .frame(width: 11, height: 11)
-            .accessibilityHidden(true)
+        StatusDot(color: Theme.accent(for: column), size: 7)
     }
 }
 
-/// A column's background: a faint wash of its color that fades out below the header.
+/// A column's background: flat `Theme.column` by default, or an opt-in status tint when "Color by status" is enabled.
 struct ColumnBackground: View {
     var column: BoardColumn
     @AppStorage(Theme.statusColorsKey) private var statusColors = false
@@ -145,10 +151,16 @@ struct ColumnBackground: View {
     var body: some View {
         let color = Theme.accent(for: column)
         Theme.column
-            .overlay { if statusColors { color.opacity(0.07) } }
+            .overlay {
+                if statusColors {
+                    color.opacity(0.07)
+                }
+            }
             .overlay(alignment: .top) {
-                LinearGradient(colors: [color.opacity(statusColors ? 0.24 : 0.13), color.opacity(0)], startPoint: .top, endPoint: .bottom)
-                    .frame(height: statusColors ? 180 : 130)
+                if statusColors {
+                    LinearGradient(colors: [color.opacity(0.24), color.opacity(0)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: 180)
+                }
             }
     }
 }
@@ -164,16 +176,16 @@ struct Chip: View {
     var body: some View {
         let base = tint ?? Theme.ink
         HStack(spacing: 3) {
-            if let symbol { Image(systemName: symbol).uiFont(size: 9, weight: .semibold) }
-            Text(text).uiFont(size: mono ? 10.5 : 11, weight: mono ? .semibold : .medium, design: mono ? .monospaced : nil)
+            if let symbol { Image(systemName: symbol).dsFont(.micro) }
+            Text(text).dsFont(mono ? .mono : .meta, weight: mono ? .semibold : .medium)
         }
         .lineLimit(1)
         .foregroundStyle(tint ?? Theme.textDim)
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
         .background(base.opacity(tint == nil ? (Theme.isDark ? 0.04 : 0.05) : (Theme.isDark ? 0.13 : 0.12)),
-                    in: RoundedRectangle(cornerRadius: 4))
-        .overlay(RoundedRectangle(cornerRadius: 4)
+                    in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm)
             .strokeBorder(base.opacity(tint == nil ? (Theme.isDark ? 0.10 : 0.14) : 0.3), lineWidth: 0.5))
     }
 }
@@ -220,45 +232,26 @@ struct AssigneeChip: View {
                 Text("Unassigned")
             }
         }
-        .font(.system(size: 11, weight: .medium))
+        .dsFont(.meta)
         .lineLimit(1)
         .foregroundStyle(assignee == nil ? Theme.textFaint : Theme.textDim)
         .padding(.leading, assignee == nil ? 6 : 3).padding(.trailing, 6).padding(.vertical, 2)
-        .background(Theme.ink.opacity(Theme.isDark ? 0.04 : 0.05), in: RoundedRectangle(cornerRadius: 4))
-        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Theme.ink.opacity(Theme.isDark ? 0.10 : 0.14), lineWidth: 0.5))
+        .background(Theme.ink.opacity(Theme.isDark ? 0.04 : 0.05), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.ink.opacity(Theme.isDark ? 0.10 : 0.14), lineWidth: 0.5))
         .help(assignee.map { "Assigned to \($0.name) in Linear" } ?? "No one is assigned in Linear")
     }
 }
 
 // MARK: Buttons
 
+/// Backward-compatible button style delegating to `ActionButtonStyle` while Waves 2–4 migrate directly.
 struct CardButtonStyle: ButtonStyle {
     var tint: Color? = nil
     var prominent = false
-    @State private var hovering = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let prominentFg: Color = {
-            if let tint { return Theme.onColor(tint) }
-            return Theme.accentForeground
-        }()
-        configuration.label
-            .uiFont(size: 11.5, weight: .semibold)
-            .foregroundStyle(prominent ? prominentFg : (tint ?? Theme.text))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4.5)
-            .background(background(configuration.isPressed), in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(prominent ? .clear : (tint ?? Theme.ink).opacity(hovering ? 0.35 : 0.16), lineWidth: 0.75))
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
-            .animation(Theme.snappy, value: configuration.isPressed)
-            .animation(Theme.snappy, value: hovering)
-            .onHover { hovering = $0 }
-    }
-
-    private func background(_ pressed: Bool) -> Color {
-        if prominent { return (tint ?? Theme.accent).opacity(pressed ? 0.75 : (hovering ? 1 : 0.88)) }
-        return (tint ?? Theme.ink).opacity(pressed ? 0.16 : (hovering ? 0.10 : 0.05))
+        ActionButtonStyle(tier: prominent ? .primary : .secondary, tint: tint)
+            .makeBody(configuration: configuration)
     }
 }
 
@@ -306,15 +299,15 @@ struct PanelSection<Content: View>: View {
                     if let symbol { Image(systemName: symbol) }
                     Text(title.uppercased()).tracking(0.6)
                 }
-                .uiFont(size: 10.5, weight: .semibold)
+                .dsFont(.micro)
                 .foregroundStyle(Theme.textFaint)
                 .padding(.leading, 2)
             }
             VStack(alignment: .leading, spacing: 10) { content }
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Theme.column, in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.hairline, lineWidth: 1))
+                .background(Theme.column, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
         }
     }
 }
@@ -327,7 +320,7 @@ struct PanelRow<Content: View>: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
             Text(label)
-                .uiFont(size: 12)
+                .dsFont(.body)
                 .foregroundStyle(Theme.textDim)
                 .frame(width: 64, alignment: .leading)
             content
@@ -336,7 +329,7 @@ struct PanelRow<Content: View>: View {
     }
 }
 
-/// Plain text field drawn as a dark inset well, so it reads as editable inside a PanelSection.
+/// Plain text field drawn as a flat inset well, so it reads as editable inside a PanelSection.
 struct PanelFieldStyle: ViewModifier {
     var focused = false
     func body(content: Content) -> some View {
@@ -344,9 +337,9 @@ struct PanelFieldStyle: ViewModifier {
             .textFieldStyle(.plain)
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
-            .background(Theme.canvas, in: RoundedRectangle(cornerRadius: 6))
-            .overlay(RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(focused ? Theme.accent.opacity(0.6) : Theme.hairlineStrong, lineWidth: 1))
+            .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md)
+                .strokeBorder(focused ? Theme.focusRing : Theme.hairlineStrong, lineWidth: 1))
     }
 }
 
