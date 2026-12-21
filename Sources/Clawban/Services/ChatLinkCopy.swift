@@ -57,7 +57,7 @@ enum ChatLinkCopy {
         switch block {
         case .heading(_, let s), .paragraph(let s), .quote(let s): return [s]
         case .list(let items): return items.map(\.text)
-        case .image, .code, .rule: return []
+        case .image, .video, .code, .rule: return []
         }
     }
 

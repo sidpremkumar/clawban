@@ -12,10 +12,28 @@ struct RichImage: Equatable, Hashable {
     var source: Source
 }
 
-/// One piece of text split around embedded images (used for paragraphs, list items, quotes and table cells).
+/// A video embedded in a chat message (local file path or remote HTTP(S) URL), played inline.
+struct RichVideo: Equatable, Hashable {
+    enum Source: Equatable, Hashable {
+        case local(URL)
+        case remote(URL)
+
+        var url: URL {
+            switch self {
+            case .local(let url), .remote(let url): url
+            }
+        }
+    }
+
+    var alt: String
+    var source: Source
+}
+
+/// One piece of text split around embedded images and videos (used for paragraphs, list items, quotes and table cells).
 enum RichInlinePiece: Equatable {
     case text(String)
     case image(RichImage)
+    case video(RichVideo)
 }
 
 /// One item of a bullet or numbered list. `level` is the nesting depth (0 = outermost).
@@ -36,6 +54,7 @@ enum RichBlock: Equatable {
     case heading(level: Int, text: String)
     case paragraph(String)
     case image(RichImage)
+    case video(RichVideo)
     case list([RichListItem])
     case code(language: String?, code: String)
     case quote(String)
@@ -59,10 +78,11 @@ enum RichMarkdown {
             guard !paragraph.isEmpty else { return }
             let joined = paragraph.joined(separator: "\n")
             paragraph = []
-            for piece in splitImages(in: joined) {
+            for piece in splitMedia(in: joined) {
                 switch piece {
                 case .text(let s): blocks.append(.paragraph(s))
                 case .image(let img): blocks.append(.image(img))
+                case .video(let video): blocks.append(.video(video))
                 }
             }
         }
@@ -287,26 +307,35 @@ enum RichMarkdown {
 
     // MARK: Images
 
-    private static let nonImageMediaExtensions: Set<String> = [
-        "mp4", "mov", "m4v", "webm", "mkv", "avi",
+    /// Videos Clawban can show inline from a remote URL; local files also take any other `.movie` type.
+    static let videoExtensions: Set<String> = ["mp4", "m4v", "mov", "webm", "mkv", "avi"]
+
+    private static let nonImageMediaExtensions: Set<String> = videoExtensions.union([
         "mp3", "wav", "m4a", "ogg", "flac", "aac",
         "pdf",
-    ]
+    ])
 
-    /// Cheap pre-check so text without image syntax skips scanning completely.
-    static func mayContainImage(_ text: String) -> Bool {
-        text.contains("![") || text.range(of: "<img", options: .caseInsensitive) != nil
+    /// Cheap pre-check so text without image or video syntax skips scanning completely.
+    static func mayContainMedia(_ text: String) -> Bool {
+        if text.contains("![") { return true }
+        if text.range(of: "<img", options: .caseInsensitive) != nil
+            || text.range(of: "<video", options: .caseInsensitive) != nil { return true }
+        // A plain link to a video file: `[clip](/tmp/clip.mp4)`.
+        guard text.contains("](") else { return false }
+        return videoExtensions.contains { text.range(of: "." + $0, options: .caseInsensitive) != nil }
     }
 
-    /// Splits `text` around embedded markdown images (`![alt](dest)`), linked images (`[![alt](dest)](link)`),
-    /// and HTML `<img ...>` tags, skipping inline backtick code spans and escaped `\![` markers.
-    /// Non-image destinations (videos, relative paths, `t3-context://`, templates) stay in text untouched.
-    static func splitImages(in text: String) -> [RichInlinePiece] {
-        guard mayContainImage(text) else { return [.text(text)] }
+    /// Splits `text` around embedded markdown images and videos (`![alt](dest)`, linked images `[![alt](dest)](link)`,
+    /// HTML `<img ...>` and `<video ...>` tags), skipping inline backtick code spans and escaped `\![` markers.
+    /// A plain link to a video file (`[clip](/tmp/clip.mp4)`) stays in the text and gets its player after it.
+    /// Other destinations (audio, relative paths, `t3-context://`, templates) stay in text untouched.
+    static func splitMedia(in text: String) -> [RichInlinePiece] {
+        guard mayContainMedia(text) else { return [.text(text)] }
 
         var pieces: [RichInlinePiece] = []
+        var linkedVideos: [RichVideo] = []     // videos the text only links to: shown after it
         var textStart = text.startIndex
-        var foundImage = false
+        var foundMedia = false
         var i = text.startIndex
 
         func flushText(upTo end: String.Index) {
@@ -328,23 +357,28 @@ enum RichMarkdown {
             if c == "[", let linked = parseLinkedImage(in: text, from: i) {
                 flushText(upTo: i)
                 pieces.append(.image(linked.image))
-                foundImage = true
+                foundMedia = true
                 i = linked.end
                 textStart = i
                 continue
             }
+            if c == "[", let link = parseVideoLink(in: text, from: i) {
+                if !linkedVideos.contains(where: { $0.source == link.video.source }) { linkedVideos.append(link.video) }
+                i = link.end            // the link text stays where it is
+                continue
+            }
             if c == "!", let parsed = parseMarkdownImage(in: text, from: i) {
                 flushText(upTo: i)
-                pieces.append(.image(parsed.image))
-                foundImage = true
+                pieces.append(parsed.piece)
+                foundMedia = true
                 i = parsed.end
                 textStart = i
                 continue
             }
-            if c == "<", let html = parseHTMLImage(in: text, from: i) {
+            if c == "<", let html = parseHTMLMedia(in: text, from: i) {
                 flushText(upTo: i)
-                pieces.append(.image(html.image))
-                foundImage = true
+                pieces.append(html.piece)
+                foundMedia = true
                 i = html.end
                 textStart = i
                 continue
@@ -352,13 +386,18 @@ enum RichMarkdown {
             i = text.index(after: i)
         }
 
-        guard foundImage else { return [.text(text)] }
+        guard foundMedia || !linkedVideos.isEmpty else { return [.text(text)] }
         flushText(upTo: text.endIndex)
+        for video in linkedVideos {
+            // A video the text embeds (`![](…)`) already has its player.
+            let embedded = pieces.contains { if case .video(let v) = $0 { v.source == video.source } else { false } }
+            if !embedded { pieces.append(.video(video)) }
+        }
         return pieces
     }
 
-    /// Resolves a raw image destination string (local absolute/`~`/`file://` image path or `http(s)` URL) to a `RichImage.Source`.
-    static func imageSource(from raw: String) -> RichImage.Source? {
+    /// The destination of a markdown link or image: `raw` without its `<…>` wrapper or optional title.
+    private static func destination(from raw: String) -> String? {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return nil }
 
@@ -372,18 +411,22 @@ enum RichMarkdown {
         } else {
             dest = stripOptionalTitle(trimmed)
         }
-        guard !dest.isEmpty else { return nil }
+        return dest.isEmpty ? nil : dest
+    }
 
+    /// An `http(s)` destination as a URL (no whitespace, with a host).
+    private static func webURL(_ dest: String) -> URL? {
         let lower = dest.lowercased()
-        if lower.hasPrefix("https://") || lower.hasPrefix("http://") {
-            guard !dest.contains(where: \.isWhitespace),
-                  let url = URL(string: dest),
-                  let host = url.host, !host.isEmpty else { return nil }
-            let ext = url.pathExtension.lowercased()
-            if !ext.isEmpty, nonImageMediaExtensions.contains(ext) { return nil }
-            return .remote(url)
-        }
+        guard lower.hasPrefix("https://") || lower.hasPrefix("http://"),
+              !dest.contains(where: \.isWhitespace),
+              let url = URL(string: dest),
+              let host = url.host, !host.isEmpty else { return nil }
+        return url
+    }
 
+    /// A `file://`, absolute or `~/` destination as a file URL when `accepts` likes the file.
+    private static func fileURL(_ dest: String, accepts: (URL) -> Bool) -> URL? {
+        let lower = dest.lowercased()
         if lower.hasPrefix("file://") {
             let url: URL?
             if let direct = URL(string: dest), direct.isFileURL {
@@ -392,8 +435,8 @@ enum RichMarkdown {
                 let encoded = dest.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed)
                 url = encoded.flatMap(URL.init(string:)).flatMap { $0.isFileURL ? $0 : nil }
             }
-            guard let url, isSupportedLocalImage(url) else { return nil }
-            return .local(url)
+            guard let url, accepts(url) else { return nil }
+            return url
         }
 
         if dest.hasPrefix("/") || dest.hasPrefix("~/") {
@@ -404,15 +447,43 @@ enum RichMarkdown {
                let decoded = expanded.removingPercentEncoding,
                decoded != expanded {
                 let decodedURL = URL(fileURLWithPath: decoded)
-                if FileManager.default.fileExists(atPath: decodedURL.path) || isSupportedLocalImage(decodedURL) {
+                if FileManager.default.fileExists(atPath: decodedURL.path) || accepts(decodedURL) {
                     url = decodedURL
                 }
             }
-            guard isSupportedLocalImage(url) else { return nil }
-            return .local(url)
+            guard accepts(url) else { return nil }
+            return url
         }
 
         return nil
+    }
+
+    /// Resolves a raw image destination string (local absolute/`~`/`file://` image path or `http(s)` URL) to a `RichImage.Source`.
+    static func imageSource(from raw: String) -> RichImage.Source? {
+        guard let dest = destination(from: raw) else { return nil }
+        if let url = webURL(dest) {
+            let ext = url.pathExtension.lowercased()
+            if !ext.isEmpty, nonImageMediaExtensions.contains(ext) { return nil }
+            return .remote(url)
+        }
+        return fileURL(dest, accepts: isSupportedLocalImage).map { .local($0) }
+    }
+
+    /// Resolves a raw destination string to a video: a local absolute/`~`/`file://` video file, or an `http(s)` URL
+    /// that names one. The file needn't exist: the player says so when it can't open it.
+    static func videoSource(from raw: String) -> RichVideo.Source? {
+        guard let dest = destination(from: raw) else { return nil }
+        if let url = webURL(dest) {
+            return videoExtensions.contains(url.pathExtension.lowercased()) ? .remote(url) : nil
+        }
+        return fileURL(dest, accepts: isSupportedLocalVideo).map { .local($0) }
+    }
+
+    static func isSupportedLocalVideo(_ url: URL) -> Bool {
+        let ext = url.pathExtension.lowercased()
+        if videoExtensions.contains(ext) { return true }
+        guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return false }
+        return type.conforms(to: .movie)
     }
 
     static func isSupportedLocalImage(_ url: URL) -> Bool {
@@ -450,16 +521,16 @@ enum RichMarkdown {
     private static func parseLinkedImage(in text: String, from start: String.Index) -> (image: RichImage, end: String.Index)? {
         let afterOpen = text.index(after: start)
         guard afterOpen < text.endIndex, text[afterOpen] == "!" else { return nil }
-        guard let inner = parseMarkdownImage(in: text, from: afterOpen) else { return nil }
+        guard let inner = parseMarkdownImage(in: text, from: afterOpen), case .image(let image) = inner.piece else { return nil }
         guard inner.end < text.endIndex, text[inner.end] == "]" else { return nil }
         let afterCloseBracket = text.index(after: inner.end)
         guard afterCloseBracket < text.endIndex, text[afterCloseBracket] == "(" else { return nil }
         guard let closeParen = matchingParen(in: text, from: afterCloseBracket) else { return nil }
-        return (inner.image, text.index(after: closeParen))
+        return (image, text.index(after: closeParen))
     }
 
-    /// Parses `![alt](dest)` on a single line when `dest` resolves to a valid image source.
-    private static func parseMarkdownImage(in text: String, from start: String.Index) -> (image: RichImage, end: String.Index)? {
+    /// Parses `![alt](dest)` on a single line when `dest` resolves to a valid image or video source.
+    private static func parseMarkdownImage(in text: String, from start: String.Index) -> (piece: RichInlinePiece, end: String.Index)? {
         let openBracket = text.index(after: start)
         guard openBracket < text.endIndex, text[openBracket] == "[" else { return nil }
 
@@ -488,8 +559,38 @@ enum RichMarkdown {
         guard openParen < text.endIndex, text[openParen] == "(" else { return nil }
         guard let closeParen = matchingParen(in: text, from: openParen) else { return nil }
         let rawDest = String(text[text.index(after: openParen)..<closeParen])
-        guard let source = imageSource(from: rawDest) else { return nil }
-        return (RichImage(alt: alt, source: source), text.index(after: closeParen))
+        let end = text.index(after: closeParen)
+        if let source = imageSource(from: rawDest) { return (.image(RichImage(alt: alt, source: source)), end) }
+        if let source = videoSource(from: rawDest) { return (.video(RichVideo(alt: alt, source: source)), end) }
+        return nil
+    }
+
+    /// Parses `[label](dest)` on a single line when `dest` resolves to a video.
+    private static func parseVideoLink(in text: String, from start: String.Index) -> (video: RichVideo, end: String.Index)? {
+        var j = text.index(after: start)
+        var depth = 1
+        while j < text.endIndex {
+            let ch = text[j]
+            if ch == "\n" || ch == "\r" { return nil }
+            if ch == "\\" {
+                let next = text.index(after: j)
+                j = next < text.endIndex ? text.index(after: next) : next
+                continue
+            }
+            if ch == "[" { depth += 1 }
+            else if ch == "]" {
+                depth -= 1
+                if depth == 0 { break }
+            }
+            j = text.index(after: j)
+        }
+        guard j < text.endIndex, depth == 0 else { return nil }
+        let label = String(text[text.index(after: start)..<j])
+        let openParen = text.index(after: j)
+        guard openParen < text.endIndex, text[openParen] == "(",
+              let closeParen = matchingParen(in: text, from: openParen),
+              let source = videoSource(from: String(text[text.index(after: openParen)..<closeParen])) else { return nil }
+        return (RichVideo(alt: label, source: source), text.index(after: closeParen))
     }
 
     /// Finds the closing `)` for `(` at `openParen` on the same line, respecting `<...>`, quoted titles and balanced `(...)`.
@@ -537,14 +638,15 @@ enum RichMarkdown {
         return nil
     }
 
-    /// Parses `<img ... src="..." ...>` when `src` resolves to a valid image source.
-    private static func parseHTMLImage(in text: String, from start: String.Index) -> (image: RichImage, end: String.Index)? {
+    /// Parses `<img ... src="..." ...>` or `<video ... src="..." ...>` when `src` resolves to an image or a video.
+    private static func parseHTMLMedia(in text: String, from start: String.Index) -> (piece: RichInlinePiece, end: String.Index)? {
         let rest = text[start...]
-        guard rest.count >= 5 else { return nil }
-        let prefix = rest.prefix(4).lowercased()
-        guard prefix == "<img" else { return nil }
-        let afterTag = text.index(start, offsetBy: 4)
-        guard afterTag < text.endIndex, text[afterTag].isWhitespace || text[afterTag] == "/" else { return nil }
+        let isImage = rest.prefix(4).lowercased() == "<img"
+        let isVideo = !isImage && rest.prefix(6).lowercased() == "<video"
+        guard isImage || isVideo else { return nil }
+        let afterTag = text.index(start, offsetBy: isImage ? 4 : 6, limitedBy: text.endIndex) ?? text.endIndex
+        guard afterTag < text.endIndex, text[afterTag].isWhitespace || text[afterTag] == "/" || (isVideo && text[afterTag] == ">")
+        else { return nil }
 
         var j = afterTag
         var quote: Character?
@@ -561,10 +663,17 @@ enum RichMarkdown {
         }
         guard j < text.endIndex, text[j] == ">" else { return nil }
         let tag = String(text[start...j])
-        guard let src = PRBody.attribute("src", in: tag).map(PRBody.decodeEntities),
-              let source = imageSource(from: src) else { return nil }
-        let alt = PRBody.attribute("alt", in: tag).map(PRBody.decodeEntities) ?? ""
-        return (RichImage(alt: alt, source: source), text.index(after: j))
+        guard let src = PRBody.attribute("src", in: tag).map(PRBody.decodeEntities) else { return nil }
+        let alt = (PRBody.attribute("alt", in: tag) ?? PRBody.attribute("title", in: tag)).map(PRBody.decodeEntities) ?? ""
+        var end = text.index(after: j)
+        if isImage {
+            guard let source = imageSource(from: src) else { return nil }
+            return (.image(RichImage(alt: alt, source: source)), end)
+        }
+        guard let source = videoSource(from: src) else { return nil }
+        // `<video src="…"></video>`: take the closing tag too.
+        if let close = text[end...].range(of: "</video>", options: [.caseInsensitive, .anchored]) { end = close.upperBound }
+        return (.video(RichVideo(alt: alt, source: source)), end)
     }
 
     private static func isQuotedTitle(_ s: String) -> Bool {

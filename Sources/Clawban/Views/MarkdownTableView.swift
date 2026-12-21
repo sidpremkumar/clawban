@@ -168,6 +168,8 @@ struct RichMarkdownView: View {
             paragraph(s)
         case .image(let img):
             ChatMarkdownImageView(image: img)
+        case .video(let video):
+            ChatVideoView(video: video)
         case .heading(let level, let s):
             InlineMarkdown.text(s, size: headingSize(level) * textScale, pr: prSource)
                 .uiFont(size: headingSize(level), weight: .semibold)
@@ -203,7 +205,7 @@ struct RichMarkdownView: View {
 
     @ViewBuilder
     private func richInline(_ s: String, color: Color) -> some View {
-        let pieces = RichMarkdown.mayContainImage(s) ? RichMarkdown.splitImages(in: s) : [.text(s)]
+        let pieces = RichMarkdown.mayContainMedia(s) ? RichMarkdown.splitMedia(in: s) : [.text(s)]
         if pieces.count == 1, case .text(let only) = pieces[0] {
             InlineMarkdown.text(only, size: size * textScale, pr: prSource)
                 .uiFont(size: size)
@@ -224,6 +226,8 @@ struct RichMarkdownView: View {
                             .prHoverCard()
                     case .image(let img):
                         ChatMarkdownImageView(image: img)
+                    case .video(let video):
+                        ChatVideoView(video: video)
                     }
                 }
             }
@@ -512,7 +516,7 @@ struct MarkdownTableView: View {
     private func cell(_ s: String, row: Int, column: Int) -> some View {
         let align = table.alignments[column]
         let hAlign: HorizontalAlignment = align == .center ? .center : align == .trailing ? .trailing : .leading
-        let pieces = RichMarkdown.mayContainImage(s) ? RichMarkdown.splitImages(in: s) : [.text(s)]
+        let pieces = RichMarkdown.mayContainMedia(s) ? RichMarkdown.splitMedia(in: s) : [.text(s)]
         return Group {
             if pieces.count == 1, case .text(let only) = pieces[0] {
                 cellText(only, row: row, align: align)
@@ -522,6 +526,7 @@ struct MarkdownTableView: View {
                         switch piece {
                         case .text(let t): cellText(t, row: row, align: align)
                         case .image(let img): ChatMarkdownImageView(image: img, maxWidth: 260, maxHeight: 200)
+                        case .video(let video): ChatVideoView(video: video, maxWidth: 260, maxHeight: 200)
                         }
                     }
                 }
