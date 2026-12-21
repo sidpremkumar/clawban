@@ -525,14 +525,31 @@ final class AgentMonitor {
     }
 
     /// Why a new agent can't start on the card now, or nil: its agent is still running, waiting or needs input,
-    /// or a start is already in flight. A second thread would compete for the same branch.
-    func startRefusal(cardID: UUID) -> String? {
+    /// a start is already in flight, or a mission stage gate (prerequisites, replanning, concurrency cap 2 counting
+    /// `startingCardIDs`, isolated worktree for parallel siblings, write-scope overlap/serialization) refuses it.
+    func startRefusal(cardID: UUID, useWorktree: Bool? = nil) -> String? {
         let card = store.card(cardID)
         let board = card.flatMap { store.board($0.boardID) }
         let isRex = (card?.effectiveRuntime ?? board?.effectiveRuntime) == .rex
         let target = isRex ? "Rex" : "T3"
         if startingCardIDs.contains(cardID) { return "This card's agent is already starting; open it in \(target) once it's up." }
         if card?.agent?.isLive == true { return "This card's agent is already running; open it in \(target)." }
+        if let card, let board {
+            let stageMission = card.missionID.flatMap { mid in board.allMissions.first(where: { $0.id == mid }) }
+                ?? board.allMissions.first(where: { m in m.stages.contains(where: { $0.cardID == card.id }) })
+            if let stageMission,
+               let refusal = Missions.startGateRefusal(
+                   for: card.id,
+                   in: stageMission,
+                   cards: store.cards(in: board.id),
+                   board: board,
+                   startingCardIDs: startingCardIDs,
+                   useWorktree: useWorktree,
+                   details: { [prs] in prs.details($0) }
+               ) {
+                return refusal
+            }
+        }
         return nil
     }
 
@@ -555,11 +572,13 @@ final class AgentMonitor {
     func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool? = nil,
                     promptOverride: String? = nil, model: T3ModelChoice? = nil,
                     rexCLI: RexCLIProvider? = nil, rexModel: String? = nil) async -> String? {
-        if let refusal = startRefusal(cardID: cardID) {
+        if let refusal = startRefusal(cardID: cardID, useWorktree: useWorktree) {
             lastError = refusal
             return refusal
         }
         guard let card = store.card(cardID), let board = store.board(card.boardID) else { return nil }
+        let stageMission = card.missionID.flatMap { mid in board.allMissions.first(where: { $0.id == mid }) }
+            ?? board.allMissions.first(where: { m in m.stages.contains(where: { $0.cardID == card.id }) })
         let targetRuntime = card.effectiveRuntime ?? board.effectiveRuntime
         if targetRuntime == .rex, let rexWorkspace = AppStore.effectiveRex(card, board) {
             guard let runtime = runtimes.runtime(for: .rex) else {
@@ -580,6 +599,14 @@ final class AgentMonitor {
                 isRepo = false
             }
             let worktree = wantWorktree && isRepo
+            if !worktree, let stageMission,
+               let refusal = Missions.startGateRefusal(
+                   for: cardID, in: stageMission, cards: store.cards(in: board.id), board: board,
+                   startingCardIDs: startingCardIDs, useWorktree: false, details: { [prs] in prs.details($0) }
+               ) {
+                lastError = refusal
+                return refusal
+            }
             let req = AgentStartRequest(
                 cardID: cardID,
                 boardID: board.id,
@@ -630,6 +657,14 @@ final class AgentMonitor {
         let isGitRepo = isGitRepo
         let isRepo = await Task.detached { isGitRepo(t3.workspaceRoot) }.value
         let worktree = Self.usesWorktree(requested: useWorktree, link: t3, isRepo: { _ in isRepo })
+        if !worktree, let stageMission,
+           let refusal = Missions.startGateRefusal(
+               for: cardID, in: stageMission, cards: store.cards(in: board.id), board: board,
+               startingCardIDs: startingCardIDs, useWorktree: false, details: { [prs] in prs.details($0) }
+           ) {
+            lastError = refusal
+            return refusal
+        }
         let request = StartRequest(
             projectID: t3.projectID, title: generate ? nil : ThreadTitle.prefixed(base, board: board.name),
             prompt: promptOverride ?? Self.prompt(for: card, board: board, extra: extraInstructions),
@@ -2780,6 +2815,7 @@ final class AgentMonitor {
             let byID = store.activeCardMap(in: board.id)
             let doneCols = store.doneColumnIDs(for: board.id)
             for note in Missions.buildNotes(board: board, cardsByID: byID, doneColumns: doneCols,
+                                            startingCardIDs: startingCardIDs,
                                             details: { [prs] in prs.details($0) }) {
                 // The mission's own mate when it has one; missions from before mission mates stay with the board's captain.
                 guard let mate = board.mateLink(forMission: note.missionID) else { continue }
