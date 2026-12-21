@@ -20,6 +20,8 @@ enum MateDebug {
         var ghPausedUntil: Date? = nil
         /// PR events Clawban sent to captains and minions since it started (`AgentMonitor.prEvents`).
         var prEvents: PREventLog? = nil
+        /// Batches that failed every send (`AgentMonitor.coordinatorDeadLetters`); other boards' are left out.
+        var deadLetters: [CoordinatorOutbox.Batch] = []
     }
 
     static func clip(_ s: String, _ n: Int = 220) -> String {
@@ -86,6 +88,19 @@ enum MateDebug {
             out.append("    created \(ago(item.createdAt, c.now)) · digested \(ago(item.digestedAt, c.now)) · reviewed \(ago(item.reviewedAt, c.now)) · notified \(ago(item.notifiedAt, c.now))"
                        + (item.discussedAt != nil ? " · discussed \(ago(item.discussedAt, c.now))" : "")
                        + (item.resolution.map { " · resolution: \(clip($0, 100))" } ?? ""))
+        }
+        let obligations = CoordinatorObligations.open(board: board, deadLetters: c.deadLetters, mateRun: c.mateRun, now: c.now)
+        let dead = c.deadLetters.filter { board.coordinatorRoles[$0.threadID] != nil }
+        out.append("")
+        out.append("obligations (\(obligations.count) open, \(dead.count) dead-lettered \(dead.count == 1 ? "batch" : "batches"), "
+                   + "\(dead.reduce(0) { $0 + $1.lines.count }) undelivered events):")
+        if obligations.isEmpty { out.append("- none") }
+        for o in obligations {
+            out.append("- \(clip(o.title, 140)) · \(clip(o.detail, 160)) · since \(ago(o.since, c.now))")
+        }
+        for batch in dead {
+            out.append("    dead letter → \(board.coordinatorRoles[batch.threadID] ?? "?") (\(batch.threadID)): "
+                       + "\(batch.lines.count) lines · \(batch.attempts) attempts · last failed \(ago(batch.lastFailedAt, c.now))")
         }
         if let log = c.prEvents {
             var roles: [String: String] = [:]

@@ -1737,12 +1737,16 @@ final class AppStore {
         save()
     }
 
-    /// Records that these items went out in a digest to the captain.
-    func markInboxDigested(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
+    /// Records that these items went out in a digest to the captain. `again`: they were sent again, so an item that
+    /// had gone out before gets the new time and the captain's review is counted from this send.
+    /// `automatic`: Clawban sent them again on its own (`InboxItem.autoResentAt`).
+    func markInboxDigested(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now, again: Bool = false,
+                           automatic: Bool = false) {
         guard let i = live.boards.firstIndex(where: { $0.id == boardID }), var items = live.boards[i].inbox else { return }
         var changed = false
         for j in items.indices where itemIDs.contains(items[j].id) {
-            if items[j].digestedAt == nil { items[j].digestedAt = date; changed = true }
+            if items[j].digestedAt == nil || (again && items[j].digestedAt != date) { items[j].digestedAt = date; changed = true }
+            if automatic, items[j].autoResentAt == nil { items[j].autoResentAt = date; changed = true }
             if items[j].withdrawnUnheardAt != nil { items[j].withdrawnUnheardAt = nil; changed = true }
         }
         guard changed else { return }

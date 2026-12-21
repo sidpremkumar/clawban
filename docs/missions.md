@@ -386,7 +386,10 @@ proof was taken from the PR description, and the captain's mission info marks it
 status, proof ("proof", "proof · from PR", or "no proof"; a click shows the
 whole text) and PR number. Stages build on top of each other
 and `clawban_start_agent` has no base branch, so **the next stage never starts
-before the previous stage's PR is merged**. Clawban tells the captain once per
+before the previous stage's PR is merged**. A mission whose staged PRs land on
+an integration branch names it with `clawban_update_mission` `base_branch`
+(`Mission.baseBranch`): its cards then start their worktrees from that branch
+instead of the board's base branch (empty clears it). Clawban tells the captain once per
 stage when its PR is up (record proof if missing, tell the user). With *pause
 after each stage* the captain then stops, the Build card offers **Continue to S<n>**
 once the previous PR is up, and the Continue message tells the captain to start the

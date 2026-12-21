@@ -33,14 +33,11 @@ struct PREventLog {
     }
 
     /// Records a card event for `threadID` when it is about a PR; other events are ignored.
-    mutating func add(at: Date, threadID: String, event: MateEvent) {
-        guard let s = Self.summary(event) else { return }
-        add(at: at, threadID: threadID, number: s.number, what: s.what, via: .card)
-    }
-
-    /// Entries still waiting in the outbox for `threadID`.
-    func queued(for threadID: String) -> [UUID] {
-        entries.filter { $0.threadID == threadID && $0.outcome == .queued }.map(\.id)
+    /// Returns the entry's id, for the outbox batch that carries the event's line.
+    @discardableResult
+    mutating func add(at: Date, threadID: String, event: MateEvent) -> UUID? {
+        guard let s = Self.summary(event) else { return nil }
+        return add(at: at, threadID: threadID, number: s.number, what: s.what, via: .card)
     }
 
     mutating func set(_ ids: [UUID], _ outcome: Outcome) {

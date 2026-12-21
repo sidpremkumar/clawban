@@ -86,6 +86,7 @@ struct ShippingYardView: View {
                 }
                 MateStatusChip(chat: chat)
             }
+            ObligationsPill(boardID: board.id)
             Spacer()
             if isBoardChat {
                 Button {

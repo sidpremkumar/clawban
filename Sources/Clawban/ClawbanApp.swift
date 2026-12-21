@@ -76,6 +76,12 @@ struct ClawbanApp: App {
             Self.isDemoRex || RuntimeRegistry.rexEnabled()
         })
         let agents = AgentMonitor(store: store, runtimes: runtimes)
+        if !Self.isDemo, !Self.isTesting, !Self.isSecondCopy {
+            agents.loadOutbox(from: AppStore.defaultFileURL().deletingLastPathComponent().appendingPathComponent("outbox.json"))
+        }
+        if Self.isDemo, !Self.isDemoRex, ProcessInfo.processInfo.arguments.contains("-demo-obligations") {
+            DemoData.seedObligations(into: agents)
+        }
         _linear = State(initialValue: linear)
         _agents = State(initialValue: agents)
         let dueToday = DueTodayAutomation(store: store, linear: linear)

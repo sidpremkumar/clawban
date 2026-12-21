@@ -937,6 +937,7 @@ struct MatePanel: View {
                 }
                 .help("The minion runs the board day to day and gets every board event")
             }
+            ObligationsPill(boardID: board.id)
             Spacer()
             if let m = board.mate {
                 Button {
@@ -1620,6 +1621,7 @@ private struct MateComposerSection: View {
         let reachable = agents.t3Reachable, rexReachable = agents.rexReachable, can = agents.canMessageThreads()
         let ghPausedUntil = agents.prs.pausedUntil
         let prEvents = agents.prEvents
+        let deadLetters = agents.coordinatorDeadLetters
         let isRexBoard = board.rex != nil || board.mate?.effectiveRuntime == .rex
         let rexMate = board.mate?.rex
         let rexTelemetry = agents.rexRuntime?.telemetry
@@ -1639,7 +1641,8 @@ private struct MateComposerSection: View {
                 rexHookUpdatedAt: hookSnap?.updatedAt,
                 codexTrustStatus: codexTrust,
                 ghPausedUntil: ghPausedUntil,
-                prEvents: prEvents))
+                prEvents: prEvents,
+                deadLetters: deadLetters))
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             copiedDebug = true
