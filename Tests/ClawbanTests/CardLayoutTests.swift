@@ -159,4 +159,92 @@ final class CardLayoutTests: XCTestCase {
             XCTAssertLessThan(size.height, 210, "\(name) card should stay compact vertically")
         }
     }
+
+    // MARK: CardDetailView single primary CTA priority & responsive width
+
+    func testCardDetailSinglePrimaryCTAPriority() {
+        var board = Board(name: "Eng", columns: Board.projectColumns())
+        board.t3 = T3Link(projectID: "p-1", projectTitle: "clawban", workspaceRoot: "/tmp/clawban", baseBranch: "main")
+        let colID = board.column(for: .inProgress)!.id
+
+        // 1. No agent -> startAgent
+        let backlogCard = Card(boardID: board.id, columnID: colID, title: "Backlog task")
+        XCTAssertEqual(CardDetailView.primaryCTA(for: backlogCard, on: board), .startAgent(.t3))
+
+        // 2. Normal running agent that can chat -> openChat
+        var activeCard = Card(boardID: board.id, columnID: colID, title: "Active task")
+        activeCard.agent = CardAgent(threadID: "t-1", status: .running)
+        XCTAssertEqual(CardDetailView.primaryCTA(for: activeCard, on: board), .openChat)
+
+        // 3. T3 inline request beats openChat (inline form owns the single filled primary CTA and gets 480pt)
+        var waitingT3Card = activeCard
+        waitingT3Card.agent?.status = .waiting
+        waitingT3Card.agent?.pendingRequestCount = 1
+        waitingT3Card.agent?.waitingKind = .approval
+        waitingT3Card.agent?.waitingRequest = "Run migration"
+        let waitingCTA = CardDetailView.primaryCTA(for: waitingT3Card, on: board)
+        XCTAssertEqual(waitingCTA, .inlineRequest)
+        XCTAssertTrue(CardDetailView.hasPendingInlineRequest(waitingT3Card))
+        XCTAssertTrue(CardDetailView.showsInlineRequestForm(for: waitingT3Card, cta: waitingCTA, disclosedUnderBlocker: false))
+        XCTAssertEqual(
+            CardDetailView.resolvedWidth(
+                prListExpanded: false,
+                prCount: 0,
+                hasInlineRequest: CardDetailView.showsInlineRequestForm(for: waitingT3Card, cta: waitingCTA, disclosedUnderBlocker: false)
+            ),
+            480
+        )
+
+        // 4. Dual state (loop-paused + pending T3 request): resetLoop beats inline request so only one primary CTA renders
+        // at 380pt while the request stays collapsed; disclosing the request expands the popover to 480pt cleanly.
+        var loopPausedCard = waitingT3Card
+        loopPausedCard.agent?.loopState = CardLoopState(
+            kind: .ciLoop,
+            bounceCount: 3,
+            seenAttemptKeys: ["a", "b", "c"],
+            lastFailureSignature: "ci failed",
+            pausedAt: .now,
+            summary: "CI failed 3 times"
+        )
+        let dualCTA = CardDetailView.primaryCTA(for: loopPausedCard, on: board)
+        XCTAssertEqual(dualCTA, .resetLoop)
+        XCTAssertTrue(CardDetailView.hasPendingInlineRequest(loopPausedCard))
+        let hiddenDual = CardDetailView.showsInlineRequestForm(for: loopPausedCard, cta: dualCTA, disclosedUnderBlocker: false)
+        XCTAssertFalse(hiddenDual, "Inline request form must stay collapsed under a loop blocker by default")
+        XCTAssertEqual(CardDetailView.resolvedWidth(prListExpanded: false, prCount: 0, hasInlineRequest: hiddenDual), 380)
+        let disclosedDual = CardDetailView.showsInlineRequestForm(for: loopPausedCard, cta: dualCTA, disclosedUnderBlocker: true)
+        XCTAssertTrue(disclosedDual, "Disclosing a pending request under a loop blocker renders the form")
+        XCTAssertEqual(CardDetailView.resolvedWidth(prListExpanded: false, prCount: 0, hasInlineRequest: disclosedDual), 480)
+
+        // 5. Rex waiting beats openChat
+        var rexBoard = Board(name: "Rex", columns: Board.projectColumns())
+        rexBoard.rex = RexWorkspaceLink(repoPath: "/tmp/repo", repoTitle: "repo", baseBranch: "main")
+        var rexWaitingCard = Card(boardID: rexBoard.id, columnID: rexBoard.column(for: .inProgress)!.id, title: "Rex task")
+        rexWaitingCard.agent = CardAgent(
+            threadID: "rex-1",
+            status: .waiting,
+            pendingRequestCount: 1,
+            waitingRequest: "Confirm command",
+            runtime: .rex,
+            rex: RexAgentRef(agentID: "cb_00000000000000000000000000000001",
+                             sessionID: "session:1111", windowID: "window:1111", blockID: "block:1111",
+                             cli: .claude, model: nil, worktreeKind: .clove)
+        )
+        XCTAssertEqual(CardDetailView.primaryCTA(for: rexWaitingCard, on: rexBoard), .answerInRex)
+
+        // 6. Rex failed/missing with repo -> restartInRex beats openChat
+        var rexFailedCard = rexWaitingCard
+        rexFailedCard.agent?.status = .failed
+        rexFailedCard.agent?.pendingRequestCount = 0
+        rexFailedCard.agent?.waitingRequest = nil
+        XCTAssertEqual(CardDetailView.primaryCTA(for: rexFailedCard, on: rexBoard), .restartInRex)
+
+        // 7. Width contract: 380pt default, 480pt only for expanded large PR list or inline request
+        XCTAssertEqual(CardDetailView.width, 380)
+        XCTAssertEqual(CardDetailView.expandedWidth, 480)
+        XCTAssertEqual(CardDetailView.resolvedWidth(prListExpanded: false, prCount: 20, hasInlineRequest: false), 380)
+        XCTAssertEqual(CardDetailView.resolvedWidth(prListExpanded: true, prCount: 2, hasInlineRequest: false), 380)
+        XCTAssertEqual(CardDetailView.resolvedWidth(prListExpanded: true, prCount: 20, hasInlineRequest: false), 480)
+        XCTAssertEqual(CardDetailView.resolvedWidth(prListExpanded: false, prCount: 0, hasInlineRequest: true), 480)
+    }
 }

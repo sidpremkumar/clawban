@@ -27,6 +27,15 @@ extension Priority {
         case .none: .secondary
         }
     }
+
+    /// Semantic WCAG AA small-text color for priority labels and icons across boards and popovers.
+    @MainActor var semanticTextColor: Color {
+        switch self {
+        case .urgent: Theme.redText
+        case .high: Theme.amberText
+        case .medium, .low, .none: Theme.textFaint
+        }
+    }
 }
 
 extension CardAgent {

@@ -41,8 +41,8 @@ struct SubtaskProgressChip: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: rollup.isComplete ? "checklist.checked" : "checklist").uiFont(size: 9, weight: .semibold)
-            Text(rollup.summary).uiFont(size: 11, weight: .medium)
+            Image(systemName: rollup.isComplete ? "checklist.checked" : "checklist").dsFont(.micro, weight: .semibold)
+            Text(rollup.summary).dsFont(.mono)
             ProgressBar(done: rollup.done, started: rollup.inProgress, total: rollup.total, tint: tint)
                 .frame(width: 26, height: 3)
         }
@@ -50,8 +50,8 @@ struct SubtaskProgressChip: View {
         .foregroundStyle(tint)
         .padding(.horizontal, 6)
         .padding(.vertical, 2)
-        .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: 4))
-        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(tint.opacity(0.3), lineWidth: 0.5))
+        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(tint.opacity(0.26), lineWidth: 0.5))
         .help("\(count) subtask\(count == 1 ? "" : "s") on this board: \(rollup.done) done, \(rollup.inProgress) in progress"
               + (rollup.canceled > 0 ? ", \(rollup.canceled) canceled" : ""))
     }

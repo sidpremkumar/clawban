@@ -1,9 +1,21 @@
 import SwiftUI
 
-/// The card popover: dense, and built around the one thing that's usually wanted, getting to the agent's chat.
-/// Open chat is the big default button (Return); status, priority and due are chips; everything rarely used
-/// (settle, detach, labels, delete…) sits in the ⋯ menu. No follow-up box: you talk to the agent in T3.
+/// The card popover: fixed 380pt width (expanding to 480pt only for expanded PR lists or inline request forms),
+/// 11pt mono breadcrumb header, 14pt title, ONE context-smart filled primary CTA, quiet secondary row, and
+/// aligned tabular mono metadata and PR rows.
 struct CardDetailView: View {
+    /// The single primary CTA for a card in `CardDetailView`. At most one filled primary button renders at a time.
+    enum PrimaryCTA: Equatable, Sendable {
+        case resetLoop
+        case inlineRequest
+        case answerInRex
+        case restartInRex
+        case openChat
+        case openExternal(AgentRuntimeKind)
+        case startAgent(AgentRuntimeKind)
+        case none
+    }
+
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     @Environment(LinearSync.self) private var linear
@@ -24,22 +36,114 @@ struct CardDetailView: View {
     @State private var localRepos: [LocalRepo] = []
     @State private var startRuntimeOverride: AgentRuntimeKind? = nil
     @State private var prListExpanded = false
+    @State private var showingBlockedRequest = false
 
-    static let width: CGFloat = 340
+    static let width: CGFloat = 380
     static let expandedWidth: CGFloat = 480
+
+    /// Resolves the single context-smart primary CTA so `CardDetailView` never renders competing filled primary buttons.
+    /// Priority: loop blocker -> inline T3 request (form owns CTA) -> Rex waiting -> Rex failed/missing restart ->
+    /// Open chat -> Open in T3/Rex -> Start agent.
+    static func primaryCTA(
+        for card: Card,
+        on board: Board,
+        runtimeOverride: AgentRuntimeKind? = nil
+    ) -> PrimaryCTA {
+        guard let a = card.agent else {
+            let runtime = resolvedStartRuntime(for: card, on: board, override: runtimeOverride)
+            return .startAgent(runtime)
+        }
+        let isRex = a.effectiveRuntime == .rex
+        let rexPaneGone = isRex && (a.status == .missing || a.isSettled)
+
+        if a.loopState?.showsBadge == true {
+            return .resetLoop
+        }
+        if !isRex && a.needsInput && a.waitingRequest != nil {
+            return .inlineRequest
+        }
+        if isRex && a.needsInput {
+            return .answerInRex
+        }
+        if isRex && (a.status == .failed || a.status == .missing) && (card.rex ?? board.rex) != nil {
+            return .restartInRex
+        }
+        if a.canChat {
+            return .openChat
+        }
+        if !rexPaneGone {
+            return .openExternal(a.effectiveRuntime)
+        }
+        return .none
+    }
+
+    static func resolvedStartRuntime(
+        for card: Card,
+        on board: Board,
+        override: AgentRuntimeKind? = nil
+    ) -> AgentRuntimeKind {
+        if card.rex != nil { return .rex }
+        if card.t3 != nil { return .t3 }
+        if let override, !board.hasAgentWorkspace { return override }
+        return RuntimeRegistry.interactiveRuntime(for: board)
+    }
+
+    /// True when the card has a live T3 inline request waiting to be answered.
+    static func hasPendingInlineRequest(_ card: Card) -> Bool {
+        guard let a = card.agent else { return false }
+        return a.effectiveRuntime != .rex && a.needsInput && a.waitingRequest != nil
+    }
+
+    /// True when `ThreadRequestsView` is rendered on screen: directly when `.inlineRequest` owns the primary CTA,
+    /// or when explicitly disclosed under a higher-priority loop blocker.
+    static func showsInlineRequestForm(
+        for card: Card,
+        cta: PrimaryCTA,
+        disclosedUnderBlocker: Bool
+    ) -> Bool {
+        guard hasPendingInlineRequest(card) else { return false }
+        return cta == .inlineRequest || disclosedUnderBlocker
+    }
+
+    /// Expands to `480pt` ONLY when the PR list is expanded or an inline request form is visible and needs space.
+    static func resolvedWidth(prListExpanded: Bool, prCount: Int, hasInlineRequest: Bool) -> CGFloat {
+        let wantsWidePRs = prListExpanded && prCount > CardPRListLogic.compactLimit
+        return (wantsWidePRs || hasInlineRequest) ? expandedWidth : width
+    }
 
     var body: some View {
         if let card = store.card(cardID), let board = store.board(card.boardID) {
-            let expanded = prListExpanded && (card.agent?.pullRequests.count ?? 0) > CardPRListLogic.compactLimit
-            VStack(alignment: .leading, spacing: 9) {
+            let cta = Self.primaryCTA(for: card, on: board, runtimeOverride: startRuntimeOverride)
+            let prCount = card.agent?.pullRequests.count ?? 0
+            let expandedPRs = prListExpanded && prCount > CardPRListLogic.compactLimit
+            let hasInlineRequest = Self.showsInlineRequestForm(
+                for: card,
+                cta: cta,
+                disclosedUnderBlocker: showingBlockedRequest
+            )
+            let targetWidth = Self.resolvedWidth(prListExpanded: prListExpanded, prCount: prCount, hasInlineRequest: hasInlineRequest)
+
+            VStack(alignment: .leading, spacing: 10) {
                 header(card, board)
-                if let a = card.agent { agentBlock(card, a, board, expanded: expanded) } else { startBlock(card, board) }
-                chips(card, board)
+                if let a = card.agent {
+                    agentBlock(card, a, board, cta: cta, showingInlineRequest: hasInlineRequest)
+                } else {
+                    startBlock(card, board)
+                }
+                metadataSection(card, board)
+                if let a = card.agent, !a.pullRequests.isEmpty {
+                    PullRequestList(
+                        pullRequests: a.pullRequests,
+                        style: expandedPRs ? .wide : .compact,
+                        isExpanded: expandedPRs,
+                        onToggleExpand: { withAnimation(Theme.snappy) { prListExpanded.toggle() } }
+                    )
+                }
                 notesBlock(card)
             }
             .padding(12)
-            .frame(width: expanded ? Self.expandedWidth : Self.width)
-            .animation(Theme.snappy, value: expanded)
+            .frame(width: targetWidth)
+            .animation(Theme.snappy, value: targetWidth)
             .onAppear { localRepos = LocalRepoDefaults.load() }
         } else {
             Color.clear.frame(width: 1, height: 1)
@@ -58,33 +162,77 @@ struct CardDetailView: View {
 
     private func close() { store.selectedCardID = nil }
 
-    // MARK: Header
+    // MARK: Header (11pt mono breadcrumb + 14pt title)
 
     private func header(_ card: Card, _ board: Board) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        let col = board.columns.first { $0.id == card.columnID }
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 5) {
+                if let l = card.linearIssue {
+                    Button { LinearOpener.open(url: l.url, identifier: l.identifier) } label: {
+                        HStack(spacing: 3) {
+                            Text(verbatim: l.identifier).dsFont(.mono, weight: .semibold)
+                            Image(systemName: "arrow.up.right").dsFont(.micro, weight: .semibold)
+                        }
+                        .foregroundStyle(Theme.textDim)
+                    }
+                    .buttonStyle(.plain)
+                    .pointerStyle(.link)
+                    .help(card.linear == nil ? "Open the ticket. Not synced: edits here stay on this board." : "Open \(l.identifier)")
+                    breadcrumbSeparator
+                }
+                if let col {
+                    HStack(spacing: 4) {
+                        StatusDot(color: Theme.accent(for: col), size: 6)
+                        Text(col.name)
+                            .dsFont(.mono)
+                            .foregroundStyle(Theme.textDim)
+                            .lineLimit(1)
+                    }
+                }
+                if card.priority != .none {
+                    breadcrumbSeparator
+                    Text(card.priority.label)
+                        .dsFont(.mono)
+                        .foregroundStyle(card.priority.semanticTextColor)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                if let a = card.agent {
+                    AgentPill(agent: a, awaitingUser: board.awaitsUser(card))
+                        .fixedSize()
+                }
+                Menu {
+                    cardMenuItems(card, board)
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .dsFont(.meta, weight: .bold)
+                        .foregroundStyle(Theme.textDim)
+                        .frame(width: 24, height: 22)
+                        .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                        .contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("More: hands-off, settle, detach, PR labels, delete…")
+                .accessibilityLabel("Card actions")
+            }
+
             TextField("", text: binding(card, \.title), prompt: Text("Title"), axis: .vertical)
                 .labelsHidden()
-                .uiFont(size: 14, weight: .semibold)
+                .dsFont(.title)
                 .foregroundStyle(Theme.text)
                 .textFieldStyle(.plain)
                 .lineLimit(1...3)
                 .accessibilityLabel("Card title")
-            Menu {
-                cardMenuItems(card, board)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .uiFont(size: 12, weight: .bold)
-                    .foregroundStyle(Theme.textDim)
-                    .frame(width: 24, height: 22)
-                    .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                    .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("More: hands-off, settle, detach, PR labels, delete…")
-            .accessibilityLabel("Card actions")
         }
+    }
+
+    private var breadcrumbSeparator: some View {
+        Text("·")
+            .dsFont(.mono)
+            .foregroundStyle(Theme.textFaint.opacity(0.65))
     }
 
     @ViewBuilder
@@ -172,92 +320,48 @@ struct CardDetailView: View {
         settleError = await agents.setSettled(true, cardID: cardID, removeWorktree: removeWorktree, keepForks: keepForks)
     }
 
-    // MARK: Agent
+    // MARK: Agent Focus Block (ONE primary CTA + quiet secondary row)
 
     @ViewBuilder
-    private func agentBlock(_ card: Card, _ a: CardAgent, _ board: Board, expanded: Bool) -> some View {
+    private func agentBlock(_ card: Card, _ a: CardAgent, _ board: Board, cta: PrimaryCTA, showingInlineRequest: Bool) -> some View {
         let yourTurn = board.awaitsUser(card)
         let withMate = board.mateHasIt(card)
         let isRex = a.effectiveRuntime == .rex
         let rexPaneGone = isRex && (a.status == .missing || a.isSettled)
-        HStack(spacing: 8) {
-            if a.canChat {
-                Button {
-                    withAnimation(Theme.springy) { _ = store.openAgentChat(cardID: card.id) }
-                } label: {
-                    Label("Open chat", systemImage: "bubble.left.fill").frame(maxWidth: .infinity)
-                }
-                .buttonStyle(CardButtonStyle(prominent: true))
-                .keyboardShortcut(.defaultAction)
-                .help("Open the agent's chat in the captain panel (Return)")
-                AgentOpenIconButton(runtime: a.effectiveRuntime) {
-                    let store = store
-                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
-                    close()
-                }
-                .disabled(!AgentOpener.canOpen(agent: a))
-            } else if !rexPaneGone {
-                Button {
-                    let store = store
-                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
-                    close()
-                } label: {
-                    AgentOpenLabel(runtime: a.effectiveRuntime)
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(CardButtonStyle(prominent: true))
-                .keyboardShortcut(.defaultAction)
-                .help(isRex ? "Focus this card's pane in Rex (Return)" : "Open this card's thread in T3 Code (Return)")
-            } else {
-                Spacer(minLength: 0)
-            }
-            AgentPill(agent: a, awaitingUser: yourTurn)
-        }
-        if isRex, let rex = a.rex {
-            HStack(spacing: 6) {
-                Chip(text: rex.cli.rawValue, mono: true)
-                Chip(text: rex.blockID.count > 14 ? String(rex.blockID.prefix(14)) : rex.blockID, mono: true)
-                    .help(rex.blockID)
-                if let panes = rex.paneCount, panes > 1 {
-                    Chip(text: "\(panes) panes", tint: Theme.amber)
-                        .accessibilityLabel("\(panes) panes in this Rex window")
-                }
-                Spacer(minLength: 0)
-                if !rexPaneGone, let updated = a.updatedAt {
-                    TimelineView(.periodic(from: updated, by: 15)) { ctx in
-                        let secs = Int(ctx.date.timeIntervalSince(updated))
-                        Text(secs < 60 ? "Live status · updated <1m ago"
-                             : "Live status · updated \(updated.formatted(.relative(presentation: .named)))")
-                            .font(.system(size: 10.5)).foregroundStyle(Theme.textFaint)
-                    }
-                }
-            }
-        }
+        let hasPendingT3Request = Self.hasPendingInlineRequest(card)
+        // If the user explicitly discloses a pending request form under a loop blocker, the form owns the single
+        // filled primary CTA while open so two filled primary buttons never appear together.
+        let resetIsPrimary = cta == .resetLoop && !showingInlineRequest
+
+        // Blocker / Focus section (owns the single primary CTA when blocked or loop-paused).
         if let loop = a.loopState, loop.showsBadge {
             let tint = loop.isPaused ? Theme.red : Theme.amber
+            let textTint = loop.isPaused ? Theme.redText : Theme.amberText
             VStack(alignment: .leading, spacing: 7) {
                 HStack(spacing: 6) {
-                    Label(loop.badgeLabel, systemImage: loop.kind.symbol)
-                        .uiFont(size: 11.5, weight: .semibold)
-                        .foregroundStyle(tint)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(tint.opacity(0.15), in: Capsule())
+                    HStack(spacing: 4) {
+                        Image(systemName: loop.kind.symbol).dsFont(.micro, weight: .semibold)
+                        Text(loop.badgeLabel).dsFont(.micro, weight: .semibold)
+                    }
+                    .foregroundStyle(textTint)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(tint.opacity(0.14), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(tint.opacity(0.32), lineWidth: 0.75))
                     Spacer(minLength: 4)
                     Text("\(loop.bounceCount) \(loop.bounceCount == 1 ? "bounce" : "bounces")")
-                        .uiFont(size: 10.5, weight: .medium)
-                        .monospacedDigit()
+                        .dsFont(.mono)
                         .foregroundStyle(Theme.textDim)
                 }
                 if let summary = loop.summary, !summary.isEmpty {
                     Text(summary)
-                        .uiFont(size: 11.5)
+                        .dsFont(.meta)
                         .foregroundStyle(Theme.textDim)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if loop.isPaused {
                     Text("Automated steering and nudges are paused until reset, passing checks, or a human reply.")
-                        .uiFont(size: 11)
+                        .dsFont(.meta)
                         .foregroundStyle(Theme.textFaint)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -267,88 +371,167 @@ struct CardDetailView: View {
                     Label("Reset Loop & Resume", systemImage: "arrow.counterclockwise")
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(CardButtonStyle(tint: tint, prominent: true))
+                .buttonStyle(ActionButtonStyle(tier: resetIsPrimary ? .primary : .secondary,
+                                               tint: resetIsPrimary ? tint : textTint))
+                .keyboardShortcut(resetIsPrimary ? .defaultAction : .init(.return, modifiers: [.command, .shift]))
                 .help("Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering")
                 .accessibilityLabel("Reset Loop & Resume")
             }
-            .padding(9)
-            .background(tint.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(tint.opacity(0.35), lineWidth: 0.75))
+            .padding(10)
+            .background(tint.opacity(0.07), in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(tint.opacity(0.32), lineWidth: 1))
         }
-        if !isRex, a.needsInput, a.waitingRequest != nil {
-            // The approval, question or secret the T3 agent waits on, answerable right here.
-            ThreadRequestsView(threadID: a.threadID, link: a.link, maxHeight: 220, listMaxHeight: 460,
-                               onAnswered: { Task { await agents.refresh(cardID: card.id) } })
+
+        if hasPendingT3Request {
+            if cta == .inlineRequest {
+                // The approval, question or secret the T3 agent waits on, answerable right here.
+                // Its inline form owns the single filled primary CTA and expands the popover to 480pt.
+                ThreadRequestsView(threadID: a.threadID, link: a.link, maxHeight: 220, listMaxHeight: 460,
+                                   onAnswered: { Task { await agents.refresh(cardID: card.id) } })
+            } else {
+                // Dual state (e.g. loop-paused + pending T3 request): keep collapsed behind a quiet disclosure so
+                // only one primary CTA renders at 380pt, expanding to 480pt if disclosed.
+                VStack(alignment: .leading, spacing: 6) {
+                    Button {
+                        withAnimation(Theme.snappy) { showingBlockedRequest.toggle() }
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.right")
+                                .dsFont(.micro, weight: .bold)
+                                .rotationEffect(.degrees(showingBlockedRequest ? 90 : 0))
+                            Text(a.waitingRequest.map { "Pending request: \($0)" } ?? "Pending agent request")
+                                .dsFont(.meta, weight: .medium)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                            Spacer(minLength: 4)
+                            Text(showingBlockedRequest ? "Hide" : "Show")
+                                .dsFont(.mono)
+                                .foregroundStyle(Theme.textFaint)
+                        }
+                        .foregroundStyle(Theme.amberText)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 6)
+                        .background(Theme.amber.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.amber.opacity(0.28), lineWidth: 1))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("This agent also has a pending request. Expand to answer it directly.")
+
+                    if showingBlockedRequest {
+                        ThreadRequestsView(threadID: a.threadID, link: a.link, maxHeight: 220, listMaxHeight: 460,
+                                           onAnswered: { Task { await agents.refresh(cardID: card.id) } })
+                    }
+                }
+            }
         }
+
         if isRex, a.needsInput {
             HStack(spacing: 8) {
                 Label(a.waitingRequest ?? "Waiting for your input in Rex", systemImage: "hand.raised.fill")
-                    .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.amber)
+                    .dsFont(.meta, weight: .medium)
+                    .foregroundStyle(Theme.amberText)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Button {
                     let store = store
                     Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
                     close()
-                } label: { AgentOpenLabel(runtime: .rex) }
-                .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                } label: { AgentOpenLabel(runtime: .rex, text: "Answer in Rex") }
+                .buttonStyle(ActionButtonStyle(tier: cta == .answerInRex ? .primary : .secondary,
+                                               tint: cta == .answerInRex ? Theme.amber : Theme.amberText))
                 .accessibilityLabel("Open waiting agent in Rex")
             }
-            .padding(8)
-            .background(Theme.amber.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.amber.opacity(0.35), lineWidth: 0.75))
+            .padding(9)
+            .background(Theme.amber.opacity(0.07), in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.amber.opacity(0.32), lineWidth: 1))
         }
-        if yourTurn {
-            Text("Finished without a PR — your turn.")
-                .uiFont(size: 11.5).foregroundStyle(Theme.amber)
-                .help(YourTurn.help)
-        } else if withMate {
-            Text("Finished without a PR — the captain has it and will bring it to you if it needs you.")
-                .uiFont(size: 11.5).foregroundStyle(Theme.textDim)
-                .help(YourTurn.withMateHelp)
-        }
+
         if a.status == .failed || (isRex && a.status == .missing) {
             VStack(alignment: .leading, spacing: 6) {
                 Label(a.status == .missing ? "Rex pane no longer exists."
                       : (a.failure.map { String($0.prefix(140)) } ?? T3Failures.genericMessage),
                       systemImage: "xmark.octagon.fill")
-                    .uiFont(size: 11.5).foregroundStyle(Theme.red)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.redText)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
                 if isRex {
                     FlowLayout(spacing: 6) {
-                        if let wt = a.worktreePath, !wt.isEmpty {
-                            Button("Open Worktree") {
-                                NSWorkspace.shared.open(URL(fileURLWithPath: wt))
-                            }
-                            .buttonStyle(CardButtonStyle())
-                            .accessibilityLabel("Open Rex worktree in Finder")
-                        }
-                        Button("Detach pane") { agents.detach(cardID: card.id) }
-                            .buttonStyle(CardButtonStyle())
                         if (card.rex ?? board.rex) != nil {
                             Button("Restart in Rex") {
                                 Task { await agents.startAgent(cardID: card.id) }
                             }
-                            .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                            .buttonStyle(ActionButtonStyle(tier: cta == .restartInRex ? .primary : .secondary,
+                                                           tint: cta == .restartInRex ? Theme.amber : Theme.amberText))
                         }
+                        if let wt = a.worktreePath, !wt.isEmpty {
+                            Button("Open Worktree") {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: wt))
+                            }
+                            .buttonStyle(ActionButtonStyle(tier: .secondary))
+                            .accessibilityLabel("Open Rex worktree in Finder")
+                        }
+                        Button("Detach pane") { agents.detach(cardID: card.id) }
+                            .buttonStyle(ActionButtonStyle(tier: .secondary))
                     }
                 }
             }
         }
-        if !a.pullRequests.isEmpty {
-            PullRequestList(
-                pullRequests: a.pullRequests,
-                style: expanded ? .wide : .compact,
-                isExpanded: expanded,
-                onToggleExpand: { withAnimation(Theme.snappy) { prListExpanded.toggle() } }
-            )
+
+        // Navigation / Chat action row: filled primary when no blocker owns CTA; quiet secondary otherwise.
+        if a.canChat || !rexPaneGone {
+            HStack(spacing: 6) {
+                if a.canChat {
+                    let isPrimary = cta == .openChat
+                    Button {
+                        withAnimation(Theme.springy) { _ = store.openAgentChat(cardID: card.id) }
+                    } label: {
+                        Label("Open chat", systemImage: "bubble.left.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(ActionButtonStyle(tier: isPrimary ? .primary : .secondary))
+                    .help("Open the agent's chat in the captain panel (Return)")
+                    AgentOpenIconButton(runtime: a.effectiveRuntime) {
+                        let store = store
+                        Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+                        close()
+                    }
+                    .disabled(!AgentOpener.canOpen(agent: a))
+                } else if !rexPaneGone {
+                    let isPrimary = cta == .openExternal(a.effectiveRuntime)
+                    Button {
+                        let store = store
+                        Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+                        close()
+                    } label: {
+                        AgentOpenLabel(runtime: a.effectiveRuntime)
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(ActionButtonStyle(tier: isPrimary ? .primary : .secondary))
+                    .help(isRex ? "Focus this card's pane in Rex (Return)" : "Open this card's thread in T3 Code (Return)")
+                }
+            }
         }
+
+        if yourTurn {
+            Text("Finished without a PR — your turn.")
+                .dsFont(.meta)
+                .foregroundStyle(Theme.amberText)
+                .help(YourTurn.help)
+        } else if withMate {
+            Text("Finished without a PR — the captain has it and will bring it to you if it needs you.")
+                .dsFont(.meta)
+                .foregroundStyle(Theme.textDim)
+                .help(YourTurn.withMateHelp)
+        }
+
         if let msg = a.lastMessage, !msg.isEmpty {
             Button { replyExpanded.toggle() } label: {
                 Text(String(msg.prefix(600)))
-                    .uiFont(size: 12).foregroundStyle(Theme.textDim)
+                    .dsFont(.body)
+                    .foregroundStyle(Theme.textDim)
                     .lineLimit(replyExpanded ? 12 : 3)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -358,36 +541,41 @@ struct CardDetailView: View {
             .accessibilityLabel("Latest agent reply")
             .accessibilityHint("Click to \(replyExpanded ? "collapse" : "expand")")
         }
+
         if let settleError {
             VStack(alignment: .leading, spacing: 6) {
-                Text(settleError).uiFont(size: 11.5).foregroundStyle(Theme.red).textSelection(.enabled)
+                Text(settleError)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.redText)
+                    .textSelection(.enabled)
                 if isRex {
                     let isMultiPane = (a.rex?.paneCount ?? 1) > 1
                     FlowLayout(spacing: 6) {
                         if Self.isForkRefusalError(settleError) {
+                            // Destructive fork-cleanup action is demoted to red hairline secondary (never filled primary).
                             Button("Delete with --keep-forks") {
                                 Task { await settleRex(cardID: card.id, removeWorktree: true, keepForks: true) }
                             }
-                            .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                            .buttonStyle(ActionButtonStyle(tier: .secondary, tint: Theme.redText))
                             .disabled(settlingAction)
                         }
                         if !isMultiPane, a.worktreePath != nil, let kind = a.rex?.worktreeKind, kind != .none {
                             Button("Retry worktree removal") {
                                 Task { await settleRex(cardID: card.id, removeWorktree: true, keepForks: false) }
                             }
-                            .buttonStyle(CardButtonStyle())
+                            .buttonStyle(ActionButtonStyle(tier: .secondary))
                             .disabled(settlingAction)
                             Button("Settle pane only") {
                                 Task { await settleRex(cardID: card.id, removeWorktree: false, keepForks: false) }
                             }
-                            .buttonStyle(CardButtonStyle())
+                            .buttonStyle(ActionButtonStyle(tier: .secondary))
                             .disabled(settlingAction)
                         }
                         Button("Detach anyway") {
                             agents.detach(cardID: card.id)
                             self.settleError = nil
                         }
-                        .buttonStyle(CardButtonStyle())
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                         .disabled(settlingAction)
                     }
                 }
@@ -401,10 +589,7 @@ struct CardDetailView: View {
     private func startBlock(_ card: Card, _ board: Board) -> some View {
         let canPickRuntime = RuntimeRegistry.rexEnabled() && T3Client.isInstalled
             && !board.hasAgentWorkspace && card.rex == nil && card.t3 == nil
-        let runtime = card.rex != nil ? .rex
-            : (card.t3 != nil ? .t3
-               : (canPickRuntime ? (startRuntimeOverride ?? RuntimeRegistry.interactiveRuntime(for: board))
-                  : RuntimeRegistry.interactiveRuntime(for: board)))
+        let runtime = Self.resolvedStartRuntime(for: card, on: board, override: canPickRuntime ? startRuntimeOverride : nil)
         if canPickRuntime {
             Picker("Runtime", selection: Binding(
                 get: { runtime },
@@ -448,31 +633,32 @@ struct CardDetailView: View {
                 } label: {
                     HStack(spacing: 6) {
                         RexLogo(size: 13)
-                        Text("Choose a Rex repo…").foregroundStyle(Theme.amber)
+                        Text("Choose a Rex repo…").foregroundStyle(Theme.amberText)
                         MenuChevron()
                     }
-                    .font(.system(size: 12, weight: .medium))
+                    .dsFont(.meta, weight: .medium)
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
                 .menuIndicator(.hidden)
                 .padding(.horizontal, 8).padding(.vertical, 5)
-                .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
+                .background(Theme.ink.opacity(0.04), in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
                 .fixedSize()
                 .accessibilityLabel("Choose Rex repository for card")
             }
         }
         if let rexRepoError {
-            Text(rexRepoError).font(.system(size: 11)).foregroundStyle(Theme.red)
+            Text(rexRepoError).dsFont(.meta).foregroundStyle(Theme.redText)
         }
         if fetchingTicket || agents.startingCardIDs.contains(card.id) {
             HStack(spacing: 6) {
                 Spinner(color: Theme.indigo)
                 Text(fetchingTicket ? "Fetching \(ticket?.identifier ?? "the ticket")…" : "Starting Rex pane…")
-                    .font(.system(size: 12)).foregroundStyle(Theme.textDim)
+                    .dsFont(.meta).foregroundStyle(Theme.textDim)
             }
         } else {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Button {
                     if fromTicket, let ticket { startFromTicket(card.id, ticket) } else {
                         let extra = extraInstructions
@@ -481,7 +667,7 @@ struct CardDetailView: View {
                 } label: {
                     Label("Start in Rex", systemImage: "play.fill").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(CardButtonStyle(prominent: true))
+                .buttonStyle(ActionButtonStyle(tier: .primary))
                 .keyboardShortcut(.defaultAction)
                 .disabled(rex == nil || (fromTicket && linear.client == nil))
                 .help(rex == nil ? "Pick a local git repository first."
@@ -491,7 +677,7 @@ struct CardDetailView: View {
                 Button { showingStartOptions.toggle() } label: {
                     Image(systemName: "slider.horizontal.3")
                 }
-                .buttonStyle(CardButtonStyle())
+                .buttonStyle(ActionButtonStyle(tier: .icon))
                 .help("Start options")
                 .accessibilityLabel("Start options")
             }
@@ -502,15 +688,15 @@ struct CardDetailView: View {
                 .panelField()
             Toggle("New worktree off \(rex?.baseBranch ?? "main")",
                    isOn: Binding(get: { useWorktree ?? rex?.usesWorktrees ?? true }, set: { useWorktree = $0 }))
-                .toggleStyle(.checkbox).font(.system(size: 12))
+                .toggleStyle(.checkbox).dsFont(.body)
             if ticket != nil {
                 Toggle("Linear ticket as the prompt", isOn: $useTicketPrompt)
-                    .toggleStyle(.checkbox).font(.system(size: 12)).disabled(fetchingTicket)
+                    .toggleStyle(.checkbox).dsFont(.body).disabled(fetchingTicket)
             }
         }
         if let ticketError {
             Label(ticketError, systemImage: "exclamationmark.triangle.fill")
-                .font(.system(size: 11.5)).foregroundStyle(Theme.amber)
+                .dsFont(.meta).foregroundStyle(Theme.amberText)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
     }
@@ -544,7 +730,7 @@ struct CardDetailView: View {
     private func t3StartBlock(_ card: Card, _ board: Board) -> some View {
         let t3 = AppStore.effectiveT3(card, board)
         if t3 == nil && !T3Client.isInstalled {
-            Text("T3 Code isn't installed (~/.t3/bin/t3).").uiFont(size: 11.5).foregroundStyle(Theme.textDim)
+            Text("T3 Code isn't installed (~/.t3/bin/t3).").dsFont(.meta).foregroundStyle(Theme.textDim)
         } else {
             let ticket = card.linearIssue
             let fromTicket = ticket != nil && useTicketPrompt
@@ -555,10 +741,10 @@ struct CardDetailView: View {
                 HStack(spacing: 6) {
                     Spinner(color: Theme.indigo)
                     Text(fetchingTicket ? "Fetching \(ticket?.identifier ?? "the ticket")…" : "Starting thread…")
-                        .uiFont(size: 12).foregroundStyle(Theme.textDim)
+                        .dsFont(.meta).foregroundStyle(Theme.textDim)
                 }
             } else {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Button {
                         if fromTicket, let ticket { startFromTicket(card.id, ticket) } else {
                             let extra = extraInstructions
@@ -567,7 +753,7 @@ struct CardDetailView: View {
                     } label: {
                         Label("Start agent", systemImage: "play.fill").frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(CardButtonStyle(prominent: true))
+                    .buttonStyle(ActionButtonStyle(tier: .primary))
                     .keyboardShortcut(.defaultAction)
                     .disabled(t3 == nil || (fromTicket && linear.client == nil))
                     .help(t3 == nil ? "Pick a T3 Code project first."
@@ -576,7 +762,7 @@ struct CardDetailView: View {
                     Button { showingStartOptions.toggle() } label: {
                         Image(systemName: "slider.horizontal.3")
                     }
-                    .buttonStyle(CardButtonStyle())
+                    .buttonStyle(ActionButtonStyle(tier: .icon))
                     .help("Start options")
                 }
             }
@@ -586,15 +772,15 @@ struct CardDetailView: View {
                     .panelField()
                 Toggle("New worktree off \(t3?.baseBranch ?? "main")",
                        isOn: Binding(get: { useWorktree ?? t3?.usesWorktrees ?? true }, set: { useWorktree = $0 }))
-                    .toggleStyle(.checkbox).uiFont(size: 12)
+                    .toggleStyle(.checkbox).dsFont(.body)
                 if ticket != nil {
                     Toggle("Linear ticket as the prompt", isOn: $useTicketPrompt)
-                        .toggleStyle(.checkbox).uiFont(size: 12).disabled(fetchingTicket)
+                        .toggleStyle(.checkbox).dsFont(.body).disabled(fetchingTicket)
                 }
             }
             if let ticketError {
                 Label(ticketError, systemImage: "exclamationmark.triangle.fill")
-                    .uiFont(size: 11.5).foregroundStyle(Theme.amber)
+                    .dsFont(.meta).foregroundStyle(Theme.amberText)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
         }
@@ -623,26 +809,131 @@ struct CardDetailView: View {
         }
     }
 
-    // MARK: Chips
+    // MARK: Aligned Tabular Metadata Rows
 
-    // Status, priority and due are themed buttons, not Picker/DatePicker: native controls were slow to build.
-    // The menus and the calendar are built on click.
-
-    private func chips(_ card: Card, _ board: Board) -> some View {
-        FlowLayout(spacing: 6) {
-            statusPicker(card, board)
-            priorityPicker(card)
-            dueControl(card)
-            if let l = card.linearIssue {
-                Button { LinearOpener.open(url: l.url, identifier: l.identifier) } label: {
-                    Chip(text: l.identifier, tint: Theme.indigo, mono: true, symbol: "arrow.up.right")
+    private func metadataSection(_ card: Card, _ board: Board) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            metaRow("Status") {
+                HStack(spacing: 6) {
+                    statusPicker(card, board)
+                    priorityPicker(card)
                 }
-                .buttonStyle(.plain)
-                .help(card.linear == nil ? "Open the ticket. Not synced: edits here stay on this board." : "Open the ticket")
-                AssigneeChip(assignee: l.assignee)
+            }
+            Rectangle().fill(Theme.hairline.opacity(0.6)).frame(height: 0.5)
+            metaRow(card.linearIssue != nil ? "Due / Who" : "Due") {
+                HStack(spacing: 6) {
+                    dueControl(card)
+                    if let l = card.linearIssue {
+                        Spacer(minLength: 4)
+                        assigneeInline(l.assignee)
+                    }
+                }
+            }
+            if let a = card.agent {
+                Rectangle().fill(Theme.hairline.opacity(0.6)).frame(height: 0.5)
+                metaRow("Runtime") {
+                    runtimeMetadataValue(a)
+                }
+            }
+        }
+        .background(Theme.ink.opacity(Theme.isDark ? 0.03 : 0.025), in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
+    }
+
+    private func metaRow<Value: View>(_ label: String, @ViewBuilder value: () -> Value) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(label)
+                .dsFont(.meta)
+                .foregroundStyle(Theme.textFaint)
+                .frame(width: 64, alignment: .leading)
+            value()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder
+    private func runtimeMetadataValue(_ a: CardAgent) -> some View {
+        let isRex = a.effectiveRuntime == .rex
+        let rexPaneGone = isRex && (a.status == .missing || a.isSettled)
+        HStack(spacing: 6) {
+            if isRex, let rex = a.rex {
+                MonoBadge(text: rex.cli.rawValue)
+                Text(rex.blockID.count > 12 ? String(rex.blockID.prefix(12)) : rex.blockID)
+                    .dsFont(.mono)
+                    .foregroundStyle(Theme.textDim)
+                    .lineLimit(1)
+                    .help(rex.blockID)
+                if let panes = rex.paneCount, panes > 1 {
+                    MonoBadge(text: "\(panes) panes", tint: Theme.amberText)
+                        .accessibilityLabel("\(panes) panes in this Rex window")
+                }
+                Spacer(minLength: 2)
+                if !rexPaneGone, let updated = a.updatedAt {
+                    TimelineView(.periodic(from: updated, by: 15)) { ctx in
+                        let secs = Int(ctx.date.timeIntervalSince(updated))
+                        Text(secs < 60 ? "<1m ago" : updated.formatted(.relative(presentation: .named)))
+                            .dsFont(.mono)
+                            .foregroundStyle(Theme.textFaint)
+                            .lineLimit(1)
+                    }
+                    .help("Live status updated")
+                }
+            } else {
+                Text(isRex ? "Rex" : "T3")
+                    .dsFont(.mono, weight: .semibold)
+                    .foregroundStyle(Theme.textDim)
+                if let branch = a.branch, !branch.isEmpty {
+                    Text("·").dsFont(.mono).foregroundStyle(Theme.textFaint.opacity(0.6))
+                    Text(branch)
+                        .dsFont(.mono)
+                        .foregroundStyle(Theme.textFaint)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(branch)
+                }
+                Spacer(minLength: 2)
+                if a.status.isActive {
+                    TimelineView(.periodic(from: a.startedAt, by: 60)) { ctx in
+                        Text(Elapsed.minutes(ctx.date.timeIntervalSince(a.startedAt)))
+                            .dsFont(.mono)
+                            .foregroundStyle(Theme.textFaint)
+                    }
+                } else if let updated = a.updatedAt {
+                    Text(updated.formatted(.relative(presentation: .named)))
+                        .dsFont(.mono)
+                        .foregroundStyle(Theme.textFaint)
+                        .lineLimit(1)
+                }
             }
         }
     }
+
+    private func assigneeInline(_ assignee: CardAssignee?) -> some View {
+        HStack(spacing: 4) {
+            if let assignee {
+                AssigneeAvatar(assignee: assignee, size: 15)
+                Text(assignee.isYou ? "\(assignee.name) (you)" : assignee.name)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textDim)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            } else {
+                Image(systemName: "person.crop.circle.dashed")
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textFaint)
+                Text("Unassigned")
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textFaint)
+                    .lineLimit(1)
+            }
+        }
+        .help(assignee.map { "Assigned to \($0.name) in Linear" } ?? "No one is assigned in Linear")
+    }
+
+    // Status, priority and due are themed buttons, not Picker/DatePicker: native controls were slow to build.
+    // The menus and the calendar are built on click.
 
     private func statusPicker(_ card: Card, _ board: Board) -> some View {
         let col = board.columns.first { $0.id == card.columnID }
@@ -660,18 +951,19 @@ struct CardDetailView: View {
             }
         } label: {
             HStack(spacing: 5) {
-                Circle().fill(col.map(Theme.accent(for:)) ?? Theme.textFaint).frame(width: 7, height: 7)
+                StatusDot(color: col.map(Theme.accent(for:)) ?? Theme.textFaint, size: 7)
                 Text(col?.name ?? "None")
                 MenuChevron()
             }
-            .font(.system(size: 12, weight: .medium))
+            .dsFont(.meta, weight: .medium)
             .foregroundStyle(Theme.text)
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
+        .padding(.horizontal, 7).padding(.vertical, 3.5)
+        .background(Theme.ink.opacity(0.04), in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
         .fixedSize()
         .accessibilityLabel("Card column")
         .accessibilityValue(col?.name ?? "None")
@@ -694,14 +986,15 @@ struct CardDetailView: View {
                 Text(card.priority == .none ? "Priority" : card.priority.label)
                 MenuChevron()
             }
-            .font(.system(size: 12, weight: .medium))
+            .dsFont(.meta, weight: .medium)
             .foregroundStyle(Theme.text)
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .padding(.horizontal, 8).padding(.vertical, 5)
-        .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline, lineWidth: 0.75))
+        .padding(.horizontal, 7).padding(.vertical, 3.5)
+        .background(Theme.ink.opacity(0.04), in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
         .fixedSize()
         .accessibilityLabel("Card priority")
         .accessibilityValue(card.priority.label)
@@ -710,14 +1003,15 @@ struct CardDetailView: View {
     @ViewBuilder
     private func dueControl(_ card: Card) -> some View {
         if let due = card.dueDate {
+            let overdue = DueFormat.isOverdue(due)
             HStack(spacing: 4) {
                 Button { showingDuePicker = true } label: {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         Image(systemName: "calendar")
-                        Text(DueFormat.text(due))
+                        Text(DueFormat.text(due)).dsFont(.mono, weight: overdue ? .semibold : .medium)
                     }
                 }
-                .buttonStyle(CardButtonStyle(tint: DueFormat.isOverdue(due) ? Theme.red : nil))
+                .buttonStyle(ActionButtonStyle(tier: .secondary, tint: overdue ? Theme.redText : nil))
                 .accessibilityLabel("Due date")
                 .accessibilityValue(DueFormat.text(due))
                 .popover(isPresented: $showingDuePicker, arrowEdge: .bottom) {
@@ -730,7 +1024,9 @@ struct CardDetailView: View {
                         .padding(10)
                 }
                 Button { setDue(nil) } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.textFaint)
+                    Image(systemName: "xmark.circle.fill")
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.textFaint)
                 }
                 .buttonStyle(.plain)
                 .help("Remove due date")
@@ -741,9 +1037,9 @@ struct CardDetailView: View {
                 setDue(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: .now))
                 showingDuePicker = true
             } label: {
-                Label("Due", systemImage: "calendar")
+                Label("Set due", systemImage: "calendar")
             }
-            .buttonStyle(CardButtonStyle())
+            .buttonStyle(ActionButtonStyle(tier: .secondary))
             .accessibilityLabel("Set due date")
         }
     }
@@ -767,12 +1063,12 @@ struct CardDetailView: View {
         VStack(alignment: .leading, spacing: 4) {
             Button { withAnimation(Theme.snappy) { showingNotes.toggle() } } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "chevron.right").uiFont(size: 8, weight: .bold)
+                    Image(systemName: "chevron.right").dsFont(.micro, weight: .bold)
                         .rotationEffect(.degrees(showingNotes ? 90 : 0))
-                    Text("Notes").uiFont(size: 11, weight: .medium)
+                    Text("Notes").dsFont(.meta, weight: .medium)
                     if !showingNotes {
                         Text(card.notes.isEmpty ? "none" : String(card.notes.prefix(200)).replacingOccurrences(of: "\n", with: " "))
-                            .uiFont(size: 11).lineLimit(1).foregroundStyle(Theme.textFaint)
+                            .dsFont(.meta).lineLimit(1).foregroundStyle(Theme.textFaint)
                     }
                     Spacer(minLength: 0)
                 }
@@ -820,7 +1116,7 @@ struct NotesField: View {
             let long = !expanded && isLong
             VStack(alignment: .leading, spacing: 6) {
                 Text(text.isEmpty ? "Add notes…" : (long ? String(text.prefix(Self.previewChars)) : text))
-                    .uiFont(.body)
+                    .dsFont(.body)
                     .foregroundStyle(text.isEmpty ? Theme.textFaint : Theme.text)
                     .lineLimit(long ? Self.previewLines : nil)
                     .padding(.horizontal, 5)
@@ -833,7 +1129,7 @@ struct NotesField: View {
                 if long {
                     Button("Show all") { expanded = true }
                         .buttonStyle(.plain)
-                        .uiFont(size: 11.5, weight: .medium)
+                        .dsFont(.meta, weight: .medium)
                         .foregroundStyle(Theme.blue)
                         .padding(.leading, 5)
                 }
@@ -852,13 +1148,13 @@ struct GrowingTextEditor: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             Text(text.isEmpty ? " " : text + "\n")
-                .uiFont(.body)
+                .dsFont(.body)
                 .padding(.horizontal, 5)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .hidden()
             TextEditor(text: $text)
-                .uiFont(.body)
+                .dsFont(.body)
                 .focused(focused)
                 .scrollContentBackground(.hidden)
                 .scrollDisabled(true)

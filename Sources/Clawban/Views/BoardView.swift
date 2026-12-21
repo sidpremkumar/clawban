@@ -421,9 +421,9 @@ struct ArrivalRing: View {
     @State private var gone = false
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 11)
-            .stroke(Theme.accent, lineWidth: 2.5)
-            .padding(-3)
+        RoundedRectangle(cornerRadius: DS.Radius.lg + 2)
+            .stroke(Theme.focusRing, lineWidth: 2)
+            .padding(-2)
             .opacity(gone ? 0 : (bright ? 1 : 0.3))
             .allowsHitTesting(false)
             .task(id: at) {
@@ -489,20 +489,20 @@ struct Banner: View {
     var body: some View {
         HStack(spacing: 8) {
             Label(text, systemImage: symbol)
-                .uiFont(.callout)
+                .dsFont(.body)
                 .foregroundStyle(tint)
                 .lineLimit(2)
                 .frame(maxWidth: .infinity, alignment: .leading)
             if let actionTitle, let onAction {
                 Button(actionTitle, action: onAction)
-                    .buttonStyle(CardButtonStyle(tint: tint, prominent: true))
+                    .buttonStyle(ActionButtonStyle(tier: .secondary, tint: tint))
                     .fixedSize()
             }
             if let onDismiss {
                 Button(action: onDismiss) {
-                    Image(systemName: "xmark").uiFont(size: 10, weight: .semibold).foregroundStyle(tint)
+                    Image(systemName: "xmark")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ActionButtonStyle(tier: .icon, tint: tint))
                 .help("Dismiss")
             }
         }
@@ -559,15 +559,17 @@ struct MissionFilterChip: View {
                     activePopover = nil
                     store.updateMatePanel(for: board.id) { $0.filterMissionID = nil }
                 } label: {
-                    Image(systemName: "xmark").uiFont(size: 9, weight: .bold)
+                    Image(systemName: "xmark").dsFont(.micro, weight: .bold)
                 }
                 .buttonStyle(.plain)
                 .help("Show every card again")
                 .accessibilityLabel("Clear mission filter")
             }
+            .dsFont(.meta)
             .foregroundStyle(Theme.green)
-            .padding(.horizontal, 8).padding(.vertical, 2)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Theme.green.opacity(0.12)))
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.green.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.green.opacity(0.28), lineWidth: 0.5))
             .help("The board shows only this mission's cards")
             .onChange(of: board.id) { activePopover = nil }
         }
@@ -737,9 +739,9 @@ struct ColumnView: View {
         .frame(width: 292 * textScale)  // Wider with ⌘+ so cards keep their shape
         .frame(maxHeight: .infinity, alignment: .top)
         .background(ColumnBackground(column: column))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10)
-            .strokeBorder(isTarget ? Theme.accent.opacity(0.55) : Theme.hairline, lineWidth: isTarget ? 1.2 : 1))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg)
+            .strokeBorder(isTarget ? Theme.focusRing : Theme.hairline, lineWidth: isTarget ? 1.25 : 1))
         .animation(Theme.snappy, value: isTarget)
     }
 
@@ -764,12 +766,12 @@ struct ColumnView: View {
                     renaming = nil
                     if let name { target.renameColumn(column.id, boardID: board.id, to: name) }
                 }
-                .uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
+                .dsFont(.body, weight: .semibold).foregroundStyle(Theme.text)
                 .padding(.vertical, -3)  // Same header height as the plain name.
             } else {
-                Text(column.name).uiFont(size: 13, weight: .semibold).foregroundStyle(Theme.text)
+                Text(column.name).dsFont(.body, weight: .semibold).foregroundStyle(Theme.text)
             }
-            Text("\(cardIDs.count)").uiFont(size: 12, weight: .medium).foregroundStyle(Theme.textFaint)
+            Text("\(cardIDs.count)").dsFont(.mono).foregroundStyle(Theme.textFaint)
                 .contentTransition(.numericText())
                 .animation(Theme.snappy, value: cardIDs.count)
             Spacer()
@@ -852,9 +854,9 @@ struct ColumnView: View {
                         store.setColumnColor(column.id, boardID: board.id, hex: hex)
                     }
                 }
-            Text("\(cardIDs.count)").uiFont(size: 12, weight: .semibold).foregroundStyle(Theme.textDim)
+            Text("\(cardIDs.count)").dsFont(.mono, weight: .semibold).foregroundStyle(Theme.textDim)
             Text(column.name)
-                .uiFont(size: 13, weight: .semibold)
+                .dsFont(.body, weight: .semibold)
                 .foregroundStyle(Theme.text)
                 .fixedSize()
                 .frame(width: 18, height: 140, alignment: .center)
@@ -865,9 +867,9 @@ struct ColumnView: View {
         .frame(width: 42)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(ColumnBackground(column: column))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10)
-            .strokeBorder(isTarget ? Theme.accent.opacity(0.7) : Theme.hairline, lineWidth: isTarget ? 1.4 : 1))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg)
+            .strokeBorder(isTarget ? Theme.focusRing : Theme.hairline, lineWidth: isTarget ? 1.4 : 1))
         .contentShape(Rectangle())
         .pointerStyle(drag.isDraggingColumn ? .grabActive : .grabIdle)
         .onTapGesture { if !drag.isDraggingColumn { setCollapsed(false) } }
@@ -883,11 +885,11 @@ struct ColumnView: View {
 
     private var emptyHint: some View {
         Text("No cards")
-            .uiFont(size: 12)
+            .dsFont(.meta)
             .foregroundStyle(Theme.textFaint)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 18)
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, style: StrokeStyle(lineWidth: 1, dash: [4, 4])))
             .padding(.bottom, BoardDragController.spacing)
     }
 
@@ -896,11 +898,11 @@ struct ColumnView: View {
         if adding {
             TextField("Card title", text: $newTitle, axis: .vertical)
                 .textFieldStyle(.plain)
-                .uiFont(size: 13)
+                .dsFont(.body)
                 .lineLimit(1...4)
                 .padding(10)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.accent.opacity(0.6), lineWidth: 1))
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.focusRing, lineWidth: 1))
                 .focused($fieldFocused)
                 .onAppear { fieldFocused = true }
                 .onSubmit {
@@ -960,12 +962,12 @@ private struct ColumnShowMoreRow: View {
         HStack(spacing: 4) {
             Button(action: onShowMore) {
                 HStack(spacing: 5) {
-                    Image(systemName: "chevron.down").uiFont(size: 9.5, weight: .semibold)
+                    Image(systemName: "chevron.down").dsFont(.micro, weight: .semibold)
                     Text("Show \(nextBatch) more")
-                        .uiFont(size: 11.5, weight: .medium)
+                        .dsFont(.meta)
                     if hiddenCount > nextBatch {
                         Text("(\(hiddenCount) hidden)")
-                            .uiFont(size: 11)
+                            .dsFont(.mono)
                             .foregroundStyle(Theme.textFaint)
                     }
                     Spacer(minLength: 0)
@@ -976,18 +978,18 @@ private struct ColumnShowMoreRow: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(hoveringMore ? Theme.text : Theme.textDim)
-            .background(Theme.ink.opacity(hoveringMore ? 0.06 : 0.03), in: RoundedRectangle(cornerRadius: 7))
+            .background(Theme.ink.opacity(hoveringMore ? 0.06 : 0.03), in: RoundedRectangle(cornerRadius: DS.Radius.md))
             .onHover { hoveringMore = $0 }
             .animation(Theme.snappy, value: hoveringMore)
 
             if hiddenCount > nextBatch {
                 Button("Show all", action: onShowAll)
                     .buttonStyle(.plain)
-                    .uiFont(size: 11, weight: .medium)
+                    .dsFont(.meta)
                     .foregroundStyle(hoveringAll ? Theme.text : Theme.textDim)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 7)
-                    .background(Theme.ink.opacity(hoveringAll ? 0.06 : 0.03), in: RoundedRectangle(cornerRadius: 7))
+                    .background(Theme.ink.opacity(hoveringAll ? 0.06 : 0.03), in: RoundedRectangle(cornerRadius: DS.Radius.md))
                     .contentShape(Rectangle())
                     .onHover { hoveringAll = $0 }
                     .animation(Theme.snappy, value: hoveringAll)
@@ -1094,20 +1096,13 @@ struct HeaderIconButton: View {
     var symbol: String
     var help: String
     var action: () -> Void
-    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .uiFont(size: 11, weight: .semibold)
-                .foregroundStyle(hovering ? Theme.text : Theme.textFaint)
-                .frame(width: 22, height: 22)
-                .background(Theme.ink.opacity(hovering ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 5))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(ActionButtonStyle(tier: .icon))
         .pointerStyle(.default)  // Over a draggable header, buttons keep the arrow.
-        .onHover { hovering = $0 }
-        .animation(Theme.snappy, value: hovering)
         .help(help)
     }
 }
@@ -1122,12 +1117,12 @@ struct AddCardButton: View {
         HStack(spacing: 0) {
             Button(action: action) {
                 HStack(spacing: 6) {
-                    Image(systemName: "plus").uiFont(size: 11, weight: .semibold)
-                    Text("Add card").uiFont(size: 12.5)
+                    Image(systemName: "plus").dsFont(.meta, weight: .semibold)
+                    Text("Add card").dsFont(.body)
                     Spacer()
                 }
                 .padding(.leading, 10)
-                .padding(.vertical, 8)
+                .padding(.vertical, 7)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1135,19 +1130,15 @@ struct AddCardButton: View {
             if let onImport {
                 Button(action: onImport) {
                     Image(systemName: "square.and.arrow.down")
-                        .uiFont(size: 11, weight: .semibold)
-                        .frame(width: 28, height: 28)
-                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(hoveringImport ? Theme.text : Theme.textFaint)
-                .opacity(hovering ? 1 : 0.6)
+                .buttonStyle(ActionButtonStyle(tier: .icon))
+                .opacity(hovering ? 1 : 0.65)
                 .onHover { hoveringImport = $0 }
                 .help("Import from Linear…")
                 .padding(.trailing, 4)
             }
         }
-        .background(Theme.ink.opacity(hovering ? 0.05 : 0), in: RoundedRectangle(cornerRadius: 8))
+        .background(Theme.ink.opacity(hovering ? 0.05 : 0), in: RoundedRectangle(cornerRadius: DS.Radius.md))
         .onHover { hovering = $0 }
         .animation(Theme.snappy, value: hovering)
         .animation(Theme.snappy, value: hoveringImport)
@@ -1200,7 +1191,7 @@ struct CardView: View, Equatable {
         let isWorking = isStarting || (need == nil && card.agent?.status.isActive == true)
         let specialBorder = need.map { ($0.failed ? Theme.red : Theme.amber).opacity(0.8) }
         let canStartCard = card.agent == nil && hasProject && !done && !isStarting
-        let showFooter = !isStarting && (card.agent != nil || canStartCard)
+        let hasActiveFooter = !isStarting && card.agent != nil && (isWorking || need != nil || card.agent?.hasOpenPR == true)
         let dueInHeader = !canStartCard
         let showMetaHeader = CardHeaderMeta.hasHeader(card, board: board, autoMove: autoMove, includeDueInHeader: dueInHeader)
         VStack(alignment: .leading, spacing: 0) {
@@ -1210,20 +1201,23 @@ struct CardView: View, Equatable {
                 }
                 if let relations { HStack(spacing: 5) { SubtaskChips(relations: relations) } }
                 bodyStatus(isStarting: isStarting, need: need, columnName: column?.name)
+                if !hasActiveFooter {
+                    if let a = card.agent, !isStarting {
+                        quietAgentRow(a)
+                    } else if canStartCard {
+                        backlogInlineRow(isDone: done)
+                    }
+                }
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            .padding(.bottom, showFooter ? 8 : 10)
+            .padding(.horizontal, 11)
+            .padding(.top, 9)
+            .padding(.bottom, hasActiveFooter ? 8 : 9)
 
-            if showFooter {
+            if hasActiveFooter, let a = card.agent {
                 Rectangle()
                     .fill(Theme.hairline)
-                    .frame(height: 0.75)
-                if let a = card.agent {
-                    actionFooter(a)
-                } else {
-                    backlogFooter(isDone: done)
-                }
+                    .frame(height: 1)
+                actionFooter(a)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -1231,7 +1225,7 @@ struct CardView: View, Equatable {
         // above isn't re-evaluated, and the shadow is on the plain background shape, not on the content.
         .modifier(CardChrome(floating: floating, isSelected: isSelected, special: specialBorder, working: isWorking,
                              statusTint: column.map(Theme.accent(for:))))
-        .contentShape(RoundedRectangle(cornerRadius: 9))
+        .contentShape(RoundedRectangle(cornerRadius: DS.Radius.lg))
         // Animate only what the card shows changing, not every polled field (last message, visit times…): an
         // animated transaction re-lays out the whole canvas every frame for its duration.
         .animation(.smooth(duration: 0.35), value: card.agent.map(AgentLook.init))
@@ -1249,23 +1243,23 @@ struct CardView: View, Equatable {
             }
             if card.priority != .none {
                 Image(systemName: card.priority.symbol)
-                    .uiFont(size: 10, weight: .semibold)
-                    .foregroundStyle(priorityColor)
+                    .dsFont(.micro, weight: .semibold)
+                    .foregroundStyle(card.priority.semanticTextColor)
                     .help("Priority: \(card.priority.label)")
                     .fixedSize()
             }
             if includeDueInHeader, let due = card.dueDate {
                 let overdue = !isDone && DueFormat.isOverdue(due)
                 Text("Due " + DueFormat.text(due))
-                    .uiFont(size: 10.5, weight: overdue ? .medium : .regular)
-                    .foregroundStyle(overdue ? Theme.red : Theme.textFaint)
+                    .dsFont(.mono, weight: overdue ? .semibold : .medium)
+                    .foregroundStyle(overdue ? Theme.redText : Theme.textFaint)
                     .lineLimit(1)
                     .fixedSize()
                     .layoutPriority(1)
             }
             if !secondary.isEmpty {
                 Text(secondary)
-                    .uiFont(size: 10.5)
+                    .dsFont(.micro, weight: .medium)
                     .foregroundStyle(Theme.textFaint)
                     .lineLimit(1)
                     .truncationMode(.tail)
@@ -1320,14 +1314,6 @@ struct CardView: View, Equatable {
         .frame(minHeight: 16)
     }
 
-    private var priorityColor: Color {
-        switch card.priority {
-        case .urgent: Theme.red
-        case .high: Theme.amber
-        case .medium, .low, .none: Theme.textFaint
-        }
-    }
-
     /// Zone 2 status: only what the agent is doing or asking. PR controls live in Zone 3 (`actionFooter`).
     @ViewBuilder
     private func bodyStatus(isStarting: Bool, need: NeedsYou?, columnName: String?) -> some View {
@@ -1341,24 +1327,24 @@ struct CardView: View, Equatable {
             .foregroundStyle(Theme.working)
         } else if let a = card.agent {
             if let loop = a.loopState, loop.showsBadge {
-                let tint = loop.isPaused ? Theme.red : Theme.amber
+                let tint = loop.isPaused ? Theme.redText : Theme.amberText
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 4) {
                         Image(systemName: loop.kind.symbol)
-                            .uiFont(size: 9.5, weight: .semibold)
+                            .dsFont(.micro, weight: .semibold)
                         Text(loop.badgeLabel)
-                            .uiFont(size: 10.5, weight: .semibold)
+                            .dsFont(.micro, weight: .semibold)
                             .lineLimit(1)
                     }
                     .foregroundStyle(tint)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(tint.opacity(0.14), in: Capsule())
-                    .overlay(Capsule().strokeBorder(tint.opacity(0.35), lineWidth: 0.75))
+                    .background(tint.opacity(0.13), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(tint.opacity(0.32), lineWidth: 0.75))
                     .help(loop.helpText)
                     if let summary = loop.summary, !summary.isEmpty {
                         Text(summary)
-                            .uiFont(size: 11.5)
+                            .dsFont(.meta)
                             .foregroundStyle(Theme.textDim)
                             .lineLimit(2)
                     }
@@ -1367,11 +1353,11 @@ struct CardView: View, Equatable {
             if let need, need.headline != a.loopState?.badgeLabel {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(need.headline)
-                        .uiFont(size: 12, weight: .semibold)
-                        .foregroundStyle(need.failed ? Theme.red : Theme.text)
+                        .dsFont(.meta, weight: .semibold)
+                        .foregroundStyle(need.failed ? Theme.redText : Theme.text)
                     if let detail = need.detail {
                         Text(detail)
-                            .uiFont(size: 12)
+                            .dsFont(.meta)
                             .foregroundStyle(Theme.textDim)
                             .lineLimit(2)
                     }
@@ -1382,27 +1368,28 @@ struct CardView: View, Equatable {
             } else if need == nil, let hold = AgentHold.reason(a, column: columnName,
                                                   nextColumn: AgentHold.nextColumn(a, board: board, autoMove: autoMove && card.movesWithAgent)) {
                 AgentHoldLine(reason: hold, startedAt: a.startedAt)
-                    .uiFont(size: 12)
+                    .dsFont(.meta)
             } else if need == nil, a.status.isFinishedBadly {
                 Text(a.status == .missing
                      ? (a.effectiveRuntime == .rex ? "Pane missing in Rex" : "Thread missing in T3")
                      : "Agent stopped (\(a.status.rawValue))")
-                    .uiFont(size: 12)
+                    .dsFont(.meta)
                     .foregroundStyle(Theme.textDim)
             } else if need == nil, board.mateHasIt(card) {
                 Text("Agent finished, the captain has it")
-                    .uiFont(size: 12)
+                    .dsFont(.meta)
                     .foregroundStyle(Theme.textDim)
                     .help(YourTurn.withMateHelp)
             } else if need == nil, a.loopState?.showsBadge != true, a.pullRequests.isEmpty {
                 Text("Agent finished\(a.updatedAt.map { " " + $0.formatted(.relative(presentation: .named)) } ?? "")")
-                    .uiFont(size: 12)
+                    .dsFont(.meta)
                     .foregroundStyle(Theme.textDim)
             }
         }
     }
 
-    /// Zone 3 for cards with an agent: primary CTA or merged PR control on the left, agent jumps pinned on the right.
+    /// Zone 3 for active, blocked, or open-PR cards: hairline amber secondary CTA (`NextBar` owns the single filled primary CTA)
+    /// or PR control on the left, quiet agent icons pinned on the right.
     private func actionFooter(_ a: CardAgent) -> some View {
         let isRex = a.effectiveRuntime == .rex
         let hasAnswerButton = isRex ? a.needsInput : (a.waitingRequest != nil)
@@ -1412,7 +1399,7 @@ struct CardView: View, Equatable {
                     let store = store
                     Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
                 }
-                .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                .buttonStyle(ActionButtonStyle(tier: .secondary, tint: Theme.amberText))
                 .help("Open this waiting agent in Rex")
                 .fixedSize()
                 if !a.pullRequests.isEmpty {
@@ -1421,7 +1408,7 @@ struct CardView: View, Equatable {
             } else if !isRex && a.waitingRequest != nil {
                 // Opens the card's popover, which holds the request's form.
                 Button("Answer") { store.selectedCardID = card.id }
-                    .buttonStyle(CardButtonStyle(tint: Theme.amber, prominent: true))
+                    .buttonStyle(ActionButtonStyle(tier: .secondary, tint: Theme.amberText))
                     .help(Self.answerHelp(a.waitingKind))
                     .fixedSize()
                 if !a.pullRequests.isEmpty {
@@ -1431,7 +1418,7 @@ struct CardView: View, Equatable {
                 CardPRLine(card: card, style: .footer)
             }
             Spacer(minLength: 4)
-            HStack(spacing: 4) {
+            HStack(spacing: 2) {
                 if a.canChat { AgentChatIconButton(cardID: card.id) }
                 AgentOpenIconButton(runtime: a.effectiveRuntime,
                                     help: failed && !hasAnswerButton
@@ -1442,29 +1429,47 @@ struct CardView: View, Equatable {
             }
             .fixedSize()
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
     }
 
-    /// Zone 3 for startable cards without an agent: optional due date on the left, quiet Start button on the right.
-    private func backlogFooter(isDone: Bool) -> some View {
+    /// Quiet inline bottom row for idle/settled/done agent cards (no heavy separator band).
+    private func quietAgentRow(_ a: CardAgent) -> some View {
+        HStack(spacing: 6) {
+            if !a.pullRequests.isEmpty {
+                CardPRLine(card: card, style: .footer)
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 2) {
+                if a.canChat { AgentChatIconButton(cardID: card.id) }
+                AgentOpenIconButton(runtime: a.effectiveRuntime) {
+                    let store = store
+                    Task { @MainActor in _ = await AgentOpener.open(card: card, store: store) }
+                }
+            }
+            .fixedSize()
+        }
+        .padding(.top, 2)
+    }
+
+    /// Inline bottom metadata line for startable backlog cards: always-visible, keyboard-accessible `Start` without a heavy divider band.
+    private func backlogInlineRow(isDone: Bool) -> some View {
         let isRex = (card.effectiveRuntime ?? board.effectiveRuntime) == .rex
         return HStack(spacing: 6) {
             if let due = card.dueDate {
                 let overdue = !isDone && DueFormat.isOverdue(due)
                 Text("Due " + DueFormat.text(due))
-                    .uiFont(size: 11, weight: overdue ? .medium : .regular)
-                    .foregroundStyle(overdue ? Theme.red : Theme.textFaint)
+                    .dsFont(.mono, weight: overdue ? .semibold : .medium)
+                    .foregroundStyle(overdue ? Theme.redText : Theme.textFaint)
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
             Button("Start") { Task { await agents.startAgent(cardID: card.id) } }
-                .buttonStyle(CardButtonStyle())
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
                 .help(isRex ? "Start an agent on this card in Rex" : "Start an agent on this card in T3 Code")
                 .fixedSize()
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
+        .padding(.top, 2)
     }
 
     private var autoMove: Bool { CardDetailView.boardAllowsAutoMove(card: card, board: board) }
@@ -1509,9 +1514,9 @@ private struct CardLinearIDLink: View {
         if URL(string: issue.url) != nil {
             Button { LinearOpener.open(url: issue.url, identifier: issue.identifier) } label: {
                 Text(verbatim: issue.identifier)
-                    .uiFont(size: 10.5, weight: .medium, design: .monospaced)
+                    .dsFont(.mono)
                     .underline(hovering)
-                    .foregroundStyle(hovering ? Theme.accent : Theme.textFaint)
+                    .foregroundStyle(hovering ? Theme.text : Theme.textFaint)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1521,7 +1526,7 @@ private struct CardLinearIDLink: View {
                   ? "Open \(issue.identifier) in Donzo" : "Open \(issue.identifier) in Linear")
         } else {
             Text(verbatim: issue.identifier)
-                .uiFont(size: 10.5, weight: .medium, design: .monospaced)
+                .dsFont(.mono)
                 .foregroundStyle(Theme.textFaint)
         }
     }
@@ -1604,8 +1609,8 @@ private struct CardChrome: ViewModifier {
         let tint = statusColors ? statusTint : nil
         // Opt-in: a light runs around the card's border while an agent works. Not while the claw holds it (the outline is dented).
         let orbit = working && loudWorking && special == nil && !isSelected && grip == nil
-        let border = special ?? (isSelected ? Theme.accent
-                                 : working ? Theme.working.opacity(hovering ? 0.6 : 0.4)
+        let border = special ?? (isSelected ? Theme.focusRing
+                                 : working ? Theme.working.opacity(hovering ? 0.55 : 0.35)
                                  : tint.map { $0.opacity(hovering ? 0.65 : 0.4) }
                                  ?? (hovering ? Theme.hairlineStrong : Theme.cardBorder))
         let lineWidth = special != nil || isSelected ? 1.5 : 1
@@ -1614,28 +1619,26 @@ private struct CardChrome: ViewModifier {
             .background {
                 if let grip {
                     DentedCardShape(grip: grip).fill(lift ? Theme.cardHover : Theme.card)
-                        .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.42 : 0.24)), radius: hovering ? 9 : 3.5, y: hovering ? 4 : 1.5)
+                        .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.32 : 0.16)), radius: hovering ? 7 : 2.5, y: hovering ? 3 : 1)
                     if let tint, !working {
                         DentedCardShape(grip: grip)
                             .fill(LinearGradient(colors: [tint.opacity(0.17), tint.opacity(0.04)], startPoint: .top, endPoint: .bottom))
                     }
                     if working {
                         DentedCardShape(grip: grip)
-                            .fill(LinearGradient(colors: [Theme.working.opacity(0.16), Theme.working.opacity(0.02)],
-                                                 startPoint: .top, endPoint: .bottom))
+                            .fill(Theme.working.opacity(0.06))
                     }
                     DentShade(grip: grip)
                 } else {
-                    RoundedRectangle(cornerRadius: 9).fill(lift ? Theme.cardHover : Theme.card)
-                        .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.42 : 0.24)), radius: hovering ? 9 : 3.5, y: hovering ? 4 : 1.5)
+                    RoundedRectangle(cornerRadius: DS.Radius.lg).fill(lift ? Theme.cardHover : Theme.card)
+                        .shadow(color: .black.opacity(Theme.shadowOpacity(hovering ? 0.32 : 0.16)), radius: hovering ? 7 : 2.5, y: hovering ? 3 : 1)
                     if let tint, !working {
-                        RoundedRectangle(cornerRadius: 9)
+                        RoundedRectangle(cornerRadius: DS.Radius.lg)
                             .fill(LinearGradient(colors: [tint.opacity(0.17), tint.opacity(0.04)], startPoint: .top, endPoint: .bottom))
                     }
                     if working {
-                        RoundedRectangle(cornerRadius: 9)
-                            .fill(LinearGradient(colors: [Theme.working.opacity(0.16), Theme.working.opacity(0.02)],
-                                                 startPoint: .top, endPoint: .bottom))
+                        RoundedRectangle(cornerRadius: DS.Radius.lg)
+                            .fill(Theme.working.opacity(0.06))
                     }
                 }
             }
@@ -1647,12 +1650,12 @@ private struct CardChrome: ViewModifier {
                     // Twice the width, clipped to the outline: a border that stays inside and follows the dents.
                     DentedCardShape(grip: grip).stroke(border, lineWidth: lineWidth * 2).clipShape(DentedCardShape(grip: grip))
                 } else {
-                    RoundedRectangle(cornerRadius: 9).strokeBorder(border, lineWidth: lineWidth)
+                    RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(border, lineWidth: lineWidth)
                 }
             }
             .offset(y: lift ? -1 : 0)
             // One shape for hover hit-testing: without it every pointer move tested each text run and chip.
-            .contentShape(RoundedRectangle(cornerRadius: 9))
+            .contentShape(RoundedRectangle(cornerRadius: DS.Radius.lg))
             .onHover { hovering = $0 }
             .animation(Theme.snappy, value: hovering)
     }
@@ -1874,24 +1877,24 @@ struct CardPRLine: View {
                     PRAggregateIcon(aggregate: agg, size: 10)
                 }
                 Text(verbatim: text)
-                    .uiFont(size: showPill ? 11.5 : 11, weight: showPill ? .semibold : .medium)
+                    .dsFont(.meta, weight: showPill ? .semibold : .medium)
                     .underline(!showPill && hovering)
-                    .foregroundStyle(showPill ? Theme.text : (hovering ? Theme.accent : Theme.textDim))
+                    .foregroundStyle(showPill ? Theme.text : (hovering ? Theme.text : Theme.textDim))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Image(systemName: single != nil ? "arrow.up.right" : "chevron.down")
-                    .uiFont(size: single != nil ? 8.5 : 8, weight: .semibold)
-                    .foregroundStyle(hovering ? (showPill ? Theme.text : Theme.accent) : Theme.textFaint)
+                    .dsFont(.micro, weight: .semibold)
+                    .foregroundStyle(hovering ? Theme.text : Theme.textFaint)
             }
             .padding(.horizontal, showPill ? 8 : 0)
             .padding(.vertical, showPill ? 4 : 2)
             .background(
-                showPill ? Theme.ink.opacity(hovering ? 0.10 : 0.05) : .clear,
-                in: RoundedRectangle(cornerRadius: 6)
+                showPill ? Theme.ink.opacity(hovering ? 0.08 : 0.03) : .clear,
+                in: RoundedRectangle(cornerRadius: DS.Radius.md)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(showPill ? Theme.ink.opacity(hovering ? 0.30 : 0.16) : .clear, lineWidth: 0.75)
+                RoundedRectangle(cornerRadius: DS.Radius.md)
+                    .strokeBorder(showPill ? (hovering ? Theme.selectionBorder : Theme.hairlineStrong) : .clear, lineWidth: 1)
             )
             .contentShape(Rectangle())
         }
@@ -1954,15 +1957,16 @@ struct SkeletonColumns: View {
                         }
                     }
                     .padding(11)
-                    .background(Theme.card, in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Theme.hairline))
+                    .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline))
                 }
             }
             .padding(8)
             .frame(width: 292 * textScale)  // Wider with ⌘+ so cards keep their shape
             .frame(maxHeight: .infinity, alignment: .top)
-            .background(Theme.column, in: RoundedRectangle(cornerRadius: 10))
-            .shimmer(cornerRadius: 10)
+            .background(Theme.column, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairline, lineWidth: 1))
+            .shimmer(cornerRadius: DS.Radius.lg)
         }
     }
 }

@@ -62,10 +62,14 @@ struct AgentHoldLine: View {
                 // Ticks once a minute, on the minute since the start: a per-second tick re-rendered and re-laid
                 // out every card's canvas each second.
                 TimelineView(.periodic(from: startedAt, by: 60)) { ctx in
-                    Text("\(reason.text) · \(Elapsed.minutes(ctx.date.timeIntervalSince(startedAt)))").monospacedDigit()
+                    HStack(spacing: 4) {
+                        Text(reason.text).dsFont(.meta)
+                        Text("·").dsFont(.meta).foregroundStyle(Theme.textFaint)
+                        Text(Elapsed.minutes(ctx.date.timeIntervalSince(startedAt))).dsFont(.mono)
+                    }
                 }
             } else {
-                Text(verbatim: reason.text).lineLimit(1)
+                Text(verbatim: reason.text).dsFont(.meta).lineLimit(1)
             }
         }
         .foregroundStyle(reason.running ? Theme.working : Theme.textDim)

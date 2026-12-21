@@ -93,7 +93,7 @@ extension NSImage {
 struct MenuChevron: View {
     var body: some View {
         Image(systemName: "chevron.up.chevron.down")
-            .uiFont(size: 8, weight: .bold)
+            .dsFont(.micro, weight: .bold)
             .foregroundStyle(Theme.textFaint)
     }
 }

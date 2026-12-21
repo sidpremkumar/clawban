@@ -201,12 +201,13 @@ struct CountRefButton: View {
     var body: some View {
         Button(action: action) {
             Text(text)
+                .dsFont(.mono)
                 .contentTransition(.numericText())
                 .foregroundStyle(isActive || hovering ? hoverTint : tint)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 2)
                 .background(
-                    RoundedRectangle(cornerRadius: 4)
+                    RoundedRectangle(cornerRadius: DS.Radius.sm)
                         .fill(Theme.ink.opacity(isActive ? 0.10 : (hovering ? 0.06 : 0)))
                 )
                 .contentShape(Rectangle())
@@ -351,13 +352,14 @@ struct BoardCardRefsPopover: View {
     private func header(counts: [BoardCardRefFilter: Int]) -> some View {
         HStack(spacing: 8) {
             Image(systemName: missionTitle == nil ? "rectangle.3.group" : "flag")
+                .dsFont(.body)
                 .foregroundStyle(Theme.textDim)
             Text(missionTitle ?? "Board cards")
-                .uiFont(size: 13, weight: .semibold)
+                .dsFont(.title)
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
             Text(BoardCardRefsLogic.summaryLine(counts: counts))
-                .uiFont(size: 11.5)
+                .dsFont(.mono)
                 .foregroundStyle(Theme.textDim)
                 .lineLimit(1)
             Spacer(minLength: 0)
@@ -392,16 +394,15 @@ struct BoardCardRefsPopover: View {
             if let col = group.column {
                 ColumnBlock(column: col)
                 Text(col.name)
-                    .uiFont(size: 11, weight: .semibold)
+                    .dsFont(.meta, weight: .semibold)
                     .foregroundStyle(Theme.textDim)
             } else {
                 Text("Other")
-                    .uiFont(size: 11, weight: .semibold)
+                    .dsFont(.meta, weight: .semibold)
                     .foregroundStyle(Theme.textDim)
             }
             Text("\(group.cards.count)")
-                .uiFont(size: 10.5)
-                .monospacedDigit()
+                .dsFont(.mono)
                 .foregroundStyle(Theme.textFaint)
             Spacer(minLength: 0)
         }
@@ -413,11 +414,11 @@ struct BoardCardRefsPopover: View {
     private var footer: some View {
         HStack(spacing: 10) {
             Text("Click a card to show it on the board")
-                .uiFont(size: 10.5)
+                .dsFont(.micro, weight: .medium)
                 .foregroundStyle(Theme.textFaint)
             Spacer()
             Text("↑↓ select · ↩ show · ⌘C copy link")
-                .uiFont(size: 10.5)
+                .dsFont(.mono)
                 .foregroundStyle(Theme.textFaint)
         }
         .padding(.horizontal, 12)
@@ -484,13 +485,13 @@ private struct CardRefRow: View {
                     indicator(isWorking: isWorking, need: need)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(card.title)
-                            .uiFont(size: 12, weight: .medium)
+                            .dsFont(.body, weight: .medium)
                             .foregroundStyle(Theme.text)
                             .lineLimit(1)
                             .truncationMode(.tail)
                         if let subtitle {
                             Text(subtitle)
-                                .uiFont(size: 10.5)
+                                .dsFont(.meta)
                                 .foregroundStyle(subtitleColor(isWorking: isWorking, need: need))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -531,7 +532,7 @@ private struct CardRefRow: View {
                     Button(action: onOpenChat) {
                         Image(systemName: "bubble.left")
                     }
-                    .buttonStyle(CompactIconButtonStyle())
+                    .buttonStyle(ActionButtonStyle(tier: .icon))
                     .help("Open agent chat")
                     .accessibilityLabel("Open agent chat")
                 }
@@ -543,8 +544,12 @@ private struct CardRefRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
         .background(
-            selected ? Theme.accent.opacity(0.14) : (hovering ? Theme.ink.opacity(0.06) : .clear),
-            in: RoundedRectangle(cornerRadius: 6)
+            selected ? Theme.selectionFill : (hovering ? Theme.ink.opacity(0.05) : .clear),
+            in: RoundedRectangle(cornerRadius: DS.Radius.md)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.md)
+                .strokeBorder(selected ? Theme.selectionBorder : .clear, lineWidth: 1)
         )
         .onHover { hovering = $0 }
         .contextMenu {
@@ -597,7 +602,7 @@ private struct CardRefRow: View {
     }
 
     private func subtitleColor(isWorking: Bool, need: NeedsYou?) -> Color {
-        if let need { return need.failed ? Theme.red : Theme.amber }
+        if let need { return need.failed ? Theme.redText : Theme.amberText }
         if isWorking { return Theme.working }
         return Theme.textFaint
     }

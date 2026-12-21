@@ -26,13 +26,31 @@ struct NeedsYou: Equatable {
     }
 }
 
-/// The strip over the board. It answers "what do I do next?" first: the card that waits on the user, what it wants,
-/// and how many more there are. Everything else about the board follows in gray.
+/// The 3 responsive layout tiers used by `NextBar`'s `ViewThatFits(in: .horizontal)`.
+enum NextBarTier: CaseIterable, Equatable, Sendable {
+    /// Full strip: Primary blocker CTA + width-capped title + headline + N more + inbox + mission filter + mono counters + repo/branch + Linear sync + canvases.
+    case full
+    /// Medium strip: drops repo/branch, normal Linear sync timestamp, headline, and canvas chips. Keeps Linear sync failure.
+    case compact
+    /// Narrow strip: drops card title and mission filter. Keeps Primary CTA + N more + mono counters + Linear sync failure.
+    case narrow
+
+    var showsTitle: Bool { self != .narrow }
+    var showsHeadline: Bool { self == .full }
+    var showsRepoAndNormalSync: Bool { self == .full }
+    var showsMissionFilter: Bool { self != .narrow }
+    /// `"Linear sync failed"` MUST survive every tier.
+    var showsLinearSyncError: Bool { true }
+}
+
+/// The 32pt zoom-scaled telemetry strip over the board. Answers "what do I do next?" with ONE filled primary blocker CTA,
+/// followed by responsive tabular mono counters and sync status across 3 horizontal `ViewThatFits` tiers.
 struct NextBar: View {
     @Environment(AppStore.self) private var store
     @Environment(LinearSync.self) private var linear
     @Environment(AgentMonitor.self) private var agents
     @Environment(ThemeStore.self) private var themes
+    @Environment(\.uiTextScale) private var textScale
     var board: Board
     /// Reveals (if hidden by Show Done / filter / Shipping Yard) and selects a card clicked in a count popover.
     var onSelectCard: ((Card) -> Void)? = nil
@@ -50,62 +68,129 @@ struct NextBar: View {
         let running = activeIDs.count + extraStarting
         let waiting = summary.needingUserIDs
         let inbox = board.inboxNeedsUserCount
-
-        return ScrollView(.horizontal) {
-            HStack(spacing: 14) {
-                if let id = waiting.first, let card = store.card(id), let need = NeedsYou.of(card, on: board) {
-                    next(card, need)
-                    if waiting.count > 1 { more(Array(waiting.dropFirst())) }
-                }
-                if inbox > 0 {
-                    Button("\(inbox) in the inbox") {
-                        withAnimation(Theme.springy) { store.openMatePanel(for: board.id, tab: .inbox) }
-                    }
-                    .buttonStyle(.plain)
-                    .fontWeight(.medium)
-                    .foregroundStyle(Theme.text)
-                    .help("Decisions and actions the minion brought you. Opens the captain panel's Inbox tab.")
-                }
-                if waiting.isEmpty && inbox == 0 {
-                    Text("Nothing needs you").foregroundStyle(Theme.text)
-                }
-                MissionFilterChip(board: board, onSelectCard: onSelectCard)
-                context(running: running, open: summary.openCount)
-            }
-            // Every item keeps its natural width on one line; when the window is too narrow the
-            // bar scrolls sideways instead of wrapping or truncating.
-            .lineLimit(1)
-            .fixedSize()
-            .uiFont(size: 12.5)
-            .padding(.horizontal, 16)
-            .frame(height: 40)
+        let firstBlocker: (Card, NeedsYou)? = waiting.first.flatMap { id in
+            guard let card = store.card(id), let need = NeedsYou.of(card, on: board) else { return nil }
+            return (card, need)
         }
-        .scrollIndicators(.never)
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        let remainingWaiting = waiting.count > 1 ? Array(waiting.dropFirst()) : []
+
+        return ViewThatFits(in: .horizontal) {
+            stripRow(
+                tier: .full,
+                blocker: firstBlocker,
+                remainingWaiting: remainingWaiting,
+                inbox: inbox,
+                running: running,
+                open: summary.openCount
+            )
+            stripRow(
+                tier: .compact,
+                blocker: firstBlocker,
+                remainingWaiting: remainingWaiting,
+                inbox: inbox,
+                running: running,
+                open: summary.openCount
+            )
+            stripRow(
+                tier: .narrow,
+                blocker: firstBlocker,
+                remainingWaiting: remainingWaiting,
+                inbox: inbox,
+                running: running,
+                open: summary.openCount
+            )
+        }
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: DS.BarHeight.telemetryStrip(scale: textScale))
         .background(Theme.canvas)
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) {
             ZStack {
-                Rectangle().fill(Theme.toolbarBorder).frame(height: 1)
-                if linear.isSyncing && board.isLinear { LoadingBar(color: Theme.accent) }
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+                if linear.isSyncing && board.isLinear {
+                    LoadingBar(color: Theme.ink.opacity(0.35))
+                }
             }
         }
         .animation(Theme.springy, value: waiting)
         .modifier(MateStatusPolling(mateLink: board.mate, workspaceRoot: board.rex?.repoPath))
     }
 
-    private func next(_ card: Card, _ need: NeedsYou) -> some View {
-        HStack(spacing: 10) {
-            Button { jump(to: card) } label: {
-                Text(card.agent?.waitingRequest != nil && !need.failed ? "Answer" : "Show")
+    @ViewBuilder
+    private func stripRow(
+        tier: NextBarTier,
+        blocker: (Card, NeedsYou)?,
+        remainingWaiting: [UUID],
+        inbox: Int,
+        running: Int,
+        open: Int
+    ) -> some View {
+        HStack(spacing: tier == .narrow ? 8 : 10) {
+            if let (card, need) = blocker {
+                primaryBlocker(card, need, tier: tier)
+                if !remainingWaiting.isEmpty {
+                    more(remainingWaiting)
+                }
             }
-            .buttonStyle(CardButtonStyle(tint: need.failed ? Theme.red : Theme.amber, prominent: true))
-            .help("Open this card")
-            Text(card.title.count > 60 ? card.title.prefix(59) + "…" : card.title)
-                .fontWeight(.semibold).foregroundStyle(Theme.text)
-            Text(need.headline).foregroundStyle(Theme.textDim)
+            if inbox > 0 {
+                Button(tier == .narrow ? "\(inbox) inbox" : "\(inbox) in the inbox") {
+                    withAnimation(Theme.springy) { store.openMatePanel(for: board.id, tab: .inbox) }
+                }
+                .buttonStyle(.plain)
+                .dsFont(.meta, weight: .medium)
+                .foregroundStyle(Theme.text)
+                .fixedSize()
+                .help("Decisions and actions the minion brought you. Opens the captain panel's Inbox tab.")
+            }
+            if blocker == nil && inbox == 0 {
+                Text("Nothing needs you")
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textDim)
+                    .fixedSize()
+            }
+            if tier.showsMissionFilter {
+                MissionFilterChip(board: board, onSelectCard: onSelectCard)
+                    .fixedSize()
+            }
+
+            Spacer(minLength: tier == .narrow ? 6 : 10)
+
+            telemetry(tier: tier, running: running, open: open)
         }
-        .help(need.detail ?? need.headline)
+        .lineLimit(1)
+    }
+
+    private func primaryBlocker(_ card: Card, _ need: NeedsYou, tier: NextBarTier) -> some View {
+        let ctaTint = need.failed ? Theme.red : Theme.amber
+        let ctaLabel = card.agent?.waitingRequest != nil && !need.failed ? "Answer" : "Show"
+        let titleCap: CGFloat = (tier == .full ? 280 : 200) * CGFloat(textScale)
+        return HStack(spacing: 8) {
+            Button { jump(to: card) } label: {
+                Text(ctaLabel)
+            }
+            .buttonStyle(ActionButtonStyle(tier: .primary, tint: ctaTint))
+            .fixedSize()
+            .help("Open \(card.title)")
+
+            if tier.showsTitle {
+                Text(card.title)
+                    .dsFont(.body, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: titleCap, alignment: .leading)
+                    .layoutPriority(-1)
+            }
+            if tier.showsHeadline {
+                Text(need.headline)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textDim)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+        }
+        .help("\(card.title) — \(need.detail ?? need.headline)")
     }
 
     private func jump(to card: Card) {
@@ -121,6 +206,7 @@ struct NextBar: View {
             }
         } label: {
             Text("\(ids.count) more")
+                .dsFont(.mono)
         }
         .menuStyle(.borderlessButton)
         .tint(Theme.textDim)
@@ -128,38 +214,64 @@ struct NextBar: View {
         .help("The other cards that wait on you")
     }
 
-    /// The quiet part: counts, the repo and Linear, plain gray. Only a failed sync gets a color.
+    /// Quiet tabular mono telemetry: counts, repo/branch (full tier only), and Linear sync status.
+    /// `"Linear sync failed"` survives every tier.
     @ViewBuilder
-    private func context(running: Int, open: Int) -> some View {
-        Group {
+    private func telemetry(tier: NextBarTier, running: Int, open: Int) -> some View {
+        HStack(spacing: tier == .narrow ? 8 : 10) {
             NextBarCounts(board: board, running: running, open: open, onSelectCard: onSelectCard)
-            if let t = board.t3 {
-                Text("\(t.projectTitle) (\(t.baseBranch))")
-                    .help(t.autoMoveCards ? "Cards move on their own as their agents work" : "Cards stay where you put them")
-            } else if let r = board.rex {
-                Text("\(r.repoTitle) (\(r.baseBranch))")
-                    .help(r.autoMoveCards ? "Cards move on their own as their agents work" : "Cards stay where you put them")
-            }
-            if let l = board.linear {
-                if l.lastSyncError != nil {
-                    Text("Linear sync failed").foregroundStyle(Theme.red).help(l.lastSyncError ?? "")
-                } else if let at = l.lastSyncedAt {
-                    TimelineView(.periodic(from: at, by: 15)) { _ in
-                        Text("Linear synced \(at.formatted(.relative(presentation: .named)))")
-                    }
-                    .help(l.projectName ?? l.teamName)
-                } else {
-                    Text(l.projectName ?? l.teamName)
+                .fixedSize()
+
+            if tier.showsRepoAndNormalSync {
+                if let t = board.t3 {
+                    Text("\(t.projectTitle) (\(t.baseBranch))")
+                        .dsFont(.mono)
+                        .foregroundStyle(Theme.textFaint)
+                        .fixedSize()
+                        .help(t.autoMoveCards ? "Cards move on their own as their agents work" : "Cards stay where you put them")
+                } else if let r = board.rex {
+                    Text("\(r.repoTitle) (\(r.baseBranch))")
+                        .dsFont(.mono)
+                        .foregroundStyle(Theme.textFaint)
+                        .fixedSize()
+                        .help(r.autoMoveCards ? "Cards move on their own as their agents work" : "Cards stay where you put them")
                 }
             }
-            BoardCanvasChips(board: board)
+
+            if let l = board.linear {
+                if let err = l.lastSyncError {
+                    Text("Linear sync failed")
+                        .dsFont(.mono, weight: .semibold)
+                        .foregroundStyle(Theme.redText)
+                        .fixedSize()
+                        .help(err)
+                } else if tier.showsRepoAndNormalSync {
+                    if let at = l.lastSyncedAt {
+                        TimelineView(.periodic(from: at, by: 15)) { _ in
+                            Text("Linear synced \(at.formatted(.relative(presentation: .named)))")
+                                .dsFont(.mono)
+                                .foregroundStyle(Theme.textFaint)
+                        }
+                        .fixedSize()
+                        .help(l.projectName ?? l.teamName)
+                    } else {
+                        Text(l.projectName ?? l.teamName)
+                            .dsFont(.mono)
+                            .foregroundStyle(Theme.textFaint)
+                            .fixedSize()
+                    }
+                }
+            }
+
+            if tier.showsRepoAndNormalSync {
+                BoardCanvasChips(board: board)
+                    .fixedSize()
+            }
         }
-        .uiFont(size: 12)
-        .foregroundStyle(Theme.textFaint)
     }
 }
 
-/// Clickable "1 working, 3 open" (or "3 open") counts in `NextBar`. Each count opens `BoardCardRefsPopover`
+/// Clickable "1 working · 3 open" (or "3 open") tabular mono counts in `NextBar`. Each count opens `BoardCardRefsPopover`
 /// anchored right under it, pre-filtered to those cards, without reading `store.cards` while closed.
 private struct NextBarCounts: View {
     @Environment(AppStore.self) private var store
@@ -172,14 +284,16 @@ private struct NextBarCounts: View {
     @State private var activePopover: BoardCardRefFilter?
 
     var body: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 2) {
             if running > 0 {
                 countButton(
                     "\(running) working",
                     filter: .working,
                     help: running == 1 ? "Show the working card" : "Show the \(running) working cards"
                 )
-                Text(", ").foregroundStyle(Theme.textFaint)
+                Text("·")
+                    .dsFont(.mono)
+                    .foregroundStyle(Theme.textFaint.opacity(0.6))
             }
             countButton(
                 "\(open) open",

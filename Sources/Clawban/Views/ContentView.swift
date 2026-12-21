@@ -82,10 +82,12 @@ struct ContentView: View {
                         Button(rexEnabled ? "Import Active Rex Sessions…" : "Use Rex Runtime…") {
                             showingRexOnboarding = true
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(ActionButtonStyle(tier: .primary))
                     }
                     Button("New Board…") { showingNewBoard = true }
+                        .buttonStyle(ActionButtonStyle(tier: offerRex ? .secondary : .primary))
                     Button("Getting Started") { showingTour = true }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Theme.canvas)
@@ -330,17 +332,26 @@ struct AgentRow: View {
                             .frame(width: 15)
                     } else {
                         Image(systemName: card.agent?.symbol(awaitingUser: yourTurn) ?? "gearshape")
-                            .uiFont(size: 12)
-                            .foregroundStyle(needsUser ? (hasFailed ? Theme.red : Theme.amber) : Theme.sidebarMuted)
+                            .dsFont(.meta, weight: .medium)
+                            .foregroundStyle(needsUser ? (hasFailed ? Theme.redText : Theme.amberText) : Theme.sidebarMuted)
                             .frame(width: 15)
                     }
                     Text(card.title)
-                        .uiFont(size: 12.5)
+                        .dsFont(.body)
                         .foregroundStyle(Theme.sidebarText)
                         .lineLimit(1)
                     if let status {
                         Spacer(minLength: 2)
                         ReviewStatusIndicators(status: status, runtime: card.agent?.effectiveRuntime ?? .t3)
+                    } else if let a = card.agent, a.status.isActive {
+                        Spacer(minLength: 2)
+                        TimelineView(.periodic(from: a.startedAt, by: 60)) { ctx in
+                            Text(Elapsed.minutes(ctx.date.timeIntervalSince(a.startedAt)))
+                                .dsFont(.mono)
+                                .foregroundStyle(Theme.sidebarMuted)
+                                .lineLimit(1)
+                        }
+                        .opacity(hovering && AgentOpener.canOpen(agent: a) ? 0 : 1)
                     }
                 }
                 // The whole row is the button, not just the icon and text.
@@ -352,18 +363,19 @@ struct AgentRow: View {
             .popover(isPresented: $picking, arrowEdge: .bottom) {
                 PRReviewPicker(pullRequests: prs, openPR: PROpener.openInLinear) { picking = false }.environment(agents)
             }
-            switch Self.trailingAction(agent: card.agent, hasReviewablePRs: !prs.isEmpty, hovering: hovering) {
-            case .chat:
+            if Self.trailingAction(agent: card.agent, hasReviewablePRs: !prs.isEmpty, hovering: hovering) == .chat {
                 AgentChatIconButton(cardID: card.id)
-            case .openApp(let runtime):
-                AgentOpenIconButton(runtime: runtime) { Self.open(card, store: store) }
-            case nil:
-                EmptyView()
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 5)
-        .background(hovering ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .background(hovering ? Theme.sidebarRowHover : .clear, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(alignment: .trailing) {
+            if case .openApp(let runtime) = Self.trailingAction(agent: card.agent, hasReviewablePRs: !prs.isEmpty, hovering: hovering) {
+                AgentOpenIconButton(runtime: runtime) { Self.open(card, store: store) }
+                    .padding(.trailing, 4)
+            }
+        }
         .onHover { hovering = $0 }
         .contextMenu {
             if prs.count == 1 {
@@ -467,48 +479,58 @@ struct BoardRow: View {
                     renaming = false
                     if let name { store.renameBoard(board.id, to: name) }
                 }
-                .uiFont(size: 13)
+                .dsFont(.body)
                 .foregroundStyle(Theme.sidebarText)
                 .padding(.vertical, -3)  // Same row height as the plain name.
                 .padding(.leading, -5)
             } else {
                 Text(board.name)
-                    .uiFont(size: 13, weight: isSelected ? .semibold : .regular)
+                    .dsFont(.body, weight: isSelected ? .semibold : .regular)
                     .foregroundStyle(Theme.sidebarText)
                     .lineLimit(1)
                     .opacity(board.isCompleted ? 0.6 : 1)
                 Spacer(minLength: 4)
-                if board.linear?.lastSyncError != nil {
-                    Image(systemName: "exclamationmark.triangle.fill").uiFont(.caption2).foregroundStyle(Theme.amber)
-                        .help(board.linear?.lastSyncError ?? "")
-                }
-                // One number says the board needs you, wherever it comes from; otherwise the open cards, in gray.
                 let needs = board.inboxNeedsUserCount + waiting
-                if needs > 0 {
-                    Text("\(needs)")
-                        .uiFont(size: 10.5, weight: .bold).foregroundStyle(Theme.onColor(Theme.amber))
-                        .padding(.horizontal, 6).padding(.vertical, 1)
-                        .background(Theme.amber, in: Capsule())
+                HStack(spacing: 5) {
+                    if board.linear?.lastSyncError != nil {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .dsFont(.micro)
+                            .foregroundStyle(Theme.amberText)
+                            .help(board.linear?.lastSyncError ?? "")
+                    }
+                    // Crisp amber status dot + tabular mono count when waiting; quiet mono count otherwise.
+                    if needs > 0 {
+                        HStack(spacing: 4) {
+                            StatusDot(color: Theme.amber, size: 6)
+                            Text("\(needs)")
+                                .dsFont(.mono, weight: .semibold)
+                                .foregroundStyle(Theme.amberText)
+                        }
                         .help("\(needs) waiting for you on this board: cards and inbox items")
-                } else if count > 0 {
-                    Text("\(count)")
-                        .uiFont(size: 11).monospacedDigit()
-                        .foregroundStyle(Theme.sidebarMuted)
-                        .opacity(hovering ? 0 : 1)  // The rename pencil takes its place.
+                    } else if count > 0 {
+                        Text("\(count)")
+                            .dsFont(.mono)
+                            .foregroundStyle(Theme.sidebarMuted)
+                    }
                 }
+                .opacity(hovering ? 0 : 1)  // Keeps exact width while hover rename pencil takes its place.
             }
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.vertical, 5.5)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(isSelected ? Theme.sidebarRowSelected : (hovering ? Theme.sidebarRowHover : .clear),
-                    in: RoundedRectangle(cornerRadius: 7))
+        .background(isSelected ? Theme.selectionFill : (hovering ? Theme.sidebarRowHover : .clear),
+                    in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.md)
+                .strokeBorder(isSelected ? Theme.selectionBorder : .clear, lineWidth: 1)
+        )
         .overlay(alignment: .top) {
             if dropTargeted {
                 Capsule().fill(Theme.accent).frame(height: 2).padding(.horizontal, 4)
             }
         }
-        .contentShape(RoundedRectangle(cornerRadius: 7))
+        .contentShape(RoundedRectangle(cornerRadius: DS.Radius.md))
     }
 
     @ViewBuilder
@@ -531,8 +553,7 @@ struct BoardRow: View {
                         if hovering {
                             HeaderIconButton(symbol: "pencil", help: "Rename board") { renaming = true }
                                 .accessibilityLabel("Rename board")
-                                .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: 5))
-                                .padding(.trailing, 5)
+                                .padding(.trailing, 3)
                         }
                     }
             }
@@ -734,7 +755,7 @@ struct SidebarView: View {
         }
         ForEach(PRPreset.allCases.filter { p in !boards.contains { store.board($0)?.review?.preset == p } }, id: \.self) { p in
             Button { store.addPRBoard(p) } label: {
-                Label(p.buttonTitle, systemImage: "plus").uiFont(size: 12).foregroundStyle(Theme.textDim)
+                Label(p.buttonTitle, systemImage: "plus").dsFont(.meta).foregroundStyle(Theme.sidebarMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 10).padding(.vertical, 5).contentShape(Rectangle())
             }
@@ -756,7 +777,7 @@ struct SidebarView: View {
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 2) {
                         if !completed.isEmpty {
-                            FoldHeader(title: "Completed · \(completed.count)", collapsed: $completedCollapsed,
+                            FoldHeader(title: "Completed", count: completed.count, collapsed: $completedCollapsed,
                                        help: "Boards you completed. Right-click one to reopen it.")
                             if !completedCollapsed {
                                 ForEach(completed, id: \.self) { id in
@@ -766,7 +787,7 @@ struct SidebarView: View {
                             }
                         }
                         if !suggestions.isEmpty {
-                            FoldHeader(title: "Suggested Captains · \(suggestions.count)", collapsed: $suggestionsCollapsed,
+                            FoldHeader(title: "Suggested Captains", count: suggestions.count, collapsed: $suggestionsCollapsed,
                                        help: "Linear projects you're on that have no board yet.")
                             if !suggestionsCollapsed {
                                 ForEach(suggestions) { SuggestedMateRow(project: $0, prefillBoard: $prefillBoard) }
@@ -794,19 +815,24 @@ struct SidebarView: View {
 /// The header of a section that folds up when clicked.
 private struct FoldHeader: View {
     let title: String
+    var count: Int? = nil
     @Binding var collapsed: Bool
     let help: String
 
     var body: some View {
         Button {
-            withAnimation(Theme.springy) { collapsed.toggle() }
+            withAnimation(Theme.snappy) { collapsed.toggle() }
         } label: {
             HStack(spacing: 5) {
-                Text(title).uiFont(size: 11, weight: .semibold).lineLimit(1)
                 Image(systemName: "chevron.right")
-                    .uiFont(size: 8, weight: .bold)
+                    .dsFont(.micro, weight: .bold)
                     .rotationEffect(.degrees(collapsed ? 0 : 90))
-                Spacer(minLength: 0)
+                Text(title).dsFont(.meta, weight: .semibold).lineLimit(1)
+                Spacer(minLength: 4)
+                if let count {
+                    Text("\(count)")
+                        .dsFont(.mono)
+                }
             }
             .foregroundStyle(Theme.sidebarMuted)
             .padding(.horizontal, 8)
@@ -827,12 +853,13 @@ private struct DropHeader: View {
 
     var body: some View {
         Text(title)
-            .uiFont(size: 11, weight: .semibold)
+            .dsFont(.meta, weight: .semibold)
             .foregroundStyle(Theme.sidebarMuted)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .background(targeted ? Theme.accent.opacity(0.22) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .background(targeted ? Theme.selectionFill : .clear, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(targeted ? Theme.selectionBorder : .clear, lineWidth: 1))
             .contentShape(Rectangle())
             .dropDestination(for: String.self) { items, _ in
                 targeted = false
@@ -919,27 +946,45 @@ private struct NavigationHistoryRecorder: View {
 /// Isolated sidebar Agents section so agent group churn doesn't re-evaluate board sections or pinned lists.
 private struct SidebarAgentsSection: View {
     @Environment(AppStore.self) private var store
+    @AppStorage("sidebarActiveAgentsCollapsed") private var collapsed = false
 
     var body: some View {
-        ForEach(store.agentGroups) { entry in
-            HStack {
-                Text("\(entry.group.title) · \(entry.ids.count)")
-                    .uiFont(size: 11, weight: .semibold)
-                    .foregroundStyle(Theme.sidebarMuted)
-                Spacer()
-                if entry.group == .recentlyFinished {
-                    Button("Clear All") { store.markAllFinishesRead() }
-                        .buttonStyle(.plain)
-                        .uiFont(size: 11)
-                        .foregroundStyle(Theme.sidebarMuted)
-                        .help("Mark every finished run as seen")
+        let groups = store.agentGroups
+        if !groups.isEmpty {
+            let total = groups.reduce(0) { $0 + $1.ids.count }
+            FoldHeader(
+                title: "Active Agents",
+                count: total,
+                collapsed: $collapsed,
+                help: "Active agents across boards."
+            )
+            .padding(.top, 8)
+
+            if !collapsed {
+                ForEach(groups) { entry in
+                    HStack(spacing: 4) {
+                        Text(entry.group.title)
+                            .dsFont(.micro, weight: .semibold)
+                            .foregroundStyle(Theme.sidebarMuted)
+                        Text("\(entry.ids.count)")
+                            .dsFont(.mono)
+                            .foregroundStyle(Theme.sidebarMuted.opacity(0.75))
+                        Spacer()
+                        if entry.group == .recentlyFinished {
+                            Button("Clear All") { store.markAllFinishesRead() }
+                                .buttonStyle(.plain)
+                                .dsFont(.micro)
+                                .foregroundStyle(Theme.sidebarMuted)
+                                .help("Mark every finished run as seen")
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.top, 7)
+                    .padding(.bottom, 2)
+
+                    ForEach(entry.ids, id: \.self) { AgentRow(cardID: $0) }
                 }
             }
-            .padding(.horizontal, 8)
-            .padding(.top, 12)
-            .padding(.bottom, 3)
-
-            ForEach(entry.ids, id: \.self) { AgentRow(cardID: $0) }
         }
     }
 }
@@ -1056,25 +1101,25 @@ struct SuggestedMateRow: View {
         HStack(spacing: 4) {
             Button(action: open) {
                 HStack(spacing: 7) {
-                    Image(systemName: "sailboat").uiFont(size: 12).foregroundStyle(Theme.sidebarMuted).frame(width: 16)
-                    Text(project.name).uiFont(size: 13).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
+                    Image(systemName: "sailboat").dsFont(.meta).foregroundStyle(Theme.sidebarMuted).frame(width: 16)
+                    Text(project.name).dsFont(.body).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
                     Spacer(minLength: 4)
                     Text(project.teams.nodes.map(\.key).joined(separator: ", "))
-                        .uiFont(.caption).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
+                        .dsFont(.mono).foregroundStyle(Theme.sidebarMuted).lineLimit(1)
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Make a board for \(project.name) and start its captain")
             Button { suggested.dismiss(project.id) } label: {
-                Image(systemName: "xmark").uiFont(size: 9, weight: .bold).foregroundStyle(Theme.sidebarMuted)
+                Image(systemName: "xmark").dsFont(.micro, weight: .bold).foregroundStyle(Theme.sidebarMuted)
             }
             .buttonStyle(.plain)
             .help("Don't suggest this project")
         }
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(hovering ? Theme.sidebarRowHover : Theme.ink.opacity(0.04), in: RoundedRectangle(cornerRadius: 7))
+        .padding(.vertical, 5.5)
+        .background(hovering ? Theme.sidebarRowHover : Theme.ink.opacity(0.04), in: RoundedRectangle(cornerRadius: DS.Radius.md))
         .onHover { hovering = $0 }
         .contextMenu {
             Button("Make Board and Start Captain…", action: open)

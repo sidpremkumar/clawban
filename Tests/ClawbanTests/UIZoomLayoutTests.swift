@@ -46,4 +46,11 @@ final class UIZoomLayoutTests: XCTestCase {
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
         XCTAssertEqual(box.size.width, 1000, accuracy: 1)
     }
+
+    func testNextBarAndIntegrationsFooterScaleUnderUIZoom() {
+        XCTAssertEqual(DS.BarHeight.telemetryStrip(scale: 1.0), 32, accuracy: 0.01)
+        XCTAssertEqual(DS.BarHeight.telemetryStrip(scale: 1.2), 38.4, accuracy: 0.01)
+        XCTAssertEqual(IntegrationsFooter.railHeight(scale: 1.0), 28, accuracy: 0.01)
+        XCTAssertEqual(IntegrationsFooter.railHeight(scale: 1.5), 42, accuracy: 0.01)
+    }
 }
