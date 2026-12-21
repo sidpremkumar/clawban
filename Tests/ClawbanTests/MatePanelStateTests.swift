@@ -193,4 +193,116 @@ final class MatePanelStateTests: XCTestCase {
         store.updateMatePanel(for: b.id) { $0.fullView = false }
         XCTAssertFalse(store.showsShippingYard(b), "back to the board")
     }
+
+    func testSwitchingBoardsTransfersShippingYardAndClosesTheOldOne() {
+        let store = makeStore()
+        var one = Board(name: "One", columns: Board.personalColumns())
+        one.mate = MateLink(threadID: "cap-1")
+        let b1 = store.addBoard(one)
+        var two = Board(name: "Two", columns: Board.personalColumns())
+        two.mate = MateLink(threadID: "cap-2")
+        let b2 = store.addBoard(two)
+
+        store.selectedBoardID = b1.id
+        store.updateMatePanel(for: b1.id) { $0.fullView = true }
+        XCTAssertTrue(store.showsShippingYard(b1))
+
+        store.selectBoardFromClick(b2.id)
+        XCTAssertFalse(store.matePanel(for: b1.id).fullView, "the previous board's Shipping Yard closes")
+        XCTAssertTrue(store.matePanel(for: b2.id).fullView, "the new board opens in its Shipping Yard")
+        XCTAssertTrue(store.showsShippingYard(b2))
+
+        // Leaving Shipping Yard on the new board and returning to the first keeps both on their kanban boards.
+        store.updateMatePanel(for: b2.id) { $0.fullView = false }
+        store.selectedBoardID = b1.id
+        XCTAssertFalse(store.matePanel(for: b1.id).fullView)
+        XCTAssertFalse(store.matePanel(for: b2.id).fullView)
+
+        // Persisted state also remembers only the closed state on both boards.
+        let reopened = makeStore()
+        XCTAssertFalse(reopened.matePanel(for: b1.id).fullView)
+        XCTAssertFalse(reopened.matePanel(for: b2.id).fullView)
+    }
+
+    func testSwitchingFromShippingYardToBoardWithoutCaptainClosesBoth() {
+        let store = makeStore()
+        var one = Board(name: "With Captain", columns: Board.personalColumns())
+        one.mate = MateLink(threadID: "cap-1")
+        let b1 = store.addBoard(one)
+        let bare = store.addBoard(Board(name: "Chores", columns: Board.personalColumns()))
+
+        store.selectedBoardID = b1.id
+        store.updateMatePanel(for: b1.id) { $0.fullView = true }
+
+        store.selectedBoardID = bare.id
+        XCTAssertFalse(store.matePanel(for: b1.id).fullView, "leaving closes the previous board's Shipping Yard")
+        XCTAssertFalse(store.matePanel(for: bare.id).fullView, "a board without a captain doesn't open Shipping Yard")
+
+        store.selectedBoardID = b1.id
+        XCTAssertFalse(store.matePanel(for: b1.id).fullView, "returning from a board view stays in board view")
+    }
+
+    func testSelectingACardOnAnotherBoardLeavesShippingYard() throws {
+        let store = makeStore()
+        var one = Board(name: "One", columns: Board.personalColumns())
+        one.mate = MateLink(threadID: "cap-1")
+        let b1 = store.addBoard(one)
+        var two = Board(name: "Two", columns: Board.personalColumns())
+        two.mate = MateLink(threadID: "cap-2")
+        let b2 = store.addBoard(two)
+        let card = try XCTUnwrap(store.addCard(title: "Fix bug", boardID: b2.id, columnID: b2.columns[0].id))
+
+        store.selectedBoardID = b1.id
+        store.updateMatePanel(for: b1.id) { $0.fullView = true }
+
+        store.selectedBoardID = b2.id
+        store.selectedCardID = card.id
+        XCTAssertFalse(store.matePanel(for: b1.id).fullView)
+        XCTAssertFalse(store.matePanel(for: b2.id).fullView, "the Shipping Yard must not cover the selected card")
+    }
+
+    func testOpenAgentChatOnAnotherBoardTransfersShippingYardWhenCaptainExists() throws {
+        let store = makeStore()
+        var one = Board(name: "One", columns: Board.personalColumns())
+        one.mate = MateLink(threadID: "cap-1")
+        let b1 = store.addBoard(one)
+        var two = Board(name: "Two", columns: Board.personalColumns())
+        two.mate = MateLink(threadID: "cap-2")
+        let b2 = store.addBoard(two)
+        let card = try XCTUnwrap(store.addCard(title: "Task", boardID: b2.id, columnID: b2.columns[0].id))
+        store.setAgent(CardAgent(threadID: "agent-2", status: .running), for: card.id)
+
+        store.selectedBoardID = b1.id
+        store.updateMatePanel(for: b1.id) { $0.fullView = true }
+
+        XCTAssertTrue(store.openAgentChat(cardID: card.id))
+        XCTAssertEqual(store.selectedBoardID, b2.id)
+        XCTAssertFalse(store.matePanel(for: b1.id).fullView)
+        XCTAssertTrue(store.matePanel(for: b2.id).fullView, "agent chat opens inside the new board's Shipping Yard")
+        XCTAssertFalse(store.matePanel(for: b2.id).isOpen, "docked panel stays closed while in Shipping Yard")
+        XCTAssertEqual(store.agentChatCard(for: b2.id)?.id, card.id)
+    }
+
+    func testRelaunchNormalizesLegacyMultipleShippingYards() {
+        let store = makeStore()
+        var b1 = Board(name: "One", columns: Board.personalColumns())
+        b1.sortOrder = 0
+        b1.mate = MateLink(threadID: "cap-1")
+        var b2 = Board(name: "Two", columns: Board.personalColumns())
+        b2.sortOrder = 1
+        b2.mate = MateLink(threadID: "cap-2")
+        store.syncMutate { $0.boards = [b1, b2] }
+        store.saveNow()
+
+        // Simulate older persisted defaults where several boards were left in Shipping Yard.
+        MatePanelStates.save([
+            b1.id: MatePanelState(fullView: true),
+            b2.id: MatePanelState(fullView: true),
+        ], to: defaults)
+
+        let reopened = makeStore()
+        XCTAssertEqual(reopened.selectedBoardID, b1.id)
+        XCTAssertTrue(reopened.matePanel(for: b1.id).fullView, "the initially selected board with a captain stays in Shipping Yard")
+        XCTAssertFalse(reopened.matePanel(for: b2.id).fullView, "non-selected boards are not left open in Shipping Yard")
+    }
 }

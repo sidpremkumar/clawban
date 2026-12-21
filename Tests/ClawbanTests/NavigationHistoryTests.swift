@@ -108,5 +108,32 @@ final class NavigationHistoryTests: XCTestCase {
         let resolved = NavigationHistory.resolve(place, in: store)
         XCTAssertEqual(resolved?.mate, MateSpot(), "No mission, no agent; no captain, so no Shipping Yard")
     }
+
+    @MainActor func testBackFromShippingYardToAnotherBoardsKanbanClosesShippingYard() {
+        let store = makeStore()
+        var one = Board(name: "One", columns: Board.personalColumns())
+        one.mate = MateLink(threadID: "cap-1")
+        let b1 = store.addBoard(one)
+        var two = Board(name: "Two", columns: Board.personalColumns())
+        two.mate = MateLink(threadID: "cap-2")
+        let b2 = store.addBoard(two)
+
+        let history = NavigationHistory()
+        store.selectedBoardID = b1.id
+        history.record(NavLocation(boardID: b1.id, cardID: nil, mate: MateSpot(fullView: false)))
+        store.selectedBoardID = b2.id
+        store.updateMatePanel(for: b2.id) { $0.fullView = true }
+        history.record(NavLocation(boardID: b2.id, cardID: nil, mate: MateSpot(fullView: true)))
+
+        history.goBack(in: store)
+        XCTAssertEqual(store.selectedBoardID, b1.id)
+        XCTAssertFalse(store.matePanel(for: b1.id).fullView, "restores board one's kanban view")
+        XCTAssertFalse(store.matePanel(for: b2.id).fullView, "does not leave board two's Shipping Yard open")
+
+        history.goForward(in: store)
+        XCTAssertEqual(store.selectedBoardID, b2.id)
+        XCTAssertTrue(store.matePanel(for: b2.id).fullView, "forward restores board two's Shipping Yard")
+        XCTAssertFalse(store.matePanel(for: b1.id).fullView)
+    }
 }
 

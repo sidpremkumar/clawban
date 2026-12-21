@@ -191,6 +191,9 @@ final class AppStore {
                 boardClickTask?.cancel()
                 boardClickTarget = nil
             }
+            if let oldID = oldValue, oldID != selectedBoardID {
+                transferShippingYard(from: oldID, to: selectedBoardID)
+            }
             if PerfTimings.enabled, selectedBoardID != oldValue, let id = selectedBoardID {
                 PerfTimings.mark(.boardSwitch) { [weak self] in self?.perfShownCardCount(id) ?? -1 }
             }
@@ -241,7 +244,16 @@ final class AppStore {
         boardClicksApplied += 1
     }
 
-    var selectedCardID: UUID?
+    var selectedCardID: UUID? {
+        didSet {
+            if isFrozenCopy { return }
+            // Opening a card on a board must leave the Shipping Yard, which covers the canvas and its popovers.
+            if let cardID = selectedCardID, let boardID = card(cardID)?.boardID,
+               matePanels[boardID]?.fullView == true {
+                updateMatePanel(for: boardID) { $0.fullView = false }
+            }
+        }
+    }
     /// The card whose title is being edited on the board: a click or drag in its text field isn't one on the card.
     @ObservationIgnored var editingTitleCardID: UUID?
     /// Each board's captain panel: open or closed, its tab, its width. Boards not listed have a new board's (closed,
@@ -318,6 +330,9 @@ final class AppStore {
             if state.fullView != old.fullView { signals.fullView.bump() }
             if state.filterMissionID != old.filterMissionID { signals.filter.bump() }
         }
+        if state.fullView, !old.fullView {
+            clearOtherShippingYards(except: boardID)
+        }
         if let panelDefaults { MatePanelStates.save(matePanels, to: panelDefaults) }
         if PerfTimings.enabled {
             let selectionChanged = state.missionID != old.missionID || state.matesOpen != old.matesOpen
@@ -325,6 +340,44 @@ final class AppStore {
             let event: PerfTimings.Event? = openChanged ? (state.isOpen ? .panelOpen : .panelClose)
                 : widthChanged ? .panelWidth : selectionChanged ? .mateSelect : nil
             if let event { PerfTimings.mark(event) { [weak self] in self?.perfShownCardCount(boardID) ?? -1 } }
+        }
+    }
+
+    /// Moving to another board transfers the Shipping Yard to it (when it has a captain) and closes the old board's,
+    /// so switching boards never leaves earlier Shipping Yards open behind you.
+    private func transferShippingYard(from oldID: UUID, to newID: UUID?) {
+        guard matePanels[oldID]?.fullView == true else { return }
+        let oldWasShowingYard = board(oldID).map { $0.mate != nil } ?? true
+        updateMatePanel(for: oldID) { $0.fullView = false }
+        if oldWasShowingYard, let newID, board(newID)?.mate != nil {
+            updateMatePanel(for: newID) { $0.fullView = true }
+        }
+    }
+
+    /// Closes the Shipping Yard on every board except `keptID`. Caller saves `matePanels` if needed.
+    @discardableResult
+    private func clearOtherShippingYards(except keptID: UUID?) -> Bool {
+        var changed = false
+        for id in Array(matePanels.keys) where id != keptID {
+            guard var other = matePanels[id], other.fullView else { continue }
+            other.fullView = false
+            if !other.isOpen { other.agentCardID = nil }
+            matePanels[id] = other
+            if let signals = matePanelSignals[id] {
+                signals.state.bump()
+                signals.fullView.bump()
+            }
+            changed = true
+        }
+        return changed
+    }
+
+    /// Ensures saved panel state from earlier versions never leaves non-selected boards (or captainless boards) in
+    /// the Shipping Yard.
+    private func normalizeLoadedShippingYard() {
+        let keptID = selectedBoardID.flatMap { id in board(id)?.mate != nil ? id : nil }
+        if clearOtherShippingYards(except: keptID), let panelDefaults {
+            MatePanelStates.save(matePanels, to: panelDefaults)
         }
     }
 
@@ -438,6 +491,7 @@ final class AppStore {
         if live.boards.isEmpty { seed() }
         if let panelDefaults = self.panelDefaults { matePanels = MatePanelStates.load(from: panelDefaults) }
         selectedBoardID = live.boards.sorted { $0.sortOrder < $1.sortOrder }.first?.id
+        normalizeLoadedShippingYard()
         refreshAggregates()
     }
 
