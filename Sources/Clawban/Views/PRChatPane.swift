@@ -24,7 +24,6 @@ struct PRChatPane: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Rectangle().fill(Theme.hairline).frame(height: 1)
             if let buddy, let key, let detail = model.detail(key) { bringIn(buddy, key: key, summary: detail.summary) }
             if let thread {
                 let chat = MateChat.forThread(thread.threadID)
@@ -40,74 +39,103 @@ struct PRChatPane: View {
         .sheet(isPresented: $newBuddyOpen) { PRNewBuddySheet(board: board, key: key, model: model) }
     }
 
-    // MARK: Header
+    // MARK: Header (36pt WorkspaceHeader)
 
     private var header: some View {
-        HStack(spacing: 8) {
-            if let buddy { Text(buddy.emoji) } else {
-                Image(systemName: "bubble.left.and.text.bubble.right").foregroundStyle(Theme.accent)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(buddy?.name ?? (prThread != nil ? "Chat about this PR" : "Chat")).uiFont(size: 13, weight: .semibold).lineLimit(1)
+        WorkspaceHeader {
+            HStack(spacing: 7) {
+                if let buddy {
+                    Text(buddy.emoji)
+                } else {
+                    Image(systemName: "bubble.left.and.text.bubble.right")
+                        .dsFont(.body, weight: .semibold)
+                        .foregroundStyle(Theme.accent)
+                }
+                Text(buddy?.name ?? (prThread != nil ? "Chat about this PR" : "Chat"))
+                    .dsFont(.title)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
                 if buddy != nil {
-                    Text("Review buddy · kept across PRs").uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                    Text("· buddy")
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.textFaint)
+                        .lineLimit(1)
                 } else if prThread != nil {
-                    Text("Just for this PR").uiFont(size: 10.5).foregroundStyle(Theme.textFaint)
+                    Text("· this PR")
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.textFaint)
+                        .lineLimit(1)
                 }
             }
-            Spacer()
-            Menu {
-                Section("Chat with") {
-                    if key != nil {
-                        Button { setBuddy(nil) } label: {
-                            if buddy == nil { Label("A chat just for this PR", systemImage: "checkmark") } else { Text("A chat just for this PR") }
+        } trailing: {
+            HStack(spacing: 4) {
+                Menu {
+                    Section("Chat with") {
+                        if key != nil {
+                            Button { setBuddy(nil) } label: {
+                                if buddy == nil { Label("A chat just for this PR", systemImage: "checkmark") } else { Text("A chat just for this PR") }
+                            }
                         }
-                    }
-                    ForEach(config.liveBuddies) { b in
-                        Button { setBuddy(b.id) } label: {
-                            if b.id == buddy?.id { Label("\(b.emoji) \(b.name)", systemImage: "checkmark") } else { Text("\(b.emoji) \(b.name)") }
+                        ForEach(config.liveBuddies) { b in
+                            Button { setBuddy(b.id) } label: {
+                                if b.id == buddy?.id { Label("\(b.emoji) \(b.name)", systemImage: "checkmark") } else { Text("\(b.emoji) \(b.name)") }
+                            }
                         }
+                        Button("New Review Buddy…") { newBuddyOpen = true }
                     }
-                    Button("New Review Buddy…") { newBuddyOpen = true }
+                    if let link = thread?.link, let url = URL(string: link) {
+                        Button("Open in T3 Code") { AgentOpener.openT3Link(url.absoluteString) }
+                    }
+                    if buddy != nil {
+                        Button("Retire This Buddy") { retireBuddy() }
+                        Button("Remove This Buddy From the Board", role: .destructive) { removeBuddy() }
+                    } else if prThread != nil {
+                        Button("Start a Different Chat for This PR") { forget() }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
                 }
-                if let link = thread?.link, let url = URL(string: link) {
-                    Button("Open in T3 Code") { AgentOpener.openT3Link(url.absoluteString) }
+                .menuStyle(.button)
+                .buttonStyle(ActionButtonStyle(tier: .icon))
+                .menuIndicator(.hidden)
+                .help("Chat options")
+
+                Button {
+                    store.updateReview(board.id) { $0.chatHidden = true }
+                } label: {
+                    Image(systemName: "xmark")
                 }
-                if buddy != nil {
-                    Button("Retire This Buddy") { retireBuddy() }
-                    Button("Remove This Buddy From the Board", role: .destructive) { removeBuddy() }
-                } else if prThread != nil {
-                    Button("Start a Different Chat for This PR") { forget() }
-                }
-            } label: { Image(systemName: "ellipsis") }
-                .menuStyle(.button).buttonStyle(.borderless).menuIndicator(.hidden)
-            Button {
-                store.updateReview(board.id) { $0.chatHidden = true }
-            } label: { Image(systemName: "xmark") }
-                .buttonStyle(.borderless).help("Hide the chat")
+                .buttonStyle(ActionButtonStyle(tier: .icon))
+                .help("Hide the chat")
+            }
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
     }
 
     /// With a buddy open, the PR on show can be dropped into the composer. It only fills the box; you send it.
     private func bringIn(_ b: PRReviewBuddy, key: PRKey, summary: PRSummary) -> some View {
         let done = b.prs.contains(key.id)
-        return HStack(spacing: 8) {
-            Text("Open: \(key.name)#\(key.number)").uiFont(.caption).foregroundStyle(Theme.textDim).lineLimit(1)
-            Spacer()
-            Button(done ? "Mention it again" : "Bring it into this chat") {
-                PRMention.send(PRReviewChat.pullReference(summary), board: board, store: store)
-                let id = b.id, prID = key.id
-                store.updateReview(board.id) { r in
-                    guard let i = r.buddies?.firstIndex(where: { $0.id == id }), r.buddies?[i].prs.contains(prID) == false else { return }
-                    r.buddies?[i].prs.append(prID)
+        return VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Text(verbatim: "Open: \(key.name)#\(key.number)")
+                    .dsFont(.mono)
+                    .foregroundStyle(Theme.textDim)
+                    .lineLimit(1)
+                Spacer()
+                Button(done ? "Mention it again" : "Bring it into this chat") {
+                    PRMention.send(PRReviewChat.pullReference(summary), board: board, store: store)
+                    let id = b.id, prID = key.id
+                    store.updateReview(board.id) { r in
+                        guard let i = r.buddies?.firstIndex(where: { $0.id == id }), r.buddies?[i].prs.contains(prID) == false else { return }
+                        r.buddies?[i].prs.append(prID)
+                    }
                 }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
+                .help("Puts a link to this PR in the message box. Nothing is sent until you press send.")
             }
-            .controlSize(.small)
-            .help("Puts a link to this PR in the message box. Nothing is sent until you press send.")
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(Theme.column.opacity(0.5))
+            Rectangle().fill(Theme.hairline).frame(height: 1)
         }
-        .padding(.horizontal, 12).padding(.vertical, 6)
-        .background(Theme.toolbar)
     }
 
     private func setBuddy(_ id: UUID?) { store.updateReview(board.id) { $0.activeBuddy = id } }
@@ -139,58 +167,89 @@ struct PRChatPane: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 if board.t3 == nil {
-                    Text("Link a T3 Code project to chat").uiFont(size: 14, weight: .semibold)
+                    Text("Link a T3 Code project to chat")
+                        .dsFont(.title)
+                        .foregroundStyle(Theme.text)
                     Text("Chats are T3 Code threads. Pick the project (usually the repo you review) in Board Settings.")
-                        .uiFont(.callout).foregroundStyle(Theme.textDim)
+                        .dsFont(.body)
+                        .foregroundStyle(Theme.textDim)
                     Button("Board Settings…", action: openBoardSettings)
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                 } else if !T3Client.isInstalled {
-                    Text("T3 Code isn't installed").uiFont(size: 14, weight: .semibold)
-                    Text("Install T3 Code to talk through pull requests with an agent.").uiFont(.callout).foregroundStyle(Theme.textDim)
+                    Text("T3 Code isn't installed")
+                        .dsFont(.title)
+                        .foregroundStyle(Theme.text)
+                    Text("Install T3 Code to talk through pull requests with an agent.")
+                        .dsFont(.body)
+                        .foregroundStyle(Theme.textDim)
                 } else {
-                    Text("Who do you want to talk to?").uiFont(size: 14, weight: .semibold)
+                    Text("Who do you want to talk to?")
+                        .dsFont(.title)
+                        .foregroundStyle(Theme.text)
                     if !config.liveBuddies.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Keep going with a review buddy").uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textFaint)
+                            Text("KEEP GOING WITH A REVIEW BUDDY")
+                                .dsFont(.micro).tracking(0.5)
+                                .foregroundStyle(Theme.textFaint)
                             ForEach(config.liveBuddies) { b in
                                 Button { setBuddy(b.id) } label: {
-                                    HStack { Text("\(b.emoji) \(b.name)"); Spacer(); Text("resume").foregroundStyle(Theme.textFaint) }
-                                        .frame(maxWidth: .infinity)
+                                    HStack {
+                                        Text("\(b.emoji) \(b.name)")
+                                        Spacer()
+                                        Text("resume").dsFont(.meta).foregroundStyle(Theme.textFaint)
+                                    }
+                                    .frame(maxWidth: .infinity)
                                 }
-                                .buttonStyle(.bordered).controlSize(.large)
+                                .buttonStyle(ActionButtonStyle(tier: .secondary))
                             }
                         }
                     }
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Or start something new").uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textFaint)
+                        Text("OR START SOMETHING NEW")
+                            .dsFont(.micro).tracking(0.5)
+                            .foregroundStyle(Theme.textFaint)
                         Button { newBuddyOpen = true } label: {
-                            Label("A new review buddy: a chat you keep across PRs", systemImage: "person.crop.circle.badge.plus")
+                            Label("New review buddy: kept across PRs", systemImage: "person.crop.circle.badge.plus")
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .buttonStyle(.bordered).controlSize(.large)
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                     }
                     if let key {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("A chat just for \(key.name)#\(key.number). Starting one sends the PR to T3 with your question.")
-                                .uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textFaint)
+                                .dsFont(.meta)
+                                .foregroundStyle(Theme.textFaint)
                             ForEach(prompts, id: \.self) { q in
-                                Button { begin(question: q) } label: { Text(q).frame(maxWidth: .infinity, alignment: .leading) }
-                                    .buttonStyle(.bordered).controlSize(.large)
-                                    .disabled(starting || model.detail(key) == nil)
+                                Button { begin(question: q) } label: {
+                                    Text(q).frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .buttonStyle(ActionButtonStyle(tier: .secondary))
+                                .disabled(starting || model.detail(key) == nil)
                             }
                             HStack(spacing: 6) {
                                 TextField("Or ask your own question…", text: $ownQuestion, axis: .vertical)
-                                    .textFieldStyle(.roundedBorder).lineLimit(1...5)
+                                    .dsFont(.body)
+                                    .panelField()
+                                    .lineLimit(1...5)
                                     .onSubmit(startOwn)
                                 Button("Start", action: startOwn)
+                                    .buttonStyle(ActionButtonStyle(tier: .secondary))
                                     .disabled(starting || model.detail(key) == nil
                                               || ownQuestion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
-                            if starting { HStack { ProgressView().controlSize(.small); Text("Starting the thread…").uiFont(.caption) } }
+                            if starting {
+                                HStack(spacing: 6) {
+                                    Spinner(color: Theme.textDim, size: 10)
+                                    Text("Starting the thread…").dsFont(.meta).foregroundStyle(Theme.textDim)
+                                }
+                            }
                         }
                     }
                 }
                 if let e = startError {
-                    Label(e, systemImage: "exclamationmark.triangle.fill").uiFont(.caption).foregroundStyle(Theme.amber)
+                    Label(e, systemImage: "exclamationmark.triangle.fill")
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.amberText)
                 }
             }
             .padding(16)
@@ -260,33 +319,57 @@ private struct PRNewBuddySheet: View {
     private static let choices = ["🧐", "🔍", "🦉", "🛡️", "🧪", "🐛", "🤖", "🦊", "🐙", "⚡️"]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("New review buddy").uiFont(size: 15, weight: .semibold)
-            Text("A T3 thread you keep and name. It follows you from PR to PR, and you can also just talk to it. Creating it reviews nothing.")
-                .uiFont(.callout).foregroundStyle(Theme.textDim)
-            HStack {
-                TextField("🧐", text: $emoji).frame(width: 44).multilineTextAlignment(.center)
-                TextField("Name, e.g. \(key?.name ?? "project") reviewer", text: $name)
-            }
-            .textFieldStyle(.roundedBorder)
-            HStack(spacing: 4) {
-                ForEach(Self.choices, id: \.self) { e in
-                    Button(e) { emoji = e }.buttonStyle(.plain).padding(3)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(emoji == e ? Theme.card : .clear))
+        SheetChrome(
+            title: "New Review Buddy",
+            systemImage: "person.crop.circle.badge.plus",
+            subtitle: "A T3 thread you keep and name. It follows you from PR to PR. Creating it reviews nothing.",
+            onCancel: { dismiss() },
+            primaryTitle: "Start",
+            primaryDisabled: starting || board.t3 == nil || name.trimmingCharacters(in: .whitespaces).isEmpty
+                || emoji.trimmingCharacters(in: .whitespaces).isEmpty,
+            onPrimary: start
+        ) {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    TextField("🧐", text: $emoji)
+                        .dsFont(.body)
+                        .multilineTextAlignment(.center)
+                        .panelField()
+                        .frame(width: 48)
+                    TextField("Name, e.g. \(key?.name ?? "project") reviewer", text: $name)
+                        .dsFont(.body)
+                        .panelField()
+                }
+                HStack(spacing: 4) {
+                    ForEach(Self.choices, id: \.self) { e in
+                        let selected = emoji == e
+                        Button(e) { emoji = e }
+                            .buttonStyle(.plain)
+                            .padding(4)
+                            .background(selected ? Theme.selectionFill : .clear, in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: DS.Radius.sm)
+                                    .strokeBorder(selected ? Theme.selectionBorder : .clear, lineWidth: 1)
+                            )
+                    }
+                }
+                if let error {
+                    Label(error, systemImage: "exclamationmark.triangle.fill")
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.amberText)
                 }
             }
-            if let error { Label(error, systemImage: "exclamationmark.triangle.fill").uiFont(.caption).foregroundStyle(Theme.amber) }
-            HStack {
-                if board.t3 == nil { Text("Link a T3 Code project in Board Settings first.").uiFont(.caption).foregroundStyle(Theme.amber) }
-                Spacer()
-                if starting { ProgressView().controlSize(.small) }
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Start") { start() }.keyboardShortcut(.defaultAction)
-                    .disabled(starting || board.t3 == nil || name.trimmingCharacters(in: .whitespaces).isEmpty
-                              || emoji.trimmingCharacters(in: .whitespaces).isEmpty)
+            .padding(16)
+        } footerLeading: {
+            if starting {
+                ProgressView().controlSize(.small)
+            } else if board.t3 == nil {
+                Text("Link a T3 Code project in Board Settings first.")
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.amberText)
             }
         }
-        .padding(18).frame(width: 440)
+        .frame(minWidth: 440, idealWidth: 440, minHeight: 240)
     }
 
     private func start() {

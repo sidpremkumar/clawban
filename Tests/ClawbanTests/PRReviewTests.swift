@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import Clawban
 
@@ -628,5 +630,200 @@ final class PRQueueRowFlagTests: XCTestCase {
         XCTAssertEqual(PRTimeAgo.short(now.addingTimeInterval(-300), now: now), "5m ago")
         XCTAssertEqual(PRTimeAgo.short(now.addingTimeInterval(-7200), now: now), "2h ago")
         XCTAssertEqual(PRTimeAgo.short(now.addingTimeInterval(-3 * 86400), now: now), "3d ago")
+    }
+
+    func testCompactAgo() {
+        let now = Date()
+        XCTAssertEqual(PRTimeAgo.compact(now.addingTimeInterval(-20), now: now), "now")
+        XCTAssertEqual(PRTimeAgo.compact(now.addingTimeInterval(-300), now: now), "5m")
+        XCTAssertEqual(PRTimeAgo.compact(now.addingTimeInterval(-7200), now: now), "2h")
+        XCTAssertEqual(PRTimeAgo.compact(now.addingTimeInterval(-3 * 86400), now: now), "3d")
+    }
+
+    func testPrimaryCTAResolution() {
+        func detail(
+            state: String = "OPEN",
+            decision: String? = "REVIEW_REQUIRED",
+            mergeable: String = "MERGEABLE",
+            mergeState: String = "CLEAN",
+            checks: [PRCheck] = []
+        ) -> PRDetail {
+            let summary = PRSummary(
+                key: PRKey(repo: "o/r", number: 12),
+                title: "Refactor",
+                author: PRPerson(login: "alice", avatarURL: nil),
+                state: state,
+                isDraft: false,
+                reviewDecision: decision,
+                ci: nil,
+                additions: 10,
+                deletions: 4,
+                changedFiles: 2,
+                comments: 0,
+                updatedAt: nil
+            )
+            return PRDetail(
+                nodeID: "PR_12",
+                summary: summary,
+                body: "",
+                bodyHTML: "",
+                baseRef: "main",
+                headRef: "feat",
+                headSHA: "abc",
+                mergeable: mergeable,
+                mergeState: mergeState,
+                canMergeAsAdmin: true,
+                labels: [],
+                reviewers: [],
+                timeline: [],
+                threads: [],
+                checks: checks,
+                viewer: "me"
+            )
+        }
+
+        let passing = [PRCheck(id: "1", name: "test", source: "Check", outcome: .passed, url: nil, required: true, duration: 10)]
+        let failing = [PRCheck(id: "2", name: "lint", source: "Check", outcome: .failed, url: nil, required: true, duration: 5)]
+
+        // Closed/merged PRs have no primary CTA.
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(state: "MERGED", decision: "APPROVED"), reviewFormOpen: false, pendingDraftCount: 0), .none)
+        // Open review form or pending drafts ALWAYS promote Submit Review as sole primary CTA, even when approved and mergeable.
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "APPROVED", checks: passing), reviewFormOpen: true, pendingDraftCount: 0), .submitReview)
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "APPROVED", checks: passing), reviewFormOpen: false, pendingDraftCount: 2), .submitReview)
+        // Approved + passing + mergeable -> Merge is primary.
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "APPROVED", checks: passing), reviewFormOpen: false, pendingDraftCount: 0), .merge)
+        // Approved but failing CI or blocked/conflicting -> Review stays primary.
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "APPROVED", checks: failing), reviewFormOpen: false, pendingDraftCount: 0), .review)
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "APPROVED", mergeState: "BLOCKED", checks: passing), reviewFormOpen: false, pendingDraftCount: 0), .review)
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "APPROVED", mergeable: "CONFLICTING", checks: passing), reviewFormOpen: false, pendingDraftCount: 0), .review)
+        // Unapproved open PR -> Review is primary.
+        XCTAssertEqual(PRReviewPrimaryCTA.resolve(detail: detail(decision: "REVIEW_REQUIRED", checks: passing), reviewFormOpen: false, pendingDraftCount: 0), .review)
+    }
+
+    func testReviewerCountsAndPRStateMapping() {
+        let states = [
+            PRReviewerState(person: PRPerson(login: "a", avatarURL: nil), state: "APPROVED"),
+            PRReviewerState(person: PRPerson(login: "b", avatarURL: nil), state: "CHANGES_REQUESTED"),
+            PRReviewerState(person: PRPerson(login: "c", avatarURL: nil), state: "REQUESTED"),
+            PRReviewerState(person: PRPerson(login: "d", avatarURL: nil), state: "REQUESTED"),
+            PRReviewerState(person: PRPerson(login: "e", avatarURL: nil), state: "COMMENTED"),
+        ]
+        let counts = PRReviewerCounts.of(states)
+        XCTAssertEqual(counts, PRReviewerCounts(approved: 1, changesRequested: 1, requested: 2, commented: 1))
+        XCTAssertEqual(counts.total, 5)
+
+        func summary(_ state: String, draft: Bool = false) -> PRSummary {
+            PRSummary(key: PRKey(repo: "o/r", number: 1), title: "t", state: state, isDraft: draft,
+                      additions: 0, deletions: 0, changedFiles: 0, comments: 0)
+        }
+        XCTAssertEqual(PRStyle.prState(summary("OPEN")), .open)
+        XCTAssertEqual(PRStyle.prState(summary("OPEN", draft: true)), .draft)
+        XCTAssertEqual(PRStyle.prState(summary("MERGED")), .merged)
+        XCTAssertEqual(PRStyle.prState(summary("CLOSED")), .closed)
+    }
+
+    @MainActor
+    func testLabelColorMeetsWCAGContrastInDarkAndLightPalettes() throws {
+        let darkPurple = try XCTUnwrap(ThemeColor.parse("#5319e7"))
+        let brightYellow = try XCTUnwrap(ThemeColor.parse("#fbca04"))
+        let darkCanvas = ThemeColor(r: 0.11, g: 0.10, b: 0.15)
+        let lightCanvas = ThemeColor(r: 0.98, g: 0.98, b: 0.99)
+
+        let liftedDark = darkPurple.ensuringContrast(against: darkCanvas, minRatio: 4.5, toward: .white)
+        XCTAssertGreaterThanOrEqual(liftedDark.contrastRatio(against: darkCanvas), 4.45)
+
+        let darkenedLight = brightYellow.ensuringContrast(against: lightCanvas, minRatio: 4.5, toward: .black)
+        XCTAssertGreaterThanOrEqual(darkenedLight.contrastRatio(against: lightCanvas), 4.45)
+
+        // Exercise PRStyle.color(hex:) with and without leading '#'.
+        _ = PRStyle.color(hex: "fbca04")
+        _ = PRStyle.color(hex: "#5319e7")
+    }
+}
+
+@MainActor
+final class PRReviewWorkspaceLayoutTests: XCTestCase {
+    private var dir: URL!
+    private var windows: [NSWindow] = []
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("pr-review-layout-\(UUID())")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() {
+        for w in windows {
+            w.orderOut(nil)
+            w.contentView = nil
+        }
+        windows.removeAll()
+        try? FileManager.default.removeItem(at: dir)
+        super.tearDown()
+    }
+
+    private func spin(_ seconds: TimeInterval) {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end { RunLoop.main.run(mode: .default, before: end) }
+    }
+
+    func testPRReviewBoardViewMountsAndLaysOutCleanly() async throws {
+        let iso = ISO8601DateFormatter()
+        let now = iso.string(from: Date().addingTimeInterval(-120))
+        let queueJSON = """
+        {"data":{"viewer":{"login":"tanner"},"search":{"nodes":[
+          {"number":214,"title":"S5: PR Review workspace","url":"https://github.com/sidpremkumar/clawban/pull/214","state":"OPEN","isDraft":false,"merged":false,"reviewDecision":"REVIEW_REQUIRED","additions":184,"deletions":62,"changedFiles":2,"updatedAt":"\(now)","author":{"login":"sidpremkumar"},"repository":{"nameWithOwner":"sidpremkumar/clawban"},"comments":{"totalCount":1},"labels":{"nodes":[{"name":"ui","color":"0e8a16"},{"name":"design-system","color":"5319e7"}]},"reviewThreads":{"nodes":[]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"FAILURE"}}}]}}
+        ]}}}
+        """
+        let detailJSON = """
+        {"data":{"viewer":{"login":"tanner"},"repository":{"pullRequest":{
+          "id":"PR_214","number":214,"title":"S5: PR Review workspace","url":"https://github.com/sidpremkumar/clawban/pull/214",
+          "body":"Compact 2-band header and 28pt collapsible CI strip.","bodyHTML":"",
+          "state":"OPEN","isDraft":false,"merged":false,"baseRefName":"main","headRefName":"feat/pr-review-workspace","headRefOid":"deadbeef01",
+          "additions":184,"deletions":62,"changedFiles":2,"reviewDecision":"REVIEW_REQUIRED","mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED",
+          "viewerCanMergeAsAdmin":true,"updatedAt":"\(now)",
+          "author":{"login":"sidpremkumar","avatarUrl":null},
+          "labels":{"nodes":[{"name":"ui","color":"0e8a16"}]},
+          "reviewRequests":{"nodes":[]},"comments":{"totalCount":0,"nodes":[]},"latestReviews":{"nodes":[]},"reviews":{"nodes":[]},"reviewThreads":{"nodes":[]},
+          "commits":{"nodes":[{"commit":{"oid":"deadbeef01","statusCheckRollup":{"state":"FAILURE","contexts":{"nodes":[
+            {"__typename":"CheckRun","name":"xcodebuild test","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":null,"startedAt":"2026-12-21T10:00:00Z","completedAt":"2026-12-21T10:01:00Z","isRequired":true}
+          ]}}}}]}
+        }}}}
+        """
+        let filesJSON = """
+        [{"filename":"Sources/Clawban/Views/PRDetailView.swift","status":"modified","additions":10,"deletions":4,"patch":"@@ -1,2 +1,2 @@\\n-old\\n+new"}]
+        """
+
+        let store = AppStore(fileURL: dir.appendingPathComponent("store.json"))
+        var board = Board(name: "Needs My Review", symbol: "eye", columns: Board.personalColumns())
+        var cfg = PRReviewConfig()
+        cfg.selected = PRKey(repo: "sidpremkumar/clawban", number: 214)
+        board.review = cfg
+        store.addBoardQuietly(board)
+        let agents = AgentMonitor(store: store)
+
+        let model = PRReviewModel.forBoard(board.id)
+        model.gh = { args, _ in
+            if args.contains(where: { $0.contains("/files") }) { return GHOutput(status: 0, stdout: filesJSON, stderr: "") }
+            if args.contains(where: { $0.contains("pullRequest(number:") }) { return GHOutput(status: 0, stdout: detailJSON, stderr: "") }
+            return GHOutput(status: 0, stdout: queueJSON, stderr: "")
+        }
+        await model.refreshQueue(config: cfg, force: true)
+        await model.loadDetail(PRKey(repo: "sidpremkumar/clawban", number: 214), force: true)
+        await model.loadFiles(PRKey(repo: "sidpremkumar/clawban", number: 214), force: true)
+
+        let view = PRReviewBoardView(board: board)
+            .environment(store)
+            .environment(agents)
+            .environment(ThemeStore.shared)
+
+        let window = NSWindow.forTest(NSRect(x: 40, y: 40, width: 1280, height: 780))
+        window.contentView = NSHostingView(rootView: view)
+        window.orderFrontRegardless()
+        windows.append(window)
+        try? await Task.sleep(for: .milliseconds(250))
+        spin(0.1)
+
+        XCTAssertNotNil(window.contentView)
+        XCTAssertEqual(model.detail(PRKey(repo: "sidpremkumar/clawban", number: 214))?.failing, 1)
     }
 }

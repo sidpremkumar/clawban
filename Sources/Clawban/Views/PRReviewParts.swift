@@ -44,16 +44,16 @@ struct PRRemoteImage: View {
                 Image(nsImage: image)
                     .resizable().scaledToFit()
                     .frame(maxWidth: min(image.size.width, 760), maxHeight: 460, alignment: .leading)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairline))
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.md))
+                    .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline))
                     .onTapGesture { zoomed = true }
                     .help("Click to zoom")
                     .accessibilityLabel(alt.isEmpty ? "Image" : alt)
             } else if failed {
                 Label(alt.isEmpty ? "Image didn't load" : alt, systemImage: "photo.badge.exclamationmark")
-                    .uiFont(.caption).foregroundStyle(Theme.textFaint)
+                    .dsFont(.meta).foregroundStyle(Theme.textFaint)
             } else {
-                RoundedRectangle(cornerRadius: 6).fill(Theme.card).frame(width: 220, height: 120)
+                RoundedRectangle(cornerRadius: DS.Radius.md).fill(Theme.card).frame(width: 220, height: 120)
                     .overlay(ProgressView().controlSize(.small))
             }
         }
@@ -77,22 +77,38 @@ struct PRZoomSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Text(title.isEmpty ? "Image" : title).uiFont(size: 13, weight: .semibold).lineLimit(1)
-                Spacer()
-                Button { scale = max(0.1, scale / 1.25) } label: { Image(systemName: "minus") }
-                Button { scale = 1 } label: { Text("\(Int(scale * 100))%").monospacedDigit().frame(minWidth: 44) }
-                Button { scale = min(8, scale * 1.25) } label: { Image(systemName: "plus") }
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+            WorkspaceHeader {
+                Text(title.isEmpty ? "Image" : title)
+                    .dsFont(.title)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+            } trailing: {
+                HStack(spacing: 6) {
+                    Button { scale = max(0.1, scale / 1.25) } label: { Image(systemName: "minus") }
+                        .buttonStyle(ActionButtonStyle(tier: .icon))
+                        .help("Zoom out")
+                    Button { scale = 1 } label: {
+                        Text("\(Int(scale * 100))%")
+                            .dsFont(.mono)
+                            .frame(minWidth: 40)
+                    }
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
+                    .help("Reset zoom")
+                    Button { scale = min(8, scale * 1.25) } label: { Image(systemName: "plus") }
+                        .buttonStyle(ActionButtonStyle(tier: .icon))
+                        .help("Zoom in")
+                    Button("Done") { dismiss() }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
+                        .keyboardShortcut(.cancelAction)
+                }
             }
-            .padding(10)
-            Divider()
             ScrollView([.horizontal, .vertical]) {
                 Image(nsImage: image)
                     .resizable()
                     .frame(width: image.size.width * scale, height: image.size.height * scale)
                     .padding(12)
             }
+            .background(Theme.canvas)
         }
         .frame(minWidth: 640, idealWidth: 900, minHeight: 480, idealHeight: 680)
     }
@@ -117,7 +133,7 @@ struct PRMarkdown: View {
     }
 }
 
-/// A pill: "Open", "Merged", a label.
+/// A tokenized compact pill (`DS.Radius.sm` 4pt, `DS.TypeRole.micro`): "Open", "Merged", a label.
 struct PRPill: View {
     var text: String
     var symbol: String?
@@ -125,24 +141,35 @@ struct PRPill: View {
     var filled = true
 
     var body: some View {
-        HStack(spacing: 4) {
-            if let symbol { Image(systemName: symbol).uiFont(size: 10, weight: .bold) }
-            Text(text).uiFont(size: 11, weight: .semibold)
+        HStack(spacing: 3) {
+            if let symbol { Image(systemName: symbol).dsFont(.micro, weight: .bold) }
+            Text(text).dsFont(.micro)
         }
+        .lineLimit(1)
+        .fixedSize()
         .foregroundStyle(filled ? Theme.onColor(tint) : tint)
-        .padding(.horizontal, 8).padding(.vertical, 3)
-        .background(Capsule().fill(filled ? tint : tint.opacity(0.14)))
+        .padding(.horizontal, 6).padding(.vertical, 2)
+        .background(
+            filled ? tint : tint.opacity(Theme.isDark ? 0.14 : 0.12),
+            in: RoundedRectangle(cornerRadius: DS.Radius.sm)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.sm)
+                .strokeBorder(filled ? .clear : tint.opacity(0.28), lineWidth: 0.5)
+        )
     }
 }
 
 enum PRStyle {
+    /// Maps a `PRSummary` onto the shared `PRState` enum so views reuse `PRStateIcon` and `Theme.prColor`.
+    static func prState(_ pr: PRSummary) -> PRState {
+        if pr.state == "MERGED" { return .merged }
+        if pr.state == "CLOSED" { return .closed }
+        return pr.isDraft ? .draft : .open
+    }
+
     @MainActor static func stateColor(_ pr: PRSummary) -> Color {
-        if pr.isDraft && pr.state == "OPEN" { return Theme.textDim }
-        switch pr.state {
-        case "MERGED": return Theme.purple
-        case "CLOSED": return Theme.red
-        default: return Theme.green
-        }
+        Theme.prColor(prState(pr))
     }
 
     static func stateText(_ pr: PRSummary) -> String {
@@ -150,17 +177,11 @@ enum PRStyle {
         return pr.state.prefix(1) + pr.state.dropFirst().lowercased()
     }
 
-    static func stateSymbol(_ pr: PRSummary) -> String {
-        if pr.state == "MERGED" { return "arrow.triangle.merge" }
-        if pr.state == "CLOSED" { return "xmark.circle" }
-        return pr.isDraft ? "pencil.circle" : "arrow.triangle.pull"
-    }
-
     @MainActor static func ciColor(_ state: String?) -> Color {
         switch state {
         case "SUCCESS": return Theme.green
-        case "FAILURE", "ERROR": return Theme.red
-        case "PENDING", "EXPECTED": return Theme.amber
+        case "FAILURE", "ERROR": return Theme.redText
+        case "PENDING", "EXPECTED": return Theme.amberText
         default: return Theme.textFaint
         }
     }
@@ -168,8 +189,8 @@ enum PRStyle {
     @MainActor static func outcomeColor(_ o: PRCheck.Outcome) -> Color {
         switch o {
         case .passed: return Theme.green
-        case .failed: return Theme.red
-        case .pending: return Theme.amber
+        case .failed: return Theme.redText
+        case .pending: return Theme.amberText
         case .skipped: return Theme.textFaint
         }
     }
@@ -195,7 +216,7 @@ enum PRStyle {
     @MainActor static func reviewColor(_ state: String) -> Color {
         switch state {
         case "APPROVED": return Theme.green
-        case "CHANGES_REQUESTED": return Theme.red
+        case "CHANGES_REQUESTED": return Theme.redText
         default: return Theme.textDim
         }
     }
@@ -213,9 +234,14 @@ enum PRStyle {
         return s >= 60 ? "\(s / 60)m \(s % 60)s" : "\(s)s"
     }
 
-    static func color(hex: String) -> Color {
-        let v = UInt32(hex, radix: 16) ?? 0x888888
-        return Color(red: Double((v >> 16) & 0xff) / 255, green: Double((v >> 8) & 0xff) / 255, blue: Double(v & 0xff) / 255)
+    @MainActor static func color(hex: String) -> Color {
+        let raw = hex.hasPrefix("#") ? hex : "#\(hex)"
+        let parsed = ThemeColor.parse(raw) ?? ThemeColor(r: 0.53, g: 0.53, b: 0.53)
+        return parsed.ensuringContrast(
+            against: Theme.palette.canvasColor,
+            minRatio: 4.5,
+            toward: Theme.isDark ? .white : .black
+        ).color
     }
 }
 

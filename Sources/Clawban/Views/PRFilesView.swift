@@ -72,12 +72,18 @@ struct PRFilesView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let e = model.fileErrors[key.id] {
                 VStack(spacing: 8) {
-                    Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber)
+                    Label(e, systemImage: "exclamationmark.triangle.fill")
+                        .dsFont(.body)
+                        .foregroundStyle(Theme.amberText)
                     Button("Try Again") { Task { await model.loadFiles(key, force: true) } }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Text("No changed files").foregroundStyle(Theme.textFaint).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text("No changed files")
+                    .dsFont(.body)
+                    .foregroundStyle(Theme.textFaint)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -110,29 +116,56 @@ struct PRFilesView: View {
         let threadsByPath = Dictionary(grouping: detail.threads, by: \.path)
         return VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: "line.3.horizontal.decrease").foregroundStyle(Theme.textFaint)
-                TextField("Filter files", text: $filter).textFieldStyle(.plain)
-                if model.loadingFiles.contains(key.id) { ProgressView().controlSize(.mini) }
-                Button { Task { await model.loadFiles(key, force: true) } } label: { Image(systemName: "arrow.clockwise") }
-                    .buttonStyle(.borderless).help("Read the files again")
+                HStack(spacing: 5) {
+                    Image(systemName: "line.3.horizontal.decrease")
+                        .dsFont(.micro)
+                        .foregroundStyle(Theme.textFaint)
+                    TextField("Filter files", text: $filter)
+                        .textFieldStyle(.plain)
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.text)
+                    if !filter.isEmpty {
+                        Button { filter = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .dsFont(.micro)
+                                .foregroundStyle(Theme.textFaint)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4.5)
+                .background(Theme.canvas, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
+
+                if model.loadingFiles.contains(key.id) {
+                    Spinner(color: Theme.textDim, size: 10)
+                }
+                Button { Task { await model.loadFiles(key, force: true) } } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(ActionButtonStyle(tier: .icon))
+                .help("Read the files again")
             }
-            .uiFont(.callout)
-            .padding(.horizontal, 10).padding(.vertical, 8)
-            HStack {
-                Text("\(files.count) files").foregroundStyle(Theme.textDim)
-                Text("\(viewed.intersection(Set(files.map(\.path))).count) viewed").foregroundStyle(Theme.textFaint)
+            .padding(.horizontal, 8).padding(.vertical, 7)
+
+            HStack(spacing: 6) {
+                Text(verbatim: "\(files.count) files").foregroundStyle(Theme.textDim)
+                Text(verbatim: "\(viewed.intersection(Set(files.map(\.path))).count) viewed").foregroundStyle(Theme.textFaint)
                 Spacer()
-                Text("+\(files.reduce(0) { $0 + $1.additions })").foregroundStyle(Theme.green)
-                Text("−\(files.reduce(0) { $0 + $1.deletions })").foregroundStyle(Theme.red)
+                Text(verbatim: "+\(files.reduce(0) { $0 + $1.additions })").foregroundStyle(Theme.green)
+                Text(verbatim: "−\(files.reduce(0) { $0 + $1.deletions })").foregroundStyle(Theme.redText)
             }
-            .uiFont(size: 11).padding(.horizontal, 12).padding(.bottom, 6)
+            .dsFont(.mono)
+            .padding(.horizontal, 10).padding(.bottom, 6)
+
             Rectangle().fill(Theme.hairline).frame(height: 1)
             if model.filesTruncated.contains(key.id) {
                 Label("Showing the first 500 files only.", systemImage: "exclamationmark.triangle")
-                    .uiFont(.caption).foregroundStyle(Theme.amber).padding(8)
+                    .dsFont(.meta).foregroundStyle(Theme.amberText).padding(8)
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 1) {
                     ForEach(rows, id: \.node.id) { row in
                         PRFileTreeRow(
                             board: board, node: row.node, depth: row.depth,
@@ -223,30 +256,56 @@ private struct PRFileTreeRow: View {
     var body: some View {
         HStack(spacing: 5) {
             if let f = node.file {
-                Image(systemName: "doc.text").foregroundStyle(Theme.textFaint).frame(width: 14)
-                Text(node.name).lineLimit(1).truncationMode(.middle)
+                Image(systemName: "doc.text")
+                    .dsFont(.micro)
+                    .foregroundStyle(Theme.textFaint)
+                    .frame(width: 14)
+                Text(node.name)
+                    .dsFont(.meta, weight: isSelected ? .semibold : .medium)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                     .foregroundStyle(isViewed ? Theme.textFaint : Theme.text)
                 Spacer(minLength: 4)
                 if threads > 0 {
-                    Label("\(threads)", systemImage: "text.bubble.fill").labelStyle(.titleAndIcon)
-                        .foregroundStyle(Theme.accent).uiFont(size: 10)
+                    Label("\(threads)", systemImage: "text.bubble.fill")
+                        .labelStyle(.titleAndIcon)
+                        .foregroundStyle(Theme.accent)
+                        .dsFont(.mono)
                 }
-                if isViewed { Image(systemName: "checkmark").uiFont(size: 9, weight: .bold).foregroundStyle(Theme.green) }
-                Text(f.statusLetter).uiFont(size: 10, weight: .bold)
-                    .foregroundStyle(f.status == "added" ? Theme.green : f.status == "removed" ? Theme.red : Theme.textFaint)
+                if isViewed {
+                    Image(systemName: "checkmark")
+                        .dsFont(.micro, weight: .bold)
+                        .foregroundStyle(Theme.green)
+                }
+                Text(f.statusLetter)
+                    .dsFont(.mono, weight: .semibold)
+                    .foregroundStyle(f.status == "added" ? Theme.green : f.status == "removed" ? Theme.redText : Theme.textFaint)
                     .frame(width: 12)
             } else {
-                Image(systemName: isFolded ? "chevron.right" : "chevron.down").uiFont(size: 9, weight: .bold)
-                    .foregroundStyle(Theme.textFaint).frame(width: 14)
-                Image(systemName: "folder.fill").foregroundStyle(Theme.textFaint)
-                Text(node.name).lineLimit(1).truncationMode(.head).foregroundStyle(Theme.textDim)
+                Image(systemName: isFolded ? "chevron.right" : "chevron.down")
+                    .dsFont(.micro, weight: .bold)
+                    .foregroundStyle(Theme.textFaint)
+                    .frame(width: 14)
+                Image(systemName: "folder.fill")
+                    .dsFont(.micro)
+                    .foregroundStyle(Theme.textFaint)
+                Text(node.name)
+                    .dsFont(.meta)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+                    .foregroundStyle(Theme.textDim)
                 Spacer(minLength: 4)
                 if let c = folderViewed, c.total > 0 {
                     let all = c.viewed == c.total
-                    if c.viewed > 0 && !all { Text("\(c.viewed)/\(c.total)").uiFont(size: 10).foregroundStyle(Theme.textFaint) }
+                    if c.viewed > 0 && !all {
+                        Text(verbatim: "\(c.viewed)/\(c.total)")
+                            .dsFont(.mono)
+                            .foregroundStyle(Theme.textFaint)
+                    }
                     if all || c.viewed > 0 || hovering {
                         Button(action: toggleFolderViewed) {
                             Image(systemName: all ? "checkmark.circle.fill" : "circle")
+                                .dsFont(.micro)
                                 .foregroundStyle(all ? Theme.green : Theme.textFaint)
                         }
                         .buttonStyle(.plain)
@@ -255,12 +314,16 @@ private struct PRFileTreeRow: View {
                 }
             }
         }
-        .uiFont(size: 12)
-        .padding(.leading, CGFloat(depth) * 12 + 8).padding(.trailing, 8).padding(.vertical, 3)
-        .background(RoundedRectangle(cornerRadius: 5).fill(isSelected ? Theme.sidebarRowSelected : hovering ? Theme.sidebarRowHover : .clear))
+        .padding(.leading, CGFloat(depth) * 12 + 8).padding(.trailing, 8).padding(.vertical, 3.5)
+        .background(isSelected ? Theme.selectionFill : hovering ? Theme.ink.opacity(0.05) : .clear,
+                    in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.sm)
+                .strokeBorder(isSelected ? Theme.selectionBorder : .clear, lineWidth: 1)
+        )
         .padding(.horizontal, 4)
         .contentShape(Rectangle())
-        .modifier(MateMentionHint(active: true, cornerRadius: 5))
+        .modifier(MateMentionHint(active: true, cornerRadius: DS.Radius.sm))
         .onHover { hovering = $0 }
         .onTapGesture {
             if PRMention.ifCommandHeld(PRReviewChat.fileReference(node.id), board: board, store: store) { return }
@@ -318,8 +381,8 @@ private struct PRFileDiffView: View {
             }
         }
         .background(Theme.canvas)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.hairlineStrong))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.hairlineStrong))
         .task(id: "\(file.path)\(file.patch?.count ?? 0)\(isOpen)") {
             guard isOpen else { return }
             if lines.isEmpty || file.patch?.count != nil {
@@ -356,12 +419,15 @@ private struct PRFileDiffView: View {
             HStack(spacing: 10) {
                 Image(systemName: "doc.badge.ellipsis").foregroundStyle(Theme.textFaint)
                 Text(file.additions + file.deletions == 0 ? "No content changes (renamed or mode change)."
-                     : "GitHub doesn't show this diff (binary, or too large).").foregroundStyle(Theme.textDim)
+                     : "GitHub doesn't show this diff (binary, or too large).")
+                    .dsFont(.body)
+                    .foregroundStyle(Theme.textDim)
                 Button("Open on GitHub") {
                     if let u = URL(string: "\(key.url)/files") { NSWorkspace.shared.open(u) }
                 }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
             }
-            .uiFont(.callout).padding(14)
+            .padding(14)
         } else {
             // Looked up once per render, not once per row (a row searched every thread and draft before).
             let threadsAt = Dictionary(grouping: threads.filter { $0.line != nil }, by: { "\($0.side)\($0.line ?? 0)" })
@@ -403,6 +469,7 @@ private struct PRFileDiffView: View {
                 }
                 if lines.count > limit {
                     Button("Show \(min(Self.step, lines.count - limit)) more lines (\(lines.count - limit) hidden)") { limit += Self.step }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                         .padding(12)
                 }
             }
@@ -432,30 +499,56 @@ private struct PRFileDiffView: View {
 
     private var header: some View {
         HStack(spacing: 8) {
-            Image(systemName: "chevron.right").uiFont(size: 10, weight: .bold).foregroundStyle(Theme.textFaint)
-                .rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 12)
-            Text(file.path).font(.system(size: 12.5, weight: .semibold, design: .monospaced)).lineLimit(1).truncationMode(.head)
+            Image(systemName: "chevron.right")
+                .dsFont(.micro, weight: .bold)
+                .foregroundStyle(Theme.textFaint)
+                .rotationEffect(.degrees(isOpen ? 90 : 0))
+                .frame(width: 12)
+            Text(file.path)
+                .dsFont(.mono, weight: .semibold)
+                .lineLimit(1)
+                .truncationMode(.head)
                 .foregroundStyle(isViewed ? Theme.textDim : Theme.text)
                 .textSelection(.enabled)
-            if let old = file.previousPath { Text("← \(old)").uiFont(.caption).foregroundStyle(Theme.textFaint).lineLimit(1) }
-            Text("+\(file.additions)").foregroundStyle(Theme.green)
-            Text("−\(file.deletions)").foregroundStyle(Theme.red)
-            if !threads.isEmpty {
-                Label("\(threads.count)", systemImage: "text.bubble.fill").labelStyle(.titleAndIcon).foregroundStyle(Theme.accent)
+            if let old = file.previousPath {
+                Text("← \(old)")
+                    .dsFont(.mono)
+                    .foregroundStyle(Theme.textFaint)
+                    .lineLimit(1)
             }
-            Spacer()
-            Button { step(-1) } label: { Image(systemName: "chevron.up") }.help("Previous file")
-            Button { step(1) } label: { Image(systemName: "chevron.down") }.help("Next file")
-            Button {
-                PRMention.send(PRReviewChat.fileReference(file.path), board: board, store: store)
-            } label: { Image(systemName: "at") }.help("Mention this file in the chat")
-            Toggle(isOn: Binding(get: { isViewed }, set: { _ in toggleViewed() })) { Text("Viewed") }
-                .toggleStyle(.checkbox)
-                .help("Mark as viewed, which folds the file")
+            HStack(spacing: 4) {
+                Text(verbatim: "+\(file.additions)").foregroundStyle(Theme.green)
+                Text(verbatim: "−\(file.deletions)").foregroundStyle(Theme.redText)
+            }
+            .dsFont(.mono)
+            .fixedSize()
+            if !threads.isEmpty {
+                Label("\(threads.count)", systemImage: "text.bubble.fill")
+                    .labelStyle(.titleAndIcon)
+                    .dsFont(.mono)
+                    .foregroundStyle(Theme.accent)
+            }
+            Spacer(minLength: 4)
+            HStack(spacing: 2) {
+                Button { step(-1) } label: { Image(systemName: "chevron.up") }
+                    .buttonStyle(ActionButtonStyle(tier: .icon))
+                    .help("Previous file")
+                Button { step(1) } label: { Image(systemName: "chevron.down") }
+                    .buttonStyle(ActionButtonStyle(tier: .icon))
+                    .help("Next file")
+                Button {
+                    PRMention.send(PRReviewChat.fileReference(file.path), board: board, store: store)
+                } label: { Image(systemName: "at") }
+                    .buttonStyle(ActionButtonStyle(tier: .icon))
+                    .help("Mention this file in the chat")
+            }
+            Toggle(isOn: Binding(get: { isViewed }, set: { _ in toggleViewed() })) {
+                Text("Viewed").dsFont(.meta).foregroundStyle(Theme.textDim)
+            }
+            .toggleStyle(.checkbox)
+            .help("Mark as viewed, which folds the file")
         }
-        .uiFont(size: 12)
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.horizontal, 10).padding(.vertical, 6)
         .background(Theme.column)
         .contentShape(Rectangle())
         .onTapGesture {
@@ -529,17 +622,26 @@ private struct PRDraftRow: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "text.bubble.fill").foregroundStyle(Theme.amber)
+            Image(systemName: "text.bubble.fill")
+                .dsFont(.meta)
+                .foregroundStyle(Theme.amberText)
+                .padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Pending — sent with your review").uiFont(.caption).foregroundStyle(Theme.amber)
-                Text(draft.body).uiFont(.callout)
+                Text("Pending — sent with your review")
+                    .dsFont(.micro)
+                    .foregroundStyle(Theme.amberText)
+                Text(draft.body)
+                    .dsFont(.body)
+                    .foregroundStyle(Theme.text)
             }
             Spacer()
-            Button(action: remove) { Image(systemName: "trash") }.buttonStyle(.borderless)
+            Button(action: remove) { Image(systemName: "trash") }
+                .buttonStyle(ActionButtonStyle(tier: .icon))
+                .help("Remove pending comment")
         }
         .padding(8)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Theme.amber.opacity(0.08)))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.amber.opacity(0.4)))
+        .background(Theme.amber.opacity(0.08), in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.amber.opacity(0.4)))
     }
 }
 
@@ -555,29 +657,48 @@ private struct PRLineComposer: View {
     @FocusState private var focused: Bool
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(selection.lo == selection.hi ? "Comment on line \(selection.hi)" : "Comment on lines \(selection.lo)–\(selection.hi)")
-                .uiFont(size: 12, weight: .semibold)
+                .dsFont(.meta, weight: .semibold)
+                .foregroundStyle(Theme.text)
             TextEditor(text: $text)
-                .font(.system(size: 13)).frame(height: 76).scrollContentBackground(.hidden)
-                .padding(6).background(RoundedRectangle(cornerRadius: 6).fill(Theme.card))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.accent.opacity(0.6)))
+                .dsFont(.body)
+                .frame(height: 76)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(focused ? Theme.focusRing : Theme.hairlineStrong))
                 .focused($focused)
-            HStack {
-                if let error { Text(error).uiFont(.caption).foregroundStyle(Theme.red).lineLimit(2) }
+            HStack(spacing: 6) {
+                if let error {
+                    Text(error)
+                        .dsFont(.meta)
+                        .foregroundStyle(Theme.redText)
+                        .lineLimit(2)
+                }
                 Spacer()
                 Button("Cancel", action: cancel)
-                Button("Add to Review") { queue(text) }.disabled(trimmed.isEmpty)
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
+                Button("Add to Review") { queue(text) }
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
+                    .disabled(trimmed.isEmpty)
                 Button {
                     posting = true
                     Task { _ = await post(text); posting = false }
-                } label: { posting ? AnyView(ProgressView().controlSize(.mini)) : AnyView(Text("Comment Now")) }
-                .buttonStyle(.borderedProminent).disabled(trimmed.isEmpty || posting)
+                } label: {
+                    if posting {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text("Comment Now")
+                    }
+                }
+                .buttonStyle(ActionButtonStyle(tier: .primary))
+                .disabled(trimmed.isEmpty || posting)
             }
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 8).fill(Theme.column))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.cardBorder))
+        .background(Theme.column, in: RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.cardBorder))
         .onAppear { focused = true }
     }
 
@@ -602,24 +723,36 @@ struct PRThreadView: View {
             if thread.resolved, !showResolved {
                 Button { showResolved = true } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.green)
+                        Image(systemName: "checkmark.circle.fill")
+                            .dsFont(.meta)
+                            .foregroundStyle(Theme.green)
                         Text("Resolved thread · \(thread.comments.first?.author?.login ?? "") · \(thread.comments.count) comment\(thread.comments.count == 1 ? "" : "s")")
+                            .dsFont(.meta)
                             .foregroundStyle(Theme.textDim)
                         Spacer()
-                        Text("Show").foregroundStyle(Theme.accent)
+                        Text("Show")
+                            .dsFont(.meta, weight: .semibold)
+                            .foregroundStyle(Theme.accent)
                     }
-                    .uiFont(.caption).padding(8)
+                    .padding(8)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             } else {
                 ForEach(Array(thread.comments.enumerated()), id: \.element.id) { i, c in
                     HStack(alignment: .top, spacing: 8) {
-                        PRAvatar(person: c.author, size: 24)
+                        PRAvatar(person: c.author, size: 22)
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
-                                Text(c.author?.login ?? "ghost").uiFont(size: 12.5, weight: .semibold)
-                                Text(PRStyle.ago(c.date)).uiFont(.caption).foregroundStyle(Theme.textFaint)
-                                if i == 0, thread.outdated { PRPill(text: "outdated", symbol: nil, tint: Theme.textDim, filled: false) }
+                                Text(c.author?.login ?? "ghost")
+                                    .dsFont(.body, weight: .semibold)
+                                    .foregroundStyle(Theme.text)
+                                Text(PRStyle.ago(c.date))
+                                    .dsFont(.mono)
+                                    .foregroundStyle(Theme.textFaint)
+                                if i == 0, thread.outdated {
+                                    PRPill(text: "outdated", symbol: nil, tint: Theme.textDim, filled: false)
+                                }
                             }
                             PRMarkdown(markdown: c.body)
                         }
@@ -627,7 +760,7 @@ struct PRThreadView: View {
                     }
                     .padding(10)
                     .contentShape(Rectangle())
-                    .modifier(MateMentionHint(active: true, cornerRadius: 6))
+                    .modifier(MateMentionHint(active: true, cornerRadius: DS.Radius.md))
                     .onTapGesture {
                         _ = PRMention.ifCommandHeld(
                             PRReviewChat.commentReference(author: c.author?.login, path: thread.path, line: thread.line, body: c.body),
@@ -637,39 +770,44 @@ struct PRThreadView: View {
                 }
                 Rectangle().fill(Theme.hairline).frame(height: 1)
                 if replying {
-                    VStack(alignment: .leading, spacing: 6) {
+                    VStack(alignment: .leading, spacing: 8) {
                         TextEditor(text: $reply)
-                            .font(.system(size: 13)).frame(height: 64).scrollContentBackground(.hidden)
-                            .padding(6).background(RoundedRectangle(cornerRadius: 6).fill(Theme.card))
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong))
-                        HStack {
+                            .dsFont(.body)
+                            .frame(height: 64)
+                            .scrollContentBackground(.hidden)
+                            .padding(6)
+                            .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong))
+                        HStack(spacing: 6) {
                             Spacer()
                             Button("Cancel") { replying = false; reply = "" }
+                                .buttonStyle(ActionButtonStyle(tier: .secondary))
                             Button("Reply") {
                                 let text = reply
                                 Task { if await model.reply(key, threadID: thread.id, body: text) { reply = ""; replying = false } }
                             }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(ActionButtonStyle(tier: .primary))
                             .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isBusy(key))
                         }
                     }
                     .padding(10)
                 } else {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 6) {
                         Button("Reply") { replying = true }
+                            .buttonStyle(ActionButtonStyle(tier: .secondary))
                         Button(thread.resolved ? "Reopen" : "Resolve conversation") {
                             Task { await model.setResolved(key, threadID: thread.id, resolved: !thread.resolved) }
                         }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                         .disabled(model.isBusy(key))
                         Spacer()
                     }
-                    .buttonStyle(.borderless).uiFont(size: 12)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
                 }
             }
         }
         .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(thread.resolved ? Theme.cardBorder : Theme.accent.opacity(0.5)))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(thread.resolved ? Theme.cardBorder : Theme.selectionBorder))
     }
 }

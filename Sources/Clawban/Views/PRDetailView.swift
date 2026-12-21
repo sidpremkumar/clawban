@@ -1,13 +1,42 @@
 import SwiftUI
 
-/// One PR: its header and CI, the Conversation and Files tabs, and the review bar.
+/// Determines the single filled primary CTA in `PRReviewBar` so no two actions ever compete visually.
+enum PRReviewPrimaryCTA: Equatable {
+    case submitReview
+    case merge
+    case review
+    case none
+
+    static func isMergeBlocked(_ detail: PRDetail) -> Bool {
+        detail.mergeState == "BLOCKED" || detail.mergeState == "BEHIND" || detail.mergeState == "DIRTY"
+            || detail.mergeable == "CONFLICTING"
+    }
+
+    static func isReadyToMerge(_ detail: PRDetail) -> Bool {
+        detail.isOpen
+            && detail.summary.reviewDecision == "APPROVED"
+            && detail.failing == 0
+            && !isMergeBlocked(detail)
+    }
+
+    static func resolve(detail: PRDetail, reviewFormOpen: Bool, pendingDraftCount: Int) -> PRReviewPrimaryCTA {
+        guard detail.isOpen else { return .none }
+        if reviewFormOpen || pendingDraftCount > 0 { return .submitReview }
+        if isReadyToMerge(detail) { return .merge }
+        return .review
+    }
+}
+
+/// One PR: 2-band header + collapsible Maple CI/meta strip, Conversation/Files tabs, and single-CTA review bar.
 struct PRDetailView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.uiTextScale) private var textScale
     var board: Board
     var key: PRKey
     var model: PRReviewModel
     @State private var tab: Tab = .conversation
-    @State private var checksOpen: Bool?
+    @State private var stripOpen = false
+    @State private var copiedLink = false
 
     enum Tab: String { case conversation = "Conversation", files = "Files" }
 
@@ -16,7 +45,9 @@ struct PRDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let d = model.detail(key) {
-                header(d)
+                headerBandOne(d)
+                headerBandTwo(d)
+                mapleCIStrip(d)
                 Rectangle().fill(Theme.hairline).frame(height: 1)
                 switch tab {
                 case .conversation: PRConversationView(board: board, key: key, detail: d, model: model, showFiles: { tab = .files })
@@ -26,8 +57,11 @@ struct PRDetailView: View {
                 PRReviewBar(board: board, key: key, detail: d, model: model)
             } else if let e = model.detailErrors[key.id] {
                 VStack(spacing: 10) {
-                    Label(e, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.amber)
+                    Label(e, systemImage: "exclamationmark.triangle.fill")
+                        .dsFont(.body)
+                        .foregroundStyle(Theme.amberText)
                     Button("Try Again") { Task { await model.loadDetail(key, force: true) } }
+                        .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -53,103 +87,314 @@ struct PRDetailView: View {
         }
     }
 
-    // MARK: Header
+    // MARK: Band 1 (36pt WorkspaceHeader)
 
-    @ViewBuilder
-    private func header(_ d: PRDetail) -> some View {
+    private func headerBandOne(_ d: PRDetail) -> some View {
         let s = d.summary
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(s.title).uiFont(size: 17, weight: .semibold).lineLimit(2).textSelection(.enabled)
-                Text("#\(s.key.number)").uiFont(size: 15).foregroundStyle(Theme.textFaint)
-                Spacer(minLength: 8)
-                if model.loadingDetail.contains(key.id) { ProgressView().controlSize(.mini) }
+        return WorkspaceHeader {
+            HStack(spacing: 7) {
+                PRStateIcon(state: PRStyle.prState(s), size: 12)
+                Text(s.title)
+                    .dsFont(.title)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .textSelection(.enabled)
+                    .help(s.title)
+                Text(verbatim: "#\(s.key.number)")
+                    .dsFont(.mono, weight: .semibold)
+                    .foregroundStyle(Theme.textFaint)
+                    .fixedSize()
+            }
+        } trailing: {
+            HStack(spacing: 4) {
+                if model.loadingDetail.contains(key.id) {
+                    Spinner(color: Theme.textDim, size: 10)
+                        .padding(.trailing, 2)
+                }
                 Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(s.key.url, forType: .string)
-                } label: { Image(systemName: "link") }
-                    .help("Copy the link")
-                Button { if let u = URL(string: s.key.url) { NSWorkspace.shared.open(u) } } label: { Image(systemName: "arrow.up.forward.square") }
-                    .help("Open on GitHub")
+                    PRActions.copy(s.key.url)
+                    copiedLink = true
+                    Task { try? await Task.sleep(for: .seconds(1.2)); copiedLink = false }
+                } label: {
+                    Image(systemName: copiedLink ? "checkmark" : "link")
+                }
+                .buttonStyle(ActionButtonStyle(tier: .icon, tint: copiedLink ? Theme.green : nil))
+                .help("Copy the link")
+
+                Button {
+                    PRActions.openOnGitHub(s.key.url)
+                } label: {
+                    Image(systemName: "arrow.up.forward.square")
+                }
+                .buttonStyle(ActionButtonStyle(tier: .icon))
+                .help("Open on GitHub")
+
                 Button {
                     store.updateReview(board.id) { $0.chatHidden = $0.showsChat ? true : nil }
-                } label: { Image(systemName: "sidebar.right") }
-                    .help(config.showsChat ? "Hide the chat" : "Talk through this PR with T3")
-            }
-            .buttonStyle(.borderless)
-            HStack(spacing: 8) {
-                PRPill(text: PRStyle.stateText(s), symbol: PRStyle.stateSymbol(s), tint: PRStyle.stateColor(s))
-                PRAvatar(person: s.author, size: 20)
-                Text(s.author?.login ?? "unknown").uiFont(size: 12.5, weight: .semibold)
-                Text(d.headRef).lineLimit(1).truncationMode(.middle)
-                    .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.textDim)
-                    .padding(.horizontal, 6).padding(.vertical, 2).background(RoundedRectangle(cornerRadius: 4).fill(Theme.card))
-                Image(systemName: "arrow.right").uiFont(size: 10).foregroundStyle(Theme.textFaint)
-                Text(d.baseRef).lineLimit(1)
-                    .font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Theme.textDim)
-                    .padding(.horizontal, 6).padding(.vertical, 2).background(RoundedRectangle(cornerRadius: 4).fill(Theme.card))
-                Spacer(minLength: 0)
-                if s.reviewDecision == "APPROVED" { PRPill(text: "Approved", symbol: "checkmark", tint: Theme.green, filled: false) }
-                if s.reviewDecision == "CHANGES_REQUESTED" { PRPill(text: "Changes requested", symbol: "exclamationmark", tint: Theme.red, filled: false) }
-                Text(PRStyle.ago(s.updatedAt)).uiFont(.caption).foregroundStyle(Theme.textFaint)
-            }
-            if !d.labels.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(d.labels, id: \.name) { l in
-                        PRPill(text: l.name, symbol: nil, tint: PRStyle.color(hex: l.colorHex), filled: false)
-                    }
+                } label: {
+                    Image(systemName: "sidebar.right")
                 }
+                .buttonStyle(ActionButtonStyle(tier: .icon, isSelected: config.showsChat))
+                .help(config.showsChat ? "Hide the chat" : "Talk through this PR with T3")
             }
-            PRReviewersRow(key: s.key, detail: d, model: model)
-            checks(d)
-            Picker("", selection: $tab) {
-                Text("Conversation").tag(Tab.conversation)
-                Text("Files \(model.files(key).isEmpty ? "\(s.changedFiles)" : "\(model.files(key).count)")  +\(s.additions) −\(s.deletions)").tag(Tab.files)
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 380)
         }
-        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
     }
 
-    // MARK: CI
+    // MARK: Band 2 (Compact meta + Conversation | Files tab toggle)
 
-    @ViewBuilder
-    private func checks(_ d: PRDetail) -> some View {
-        if !d.checks.isEmpty {
-            let open = checksOpen ?? (d.failing > 0 || d.pendingChecks > 0)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Button { withAnimation(Theme.snappy) { checksOpen = !open } } label: {
+    private func headerBandTwo(_ d: PRDetail) -> some View {
+        let s = d.summary
+        let fileCount = model.files(key).isEmpty ? s.changedFiles : model.files(key).count
+        return VStack(spacing: 0) {
+            HStack(spacing: 7) {
+                PRPill(text: PRStyle.stateText(s), symbol: nil, tint: PRStyle.stateColor(s), filled: false)
+                PRAvatar(person: s.author, size: 16)
+                Text(s.author?.login ?? "unknown")
+                    .dsFont(.meta, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .fixedSize()
+                HStack(spacing: 4) {
+                    MonoBadge(text: d.headRef, truncationMode: .middle)
+                    Image(systemName: "arrow.right")
+                        .dsFont(.micro)
+                        .foregroundStyle(Theme.textFaint)
+                    MonoBadge(text: d.baseRef)
+                        .fixedSize()
+                }
+                if s.reviewDecision == "APPROVED" {
+                    PRPill(text: "Approved", symbol: "checkmark", tint: Theme.green, filled: false)
+                } else if s.reviewDecision == "CHANGES_REQUESTED" {
+                    PRPill(text: "Changes", symbol: "exclamationmark", tint: Theme.redText, filled: false)
+                }
+                let updated = PRStyle.ago(s.updatedAt)
+                if !updated.isEmpty {
+                    Text(updated)
+                        .dsFont(.mono)
+                        .foregroundStyle(Theme.textFaint)
+                        .fixedSize()
+                }
+                Spacer(minLength: 8)
+                tabToggle(fileCount: fileCount, additions: s.additions, deletions: s.deletions)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
+            .frame(minHeight: UIZoom.scaled(32, by: textScale))
+            .background(Theme.canvas)
+
+            Rectangle().fill(Theme.hairline).frame(height: 1)
+        }
+    }
+
+    private func tabToggle(fileCount: Int, additions: Int, deletions: Int) -> some View {
+        HStack(spacing: 2) {
+            tabSegment(isActive: tab == .conversation) {
+                tab = .conversation
+            } label: {
+                Text("Conversation")
+                    .dsFont(.meta, weight: tab == .conversation ? .semibold : .medium)
+                    .foregroundStyle(tab == .conversation ? Theme.text : Theme.textDim)
+            }
+
+            tabSegment(isActive: tab == .files) {
+                tab = .files
+            } label: {
+                HStack(spacing: 4) {
+                    Text("Files")
+                        .dsFont(.meta, weight: tab == .files ? .semibold : .medium)
+                        .foregroundStyle(tab == .files ? Theme.text : Theme.textDim)
+                    Text(verbatim: "\(fileCount)")
+                        .dsFont(.mono)
+                        .foregroundStyle(Theme.textFaint)
+                    Text(verbatim: "+\(additions)")
+                        .dsFont(.mono)
+                        .foregroundStyle(Theme.green)
+                    Text(verbatim: "−\(deletions)")
+                        .dsFont(.mono)
+                        .foregroundStyle(Theme.redText)
+                }
+            }
+        }
+        .padding(2)
+        .background(Theme.ink.opacity(Theme.isDark ? 0.05 : 0.04), in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
+        .fixedSize()
+    }
+
+    private func tabSegment<Label: View>(isActive: Bool, action: @escaping () -> Void, @ViewBuilder label: () -> Label) -> some View {
+        Button(action: action) {
+            label()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(isActive ? Theme.selectionFill : .clear, in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.Radius.sm)
+                        .strokeBorder(isActive ? Theme.selectionBorder : .clear, lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: DS.Radius.sm))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Collapsible Maple CI / Meta Strip (28pt default)
+
+    private func mapleCIStrip(_ d: PRDetail) -> some View {
+        let rev = PRReviewerCounts.of(d.reviewerStates)
+        return VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(Theme.snappy) { stripOpen.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        // CI summary
+                        HStack(spacing: 4) {
+                            Text("CI")
+                                .dsFont(.mono)
+                                .foregroundStyle(Theme.textFaint)
+                            if d.checks.isEmpty {
+                                Text("—")
+                                    .dsFont(.mono)
+                                    .foregroundStyle(Theme.textFaint)
+                            } else {
+                                if d.failing > 0 {
+                                    Text(verbatim: "✗\(d.failing)")
+                                        .dsFont(.mono, weight: .semibold)
+                                        .foregroundStyle(Theme.redText)
+                                }
+                                if d.pendingChecks > 0 {
+                                    Text(verbatim: "⋯\(d.pendingChecks)")
+                                        .dsFont(.mono, weight: .semibold)
+                                        .foregroundStyle(Theme.amberText)
+                                }
+                                if d.passed > 0 {
+                                    Text(verbatim: "✓\(d.passed)")
+                                        .dsFont(.mono)
+                                        .foregroundStyle(Theme.green)
+                                }
+                                if d.skipped > 0 && d.failing == 0 && d.pendingChecks == 0 && d.passed == 0 {
+                                    Text(verbatim: "−\(d.skipped)")
+                                        .dsFont(.mono)
+                                        .foregroundStyle(Theme.textFaint)
+                                }
+                            }
+                            Image(systemName: stripOpen ? "chevron.down" : "chevron.right")
+                                .dsFont(.micro, weight: .bold)
+                                .foregroundStyle(Theme.textFaint)
+                        }
+                        .fixedSize()
+
+                        Text("·")
+                            .dsFont(.mono)
+                            .foregroundStyle(Theme.textFaint)
+
+                        // Reviewer summary
+                        HStack(spacing: 4) {
+                            Text("Rev")
+                                .dsFont(.mono)
+                                .foregroundStyle(Theme.textFaint)
+                            if rev.total == 0 {
+                                Text("0")
+                                    .dsFont(.mono)
+                                    .foregroundStyle(Theme.textFaint)
+                            } else {
+                                if rev.approved > 0 {
+                                    Text(verbatim: "✓\(rev.approved)")
+                                        .dsFont(.mono, weight: .semibold)
+                                        .foregroundStyle(Theme.green)
+                                }
+                                if rev.changesRequested > 0 {
+                                    Text(verbatim: "!\(rev.changesRequested)")
+                                        .dsFont(.mono, weight: .semibold)
+                                        .foregroundStyle(Theme.redText)
+                                }
+                                if rev.requested > 0 {
+                                    Text(verbatim: "⋯\(rev.requested)")
+                                        .dsFont(.mono)
+                                        .foregroundStyle(Theme.amberText)
+                                }
+                                if rev.commented > 0 && rev.approved == 0 && rev.changesRequested == 0 && rev.requested == 0 {
+                                    Text(verbatim: "\(rev.commented)")
+                                        .dsFont(.mono)
+                                        .foregroundStyle(Theme.textDim)
+                                }
+                            }
+                        }
+                        .fixedSize()
+
+                        // Labels summary
+                        if !d.labels.isEmpty {
+                            Text("·")
+                                .dsFont(.mono)
+                                .foregroundStyle(Theme.textFaint)
+                            HStack(spacing: 4) {
+                                ForEach(d.labels.prefix(3), id: \.name) { l in
+                                    PRPill(text: l.name, symbol: nil, tint: PRStyle.color(hex: l.colorHex), filled: false)
+                                }
+                                if d.labels.count > 3 {
+                                    Text(verbatim: "+\(d.labels.count - 3)")
+                                        .dsFont(.mono)
+                                        .foregroundStyle(Theme.textFaint)
+                                }
+                            }
+                        }
+
+                        Spacer(minLength: 4)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(stripOpen ? "Collapse CI, reviewers and labels" : "Expand CI checks, reviewers and labels")
+
+                Button {
+                    Task { await model.loadDetail(key, force: true) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(ActionButtonStyle(tier: .icon))
+                .help("Read the checks again")
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: UIZoom.scaled(28, by: textScale))
+            .background(Theme.column.opacity(Theme.isDark ? 0.55 : 0.45))
+
+            if stripOpen {
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+                VStack(alignment: .leading, spacing: 8) {
+                    PRReviewersRow(key: d.summary.key, detail: d, model: model)
+                    if d.labels.count > 3 {
                         HStack(spacing: 5) {
-                            Image(systemName: open ? "chevron.down" : "chevron.right").uiFont(size: 9, weight: .bold)
-                            summary(d)
+                            Text("Labels")
+                                .dsFont(.micro)
+                                .foregroundStyle(Theme.textFaint)
+                            ForEach(d.labels, id: \.name) { l in
+                                PRPill(text: l.name, symbol: nil, tint: PRStyle.color(hex: l.colorHex), filled: false)
+                            }
+                            Spacer(minLength: 0)
                         }
                     }
-                    .buttonStyle(.plain)
-                    Spacer()
-                    Button { Task { await model.loadDetail(key, force: true) } } label: { Image(systemName: "arrow.clockwise") }
-                        .buttonStyle(.borderless).help("Read the checks again")
-                }
-                if open {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 1) {
-                            ForEach(sorted(d.checks)) { c in PRCheckRow(board: board, key: key, check: c, model: model) }
+                    if !d.checks.isEmpty {
+                        Rectangle().fill(Theme.hairline).frame(height: 1)
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 1) {
+                                ForEach(sorted(d.checks)) { c in
+                                    PRCheckRow(board: board, key: key, check: c, model: model)
+                                }
+                            }
                         }
+                        .frame(height: min(190, CGFloat(d.checks.count) * 26 + 4))
+                    } else {
+                        Text("No CI checks reported yet.")
+                            .dsFont(.meta)
+                            .foregroundStyle(Theme.textFaint)
                     }
-                    .frame(height: min(190, CGFloat(d.checks.count) * 23 + 4))
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(Theme.column.opacity(Theme.isDark ? 0.35 : 0.25))
             }
         }
-    }
-
-    private func summary(_ d: PRDetail) -> some View {
-        HStack(spacing: 4) {
-            if d.failing > 0 { Text("\(d.failing) failed").foregroundStyle(Theme.red) }
-            if d.pendingChecks > 0 { Text("\(d.pendingChecks) pending").foregroundStyle(Theme.amber) }
-            if d.passed > 0 { Text("\(d.passed) passed").foregroundStyle(Theme.green) }
-            if d.skipped > 0 { Text("\(d.skipped) skipped").foregroundStyle(Theme.textDim) }
-        }
-        .uiFont(size: 12, weight: .medium)
     }
 
     /// Failing first, then pending, passed, skipped.
@@ -176,21 +421,34 @@ private struct PRCheckRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: PRStyle.outcomeSymbol(check.outcome)).foregroundStyle(PRStyle.outcomeColor(check.outcome)).frame(width: 16)
-            Text(check.name).uiFont(size: 12.5).lineLimit(1)
-            Text(check.source).uiFont(size: 11).foregroundStyle(Theme.textFaint).lineLimit(1)
-            if check.required { PRPill(text: "required", symbol: nil, tint: Theme.textDim, filled: false) }
+            Image(systemName: PRStyle.outcomeSymbol(check.outcome))
+                .dsFont(.meta, weight: .semibold)
+                .foregroundStyle(PRStyle.outcomeColor(check.outcome))
+                .frame(width: 16)
+            Text(check.name)
+                .dsFont(.body)
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+            Text(check.source)
+                .dsFont(.meta)
+                .foregroundStyle(Theme.textFaint)
+                .lineLimit(1)
+            if check.required {
+                PRPill(text: "required", symbol: nil, tint: Theme.textDim, filled: false)
+            }
             Spacer()
             if hovering, check.outcome == .failed, check.url?.contains("/actions/runs/") == true {
                 Button("Rerun failed") { Task { await model.rerun(key, check: check) } }
-                    .buttonStyle(.borderless).uiFont(size: 11)
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
             }
-            Text(PRStyle.duration(check.duration)).uiFont(size: 11).foregroundStyle(Theme.textFaint).monospacedDigit()
+            Text(PRStyle.duration(check.duration))
+                .dsFont(.mono)
+                .foregroundStyle(Theme.textFaint)
         }
-        .padding(.vertical, 3).padding(.horizontal, 4)
-        .background(RoundedRectangle(cornerRadius: 4).fill(hovering ? Theme.cardHover : .clear))
+        .padding(.vertical, 3).padding(.horizontal, 6)
+        .background(hovering ? Theme.ink.opacity(0.05) : .clear, in: RoundedRectangle(cornerRadius: DS.Radius.sm))
         .contentShape(Rectangle())
-        .modifier(MateMentionHint(active: true, cornerRadius: 4))
+        .modifier(MateMentionHint(active: true, cornerRadius: DS.Radius.sm))
         .onHover { hovering = $0 }
         .onTapGesture {
             if PRMention.ifCommandHeld(PRReviewChat.checkReference(check), board: board, store: store) { return }
@@ -213,11 +471,11 @@ private struct PRConversationView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 // The description.
                 card(author: detail.summary.author, date: detail.summary.updatedAt, title: "opened this pull request") {
                     if detail.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Text("No description provided.").foregroundStyle(Theme.textFaint).uiFont(.callout)
+                        Text("No description provided.").foregroundStyle(Theme.textFaint).dsFont(.body)
                     } else {
                         PRMarkdown(markdown: detail.body, html: detail.bodyHTML)
                     }
@@ -230,9 +488,8 @@ private struct PRConversationView: View {
                     Button(action: showFiles) {
                         Label("\(detail.threads.count) review thread\(detail.threads.count == 1 ? "" : "s")"
                               + (open > 0 ? ", \(open) unresolved" : ", all resolved"), systemImage: "text.bubble")
-                            .uiFont(size: 12.5, weight: .medium)
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(ActionButtonStyle(tier: .secondary))
                 }
 
                 ForEach(detail.timeline) { item in
@@ -268,46 +525,64 @@ private struct PRConversationView: View {
                                      @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                PRAvatar(person: author, size: 24)
-                Text(author?.login ?? "ghost").uiFont(size: 12.5, weight: .semibold)
-                if let symbol { Image(systemName: symbol).foregroundStyle(accent ?? Theme.textDim) }
-                Text(title).uiFont(size: 12.5).foregroundStyle(accent ?? Theme.textDim)
-                Text(PRStyle.ago(date)).uiFont(.caption).foregroundStyle(Theme.textFaint)
+                PRAvatar(person: author, size: 22)
+                Text(author?.login ?? "ghost")
+                    .dsFont(.body, weight: .semibold)
+                    .foregroundStyle(Theme.text)
+                if let symbol {
+                    Image(systemName: symbol)
+                        .dsFont(.meta, weight: .semibold)
+                        .foregroundStyle(accent ?? Theme.textDim)
+                }
+                Text(title)
+                    .dsFont(.meta)
+                    .foregroundStyle(accent ?? Theme.textDim)
+                Text(PRStyle.ago(date))
+                    .dsFont(.mono)
+                    .foregroundStyle(Theme.textFaint)
                 Spacer()
                 if let url, let u = URL(string: url) {
                     Button { NSWorkspace.shared.open(u) } label: { Image(systemName: "arrow.up.forward") }
-                        .buttonStyle(.borderless).help("Open on GitHub")
+                        .buttonStyle(ActionButtonStyle(tier: .icon))
+                        .help("Open on GitHub")
                 }
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
+            .padding(.horizontal, 12).padding(.vertical, 7)
             .background(Theme.column)
             Rectangle().fill(Theme.hairline).frame(height: 1)
             content().padding(12).frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Theme.card)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.cardBorder))
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.lg))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.lg).strokeBorder(Theme.cardBorder))
     }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Leave a comment").uiFont(size: 12.5, weight: .semibold)
+            Text("Leave a comment")
+                .dsFont(.meta, weight: .semibold)
+                .foregroundStyle(Theme.textDim)
             TextEditor(text: $draft)
-                .font(.system(size: 13))
+                .dsFont(.body)
                 .frame(minHeight: 70, maxHeight: 160)
                 .scrollContentBackground(.hidden)
                 .padding(6)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Theme.card))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong))
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong))
             HStack {
                 if let m = model.actionMessage[key.id] {
-                    Text(m.text).uiFont(.caption).foregroundStyle(m.isError ? Theme.red : Theme.green).lineLimit(3)
+                    Text(m.text)
+                        .dsFont(.meta)
+                        .foregroundStyle(m.isError ? Theme.redText : Theme.green)
+                        .lineLimit(3)
                 }
                 Spacer()
-                Button("Comment") {
+                // Secondary tier so posting a conversation comment never competes visually with PRReviewBar's sole primary CTA.
+                Button("Post comment") {
                     let text = draft
                     Task { if await model.comment(key, body: text) { draft = "" } }
                 }
+                .buttonStyle(ActionButtonStyle(tier: .secondary))
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.isBusy(key))
                 .keyboardShortcut(.return, modifiers: .command)
             }
@@ -318,7 +593,9 @@ private struct PRConversationView: View {
 
 // MARK: Review bar
 
-/// The bar under the PR: custom buttons, the review you are building, and merge.
+/// The bar under the PR: custom secondary actions on the left, and strictly ONE filled primary CTA on the right
+/// (`Submit Review` when `reviewForm` is open or drafts are pending; `Merge` when open + approved + mergeable;
+/// otherwise `Review`), paired with a quiet hairline secondary sibling.
 private struct PRReviewBar: View {
     @Environment(AppStore.self) private var store
     var board: Board
@@ -341,126 +618,243 @@ private struct PRReviewBar: View {
     private var method: PRMergeMethod { PRMergeMethod(rawValue: methodRaw) ?? .squash }
     private var drafts: [PRDraftComment] { model.drafts[key.id] ?? [] }
     private var isMine: Bool { detail.summary.author?.login == detail.viewer }
+    private var primaryCTA: PRReviewPrimaryCTA {
+        PRReviewPrimaryCTA.resolve(detail: detail, reviewFormOpen: reviewOpen, pendingDraftCount: drafts.count)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             if let m = model.actionMessage[key.id], !reviewOpen {
-                HStack {
+                HStack(spacing: 6) {
                     Image(systemName: m.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                     Text(m.text).lineLimit(3)
                     Spacer()
-                    Button { model.actionMessage[key.id] = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                    Button { model.actionMessage[key.id] = nil } label: { Image(systemName: "xmark") }
+                        .buttonStyle(ActionButtonStyle(tier: .icon))
                 }
-                .uiFont(.caption).foregroundStyle(m.isError ? Theme.red : Theme.green)
-                .padding(.horizontal, 16).padding(.vertical, 6)
+                .dsFont(.meta)
+                .foregroundStyle(m.isError ? Theme.redText : Theme.green)
+                .padding(.horizontal, 12).padding(.vertical, 5)
                 .background((m.isError ? Theme.red : Theme.green).opacity(0.08))
             }
             ForEach(runner.outcomes(for: key.id), id: \.actionID) { o in
-                HStack(alignment: .top) {
+                HStack(alignment: .top, spacing: 6) {
                     Image(systemName: o.succeeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(o.succeeded ? "\(o.label): done" : "\(o.label) \(o.failure ?? "failed")").uiFont(size: 12, weight: .semibold)
-                        if !o.output.isEmpty { Text(o.output).font(.system(size: 11, design: .monospaced)).lineLimit(6).textSelection(.enabled) }
+                        Text(o.succeeded ? "\(o.label): done" : "\(o.label) \(o.failure ?? "failed")")
+                            .dsFont(.meta, weight: .semibold)
+                        if !o.output.isEmpty {
+                            Text(o.output)
+                                .dsFont(.mono)
+                                .lineLimit(6)
+                                .textSelection(.enabled)
+                        }
                     }
                     Spacer()
-                    Button { runner.dismiss(key.id, o.actionID) } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                    Button { runner.dismiss(key.id, o.actionID) } label: { Image(systemName: "xmark") }
+                        .buttonStyle(ActionButtonStyle(tier: .icon))
                 }
-                .uiFont(.caption).foregroundStyle(o.succeeded ? Theme.green : Theme.red)
-                .padding(.horizontal, 16).padding(.vertical, 6)
+                .dsFont(.meta)
+                .foregroundStyle(o.succeeded ? Theme.green : Theme.redText)
+                .padding(.horizontal, 12).padding(.vertical, 5)
                 .background((o.succeeded ? Theme.green : Theme.red).opacity(0.08))
             }
-            if reviewOpen { reviewForm }
+            if reviewOpen {
+                reviewForm
+                Rectangle().fill(Theme.hairline).frame(height: 1)
+            }
             HStack(spacing: 8) {
-                ForEach(actions) { a in
-                    Button { run(a) } label: {
-                        if runner.isRunning(key.id, a.id) { ProgressView().controlSize(.mini) }
-                        else { Label(a.title, systemImage: ReviewAction.symbol(a.symbol)) }
-                    }
-                    .disabled(runner.isRunning(key.id, a.id))
-                    .help(a.resolved(for: key, detail: detail))
-                }
-                Spacer()
-                if !drafts.isEmpty {
-                    Button { withAnimation(Theme.snappy) { reviewOpen = true } } label: {
-                        Label("\(drafts.count) pending comment\(drafts.count == 1 ? "" : "s") — Submit review", systemImage: "text.bubble.fill")
-                    }
-                    .tint(Theme.accent)
-                }
+                customActionControls
+                Spacer(minLength: 8)
                 if detail.isOpen {
-                    Button { withAnimation(Theme.snappy) { reviewOpen.toggle() } } label: {
-                        Label("Review", systemImage: "checkmark.bubble")
-                            .padding(.horizontal, 12).frame(height: 30)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(Theme.card))
-                            .contentShape(RoundedRectangle(cornerRadius: 7))
+                    if !drafts.isEmpty, !reviewOpen {
+                        Button {
+                            withAnimation(Theme.snappy) { reviewOpen = true }
+                        } label: {
+                            Label("Submit Review (\(drafts.count))", systemImage: "text.bubble.fill")
+                        }
+                        .buttonStyle(ActionButtonStyle(tier: .primary))
+                        .help("Review and submit \(drafts.count) pending comment\(drafts.count == 1 ? "" : "s")")
+                    } else {
+                        Button {
+                            withAnimation(Theme.snappy) { reviewOpen.toggle() }
+                        } label: {
+                            Label(reviewOpen ? "Hide Review" : "Review", systemImage: "checkmark.bubble")
+                        }
+                        .buttonStyle(ActionButtonStyle(
+                            tier: primaryCTA == .review ? .primary : .secondary,
+                            isSelected: reviewOpen
+                        ))
                     }
-                    .buttonStyle(.plain)
-                    mergeButton
+                    mergeButton(isPrimary: primaryCTA == .merge)
                 }
             }
-            .padding(.horizontal, 16).padding(.vertical, 9)
+            .padding(.horizontal, 12).padding(.vertical, 8)
         }
         .background(Theme.toolbar)
+    }
+
+    @ViewBuilder
+    private var customActionControls: some View {
+        let inlineLimit = 3
+        let inline = Array(actions.prefix(inlineLimit))
+        let overflow = actions.count > inlineLimit ? Array(actions.dropFirst(inlineLimit)) : []
+        ForEach(inline) { a in
+            Button { run(a) } label: {
+                if runner.isRunning(key.id, a.id) {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Label(a.title, systemImage: ReviewAction.symbol(a.symbol))
+                }
+            }
+            .buttonStyle(ActionButtonStyle(tier: .secondary))
+            .disabled(runner.isRunning(key.id, a.id))
+            .help(a.resolved(for: key, detail: detail))
+        }
+        if !overflow.isEmpty {
+            Menu {
+                ForEach(overflow) { a in
+                    Button { run(a) } label: {
+                        Label(a.title, systemImage: ReviewAction.symbol(a.symbol))
+                    }
+                    .disabled(runner.isRunning(key.id, a.id))
+                }
+            } label: {
+                Label("Actions", systemImage: "terminal")
+            }
+            .menuStyle(.button)
+            .buttonStyle(ActionButtonStyle(tier: .secondary))
+            .menuIndicator(.hidden)
+        }
     }
 
     private var reviewForm: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Finish your review").uiFont(size: 12.5, weight: .semibold)
+                Text("Finish your review")
+                    .dsFont(.meta, weight: .semibold)
+                    .foregroundStyle(Theme.text)
                 Spacer()
-                Button { reviewOpen = false } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                Button { withAnimation(Theme.snappy) { reviewOpen = false } } label: { Image(systemName: "xmark") }
+                    .buttonStyle(ActionButtonStyle(tier: .icon))
+                    .help("Close review form")
             }
             TextEditor(text: $reviewBody)
-                .font(.system(size: 13)).frame(height: 70).scrollContentBackground(.hidden)
-                .padding(6).background(RoundedRectangle(cornerRadius: 6).fill(Theme.card))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Theme.hairlineStrong))
+                .dsFont(.body)
+                .frame(height: 70)
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong))
             if !drafts.isEmpty {
-                ForEach(drafts) { c in
-                    HStack(spacing: 6) {
-                        Image(systemName: "text.bubble").foregroundStyle(Theme.textFaint)
-                        Text("\(c.path):\(c.line)").font(.system(size: 11.5, design: .monospaced))
-                        Text(c.body).lineLimit(1).foregroundStyle(Theme.textDim)
-                        Spacer()
-                        Button { model.removeDraft(key, id: c.id) } label: { Image(systemName: "trash") }.buttonStyle(.borderless)
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(drafts) { c in
+                        HStack(spacing: 6) {
+                            Image(systemName: "text.bubble")
+                                .dsFont(.micro)
+                                .foregroundStyle(Theme.textFaint)
+                            Text(verbatim: "\(c.path):\(c.line)")
+                                .dsFont(.mono)
+                                .foregroundStyle(Theme.textDim)
+                            Text(c.body)
+                                .dsFont(.meta)
+                                .lineLimit(1)
+                                .foregroundStyle(Theme.textDim)
+                            Spacer()
+                            Button { model.removeDraft(key, id: c.id) } label: { Image(systemName: "trash") }
+                                .buttonStyle(ActionButtonStyle(tier: .icon))
+                                .help("Remove pending comment")
+                        }
                     }
-                    .uiFont(.caption)
                 }
             }
-            HStack {
-                Picker("", selection: $verdict) {
-                    Text("Comment").tag(PRReviewVerdict.comment)
-                    if !isMine {
-                        Text("Approve").tag(PRReviewVerdict.approve)
-                        Text("Request changes").tag(PRReviewVerdict.requestChanges)
-                    }
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
+            HStack(spacing: 8) {
+                verdictPicker
                 Spacer()
-                Button("Submit review") {
+                Button("Submit Review") {
                     let body = reviewBody
                     Task { if await model.submitReview(key, verdict: verdict, body: body) { reviewBody = ""; reviewOpen = false } }
                 }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(ActionButtonStyle(tier: .primary))
                 .disabled(model.isBusy(key) || (verdict == .comment && drafts.isEmpty
                                                 && reviewBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                           || (verdict == .requestChanges && drafts.isEmpty
                               && reviewBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
             if let m = model.actionMessage[key.id], m.isError {
-                Text(m.text).uiFont(.caption).foregroundStyle(Theme.red).lineLimit(3)
+                Text(m.text)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.redText)
+                    .lineLimit(3)
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, 12).padding(.vertical, 10)
         .background(Theme.column)
     }
 
-    /// The merge button: a click arms it, a second one merges; the arrow picks the method. Admin merges (when the rules
-    /// block the merge but you may bypass them) are red.
-    private var mergeButton: some View {
-        let blocked = detail.mergeState == "BLOCKED" || detail.mergeState == "BEHIND" || detail.mergeState == "DIRTY"
-            || detail.mergeable == "CONFLICTING"
+    private var verdictPicker: some View {
+        let choices: [(PRReviewVerdict, String)] = isMine
+            ? [(.comment, "Comment")]
+            : [(.comment, "Comment"), (.approve, "Approve"), (.requestChanges, "Request changes")]
+        return HStack(spacing: 2) {
+            ForEach(choices, id: \.0) { choice, title in
+                let active = verdict == choice
+                Button {
+                    verdict = choice
+                } label: {
+                    Text(title)
+                        .dsFont(.meta, weight: active ? .semibold : .medium)
+                        .foregroundStyle(active ? Theme.text : Theme.textDim)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3.5)
+                        .background(active ? Theme.selectionFill : .clear, in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: DS.Radius.sm)
+                                .strokeBorder(active ? Theme.selectionBorder : .clear, lineWidth: 1)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: DS.Radius.sm))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(Theme.ink.opacity(Theme.isDark ? 0.05 : 0.04), in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
+    }
+
+    /// The merge button: a click arms it, a second one merges; the arrow picks the method.
+    /// Uses solid primary fill ONLY when `isPrimary` is true; otherwise renders as a quiet hairline secondary control.
+    private func mergeButton(isPrimary: Bool) -> some View {
+        let blocked = PRReviewPrimaryCTA.isMergeBlocked(detail)
         let admin = blocked && detail.canMergeAsAdmin
         let canMerge = !blocked || admin
-        let tint = admin ? Theme.red : Theme.green
+        let semanticTint: Color = admin ? Theme.redText : Theme.green
+        let bgFill: Color = {
+            if isPrimary {
+                return canMerge ? Theme.green.opacity(0.92) : Theme.textFaint.opacity(0.35)
+            }
+            if armed {
+                return (admin ? Theme.red : Theme.green).opacity(0.12)
+            }
+            return Theme.ink.opacity(0.03)
+        }()
+        let fg: Color = {
+            if isPrimary {
+                return Theme.onColor(Theme.green)
+            }
+            if !canMerge { return Theme.textFaint }
+            return (admin || armed) ? semanticTint : Theme.text
+        }()
+        let borderColor: Color = {
+            if isPrimary { return .clear }
+            if armed || admin { return semanticTint.opacity(0.45) }
+            return Theme.hairlineStrong
+        }()
+        let dividerColor: Color = isPrimary ? fg.opacity(0.35) : borderColor
+        let labelText = armed
+            ? "Confirm: \(admin ? "admin " : "")\(method.title.lowercased())"
+            : admin ? "Merge (admin)" : "Merge"
+
         return HStack(spacing: 0) {
             Button {
                 if armed {
@@ -471,14 +865,18 @@ private struct PRReviewBar: View {
                     Task { try? await Task.sleep(for: .seconds(4)); armed = false }
                 }
             } label: {
-                Label(armed ? "Confirm: \(admin ? "admin " : "")\(method.title.lowercased())" : admin ? "Merge (admin)" : "Merge pull request",
-                      systemImage: "arrow.triangle.merge")
-                    .foregroundStyle(Theme.onColor(tint))
-                    .padding(.horizontal, 12).frame(height: 30)
+                Label(labelText, systemImage: "arrow.triangle.merge")
+                    .dsFont(.meta, weight: .semibold)
+                    .foregroundStyle(fg)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4.5)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(!canMerge || model.isBusy(key))
-            Rectangle().fill(Theme.onColor(tint).opacity(0.35)).frame(width: 1, height: 18)
+
+            Rectangle().fill(dividerColor).frame(width: 1, height: 14)
+
             Menu {
                 ForEach(PRMergeMethod.allCases) { m in
                     Button { methodRaw = m.rawValue } label: {
@@ -486,11 +884,21 @@ private struct PRReviewBar: View {
                     }
                 }
             } label: {
-                Image(systemName: "chevron.down").foregroundStyle(Theme.onColor(tint)).padding(.horizontal, 8).frame(height: 30)
+                Image(systemName: "chevron.down")
+                    .dsFont(.micro, weight: .semibold)
+                    .foregroundStyle(fg)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4.5)
+                    .contentShape(Rectangle())
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         }
-        .background(RoundedRectangle(cornerRadius: 7).fill(canMerge ? tint : Theme.textFaint))
+        .background(bgFill, in: RoundedRectangle(cornerRadius: DS.Radius.md))
+        .overlay(
+            RoundedRectangle(cornerRadius: DS.Radius.md)
+                .strokeBorder(borderColor, lineWidth: isPrimary ? 0 : 1)
+        )
+        .opacity(canMerge ? 1 : 0.55)
         .help(canMerge ? "Merge with the method chosen by the arrow" : "GitHub says this can't be merged yet (\(detail.mergeState.lowercased()))")
     }
 

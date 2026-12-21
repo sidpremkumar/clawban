@@ -1,5 +1,29 @@
 import SwiftUI
 
+/// Compact reviewer verdict totals for the 28pt Maple CI/meta strip.
+struct PRReviewerCounts: Equatable {
+    var approved: Int
+    var changesRequested: Int
+    var requested: Int
+    var commented: Int
+
+    var total: Int { approved + changesRequested + requested + commented }
+
+    static func of(_ states: [PRReviewerState]) -> PRReviewerCounts {
+        var counts = PRReviewerCounts(approved: 0, changesRequested: 0, requested: 0, commented: 0)
+        for r in states {
+            switch r.state {
+            case "APPROVED": counts.approved += 1
+            case "CHANGES_REQUESTED": counts.changesRequested += 1
+            case "REQUESTED": counts.requested += 1
+            case "COMMENTED": counts.commented += 1
+            default: break
+            }
+        }
+        return counts
+    }
+}
+
 /// Who has been asked to review, and what each has said. A chip is a person: click for Re-request or Remove the request;
 /// the plus asks someone new (anyone who can be assigned in the repo).
 struct PRReviewersRow: View {
@@ -10,14 +34,20 @@ struct PRReviewersRow: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            Text("Reviewers").uiFont(size: 11, weight: .semibold).foregroundStyle(Theme.textFaint)
+            Text("Reviewers")
+                .dsFont(.micro)
+                .foregroundStyle(Theme.textFaint)
             ForEach(detail.reviewerStates) { r in chip(r) }
-            if detail.reviewerStates.isEmpty { Text("none yet").uiFont(.caption).foregroundStyle(Theme.textFaint) }
-            Button { addOpen = true } label: {
-                Image(systemName: "plus").uiFont(size: 10, weight: .bold)
-                    .frame(width: 20, height: 20).background(Circle().fill(Theme.card))
+            if detail.reviewerStates.isEmpty {
+                Text("none yet")
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.textFaint)
             }
-            .buttonStyle(.plain).help("Ask someone to review")
+            Button { addOpen = true } label: {
+                Image(systemName: "plus")
+            }
+            .buttonStyle(ActionButtonStyle(tier: .icon))
+            .help("Ask someone to review")
             .popover(isPresented: $addOpen, arrowEdge: .bottom) {
                 PRAddReviewerPopover(key: key, detail: detail, model: model) { addOpen = false }
             }
@@ -43,24 +73,35 @@ struct PRReviewersRow: View {
             }
         } label: {
             HStack(spacing: 4) {
-                if r.isTeam { Image(systemName: "person.2.fill").uiFont(size: 10) } else { PRAvatar(person: r.person, size: 16) }
-                Text(r.person.login).uiFont(size: 11.5, weight: .medium).lineLimit(1)
-                Image(systemName: symbol).uiFont(size: 10, weight: .bold).foregroundStyle(tint)
+                if r.isTeam {
+                    Image(systemName: "person.2.fill").dsFont(.micro).foregroundStyle(Theme.textDim)
+                } else {
+                    PRAvatar(person: r.person, size: 15)
+                }
+                Text(r.person.login)
+                    .dsFont(.meta)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                Image(systemName: symbol)
+                    .dsFont(.micro, weight: .bold)
+                    .foregroundStyle(tint)
             }
-            .padding(.horizontal, 6).padding(.vertical, 2)
-            .background(Capsule().fill(Theme.card))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.sm).strokeBorder(Theme.hairline, lineWidth: 1))
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .help("\(r.person.login): \(word)")
     }
 
-    static func look(_ state: String) -> (String, Color, String) {
+    @MainActor static func look(_ state: String) -> (String, Color, String) {
         switch state {
         case "APPROVED": return ("checkmark.circle.fill", Theme.green, "approved")
-        case "CHANGES_REQUESTED": return ("exclamationmark.circle.fill", Theme.red, "asked for changes")
+        case "CHANGES_REQUESTED": return ("exclamationmark.circle.fill", Theme.redText, "asked for changes")
         case "COMMENTED": return ("text.bubble.fill", Theme.textDim, "commented")
         case "DISMISSED": return ("minus.circle", Theme.textFaint, "review dismissed")
-        default: return ("clock.fill", Theme.amber, "asked to review")
+        default: return ("clock.fill", Theme.amberText, "asked to review")
         }
     }
 }
@@ -71,6 +112,7 @@ private struct PRAddReviewerPopover: View {
     var model: PRReviewModel
     var close: () -> Void
     @State private var query = ""
+    @State private var hoveredLogin: String?
 
     private var matches: [PRPerson] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -83,32 +125,41 @@ private struct PRAddReviewerPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Ask for a review").uiFont(size: 13, weight: .semibold)
+            Text("Ask for a review")
+                .dsFont(.title)
+                .foregroundStyle(Theme.text)
             TextField("Search \(key.name) people, or type a GitHub login", text: $query)
-                .textFieldStyle(.roundedBorder)
+                .dsFont(.body)
+                .panelField()
                 .onSubmit { ask(query) }
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 1) {
                     ForEach(matches, id: \.login) { p in
                         Button { ask(p.login) } label: {
                             HStack(spacing: 8) {
-                                PRAvatar(person: p, size: 20)
-                                Text(p.login).uiFont(.callout)
+                                PRAvatar(person: p, size: 18)
+                                Text(p.login).dsFont(.body).foregroundStyle(Theme.text)
                                 Spacer()
                             }
-                            .padding(.horizontal, 6).padding(.vertical, 4).contentShape(Rectangle())
+                            .padding(.horizontal, 6).padding(.vertical, 4)
+                            .background(hoveredLogin == p.login ? Theme.selectionFill : .clear,
+                                        in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .onHover { hoveredLogin = $0 ? p.login : (hoveredLogin == p.login ? nil : hoveredLogin) }
                     }
                     if matches.isEmpty {
                         Text(model.assignable[key.repo] == nil ? "Reading who can review…" : "No one matches. Press return to ask “\(query)” anyway.")
-                            .uiFont(.caption).foregroundStyle(Theme.textFaint).padding(6)
+                            .dsFont(.meta).foregroundStyle(Theme.textFaint).padding(6)
                     }
                 }
             }
             .frame(height: 200)
         }
-        .padding(12).frame(width: 300)
+        .padding(12)
+        .frame(width: 300)
+        .background(Theme.column)
         .task { await model.loadAssignable(key.repo) }
     }
 

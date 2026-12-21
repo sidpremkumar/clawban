@@ -464,12 +464,14 @@ struct StatusDot: View {
 struct MonoBadge: View {
     var text: String
     var tint: Color? = nil
+    var truncationMode: Text.TruncationMode = .tail
 
     var body: some View {
         let base = tint ?? Theme.ink
         Text(verbatim: text)
             .dsFont(.mono)
             .lineLimit(1)
+            .truncationMode(truncationMode)
             .foregroundStyle(tint ?? Theme.textDim)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
