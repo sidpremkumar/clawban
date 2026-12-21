@@ -358,6 +358,10 @@ private struct WorkbenchHeader: View {
 
             Spacer(minLength: 8)
 
+            let targetRole: SessionRecycler.TargetRole = mission.mate?.threadID == mateLink.threadID
+                ? .missionMate(mission.id) : .mate
+            ContextPressurePill(boardID: board.id, targetRole: targetRole, mateLink: mateLink, chat: chat)
+
             MateBayPill(chat: chat, mission: mission, dispatcher: dispatcher)
 
             ShowOnBoardToggle(board: board, mission: mission, inFullView: true, compact: true)

@@ -158,6 +158,89 @@ enum DemoData {
             error: "T3 isn't reachable (connection refused)", failedAt: .now.addingTimeInterval(-9 * 60))
     }
 
+    /// Seeds elevated context pressure and session-bound handoff digest provenance on the Trailhead demo captain
+    /// so `-demo -demo-chat -demo-full` showcases the amber/red context pill and **Recycle with Digest** popover.
+    @MainActor
+    static func seedContextPressure(into agents: AgentMonitor, store: AppStore) {
+        let args = ProcessInfo.processInfo.arguments
+        guard let board = store.data.boards.first(where: { $0.name == "Trailhead" }) else { return }
+        let threadID = board.mate?.threadID ?? mateThreadID
+
+        if args.contains("-demo-context-high") {
+            agents.seedContextHealth(
+                ContextHealth(estimatedTokens: 172_000, limitTokens: 200_000, isApproximate: false),
+                for: threadID
+            )
+        } else {
+            agents.seedContextHealth(
+                ContextHealth(estimatedTokens: 148_000, limitTokens: 200_000, isApproximate: true),
+                for: threadID
+            )
+        }
+
+        let digestCanvasID = "demo-board-handoff"
+        _ = try? store.publishCanvas(
+            boardID: board.id,
+            id: digestCanvasID,
+            title: "Trailhead — Handoff Digest",
+            html: """
+                <div style="padding:18px;font-family:-apple-system,sans-serif;">
+                  <h2>Trailhead Board Handoff</h2>
+                  <h3>Goal</h3>
+                  <p>Ship offline trail sync, trip planner, and trail search filters without regressing map rendering.</p>
+                  <h3>Current state</h3>
+                  <p>PR #31 (elevation chart) is in review, TRL-14 awaits a Mapbox read-only token, and TRL-15 hit a 3x CI loop on PR #34.</p>
+                  <h3>Open items</h3>
+                  <ul><li>Review TRL-4 elevation chart PR #31</li><li>Unblock TRL-15 ios-tests CI failure on PR #34</li><li>Finish weather forecast agent on TRL-7</li></ul>
+                  <h3>Next action</h3>
+                  <p>Collect the Mapbox token answer on TRL-14 and reset TRL-15 after fixing the flaky ios-tests fixture.</p>
+                  <h3>Blockers</h3>
+                  <p>TRL-14 waiting on user secret; TRL-15 paused by CI circuit breaker until human intervention.</p>
+                </div>
+                """,
+            queries: nil,
+            summary: "Current session handoff digest for Trailhead",
+            favorite: true
+        )
+
+        let writtenAt: Date = args.contains("-demo-context-stale")
+            ? .now.addingTimeInterval(-(3 * 3600 + 15 * 60))
+            : .now.addingTimeInterval(-14 * 60)
+        let sessionID = args.contains("-demo-context-wrong-session") ? "demo-mate-previous" : threadID
+        store.setHandoffDigest(
+            HandoffDigestProvenance(sessionID: sessionID, writtenAt: writtenAt, pathOrCanvasID: "canvas:\(digestCanvasID)"),
+            for: board.id,
+            role: .mate
+        )
+    }
+
+    /// Demo-safe dependencies for **Recycle with Digest** so clicking it in `-demo` mode exercises the full
+    /// digest gate and atomic cutover without touching a live T3 or Rex server.
+    @MainActor
+    static func demoRecycleDependencies(store: AppStore, agents: AgentMonitor) -> SessionRecycler.Dependencies {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("clawban-demo-digests", isDirectory: true)
+        return SessionRecycler.Dependencies(
+            digestsDirectory: dir,
+            now: { agents.now() },
+            sendPrompt: { _, _ in
+                try? await Task.sleep(for: .milliseconds(200))
+            },
+            launchT3: { _, _, _, _ in
+                try? await Task.sleep(for: .milliseconds(250))
+                let nextID = "demo-mate-recycled-\(Int(Date.now.timeIntervalSince1970) % 1000)"
+                return (id: nextID, link: nil)
+            },
+            launchRex: { _, _, _, _ in
+                try? await Task.sleep(for: .milliseconds(250))
+                let nextID = "rex:demo-recycled-\(Int(Date.now.timeIntervalSince1970) % 1000)"
+                return MateLink(threadID: nextID, startedAt: .now, instructionsVersion: MateUpdates.currentVersion, runtime: .rex)
+            },
+            settleT3: { _ in },
+            revokeRex: { _ in },
+            beforeSettleVerify: nil
+        )
+    }
+
     /// Standalone `-demo-rex` fixture showcasing every Rex card state (running, waiting, multi-pane, missing,
     /// failed, PR open, PR merged), plus a Rex captain, minion, and inbox item — without touching live Rex/store.
     static func loadRex(into store: AppStore) {
@@ -1159,8 +1242,12 @@ enum DemoWindowSnapshot {
         let triggerApproveAmendment = args.contains("-demo-approve-amendment")
         let selectCardIdentifier = args.firstIndex(of: "-demo-select-card").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
         let triggerResetLoop = args.contains("-demo-reset-loop")
+        let openContextPopover = args.contains("-demo-open-context-popover")
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
+            if openContextPopover, let boardID = store.selectedBoardID {
+                NotificationCenter.default.post(name: .openContextPressurePopover, object: boardID)
+            }
             if triggerContinue, let boardID = store.selectedBoardID,
                let mission = store.board(boardID)?.allMissions.first(where: { $0.phase == .build }) {
                 _ = store.continueMission(mission.id, boardID: boardID)

@@ -87,6 +87,11 @@ struct ShippingYardView: View {
                 MateStatusChip(chat: chat)
             }
             ObligationsPill(boardID: board.id)
+            if !matesOpen {
+                let targetRole: SessionRecycler.TargetRole = route.missionMate != nil && selectedMission != nil
+                    ? .missionMate(selectedMission!.id) : .mate
+                ContextPressurePill(boardID: board.id, targetRole: targetRole, mateLink: mate, chat: chat)
+            }
             Spacer()
             if isBoardChat {
                 Button {

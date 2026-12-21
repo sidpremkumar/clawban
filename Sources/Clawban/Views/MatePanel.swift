@@ -923,6 +923,19 @@ struct MatePanel: View {
 
     // MARK: Header
 
+    private var activeCoordinatorForContextPill: (role: SessionRecycler.TargetRole, link: MateLink)? {
+        if tab == .minion, let minion = board.minion {
+            return (.minion, minion)
+        }
+        if tab == .chat, let mission = selectedMission, let own = mission.mate, !own.isSettled {
+            return (.missionMate(mission.id), own)
+        }
+        if let m = board.mate {
+            return (.mate, m)
+        }
+        return nil
+    }
+
     private var header: some View {
         HStack(spacing: 8) {
             Image(systemName: "sailboat.fill").foregroundStyle(Theme.textDim)
@@ -938,6 +951,9 @@ struct MatePanel: View {
                 .help("The minion runs the board day to day and gets every board event")
             }
             ObligationsPill(boardID: board.id)
+            if let active = activeCoordinatorForContextPill {
+                ContextPressurePill(boardID: board.id, targetRole: active.role, mateLink: active.link, chat: chat(for: active.link))
+            }
             Spacer()
             if let m = board.mate {
                 Button {
@@ -1622,6 +1638,7 @@ private struct MateComposerSection: View {
         let ghPausedUntil = agents.prs.pausedUntil
         let prEvents = agents.prEvents
         let deadLetters = agents.coordinatorDeadLetters
+        let contextHealth = agents.contextHealthByThread
         let isRexBoard = board.rex != nil || board.mate?.effectiveRuntime == .rex
         let rexMate = board.mate?.rex
         let rexTelemetry = agents.rexRuntime?.telemetry
@@ -1642,7 +1659,8 @@ private struct MateComposerSection: View {
                 codexTrustStatus: codexTrust,
                 ghPausedUntil: ghPausedUntil,
                 prEvents: prEvents,
-                deadLetters: deadLetters))
+                deadLetters: deadLetters,
+                contextHealth: contextHealth))
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             copiedDebug = true
