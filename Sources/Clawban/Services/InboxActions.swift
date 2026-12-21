@@ -177,6 +177,23 @@ enum InboxActions {
         return parts.joined(separator: "\n\n")
     }
 
+    /// The first line of `watchingMessage`.
+    static let watchingMarker = "[Clawban] The user has your chat open"
+
+    /// Asks the captain to take what it left in the Inbox to the user, who has its chat open, in its question tool.
+    static func watchingMessage(_ items: [InboxItem], boardID: UUID, cards: [Card]) -> String {
+        let count = items.count == 1 ? "1 Inbox item is" : "\(items.count) Inbox items are"
+        let nonce = MCPFencing.randomNonce()
+        return "\(watchingMarker), and \(count) still waiting on them:\n" + MCPFencing.instruction(nonce: nonce) + "\n"
+            + itemLines(items, cards: cards, nonce: nonce).joined(separator: "\n")
+            + "\n\nBring them up now, while they're here (if you're in the middle of something with them, finish that first). "
+            + "Call `clawban_inbox_resolve` {item, hold: true} for each, post the short decision brief (read the item with "
+            + "`clawban_inbox` if the summary isn't enough), then ask with your question tool (AskUserQuestion), one question "
+            + "per item, several in one call. For an action only they can do, ask whether they'll do it or want you or the "
+            + "minion to take the step you can. Then `clawban_inbox_resolve` {item, answer} with what they pick. "
+            + "This is the only reminder for these items."
+    }
+
     /// The first line of the inbox note Clawban appends to a message the user sends the captain. The chat hides it from
     /// the user's bubble (`MateTranscript.extractPathImages`).
     static let busyNoteMarker = "[Clawban] Also new in the Inbox"
@@ -369,6 +386,19 @@ enum InboxActions {
         if let spoke = item.userSpokeAt, now.timeIntervalSince(spoke) < notifyAnywayAfter { return false }
         if hasMate { return item.reviewedAt != nil }
         return now.timeIntervalSince(item.createdAt) >= notifyAnywayAfter
+    }
+
+    /// How long the user must have had the captain's chat in view before the captain is asked to bring up what's
+    /// waiting on them (`watchingMessage`).
+    static let watchingFor: TimeInterval = 20
+
+    /// Whether the captain should be asked to raise `item` with a user who has its chat open: an open decision or action
+    /// it reviewed and left for them, that it isn't already holding, and that it hasn't been asked about before.
+    /// Not within `notifyAnywayAfter` of the user saying something elsewhere that may answer it.
+    static func shouldPresent(_ item: InboxItem, now: Date) -> Bool {
+        guard item.isOpen, !item.isHeld, item.kind.needsUser, item.reviewedAt != nil, item.presentedAt == nil else { return false }
+        if let spoke = item.userSpokeAt, now.timeIntervalSince(spoke) < notifyAnywayAfter { return false }
+        return true
     }
 
     /// How long the captain must have been quiet before it gets a digest: long enough not to land mid-exchange, short

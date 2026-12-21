@@ -74,13 +74,16 @@ struct InboxItem: Codable, Identifiable, Hashable {
     /// Set when the minion withdrew an item the captain had already heard about (or was holding), until the captain is told
     /// in a digest. Nil for every other item, so older resolved items are never re-announced.
     var withdrawnUnheardAt: Date?
+    /// When Clawban asked the captain to bring it up because the user had the captain's chat open
+    /// (`InboxActions.watchingMessage`). Once per item.
+    var presentedAt: Date?
 
     /// Cached card UUID parsed from `detail` or `summary` so `linkedCardID` is O(1). Not persisted.
     private var parsedLinkCardID: UUID?
 
     enum CodingKeys: String, CodingKey {
         case id, kind, summary, detail, cardID, html, options, pick, createdAt, resolvedAt, resolution
-        case digestedAt, autoResentAt, reviewedAt, notifiedAt, discussedAt, userSpokeAt, withdrawnUnheardAt
+        case digestedAt, autoResentAt, reviewedAt, notifiedAt, discussedAt, userSpokeAt, withdrawnUnheardAt, presentedAt
     }
 
     init(
@@ -101,7 +104,8 @@ struct InboxItem: Codable, Identifiable, Hashable {
         notifiedAt: Date? = nil,
         discussedAt: Date? = nil,
         userSpokeAt: Date? = nil,
-        withdrawnUnheardAt: Date? = nil
+        withdrawnUnheardAt: Date? = nil,
+        presentedAt: Date? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -121,6 +125,7 @@ struct InboxItem: Codable, Identifiable, Hashable {
         self.discussedAt = discussedAt
         self.userSpokeAt = userSpokeAt
         self.withdrawnUnheardAt = withdrawnUnheardAt
+        self.presentedAt = presentedAt
         self.parsedLinkCardID = Self.extractCardID(detail: detail, summary: summary)
     }
 
@@ -144,6 +149,7 @@ struct InboxItem: Codable, Identifiable, Hashable {
         discussedAt = try c.decodeIfPresent(Date.self, forKey: .discussedAt)
         userSpokeAt = try c.decodeIfPresent(Date.self, forKey: .userSpokeAt)
         withdrawnUnheardAt = try c.decodeIfPresent(Date.self, forKey: .withdrawnUnheardAt)
+        presentedAt = try c.decodeIfPresent(Date.self, forKey: .presentedAt)
         parsedLinkCardID = Self.extractCardID(detail: detail, summary: summary)
     }
 
@@ -153,7 +159,7 @@ struct InboxItem: Codable, Identifiable, Hashable {
             && lhs.createdAt == rhs.createdAt && lhs.resolvedAt == rhs.resolvedAt && lhs.resolution == rhs.resolution
             && lhs.digestedAt == rhs.digestedAt && lhs.autoResentAt == rhs.autoResentAt && lhs.reviewedAt == rhs.reviewedAt && lhs.notifiedAt == rhs.notifiedAt
             && lhs.discussedAt == rhs.discussedAt && lhs.userSpokeAt == rhs.userSpokeAt
-            && lhs.withdrawnUnheardAt == rhs.withdrawnUnheardAt
+            && lhs.withdrawnUnheardAt == rhs.withdrawnUnheardAt && lhs.presentedAt == rhs.presentedAt
     }
 
     func hash(into hasher: inout Hasher) {
@@ -175,6 +181,7 @@ struct InboxItem: Codable, Identifiable, Hashable {
         hasher.combine(discussedAt)
         hasher.combine(userSpokeAt)
         hasher.combine(withdrawnUnheardAt)
+        hasher.combine(presentedAt)
     }
 
     private static func extractCardID(detail: String, summary: String) -> UUID? {

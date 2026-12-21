@@ -254,6 +254,11 @@ final class AgentMonitor {
     @ObservationIgnored private var lastDigestCheck: Date?
     /// When each board's captain last got (or was sent and failed to get) an inbox digest.
     @ObservationIgnored private var digestAttempts: [UUID: Date] = [:]
+    /// Whether the user has the board's captain chat in front of them: Clawban active, the board selected, its panel
+    /// on the board chat. Replaced in tests.
+    @ObservationIgnored var captainChatInView: ((UUID) -> Bool)?
+    /// Since when each board's captain chat has been in view, as seen by the digest checks.
+    @ObservationIgnored private var captainInViewSince: [UUID: Date] = [:]
     nonisolated static let digestCheckInterval: TimeInterval = 15
     /// A rename T3 undoes (it regenerates titles) isn't fought over more often than this.
     nonisolated static let mateTitleRetry: TimeInterval = 10 * 60
@@ -1553,7 +1558,14 @@ final class AgentMonitor {
     }
 
     /// What the captain chat's "copy debug info" button reports about digests.
-    func digestDebug(boardID: UUID) -> (check: Date?, attempt: Date?) { (lastDigestCheck, digestAttempts[boardID]) }
+    func digestDebug(boardID: UUID) -> (check: Date?, attempt: Date?, inViewSince: Date?) {
+        (lastDigestCheck, digestAttempts[boardID], captainInViewSince[boardID])
+    }
+
+    private func isCaptainChatInView(_ boardID: UUID) -> Bool {
+        if let captainChatInView { return captainChatInView(boardID) }
+        return isAppActive() && store.selectedBoardID == boardID && store.captainChatShowing(boardID)
+    }
 
     func notifyUnsettledInbox(at t: Date) {
         // An item answered anywhere (the tray, a captain, the minion withdrawing it) takes its notification back, so
@@ -1609,11 +1621,17 @@ final class AgentMonitor {
         lastDigestCheck = t
         let read = latestRun
         let rexRuntime = runtimes.runtime(for: .rex) as? RexRuntime
-        var dueT3: [(boardID: UUID, threadID: String, itemIDs: Set<String>, message: String)] = []
-        var dueRex: [(boardID: UUID, mate: MateLink, itemIDs: Set<String>, message: String)] = []
+        var dueT3: [(boardID: UUID, threadID: String, itemIDs: Set<String>, presentIDs: Set<String>, message: String)] = []
+        var dueRex: [(boardID: UUID, mate: MateLink, itemIDs: Set<String>, presentIDs: Set<String>, message: String)] = []
         var dueAgain: [(boardID: UUID, itemIDs: Set<String>)] = []
         for board in store.storage.boards where !board.isCompleted && board.inboxAwaitsMateReview {
             guard let mateLink = board.mate else { continue }
+            if isCaptainChatInView(board.id) {
+                if captainInViewSince[board.id] == nil { captainInViewSince[board.id] = t }
+            } else {
+                captainInViewSince[board.id] = nil
+            }
+            let watched = captainInViewSince[board.id].map { t.timeIntervalSince($0) >= InboxActions.watchingFor } ?? false
             let unreviewed = board.openInbox.filter { !$0.isHeld && $0.digestedAt != nil && $0.reviewedAt == nil }
             let items = board.openInbox.filter { $0.digestedAt == nil }
             let withdrawn = board.unheardWithdrawals
@@ -1622,7 +1640,10 @@ final class AgentMonitor {
                 ? rexRuntime != nil
                 : (canMessageThreads() && t3Reachable != false)
             let needsDigest = (!items.isEmpty || !withdrawn.isEmpty) && spacingAllows && canSendDigest
-            guard !unreviewed.isEmpty || needsDigest else { continue }
+            // The user has had the captain's chat open a while: the captain takes what it left for them to them.
+            let canPresent = watched && spacingAllows && canSendDigest
+            let present = canPresent ? board.openInbox.filter { InboxActions.shouldPresent($0, now: t) } : []
+            guard !unreviewed.isEmpty || needsDigest || !present.isEmpty else { continue }
 
             let run: InboxActions.LatestRun?
             if mateLink.effectiveRuntime == .rex {
@@ -1654,14 +1675,26 @@ final class AgentMonitor {
                 if !failed.isEmpty { dueAgain.append((board.id, Set(failed.map(\.id)))) }
             }
 
-            guard needsDigest, let run, InboxActions.isLull(run, now: t) else { continue }
+            // Reviewing may have just marked more items as left for the user.
+            let presentNow = canPresent ? (store.board(board.id)?.openInbox ?? []).filter { InboxActions.shouldPresent($0, now: t) } : []
+            guard needsDigest || !presentNow.isEmpty, let run, InboxActions.isLull(run, now: t) else { continue }
             digestAttempts[board.id] = t
-            let message = InboxActions.digestMessage(items, withdrawn: withdrawn, boardID: board.id, cards: store.cards(in: board.id))
-            let ids = Set((items + withdrawn).map(\.id))
+            let cards = store.cards(in: board.id)
+            var parts: [String] = []
+            var ids: Set<String> = []
+            if needsDigest {
+                parts.append(InboxActions.digestMessage(items, withdrawn: withdrawn, boardID: board.id, cards: cards))
+                ids = Set((items + withdrawn).map(\.id))
+            }
+            if !presentNow.isEmpty {
+                parts.append(InboxActions.watchingMessage(presentNow, boardID: board.id, cards: cards))
+            }
+            let message = parts.joined(separator: "\n\n")
+            let presentIDs = Set(presentNow.map(\.id))
             if mateLink.effectiveRuntime == .rex {
-                dueRex.append((board.id, mateLink, ids, message))
+                dueRex.append((board.id, mateLink, ids, presentIDs, message))
             } else {
-                dueT3.append((board.id, mateLink.threadID, ids, message))
+                dueT3.append((board.id, mateLink.threadID, ids, presentIDs, message))
             }
         }
         notifyUnsettledInbox(at: t)
@@ -1687,6 +1720,7 @@ final class AgentMonitor {
                 store.batch {
                     for i in sent.sorted() {
                         store.markInboxDigested(dueT3[i].itemIDs, boardID: dueT3[i].boardID, at: t)
+                        store.markInboxPresented(dueT3[i].presentIDs, boardID: dueT3[i].boardID, at: t)
                     }
                 }
             }
@@ -1698,6 +1732,7 @@ final class AgentMonitor {
                     // keeping Clawban's triage instructions outside untrusted tags with zero double-framing.
                     try await rexRuntime.sendToCoordinator(item.mate, message: item.message, automated: true)
                     store.markInboxDigested(item.itemIDs, boardID: item.boardID, at: t)
+                    store.markInboxPresented(item.presentIDs, boardID: item.boardID, at: t)
                 } catch {
                     Self.log.error("Deferred/blocked Rex inbox digest for board \(item.boardID, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 }

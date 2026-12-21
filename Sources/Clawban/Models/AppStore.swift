@@ -1890,6 +1890,28 @@ final class AppStore {
         save()
     }
 
+    /// Records that the captain was asked to bring these open items up with the user, who had its chat open.
+    func markInboxPresented(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
+        guard !itemIDs.isEmpty, let i = live.boards.firstIndex(where: { $0.id == boardID }),
+              var items = live.boards[i].inbox else { return }
+        var changed = false
+        for j in items.indices where itemIDs.contains(items[j].id) && items[j].presentedAt == nil {
+            items[j].presentedAt = date
+            changed = true
+        }
+        guard changed else { return }
+        live.boards[i].inbox = items
+        save()
+    }
+
+    /// Whether the board's captain chat is what its panel shows: the board chat on the Chat tab (or the Shipping Yard),
+    /// not a mission, an agent's chat or the Crew.
+    func captainChatShowing(_ boardID: UUID) -> Bool {
+        guard let p = matePanels[boardID] else { return false }
+        guard p.isOpen && p.tab == .chat || p.fullView else { return false }
+        return p.missionID == nil && p.agentCardID == nil && !p.matesOpen
+    }
+
     /// Records that the user said something that may answer these open items somewhere else (see `InboxItem.userSpokeAt`).
     func markInboxUserSpoke(_ itemIDs: Set<String>, boardID: UUID, at date: Date = .now) {
         guard !itemIDs.isEmpty, let i = live.boards.firstIndex(where: { $0.id == boardID }),

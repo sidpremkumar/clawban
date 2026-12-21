@@ -691,6 +691,133 @@ final class InboxTests: XCTestCase {
         XCTAssertEqual(box.sent.count, 1, "An attempt isn't recorded while the captain is busy")
     }
 
+    final class Flag: @unchecked Sendable { var on = false }
+
+    /// An item the captain already triaged and left for the user (digested, reviewed, notified).
+    private func leftForUser(_ kind: InboxItem.Kind, _ summary: String, at: Date) -> InboxItem {
+        var i = item(kind, summary, created: at - 600)
+        i.digestedAt = at - 600
+        i.reviewedAt = at - 580
+        i.notifiedAt = at - 580
+        return i
+    }
+
+    func testCaptainRaisesWaitingItemsOnceWhileTheUserWatchesItsChat() async throws {
+        let (store, monitor, b, clock, _, box) = digestSetup()
+        let view = Flag()
+        monitor.captainChatInView = { _ in view.on }
+        let decision = leftForUser(.decision, "Pick a DB", at: clock.now)
+        let action = leftForUser(.action, "Merge PR 7", at: clock.now)
+        let fyi = leftForUser(.fyi, "Merged PLA-1", at: clock.now)
+        var held = leftForUser(.decision, "Already talking it through", at: clock.now)
+        held.discussedAt = clock.now - 60
+        for i in [decision, action, fyi, held] { store.addInboxItem(i, to: b.id) }
+
+        await monitor.sendInboxDigests()
+        XCTAssertTrue(box.sent.isEmpty, "Chat not in view")
+        view.on = true
+        clock.now += 16
+        await monitor.sendInboxDigests()
+        XCTAssertTrue(box.sent.isEmpty, "Only just opened")
+        clock.now += 21
+        await monitor.sendInboxDigests()
+        XCTAssertEqual(box.sent.count, 1)
+        XCTAssertEqual(box.sent.first?.thread, "mate-1")
+        let text = try XCTUnwrap(box.sent.first?.text)
+        XCTAssertTrue(text.hasPrefix(InboxActions.watchingMarker))
+        XCTAssertTrue(text.contains("2 Inbox items are still waiting"))
+        XCTAssertTrue(text.contains(decision.id) && text.contains(action.id))
+        XCTAssertFalse(text.contains(fyi.id), "FYIs need nothing from the user")
+        XCTAssertFalse(text.contains(held.id), "The captain already has it")
+        XCTAssertTrue(text.contains("AskUserQuestion") && text.contains("hold: true"))
+        XCTAssertEqual(store.inboxItem(decision.id)?.item.presentedAt, clock.now)
+        XCTAssertNil(store.inboxItem(fyi.id)?.item.presentedAt)
+
+        clock.now += 61
+        await monitor.sendInboxDigests()
+        XCTAssertEqual(box.sent.count, 1, "Raised once per item")
+    }
+
+    func testWatchingNudgeWaitsForASteadyLookAndAQuietCaptain() async throws {
+        let (store, monitor, b, clock, run, box) = digestSetup()
+        let view = Flag()
+        monitor.captainChatInView = { _ in view.on }
+        let decision = leftForUser(.decision, "Pick a DB", at: clock.now)
+        store.addInboxItem(decision, to: b.id)
+
+        view.on = true
+        await monitor.sendInboxDigests()
+        clock.now += 16
+        view.on = false
+        await monitor.sendInboxDigests()
+        clock.now += 16
+        view.on = true
+        await monitor.sendInboxDigests()
+        clock.now += 16
+        await monitor.sendInboxDigests()
+        XCTAssertTrue(box.sent.isEmpty, "Looking away starts the wait over")
+
+        run.run = InboxActions.LatestRun(active: true, endedAt: nil)
+        clock.now += 16
+        await monitor.sendInboxDigests()
+        XCTAssertTrue(box.sent.isEmpty, "Never while the captain is working")
+        XCTAssertNil(store.inboxItem(decision.id)?.item.presentedAt)
+
+        run.run = InboxActions.LatestRun(active: false, endedAt: clock.now - 11 * 60)
+        clock.now += 16
+        await monitor.sendInboxDigests()
+        XCTAssertEqual(box.sent.count, 1)
+        XCTAssertTrue(try XCTUnwrap(box.sent.first?.text).contains(decision.id))
+    }
+
+    func testWatchingNudgeRidesAlongWithANewDigest() async throws {
+        let (store, monitor, b, clock, _, box) = digestSetup()
+        let view = Flag()
+        view.on = true
+        monitor.captainChatInView = { _ in view.on }
+        let old = leftForUser(.action, "Merge PR 7", at: clock.now)
+        store.addInboxItem(old, to: b.id)
+        await monitor.sendInboxDigests()
+        clock.now += 21
+        let fresh = item(.decision, "Pick a DB")
+        store.addInboxItem(fresh, to: b.id)
+        await monitor.sendInboxDigests()
+        XCTAssertEqual(box.sent.count, 1, "One message, not two")
+        let text = try XCTUnwrap(box.sent.first?.text)
+        XCTAssertTrue(text.hasPrefix("[Clawban] Inbox triage: 1 new item"))
+        XCTAssertTrue(text.contains(InboxActions.watchingMarker))
+        XCTAssertEqual(store.inboxItem(fresh.id)?.item.digestedAt, clock.now)
+        XCTAssertNil(store.inboxItem(fresh.id)?.item.presentedAt, "Not reviewed yet, so not raised yet")
+        XCTAssertEqual(store.inboxItem(old.id)?.item.presentedAt, clock.now)
+    }
+
+    func testNoWatchingNudgeRightAfterTheUserAnsweredElsewhere() {
+        var i = leftForUser(.decision, "Pick a DB", at: .now)
+        XCTAssertTrue(InboxActions.shouldPresent(i, now: .now))
+        i.userSpokeAt = .now - 60
+        XCTAssertFalse(InboxActions.shouldPresent(i, now: .now))
+        i.userSpokeAt = nil
+        i.presentedAt = .now
+        XCTAssertFalse(InboxActions.shouldPresent(i, now: .now))
+    }
+
+    func testCaptainChatShowingOnlyForTheBoardChat() {
+        let (store, b, card) = makeStore()
+        XCTAssertFalse(store.captainChatShowing(b.id))
+        store.updateMatePanel(for: b.id) { $0.isOpen = true; $0.tab = .chat }
+        XCTAssertTrue(store.captainChatShowing(b.id))
+        store.updateMatePanel(for: b.id) { $0.tab = .inbox }
+        XCTAssertFalse(store.captainChatShowing(b.id))
+        store.updateMatePanel(for: b.id) { $0.tab = .chat; $0.agentCardID = card.id }
+        XCTAssertFalse(store.captainChatShowing(b.id), "An agent's chat is on show")
+        store.updateMatePanel(for: b.id) { $0.agentCardID = nil; $0.matesOpen = true }
+        XCTAssertFalse(store.captainChatShowing(b.id), "The Crew is on show")
+        store.updateMatePanel(for: b.id) { $0.matesOpen = false; $0.missionID = UUID() }
+        XCTAssertFalse(store.captainChatShowing(b.id), "A mission's chat is on show")
+        store.updateMatePanel(for: b.id) { $0.missionID = nil; $0.isOpen = false; $0.fullView = true }
+        XCTAssertTrue(store.captainChatShowing(b.id), "The Shipping Yard shows the board chat")
+    }
+
     func testLatestRunCountsAWaitingRunAsActive() throws {
         let path = dir.appendingPathComponent("state.sqlite").path
         var db: OpaquePointer?
