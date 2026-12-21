@@ -184,10 +184,15 @@ final class AppStore {
     /// What the sidebar lists under Agents (ids by group), what the menu bar counts. Assigned only when it changed.
     var agentGroups: [AgentGroupEntry] = []
     var needingUserIDs: [UUID] = []
+    /// The Bridge (everything waiting on the user, from every board) is on show in place of the selected board.
+    /// Going to any board or card leaves it: see `selectedBoardID` and `selectedCardID`.
+    var showingBridge = false
     var selectedBoardID: UUID? {
         didSet {
             // A hidden canvas's frozen copy sets this in its init, which runs this observer: that's no switch.
             if isFrozenCopy { return }
+            // Any way of going to a board (a click, a link, back/forward, a row on the Bridge) leaves the Bridge.
+            if showingBridge { showingBridge = false }
             // Anything but a sidebar click (a link, back/forward, a new board) settles which board it is.
             if !applyingBoardClick, boardClickTarget != nil {
                 boardClickTask?.cancel()
@@ -223,6 +228,8 @@ final class AppStore {
     func selectBoardFromClick(_ id: UUID) {
         let now = ContinuousClock.now
         boardClickTask?.cancel()
+        // The board under the Bridge is still the selected one: a click on it has to bring it back.
+        if showingBridge { showingBridge = false }
         if boardClickTarget == nil, selectedBoardID == id { return }
         if let last = lastBoardClickApplied, now - last < Self.boardClickWindow {
             boardClickTarget = id
@@ -249,6 +256,7 @@ final class AppStore {
     var selectedCardID: UUID? {
         didSet {
             if isFrozenCopy { return }
+            if selectedCardID != nil, showingBridge { showingBridge = false }
             // Opening a card on a board must leave the Shipping Yard, which covers the canvas and its popovers.
             if let cardID = selectedCardID, let boardID = card(cardID)?.boardID,
                matePanels[boardID]?.fullView == true {

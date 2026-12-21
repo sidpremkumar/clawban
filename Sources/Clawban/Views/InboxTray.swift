@@ -429,7 +429,13 @@ struct WaitingAgentRow: View {
                 Image(systemName: agent.kind?.symbol ?? "hand.raised.fill")
                     .uiFont(size: 10.5).foregroundStyle(Theme.amber)
                 VStack(alignment: .leading, spacing: 1) {
-                    Button { store.selectedCardID = agent.cardID } label: {
+                    Button {
+                        // On the Bridge the card may be on another board than the one selected.
+                        if let boardID = store.card(agent.cardID)?.boardID, boardID != store.selectedBoardID {
+                            store.selectedBoardID = boardID
+                        }
+                        store.selectedCardID = agent.cardID
+                    } label: {
                         Text(agent.cardTitle).uiFont(size: 11.5, weight: .semibold).foregroundStyle(Theme.text)
                             .lineLimit(1)
                     }

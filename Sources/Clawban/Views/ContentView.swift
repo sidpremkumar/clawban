@@ -48,7 +48,10 @@ struct ContentView: View {
                 .navigationSplitViewColumnWidth(min: PanelWidth.sidebar.min, ideal: sidebarWidth, max: PanelWidth.sidebar.max)
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { Perf.hit("geo.sidebar"); sidebarSaver.resized($0) }
         } detail: {
-            if let board = store.board(store.selectedBoardID) {
+            if store.showingBridge {
+                BridgeView()
+                    .modifier(DetailHeaderBackground())
+            } else if let board = store.board(store.selectedBoardID) {
                 VStack(spacing: 0) {
                     if Self.showsSeededRexBanner(board: board, t3Installed: T3Client.isInstalled,
                                                  rexEnabled: rexEnabled, dismissed: rexBannerDismissed,
@@ -164,6 +167,10 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             let boardID = store.selectedBoardID
             Task { await agents.refreshOnActivation(boardID: boardID) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .showBridge)) { _ in
+            // ⇧⌘B toggles: a second press goes back to the board underneath.
+            withAnimation(Theme.snappy) { store.showingBridge.toggle() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .newBoard)) { _ in showingNewBoard = true }
         .onReceive(NotificationCenter.default.publisher(for: .newTask)) { _ in
@@ -436,7 +443,10 @@ struct BoardRow: View {
     @State private var dropTargeted = false
     @State private var renaming = false
 
-    private var isSelected: Bool { (store.boardClickTarget ?? store.selectedBoardID) == boardID }
+    private var isSelected: Bool {
+        if let target = store.boardClickTarget { return target == boardID }
+        return !store.showingBridge && store.selectedBoardID == boardID
+    }
 
     var body: some View {
         if let board = store.board(boardID) { rowContent(board) }
@@ -679,7 +689,8 @@ struct SidebarView: View {
         let linked = store.boardIDs(linked: true).filter { !isPRBoard($0) }
         let prBoards = (store.boardIDs(linked: false) + store.boardIDs(linked: true)).filter(isPRBoard)
 
-        dropHeader("Boards", section: nil)
+        BridgeSidebarRow()
+        dropHeader("Boards", section: nil).padding(.top, 6)
         ForEach(personal, id: \.self) { id in
             BoardRow(boardID: id, sectionID: nil, editingBoard: $editingBoard,
                      confirmDelete: $confirmDelete, confirmCompletion: $confirmCompletion)
@@ -893,7 +904,8 @@ private struct NavigationHistoryRecorder: View {
 
     private var location: NavLocation {
         NavLocation(boardID: store.selectedBoardID, cardID: store.selectedCardID,
-                    mate: store.selectedBoardID.map { MateSpot(store.matePanel(for: $0)) })
+                    mate: store.selectedBoardID.map { MateSpot(store.matePanel(for: $0)) },
+                    bridge: store.showingBridge)
     }
 
     var body: some View {
