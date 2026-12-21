@@ -1227,4 +1227,109 @@ final class WorktreeManagerTests: XCTestCase {
             ])
         }
     }
+
+    func testDiscoverCandidatesEvaluatesConcurrentlyWithMaxFourConcurrencyAndDeterministicOrder() async throws {
+        final class ConcurrencyTracker: @unchecked Sendable {
+            private let lock = NSLock()
+            private var active = 0
+            private var peak = 0
+            func enter() {
+                lock.withLock {
+                    active += 1
+                    if active > peak { peak = active }
+                }
+            }
+            func leave() {
+                lock.withLock { active -= 1 }
+            }
+            var maxObserved: Int { lock.withLock { peak } }
+        }
+
+        let repo = tempDir.appendingPathComponent("parallel-repo", isDirectory: true)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        let cloveRoot = tempDir.appendingPathComponent("parallel-repo.clove", isDirectory: true)
+        try FileManager.default.createDirectory(at: cloveRoot, withIntermediateDirectories: true)
+
+        // Create 10 Clove worktrees (including two with matching branch names to exercise the canonical-path tie-breaker).
+        let names = (0..<10).map { String(format: "wt-%02d", $0) }
+        var wtPaths: [String] = []
+        var porcelainLines: [String] = [
+            "worktree \(repo.path)",
+            "HEAD 1111111111111111111111111111111111111111",
+            "branch refs/heads/main",
+            ""
+        ]
+        var cloveEntries: [String] = []
+        for (idx, name) in names.enumerated() {
+            let wt = cloveRoot.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: wt, withIntermediateDirectories: true)
+            try "gitdir: /tmp/fake".write(to: wt.appendingPathComponent(".git"), atomically: true, encoding: .utf8)
+            wtPaths.append(wt.path)
+            let branch = (idx == 3 || idx == 7) ? "feat/shared-label" : "feat/\(name)"
+            cloveEntries.append(#"{"path":"\#(wt.path)","branch":"\#(branch)"}"#)
+            porcelainLines += [
+                "worktree \(wt.path)",
+                "HEAD aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "branch refs/heads/\(branch)",
+                ""
+            ]
+        }
+
+        let runner = cleanMockRunner(
+            repoPath: repo.path,
+            worktreePath: wtPaths[0],
+            porcelainOutput: porcelainLines.joined(separator: "\n"),
+            cloveListJSON: "[\(cloveEntries.joined(separator: ","))]"
+        )
+
+        let tracker = ConcurrencyTracker()
+        let first = await WorktreeManager.discoverCandidates(
+            repoRoot: repo.path,
+            trackedPaths: Set(wtPaths.prefix(4)),
+            clovePath: "/opt/homebrew/bin/clove",
+            gitPath: "/usr/bin/git",
+            lsofPath: "/usr/sbin/lsof",
+            ghPath: "/opt/homebrew/bin/gh",
+            diskSizeProvider: { path in
+                tracker.enter()
+                defer { tracker.leave() }
+                // Skew completion timing so higher-numbered items finish earlier.
+                let suffix = Int(URL(fileURLWithPath: path).lastPathComponent.suffix(2)) ?? 0
+                let ms = max(10, (10 - suffix) * 6)
+                try? await Task.sleep(for: .milliseconds(ms))
+                return UInt64((suffix + 1) * 1024)
+            },
+            runner: runner
+        )
+
+        // Run a second time with inverted delays so completion order reverses.
+        let second = await WorktreeManager.discoverCandidates(
+            repoRoot: repo.path,
+            trackedPaths: Set(wtPaths.prefix(4)),
+            clovePath: "/opt/homebrew/bin/clove",
+            gitPath: "/usr/bin/git",
+            lsofPath: "/usr/sbin/lsof",
+            ghPath: "/opt/homebrew/bin/gh",
+            diskSizeProvider: { path in
+                let suffix = Int(URL(fileURLWithPath: path).lastPathComponent.suffix(2)) ?? 0
+                let ms = max(10, (suffix + 1) * 6)
+                try? await Task.sleep(for: .milliseconds(ms))
+                return UInt64((suffix + 1) * 1024)
+            },
+            runner: runner
+        )
+
+        XCTAssertEqual(first.count, 10)
+        XCTAssertGreaterThan(tracker.maxObserved, 1, "discoverCandidates should evaluate worktrees concurrently")
+        XCTAssertLessThanOrEqual(
+            tracker.maxObserved,
+            WorktreeManager.maxDiscoveryConcurrency,
+            "discoverCandidates concurrency must stay bounded at \(WorktreeManager.maxDiscoveryConcurrency)"
+        )
+        XCTAssertEqual(
+            first.map(\.canonicalPath),
+            second.map(\.canonicalPath),
+            "Concurrent evaluation must preserve deterministic output ordering regardless of completion order"
+        )
+    }
 }

@@ -1209,6 +1209,9 @@ enum WorktreeManager {
         return parseDuKilobytes(out.stdout)
     }
 
+    /// Upper bound on concurrent worktree evaluations during preview discovery.
+    static let maxDiscoveryConcurrency = 4
+
     /// Discovers BOTH git worktrees (`git worktree list --porcelain`) AND Clove APFS clones (`clove -C <repo> ls --json`
     /// plus `<repo>.clove/` filesystem scan), tags Clawban-tracked vs untracked trees, resolves PRs from `knownPRs` or
     /// on-demand via `gh`, evaluates all 7 safety rules, and measures disk usage off MainActor.
@@ -1222,7 +1225,7 @@ enum WorktreeManager {
         lsofPath: String? = TrustedBinaryLocator.locateLsof(),
         ghPath: String? = TrustedBinaryLocator.locateGH(),
         diskSizeProvider: (@Sendable (String) async -> UInt64?)? = nil,
-        runner: ProcessRunner.Handler = { exe, args, cwd, env, stdin, timeout in
+        runner: @escaping ProcessRunner.Handler = { exe, args, cwd, env, stdin, timeout in
             await ProcessRunner.run(exe, arguments: args, cwd: cwd, environment: env, stdinData: stdin, timeout: timeout)
         }
     ) async -> [WorktreeCandidate] {
@@ -1247,7 +1250,7 @@ enum WorktreeManager {
         let gitWorktreesResult = await listGitWorktrees(canonicalRepoRoot: canonicalRepo, gitPath: gitPath, runner: runner)
         let occupantsResult = await liveProcessOccupants(lsofPath: lsofPath, runner: runner)
 
-        struct RawDiscovered {
+        struct RawDiscovered: Sendable {
             var path: String
             var canonicalPath: String
             var branch: String?
@@ -1338,41 +1341,64 @@ enum WorktreeManager {
             )
         }
 
-        // Evaluate 7-rule safety + disk usage for every discovered worktree.
+        // Evaluate 7-rule safety + disk usage concurrently with a bounded task group.
+        let items = byCanonical.values.sorted { $0.canonicalPath < $1.canonicalPath }
+        let maxConcurrency = max(1, Self.maxDiscoveryConcurrency)
+        let trackedSet = canonicalTracked
+        let cardTitleMap = canonicalCardTitles
         var candidates: [WorktreeCandidate] = []
-        candidates.reserveCapacity(byCanonical.count)
+        candidates.reserveCapacity(items.count)
 
-        for item in byCanonical.values {
-            let report = await evaluateSafety(
-                repoRoot: canonicalRepo,
-                worktreePath: item.canonicalPath,
-                policy: .strict,
-                branchHint: item.branch,
-                knownPRs: knownPRs,
-                prefetchedGitWorktrees: gitWorktreesResult,
-                prefetchedOccupants: occupantsResult,
-                gitPath: gitPath,
-                lsofPath: lsofPath,
-                ghPath: ghPath,
-                runner: runner
-            )
-            let bytes: UInt64?
-            if let diskSizeProvider {
-                bytes = await diskSizeProvider(item.canonicalPath)
-            } else {
-                bytes = await measureDiskBytes(at: item.canonicalPath, runner: runner)
+        await withTaskGroup(of: WorktreeCandidate.self) { group in
+            var nextIndex = 0
+
+            func enqueueNext() {
+                guard nextIndex < items.count else { return }
+                let item = items[nextIndex]
+                nextIndex += 1
+                group.addTask {
+                    let report = await evaluateSafety(
+                        repoRoot: canonicalRepo,
+                        worktreePath: item.canonicalPath,
+                        policy: .strict,
+                        branchHint: item.branch,
+                        knownPRs: knownPRs,
+                        prefetchedGitWorktrees: gitWorktreesResult,
+                        prefetchedOccupants: occupantsResult,
+                        gitPath: gitPath,
+                        lsofPath: lsofPath,
+                        ghPath: ghPath,
+                        runner: runner
+                    )
+                    let bytes: UInt64?
+                    if let diskSizeProvider {
+                        bytes = await diskSizeProvider(item.canonicalPath)
+                    } else {
+                        bytes = await measureDiskBytes(at: item.canonicalPath, runner: runner)
+                    }
+                    let tracked = trackedSet.contains(item.canonicalPath)
+                    return WorktreeCandidate(
+                        path: item.path,
+                        canonicalPath: item.canonicalPath,
+                        branch: report.branch ?? item.branch,
+                        kind: item.kind,
+                        isTrackedByClawban: tracked,
+                        cardTitle: cardTitleMap[item.canonicalPath],
+                        diskBytes: bytes,
+                        safety: report
+                    )
+                }
             }
-            let tracked = canonicalTracked.contains(item.canonicalPath)
-            candidates.append(WorktreeCandidate(
-                path: item.path,
-                canonicalPath: item.canonicalPath,
-                branch: report.branch ?? item.branch,
-                kind: item.kind,
-                isTrackedByClawban: tracked,
-                cardTitle: canonicalCardTitles[item.canonicalPath],
-                diskBytes: bytes,
-                safety: report
-            ))
+
+            let initialCount = min(maxConcurrency, items.count)
+            for _ in 0..<initialCount {
+                enqueueNext()
+            }
+
+            while let candidate = await group.next() {
+                candidates.append(candidate)
+                enqueueNext()
+            }
         }
 
         candidates.sort { a, b in
@@ -1381,7 +1407,9 @@ enum WorktreeManager {
             if a.isTrackedByClawban != b.isTrackedByClawban { return a.isTrackedByClawban }
             let aLabel = a.branch ?? URL(fileURLWithPath: a.canonicalPath).lastPathComponent
             let bLabel = b.branch ?? URL(fileURLWithPath: b.canonicalPath).lastPathComponent
-            return aLabel.localizedCaseInsensitiveCompare(bLabel) == .orderedAscending
+            let cmp = aLabel.localizedCaseInsensitiveCompare(bLabel)
+            if cmp != .orderedSame { return cmp == .orderedAscending }
+            return a.canonicalPath < b.canonicalPath
         }
         return candidates
     }
