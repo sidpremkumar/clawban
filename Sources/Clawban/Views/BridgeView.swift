@@ -195,7 +195,7 @@ struct BridgeView: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: .leading, spacing: 2) {
                         if groupByBoard {
                             ForEach(Bridge.byBoard(items)) { group in
                                 queueSectionHeader(group.boardName, count: group.items.count)
