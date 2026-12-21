@@ -1,0 +1,43 @@
+# The Rune port (rust/). Runs on Sid's Mac (the self-hosted runners ci.yml uses), never on GitHub-hosted runners.
+# Only PRs into the port's integration branch that touch rust/. Nothing here ships anything.
+# PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac.
+# The Mac needs rustup installed once (https://rustup.rs); rust/rust-toolchain.toml picks the toolchain.
+name: Rust
+
+on:
+  pull_request:
+    branches: [feat/rune-port]
+    paths:
+      - 'rust/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, clawban-build-mac]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Keep rust/target between runs (incremental builds).
+          clean: false
+
+      # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
+      - name: Find rustup
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          PATH="$HOME/.cargo/bin:$PATH"
+          command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
+
+      - name: Install the pinned toolchain
+        working-directory: rust
+        run: rustup toolchain install
+
+      - name: Check
+        run: rust/scripts/check.sh
