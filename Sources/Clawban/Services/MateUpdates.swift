@@ -13,7 +13,7 @@ enum MateUpdates {
         var text: String
     }
 
-    static let currentVersion = 26
+    static let currentVersion = 27
 
     static let entries: [Entry] = [
         Entry(version: 1, applies: { _, role in role != .minion }, text: MateSession.drawInChat),
@@ -93,6 +93,8 @@ enum MateUpdates {
         // Mission stage DAGs (`deps`, `write_scopes`, `size`), automatic Waves, and 1-Continue-per-Wave parallel handoffs.
         // Newly launched Rex coordinators also pick up the updated prompt automatically from `MateSession.missions`.
         Entry(version: 26, applies: { _, role in role != .minion }, text: missionStageDAGAndWaves),
+        // 4-lens scoping, immutable AC-1..N chain, frozen plan digests, UI-only human amendments, and brief-drift launch guard.
+        Entry(version: 27, applies: { _, role in role != .minion }, text: missionScopingAcceptanceAndAmendments),
     ]
 
     /// The role a board's coordinator thread plays, or nil when it is neither the board's captain nor its minion.
@@ -119,6 +121,20 @@ enum MateUpdates {
         return "[Clawban] Your instructions as this \(who) have been updated. What changed:\n\n" + list
             + "\n\nThese replace anything older in your starting instructions. Reply in one line to confirm."
     }
+
+    // MARK: Version 27
+
+    static let missionScopingAcceptanceAndAmendments = """
+    **4-lens scoping, immutable AC-1..N chain, frozen digests & UI-only amendments.** During Plan, record 4-lens \
+    blast-radius `scoping` (`code`, `product_surfaces`, `related_features`, `history` with `covered`/`nothing_found`/`not_searched`) \
+    and `acceptance` (`AC-1..N`, unique IDs, all starting `failing`, mapped to valid stages with non-empty `proof_signal`) via \
+    `clawban_update_mission` or `clawban_submit_plan`. Human approval freezes `originalPlanDigest` and `effectivePlanDigest`: \
+    after freeze, direct `acceptance` edits and detaching frozen stage cards are refused, and `clawban_start_agent` refuses any \
+    stage whose `card.notes` drifted from its approved brief. Propose changes via `clawban_update_mission` `{pending_amendment}` \
+    (only the user can approve/reject amendments in the Clawban UI, never via MCP) and record gaps via `escapes`. In \
+    `clawban_stage_proof`, pass explicit `passing_ac: [{id, evidence, head_sha?}]` (or structured `- [x] AC-N: <evidence>` lines \
+    with a pinned `head_sha`) to flip verified ACs to `passing` — generic proof prose never flips ACs automatically.
+    """
 
     // MARK: Version 26
 

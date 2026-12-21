@@ -857,13 +857,18 @@ final class ToolRouter {
                  "Captain or mission mate: keep a mission's record current. `agent_defaults` is everything you had to assume and the user "
                  + "hasn't decided (replaces the list: send it whole; an item you've asked about and got a decision on "
                  + "comes off it). `notes` is your working notes for resuming (replaces them). `add_cards` / `remove_cards` "
-                 + "attach cards the board already has to the mission (a card belongs to at most one mission). `decided` "
+                 + "attach cards the board already has to the mission (a card belongs to at most one mission; once the plan is frozen, "
+                 + "frozen stage cards cannot be detached without a human-approved amendment). `scoping` (4-lens blast-radius coverage) "
+                 + "and `acceptance` (`AC-1..N` criteria, all starting `failing`) may be updated during Plan before approval; once frozen "
+                 + "(`original_plan_digest` set), direct edits to `acceptance` or `scoping` are refused — propose a `pending_amendment` "
+                 + "instead (amendments can ONLY be approved or rejected by the user in the Clawban UI, never via MCP) and record "
+                 + "build-phase gaps with `escapes`. `decided` "
                  + "records answers the user gave in the chat to question cards still waiting (Q1, Q2, ... in the mission's "
                  + "`waiting_on_user`): each becomes the next numbered decision and its card goes away (the board's captain may record "
                  + "one for any mission, by `mission`; Clawban passes it to that mission's mate). `continue` presses a paused "
                  + "mission's Continue for the user (its next stage, e.g. \"S4\"), only when the user told you in the chat to go "
                  + "on; Clawban also asks them with a card in the chat, so otherwise point them at it. Without "
-                 + "arguments, returns the mission: goal, phase, numbered decisions, defaults, questions, notes.",
+                 + "arguments, returns the mission: goal, phase, numbered decisions, defaults, questions, scoping, acceptance, digests, amendments, escapes, notes.",
                  ["mission": str("The mission (id or name). Default: the live one."),
                   "goal": str("A corrected goal."),
                   "title": str("A corrected short name."),
@@ -873,6 +878,63 @@ final class ToolRouter {
                   "agent_defaults": ["type": "array", "items": ["type": "string"]],
                   "add_cards": ["type": "array", "items": ["type": "string"], "description": "Card ids, Linear identifiers or titles."],
                   "remove_cards": ["type": "array", "items": ["type": "string"]],
+                  "scoping": ["type": "array",
+                              "description": "4-lens blast-radius scoping coverage (Plan phase only, before freeze).",
+                              "items": ["type": "object",
+                                        "properties": [
+                                            "lens": enumStr(["code", "product_surfaces", "related_features", "history"], "Scoping lens."),
+                                            "status": enumStr(["covered", "nothing_found", "not_searched"], "Coverage status."),
+                                            "citations": ["type": "array", "items": ["type": "string"], "description": "File/symbol/surface citations (required for `covered`)."],
+                                            "limit_reason": str("Required when status is `not_searched`: why this lens was not searched.")
+                                        ],
+                                        "required": ["lens", "status"]]],
+                  "acceptance": ["type": "array",
+                                 "description": "Immutable `AC-1..N` acceptance criteria chain (Plan phase only; refused once frozen).",
+                                 "items": ["type": "object",
+                                           "properties": [
+                                               "id": str("Unique AC id like `AC-1`."),
+                                               "text": str("What must hold."),
+                                               "stage": str("Stage tag this AC maps to (e.g. `S1`)."),
+                                               "proof_signal": str("Concrete proof signal verified in the running app."),
+                                               "status": enumStr(["failing"], "Must start `failing`.")
+                                           ],
+                                           "required": ["id", "text", "stage", "proof_signal"]]],
+                  "pending_amendment": ["type": "object",
+                                        "description": "Propose a pending amendment to a frozen plan (status is always `pending`; only the user can approve/reject in the Clawban UI).",
+                                        "properties": [
+                                            "reason": str("Why the frozen plan needs an amendment."),
+                                            "affected_stages": ["type": "array", "items": ["type": "string"], "description": "Stage tags affected (e.g. `[\"S2\"]`)."],
+                                            "summary": str("Concise summary of the proposed change."),
+                                            "supersedes_ac": ["type": "array",
+                                                              "description": "Optional AC items superseded by replacement ACs upon human approval.",
+                                                              "items": ["type": "object",
+                                                                        "properties": [
+                                                                            "id": str("Existing AC id to supersede (e.g. `AC-2`)."),
+                                                                            "replacement_id": str("New unique AC id (e.g. `AC-2b`)."),
+                                                                            "replacement_text": str("Replacement acceptance text."),
+                                                                            "stage_tag": str("Stage tag (e.g. `S2`)."),
+                                                                            "proof_signal": str("Proof signal for the replacement AC.")
+                                                                        ],
+                                                                        "required": ["id", "replacement_id", "replacement_text", "stage_tag", "proof_signal"]]],
+                                            "updated_briefs": ["type": "array",
+                                                               "description": "Optional replacement stage briefs applied to both the frozen stage and card notes upon human approval.",
+                                                               "items": ["type": "object",
+                                                                         "properties": [
+                                                                             "stage": str("Stage tag (e.g. `S2`)."),
+                                                                             "brief": str("Updated card brief.")
+                                                                         ],
+                                                                         "required": ["stage", "brief"]]]
+                                        ],
+                                        "required": ["reason", "affected_stages", "summary"]],
+                  "escapes": ["type": "array",
+                              "description": "Record scope, design, or plan escapes discovered during Build.",
+                              "items": ["type": "object",
+                                        "properties": [
+                                            "stage": str("Stage tag (e.g. `S2`)."),
+                                            "kind": enumStr(["scope", "design", "plan"], "Escape category."),
+                                            "description": str("What was missed and discovered during Build.")
+                                        ],
+                                        "required": ["stage", "kind", "description"]]],
                   "decided": ["type": "array",
                               "items": ["type": "object",
                                         "properties": ["question": str("Q1, Q2, ... (its place in waiting_on_user), or its exact text."),
@@ -885,7 +947,9 @@ final class ToolRouter {
                  "Captain or mission mate: submit a mission's plan for approval once its decisions are in. Each stage becomes one card and one "
                  + "PR, but only when the user approves: until then nothing is created. Stages may form a DAG via optional `deps` "
                  + "(e.g. `[\"S1\"]`, or `[]` for Wave 1 roots; omit on all stages for linear order), `write_scopes` (repo-relative globs or "
-                 + "`new: <path>`, validated for non-overlapping unordered stages), and `size` (`XS`/`S`/`M`/`L`/`XL`). Clawban groups "
+                 + "`new: <path>`, validated for non-overlapping unordered stages), and `size` (`XS`/`S`/`M`/`L`/`XL`). Also accepts optional "
+                 + "4-lens `scoping` and immutable `AC-1..N` `acceptance` criteria (unique `AC-*` ids, all starting `failing`, mapped to valid "
+                 + "stages with non-empty `proof_signal`). Clawban groups "
                  + "stages into Waves automatically, asks the board's minion to vet the plan (without a minion, you vet it yourself with "
                  + "clawban_review_plan), and shows the user an approve card with Waves and the verdict. Resubmitting replaces the stages "
                  + "and clears the old verdict. Write each brief as a full card brief: " + CardBrief.missionSections,
@@ -902,6 +966,27 @@ final class ToolRouter {
                                            "size": enumStr(["XS", "S", "M", "L", "XL"], "Optional size estimate.")
                                        ],
                                        "required": ["title", "brief"]]],
+                  "scoping": ["type": "array",
+                              "description": "Optional 4-lens blast-radius scoping coverage.",
+                              "items": ["type": "object",
+                                        "properties": [
+                                            "lens": enumStr(["code", "product_surfaces", "related_features", "history"], "Scoping lens."),
+                                            "status": enumStr(["covered", "nothing_found", "not_searched"], "Coverage status."),
+                                            "citations": ["type": "array", "items": ["type": "string"]],
+                                            "limit_reason": str("Required when status is `not_searched`.")
+                                        ],
+                                        "required": ["lens", "status"]]],
+                  "acceptance": ["type": "array",
+                                 "description": "Optional `AC-1..N` acceptance chain (unique `AC-*` ids, all starting `failing`, mapped to valid stages with non-empty `proof_signal`).",
+                                 "items": ["type": "object",
+                                           "properties": [
+                                               "id": str("Unique AC id (e.g. `AC-1`)."),
+                                               "text": str("Acceptance requirement."),
+                                               "stage": str("Stage tag (e.g. `S1`)."),
+                                               "proof_signal": str("Concrete verification signal."),
+                                               "status": enumStr(["failing"], "Must start `failing`.")
+                                           ],
+                                           "required": ["id", "text", "stage", "proof_signal"]]],
                   "agent_defaults": ["type": "array", "items": ["type": "string"],
                                      "description": "What you still assume (replaces the list). The user sees these before approving."],
                   "mission": str("The mission (id or name). Default: the live one."),
@@ -912,11 +997,22 @@ final class ToolRouter {
                  + "before its PR (the steps run, what was seen, and a screenshot path). Clawban records it on its own from a "
                  + "PR description's `## Proof` section; call this for a stage whose PR has none. Clawban tells "
                  + "you when a stage's PR is up and the user sees on the Build card whether proof is missing. Recording again "
-                 + "replaces the earlier proof, including one taken from the PR. Green tests alone are not proof.",
+                 + "replaces the earlier proof, including one taken from the PR. Pass explicit `passing_ac` entries (`{id, evidence, head_sha?}`) "
+                 + "to flip verified `AC-*` criteria on this stage to `passing` (a generic proof paragraph never flips ACs automatically). "
+                 + "Green tests alone are not proof.",
                  ["stage": str("The stage: S1, S2, ... Or pass `card`."),
                   "card": str("The stage's card (id, Linear identifier or title)."),
                   "proof": str("What was shown working in the running app: numbered steps, what you saw, the screenshot path."),
-                  "head_sha": str("Optional commit SHA the proof was verified against; defaults to the stage PR's cached head SHA."),
+                  "head_sha": str("Optional commit SHA the proof was verified against; defaults to the stage PR's cached head SHA. Required (here, per-AC, or cached) to mark `passing_ac` items passing."),
+                  "passing_ac": ["type": "array",
+                                 "description": "Explicit per-AC evidence entries for ACs owned by this stage.",
+                                 "items": ["type": "object",
+                                           "properties": [
+                                               "id": str("AC id owned by this stage (e.g. `AC-1`)."),
+                                               "evidence": str("Concrete observed evidence proving this AC."),
+                                               "head_sha": str("Optional commit SHA override for this AC; falls back to call `head_sha` or cached PR head SHA.")
+                                           ],
+                                           "required": ["id", "evidence"]]],
                   "mission": str("The mission (id or name). Default: the live one."),
                   "board": boardArg],
                  required: ["proof"]),
@@ -3513,6 +3609,56 @@ final class ToolRouter {
             }
         }
         if let r = m.review { d["review"] = ["verdict": r.verdict.rawValue, "summary": r.summary, "findings": r.findings, "by": r.by] }
+        if let scoping = m.scoping, !scoping.isEmpty {
+            d["scoping"] = scoping.map { s -> [String: Any] in
+                var e: [String: Any] = ["lens": s.lens.rawValue, "status": s.status.rawValue, "citations": s.citations]
+                if let reason = s.limitReason, !reason.isEmpty { e["limit_reason"] = reason }
+                return e
+            }
+        }
+        if let acceptance = m.acceptance, !acceptance.isEmpty {
+            d["acceptance"] = acceptance.map { a -> [String: Any] in
+                var e: [String: Any] = [
+                    "id": a.id, "text": a.text, "stage": a.stageTag,
+                    "proof_signal": a.proofSignal, "status": a.status.rawValue
+                ]
+                if let sup = a.supersededBy { e["superseded_by"] = sup }
+                if let ev = a.evidence { e["evidence"] = ev }
+                if let sha = a.proofHeadSHA { e["proof_head_sha"] = sha }
+                if let at = a.verifiedAt { e["verified_at"] = ISO8601DateFormatter().string(from: at) }
+                return e
+            }
+        }
+        if let orig = m.originalPlanDigest { d["original_plan_digest"] = orig }
+        if let eff = m.effectivePlanDigest { d["effective_plan_digest"] = eff }
+        if let frozenAt = m.frozenAt { d["frozen_at"] = ISO8601DateFormatter().string(from: frozenAt) }
+        if let amendments = m.amendments, !amendments.isEmpty {
+            d["amendments"] = amendments.map { a -> [String: Any] in
+                var e: [String: Any] = [
+                    "seq": a.seq, "reason": a.reason, "affected_stages": a.affectedStages,
+                    "summary": a.summary, "status": a.status.rawValue,
+                    "proposed_at": ISO8601DateFormatter().string(from: a.proposedAt)
+                ]
+                if let at = a.approvedAt { e["approved_at"] = ISO8601DateFormatter().string(from: at) }
+                if let sup = a.supersedesAC, !sup.isEmpty {
+                    e["supersedes_ac"] = sup.map { [
+                        "id": $0.id, "replacement_id": $0.replacementID,
+                        "replacement_text": $0.replacementText, "stage_tag": $0.stageTag,
+                        "proof_signal": $0.proofSignal
+                    ] }
+                }
+                if let briefs = a.updatedBriefs, !briefs.isEmpty {
+                    e["updated_briefs"] = briefs.map { ["stage": $0.stageTag, "brief": $0.brief] }
+                }
+                return e
+            }
+        }
+        if let escapes = m.escapes, !escapes.isEmpty {
+            d["escapes"] = escapes.map { [
+                "stage": $0.stageTag, "kind": $0.kind.rawValue, "description": $0.description,
+                "recorded_at": ISO8601DateFormatter().string(from: $0.recordedAt)
+            ] }
+        }
         return d
     }
 
@@ -3600,18 +3746,317 @@ final class ToolRouter {
                       + "message. Don't continue past it on a guess.", ["mission": m.title, "question": question])
     }
 
+    // MARK: S5 Planning Artifact Parsers (Scoping, Acceptance, Amendments, Escapes)
+
+    private static let acIDRegex = try! NSRegularExpression(pattern: #"^AC-[A-Za-z0-9][A-Za-z0-9._-]*$"#)
+    private static let stageTagRegex = try! NSRegularExpression(pattern: #"^S[1-9][0-9]*$"#)
+
+    private static func isValidACID(_ id: String) -> Bool {
+        let range = NSRange(id.startIndex..<id.endIndex, in: id)
+        return acIDRegex.firstMatch(in: id, range: range) != nil
+    }
+
+    private static func normalizeStageTag(_ raw: String, stageCount: Int?) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let range = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+        guard stageTagRegex.firstMatch(in: trimmed, range: range) != nil,
+              let num = Int(trimmed.dropFirst()) else {
+            throw ToolError("Invalid stage tag \"\(raw)\" (expected S1, S2, ...).")
+        }
+        if let count = stageCount {
+            guard num >= 1 && num <= count else {
+                throw ToolError("Stage \"\(trimmed)\" does not exist (valid stages: S1..S\(count)).")
+            }
+        }
+        return trimmed
+    }
+
+    private static func parseScoping(_ raw: Any) throws -> [MissionScopeCoverage] {
+        guard let list = raw as? [[String: Any]] else {
+            throw ToolError("`scoping` must be an array of {lens, status, citations?, limit_reason?}.")
+        }
+        var parsed: [MissionScopeCoverage] = []
+        var seen = Set<MissionScopeLens>()
+        for entry in list {
+            guard let rawLens = (entry["lens"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let lens = MissionScopeLens(rawValue: rawLens) else {
+                let valid = MissionScopeLens.allCases.map(\.rawValue).joined(separator: ", ")
+                throw ToolError("Invalid scoping `lens` (expected one of: \(valid)).")
+            }
+            guard seen.insert(lens).inserted else {
+                throw ToolError("Duplicate scoping lens \"\(lens.rawValue)\".")
+            }
+            guard let rawStatus = (entry["status"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let status = MissionScopeStatus(rawValue: rawStatus) else {
+                let valid = MissionScopeStatus.allCases.map(\.rawValue).joined(separator: ", ")
+                throw ToolError("Invalid scoping `status` for lens \"\(lens.rawValue)\" (expected one of: \(valid)).")
+            }
+            let citations: [String]
+            if let rawCites = entry["citations"], !(rawCites is NSNull) {
+                guard let arr = rawCites as? [Any] else {
+                    throw ToolError("Scoping lens \"\(lens.rawValue)\" `citations` must be an array of strings.")
+                }
+                citations = arr.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                    .filter { !$0.isEmpty }
+                    .prefix(20)
+                    .map { String($0.prefix(300)) }
+            } else {
+                citations = []
+            }
+            let rawReason = ((entry["limit_reason"] ?? entry["limitReason"]) as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let limitReason = (rawReason?.isEmpty == false) ? rawReason.map { String($0.prefix(400)) } : nil
+            if status == .covered && citations.isEmpty {
+                throw ToolError("Scoping lens \"\(lens.rawValue)\" has status `covered` and requires at least one citation.")
+            }
+            if status == .notSearched && limitReason == nil {
+                throw ToolError("Scoping lens \"\(lens.rawValue)\" has status `not_searched` and requires a non-empty `limit_reason`.")
+            }
+            parsed.append(MissionScopeCoverage(lens: lens, status: status, citations: citations, limitReason: limitReason))
+        }
+        return parsed.sorted {
+            (MissionScopeLens.allCases.firstIndex(of: $0.lens) ?? 0)
+                < (MissionScopeLens.allCases.firstIndex(of: $1.lens) ?? 0)
+        }
+    }
+
+    private static func parseAcceptance(_ raw: Any, stageCount: Int?) throws -> [MissionAcceptanceItem] {
+        guard let list = raw as? [[String: Any]] else {
+            throw ToolError("`acceptance` must be an array of {id, text, stage, proof_signal}.")
+        }
+        var items: [MissionAcceptanceItem] = []
+        var seenIDs = Set<String>()
+        for entry in list {
+            let id = (entry["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard isValidACID(id) else {
+                throw ToolError("Invalid acceptance id \"\(id)\" (expected `AC-1`, `AC-2`, etc.).")
+            }
+            guard seenIDs.insert(id.uppercased()).inserted else {
+                throw ToolError("Duplicate acceptance id \"\(id)\"; every `AC-*` id must be unique.")
+            }
+            let text = (entry["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !text.isEmpty else { throw ToolError("Acceptance item \(id) needs non-empty `text`.") }
+            let rawStage = ((entry["stage"] ?? entry["stage_tag"] ?? entry["stageTag"]) as? String) ?? ""
+            let stageTag = try normalizeStageTag(rawStage, stageCount: stageCount)
+            let proofSignal = ((entry["proof_signal"] ?? entry["proofSignal"]) as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !proofSignal.isEmpty else {
+                throw ToolError("Acceptance item \(id) needs a non-empty `proof_signal`.")
+            }
+            if let rawStatus = (entry["status"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !rawStatus.isEmpty {
+                guard rawStatus == MissionAcceptanceStatus.failing.rawValue else {
+                    throw ToolError("Acceptance item \(id) must start with status `failing` (got \"\(rawStatus)\").")
+                }
+            }
+            items.append(MissionAcceptanceItem(
+                id: id,
+                text: String(text.prefix(500)),
+                stageTag: stageTag,
+                proofSignal: String(proofSignal.prefix(500)),
+                status: .failing
+            ))
+        }
+        return items
+    }
+
+    private static func validateAcceptanceItems(_ items: [MissionAcceptanceItem], stageCount: Int) throws {
+        var seenIDs = Set<String>()
+        for item in items {
+            guard isValidACID(item.id) else {
+                throw ToolError("Invalid acceptance id \"\(item.id)\" (expected `AC-1`, `AC-2`, etc.).")
+            }
+            guard seenIDs.insert(item.id.uppercased()).inserted else {
+                throw ToolError("Duplicate acceptance id \"\(item.id)\"; every `AC-*` id must be unique.")
+            }
+            guard !item.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ToolError("Acceptance item \(item.id) needs non-empty `text`.")
+            }
+            _ = try normalizeStageTag(item.stageTag, stageCount: stageCount)
+            guard !item.proofSignal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ToolError("Acceptance item \(item.id) needs a non-empty `proof_signal`.")
+            }
+            guard item.status == .failing else {
+                throw ToolError("Acceptance item \(item.id) must start `failing` when submitting a plan (got \"\(item.status.rawValue)\").")
+            }
+        }
+    }
+
+    private static func parsePendingAmendment(_ raw: Any, mission m: Mission) throws -> MissionAmendment {
+        guard let dict = raw as? [String: Any] else {
+            throw ToolError("`pending_amendment` must be an object with {reason, affected_stages, summary, supersedes_ac?, updated_briefs?}.")
+        }
+        // Explicitly refuse any MCP self-approval attempt.
+        if let rawStatus = (dict["status"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawStatus.isEmpty, rawStatus != MissionAmendmentStatus.pending.rawValue {
+            throw ToolError("Plan amendments can only be approved or rejected by the user in the Clawban UI, never via MCP.")
+        }
+        if dict["approved_at"] != nil || dict["approvedAt"] != nil || dict["approved"] != nil {
+            throw ToolError("Plan amendments can only be approved or rejected by the user in the Clawban UI, never via MCP.")
+        }
+        guard m.isFrozen else {
+            throw ToolError("Mission \"\(m.title)\" is not frozen yet; edit the plan directly during Plan instead of filing an amendment.")
+        }
+        let reason = (dict["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !reason.isEmpty else { throw ToolError("`pending_amendment` requires a non-empty `reason`.") }
+        let summary = (dict["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !summary.isEmpty else { throw ToolError("`pending_amendment` requires a non-empty `summary`.") }
+        guard let rawStages = (dict["affected_stages"] ?? dict["affectedStages"]) as? [Any], !rawStages.isEmpty else {
+            throw ToolError("`pending_amendment` requires a non-empty `affected_stages` array (e.g. [\"S2\"]).")
+        }
+        var stages: [String] = []
+        var seenStages = Set<String>()
+        for entry in rawStages {
+            guard let s = entry as? String else {
+                throw ToolError("`affected_stages` entries must be stage tag strings (e.g. \"S2\").")
+            }
+            let norm = try normalizeStageTag(s, stageCount: m.stages.count)
+            if seenStages.insert(norm).inserted { stages.append(norm) }
+        }
+
+        var supersedes: [MissionACSupersession]? = nil
+        if let rawSup = dict["supersedes_ac"] ?? dict["supersedesAC"], !(rawSup is NSNull) {
+            guard let list = rawSup as? [[String: Any]] else {
+                throw ToolError("`supersedes_ac` must be an array of {id, replacement_id, replacement_text, stage_tag, proof_signal}.")
+            }
+            let existingACs = m.allAcceptance
+            var existingIDs = Set(existingACs.map { $0.id.uppercased() })
+            var supersededInProposal = Set<String>()
+            var parsedSup: [MissionACSupersession] = []
+            for entry in list {
+                let oldID = (entry["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard let target = existingACs.first(where: { $0.id.caseInsensitiveCompare(oldID) == .orderedSame }) else {
+                    throw ToolError("`supersedes_ac` references unknown AC \"\(oldID)\".")
+                }
+                guard target.status != .superseded else {
+                    throw ToolError("AC \"\(target.id)\" is already superseded by \(target.supersededBy ?? "another AC").")
+                }
+                guard supersededInProposal.insert(target.id.uppercased()).inserted else {
+                    throw ToolError("AC \"\(target.id)\" is listed more than once in `supersedes_ac`.")
+                }
+                let repID = ((entry["replacement_id"] ?? entry["replacementID"]) as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard isValidACID(repID) else {
+                    throw ToolError("Invalid `replacement_id` \"\(repID)\" (expected `AC-*`).")
+                }
+                guard !existingIDs.contains(repID.uppercased()) else {
+                    throw ToolError("`replacement_id` \"\(repID)\" collides with an existing AC id.")
+                }
+                existingIDs.insert(repID.uppercased())
+                let repText = ((entry["replacement_text"] ?? entry["replacementText"]) as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !repText.isEmpty else { throw ToolError("`supersedes_ac` entry for \(target.id) needs non-empty `replacement_text`.") }
+                let rawTag = ((entry["stage_tag"] ?? entry["stageTag"] ?? entry["stage"]) as? String) ?? ""
+                let stageTag = try normalizeStageTag(rawTag, stageCount: m.stages.count)
+                let signal = ((entry["proof_signal"] ?? entry["proofSignal"]) as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !signal.isEmpty else { throw ToolError("`supersedes_ac` entry for \(target.id) needs non-empty `proof_signal`.") }
+                parsedSup.append(MissionACSupersession(
+                    id: target.id,
+                    replacementID: repID,
+                    replacementText: String(repText.prefix(500)),
+                    stageTag: stageTag,
+                    proofSignal: String(signal.prefix(500))
+                ))
+            }
+            if !parsedSup.isEmpty { supersedes = parsedSup }
+        }
+
+        var briefUpdates: [MissionStageBriefUpdate]? = nil
+        if let rawBriefs = dict["updated_briefs"] ?? dict["updatedBriefs"], !(rawBriefs is NSNull) {
+            guard let list = rawBriefs as? [[String: Any]] else {
+                throw ToolError("`updated_briefs` must be an array of {stage, brief}.")
+            }
+            var parsedBriefs: [MissionStageBriefUpdate] = []
+            var seenBriefStages = Set<String>()
+            for entry in list {
+                let rawStage = ((entry["stage"] ?? entry["stage_tag"] ?? entry["stageTag"]) as? String) ?? ""
+                let stageTag = try normalizeStageTag(rawStage, stageCount: m.stages.count)
+                guard seenBriefStages.insert(stageTag).inserted else {
+                    throw ToolError("Duplicate `updated_briefs` entry for stage \(stageTag).")
+                }
+                let brief = (entry["brief"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                guard !brief.isEmpty else { throw ToolError("`updated_briefs` entry for \(stageTag) needs non-empty `brief`.") }
+                parsedBriefs.append(MissionStageBriefUpdate(stageTag: stageTag, brief: brief))
+            }
+            if !parsedBriefs.isEmpty { briefUpdates = parsedBriefs }
+        }
+
+        let nextSeq = (m.allAmendments.map(\.seq).max() ?? 0) + 1
+        return MissionAmendment(
+            seq: nextSeq,
+            reason: String(reason.prefix(1000)),
+            affectedStages: stages,
+            summary: String(summary.prefix(500)),
+            supersedesAC: supersedes,
+            updatedBriefs: briefUpdates,
+            status: .pending,
+            proposedAt: .now,
+            approvedAt: nil
+        )
+    }
+
+    private static func parseEscapes(_ raw: Any, stageCount: Int) throws -> [MissionEscape] {
+        guard let list = raw as? [[String: Any]] else {
+            throw ToolError("`escapes` must be an array of {stage, kind, description}.")
+        }
+        var out: [MissionEscape] = []
+        for entry in list {
+            let rawStage = ((entry["stage"] ?? entry["stage_tag"] ?? entry["stageTag"]) as? String) ?? ""
+            let stageTag = try normalizeStageTag(rawStage, stageCount: stageCount > 0 ? stageCount : nil)
+            guard let rawKind = (entry["kind"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  let kind = MissionEscapeKind(rawValue: rawKind) else {
+                throw ToolError("Invalid escape `kind` (expected `scope`, `design`, or `plan`).")
+            }
+            let desc = (entry["description"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !desc.isEmpty else { throw ToolError("Each escape requires a non-empty `description`.") }
+            out.append(MissionEscape(stageTag: stageTag, kind: kind, description: String(desc.prefix(800)), recordedAt: .now))
+        }
+        return out
+    }
+
     /// `clawban_update_mission`: notes, agent defaults, goal and cards; with nothing to change, the mission.
     /// Answers the board's captain records for a mission with its own mate are passed on to that mate, the way a tap on
     /// the card would be (the Board tab shows every mission's decisions, so the user may answer there).
     private func updateMission(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) async throws -> ToolResult {
         let b = try missionMate(args, context: context, caller: caller, tool: "clawban_update_mission")
         let m = try pickMission(args, on: b, caller: caller)
+        // Hard refusal: amendments can NEVER be approved or resolved over MCP (even by `.interactive` callers).
+        for forbidden in ["approve_amendment", "resolve_amendment", "amendment_approval", "amendments"] where args[forbidden] != nil {
+            throw ToolError("Plan amendments can only be approved or rejected by the user in the Clawban UI, never via MCP.")
+        }
+        for forbiddenDigest in ["original_plan_digest", "effective_plan_digest", "frozen_at"] where args[forbiddenDigest] != nil {
+            throw ToolError("Plan digests and freeze timestamps are managed exclusively by Clawban upon human approval.")
+        }
         func strings(_ key: String) -> [String]? {
             guard let raw = args[key] as? [Any] else { return nil }
             return raw.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         }
         func text(_ key: String) -> String? {
             (args[key] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        }
+        // Frozen plan guard on direct scoping / acceptance edits.
+        var newScoping: [MissionScopeCoverage]?
+        if let rawScoping = args["scoping"], !(rawScoping is NSNull) {
+            guard !m.isFrozen else {
+                throw ToolError("Mission \"\(m.title)\" is frozen (`originalPlanDigest` locked); scoping cannot be edited directly after approval. File an escape (`escapes`) or propose a `pending_amendment` for UI approval.")
+            }
+            newScoping = try Self.parseScoping(rawScoping)
+        }
+        var newAcceptance: [MissionAcceptanceItem]?
+        if let rawAcceptance = args["acceptance"], !(rawAcceptance is NSNull) {
+            guard !m.isFrozen else {
+                throw ToolError("Mission \"\(m.title)\" is frozen (`originalPlanDigest` locked); direct edits to `acceptance` are refused. Propose a `pending_amendment` with `supersedes_ac` for the user to approve in the Clawban UI.")
+            }
+            let stageCount = m.stages.isEmpty ? nil : m.stages.count
+            newAcceptance = try Self.parseAcceptance(rawAcceptance, stageCount: stageCount)
+        }
+        var proposedAmendment: MissionAmendment?
+        if let rawAmendment = args["pending_amendment"], !(rawAmendment is NSNull) {
+            proposedAmendment = try Self.parsePendingAmendment(rawAmendment, mission: m)
+        }
+        var newEscapes: [MissionEscape] = []
+        if let rawEscapes = args["escapes"], !(rawEscapes is NSNull) {
+            newEscapes = try Self.parseEscapes(rawEscapes, stageCount: m.stages.count)
         }
         var attach: [UUID] = [], detach: [UUID] = []
         for ref in strings("add_cards") ?? [] {
@@ -3623,7 +4068,15 @@ final class ToolRouter {
         }
         for ref in strings("remove_cards") ?? [] {
             let c = try resolveCard(ref, board: b)
-            if c.missionID == m.id { detach.append(c.id) }
+            if c.missionID == m.id {
+                if m.isFrozen, let stageIdx = m.stages.firstIndex(where: { $0.cardID == c.id }) {
+                    let tag = Mission.stageTag(stageIdx)
+                    guard Missions.hasApprovedAmendment(for: tag, in: m) else {
+                        throw ToolError("Cannot detach frozen stage card \(tag) \"\(c.title)\" without a human-approved plan amendment. Propose a `pending_amendment` covering \(tag) and wait for the user to approve it in the Clawban UI.")
+                    }
+                }
+                detach.append(c.id)
+            }
         }
         var decided: [(id: UUID, answer: String)] = []
         if let raw = args["decided"], !(raw is NSNull) {
@@ -3670,7 +4123,7 @@ final class ToolRouter {
             throw ToolError("\"\(baseBranch)\" isn't a valid branch name for base_branch.")
         }
         let changes = args["goal"] != nil || args["title"] != nil || args["notes"] != nil || args["agent_defaults"] != nil
-            || baseBranch != nil
+            || baseBranch != nil || newScoping != nil || newAcceptance != nil || proposedAmendment != nil || !newEscapes.isEmpty
             || !attach.isEmpty || !detach.isEmpty || !decided.isEmpty || continueAsk != nil
         guard changes else { return result("Mission \"\(m.title)\".", infoWithBuild(m, board: b)) }
         var made: [MissionDecision] = []
@@ -3681,6 +4134,18 @@ final class ToolRouter {
             if let n = text("notes") { list[i].notes = n.isEmpty ? nil : String(n.prefix(4000)) }
             if let d = strings("agent_defaults") { list[i].agentDefaults = Array(d.prefix(30)) }
             if let baseBranch { list[i].baseBranch = baseBranch.isEmpty ? nil : baseBranch }
+            if let newScoping { list[i].scoping = newScoping }
+            if let newAcceptance { list[i].acceptance = newAcceptance }
+            if let proposedAmendment {
+                var all = list[i].amendments ?? []
+                all.append(proposedAmendment)
+                list[i].amendments = all
+            }
+            if !newEscapes.isEmpty {
+                var all = list[i].escapes ?? []
+                all.append(contentsOf: newEscapes)
+                list[i].escapes = all
+            }
             for (id, answer) in decided {
                 if let d = list[i].answer(id, with: answer) { made.append(d) }
             }
@@ -3692,9 +4157,24 @@ final class ToolRouter {
                 for id in detach { if var c = store.card(id) { c.missionID = nil; store.updateCard(c) } }
             }
         }
+        if let proposedAmendment {
+            AgentMonitor.deliverNotification(
+                title: "Amendment #\(proposedAmendment.seq) proposed for \"\(m.title)\"",
+                body: MateNotifications.oneLine(proposedAmendment.summary, limit: 200),
+                id: "mission-amendment-\(m.id.uuidString)-\(proposedAmendment.seq)",
+                link: .mission(m.id),
+                urgent: false
+            )
+        }
         let now = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? m
         var recorded = made.isEmpty ? "" : " Recorded " + made.map { "\($0.tag) (\($0.question) -> \($0.answer))" }
             .joined(separator: ", ") + "; their cards are gone."
+        if let proposedAmendment {
+            recorded += " Proposed pending Amendment #\(proposedAmendment.seq) (awaiting human approval in the Clawban UI)."
+        }
+        if !newEscapes.isEmpty {
+            recorded += " Recorded \(newEscapes.count) escape\(newEscapes.count == 1 ? "" : "s")."
+        }
         if !made.isEmpty, caller.missionID != now.id, let own = now.mate, !own.isSettled {
             var told = true
             for d in made {
@@ -3816,6 +4296,21 @@ final class ToolRouter {
             throw ToolError("Plan validation failed:\n\(reasons)")
         }
         let stages = validation.stages
+        let submittedScoping: [MissionScopeCoverage]?
+        if let rawScoping = args["scoping"], !(rawScoping is NSNull) {
+            submittedScoping = try Self.parseScoping(rawScoping)
+        } else {
+            submittedScoping = nil
+        }
+        let submittedAcceptance: [MissionAcceptanceItem]?
+        if let rawAcceptance = args["acceptance"], !(rawAcceptance is NSNull) {
+            submittedAcceptance = try Self.parseAcceptance(rawAcceptance, stageCount: stages.count)
+        } else {
+            if let existing = m.acceptance, !existing.isEmpty {
+                try Self.validateAcceptanceItems(existing, stageCount: stages.count)
+            }
+            submittedAcceptance = nil
+        }
         let defaults = (args["agent_defaults"] as? [Any])?.compactMap { ($0 as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         var submitted = m
@@ -3823,6 +4318,8 @@ final class ToolRouter {
             guard let i = list.firstIndex(where: { $0.id == m.id }) else { return }
             list[i].plan = String(summary.prefix(2000))
             list[i].stages = stages
+            if let submittedScoping { list[i].scoping = submittedScoping }
+            if let submittedAcceptance { list[i].acceptance = submittedAcceptance }
             if let defaults { list[i].agentDefaults = Array(defaults.prefix(30)) }
             list[i].phase = .approve
             list[i].review = nil
@@ -3878,17 +4375,97 @@ final class ToolRouter {
         let cachedHeadSHA = stagePR.flatMap { agents?.prs.details($0.url)?.headSHA }
         let resolvedHeadSHA = explicitHeadSHA ?? cachedHeadSHA
         let resolvedPRURL = stagePR?.url
+        let stageTag = Mission.stageTag(i)
+
+        // Resolve explicit per-AC evidence transitions (never blindly flip ACs on generic proof prose).
+        struct ACPassUpdate {
+            var id: String
+            var evidence: String
+            var headSHA: String
+        }
+        var acUpdates: [ACPassUpdate] = []
+        let extractedFromProof = PRProof.extractACEvidence(from: proof)
+        if let rawPassing = args["passing_ac"], !(rawPassing is NSNull) {
+            guard let list = rawPassing as? [Any] else {
+                throw ToolError("`passing_ac` must be an array of {id, evidence, head_sha?} entries.")
+            }
+            let existingACs = m.allAcceptance
+            var seenIDs = Set<String>()
+            for rawEntry in list {
+                let rawID: String
+                let rawEvidence: String
+                let rawACHeadSHA: String?
+                if let dict = rawEntry as? [String: Any] {
+                    rawID = (dict["id"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    rawEvidence = (dict["evidence"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let s = ((dict["head_sha"] ?? dict["headSHA"]) as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    rawACHeadSHA = (s?.isEmpty == false) ? s.map { String($0.prefix(64)) } : nil
+                } else if let bareID = rawEntry as? String {
+                    rawID = bareID.trimmingCharacters(in: .whitespacesAndNewlines)
+                    rawEvidence = extractedFromProof.first(where: { $0.id.caseInsensitiveCompare(rawID) == .orderedSame })?.evidence ?? ""
+                    rawACHeadSHA = nil
+                } else {
+                    throw ToolError("Each `passing_ac` entry must be an object {id, evidence, head_sha?}.")
+                }
+                guard let target = existingACs.first(where: { $0.id.caseInsensitiveCompare(rawID) == .orderedSame }) else {
+                    throw ToolError("`passing_ac` references unknown acceptance criterion \"\(rawID)\".")
+                }
+                guard target.stageTag.caseInsensitiveCompare(stageTag) == .orderedSame else {
+                    throw ToolError("Acceptance criterion \(target.id) belongs to \(target.stageTag), not \(stageTag).")
+                }
+                guard target.status != .superseded else {
+                    throw ToolError("Acceptance criterion \(target.id) was superseded by \(target.supersededBy ?? "a replacement AC") and cannot be marked passing.")
+                }
+                guard !rawEvidence.isEmpty else {
+                    throw ToolError("Acceptance criterion \(target.id) requires explicit non-empty per-AC `evidence` (or a structured `- [x] \(target.id): <evidence>` line in `proof`).")
+                }
+                guard let sha = rawACHeadSHA ?? resolvedHeadSHA, !sha.isEmpty else {
+                    throw ToolError("Acceptance criterion \(target.id) requires a commit `head_sha` (pass `head_sha` on the entry or call, or ensure the stage's PR head SHA is cached).")
+                }
+                if seenIDs.insert(target.id.uppercased()).inserted {
+                    acUpdates.append(ACPassUpdate(id: target.id, evidence: String(rawEvidence.prefix(1000)), headSHA: sha))
+                }
+            }
+        } else if let sha = resolvedHeadSHA, !sha.isEmpty, !extractedFromProof.isEmpty {
+            // Structured `- [x] AC-N: <evidence>` / `AC-N: PASS — <evidence>` lines in `proof` flip ONLY explicitly listed stage ACs.
+            let existingACs = m.allAcceptance
+            for entry in extractedFromProof {
+                if let target = existingACs.first(where: {
+                    $0.id.caseInsensitiveCompare(entry.id) == .orderedSame
+                        && $0.stageTag.caseInsensitiveCompare(stageTag) == .orderedSame
+                        && $0.status != .superseded
+                }) {
+                    acUpdates.append(ACPassUpdate(id: target.id, evidence: String(entry.evidence.prefix(1000)), headSHA: sha))
+                }
+            }
+        }
+
+        let verifiedNow = Date.now
         store.updateMissions(boardID: b.id) { list in
             guard let k = list.firstIndex(where: { $0.id == m.id }), i < list[k].stages.count else { return }
             list[k].stages[i].proof = String(proof.prefix(4000))
-            list[k].stages[i].provedAt = .now
+            list[k].stages[i].provedAt = verifiedNow
             list[k].stages[i].proofSource = MissionStage.fromMate
             list[k].stages[i].proofHeadSHA = resolvedHeadSHA
             list[k].stages[i].proofPRURL = resolvedPRURL
-            list[k].updatedAt = .now
+            if !acUpdates.isEmpty, var items = list[k].acceptance {
+                for u in acUpdates {
+                    if let idx = items.firstIndex(where: {
+                        $0.id.caseInsensitiveCompare(u.id) == .orderedSame && $0.status != .superseded
+                    }) {
+                        items[idx].status = .passing
+                        items[idx].evidence = u.evidence
+                        items[idx].proofHeadSHA = u.headSHA
+                        items[idx].verifiedAt = verifiedNow
+                    }
+                }
+                list[k].acceptance = items
+            }
+            list[k].updatedAt = verifiedNow
         }
         let now = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? m
-        return fencedResult("Recorded proof for \(Mission.stageTag(i)) \"\(now.stages[i].title)\". The user sees it on the Build card.",
+        let acNote = acUpdates.isEmpty ? "" : " Verified \(acUpdates.map(\.id).joined(separator: ", ")) as passing."
+        return fencedResult("Recorded proof for \(stageTag) \"\(now.stages[i].title)\".\(acNote) The user sees it on the Build card.",
                             infoWithBuild(now, board: b))
     }
 

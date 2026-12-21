@@ -376,6 +376,25 @@ enum DemoData {
             size: "S"
         )
         sharing.stages = [shareS1, shareS2, shareS3, shareS4]
+        sharing.scoping = [
+            MissionScopeCoverage(lens: .code, status: .covered,
+                                 citations: ["Sources/Share/ShareLinkStore.swift", "Sources/Web/PublicTrailView.swift"]),
+            MissionScopeCoverage(lens: .productSurfaces, status: .covered,
+                                 citations: ["Trail detail share sheet", "Unauthenticated public trail page"]),
+            MissionScopeCoverage(lens: .relatedFeatures, status: .nothingFound),
+            MissionScopeCoverage(lens: .history, status: .notSearched,
+                                 limitReason: "No prior share-link feature exists in git history.")
+        ]
+        sharing.acceptance = [
+            MissionAcceptanceItem(id: "AC-1", text: "Creating a share link stores a 10-char random id with 30-day expiry",
+                                  stageTag: "S1", proofSignal: "Create share link on Trail 4 and confirm id + expiry stored"),
+            MissionAcceptanceItem(id: "AC-2", text: "Public link opens saved trail without sign-in",
+                                  stageTag: "S2", proofSignal: "Open share URL in private window and verify trail renders"),
+            MissionAcceptanceItem(id: "AC-3", text: "Expired link returns 410 and can be renewed for 30 days",
+                                  stageTag: "S3", proofSignal: "Expire link in demo store, verify 410 view, click Renew"),
+            MissionAcceptanceItem(id: "AC-4", text: "Open count increments on unique visits and logs renewals",
+                                  stageTag: "S4", proofSignal: "Visit shared link twice and verify counter + audit row")
+        ]
         sharing.review = MissionReview(verdict: .needsWork, summary: "Clean parallel Wave 2; one gap in S2.",
                                        findings: ["S2 doesn't say what a revoked or expired link shows.",
                                                   "S2 and S3 write disjoint scopes so Wave 2 runs safely in parallel."],
@@ -548,6 +567,79 @@ enum DemoData {
         m.stages[1].proofPRURL = "https://github.com/demo/trailhead/pull/42"
         m.stages[1].provedAt = .now.addingTimeInterval(-1200)
         m.stages[1].checkpointAt = .now.addingTimeInterval(-1100)
+        m.scoping = [
+            MissionScopeCoverage(lens: .code, status: .covered,
+                                 citations: ["Sources/Export/GPXWriter.swift", "Sources/Views/TrailExportButton.swift"]),
+            MissionScopeCoverage(lens: .productSurfaces, status: .covered,
+                                 citations: ["Trail detail toolbar Export button", "macOS Save dialog & Share sheet"]),
+            MissionScopeCoverage(lens: .relatedFeatures, status: .nothingFound),
+            MissionScopeCoverage(lens: .history, status: .notSearched,
+                                 limitReason: "First export pipeline in repo; no prior GPX commits in git log.")
+        ]
+        m.acceptance = [
+            MissionAcceptanceItem(
+                id: "AC-1",
+                text: "GPX writer serializes valid GPX 1.1 waypoints and elevation for saved trails",
+                stageTag: "S1",
+                proofSignal: "Export Trail 4 GPX and validate XML schema + 812 track points",
+                status: .passing,
+                evidence: "Exported Trail 4 (812 track points) -> valid GPX 1.1 verified in GPXSee",
+                proofHeadSHA: "7a1c4e9f2b8d3a6c1e0f4b2a9d8c7e6f5a4b3c2d",
+                verifiedAt: .now.addingTimeInterval(-2950)
+            ),
+            MissionAcceptanceItem(
+                id: "AC-2",
+                text: "Export button on trail page saves GPX file to chosen folder",
+                stageTag: "S2",
+                proofSignal: "Click Export on Trail 4 and confirm .gpx file written to disk",
+                status: .failing
+            ),
+            MissionAcceptanceItem(
+                id: "AC-3",
+                text: "Share sheet sends exported GPX via AirDrop and Files",
+                stageTag: "S3",
+                proofSignal: "Trigger Share on exported GPX and verify attachment preview",
+                status: .failing
+            ),
+            MissionAcceptanceItem(
+                id: "AC-4",
+                text: "Batch export bundles selected saved trails into one zip archive",
+                stageTag: "S4",
+                proofSignal: "Select 3 trails -> Batch Export -> unzip and verify 3 valid .gpx files",
+                status: .failing
+            )
+        ]
+        m.originalPlanDigest = MissionPlanDigest.compute(for: m)
+        m.effectivePlanDigest = MissionPlanDigest.effectiveDigest(for: m)
+        m.frozenAt = .now.addingTimeInterval(-4200)
+        m.amendments = [
+            MissionAmendment(
+                seq: 1,
+                reason: "macOS NSSavePanel requires explicit com.topografix.gpx UTType and sanitized trail filename.",
+                affectedStages: ["S2"],
+                summary: "Supersede AC-2 with GPX UTType + sanitized filename verification",
+                supersedesAC: [
+                    MissionACSupersession(
+                        id: "AC-2",
+                        replacementID: "AC-2b",
+                        replacementText: "Export button saves GPX with com.topografix.gpx UTType and sanitized trail filename",
+                        stageTag: "S2",
+                        proofSignal: "Click Export on Trail 4 and verify .gpx UTType + sanitized filename in Save panel"
+                    )
+                ],
+                status: .pending,
+                proposedAt: .now.addingTimeInterval(-300),
+                approvedAt: nil
+            )
+        ]
+        m.escapes = [
+            MissionEscape(
+                stageTag: "S2",
+                kind: .scope,
+                description: "Info.plist exported UTType declaration for com.topografix.gpx was missed during initial scoping.",
+                recordedAt: .now.addingTimeInterval(-320)
+            )
+        ]
         // The mission's canvas: the plan at a glance, which the chat links to.
         if let canvas = try? store.publishCanvas(boardID: boardID, id: nil, title: "Trail export plan", html: trailExportPlan,
                                                  queries: nil, summary: "Mission plan: GPX export across 2 parallel Waves",
@@ -981,11 +1073,17 @@ enum DemoWindowSnapshot {
         guard ClawbanApp.isDemo, let i = args.firstIndex(of: "-demo-snapshot"), i + 1 < args.count else { return }
         let path = args[i + 1]
         let triggerContinue = args.contains("-demo-continue-wave")
+        let triggerApproveAmendment = args.contains("-demo-approve-amendment")
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(1.5))
             if triggerContinue, let boardID = store.selectedBoardID,
                let mission = store.board(boardID)?.allMissions.first(where: { $0.phase == .build }) {
                 _ = store.continueMission(mission.id, boardID: boardID)
+            }
+            if triggerApproveAmendment, let boardID = store.selectedBoardID,
+               let mission = store.board(boardID)?.allMissions.first(where: { $0.phase == .build }),
+               let pendingSeq = mission.pendingAmendments.first?.seq {
+                _ = store.resolveMissionAmendment(pendingSeq, approved: true, missionID: mission.id, boardID: boardID)
             }
             try? await Task.sleep(for: .seconds(1.0))
             guard let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.width >= 600 }),

@@ -137,6 +137,59 @@ enum PRProof {
         let range = NSRange(s.startIndex..<s.endIndex, in: s)
         return htmlCommentRegex.stringByReplacingMatches(in: s, range: range, withTemplate: "")
     }
+
+    /// Explicit per-AC pass entry extracted from structured lines in a `## Proof` section.
+    struct ExtractedACEvidence: Equatable, Hashable, Sendable {
+        var id: String
+        var evidence: String
+    }
+
+    // Matches explicit checked AC lines or explicit PASS lines with non-empty evidence:
+    //   - [x] AC-1: Observed ...
+    //   * [X] AC-2b — Observed ...
+    //   - AC-1 (PASS): Observed ...
+    //   AC-1 [PASS] - Observed ...
+    //   AC-1: PASS — Observed ...
+    // Never matches unchecked `- [ ] AC-1: ...` or generic prose mentioning AC-1.
+    private static let checkedACRegex = try! NSRegularExpression(
+        pattern: #"^\s*(?:[-*+]\s+)\[[xX]\]\s+(AC-[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:[:—–-]\s*|\s+)(.+)$"#
+    )
+    private static let explicitPassACRegex = try! NSRegularExpression(
+        pattern: #"^\s*(?:[-*+]\s+)?(AC-[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\(\s*PASS\s*\)|\[\s*PASS\s*\]|:\s*PASS)\s*(?:[:—–-]\s*|\s+)(.+)$"#,
+        options: [.caseInsensitive]
+    )
+
+    /// Extracts explicit per-AC evidence entries from structured lines in a `## Proof` section.
+    /// Generic proof paragraphs without explicit structured AC pass lines return `[]`.
+    static func extractACEvidence(from text: String) -> [ExtractedACEvidence] {
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        var results: [ExtractedACEvidence] = []
+        var seen = Set<String>()
+        var inFence = false
+
+        for line in normalized.components(separatedBy: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if fenceMarker(trimmed) != nil {
+                inFence.toggle()
+                continue
+            }
+            if inFence || trimmed.isEmpty { continue }
+
+            let nsLine = line as NSString
+            let fullRange = NSRange(location: 0, length: nsLine.length)
+            let match = checkedACRegex.firstMatch(in: line, range: fullRange)
+                ?? explicitPassACRegex.firstMatch(in: line, range: fullRange)
+            guard let m = match, m.numberOfRanges >= 3 else { continue }
+            let rawID = nsLine.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawEvidence = nsLine.substring(with: m.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !rawID.isEmpty, !rawEvidence.isEmpty else { continue }
+            let key = rawID.uppercased()
+            if seen.insert(key).inserted {
+                results.append(ExtractedACEvidence(id: rawID, evidence: rawEvidence))
+            }
+        }
+        return results
+    }
 }
 
 /// The color a card's PR stage takes for all its PRs together.

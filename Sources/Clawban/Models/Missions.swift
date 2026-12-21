@@ -211,6 +211,270 @@ struct MissionLinear: Codable, Hashable {
     var remoteUpdatedAt: Date?
 }
 
+// MARK: 4-Lens Scoping, Acceptance Chain, Amendments & Escapes (S5)
+
+/// The four blast-radius lenses examined during mission scoping (adapted from Sindri SC5/SC7).
+enum MissionScopeLens: String, Codable, Hashable, CaseIterable, Sendable {
+    case code
+    case productSurfaces = "product_surfaces"
+    case relatedFeatures = "related_features"
+    case history
+
+    var label: String {
+        switch self {
+        case .code: "Code"
+        case .productSurfaces: "Product surfaces"
+        case .relatedFeatures: "Related features"
+        case .history: "History"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .code: "Code"
+        case .productSurfaces: "Surfaces"
+        case .relatedFeatures: "Related"
+        case .history: "History"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .code: "chevron.left.forwardslash.chevron.right"
+        case .productSurfaces: "macwindow"
+        case .relatedFeatures: "point.3.connected.trianglepath.dotted"
+        case .history: "clock.arrow.circlepath"
+        }
+    }
+}
+
+/// Coverage outcome for a single scoping lens.
+enum MissionScopeStatus: String, Codable, Hashable, CaseIterable, Sendable {
+    case covered
+    case nothingFound = "nothing_found"
+    case notSearched = "not_searched"
+
+    var label: String {
+        switch self {
+        case .covered: "Covered"
+        case .nothingFound: "Nothing found"
+        case .notSearched: "Not searched"
+        }
+    }
+}
+
+/// Blast-radius coverage record for one scoping lens.
+struct MissionScopeCoverage: Codable, Hashable, Identifiable, Sendable {
+    var lens: MissionScopeLens
+    var status: MissionScopeStatus
+    var citations: [String] = []
+    var limitReason: String? = nil
+
+    var id: MissionScopeLens { lens }
+
+    init(lens: MissionScopeLens, status: MissionScopeStatus, citations: [String] = [], limitReason: String? = nil) {
+        self.lens = lens
+        self.status = status
+        self.citations = citations
+        self.limitReason = limitReason
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        lens = try c.decode(MissionScopeLens.self, forKey: .lens)
+        status = try c.decode(MissionScopeStatus.self, forKey: .status)
+        citations = try c.decodeIfPresent([String].self, forKey: .citations) ?? []
+        limitReason = try c.decodeIfPresent(String.self, forKey: .limitReason)
+    }
+}
+
+/// Lifecycle state of an immutable acceptance criterion (`AC-1..N`).
+enum MissionAcceptanceStatus: String, Codable, Hashable, CaseIterable, Sendable {
+    case failing
+    case passing
+    case superseded
+
+    var label: String {
+        switch self {
+        case .failing: "Failing"
+        case .passing: "Passing"
+        case .superseded: "Superseded"
+        }
+    }
+}
+
+/// One acceptance criterion in the immutable `AC-1..N` chain. Starts `failing` and flips to `passing`
+/// ONLY with explicit per-AC `evidence` and `proofHeadSHA`, or to `superseded` via a UI-approved amendment.
+struct MissionAcceptanceItem: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var text: String
+    var stageTag: String
+    var proofSignal: String
+    var status: MissionAcceptanceStatus = .failing
+    var supersededBy: String? = nil
+    var evidence: String? = nil
+    var proofHeadSHA: String? = nil
+    var verifiedAt: Date? = nil
+
+    init(
+        id: String,
+        text: String,
+        stageTag: String,
+        proofSignal: String,
+        status: MissionAcceptanceStatus = .failing,
+        supersededBy: String? = nil,
+        evidence: String? = nil,
+        proofHeadSHA: String? = nil,
+        verifiedAt: Date? = nil
+    ) {
+        self.id = id
+        self.text = text
+        self.stageTag = stageTag
+        self.proofSignal = proofSignal
+        self.status = status
+        self.supersededBy = supersededBy
+        self.evidence = evidence
+        self.proofHeadSHA = proofHeadSHA
+        self.verifiedAt = verifiedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        text = try c.decode(String.self, forKey: .text)
+        stageTag = try c.decode(String.self, forKey: .stageTag)
+        proofSignal = try c.decode(String.self, forKey: .proofSignal)
+        status = try c.decodeIfPresent(MissionAcceptanceStatus.self, forKey: .status) ?? .failing
+        supersededBy = try c.decodeIfPresent(String.self, forKey: .supersededBy)
+        evidence = try c.decodeIfPresent(String.self, forKey: .evidence)
+        proofHeadSHA = try c.decodeIfPresent(String.self, forKey: .proofHeadSHA)
+        verifiedAt = try c.decodeIfPresent(Date.self, forKey: .verifiedAt)
+    }
+}
+
+/// Named Codable replacement entry inside a `MissionAmendment` superseding an existing AC item.
+struct MissionACSupersession: Codable, Hashable, Identifiable, Sendable {
+    var id: String
+    var replacementID: String
+    var replacementText: String
+    var stageTag: String
+    var proofSignal: String
+}
+
+/// Named Codable stage brief update carried by a `MissionAmendment` and applied only upon UI human approval.
+struct MissionStageBriefUpdate: Codable, Hashable, Identifiable, Sendable {
+    var stageTag: String
+    var brief: String
+
+    var id: String { stageTag }
+}
+
+/// Approval state of a frozen-plan amendment. MCP can only create `.pending`; only SwiftUI can resolve it.
+enum MissionAmendmentStatus: String, Codable, Hashable, CaseIterable, Sendable {
+    case pending
+    case approved
+    case rejected
+
+    var label: String {
+        switch self {
+        case .pending: "Pending"
+        case .approved: "Approved"
+        case .rejected: "Rejected"
+        }
+    }
+}
+
+/// A proposed or resolved amendment to a frozen mission plan.
+struct MissionAmendment: Codable, Hashable, Identifiable, Sendable {
+    var seq: Int
+    var reason: String
+    var affectedStages: [String]
+    var summary: String
+    var supersedesAC: [MissionACSupersession]? = nil
+    var updatedBriefs: [MissionStageBriefUpdate]? = nil
+    var status: MissionAmendmentStatus = .pending
+    var proposedAt: Date = .now
+    var approvedAt: Date? = nil
+
+    var id: Int { seq }
+
+    init(
+        seq: Int,
+        reason: String,
+        affectedStages: [String],
+        summary: String,
+        supersedesAC: [MissionACSupersession]? = nil,
+        updatedBriefs: [MissionStageBriefUpdate]? = nil,
+        status: MissionAmendmentStatus = .pending,
+        proposedAt: Date = .now,
+        approvedAt: Date? = nil
+    ) {
+        self.seq = seq
+        self.reason = reason
+        self.affectedStages = affectedStages
+        self.summary = summary
+        self.supersedesAC = supersedesAC
+        self.updatedBriefs = updatedBriefs
+        self.status = status
+        self.proposedAt = proposedAt
+        self.approvedAt = approvedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        seq = try c.decode(Int.self, forKey: .seq)
+        reason = try c.decode(String.self, forKey: .reason)
+        affectedStages = try c.decodeIfPresent([String].self, forKey: .affectedStages) ?? []
+        summary = try c.decode(String.self, forKey: .summary)
+        supersedesAC = try c.decodeIfPresent([MissionACSupersession].self, forKey: .supersedesAC)
+        updatedBriefs = try c.decodeIfPresent([MissionStageBriefUpdate].self, forKey: .updatedBriefs)
+        status = try c.decodeIfPresent(MissionAmendmentStatus.self, forKey: .status) ?? .pending
+        proposedAt = try c.decodeIfPresent(Date.self, forKey: .proposedAt) ?? .now
+        approvedAt = try c.decodeIfPresent(Date.self, forKey: .approvedAt)
+    }
+}
+
+/// Category of an escape discovered during Build (something missed during scoping, design, or planning).
+enum MissionEscapeKind: String, Codable, Hashable, CaseIterable, Sendable {
+    case scope
+    case design
+    case plan
+
+    var label: String {
+        switch self {
+        case .scope: "Scope"
+        case .design: "Design"
+        case .plan: "Plan"
+        }
+    }
+}
+
+/// A recorded escape discovered during a stage's execution.
+struct MissionEscape: Codable, Hashable, Identifiable, Sendable {
+    var id: UUID = UUID()
+    var stageTag: String
+    var kind: MissionEscapeKind
+    var description: String
+    var recordedAt: Date = .now
+
+    init(id: UUID = UUID(), stageTag: String, kind: MissionEscapeKind, description: String, recordedAt: Date = .now) {
+        self.id = id
+        self.stageTag = stageTag
+        self.kind = kind
+        self.description = description
+        self.recordedAt = recordedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
+        stageTag = try c.decode(String.self, forKey: .stageTag)
+        kind = try c.decode(MissionEscapeKind.self, forKey: .kind)
+        description = try c.decode(String.self, forKey: .description)
+        recordedAt = try c.decodeIfPresent(Date.self, forKey: .recordedAt) ?? .now
+    }
+}
+
 /// A goal on one board: planned with the user, then built as cards. See docs/missions.md.
 struct Mission: Codable, Hashable, Identifiable {
     var id: UUID = UUID()
@@ -255,11 +519,31 @@ struct Mission: Codable, Hashable, Identifiable {
     /// holds the whole conversation about this mission, so the board's captain stays free for the rest of the board. nil
     /// until one is started; older saved missions have none and the board captain keeps them until handed off.
     var mate: MateLink?
+    /// 4-lens blast-radius scoping coverage recorded during Plan. Optional so older saved missions decode.
+    var scoping: [MissionScopeCoverage]?
+    /// Immutable `AC-1..N` acceptance chain. Optional so older saved missions decode.
+    var acceptance: [MissionAcceptanceItem]?
+    /// Canonical SHA-256 digest of the plan frozen at human approval (`approveMission`). Immutable once set.
+    var originalPlanDigest: String?
+    /// Canonical SHA-256 digest replaying approved amendments in `seq` order. Equals `originalPlanDigest` until amended.
+    var effectivePlanDigest: String?
+    /// When the plan was frozen by the user's approval.
+    var frozenAt: Date?
+    /// Proposed and human-resolved amendments against the frozen plan.
+    var amendments: [MissionAmendment]?
+    /// Escapes discovered during Build (scope, design, or plan gaps).
+    var escapes: [MissionEscape]?
     var createdAt: Date = .now
     var updatedAt: Date = .now
 
     var isOpen: Bool { phase.isOpen }
-    var isWaitingOnUser: Bool { phase == .proposed || phase == .approve || !questions.isEmpty }
+    var isFrozen: Bool { originalPlanDigest != nil }
+    var allScoping: [MissionScopeCoverage] { scoping ?? [] }
+    var allAcceptance: [MissionAcceptanceItem] { acceptance ?? [] }
+    var allAmendments: [MissionAmendment] { amendments ?? [] }
+    var pendingAmendments: [MissionAmendment] { allAmendments.filter { $0.status == .pending } }
+    var allEscapes: [MissionEscape] { escapes ?? [] }
+    var isWaitingOnUser: Bool { phase == .proposed || phase == .approve || !questions.isEmpty || !pendingAmendments.isEmpty }
 
     /// The build found something the plan didn't settle: the mate asked a new decision, so the mission shows Plan again
     /// until the user answers. The stored phase stays Build (the cards already exist).
@@ -335,6 +619,13 @@ extension Mission {
         linearNote = try c.decodeIfPresent(String.self, forKey: .linearNote)
         canvasID = try c.decodeIfPresent(String.self, forKey: .canvasID)
         mate = try c.decodeIfPresent(MateLink.self, forKey: .mate)
+        scoping = try c.decodeIfPresent([MissionScopeCoverage].self, forKey: .scoping)
+        acceptance = try c.decodeIfPresent([MissionAcceptanceItem].self, forKey: .acceptance)
+        originalPlanDigest = try c.decodeIfPresent(String.self, forKey: .originalPlanDigest)
+        effectivePlanDigest = try c.decodeIfPresent(String.self, forKey: .effectivePlanDigest)
+        frozenAt = try c.decodeIfPresent(Date.self, forKey: .frozenAt)
+        amendments = try c.decodeIfPresent([MissionAmendment].self, forKey: .amendments)
+        escapes = try c.decodeIfPresent([MissionEscape].self, forKey: .escapes)
         createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? .now
         updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? .now
     }
@@ -720,12 +1011,29 @@ enum Missions {
         return (selected, queued)
     }
 
+    /// Normalizes a stage brief / card notes string for frozen brief-drift comparisons.
+    static func normalizeBrief(_ s: String) -> String {
+        s.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// True when `mission` has a human-approved amendment (`status == .approved && approvedAt != nil`)
+    /// covering `stageTag` (case-insensitive).
+    static func hasApprovedAmendment(for stageTag: String, in mission: Mission) -> Bool {
+        mission.allAmendments.contains { a in
+            a.status == .approved && a.approvedAt != nil
+                && a.affectedStages.contains { $0.caseInsensitiveCompare(stageTag) == .orderedSame }
+        }
+    }
+
     /// Returns a refusal reason when `clawban_start_agent` must not start `cardID` for `mission`, or nil when allowed.
     /// Enforces:
     /// 1. `isReplanning == false`
-    /// 2. All DAG/linear `prerequisites` confirmed merged
-    /// 3. Active + `startingCardIDs` mission stages `< maxParallelStages` (2)
-    /// 4. When launching a parallel sibling (`activeOthers >= 1`): isolated worktrees enabled (`worktree != false`),
+    /// 2. Frozen stage brief-drift guard (`card.notes` matches the stage's approved frozen brief)
+    /// 3. All DAG/linear `prerequisites` confirmed merged
+    /// 4. Active + `startingCardIDs` mission stages `< maxParallelStages` (2)
+    /// 5. When launching a parallel sibling (`activeOthers >= 1`): isolated worktrees enabled (`worktree != false`),
     ///    non-empty `writeScopes` on both stages (unknown scopes serialize), and non-overlapping `writeScopes`.
     static func startGateRefusal(
         for cardID: UUID,
@@ -746,6 +1054,16 @@ enum Missions {
         let doneCols = doneColumnIDs(in: board)
         let targetStage = mission.stages[stageIndex]
         let targetTag = Mission.stageTag(stageIndex)
+
+        // 0. Frozen brief-drift guard: card.notes must match the stage's approved frozen brief.
+        if mission.isFrozen, let targetCard = byID[cardID] {
+            if normalizeBrief(targetCard.notes) != normalizeBrief(targetStage.brief) {
+                return "Cannot start \(targetTag) \"\(targetStage.title)\" on mission \"\(mission.title)\": "
+                    + "card notes drifted from the approved frozen brief. Restore the card's notes to match the frozen stage brief, "
+                    + "or propose a plan amendment (`clawban_update_mission` with `pending_amendment` + `updated_briefs`) "
+                    + "for the user to approve in the Clawban UI."
+            }
+        }
 
         // 1. Prerequisite merge gate (DAG-aware).
         let prereqs = prerequisites(of: stageIndex, in: mission)
@@ -1541,6 +1859,28 @@ enum Missions {
         if let n = m.notes, !n.isEmpty { s += " Your notes: \(n)" }
         return s
     }
+
+    /// Tells the mission's mate that the user approved or rejected a proposed plan amendment in the UI.
+    static func amendmentResolvedMessage(_ m: Mission, _ a: MissionAmendment) -> String {
+        let stages = a.affectedStages.joined(separator: ", ")
+        if a.status == .approved {
+            var s = "[Clawban] The user approved Amendment #\(a.seq) on mission \"\(m.title)\" (stages: \(stages)): \(a.summary)."
+            if let eff = m.effectivePlanDigest {
+                s += " Effective plan digest is now \(MissionPlanDigest.short(eff))."
+            }
+            if let sup = a.supersedesAC, !sup.isEmpty {
+                let pairs = sup.map { "\($0.id) → \($0.replacementID)" }.joined(separator: ", ")
+                s += " Superseded ACs: \(pairs)."
+            }
+            if let briefs = a.updatedBriefs, !briefs.isEmpty {
+                let tags = briefs.map(\.stageTag).joined(separator: ", ")
+                s += " Updated frozen stage brief(s) and card notes for: \(tags)."
+            }
+            return s
+        }
+        return "[Clawban] The user rejected Amendment #\(a.seq) on mission \"\(m.title)\" (stages: \(stages)): \(a.summary). "
+            + "Keep the frozen plan as-is or propose a revised amendment if needed."
+    }
 }
 
 extension AppStore {
@@ -1571,6 +1911,27 @@ extension AppStore {
                     list[k].stages[i].proofSource = MissionStage.fromPR
                     list[k].stages[i].proofPRURL = captured.prURL
                     list[k].stages[i].proofHeadSHA = captured.headSHA
+                    // Explicit per-AC evidence only: structured AC pass lines in `## Proof` + non-empty headSHA.
+                    if let sha = captured.headSHA?.trimmingCharacters(in: .whitespacesAndNewlines), !sha.isEmpty,
+                       var items = list[k].acceptance, !items.isEmpty {
+                        let stageTag = Mission.stageTag(i)
+                        let extracted = PRProof.extractACEvidence(from: captured.text)
+                        var acChanged = false
+                        for entry in extracted {
+                            if let acIdx = items.firstIndex(where: {
+                                $0.id.caseInsensitiveCompare(entry.id) == .orderedSame
+                                    && $0.stageTag.caseInsensitiveCompare(stageTag) == .orderedSame
+                                    && $0.status != .superseded
+                            }) {
+                                items[acIdx].status = .passing
+                                items[acIdx].evidence = String(entry.evidence.prefix(1000))
+                                items[acIdx].proofHeadSHA = sha
+                                items[acIdx].verifiedAt = now
+                                acChanged = true
+                            }
+                        }
+                        if acChanged { list[k].acceptance = items }
+                    }
                     changed += 1
                 }
                 list[k].updatedAt = now
@@ -1627,11 +1988,16 @@ extension AppStore {
                 stages[i].cardID = card.id
                 made.append(card)
             }
+            let approvedAt = Date.now
             updateMissions(boardID: boardID) { list in
                 guard let i = list.firstIndex(where: { $0.id == missionID }) else { return }
                 list[i].stages = stages
                 list[i].phase = .build
-                list[i].updatedAt = .now
+                let digest = MissionPlanDigest.compute(for: list[i])
+                list[i].originalPlanDigest = digest
+                list[i].effectivePlanDigest = MissionPlanDigest.effectiveDigest(for: list[i])
+                list[i].frozenAt = approvedAt
+                list[i].updatedAt = approvedAt
                 approved = list[i]
             }
             setLiveMission(missionID, boardID: boardID)
@@ -1639,6 +2005,97 @@ extension AppStore {
         save()
         if b.isLinear && anySyncs { onLocalLinearChange?() }
         return (approved, made)
+    }
+
+    /// UI-only human resolution of a pending frozen-plan amendment. NEVER call from MCPTools.
+    /// Approving stamps `approvedAt`, applies `supersedesAC` and `updatedBriefs` (syncing stage card notes),
+    /// and recomputes `effectivePlanDigest` while keeping `originalPlanDigest` immutable.
+    @discardableResult
+    func resolveMissionAmendment(
+        _ seq: Int,
+        approved isApproved: Bool,
+        missionID: UUID,
+        boardID: UUID,
+        now: Date = .now
+    ) -> (mission: Mission, amendment: MissionAmendment)? {
+        guard let b = board(boardID),
+              let existing = b.allMissions.first(where: { $0.id == missionID }),
+              existing.allAmendments.contains(where: { $0.seq == seq && $0.status == .pending })
+        else { return nil }
+
+        var result: (Mission, MissionAmendment)?
+        var cardBriefUpdates: [(cardID: UUID, brief: String)] = []
+
+        batch {
+            updateMissions(boardID: boardID) { list in
+                guard let mIdx = list.firstIndex(where: { $0.id == missionID }),
+                      var amendments = list[mIdx].amendments,
+                      let aIdx = amendments.firstIndex(where: { $0.seq == seq && $0.status == .pending })
+                else { return }
+
+                if isApproved {
+                    amendments[aIdx].status = .approved
+                    amendments[aIdx].approvedAt = now
+
+                    // Apply AC supersessions atomically.
+                    if let supersedes = amendments[aIdx].supersedesAC, !supersedes.isEmpty {
+                        var items = list[mIdx].acceptance ?? []
+                        for s in supersedes {
+                            if let acIdx = items.firstIndex(where: {
+                                $0.id.caseInsensitiveCompare(s.id) == .orderedSame && $0.status != .superseded
+                            }) {
+                                items[acIdx].status = .superseded
+                                items[acIdx].supersededBy = s.replacementID
+                            }
+                            if !items.contains(where: { $0.id.caseInsensitiveCompare(s.replacementID) == .orderedSame }) {
+                                items.append(MissionAcceptanceItem(
+                                    id: s.replacementID,
+                                    text: s.replacementText,
+                                    stageTag: s.stageTag.uppercased(),
+                                    proofSignal: s.proofSignal,
+                                    status: .failing
+                                ))
+                            }
+                        }
+                        list[mIdx].acceptance = items
+                    }
+
+                    // Apply approved brief updates to frozen stages and queue linked card note sync.
+                    if let briefUpdates = amendments[aIdx].updatedBriefs, !briefUpdates.isEmpty {
+                        for u in briefUpdates {
+                            if let sIdx = list[mIdx].stages.indices.first(where: {
+                                Mission.stageTag($0).caseInsensitiveCompare(u.stageTag) == .orderedSame
+                            }) {
+                                list[mIdx].stages[sIdx].brief = u.brief
+                                if let cid = list[mIdx].stages[sIdx].cardID {
+                                    cardBriefUpdates.append((cid, u.brief))
+                                }
+                            }
+                        }
+                    }
+
+                    list[mIdx].amendments = amendments
+                    // Keep originalPlanDigest immutable; recompute effectivePlanDigest by replaying approved amendments.
+                    list[mIdx].effectivePlanDigest = MissionPlanDigest.effectiveDigest(for: list[mIdx])
+                } else {
+                    amendments[aIdx].status = .rejected
+                    amendments[aIdx].approvedAt = nil
+                    list[mIdx].amendments = amendments
+                }
+
+                list[mIdx].updatedAt = now
+                result = (list[mIdx], amendments[aIdx])
+            }
+
+            for update in cardBriefUpdates {
+                if var c = card(update.cardID) {
+                    c.notes = update.brief
+                    updateCard(c)
+                }
+            }
+        }
+        save()
+        return result
     }
 
     /// The user sent the plan back: the mission returns to Plan, keeping its stages for the mate to revise.
