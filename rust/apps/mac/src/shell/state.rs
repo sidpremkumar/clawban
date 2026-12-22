@@ -13,6 +13,7 @@ use clawban_engine::command::Command as EngineCommand;
 use clawban_engine::command::Outcome;
 use clawban_engine::engine::Engine;
 use clawban_engine::events::{Change, Event};
+use clawban_engine::ports::Work;
 use clawban_engine::query::{Seen, View, shows_shipping_yard};
 use clawban_integrations::http::status::ServiceStatus;
 use clawban_integrations::theme_sync::T3Theme;
@@ -70,6 +71,9 @@ pub struct Outside {
     pub donzo_task: fn(&str) -> Option<String>,
 }
 
+/// Starts work on a thread of its own.
+pub type Background = Rc<dyn Fn(Work) -> std::io::Result<()>>;
+
 /// What the theme was made from.
 #[derive(PartialEq)]
 struct Look {
@@ -111,6 +115,8 @@ pub struct AppState {
     pub pending: Option<DeepLink>,
     /// `None` in tests that have no app.
     pub handle: Option<AppHandle<Self>>,
+    /// What [`Self::in_background`] starts work with, once there is a `handle`.
+    pub background: Background,
     pub tray: Option<Tray>,
     menu: Vec<menu::Entry>,
     /// Agents that are being opened in their own app, which can take a moment.
@@ -150,6 +156,7 @@ impl AppState {
             looked: Looked::default(),
             pending: None,
             handle: None,
+            background: Rc::new(|work| rune::task::spawn("clawban-work", work).map(drop)),
             tray: None,
             menu: Vec::new(),
             opening: HashSet::new(),

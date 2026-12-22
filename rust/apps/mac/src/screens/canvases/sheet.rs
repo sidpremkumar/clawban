@@ -69,9 +69,9 @@ fn delete(app: &AppState, theme: &Theme, id: BoardId, canvas: &CanvasId) -> Opti
 }
 
 impl AppState {
-    fn delete_canvas(&mut self, tx: &mut Tx) {
+    pub fn delete_canvas(&mut self, tx: &mut Tx) {
         if let Some((board, canvas)) = self.canvases_mut().deleting.take() {
-            self.apply(CanvasCommand::Delete { board, canvas }, tx);
+            self.apply_in_background(CanvasCommand::Delete { board, canvas }, tx);
         }
     }
 }

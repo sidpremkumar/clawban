@@ -20,6 +20,8 @@ pub mod toolbar;
 pub mod views;
 
 #[cfg(test)]
+mod background_tests;
+#[cfg(test)]
 mod goldens;
 #[cfg(test)]
 mod outside_tests;
