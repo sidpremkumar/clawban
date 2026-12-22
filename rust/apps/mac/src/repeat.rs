@@ -1,6 +1,7 @@
 //! Work that is done again and again while the app runs.
 
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Duration;
 
 type Work = Arc<dyn Fn() + Send + Sync>;
@@ -12,6 +13,14 @@ type Later = fn(Duration, Box<dyn FnOnce() + Send>) -> std::io::Result<()>;
 pub fn repeat(pause: Duration, work: impl Fn() + Send + Sync + 'static) -> std::io::Result<()> {
     let later: Later = |pause, work| rune::task::spawn_after("clawban-repeat", pause, work);
     plan(later, pause, Arc::new(work))
+}
+
+/// The next order for a thread that also does something every `pause`. Without a pause it sleeps until there is an order.
+pub fn next_order<T>(orders: &Receiver<T>, pause: Option<Duration>) -> Result<T, RecvTimeoutError> {
+    match pause {
+        Some(pause) => orders.recv_timeout(pause),
+        None => Ok(orders.recv()?),
+    }
 }
 
 fn plan(later: Later, pause: Duration, work: Work) -> std::io::Result<()> {
