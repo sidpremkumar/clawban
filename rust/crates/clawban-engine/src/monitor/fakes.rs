@@ -18,7 +18,7 @@ use clawban_integrations::t3::db::runs::RunSignature;
 
 use super::Monitor;
 use super::agent::{FailureSeen, Sighting};
-use super::eyes::Eyes;
+use super::eyes::{Eyes, Recent};
 use crate::command::Visit;
 use crate::notify::Tools;
 use crate::outbound::fakes::FakeHands;
@@ -58,6 +58,8 @@ struct Sights {
     visits: Vec<Visit>,
     runs: HashMap<ThreadId, RunSignature>,
     said: HashMap<ThreadId, UserMessage>,
+    titles: HashMap<ThreadId, String>,
+    recent: HashMap<ThreadId, Vec<Recent>>,
     /// How the coordinators' runs stand. Those that aren't here never ran.
     coordinators: HashMap<ThreadId, Option<LatestRun>>,
     is_connected: bool,
@@ -167,6 +169,15 @@ impl FakeEyes {
             text: text.to_owned(),
         };
         self.sights().said.insert(thread.into(), message);
+    }
+
+    pub(crate) fn titled(&self, thread: &str, title: &str) {
+        self.sights().titles.insert(thread.into(), title.to_owned());
+    }
+
+    /// The last items of a thread.
+    pub(crate) fn shows(&self, thread: &str, recent: Vec<Recent>) {
+        self.sights().recent.insert(thread.into(), recent);
     }
 
     /// How a coordinator's latest run stands; `None` for one that can't be read.
@@ -282,6 +293,17 @@ impl Eyes for FakeEyes {
         let sights = self.sights();
         let run = sights.coordinators.get(&coordinator.thread_id);
         run.copied().unwrap_or(Some(never))
+    }
+
+    fn titles(&self, threads: &[ThreadId]) -> HashMap<ThreadId, String> {
+        let mut titles = self.sights().titles.clone();
+        titles.retain(|thread, _| threads.contains(thread));
+        titles
+    }
+
+    fn recent(&self, thread: &ThreadId) -> Vec<Recent> {
+        let recent = self.sights().recent.get(thread).cloned();
+        recent.unwrap_or_default()
     }
 
     fn is_connected_to_t3(&self) -> bool {

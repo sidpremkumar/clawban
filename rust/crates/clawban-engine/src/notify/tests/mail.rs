@@ -9,8 +9,8 @@ use clawban_domain::time::Span;
 
 use super::{Crew, mins};
 use crate::events::Change;
+use crate::files::FileError;
 use crate::notify::Tools;
-use crate::outbox::file::OutboxError;
 use crate::outbox::{Dispatcher, Line, MAX_ATTEMPTS, Mail, file};
 use crate::testing::changes;
 
@@ -143,7 +143,7 @@ fn a_broken_outbox_file_is_left_alone_until_the_user_corrects_it() {
         ..crew.tools.clone()
     };
     let again = Dispatcher::new(tools, path.clone());
-    let is_malformed = || matches!(&*again.trouble().unwrap(), OutboxError::Malformed { .. });
+    let is_malformed = || matches!(&*again.trouble().unwrap(), FileError::Malformed { .. });
     assert!(is_malformed(), "said at once");
     mail.lock()
         .outbox

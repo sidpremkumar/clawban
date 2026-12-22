@@ -1,8 +1,11 @@
 //! The sessions that coordinate a board: its captain, its minion, and the mate of each mission.
 
 mod brief;
+pub mod connection;
 pub mod prompts;
+pub mod restarts;
 mod start;
+pub mod upkeep;
 
 pub(crate) use start::launch;
 pub use start::{

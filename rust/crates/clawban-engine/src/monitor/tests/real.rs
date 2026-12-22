@@ -167,6 +167,7 @@ impl World {
         let eyes = RealEyes::new(RealEyesParts {
             runtimes: Arc::new(move || runtimes.clone()),
             database,
+            attachments: rig.root().path().join("attachments"),
             tokens,
             telemetry: telemetry.clone(),
             rex: Arc::new(move || rex_is_on.then(|| rex.clone())),

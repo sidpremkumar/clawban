@@ -131,7 +131,7 @@ impl Tools {
         (!has_leave).then_some("Clawban isn't connected to T3 Code")
     }
 
-    fn can_reach_t3(&self) -> bool {
+    pub(crate) fn can_reach_t3(&self) -> bool {
         self.t3_obstacle().is_none()
     }
 

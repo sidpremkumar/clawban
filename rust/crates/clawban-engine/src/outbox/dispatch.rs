@@ -9,9 +9,10 @@ use clawban_domain::ids::{BatchId, BoardId, CardId};
 use clawban_domain::pr::events::Outcome;
 use clawban_domain::time::{Span, Timestamp};
 
-use super::file::{self, OutboxError};
+use super::file;
 use super::{Batch, Failure, MailState, Outbox};
 use crate::events::Errand;
+use crate::files::FileError;
 use crate::notify::{Sent, Tools, coordinator_in, coordinators_on};
 use crate::query::View;
 
@@ -23,7 +24,7 @@ struct Desk {
     saved: Option<Outbox>,
     /// Since when lines wait that no send was tried for.
     waiting_since: Option<Timestamp>,
-    trouble: Option<Arc<OutboxError>>,
+    trouble: Option<Arc<FileError>>,
 }
 
 /// Sends what is due. Its calls block for as long as a send takes, so they are made from a thread of its own.
@@ -53,7 +54,7 @@ impl Dispatcher {
         post
     }
 
-    fn read(&self, desk: &mut Desk) -> Result<(), OutboxError> {
+    fn read(&self, desk: &mut Desk) -> Result<(), FileError> {
         if desk.saved.is_none() {
             let saved = file::load(&self.path)?;
             self.tools.mail.lock().outbox.take_in_older(saved.clone());
@@ -191,7 +192,7 @@ impl Dispatcher {
         desk.trouble = self.follow(&mut desk).err().map(Arc::new);
     }
 
-    fn follow(&self, desk: &mut Desk) -> Result<(), OutboxError> {
+    fn follow(&self, desk: &mut Desk) -> Result<(), FileError> {
         self.read(desk)?;
         let outbox = self.tools.mail.lock().outbox.clone();
         if desk.saved.as_ref() != Some(&outbox) {
@@ -202,7 +203,7 @@ impl Dispatcher {
     }
 
     /// Why the outbox couldn't be read or saved, until it is. The app shows it.
-    pub fn trouble(&self) -> Option<Arc<OutboxError>> {
+    pub fn trouble(&self) -> Option<Arc<FileError>> {
         self.desk().trouble.clone()
     }
 }

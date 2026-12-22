@@ -5,43 +5,18 @@ use std::path::{Path, PathBuf};
 
 use clawban_domain::ids::{BatchId, CardId, ThreadId};
 use clawban_domain::time::Timestamp;
-use clawban_store::atomic::{self, ReadError, WriteError};
+use clawban_store::atomic;
 use clawban_store::paths::DataRoot;
 use serde::{Deserialize, Serialize};
 
 use super::{Batch, Line, MAX_ATTEMPTS, Outbox, Stage};
+use crate::files::{self, FileError};
 
 const VERSION: u32 = 2;
 
 /// Where the outbox is kept.
 pub fn path(root: &DataRoot) -> PathBuf {
     root.path().join("outbox.json")
-}
-
-/// Why the outbox couldn't be read or saved. The file is as it was.
-#[derive(Debug, thiserror::Error)]
-pub enum OutboxError {
-    #[error(transparent)]
-    Read(#[from] ReadError),
-    /// Says only where, since the parser's own message can quote a line.
-    #[error("{} isn't valid at line {line}, column {column}. Correct it or delete it.", path.display())]
-    Malformed {
-        path: PathBuf,
-        line: usize,
-        column: usize,
-    },
-    #[error("{} is from another version of Clawban ({version}).", path.display())]
-    OtherVersion { path: PathBuf, version: u32 },
-    #[error(transparent)]
-    Write(#[from] WriteError),
-}
-
-fn parse<'a, T: Deserialize<'a>>(path: &Path, bytes: &'a [u8]) -> Result<T, OutboxError> {
-    serde_json::from_slice(bytes).map_err(|error| OutboxError::Malformed {
-        path: path.to_owned(),
-        line: error.line(),
-        column: error.column(),
-    })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -53,7 +28,7 @@ struct Saved {
 
 /// Writes the outbox. A batch that is being sent is written as waiting and possibly arrived: if Clawban quits before
 /// the answer, the next launch sends it again and says so. A file that can't be read is never replaced.
-pub fn save(outbox: &Outbox, path: &Path, now: Timestamp) -> Result<(), OutboxError> {
+pub fn save(outbox: &Outbox, path: &Path, now: Timestamp) -> Result<(), FileError> {
     load(path)?;
     let mut batches = outbox.batches.clone();
     for batch in &mut batches {
@@ -67,26 +42,17 @@ pub fn save(outbox: &Outbox, path: &Path, now: Timestamp) -> Result<(), OutboxEr
         pending: outbox.pending.clone(),
         batches,
     };
-    let bytes = serde_json::to_vec(&saved).map_err(|e| WriteError {
-        path: path.to_owned(),
-        source: e.into(),
-    })?;
-    Ok(atomic::write(path, &bytes)?)
+    files::write(path, &saved)
 }
 
 /// The saved outbox; an empty one only when there is no file.
-pub fn load(path: &Path) -> Result<Outbox, OutboxError> {
+pub fn load(path: &Path) -> Result<Outbox, FileError> {
     let Some(bytes) = atomic::read(path)? else {
         return Ok(Outbox::default());
     };
-    #[derive(Deserialize)]
-    struct Probe {
-        version: Option<u32>,
-    }
-    let probe: Probe = parse(path, &bytes)?;
-    let mut outbox = match probe.version {
+    let mut outbox = match files::version(path, &bytes)? {
         Some(VERSION) => {
-            let saved: Saved = parse(path, &bytes)?;
+            let saved: Saved = files::parse(path, &bytes)?;
             Outbox {
                 pending: saved.pending,
                 batches: saved.batches,
@@ -94,9 +60,9 @@ pub fn load(path: &Path) -> Result<Outbox, OutboxError> {
         }
         Some(version) => {
             let path = path.to_owned();
-            return Err(OutboxError::OtherVersion { path, version });
+            return Err(FileError::OtherVersion { path, version });
         }
-        None => parse::<Swift>(path, &bytes)?.into(),
+        None => files::parse::<Swift>(path, &bytes)?.into(),
     };
     outbox.pending.retain(|_, lines| !lines.is_empty());
     outbox.batches.retain(|b| !b.lines.is_empty());

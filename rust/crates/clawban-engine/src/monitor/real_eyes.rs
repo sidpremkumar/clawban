@@ -1,6 +1,7 @@
 //! Eyes on the real T3, Rex and GitHub.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use clawban_domain::agent_runtime::{RexAgentRef, RuntimeError, RuntimeKind, RuntimeRegistry};
@@ -21,18 +22,24 @@ use clawban_integrations::rex::telemetry::Telemetry;
 use clawban_integrations::t3::db::Database;
 use clawban_integrations::t3::db::messages::UserMessage;
 use clawban_integrations::t3::db::runs::RunSignature;
+use clawban_integrations::t3::db::turn_items::TurnItemReader;
 use clawban_integrations::t3::server::TokenStore;
+use clawban_integrations::t3::transcript::ThreadItem;
 
 use super::agent::{FailureSeen, Sighting};
-use super::eyes::{Eyes, together};
+use super::eyes::{Eyes, Recent, together};
 use crate::command::Visit;
 
+/// How many of a thread's items [`Eyes::recent`] reads.
+const RECENT_ITEMS: u32 = 40;
 /// How long a folder's repo on GitHub is remembered.
 const REMEMBER_REPO: Span = Span::minutes(15);
 
 pub struct RealEyesParts {
     pub runtimes: Arc<dyn Fn() -> RuntimeRegistry + Send + Sync>,
     pub database: Arc<Database>,
+    /// Where T3 keeps the files of its threads.
+    pub attachments: PathBuf,
     pub tokens: Arc<dyn TokenStore>,
     pub telemetry: Arc<Telemetry>,
     /// `None` while Rex is turned off.
@@ -157,6 +164,21 @@ impl Eyes for RealEyes {
                 self.parts.telemetry.latest_run(coordinator.rex.as_ref()?)
             }
         }
+    }
+
+    fn titles(&self, threads: &[ThreadId]) -> HashMap<ThreadId, String> {
+        self.parts.database.titles(threads).unwrap_or_default()
+    }
+
+    fn recent(&self, thread: &ThreadId) -> Vec<Recent> {
+        let mut reader = TurnItemReader::new(thread.clone(), RECENT_ITEMS);
+        let rows = reader.read(&self.parts.database).unwrap_or_default();
+        let recent = rows.iter().filter_map(|row| {
+            let item = ThreadItem::read(row, &self.parts.attachments)?.item;
+            let at = row.updated_at.parse().ok();
+            Some(Recent { item, at })
+        });
+        recent.collect()
     }
 
     fn is_connected_to_t3(&self) -> bool {

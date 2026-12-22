@@ -5,8 +5,8 @@ use clawban_domain::pr::PrState;
 use clawban_domain::pr::events::EventLog;
 use proptest::prelude::*;
 
-use super::file::OutboxError;
 use super::*;
+use crate::files::FileError;
 use crate::testing::{T0, pr};
 
 /// An outbox that makes its own ids.
@@ -150,21 +150,21 @@ fn a_file_that_cannot_be_read_is_an_error_and_never_replaced() {
         b"{\"version\":2,\"pending\":{\"mate\":[{\"text\":\"\xff\"}]},\"batches\":[]}",
     ] {
         std::fs::write(&path, broken).unwrap();
-        assert!(matches!(refused(), OutboxError::Malformed { .. }));
+        assert!(matches!(refused(), FileError::Malformed { .. }));
         assert_eq!(std::fs::read(&path).unwrap(), broken);
     }
     let newer = b"{\"version\":3,\"pending\":{},\"batches\":[]}";
     std::fs::write(&path, newer).unwrap();
     assert!(matches!(
         refused(),
-        OutboxError::OtherVersion { version: 3, .. }
+        FileError::OtherVersion { version: 3, .. }
     ));
     assert_eq!(std::fs::read(&path).unwrap(), newer);
 
     let elsewhere = dir.path().join("elsewhere");
     std::fs::rename(&path, &elsewhere).unwrap();
     std::os::unix::fs::symlink(&elsewhere, &path).unwrap();
-    assert!(matches!(refused(), OutboxError::Read(_)));
+    assert!(matches!(refused(), FileError::Read(_)));
     assert_eq!(std::fs::read(&elsewhere).unwrap(), newer);
     std::fs::remove_file(&path).unwrap();
     file::save(&b.outbox, &path, T0).unwrap();
