@@ -22,6 +22,7 @@ use crate::screens::bridge::tests::{
 };
 use crate::screens::captain::subject;
 use crate::screens::missions::tests::{NONE, press};
+use crate::shell::command::Command;
 use crate::shell::state::AppState;
 use crate::testing::Rig;
 
@@ -391,6 +392,38 @@ fn a_popover_closes_with_what_it_hangs_from() {
     });
     settle(&mut rig);
     assert!(!is_open(&rig));
+
+    rig.update(|app, _| app.sidebar.integrations_open = true);
+    settle(&mut rig);
+    rig.run(Command::ToggleSidebar);
+    settle(&mut rig);
+    assert!(!rig.app().sidebar.integrations_open);
+}
+
+/// As in the demo, whose canvases have no pages.
+#[test]
+fn tab_reaches_the_retry_wherever_a_page_cannot_be_read() {
+    use crate::screens::{missions, yard};
+    let all = scenes::ALL.iter().chain(yard::SCREEN.scenes);
+    let all = all.chain(missions::scenes::ALL);
+    let mut found = Vec::new();
+    for (name, scene) in all {
+        let mut rig = Rig::new();
+        rig.update(|app, _| scene(app));
+        settle(&mut rig);
+        let elements = rig.rt.elements();
+        if elements
+            .iter()
+            .any(|e| e.key.as_deref() == Some("canvas-retry"))
+        {
+            let visited = tab_reaches_everything(&mut rig);
+            assert!(visited.iter().any(|at| at == "canvas-retry"), "{name}");
+            found.push(*name);
+        }
+    }
+    for name in ["canvases/unreadable", "yard/board", "yard/mission"] {
+        assert!(found.contains(&name), "{name} isn't in {found:?}");
+    }
 }
 
 #[test]

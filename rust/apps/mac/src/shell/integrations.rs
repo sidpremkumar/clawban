@@ -217,7 +217,9 @@ pub fn footer(app: &AppState, theme: &Theme, layer: &mut Vec<El>) -> El {
         || list(app, theme),
         |app: &mut AppState, _| app.sidebar.integrations_open = false,
         layer,
-    );
+    )
+    // Hidden with the sidebar, it is closed: an open one keeps clicks from the pages.
+    .on_unmount(|app: &mut AppState, _| app.sidebar.integrations_open = false);
     let settings = Button::icon(&icons::GEAR, "Open Settings")
         .help("Settings (⌘,)")
         .key("open-settings")

@@ -30,10 +30,11 @@ pub fn canvas(app: &AppState, theme: &Theme, place: &Place, board: BoardId, canv
     let read = || Some(app.engine()?.canvas_page(board, &canvas.id));
     // Nothing tells a window without a screen that the page was read since, so a test waits for it here.
     #[cfg(test)]
-    for _ in 0..2000 {
+    for waited in 0.. {
         if !matches!(read(), Some(Loadable::Loading)) {
             break;
         }
+        assert!(waited < 10_000, "the canvas's page was never read");
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     let page = read();
