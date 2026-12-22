@@ -72,7 +72,7 @@ fn reply(rig: &mut Rig, id: &InboxItemId, words: &str) {
 fn an_answer_in_the_tray_is_an_answer_on_the_bridge_too() {
     let (mut rig, board) = trailhead(PanelTab::Chat);
     let id = found(&rig, board, LOOP).id;
-    assert_eq!(on_the_bridge(&rig), [id.clone()]);
+    assert_eq!(on_the_bridge(&rig), std::slice::from_ref(&id));
 
     assert!(has(&rig, "1 agent waiting · 1 need you"));
     rig.click("inbox-tray");
