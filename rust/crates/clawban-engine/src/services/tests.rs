@@ -1,0 +1,244 @@
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use clawban_domain::board::column::ColumnRole;
+use clawban_domain::card::agent::AgentStatus;
+use clawban_domain::ids::{BoardId, CardId};
+use clawban_domain::pr::PrState;
+use clawban_integrations::poller::CancelToken;
+use clawban_integrations::rex::redact::Redactor;
+use clawban_integrations::rex::telemetry::RexEvent;
+use clawban_store::settings::Saved;
+use clawban_store::settings::ui_state::UiState;
+use clawban_store::workspace::Origin;
+
+use super::*;
+use crate::command::{PanelEdit, SettingsCommand, UiCommand};
+use crate::monitor::eyes::Eyes;
+use crate::monitor::fakes::{FakeEyes, with_pulls};
+use crate::outbound::fakes::{FakeApp, FakeHands};
+use crate::outbound::live::ShippedApp;
+use crate::outbound::{Fate, Hands};
+use crate::ports::Outside;
+use crate::testing::{Rig, pr};
+
+/// Waits for what another thread does.
+#[track_caller]
+fn wait_until(what: &str, mut is_so: impl FnMut() -> bool) {
+    let mut waited = Duration::ZERO;
+    while !is_so() {
+        assert!(waited < Duration::from_secs(20), "never happened: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+        waited += Duration::from_millis(10);
+    }
+}
+
+#[derive(Default)]
+struct World {
+    eyes: Arc<FakeEyes>,
+    hands: Arc<FakeHands>,
+    app: Arc<FakeApp>,
+    /// How often somebody asked for the hands.
+    handed_out: AtomicUsize,
+    is_listening: AtomicBool,
+}
+
+impl Outside for World {
+    fn eyes(&self, _: &Engine) -> Arc<dyn Eyes> {
+        self.eyes.clone()
+    }
+
+    fn hands(&self, _: &Engine) -> Arc<dyn Hands> {
+        self.handed_out.fetch_add(1, Ordering::SeqCst);
+        self.hands.clone()
+    }
+
+    fn shipped(&self) -> Arc<dyn ShippedApp> {
+        self.app.clone()
+    }
+
+    fn redactor(&self) -> Arc<Redactor> {
+        Arc::default()
+    }
+
+    fn build(&self) -> String {
+        "1".to_owned()
+    }
+
+    fn listen_to_rex(&self, cancel: &CancelToken, _: &mut dyn FnMut(&RexEvent)) {
+        self.is_listening.store(true, Ordering::SeqCst);
+        while !cancel.is_cancelled() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.is_listening.store(false, Ordering::SeqCst);
+    }
+}
+
+/// A card in review whose pull request has just been merged. It belongs in Done, and its thread is to be settled then.
+fn merged() -> (Rig, Arc<World>, CardId) {
+    let world = Arc::new(World::default());
+    let rig = Rig::with_outside(world.clone());
+    let board = rig.project("Work");
+    rig.use_t3(board);
+    let agent = with_pulls("t-1", AgentStatus::Completed, &[pr(1, PrState::Open)]);
+    let card = rig.add_agent(board, ColumnRole::Review, agent);
+    world.eyes.pulls("t-1", &[pr(1, PrState::Merged)]);
+    (rig, world, card)
+}
+
+const LIVE: Config = Config { live: true };
+
+#[test]
+fn a_dry_run_keeps_the_board_current_and_only_writes_down_what_it_would_do() {
+    let (rig, world, card) = merged();
+    let services = start(&rig.engine, Config::default()).unwrap();
+    let desk = rig.engine.services().unwrap();
+    wait_until("the thread would be settled", || {
+        desk.tools.out.tally().withheld > 0
+    });
+    services.stop();
+
+    assert_eq!(rig.role(card), ColumnRole::Done);
+    let entries = desk.tools.out.entries();
+    assert_eq!(entries[0].act.to_string(), "settle t-1");
+    assert!(entries.iter().all(|entry| entry.fate == Fate::DryRun));
+    assert_eq!(world.hands.take(), [""; 0]);
+    let handed_out = world.handed_out.load(Ordering::SeqCst);
+    assert_eq!(handed_out, 0, "a dry run has nothing to act with");
+}
+
+#[test]
+fn live_services_act() {
+    let (rig, world, _) = merged();
+    let services = start(&rig.engine, LIVE).unwrap();
+    assert!(services.config().live);
+    wait_until("the thread is settled", || {
+        world.hands.take().contains(&"settle t-1".to_owned())
+    });
+    services.stop();
+}
+
+#[test]
+fn live_is_refused_for_imported_boards_beside_the_installed_app() {
+    let (rig, world, card) = merged();
+    rig.put(|work| work.origin = Origin::ImportedFromReal);
+    *world.app.has_lock.lock().unwrap() = true;
+    let refused = start(&rig.engine, LIVE).unwrap_err();
+    assert!(matches!(
+        refused,
+        StartServicesError::Refused(LiveRefused::DataInUse)
+    ));
+    assert!(rig.engine.services().is_none());
+    assert_eq!(rig.role(card), ColumnRole::Review, "nothing has started");
+    assert_eq!(world.handed_out.load(Ordering::SeqCst), 0);
+
+    // A dry run is no danger to the other app.
+    start(&rig.engine, Config::default()).unwrap().stop();
+}
+
+#[test]
+fn everybody_gets_the_one_set_for_as_long_as_it_runs() {
+    let (rig, _, _) = merged();
+    assert!(rig.engine.services().is_none());
+    let services = start(&rig.engine, Config::default()).unwrap();
+    let desk = rig.engine.services().unwrap();
+    assert!(Arc::ptr_eq(&desk, &rig.engine.services().unwrap()));
+    let second = start(&rig.engine, Config::default()).unwrap_err();
+    assert!(matches!(second, StartServicesError::Running));
+    services.stop();
+    assert!(
+        rig.engine.services().is_none(),
+        "even while somebody has it"
+    );
+    start(&rig.engine, Config::default()).unwrap().stop();
+}
+
+#[test]
+fn without_an_outside_there_is_nothing_to_act_with() {
+    let rig = Rig::new();
+    let services = start(&rig.engine, LIVE).unwrap();
+    assert!(rig.engine.services().is_none());
+    services.stop();
+}
+
+#[test]
+fn rex_is_listened_to_while_it_is_turned_on() {
+    let world = Arc::new(World::default());
+    let rig = Rig::with_outside(world.clone());
+    let turn = |on| {
+        let mut rex = rig.engine.settings().rex.clone();
+        rex.enabled = on;
+        rig.run(SettingsCommand::Rex(Box::new(rex)));
+    };
+    let is_listening = || world.is_listening.load(Ordering::SeqCst);
+    turn(true);
+    let services = start(&rig.engine, Config::default()).unwrap();
+    wait_until("it listens", is_listening);
+    turn(false);
+    wait_until("it stops listening", || !is_listening());
+    turn(true);
+    wait_until("it listens again", is_listening);
+    services.stop();
+    assert!(!is_listening(), "stopping doesn't wait for Rex");
+}
+
+#[test]
+fn a_broken_outbox_is_among_the_troubles() {
+    let world = Arc::new(World::default());
+    let rig = Rig::with_outside(world);
+    let file = crate::outbox::file::path(&rig.root());
+    std::fs::write(&file, "{").unwrap();
+    let services = start(&rig.engine, Config::default()).unwrap();
+    let desk = rig.engine.services().unwrap();
+    let troubles = desk.troubles();
+    assert!(
+        troubles.len() == 1 && troubles[0].contains("outbox.json"),
+        "{troubles:?}"
+    );
+    services.stop();
+    assert_eq!(std::fs::read(&file).unwrap(), b"{");
+}
+
+// The settings and the view state
+
+fn drag(rig: &Rig, board: BoardId, width: f64) {
+    let edit = PanelEdit::Width(width);
+    rig.run(UiCommand::Panel { board, edit });
+}
+
+/// What a second launch would find.
+fn saved(rig: &Rig) -> UiState {
+    Saved::load(&rig.root(), rig.engine.now()).unwrap().value
+}
+
+#[test]
+fn the_view_state_is_saved_a_moment_after_it_changed() {
+    let rig = Rig::new();
+    let board = rig.personal("One");
+    let services = start(&rig.engine, Config::default()).unwrap();
+    assert!(
+        !services.config().live,
+        "nothing outside is touched unless asked"
+    );
+    for width in [400.0, 500.0, 520.0] {
+        drag(&rig, board, width);
+    }
+    let mut waited = Duration::ZERO;
+    while saved(&rig) != *rig.engine.ui_state() {
+        assert!(waited < Duration::from_secs(20), "it was never saved");
+        std::thread::sleep(Duration::from_millis(50));
+        waited += Duration::from_millis(50);
+    }
+    services.stop();
+}
+
+#[test]
+fn stopping_saves_what_is_left() {
+    let rig = Rig::new();
+    let board = rig.personal("One");
+    let services = start(&rig.engine, Config::default()).unwrap();
+    drag(&rig, board, 520.0);
+    services.stop();
+    assert_eq!(saved(&rig), *rig.engine.ui_state());
+    // The engine goes on without them.
+    drag(&rig, board, 480.0);
+}

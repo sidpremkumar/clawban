@@ -10,6 +10,7 @@ use clawban_engine::engine::{Engine, StartError};
 use clawban_engine::outbound::live::{InstalledApp, LiveRefused, Permit, ShippedApp};
 use clawban_engine::ports::fakes::Fakes;
 use clawban_engine::services::{Config, StartServicesError};
+use clawban_engine::tokens::TokenError;
 use clawban_integrations::process::SystemRunner;
 use clawban_store::import_v1::{self, ImportError};
 use clawban_store::lock::{LockError, LockedRoot};
@@ -35,6 +36,9 @@ pub enum StartupError {
     /// Going on would look like the user had no keys.
     #[error(transparent)]
     Secrets(#[from] SecretError),
+    /// Going on would lose T3's connection, and what lets running agents call Clawban.
+    #[error(transparent)]
+    Tokens(#[from] TokenError),
     #[error(transparent)]
     Engine(#[from] StartError),
     #[error(transparent)]
@@ -174,7 +178,8 @@ impl Place {
                 &self.root,
                 notifier.clone().unwrap_or_default(),
                 permit.as_ref(),
-            ),
+                Seed::random().map_err(StartError::from)?,
+            )?,
         };
         let engine = if self.is_demo() {
             Engine::with_seed(store, ports, Seed::fixed([7; 16]))?

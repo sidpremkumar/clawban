@@ -1,0 +1,81 @@
+//! The one set of services that act for the user, which the screens and the MCP tools use too.
+
+use std::sync::Arc;
+
+use clawban_domain::secrets::SecretKey;
+
+use crate::crew::restarts;
+use crate::crew::upkeep::Upkeep;
+use crate::engine::Engine;
+use crate::monitor::{Monitor, Progress};
+use crate::notify::inbox::Triage;
+use crate::notify::nudges::Nudges;
+use crate::notify::{Badge, Tools};
+use crate::outbound::Outbound;
+use crate::outbox::{Dispatcher, Mail, file};
+use crate::ports::Outside;
+
+/// Made by [`super::start`] and handed out by [`Engine::services`]: one gate, one outbox and one monitor, so nothing is
+/// sent twice or past the gate.
+pub struct Desk {
+    /// The gate is its `out`, the mail for coordinators its `mail`.
+    pub tools: Tools,
+    pub monitor: Monitor,
+    /// Say here what the user looks at: [`Triage::shows`].
+    pub triage: Triage,
+    pub dispatcher: Dispatcher,
+    pub nudges: Nudges,
+    pub upkeep: Upkeep,
+    badge: Badge,
+}
+
+impl Desk {
+    pub(super) fn new(engine: &Engine, outside: &dyn Outside, out: Outbound) -> Self {
+        let mail = Arc::new(Mail::new(engine.now()));
+        let mut tools = Tools::new(engine.clone(), out, mail, outside.eyes(engine));
+        tools.redactor = outside.redactor();
+        let root = engine.root();
+        Self {
+            monitor: Monitor::new(tools.clone()),
+            triage: Triage::new(tools.clone()),
+            dispatcher: Dispatcher::new(tools.clone(), file::path(root)),
+            nudges: Nudges::new(tools.clone()),
+            upkeep: Upkeep::new(tools.clone(), outside.build(), restarts::path(root)),
+            badge: Badge::default(),
+            tools,
+        }
+    }
+
+    /// Looks at the agents, and tells coordinators and the user what is due.
+    pub(super) fn round(&self) -> Vec<Progress> {
+        let progress = self.monitor.poll(self.tools.is_in_front());
+        self.upkeep.check();
+        self.triage.check();
+        self.triage.refresh_owed();
+        self.nudges.check();
+        self.badge.update(&self.tools.engine);
+        progress
+    }
+
+    /// What is wrong with Clawban's own files, for the app to show. Each is left as it is until the user corrects it.
+    pub fn troubles(&self) -> Vec<String> {
+        let engine = &self.tools.engine;
+        let files = [self.dispatcher.trouble(), self.upkeep.trouble()];
+        let files = files.into_iter().flatten().map(|why| why.to_string());
+        // Any key does: the file is read as a whole.
+        let secrets = engine.ports().secrets.read(SecretKey::LinearApiKey);
+        let tokens = engine.tokens().map(|tokens| tokens.troubles());
+        let tokens = tokens.unwrap_or_default().into_iter();
+        files
+            .chain(secrets.err().map(|why| why.to_string()))
+            .chain(tokens.map(|why| why.to_string()))
+            .collect()
+    }
+}
+
+impl std::fmt::Debug for Desk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut desk = f.debug_struct("Desk");
+        desk.field("out", &self.tools.out).finish_non_exhaustive()
+    }
+}

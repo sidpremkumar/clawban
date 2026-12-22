@@ -32,10 +32,11 @@ const NO_LINEAR: &str = "Clawban isn't connected to Linear.";
 pub type AskLinear = Arc<dyn Fn() -> Option<Arc<dyn LinearApi>> + Send + Sync>;
 
 pub struct RealHandsParts {
-    pub runtimes: RuntimeRegistry,
+    /// Asked each time: the user turns Rex on and off.
+    pub runtimes: Arc<dyn Fn() -> RuntimeRegistry + Send + Sync>,
     pub t3: Server,
     /// `None` while Rex is turned off.
-    pub rex: Option<Arc<RexRuntime>>,
+    pub rex: Arc<dyn Fn() -> Option<Arc<RexRuntime>> + Send + Sync>,
     pub github: Arc<Client>,
     pub linear: AskLinear,
     pub clock: Arc<dyn Clock>,
@@ -50,9 +51,8 @@ impl RealHands {
         Self { parts }
     }
 
-    fn rex(&self) -> Result<&RexRuntime, RuntimeError> {
-        let rex = self.parts.rex.as_deref();
-        rex.ok_or(RuntimeError::Unavailable(RuntimeKind::Rex))
+    fn rex(&self) -> Result<Arc<RexRuntime>, RuntimeError> {
+        (self.parts.rex)().ok_or(RuntimeError::Unavailable(RuntimeKind::Rex))
     }
 
     fn t3_failed(error: impl std::fmt::Display) -> RuntimeError {
@@ -62,7 +62,9 @@ impl RealHands {
 
 impl Hands for RealHands {
     fn send(&self, agent: &CardAgent, request: &SendRequest) -> Result<(), RuntimeError> {
-        self.parts.runtimes.for_agent(agent)?.send(agent, request)
+        (self.parts.runtimes)()
+            .for_agent(agent)?
+            .send(agent, request)
     }
 
     fn send_to_coordinator(
@@ -88,7 +90,9 @@ impl Hands for RealHands {
             settled: request.settled,
             remove_worktree: false,
         };
-        self.parts.runtimes.for_agent(agent)?.settle(agent, request)
+        (self.parts.runtimes)()
+            .for_agent(agent)?
+            .settle(agent, request)
     }
 
     fn connect_to_t3(&self) -> Result<(), RuntimeError> {
@@ -114,7 +118,7 @@ impl Hands for RealHands {
             StartIn::T3 { .. } => RuntimeKind::T3,
             StartIn::Rex { .. } => RuntimeKind::Rex,
         };
-        self.parts.runtimes.get(kind)?.start(request)
+        (self.parts.runtimes)().get(kind)?.start(request)
     }
 
     fn start_coordinator(

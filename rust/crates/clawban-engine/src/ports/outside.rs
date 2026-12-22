@@ -1,0 +1,28 @@
+//! What the services look at and act on.
+
+use std::sync::Arc;
+
+use clawban_integrations::poller::CancelToken;
+use clawban_integrations::rex::redact::Redactor;
+use clawban_integrations::rex::telemetry::RexEvent;
+
+use crate::engine::Engine;
+use crate::monitor::eyes::Eyes;
+use crate::outbound::Hands;
+use crate::outbound::live::ShippedApp;
+
+/// The world outside Clawban: T3 Code, Rex, GitHub and Linear.
+pub trait Outside: Send + Sync {
+    /// Reads it.
+    fn eyes(&self, engine: &Engine) -> Arc<dyn Eyes>;
+    /// Changes it. Only asked for when the services are live, and only the gate gets them.
+    fn hands(&self, engine: &Engine) -> Arc<dyn Hands>;
+    /// The installed Clawban, which may be acting on the same agents.
+    fn shipped(&self) -> Arc<dyn ShippedApp>;
+    /// Knows every secret, to keep them out of what is shown.
+    fn redactor(&self) -> Arc<Redactor>;
+    /// The app's build. Coordinators started by another one are given its tools.
+    fn build(&self) -> String;
+    /// Tells `on_event` what happens to panes until `cancel`. Blocks.
+    fn listen_to_rex(&self, cancel: &CancelToken, on_event: &mut dyn FnMut(&RexEvent));
+}
