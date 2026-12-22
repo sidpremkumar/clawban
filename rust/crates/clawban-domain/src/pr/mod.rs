@@ -1,5 +1,6 @@
-//! Pull requests: state, checks, reviews and labels.
+//! Pull requests: state, checks, reviews, labels and review commands.
 
+pub mod action;
 pub mod events;
 pub mod ids;
 pub mod labels;

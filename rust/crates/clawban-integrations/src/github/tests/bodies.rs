@@ -2,13 +2,15 @@
 
 use std::collections::HashSet;
 
+use clawban_domain::pr::action::{Context, expand};
+
 use super::*;
-use crate::github::action::{self, Context};
+use crate::github::action;
 use crate::github::body::{Block, blocks, image_urls, proof};
 use crate::github::diff::{self, RowKind, Side};
 use crate::github::review::{ChangedFile, FileStatus};
 use crate::github::tree::{self, Node};
-use crate::process::Tool;
+use crate::process::{ProcessRunner, SystemRunner, Tool};
 
 fn text(text: &str) -> Block {
     Block::Text(text.to_owned())
@@ -192,35 +194,13 @@ fn filter() {
 
 // Review commands
 
-fn context(pr: &str, title: &str) -> Context {
+fn context(value: &str) -> Context {
     Context {
-        pr: pr_id(pr),
-        head: "feat/x".to_owned(),
-        base: "main".to_owned(),
-        title: title.to_owned(),
+        pr: pr_id("o/r#7"),
+        head: value.to_owned(),
+        base: value.to_owned(),
+        title: value.to_owned(),
     }
-}
-
-#[test]
-fn review_action_quotes_placeholders() {
-    let out = action::expand("echo {repo} {number} {url}", &context("o/r#5", ""));
-    assert_eq!(out, "echo 'o/r' '5' 'https://github.com/o/r/pull/5'");
-}
-
-#[test]
-fn action_placeholders_both_styles() {
-    let command = "a {repo} $REPO_NAME ${PR_NUMBER} {head} $BASE_BRANCH {title} {owner} $HOME ${1:-x} {other} é$";
-    assert_eq!(
-        action::expand(command, &context("o/r#7", "it's")),
-        "a 'o/r' 'r' '7' 'feat/x' 'main' 'it'\\''s' 'o' $HOME ${1:-x} {other} é$"
-    );
-}
-
-#[test]
-fn a_title_with_a_placeholder_in_it_stays_a_title() {
-    let title = "{name}; $PR_URL";
-    let out = action::expand("echo {title}", &context("o/r#7", title));
-    assert_eq!(out, "echo '{name}; $PR_URL'");
 }
 
 #[test]
@@ -239,9 +219,97 @@ fn action_outcome_reports_status_and_tail() {
     }));
     assert_eq!(slow.failure.as_deref(), Some("timed out after 5 min"));
     assert_eq!(slow.output, "so far");
+}
 
+#[test]
+fn an_action_gets_the_values_as_variables() {
     let zsh = FakeRunner::always(Ok(Output::ok("")));
-    action::run(&zsh, "make review");
-    assert_eq!(zsh.calls()[0].tool, Tool::Zsh);
-    assert_eq!(zsh.calls()[0].args_text(), ["-lc", "make review"]);
+    action::run(&zsh, &expand("make review t={title}", &context("a title")));
+    let call = &zsh.calls()[0];
+    assert_eq!(call.tool, Tool::Zsh);
+    assert_eq!(
+        call.args_text(),
+        ["-lc", r#"make review t="${CLAWBAN_PR_TITLE}""#]
+    );
+    assert_eq!(call.env.len(), 8);
+    assert!(call.env.contains(&("CLAWBAN_REPO", "o/r".into())));
+    assert!(call.env.contains(&("CLAWBAN_PR_TITLE", "a title".into())));
+}
+
+/// Whatever quotes stand around a placeholder, `printf` prints each value back unchanged (line breaks as spaces, NULs
+/// dropped) and nothing else.
+#[test]
+fn values_round_trip_through_zsh_as_one_word_each() {
+    const VALUES: [&str; 36] = [
+        "{url}",
+        "$REPO",
+        "${PR_NUMBER}",
+        "{title}",
+        "$PR_TITLE",
+        "${CLAWBAN_PR_URL}",
+        "it's",
+        "''",
+        "'",
+        "a\"b",
+        "\"",
+        "`x`",
+        "$(x)",
+        "a; b",
+        "a && b",
+        "a | b",
+        "x > y",
+        "line1\nline2",
+        "cr\rlf\r\n",
+        "nul\0here",
+        "\\",
+        "\\'",
+        "*",
+        "~",
+        "$HOME",
+        "-n",
+        "--",
+        "%s %d",
+        "!!",
+        "#hash",
+        "{head}'{base}",
+        "' {url} '",
+        "",
+        " lead and trail ",
+        "tab\there",
+        "ünïcødé 🚀",
+    ];
+    // `_` is the value in what each should print.
+    const TEMPLATES: [(&str, &str); 4] = [
+        (r"printf '%s\n' {head} {base} {title}", "_\n_\n_\n"),
+        (
+            r#"printf '%s\n' "$HEAD_BRANCH" "${BASE_BRANCH}" "<{title}>""#,
+            "_\n_\n<_>\n",
+        ),
+        (
+            r"printf '%s\n' '{head}' '[$BASE_BRANCH]' x'{title}'y",
+            "_\n[_]\nx_y\n",
+        ),
+        (r#"printf '%s\n' $HEAD_BRANCH"|"$PR_TITLE"#, "_|_\n"),
+    ];
+    let runner = SystemRunner::new();
+    // Without the profile of whoever runs the tests.
+    let home = tempfile::tempdir().unwrap();
+    std::thread::scope(|threads| {
+        for (template, printed) in TEMPLATES {
+            let (runner, home) = (&runner, home.path());
+            threads.spawn(move || {
+                for value in VALUES {
+                    let command = expand(template, &context(value));
+                    let output = runner
+                        .run(&action::invocation(&command).env("HOME", home))
+                        .unwrap();
+                    let line = value.replace('\0', "").replace(['\n', '\r'], " ");
+                    let label = format!("{value:?} in {template}");
+                    assert_eq!(output.stderr_text(), "", "{label}");
+                    assert_eq!(output.status, Some(0), "{label}");
+                    assert_eq!(output.stdout_text(), printed.replace('_', &line), "{label}");
+                }
+            });
+        }
+    });
 }
