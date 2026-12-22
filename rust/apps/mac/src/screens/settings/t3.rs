@@ -107,7 +107,7 @@ fn rows(shown: &Shown<'_>, facts: Option<&T3Facts>) -> Vec<El> {
     let (words, color) = match control {
         None => ("Checking…", p.text_dim),
         Some(Control::Unavailable) => ("Unavailable", p.text_dim),
-        Some(Control::NotAsked) => ("Connected (not checked in this build)", p.text_dim),
+        Some(Control::NotAsked) => (Control::NOT_ASKED, p.text_dim),
         Some(Control::Known(Connection::Connected)) => ("Connected", p.green),
         Some(Control::Known(other)) => (other.label(), p.text_dim),
     };

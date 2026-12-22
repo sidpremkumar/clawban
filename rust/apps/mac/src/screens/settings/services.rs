@@ -62,6 +62,10 @@ pub enum Control {
     NotAsked,
 }
 
+impl Control {
+    pub const NOT_ASKED: &str = "Connected (not checked in this build)";
+}
+
 /// What is known of T3 Code on this Mac.
 #[derive(Clone, Debug, PartialEq)]
 pub struct T3Facts {
@@ -191,15 +195,10 @@ impl Outside {
             };
         }
         let token = engine.tokens().map_or(Ok(None), |tokens| tokens.t3_token());
-        let control = match (&token, found.is_installed) {
-            (_, false) => Control::Unavailable,
-            (Ok(None), _) => Control::Known(Connection::NotConnected),
-            (Err(_), _) => Control::Known(Connection::TokenRejected),
-            (Ok(Some(_)), _) if self.acts() => match self.t3_server(engine) {
-                Some(server) => Control::Known(server.check()),
-                None => Control::Known(Connection::NotConnected),
-            },
-            (Ok(Some(_)), _) => Control::NotAsked,
+        let control = if found.is_installed {
+            self.t3_control(engine)
+        } else {
+            Control::Unavailable
         };
         T3Facts {
             found,
@@ -207,6 +206,31 @@ impl Outside {
             has_token: matches!(token, Ok(Some(_))),
             trouble: token.err().map(|why| why.to_string()),
         }
+    }
+
+    /// Whether T3 takes Clawban's token, for a Mac that has T3.
+    pub fn t3_control(&self, engine: &Engine) -> Control {
+        let token = engine.tokens().map_or(Ok(None), |tokens| tokens.t3_token());
+        match token {
+            Ok(None) => Control::Known(Connection::NotConnected),
+            Err(_) => Control::Known(Connection::TokenRejected),
+            Ok(Some(_)) if self.acts() => match self.t3_server(engine) {
+                Some(server) => Control::Known(server.check()),
+                None => Control::Known(Connection::NotConnected),
+            },
+            Ok(Some(_)) => Control::NotAsked,
+        }
+    }
+
+    /// The organisation the saved Grafana answers for.
+    pub fn grafana_organisation(&self, engine: &Engine, address: &str) -> Result<String, Refused> {
+        let http = Arc::new(UreqClient::new());
+        let secrets = engine.ports().secrets.as_ref();
+        let client = GrafanaClient::new(address, secrets, http, self.clock());
+        client
+            .map_err(Refused::because)?
+            .check()
+            .map_err(Refused::because)
     }
 
     /// T3's server, to ask whether it takes the token.

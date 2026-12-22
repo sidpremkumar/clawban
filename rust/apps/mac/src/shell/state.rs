@@ -28,6 +28,7 @@ use rune::{AppHandle, TextEdit, Tray, Tx};
 use super::command::Command;
 use super::dialogs::Dialog;
 use super::history::{CaptainSpot, NavStack, Place};
+use super::integrations::Looked;
 use super::origin::{Landing, Spotlight};
 use super::popover::QuickAdd;
 use super::route::{Over, Route, Sheet};
@@ -102,6 +103,7 @@ pub struct AppState {
     pub spotlight: Option<Spotlight>,
     pub screens: ScreenStates,
     pub integrations: Vec<ServiceStatus>,
+    pub looked: Looked,
 
     /// A link that came before there were boards.
     pub pending: Option<DeepLink>,
@@ -143,6 +145,7 @@ impl AppState {
             spotlight: None,
             screens: ScreenStates::new(),
             integrations: Vec::new(),
+            looked: Looked::default(),
             pending: None,
             handle: None,
             tray: None,
@@ -168,6 +171,7 @@ impl AppState {
         let shown = self.selected;
         self.quietly(clawban_engine::command::UiCommand::CloseOtherYards { shown });
         self.refresh_integrations();
+        self.watch_integrations();
         self.history.visit(self.here());
         self.listen();
         self.let_agents_open();
@@ -307,8 +311,10 @@ impl AppState {
         for screen in &screens::ALL {
             (screen.on_change)(self, change, tx);
         }
-        if *change == Change::SettingsChanged {
-            self.refresh_integrations();
+        match change {
+            Change::SettingsChanged => self.integrations_follow_settings(),
+            Change::HealthChanged | Change::SyncChanged => self.integrations_changed(),
+            _ => {}
         }
         self.settle(tx);
     }
