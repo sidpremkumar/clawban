@@ -1,9 +1,9 @@
-# Ships the Rune Mac app (rust/) once it has replaced the Swift one: rust/docs/releasing-rune.md. The Rune counterpart
-# of ci.yml's job "release", on the same self-hosted runner (Sid's Mac), never on GitHub-hosted runners.
+# Ships the Mac app (rust/) on every push to main: rust/docs/releasing-rune.md. It is the only workflow that does. It runs
+# on Sid's Mac (self-hosted runner clawban-build-mac), never on GitHub-hosted runners.
 #
-# Until the cutover this publishes nothing. Three things have to hold, each on its own enough to stop a release:
+# Three things have to hold, each on its own enough to stop a release:
 #   - the event is a push to main ("on" below, and the job's own "if")
-#   - the repository variable CLAWBAN_RUNE_RELEASE is 1; it is unset until the cutover
+#   - the repository variable CLAWBAN_RUNE_RELEASE is 1. It is the switch: without it every push is checked, not published
 #   - scripts/rune/*.sh agree: they check the variable again, that HEAD is on origin/main, and which key signs
 #
 # "Run workflow" does a dry run only: it builds and signs everything and uploads nothing.
@@ -25,7 +25,7 @@ concurrency:
 
 jobs:
   check:
-    # The guard ci.yml has: this repo is public, and a fork's code would run on Sid's Mac.
+    # The guard ci.yml has too: this repo is public, and a fork's code would run on Sid's Mac.
     if: >-
       github.event_name == 'push' && github.ref == 'refs/heads/main'
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
@@ -83,7 +83,7 @@ jobs:
       && (needs.check.outputs.plan == 'release' || needs.check.outputs.promote == 'promote')
     runs-on: [self-hosted, clawban-build-mac]
     timeout-minutes: 60
-    # Shared with ci.yml, so the two never write to the releases at the same time.
+    # One run at a time writes to the releases.
     concurrency:
       group: clawban-release
       cancel-in-progress: false

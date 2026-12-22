@@ -279,8 +279,9 @@ fn add(app: &mut AppState) {
 fn settings(app: &mut AppState) {
     show(app, None);
     own_actions(app);
-    let form = app.review_form();
-    app.reviews_mut().sheet = form.map(Sheet::Settings);
+    if let Some(form) = app.review_form() {
+        app.set_review_sheet(Sheet::Settings(form));
+    }
 }
 
 /// The answer never comes.

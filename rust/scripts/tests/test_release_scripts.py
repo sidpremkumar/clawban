@@ -16,7 +16,11 @@ with open(folder + "/calls", "a") as log:
 releases = folder + "/releases.json"
 def jq(query, file):
     sys.exit(subprocess.run(["/usr/bin/jq", "-r", query, file]).returncode)
-if args[0] == "api":
+if args[0] == "api" and args[1].endswith("/releases/latest"):
+    latest = [r for r in json.load(open(releases)) if not r["prerelease"]][0]
+    json.dump(latest, open(folder + "/latest.json", "w"))
+    jq(args[args.index("--jq") + 1], folder + "/latest.json")
+elif args[0] == "api":
     jq(args[args.index("--jq") + 1], releases)
 elif args[:2] == ["pr", "list"]:
     jq(args[args.index("--jq") + 1], folder + "/prs.json")
@@ -36,7 +40,7 @@ class Scripts(RepoTest):
     def setUp(self):
         super().setUp()
         for file in ["scripts/ci-release-plan.sh", "scripts/ci-promote-plan.sh", "scripts/ci-ios-plan.sh", "project.yml",
-                     "rust/apps/mac/rune.toml", "rust/scripts/ed25519.swift"]:
+                     "rust/apps/mac/rune.toml", "rust/scripts/ed25519.swift", "rust/scripts/bundle-mac.sh"]:
             (self.repo / file).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / file, self.repo / file)
         shutil.copytree(ROOT / "scripts/rune", self.repo / "scripts/rune")
@@ -97,9 +101,40 @@ class Publishing(Scripts):
 
         done = self.script("rune/publish-update.sh", CLAWBAN_MANIFEST_KEY_FILE=str(key), CLAWBAN_RUNE_RELEASE="1")
         self.assertEqual(done.returncode, 1)
-        # Until the cutover rune.toml has the lab's id. After it, this machine has no Sparkle key.
-        self.assertRegex(done.stderr, "lab bundle id|no Sparkle key")
+        self.assertIn("no Sparkle key", done.stderr)
         self.assertEqual(self.calls(), [])
+
+    def test_only_a_build_made_to_ship_has_the_installed_apps_identity(self):
+        shipped = "com.sidpremkumar.clawban clawban\n"
+        lab = "com.sidpremkumar.clawban.runelab clawban-runelab\n"
+        for switch, identity in [({}, lab), ({"CLAWBAN_SHIPPED": ""}, lab), ({"CLAWBAN_SHIPPED": "0"}, lab),
+                                 ({"CLAWBAN_SHIPPED": "1"}, shipped)]:
+            done = run(ROOT / "rust/scripts/bundle-mac.sh", "--identity", env={**self.env, **switch})
+            self.assertEqual(done.stdout, identity, switch)
+
+
+class Workflows(unittest.TestCase):
+    """What could publish, read from the workflows themselves."""
+
+    def test_only_the_release_workflow_can_publish_the_mac_app_and_only_from_main(self):
+        folder = ROOT / ".github/workflows"
+        texts = {path.name: path.read_text() for path in folder.glob("*.yml")}
+        self.assertEqual(set(texts), {"ci.yml", "ios.yml", "rune-release.yml"})
+        for name, text in texts.items():
+            commands = "\n".join(line for line in text.splitlines() if not line.strip().startswith("#"))
+            self.assertNotRegex(commands, r"(?<!rune/)(publish-update|promote-release)\.sh", f"{name}: the Swift app's scripts")
+            publishes = re.findall(r"scripts/rune/(?:publish-update|promote-release)\.sh(?! --dry-run)", commands)
+            self.assertEqual(len(publishes), 2 if name == "rune-release.yml" else 0, name)
+            # A fork's code never runs on the build Mac.
+            if "pull_request:" in commands:
+                self.assertIn("head.repo.full_name == github.repository", commands, name)
+        self.assertNotIn("write", re.findall(r"contents: (\w+)", texts["ci.yml"]))
+        release = texts["rune-release.yml"]
+        self.assertNotIn("pull_request:", release)
+        job = release[release.index("\n  release:"):release.index("\n  dry-run:")]
+        self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.CLAWBAN_RUNE_RELEASE == '1'", job)
+        self.assertEqual(release.count("contents: write"), 1)
+        self.assertIn("contents: write", job)
 
 
 class Promoting(Scripts):
@@ -192,6 +227,17 @@ class Plans(Scripts):
             self.pull_requests([{"number": 1, "title": "T", "mergeCommit": {"oid": self.git("rev-parse", "HEAD")}}])
             self.assertEqual(self.script("ci-promote-plan.sh", **env).stdout, "promote\n")
 
+    def test_a_label_waits_for_the_next_push_however_many_betas_came_since_the_release(self):
+        released = self.git("rev-parse", "--short", "HEAD")
+        betas = [{"tag_name": f"v0.1.{n}", "draft": False, "prerelease": True, "body": ""} for n in range(200, 100, -1)]
+        self.releases([*betas, {"tag_name": "v0.1.1", "draft": False, "prerelease": False, "body": f"Built from `{released}`."}])
+        self.commit("Labelled", "rust/a.rs")
+        self.pull_requests([{"number": 1, "title": "T", "mergeCommit": {"oid": self.git("rev-parse", "HEAD")}}])
+        self.commit("Its release failed, and this came after", "rust/a.rs")
+        self.assertEqual(self.script("ci-promote-plan.sh").stdout, "promote\n")
+        # GitHub lists 100 at most, so the release is asked for by name.
+        self.assertIn("api repos/sidpremkumar/clawban/releases/latest", "\n".join(self.calls()))
+
     def ios_plan(self, file):
         """What the iPhone plan says about one commit since the last TestFlight build."""
         self.git("tag", "-f", "ios-build-1")
@@ -217,9 +263,8 @@ class Plans(Scripts):
         crates = {path.parent.name for path in ROOT.glob("rust/crates/*/Cargo.toml")}
         planned = {crate for crate in crates if self.ios_plan(f"rust/crates/{crate}/src/lib.rs") == "testflight"}
         self.assertEqual(planned, needed, "IOS_APP in scripts/ci-ios-plan.sh")
-        for workflow in ["ios.yml", "rust-ios.yml"]:
-            text = (ROOT / ".github/workflows" / workflow).read_text()
-            self.assertEqual(set(re.findall(r"- 'rust/crates/(.*)/\*\*'", text)), needed, workflow)
+        text = (ROOT / ".github/workflows/ios.yml").read_text()
+        self.assertEqual(set(re.findall(r"- 'rust/crates/(.*)/\*\*'", text)), needed)
 
 
 if __name__ == "__main__":

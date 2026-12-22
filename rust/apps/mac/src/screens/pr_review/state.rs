@@ -222,7 +222,9 @@ pub struct Reviews {
     pub shows_retired: bool,
     /// The repo a dragged one would land above.
     pub drop_on: Option<String>,
-    pub sheet: Option<Sheet>,
+    /// The sheet that is open on each board. A link can put another board on show while one is open, and its draft stays
+    /// with the board it is for.
+    pub sheets: HashMap<Option<BoardId>, Sheet>,
     pub chat: ChatPane,
     texts: RefCell<HashMap<String, Rc<MessageText>>>,
     /// The link was just copied: until when it says so.
@@ -257,11 +259,19 @@ impl Pull {
 }
 
 impl Reviews {
-    pub fn has_draft(&self) -> bool {
-        self.sheet.as_ref().is_some_and(Sheet::has_draft)
-            || is_typed(&self.chat.question)
+    /// What is on another board counts too, while that one `is_there` to go back to.
+    pub fn has_draft(&self, is_there: impl Fn(BoardId) -> bool) -> bool {
+        let mut sheets = self.sheets.iter();
+        sheets.any(|(board, sheet)| board.is_some_and(&is_there) && sheet.has_draft())
+            || self.chat.has_draft(is_there)
             || self.pulls.values().any(Pull::has_draft)
     }
+}
+
+/// The files of a pull request that are marked viewed on a board.
+fn viewed_in(config: &ReviewConfig, pr: &PrId) -> HashSet<String> {
+    let viewed = config.viewed.get(&pr.to_string());
+    viewed.into_iter().flatten().cloned().collect()
 }
 
 /// The files, and the rows of each one's diff.
@@ -314,8 +324,7 @@ impl AppState {
     /// The files of a pull request that are marked viewed on this board.
     pub(super) fn viewed_files(&self, pr: &PrId) -> HashSet<String> {
         let shown = self.review_board();
-        let viewed = shown.and_then(|shown| shown.config.viewed.get(&pr.to_string()).cloned());
-        viewed.unwrap_or_default().into_iter().collect()
+        shown.map_or_else(HashSet::new, |shown| viewed_in(&shown.config, pr))
     }
 
     pub(super) fn pull(&self, pr: &PrId) -> Option<&Pull> {
@@ -338,10 +347,20 @@ impl AppState {
         picked.or_else(|| Some(self.review_queue(shown).first()?.id.clone()))
     }
 
+    /// The board on show. What was asked for on it and is answered later goes with [`Self::edit_review_on`].
     pub(super) fn edit_review(&mut self, edit: ReviewEdit, tx: &mut Tx) {
         if let Some(shown) = self.review_board() {
-            self.apply(BoardCommand::EditReview(shown.board, Box::new(edit)), tx);
+            self.edit_review_on(shown.board, edit, tx);
         }
+    }
+
+    pub(super) fn edit_review_on(&mut self, board: BoardId, edit: ReviewEdit, tx: &mut Tx) {
+        self.apply(BoardCommand::EditReview(board, Box::new(edit)), tx);
+    }
+
+    /// How a board reviews, whichever is on show; `None` when it doesn't any more.
+    pub(super) fn review_config(&self, board: BoardId) -> Option<ReviewConfig> {
+        self.view()?.board(board)?.review.clone()
     }
 
     fn review_source(&mut self) -> Arc<dyn Reads> {
@@ -454,11 +473,16 @@ impl AppState {
         }
     }
 
-    /// Lets go of what was read for boards that are gone.
+    /// Lets go of what was read and written for boards that are gone, or are no longer for reviews.
     pub fn forget_review_boards(&mut self) {
         let Some(view) = self.view() else { return };
         let is_gone = |id: &BoardId| view.board(*id).is_none_or(|b| b.review.is_none());
         let is_any_gone = |reviews: &Reviews| reviews.queues.keys().any(is_gone);
+        if let Some(reviews) = self.screens.get_mut::<Reviews>() {
+            let sheets = &mut reviews.sheets;
+            sheets.retain(|board, _| board.as_ref().is_none_or(|board| !is_gone(board)));
+            reviews.chat.keep(|board| !is_gone(&board));
+        }
         if self.reviews().is_some_and(is_any_gone) {
             self.forget_pulls();
         }
@@ -567,6 +591,7 @@ impl AppState {
             return;
         }
         let now = self.now();
+        let board = self.review_board().map(|shown| shown.board);
         let source = self.review_source();
         let state = self.pull_mut(pr);
         let is_fresh = state.files_at.is_some_and(|at| now.since(at) < FILES_FRESH);
@@ -588,7 +613,9 @@ impl AppState {
         };
         let done = move |app: &mut Self, read: Result<Changes, GhError>, _: &mut Tx| {
             let now = app.now();
-            let viewed = app.viewed_files(&pr);
+            // The user may be on another board by now, with other files viewed.
+            let config = board.and_then(|board| app.review_config(board));
+            let viewed = config.map_or_else(HashSet::new, |config| viewed_in(&config, &pr));
             let state = app.pull_mut(&pr);
             state.is_reading_files = false;
             match read {

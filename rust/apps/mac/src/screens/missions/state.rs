@@ -70,9 +70,11 @@ pub fn flip<T: std::hash::Hash + Eq>(set: &mut HashSet<T>, it: T) {
 }
 
 impl Missions {
-    /// Whether a note on a plan or a message to the crew is typed that wasn't sent.
-    pub fn has_draft(&self) -> bool {
-        let messages = self.crew.values().map(|desk| &desk.draft);
+    /// Whether a note on a plan or a message to the crew is typed that wasn't sent. A message counts while its board
+    /// `is_there` to go back to; the notes of missions that are gone are forgotten by [`Self::keep`].
+    pub fn has_draft(&self, is_there: impl Fn(BoardId) -> bool) -> bool {
+        let crew = self.crew.iter().filter(|(board, _)| is_there(**board));
+        let messages = crew.map(|(_, desk)| &desk.draft);
         self.notes.values().chain(messages).any(is_typed)
     }
 

@@ -1,17 +1,18 @@
 # Releasing the Rune Mac app
 
-How the Rune app ships once it has replaced the Swift one. **Nothing here is live yet**: until the
-[cutover](#the-cutover-switch), `docs/releasing.md` describes what ships.
+The details behind `docs/releasing.md`: feeds, keys, the [cutover](#the-cutover-switch) from the Swift app, and withdrawing
+a release. Why it is built this way: `spikes/updater.md`.
 
-From the outside nothing changes. A merge to `main` publishes a beta, and a PR labelled `release` promotes it to
-everyone, without a rebuild. Why it is built this way: `spikes/updater.md`.
+**Until the repository variable `CLAWBAN_RUNE_RELEASE` is `1`, nothing is published.**
 
-| | Swift app today | Rune app |
+| | Swift app, before | Rune app |
 | --- | --- | --- |
-| Workflow | `ci.yml`, job `release` | `rune-release.yml` |
+| Workflow | `ci.yml`, job `release` (gone) | `rune-release.yml` |
 | Build and publish a beta | `scripts/publish-update.sh` | `scripts/rune/publish-update.sh` |
 | Release it to everyone | `scripts/promote-release.sh` | `scripts/rune/promote-release.sh` |
 | Build or not, promote or not | `scripts/ci-release-plan.sh`, `ci-promote-plan.sh` | the same scripts, with `CLAWBAN_RUNE_RELEASE=1` |
+
+The two Swift scripts stay for a [way back](#going-back-to-the-swift-app); no workflow runs them.
 
 ## The two tracks
 
@@ -98,19 +99,27 @@ stops while the newest build is a Swift one.
 `CLAWBAN_RUNE_RELEASE` is `1`. In this order:
 
 1. [Make the manifest key](#making-the-manifest-key) and merge its public half.
-2. Do the [lab run with the real identity](#the-lab-run-with-the-real-identity). It has to come before step 3, because the
-   lab refuses the real bundle id.
-3. The cutover PR sets the real bundle id and URL scheme in `apps/mac/rune.toml` **and removes the job `release` from
-   `ci.yml`**. With both in place, each merge would publish two builds under one version.
-4. On the build Mac, on that PR's branch: `scripts/rune/publish-update.sh --dry-run`. It must say `release key SHA256:…`,
-   the Sparkle key in `project.yml` and the Apple Development identity.
-5. Set the variable, then merge the PR: `gh variable set CLAWBAN_RUNE_RELEASE --body 1`.
-6. The first Rune build is a beta. Watch it reach a Swift copy on beta before labelling a PR `release`.
+2. Do the [lab run with the real identity](#the-lab-run-with-the-real-identity).
+3. On the build Mac, on the cutover PR's branch: `scripts/rune/publish-update.sh --dry-run`. It must say
+   `release key SHA256:…`, the Sparkle key in `project.yml` and the Apple Development identity. The app it writes has the
+   installed app's id: don't open it on a Mac whose Clawban you use.
+4. Set the variable, then merge the PR: `gh variable set CLAWBAN_RUNE_RELEASE --body 1`. Merged without the variable,
+   nothing is published until it is set and `main` gets another push.
+5. The first Rune build is a beta. Watch it reach a Swift copy on beta before labelling a PR `release`.
 
 To stop publishing: `gh variable delete CLAWBAN_RUNE_RELEASE`. The next run still checks and plans.
 
 The scripts read `project.yml` for the Sparkle key, its feeds, the team and the identity. Whoever removes the Swift app
 from that file has to move those five values first.
+
+## Going back to the Swift app
+
+Before the first Rune release is promoted, only copies on beta have it. `gh variable delete CLAWBAN_RUNE_RELEASE` stops
+more from following. A copy that has it goes back by hand, with the steps in `How to go back.txt` in its backup folder
+(Help → Show Backup from Before This Version) and a Swift build from GitHub Releases.
+
+To publish Swift builds again, revert the cutover PR: `ci.yml` gets its `release` job back. A Swift build made after that
+has a higher version than the Rune ones, but a Rune copy doesn't read `appcast.xml`, so it isn't offered it.
 
 ## Withdrawing a release
 

@@ -43,7 +43,7 @@ xcodebuild -project Clawban.xcodeproj -scheme ClawbanIOS -destination 'generic/p
   every picture it wrote.
 - Shared code with the Mac app is in `rust/crates/clawban-domain` and `rust/crates/clawban-kit`, and changes there ship to
   TestFlight too. When the app starts to depend on another crate, add it to `IOS_APP` in `scripts/ci-ios-plan.sh` and to
-  the paths in `ios.yml` and `rust-ios.yml`; a test fails until you do.
+  the paths in `ios.yml`; a test fails until you do.
 - New `Info.plist` keys (usage descriptions, URL schemes) go under the target's `info.properties` in
   `project.yml`; `rust/apps/ios/shell/Info.plist` is generated and git-ignored.
 - Capabilities (push, App Groups, Sign in with Apple…) need the bundle ID's capability turned on at

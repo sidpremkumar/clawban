@@ -163,5 +163,4 @@ Each Swift test is ported one for one or deferred with a reason, in the stage's 
 - **This repo is public.** Commit at most three compressed PNG stills per stage, under `docs/proof/rune/`, made from
   fixtures or `-demo` data. Never commit video, or screenshots of the user's real boards, threads, tokens or paths.
   Report runs on real data as counts in the PR text, and give the exact command that reproduces any recording.
-- CI: `rust.yml` runs `check.sh`. Every PR also runs the Swift suite, because `ci.yml` has no path filter; that is
-  accepted, so don't edit `ci.yml`.
+- CI: `ci.yml` runs `check.sh` on every PR, and `ios.yml` builds the iPhone app when a PR touches it. Neither can publish.
