@@ -9,9 +9,9 @@ use clawban_domain::pr::list::{
     Counts, PrFilter, PrItem, deduplicated, has_multiple_repos, sort, visible,
 };
 use clawban_domain::pr::status::{ShownState, shown_state};
-use clawban_domain::pr::{PrChecks, PrDetails, PrReview};
+use clawban_domain::pr::{PrChecks, PrDetails};
 use clawban_kit::effects::spinner;
-use clawban_kit::theme::{Theme, ThemeColor};
+use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{MEDIUM, TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, Chip, Field, mono_badge};
@@ -20,7 +20,8 @@ use rune::{El, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row};
 use super::Shown;
 use super::parts::{key, link, note, well};
 use super::state::{Pulls, WINDOW};
-use crate::screens::board::{menus, prs};
+use crate::screens::board::agents::Agents;
+use crate::screens::prs::{advice, menu, parts};
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -98,7 +99,8 @@ pub fn view(shown: &Shown<'_>) -> Option<El> {
                 .child(resets(theme, id, "Reset")),
         );
     }
-    let hint = app.github_hint();
+    let trouble = app.agents().and_then(Agents::github_trouble);
+    let hint = trouble.map(|why| advice(app, &why));
     Some(section.children(hint.map(|says| {
         note(theme, &icons::ALERT_CIRCLE_FILL, says, theme.p.amber_text).role("status")
     })))
@@ -204,25 +206,13 @@ fn search(theme: &Theme, id: CardId, query: &TextEdit) -> El {
         .children(clear)
 }
 
-fn tint(theme: &Theme, filter: PrFilter) -> ThemeColor {
-    let p = &theme.p;
-    match filter {
-        PrFilter::Open => p.green,
-        PrFilter::Failing => p.red,
-        PrFilter::Merged => p.purple,
-        PrFilter::Closed => p.text_dim,
-        PrFilter::NeedsReview => p.amber,
-        PrFilter::All => p.blue,
-    }
-}
-
 fn filters(theme: &Theme, id: CardId, counts: &Counts, picked: PrFilter) -> El {
     let chips = counts.card_filters().into_iter().map(|filter| {
         let says = format!("{} {}", filter.title(), counts.get(filter));
         let is_on = filter == picked;
         let chip = Chip::new(says.clone());
         let chip = if is_on {
-            chip.tint(tint(theme, filter))
+            chip.tint(parts::tint(theme, filter))
         } else {
             chip
         };
@@ -338,16 +328,6 @@ fn more(theme: &Theme, id: CardId, hidden: usize) -> El {
         .children(all)
 }
 
-const fn state_name(state: ShownState) -> &'static str {
-    match state {
-        ShownState::Open => "open",
-        ShownState::Draft => "draft",
-        ShownState::Merged => "merged",
-        ShownState::Closed => "closed",
-        ShownState::Unknown => "unknown",
-    }
-}
-
 /// "trails" of `acme/trails`.
 fn short(repo: &str) -> &str {
     repo.rsplit('/').next().unwrap_or(repo)
@@ -359,50 +339,29 @@ fn extras(theme: &Theme, item: &PrItem, state: ShownState, is_wide: bool) -> Vec
     let Some(d) = &item.details else {
         return Vec::new();
     };
-    let mut parts = Vec::new();
-    let checks =
-        (state.is_live() && d.checks != PrChecks::None).then(|| prs::checks_dot(theme, d.checks));
-    let mut chips = Vec::new();
-    if state == ShownState::Open {
-        if d.in_merge_queue {
-            let says = d.queue_position.map_or_else(
-                || "In merge queue".to_owned(),
-                |at| format!("In merge queue #{at}"),
-            );
-            chips.push(Chip::new(says).tint(p.purple).icon(&icons::MERGE));
-        }
-        if d.review != PrReview::None {
-            chips.extend(prs::review_chip(theme, d.review));
-        }
-        if d.auto_merge && !d.in_merge_queue {
-            chips.push(Chip::new("Auto-merge"));
-        }
-    }
-    let chips = chips
-        .into_iter()
-        .map(|chip| chip.build(theme).shrink_by(0.0));
+    let has_checks = state.is_live() && d.checks != PrChecks::None;
+    let checks = has_checks.then(|| parts::checks_dot(theme, d.checks));
+    let chips = (state == ShownState::Open).then(|| {
+        let queue = parts::queue_chip(theme, d);
+        let review = parts::review_chip(theme, d.review);
+        [queue, review, parts::auto_merge_chip(theme, d)]
+    });
+    let chips = chips.into_iter().flatten().flatten();
+    let chips = chips.map(|chip| chip.shrink_by(0.0));
+    let mut extras = Vec::new();
     if is_wide {
-        parts.extend(chips);
-        parts.extend(checks);
+        extras.extend(chips);
+        extras.extend(checks);
     } else {
-        parts.extend(checks);
-        parts.extend(chips);
+        extras.extend(checks);
+        extras.extend(chips);
         if state == ShownState::Draft {
-            parts.push(theme.text("Draft", TypeRole::Micro, p.text_faint));
+            extras.push(theme.text("Draft", TypeRole::Micro, p.text_faint));
         }
     }
-    if let (Some(added), Some(removed)) = (d.additions, d.deletions) {
-        let mono =
-            |text: String, ink: ThemeColor| theme.text(text, TypeRole::Mono, ink).shrink_by(0.0);
-        parts.push(
-            row()
-                .gap(2.5)
-                .shrink_by(0.0)
-                .child(mono(format!("+{added}"), p.green))
-                .child(mono(format!("−{removed}"), p.red_text)),
-        );
-    }
-    parts
+    let size = d.additions.zip(d.deletions);
+    extras.extend(size.map(|(added, removed)| parts::size(theme, added, removed)));
+    extras
 }
 
 fn entry(theme: &Theme, item: &PrItem, is_wide: bool, has_repos: bool) -> El {
@@ -410,13 +369,16 @@ fn entry(theme: &Theme, item: &PrItem, is_wide: bool, has_repos: bool) -> El {
     let details = item.details.as_ref();
     let state = shown_state((&item.pr, details));
     let repo = repository(&item.pr);
-    let own_title = details.map(|d| d.title.as_str()).filter(|t| !t.is_empty());
+    let own_title = parts::known_title(details);
     let title = own_title
         .map(str::to_owned)
         .or_else(|| repo.clone())
         .unwrap_or_else(|| item.pr.url.clone());
     let (number, url) = (item.pr.number, item.pr.url.clone());
-    let label = format!("#{number}, {title}, {}", state_name(state));
+    let label = format!(
+        "#{number}, {title}, {}",
+        parts::drawn(state).label().to_lowercase()
+    );
     let (weight, ink) = if state.is_live() {
         (MEDIUM, p.text)
     } else {
@@ -439,7 +401,7 @@ fn entry(theme: &Theme, item: &PrItem, is_wide: bool, has_repos: bool) -> El {
         .w_full()
         .center_y()
         .gap(6.0)
-        .child(prs::state_mark(theme, state).shrink_by(0.0))
+        .child(parts::state_mark(theme, state).shrink_by(0.0))
         .child(
             theme
                 .strong(format!("#{number}"), TypeRole::Mono, p.text_dim)
@@ -464,7 +426,7 @@ fn entry(theme: &Theme, item: &PrItem, is_wide: bool, has_repos: bool) -> El {
             .child(first.child(name.shrink()))
             .children(second)
     };
-    let (opens, menu, copied) = (url.clone(), url.clone(), url.clone());
+    let (opens, about, copied) = (url.clone(), url.clone(), url.clone());
     let button = ring(theme, col())
         .key(format!("card-pr-{url}"))
         .role("link")
@@ -479,7 +441,7 @@ fn entry(theme: &Theme, item: &PrItem, is_wide: bool, has_repos: bool) -> El {
             app.open_pull_request_by_settings(&opens, tx);
         })
         .on_secondary_press(move |_: &mut AppState, at: PointerPress, tx: &mut Tx| {
-            menus::open_pull_request(number, &menu, at, tx);
+            menu::open(number, &about, at, tx);
         })
         .child(content);
     let copy = Button::icon(&icons::LINK, "Copy PR link")
@@ -500,8 +462,7 @@ fn entry(theme: &Theme, item: &PrItem, is_wide: bool, has_repos: bool) -> El {
 }
 
 fn tooltip(item: &PrItem, state: ShownState, title: &str) -> String {
-    let mut name = state_name(state).to_owned();
-    name[..1].make_ascii_uppercase();
+    let mut name = parts::drawn(state).label().to_owned();
     let branch = item.details.as_ref().and_then(|d| d.head_ref_name.clone());
     if let Some(branch) = branch.filter(|branch| !branch.is_empty()) {
         name = format!("{name} · {branch}");

@@ -34,6 +34,8 @@ pub enum Change {
     PullsChanged(BoardId),
     /// Whether T3, Rex or GitHub answers: [`Monitor::health`](crate::monitor::Monitor::health).
     HealthChanged,
+    /// Clawban connected to T3 Code, or was disconnected: [`Tokens::t3_token`](crate::tokens::Tokens::t3_token).
+    T3ConnectionChanged,
     /// T3 Code's theme: [`Follower::theme`](crate::theme::Follower::theme).
     ThemeChanged,
     /// Linear is being synced, or no longer: [`Syncer::is_syncing`](crate::sync::Syncer::is_syncing).

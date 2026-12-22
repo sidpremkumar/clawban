@@ -6,6 +6,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::pr::PrDetails;
@@ -17,11 +18,10 @@ use clawban_engine::monitor::{Health, Reach};
 use clawban_engine::notify::OnShow;
 use clawban_engine::outbound::{Act, Answer};
 use clawban_engine::services::Desk;
-use clawban_integrations::github::GhError;
 use clawban_kit::ui::DryRunNotice;
 use rune::Tx;
 
-use super::words::Now;
+use crate::screens::prs::github::Trouble;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -46,6 +46,16 @@ pub struct Agents {
     pub on_show: OnShow,
 }
 
+impl Agents {
+    /// Why GitHub says nothing about pull requests at the moment.
+    pub fn github_trouble(&self) -> Option<Trouble> {
+        match &self.health.github {
+            Reach::Silent(why) => Some(why.clone().into()),
+            Reach::NotAsked | Reach::Answers => None,
+        }
+    }
+}
+
 /// What came of asking the services for something.
 enum Came<E> {
     Of(Result<Answer<()>, E>),
@@ -65,26 +75,6 @@ impl AppState {
 
     fn desk(&self) -> Option<Arc<Desk>> {
         self.engine()?.services()
-    }
-
-    /// Why pull requests have no titles, checks and reviews now, and what to do about it.
-    pub fn github_hint(&self) -> Option<String> {
-        let Reach::Silent(why) = &self.agents()?.health.github else {
-            return None;
-        };
-        Some(match why {
-            GhError::NotInstalled => {
-                "Install the GitHub CLI (gh) to see titles, checks and reviews.".to_owned()
-            }
-            GhError::NotLoggedIn => {
-                "Run `gh auth login` to see titles, checks and reviews.".to_owned()
-            }
-            GhError::RateLimited { until } => format!(
-                "GitHub rate limit low · PR updates paused until {}",
-                Now::of(self).clock(*until)
-            ),
-            other => other.to_string(),
-        })
     }
 
     /// Says which agents of missions couldn't start.
@@ -247,21 +237,19 @@ impl AppState {
             return;
         };
         let done = move |app: &mut Self, came: Came<ActError>, tx: &mut Tx| match came {
-            // The pane goes on being kept for: only the card let go of it.
-            Came::Of(Ok(_)) if !app.is_live() => app.say_dry_run(&Act::LetGo(agent.thread_id), tx),
-            Came::Of(Ok(_)) => {}
+            Came::Of(Ok(Answer::Done(()))) => {}
+            Came::Of(Ok(Answer::DryRun)) => app.say_dry_run(&Act::LetGo(agent.thread_id), tx),
             Came::Withheld => {
                 app.apply(CardCommand::SetAgent(id, None), tx);
-                app.say_dry_run(&Act::LetGo(agent.thread_id), tx);
+                // A thread in T3 isn't told.
+                if agent.effective_runtime() == RuntimeKind::Rex {
+                    app.say_dry_run(&Act::LetGo(agent.thread_id), tx);
+                }
             }
             Came::Of(Err(why)) => app.warn(why.to_string(), tx),
             Came::NotRunning => app.warn(NO_SERVICES, tx),
         };
-        self.ask(
-            move |desk| desk.monitor.detach(id).map(Answer::Done),
-            done,
-            tx,
-        );
+        self.ask(move |desk| desk.monitor.detach(id), done, tx);
     }
 
     /// Reads a card's agent and its pull requests again.
