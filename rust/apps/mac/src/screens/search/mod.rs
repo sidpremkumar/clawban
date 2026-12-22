@@ -103,7 +103,7 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         .disabled(picked.is_none())
         .on_press(|app: &mut AppState, tx| app.open_found(tx));
     let close = Button::secondary("Close")
-        .key("search-close")
+        .key("close-sheet")
         .on_press(|app: &mut AppState, _: &mut Tx| app.sheet = None);
     let sheet = SheetChrome::new("Find an Agent", open)
         .icon(&icons::SEARCH)

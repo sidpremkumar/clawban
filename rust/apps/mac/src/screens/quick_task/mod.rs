@@ -74,7 +74,7 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         .disabled(!(pasted || new.can_start()))
         .on_press(|app: &mut AppState, tx| app.start_session(tx));
     let cancel = Button::secondary("Cancel")
-        .key("session-cancel")
+        .key("close-sheet")
         .on_press(|app: &mut AppState, _: &mut Tx| app.sheet = None);
 
     let form = col()

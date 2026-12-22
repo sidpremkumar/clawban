@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use clawban_domain::agent_runtime::RuntimeKind;
+use clawban_domain::board::LinearLink;
 use clawban_domain::card::Card;
+use clawban_engine::command::{BoardCommand, BoardField};
 use clawban_engine::outbound::Act;
 use clawban_integrations::t3::models::OptionValue;
 use rune::Key;
@@ -40,6 +42,12 @@ fn cards(rig: &Rig) -> Vec<Card> {
 
 fn set_prompt(rig: &mut Rig, prompt: &str) {
     rig.update(|app, _| app.new_session_mut().draft.set(prompt));
+}
+
+/// The agent whose chat is open beside the board.
+fn chat_on(rig: &Rig) -> Option<clawban_domain::ids::CardId> {
+    let panels = &rig.app().ui().boards.captain_panels;
+    panels.get(&rig.board("Trailhead"))?.agent_card
 }
 
 /// Starts the session, and gives its card.
@@ -210,6 +218,20 @@ fn another_project_is_picked_for_the_card() {
 #[test]
 fn the_switches_change_the_session() {
     let mut rig = open();
+    let board = rig.board("Trailhead");
+    let team = LinearLink {
+        team_id: "team".into(),
+        team_key: "TRL".to_owned(),
+        team_name: "Trailhead".to_owned(),
+        project_id: None,
+        project_name: None,
+        last_synced_at: None,
+        last_sync_error: None,
+    };
+    rig.update(|app, tx| {
+        let edit = BoardCommand::Edit(board, BoardField::Linear(Some(team)));
+        app.apply(edit, tx).unwrap();
+    });
     set_prompt(&mut rig, "Show the snow depth");
     let worktree = sheet(&rig).worktree;
     rig.click("session-worktree");
@@ -226,9 +248,9 @@ fn the_switches_change_the_session() {
     assert!(labels.iter().any(|label| label == "snow"), "{labels:?}");
     let card = start(&mut rig);
     assert!(!card.hands_off);
-    assert_eq!(card.pr_labels, Some(labels));
     let view = rig.app().view().unwrap();
     let board = view.board(rig.board("Trailhead")).unwrap();
+    assert_eq!(card.agent_pr_labels(board), labels);
     assert_eq!(board.create_ticket_for_sessions, ticket);
 }
 
@@ -260,7 +282,7 @@ fn a_pasted_pull_request_goes_to_the_session_that_has_it() {
     rig.key(Key::Enter, CMD);
     settle(&mut rig);
     assert!(rig.app().sheet.is_none());
-    assert_eq!(rig.app().card, Some(card.id));
+    assert_eq!(chat_on(&rig), Some(card.id));
     assert_eq!(cards(&rig).len(), all.len());
 }
 
@@ -281,7 +303,7 @@ fn attached_files_are_copied_and_go_with_a_closed_sheet() {
     assert!(has(&rig, "Couldn't attach gone.txt"));
     assert!(sheet(&rig).can_start());
 
-    rig.click("session-cancel");
+    rig.click("close-sheet");
     settle(&mut rig);
     assert!(!copy.exists());
     assert!(own.exists(), "the user's own file stays");

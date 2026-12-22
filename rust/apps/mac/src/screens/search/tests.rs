@@ -11,7 +11,7 @@ use crate::testing::Rig;
 
 fn open() -> Rig {
     let mut rig = Rig::new();
-    rig.run(Command::FindAgent);
+    rig.run(Command::FindAgent(None));
     settle(&mut rig);
     rig
 }
@@ -36,7 +36,8 @@ fn a_word_of_a_title_finds_the_card_and_return_opens_it() {
     assert_eq!(rig.app().found(), [Found::Agent(found)]);
     press(&mut rig, Key::Enter, NONE);
     assert!(rig.app().sheet.is_none());
-    assert_eq!(rig.app().card, Some(found));
+    let panels = &rig.app().ui().boards.captain_panels;
+    assert_eq!(panels[&rig.board("Trailhead")].agent_card, Some(found));
 }
 
 #[test]
