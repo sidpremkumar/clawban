@@ -20,7 +20,7 @@ use rusqlite::Connection;
 use super::digest::{Digests, Section, Status, missing_sections, session_of, text_of};
 use super::pressure::Level;
 use super::rex_meter::{Request, RexMeter, estimate_from_lines};
-use super::swap::{Recycled, recycle};
+use super::swap::{Recycled, recover, recycle};
 use super::t3_meter::T3Meter;
 use crate::command::{
     BoardCommand, CanvasCommand, CanvasDraft, CoordinatorCommand, Seat, WatchEdit,
@@ -547,6 +547,32 @@ fn a_rex_captain_is_retired_only_after_its_successor_has_the_seat() {
         desk.hands.take(),
         ["start [⚓ captain]: Trailhead", "retire old"]
     );
+}
+
+// ChatErrorRecoveryAndToastTests
+
+#[test]
+fn a_captain_whose_thread_broke_is_replaced_without_a_handoff_and_leaves_its_watches() {
+    let desk = Desk::new(|rig, board| {
+        let add = WatchEdit::Add(watch(10, "old"));
+        rig.run(BoardCommand::Watch(board, add));
+    });
+    let line = Line::new("PR #10 is ready");
+    desk.mail.lock().outbox.queue(&"old".into(), line);
+    let who = (desk.board, Seat::Captain);
+    let recovered = recover(&desk.rig.engine, &desk.out, &desk.mail, who).unwrap();
+    let replaced = Recycled::Replaced {
+        old: "old".into(),
+        new: "new-1".into(),
+        is_old_retired: false,
+    };
+    assert_eq!(recovered, replaced);
+    let started = ["start [⚓ captain]: Trailhead"];
+    assert_eq!(desk.hands.take(), started, "the old thread is left alone");
+    let watches = desk.rig.board(desk.board).watched_prs;
+    assert_eq!(watches[0].thread_id.as_str(), "new-1");
+    let threads = desk.mail.lock().outbox.threads();
+    assert_eq!(threads.into_iter().collect::<Vec<_>>(), ["new-1".into()]);
 }
 
 #[test]

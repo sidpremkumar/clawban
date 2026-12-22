@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use clawban_domain::board::column::ColumnRole::{Done, InProgress, Todo};
+use clawban_domain::board::workspace::{ByRole, RexCliChoice};
 use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::ids::{BoardId, CardId, MissionId};
 use clawban_domain::mission::phase::MissionPhase;
@@ -10,7 +11,7 @@ use clawban_integrations::linear::LinearError;
 use super::due_today::{Ask, DueToday, DueTodayFailed};
 use super::fakes::{FakeLinear, issue};
 use super::*;
-use crate::command::{By, CardCommand, CardField, MoveTo};
+use crate::command::{BoardCommand, BoardField, By, CardCommand, CardField, MoveTo};
 use crate::events::Event as Heard;
 use crate::outbound::Fate;
 use crate::outbound::fakes::FakeHands;
@@ -424,6 +425,38 @@ fn a_new_days_board_with_instructions_gets_a_captain_through_the_gate() {
         .filter(|e| matches!(e.act, crate::outbound::Act::StartCoordinator { .. }));
     assert_eq!(captains.count(), 1);
     assert_eq!(pair.hands.take(), [""; 0]);
+}
+
+// BoardCreationAndPRLabelsRexTests
+
+#[test]
+fn a_new_days_board_takes_over_a_rex_workspace_and_its_models() {
+    let pair = Pair::live(vec![]);
+    let misc = pair.rig.personal("Misc");
+    let choice = |cli: &str, model: &str| format!(r#"{{"cli":"{cli}","model":"{model}"}}"#);
+    let (captain, minion) = (choice("claude", "opus"), choice("codex", "gpt"));
+    let rex = format!(
+        r#"{{"repoPath":"/nowhere/repo","repoTitle":"repo","models":{{"captain":{captain},"minion":{minion}}}}}"#
+    );
+    let rex = Some(serde_json::from_str(&rex).unwrap());
+    let edit = BoardCommand::Edit(misc, BoardField::Rex(rex));
+    pair.rig.run(edit);
+    pair.linear.remote().due = vec![detail(1, "Fix the export")];
+    let agent: RexCliChoice = serde_json::from_str(&choice("agy", "gemini")).unwrap();
+    let ask = Ask {
+        rex_models: ByRole {
+            agent: Some(agent.clone()),
+            ..ByRole::default()
+        },
+        ..Ask::default()
+    };
+    let made = pair.due_today().run(ask).unwrap();
+    let rex = pair.rig.board(made.board).rex.unwrap();
+    assert_eq!(rex.repo_path, "/nowhere/repo");
+    let models = rex.models.unwrap();
+    assert_eq!(models.captain.unwrap().model.unwrap(), "opus");
+    assert_eq!(models.minion.unwrap().model.unwrap(), "gpt");
+    assert_eq!(models.agent, Some(agent));
 }
 
 #[test]
