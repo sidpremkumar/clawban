@@ -40,7 +40,7 @@ impl<'a> Draft<'a> {
         }
     }
 
-    fn from_outside(&self, text: &str) -> String {
+    fn mark_outside(&self, text: &str) -> String {
         let fenced = self.fence.map(|fence| fence.block(text));
         fenced.unwrap_or_else(|| text.to_owned())
     }
@@ -66,7 +66,7 @@ pub fn for_card(card: &Card, board: &Board, extra: &str, fence: &Fence) -> Strin
     let is_rex = card.effective_runtime() == rex || Some(board.effective_runtime()) == rex;
     let mut draft = Draft::new(is_rex.then_some(fence));
     let issue = card.linear_issue();
-    draft.add(&format!("# {}", draft.from_outside(&card.title)));
+    draft.add(&format!("# {}", draft.mark_outside(&card.title)));
     if let Some(issue) = issue {
         draft.add(&format!(
             "Linear issue: {} ({})",
@@ -74,7 +74,7 @@ pub fn for_card(card: &Card, board: &Board, extra: &str, fence: &Fence) -> Strin
         ));
     }
     if !card.notes.is_empty() {
-        draft.add(&draft.from_outside(&card.notes));
+        draft.add(&draft.mark_outside(&card.notes));
     }
     draft.add_unless_blank(extra);
     // A stage's proof is read from its pull request, so its agent has to put it there.
@@ -88,12 +88,12 @@ pub fn for_card(card: &Card, board: &Board, extra: &str, fence: &Fence) -> Strin
 pub fn for_issue(issue: &IssueDetail, board: &Board, extra: &str, fence: &Fence) -> String {
     let is_rex = board.effective_runtime() == RuntimeKind::Rex;
     let mut draft = Draft::new(is_rex.then_some(fence));
-    let title = draft.from_outside(&issue.title);
+    let title = draft.mark_outside(&issue.title);
     draft.add(&format!("# {} {title}", issue.identifier));
     draft.add(&issue.url);
     let description = issue.description.trim();
     if !description.is_empty() {
-        draft.add(&draft.from_outside(description));
+        draft.add(&draft.mark_outside(description));
     }
     let said = issue.comments.iter().filter(|c| !c.body.trim().is_empty());
     let mut comments: Vec<_> = said.collect();
@@ -103,7 +103,7 @@ pub fn for_issue(issue: &IssueDetail, board: &Board, extra: &str, fence: &Fence)
         draft.add("## Comments");
     }
     for comment in latest {
-        let body = draft.from_outside(comment.body.trim());
+        let body = draft.mark_outside(comment.body.trim());
         draft.add(&format!("{}{body}", byline(comment)));
     }
     draft.add_unless_blank(extra);
