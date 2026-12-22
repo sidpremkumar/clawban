@@ -106,3 +106,115 @@ fn linear(board: &Board, now: Now) -> Option<LinearNote> {
     );
     Some(LinearNote::Quiet { text, help: name })
 }
+
+#[cfg(test)]
+mod tests {
+    use clawban_domain::board::LinearLink;
+    use clawban_domain::time::Span;
+    use clawban_engine::command::{BoardCommand, BoardField, LinearCommand};
+
+    use super::*;
+    use crate::ports::DEMO_NOW;
+    use crate::testing::{Demo, demo_engine};
+
+    fn draw(demo: &Demo, name: &str, shown: Shown, starting: &[CardId]) -> NextBar {
+        let view = demo.engine.view();
+        let at = DEMO_NOW;
+        let seen = Seen {
+            now: at,
+            pulls: &[],
+            starting,
+        };
+        let offset = Span::seconds(0);
+        let board = view.board(demo.board(name)).unwrap();
+        bar(&view, board, seen, Now { at, offset }, shown)
+    }
+
+    #[test]
+    fn failed_cards_come_before_questions() {
+        let bar = draw(&demo_engine(), "Trailhead", Shown::default(), &[]);
+        let failed: Vec<_> = bar.waiting.iter().map(|w| (w.failed, w.asks)).collect();
+        assert_eq!(failed, [(true, false), (true, false), (false, true)]);
+        assert_eq!(&*bar.waiting[2].headline, "Needs a secret from you");
+        assert_eq!((bar.working, bar.open, bar.inbox), (1, 11, 2));
+        let (repo, _) = bar.repo.unwrap();
+        assert!(repo.ends_with("(main)"), "{repo}");
+    }
+
+    #[test]
+    fn a_quiet_board_has_only_its_count() {
+        let bar = draw(&demo_engine(), "Chores", Shown::default(), &[]);
+        let quiet = NextBar {
+            open: 3,
+            ..NextBar::default()
+        };
+        assert_eq!(bar, quiet);
+    }
+
+    #[test]
+    fn an_agent_being_started_counts_as_working_once() {
+        let demo = demo_engine();
+        let view = demo.engine.view();
+        let cards = || view.cards_on(demo.board("Trailhead"));
+        let is_active = |c: &&Card| c.agent.as_ref().is_some_and(|a| a.status.is_active());
+        let idle = cards().find(|c| c.agent.is_none()).unwrap().id;
+        let running = cards().find(is_active).unwrap().id;
+        let bar = draw(&demo, "Trailhead", Shown::default(), &[idle, running]);
+        assert_eq!(bar.working, 2);
+        let other = draw(&demo, "Chores", Shown::default(), &[idle]);
+        assert_eq!(other.working, 0, "another board's");
+    }
+
+    #[test]
+    fn a_picked_mission_says_how_far_it_is() {
+        let demo = demo_engine();
+        let view = demo.engine.view();
+        let board = demo.board("Trailhead");
+        let missions = view.missions_on(board).iter();
+        let has_cards = |id| view.cards_on(board).any(|c| c.mission_id == Some(id));
+        let mission = missions.into_iter().find(|m| has_cards(m.id)).unwrap();
+        let shown = Shown {
+            mission: Some(mission.id),
+            ..Shown::default()
+        };
+        let bar = draw(&demo, "Trailhead", shown, &[]);
+        let said = bar.mission.unwrap();
+        assert_eq!(*said.title, *mission.title);
+        let of = |c: &&Card| c.mission_id == Some(mission.id);
+        assert_eq!(said.cards, view.cards_on(board).filter(of).count());
+        assert!(said.done < said.cards);
+    }
+
+    #[test]
+    fn linear_says_its_project_then_when_it_synced_then_what_failed() {
+        let demo = demo_engine();
+        let board = demo.board("Chores");
+        let link = LinearLink {
+            team_id: "team".into(),
+            team_key: "HOM".to_owned(),
+            team_name: "Home".to_owned(),
+            project_id: None,
+            project_name: None,
+            last_synced_at: None,
+            last_sync_error: None,
+        };
+        let link = BoardField::Linear(Some(link));
+        demo.engine.apply(BoardCommand::Edit(board, link)).unwrap();
+        let said = || draw(&demo, "Chores", Shown::default(), &[]).linear.unwrap();
+        let quiet = |text: &str| LinearNote::Quiet {
+            text: text.into(),
+            help: "Home".into(),
+        };
+        assert_eq!(said(), quiet("Home"));
+        let finished = |error: Option<&str>| {
+            let error = error.map(str::to_owned);
+            let command = LinearCommand::Finished { board, error };
+            demo.engine.apply(command).unwrap();
+        };
+        finished(None);
+        assert_eq!(said(), quiet("Linear synced now"));
+        finished(Some("offline"));
+        let error = "offline".into();
+        assert_eq!(said(), LinearNote::Failed { error });
+    }
+}

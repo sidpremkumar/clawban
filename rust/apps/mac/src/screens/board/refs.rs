@@ -92,7 +92,7 @@ pub fn view(
         icon: if title.is_some() {
             &icons::FLAG
         } else {
-            icons::named("rectangle.3.group")
+            icons::named("rectangle.split.3x1")
         },
         title: title.unwrap_or_else(|| "Board cards".to_owned()),
         said: counts.summary(),
@@ -181,7 +181,11 @@ fn header(
         .pt(if is_first { 2.0 } else { 9.0 })
         .pb(3.0)
         .children(color.map(|color| status_dot(color, 8.0)))
-        .child(theme.strong(name, TypeRole::Meta, p.text_dim).role("heading"))
+        .child(
+            theme
+                .strong(name, TypeRole::Meta, p.text_dim)
+                .role("heading"),
+        )
         .child(theme.text(count.to_string(), TypeRole::Mono, p.text_faint))
 }
 
@@ -263,8 +267,13 @@ fn chips(theme: &Theme, card: &Card) -> Vec<El> {
     let issue = card.linear_issue().map(|issue| {
         let name = &issue.identifier;
         let help = format!("Open {name} in Linear");
-        chip(theme, format!("ref-issue-{id}"), help, Chip::new(name).mono())
-            .on_press(move |app: &mut AppState, tx: &mut Tx| app.open_issue(id, tx))
+        chip(
+            theme,
+            format!("ref-issue-{id}"),
+            help,
+            Chip::new(name).mono(),
+        )
+        .on_press(move |app: &mut AppState, tx: &mut Tx| app.open_issue(id, tx))
     });
     let prs = card_refs::shown_prs(card);
     let more = prs.len().saturating_sub(2);

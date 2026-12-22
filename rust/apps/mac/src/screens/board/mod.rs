@@ -6,6 +6,8 @@ mod canvas;
 mod columns;
 mod events;
 mod face;
+#[cfg(test)]
+mod goldens;
 mod header_drag;
 mod hold;
 mod listing;
@@ -13,6 +15,7 @@ mod menus;
 mod next;
 mod prs;
 mod refs;
+mod scenes;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -43,6 +46,7 @@ pub const SCREEN: Screen = Screen {
     on_change: |app, _: &Change, tx| app.sync_board(Some(tx)),
     on_command: take,
     poll: AppState::poll_board,
+    scenes: scenes::ALL,
     ..Screen::new(Route::Board, ("board", "The board"), view)
 };
 

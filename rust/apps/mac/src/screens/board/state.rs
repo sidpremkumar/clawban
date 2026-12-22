@@ -206,7 +206,10 @@ impl AppState {
             return;
         };
         let old = canvas.stamp.take();
-        if old.as_ref().is_none_or(|o| !Rc::ptr_eq(&o.theme, &new.theme)) {
+        if old
+            .as_ref()
+            .is_none_or(|o| !Rc::ptr_eq(&o.theme, &new.theme))
+        {
             canvas.kept.forget();
         }
         let seen = self.seen_here();
@@ -225,18 +228,16 @@ impl AppState {
             &new.theme,
         );
         // Another board, or another look at this one, is simply there.
-        let is_same = old.as_ref().filter(|o| {
-            o.board == new.board && o.filter == new.filter && o.mission == new.mission
-        });
+        let is_same = old
+            .as_ref()
+            .filter(|o| o.board == new.board && o.filter == new.filter && o.mission == new.mission);
         let (columns, collapsed) = (drawn.columns, drawn.collapsed);
         let ids: Vec<Id> = columns.iter().map(|c| c.id.clone()).collect();
         match (tx, is_same) {
             (Some(tx), Some(old)) => {
                 let travellers = travellers(old, &new);
                 let still = screen.still.get();
-                canvas
-                    .state
-                    .update_columns(columns, &travellers, still, tx);
+                canvas.state.update_columns(columns, &travellers, still, tx);
             }
             (_, Some(_)) => canvas.state.set_columns(columns),
             (_, None) => {
@@ -284,7 +285,9 @@ impl AppState {
 
     /// The board came on show: it goes back to where the user left it, and to the card a notification was about.
     pub fn board_appeared(&mut self, tx: &mut Tx) {
-        let left = self.board_screen_mut().and_then(|s| s.canvas_mut().left.take());
+        let left = self
+            .board_screen_mut()
+            .and_then(|s| s.canvas_mut().left.take());
         if let Some((board, x)) = left
             && let Some(UiCommand::ScrollX { board, x }) =
                 scroll::moved(&self.ui(), board, f64::from(x))
@@ -294,9 +297,11 @@ impl AppState {
         let Some(board) = self.selected else { return };
         if let Some(screen) = self.board_screen_mut() {
             // One that was set to show a card on this board stays.
+            if screen.filter.is_some_and(|(of, _)| of != board) {
+                screen.popover = None;
+            }
             let filter = screen.filter(board);
             screen.set_filter(board, &filter);
-            screen.popover = None;
         }
         let x = scroll::offset(&self.ui(), board);
         if x > 0.0 {
@@ -304,6 +309,7 @@ impl AppState {
             tx.scroll_to_x("board-scroll", x as f32);
         }
         self.arm_minute(tx);
+        self.note_on_show();
     }
 
     /// Has the board drawn again in a minute: it says how long agents have worked.

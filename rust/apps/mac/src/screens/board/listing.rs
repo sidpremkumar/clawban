@@ -137,9 +137,11 @@ impl Listing {
             .children(self.heading.button);
         let is_empty = self.rows.is_empty();
         let list = if is_empty {
-            row().w_full().h(theme.t.scaled(90.0)).center().child(
-                theme.text(self.empty, TypeRole::Body, p.text_faint),
-            )
+            row()
+                .w_full()
+                .h(theme.t.scaled(90.0))
+                .center()
+                .child(theme.text(self.empty, TypeRole::Body, p.text_faint))
         } else {
             col()
                 .key("board-list-scroll")

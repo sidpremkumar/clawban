@@ -8,7 +8,9 @@ use clawban_domain::board::column::{Column, ColumnRole};
 use clawban_domain::card::Card;
 use clawban_domain::ids::{CardId, MissionId};
 use clawban_engine::query::View;
-use clawban_kit::board::{BoardCard, BoardColumn, CardFace, ColumnLook, Id, card_height, card_width};
+use clawban_kit::board::{
+    BoardCard, BoardColumn, CardFace, ColumnLook, Id, card_height, card_width,
+};
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_store::settings::{Appearance, RoleKey};
 
@@ -116,18 +118,20 @@ impl Faces {
         for column in shown(board, filter) {
             let color = accent(column, appearance, theme);
             let id: Id = column.id.to_string().into();
-            let drawn = cards(view, column, mission, filter).into_iter().map(|card| {
-                let face = face::card(card, relations.get(&card.id), site);
-                let kept = before.remove(&card.id).filter(|(old, _)| **old == face);
-                let (face, height) = kept.unwrap_or_else(|| {
-                    let height = card_height(&face, width, theme.t);
-                    (Rc::new(face), height)
+            let drawn = cards(view, column, mission, filter)
+                .into_iter()
+                .map(|card| {
+                    let face = face::card(card, relations.get(&card.id), site);
+                    let kept = before.remove(&card.id).filter(|(old, _)| **old == face);
+                    let (face, height) = kept.unwrap_or_else(|| {
+                        let height = card_height(&face, width, theme.t);
+                        (Rc::new(face), height)
+                    });
+                    self.0.insert(card.id, (face.clone(), height));
+                    let (id, title): (Id, _) = (card.id.to_string().into(), face.title.clone());
+                    faces.insert(id.clone(), face);
+                    BoardCard { id, title, height }
                 });
-                self.0.insert(card.id, (face.clone(), height));
-                let (id, title): (Id, _) = (card.id.to_string().into(), face.title.clone());
-                faces.insert(id.clone(), face);
-                BoardCard { id, title, height }
-            });
             let drawn: Rc<[BoardCard]> = drawn.collect();
             let look = ColumnLook {
                 done: column.role == ColumnRole::Done,

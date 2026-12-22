@@ -150,7 +150,10 @@ pub fn open_reference(app: &AppState, id: CardId, anchor: impl Into<PopupAnchor>
         menu.add(title, Pick::OpenPr(pr.url.clone()));
     }
     menu.separator();
-    menu.add("Copy Reference", Pick::Copy(card_refs::copied_reference(card)));
+    menu.add(
+        "Copy Reference",
+        Pick::Copy(card_refs::copied_reference(card)),
+    );
     menu.open(Some(id), anchor, tx);
 }
 
@@ -334,7 +337,11 @@ fn pr_entries(menu: &mut Menu, app: &AppState, card: &Card) {
             let state = item.pr.state.map_or("open", |s| s.as_str());
             let number = format!("#{}", item.pr.number);
             let parts = [Some(number.as_str()), title, Some(state)];
-            let parts: Vec<_> = parts.into_iter().flatten().filter(|p| !p.is_empty()).collect();
+            let parts: Vec<_> = parts
+                .into_iter()
+                .flatten()
+                .filter(|p| !p.is_empty())
+                .collect();
             menu.add(parts.join(" · "), Pick::OpenPr(item.pr.url.clone()));
         }
         if count > PR_LIMIT {
@@ -356,11 +363,9 @@ pub fn column(app: &AppState, id: ColumnId) -> Option<Menu> {
     let mut menu = Menu::default();
     menu.add("Change Color…", Pick::Color(id));
     menu.separator();
-    menu.add_with(
-        "Move Left",
-        Pick::Shift(id, at.saturating_sub(1)),
-        |item| item.enabled(at > 0),
-    );
+    menu.add_with("Move Left", Pick::Shift(id, at.saturating_sub(1)), |item| {
+        item.enabled(at > 0)
+    });
     menu.add_with("Move Right", Pick::Shift(id, at + 1), |item| {
         item.enabled(at + 1 < columns.len())
     });
@@ -394,10 +399,7 @@ pub fn add_to_column(app: &AppState, column: ColumnId, tx: &mut Tx) {
         Pick::Run(Command::ImportSession),
     );
     menu.add("New Card", Pick::NewCard(column));
-    menu.add(
-        "Import from Linear…",
-        Pick::Run(Command::ImportLinearIssue),
-    );
+    menu.add("Import from Linear…", Pick::Run(Command::ImportLinearIssue));
     menu.open(None, format!("{column}-add"), tx);
 }
 

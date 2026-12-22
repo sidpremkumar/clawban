@@ -209,7 +209,9 @@ impl AppState {
         let draft = CardDraft {
             board,
             column,
-            title: link.as_ref().map_or_else(|| title.to_owned(), |l| l.card_title("")),
+            title: link
+                .as_ref()
+                .map_or_else(|| title.to_owned(), |l| l.card_title("")),
             notes: link.map(|_| title.trim().to_owned()).unwrap_or_default(),
             priority: Priority::None,
             local_only: false,
@@ -266,7 +268,13 @@ impl AppState {
         let has_app = self.outside.has_handler;
         let target = open::linear_target(&self.settings().links, &has_app);
         // Donzo knows a ticket by its own id, which nothing here can look up yet.
-        let url = urls::destination(Some(&issue.identifier), &issue.url, target, |_| None, has_app);
+        let url = urls::destination(
+            Some(&issue.identifier),
+            &issue.url,
+            target,
+            |_| None,
+            has_app,
+        );
         self.open_link_outside(url, tx);
     }
 

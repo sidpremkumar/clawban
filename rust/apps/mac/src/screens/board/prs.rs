@@ -190,7 +190,12 @@ fn header(theme: &Theme, card: &Card, is_first: bool) -> El {
                 .shrink()
                 .min_w(0.0),
         )
-        .child(glyph(theme, &icons::CHEVRON_RIGHT, TypeRole::Micro, p.text_faint));
+        .child(glyph(
+            theme,
+            &icons::CHEVRON_RIGHT,
+            TypeRole::Micro,
+            p.text_faint,
+        ));
     let settle = card.agent.as_ref().map(|agent| {
         let (is_settled, is_busy) = (agent.settled, agent.status.is_active());
         let (label, help) = if is_settled {
@@ -274,7 +279,12 @@ fn entry(theme: &Theme, shell: El, item: &PrItem, index: usize) -> El {
                     || "In merge queue".to_owned(),
                     |at| format!("In merge queue #{at}"),
                 );
-                extra.push(Chip::new(text).tint(p.purple).icon(&icons::MERGE).build(theme));
+                extra.push(
+                    Chip::new(text)
+                        .tint(p.purple)
+                        .icon(&icons::MERGE)
+                        .build(theme),
+                );
             }
             extra.extend(review_chip(theme, d.review).map(|chip| chip.build(theme)));
             if d.auto_merge && !d.in_merge_queue {

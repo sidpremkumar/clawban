@@ -181,11 +181,10 @@ fn a_click_opens_a_card_and_a_click_beside_the_columns_closes_it() {
     let card = cards(rig.app(), column(rig.app(), board, ColumnRole::Todo))[0];
     rig.click(&card.to_string());
     assert_eq!(rig.app().card, Some(card));
-    let [x, y, width, height] = {
+    let [x, y, _, height] = {
         let canvas = rig.app().board_screen().unwrap().canvas();
         canvas.state.frames().board().unwrap()
     };
-    let _ = width;
     // The strip under the columns.
     let at = (x + 40.0, y + height - 4.0);
     rig.rt.pointer_move(at.0, at.1);
@@ -208,7 +207,11 @@ fn a_new_card_is_typed_into_the_to_do_column() {
     let after = cards(rig.app(), todo);
     assert_eq!(after.len(), before + 1);
     let view = rig.app().view().unwrap();
-    assert!(after.iter().any(|id| view.card(*id).unwrap().title == "Tea"));
+    assert!(
+        after
+            .iter()
+            .any(|id| view.card(*id).unwrap().title == "Tea")
+    );
 }
 
 #[test]
@@ -293,7 +296,9 @@ fn a_right_click_opens_the_menu_of_what_is_under_it() {
     rig.frames();
     let picks = picks(menus::card(rig.app(), card));
     let hands_off = picks.iter().position(|p| *p == Pick::HandsOff(true));
-    rig.rt.resolve_popup(Some(&hands_off.unwrap().to_string())).unwrap();
+    rig.rt
+        .resolve_popup(Some(&hands_off.unwrap().to_string()))
+        .unwrap();
     rig.frames();
     let view = rig.app().view().unwrap();
     assert!(view.card(card).unwrap().hands_off);
@@ -380,7 +385,11 @@ fn everything_on_the_board_is_reached_with_tab_and_has_a_name() {
     let elements = rig.rt.elements();
     for control in elements.iter().filter(|e| e.focusable && !e.disabled) {
         let name = control.accessible_name.as_deref().unwrap_or_default();
-        assert!(!name.is_empty(), "VoiceOver has no name for {}", control.path);
+        assert!(
+            !name.is_empty(),
+            "VoiceOver has no name for {}",
+            control.path
+        );
         assert!(
             visited.contains(&control.path),
             "Tab never reaches {}",
@@ -394,7 +403,8 @@ fn a_card_that_moves_on_its_own_is_carried_and_the_flight_ends() {
     let (mut rig, board) = trailhead();
     let card = cards(rig.app(), column(rig.app(), board, ColumnRole::Todo))[0];
     let to = column(rig.app(), board, ColumnRole::InProgress);
-    rig.rt.update(move |app, tx| app.pick(Some(card), Pick::MoveTo(to), tx));
+    rig.rt
+        .update(move |app, tx| app.pick(Some(card), Pick::MoveTo(to), tx));
     rig.frames();
     let due = |rig: &Rig| {
         let canvas = rig.app().board_screen().unwrap().canvas();
@@ -420,4 +430,52 @@ fn a_screen_that_times_nothing_costs_nothing() {
         rig.update(|app, tx| is_changed = (screen.poll)(app, 1e9, tx));
         assert!(!is_changed, "{} asks for a frame", screen.id);
     }
+}
+
+/// The report for the pull request: `cargo test --release -p clawban-mac two_thousand -- --ignored --nocapture`.
+#[test]
+#[ignore = "measures time, which a busy machine spoils"]
+fn a_drag_in_a_column_of_two_thousand_cards_keeps_its_frames_short() {
+    use clawban_domain::card::Priority;
+    use clawban_domain::time::{Clock, SystemClock};
+    use clawban_engine::command::{CardCommand, CardDraft};
+
+    let (mut rig, board) = trailhead();
+    let todo = column(rig.app(), board, ColumnRole::Todo);
+    let engine = rig.app().engine().unwrap().clone();
+    let have = cards(rig.app(), todo).len();
+    for index in have..2000 {
+        let draft = CardDraft {
+            board,
+            column: todo,
+            title: format!("Card {index} with a title that can take two lines of its own"),
+            notes: String::new(),
+            priority: Priority::Medium,
+            local_only: true,
+        };
+        engine.apply(CardCommand::Add(draft)).unwrap();
+    }
+    rig.frames();
+    let first = cards(rig.app(), todo)[0];
+    let (x, y) = center(&rig, &first.to_string());
+    rig.rt.pointer_move(x, y);
+    rig.rt.pointer_down(x, y);
+    let mut spent = Vec::new();
+    for step in 0_u16..300 {
+        // Down to the edge, where the column scrolls by itself, and up again.
+        let part = f32::from(step % 150) / 150.0;
+        rig.rt.pointer_move(x + 20.0, y + part * 560.0);
+        let before = SystemClock.instant();
+        rig.rt.frame(1.0 / 60.0);
+        spent.push((SystemClock.instant() - before).as_secs_f64() * 1000.0);
+    }
+    spent.sort_by(f64::total_cmp);
+    let (half, late) = (spent[150], spent[297]);
+    println!(
+        "2,000 cards: p50 {half:.2} ms, p99 {late:.2} ms, most {:.2} ms",
+        spent[299]
+    );
+    let canvas = rig.app().board_screen().unwrap().canvas();
+    assert!(matches!(canvas.state.drag(), DragState::Dragging { .. }));
+    assert!(late < 8.0, "p99 {late:.2} ms");
 }

@@ -38,9 +38,7 @@ impl GitHub {
     pub const fn hint(self) -> Option<&'static str> {
         match self {
             Self::Ready => None,
-            Self::Missing => {
-                Some("Install the GitHub CLI (gh) to see titles, checks and reviews.")
-            }
+            Self::Missing => Some("Install the GitHub CLI (gh) to see titles, checks and reviews."),
             Self::SignedOut => Some("Run `gh auth login` to see titles, checks and reviews."),
         }
     }
@@ -57,6 +55,7 @@ pub struct Agents {
     /// Why settling a card's agent failed.
     pub settle_error: Option<(CardId, String)>,
     /// What was last asked of the monitor's triage.
+    #[allow(dead_code, reason = "part 5 of S15 reads it")]
     on_show: Option<(Option<BoardId>, Option<CardId>)>,
 }
 
@@ -200,6 +199,7 @@ impl AppState {
     }
 
     /// Forgets the card's agent. Its thread stays where it is.
+    #[allow(dead_code, reason = "the card panel's")]
     pub fn detach_agent(&mut self, id: CardId, tx: &mut Tx) {
         let Some(agent) = self.agent_of(id) else {
             return;

@@ -24,7 +24,10 @@ pub enum HeaderDrag {
     #[default]
     Idle,
     /// Down on a header, or on the board beside the columns (`None`).
-    Pressed { column: Option<String>, at: [f32; 2] },
+    Pressed {
+        column: Option<String>,
+        at: [f32; 2],
+    },
     Dragging {
         column: String,
         /// The pointer, and where in the column it went down.
@@ -39,7 +42,9 @@ pub enum HeaderDrag {
 pub enum HeaderEvent {
     /// `None` once the pointer has left the board: the column goes home.
     Move(Option<[f32; 2]>),
-    Up { cancelled: bool },
+    Up {
+        cancelled: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,7 +83,12 @@ pub fn step(
         (HeaderDrag::Pressed { column, at }, HeaderEvent::Move(None)) => {
             *state = HeaderDrag::Pressed { column, at };
         }
-        (HeaderDrag::Dragging { column, grab, at, .. }, HeaderEvent::Move(to)) => {
+        (
+            HeaderDrag::Dragging {
+                column, grab, at, ..
+            },
+            HeaderEvent::Move(to),
+        ) => {
             if let Some(index) = place(&column) {
                 let target = to.map_or(index, |at| target(index, at, grab, columns));
                 let at = to.unwrap_or(at);
@@ -207,7 +217,11 @@ pub fn floating(app: &AppState, theme: &Theme) -> Vec<El> {
         return Vec::new();
     };
     let held = &state.columns()[from];
-    let others: Vec<_> = state.columns().iter().filter(|c| *c.id != **column).collect();
+    let others: Vec<_> = state
+        .columns()
+        .iter()
+        .filter(|c| *c.id != **column)
+        .collect();
     // Before the column that will follow it, or after the last.
     let edge = match others.get(*target) {
         Some(next) => state.frames().column(&next.id).map(|[x, ..]| x - GAP / 2.0),
@@ -258,7 +272,10 @@ mod tests {
             at: [50.0, 20.0],
         };
         for at in points {
-            assert_eq!(step(&mut state, HeaderEvent::Move(Some(*at)), &columns()), None);
+            assert_eq!(
+                step(&mut state, HeaderEvent::Move(Some(*at)), &columns()),
+                None
+            );
         }
         step(&mut state, HeaderEvent::Up { cancelled }, &columns())
     }
@@ -281,7 +298,10 @@ mod tests {
     fn a_column_let_go_of_outside_the_board_goes_home() {
         let (column, at) = (Some("a".to_owned()), [50.0, 20.0]);
         let mut state = HeaderDrag::Pressed { column, at };
-        for event in [HeaderEvent::Move(Some([380.0, 20.0])), HeaderEvent::Move(None)] {
+        for event in [
+            HeaderEvent::Move(Some([380.0, 20.0])),
+            HeaderEvent::Move(None),
+        ] {
             step(&mut state, event, &columns());
         }
         let up = HeaderEvent::Up { cancelled: false };

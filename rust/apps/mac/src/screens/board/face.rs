@@ -285,6 +285,7 @@ fn signal(details: &PrDetails) -> Option<kit::PrSignal> {
 }
 
 /// Why its agent failed, in a line.
+#[allow(dead_code, reason = "the card panel's")]
 pub fn failure(agent: &CardAgent) -> String {
     needs_you::failure_summary(agent.failure.as_deref()).unwrap_or_else(|| "Agent failed".into())
 }

@@ -1,11 +1,11 @@
 //! The columns themselves: the kit's board on the engine's data, and what lies on it.
 
-use clawban_kit::board::{Board, BoardState};
-use clawban_kit::theme::Theme;
-use clawban_kit::tokens::radius;
-use clawban_kit::effects::shimmer;
 use clawban_domain::ids::{CardId, ColumnId};
 use clawban_domain::time::Span;
+use clawban_kit::board::{Board, BoardState};
+use clawban_kit::effects::shimmer;
+use clawban_kit::theme::Theme;
+use clawban_kit::tokens::radius;
 use rune::{Align, Beat, Cx, El, LoopSpec, PointerPress, Sequence, Side, Tx, col, el, row};
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -52,7 +52,7 @@ pub fn view(app: &AppState, theme: &Rc<Theme>, cx: &Cx<AppState>) -> Option<El> 
 }
 
 /// The menu of what is under the pointer, or of the card the keyboard is on.
-fn context_menu(app: &mut AppState, at: PointerPress, tx: &mut Tx) {
+fn context_menu(_: &mut AppState, at: PointerPress, tx: &mut Tx) {
     tx.elements_at(
         at.x,
         at.y,
@@ -69,7 +69,6 @@ fn context_menu(app: &mut AppState, at: PointerPress, tx: &mut Tx) {
             }
         },
     );
-    let _ = app;
 }
 
 fn access_ref(app: &AppState) -> Option<std::cell::Ref<'_, BoardState>> {
@@ -118,7 +117,9 @@ fn pointed(app: &AppState, theme: &Theme, state: &BoardState) -> Option<El> {
 pub fn skeleton(theme: &Theme) -> El {
     let p = &theme.p;
     let bar = |width: f32, height: f32, ink: f64| {
-        el().size(width, height).radius(3.0).fill(p.ink().faded(ink))
+        el().size(width, height)
+            .radius(3.0)
+            .fill(p.ink().faded(ink))
     };
     let column = |index: usize| {
         let cards = (0..3 - index % 2).map(|row_| {
@@ -133,7 +134,11 @@ pub fn skeleton(theme: &Theme) -> El {
                 .border(1.0, p.hairline.color())
                 .child(bar(238.0, 11.0, 0.08))
                 .child(bar(short, 11.0, 0.06))
-                .child(row().gap(5.0).children((0..3).map(|_| bar(44.0, 9.0, 0.05))))
+                .child(
+                    row()
+                        .gap(5.0)
+                        .children((0..3).map(|_| bar(44.0, 9.0, 0.05))),
+                )
         });
         let width = clawban_kit::board::column_width(theme.t);
         let face = col()
