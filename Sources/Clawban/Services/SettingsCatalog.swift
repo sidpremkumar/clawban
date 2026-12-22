@@ -84,7 +84,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .t3: ["t3 code", "projects", "thread control", "connect"]
         case .models: ["model", "claude", "opus", "sonnet", "haiku", "gpt", "codex", "provider"]
         case .updates: ["sparkle", "version", "beta", "upgrade", "release"]
-        case .notifications: ["alerts", "sound", "banner", "notify"]
+        case .notifications: ["alerts", "sound", "banner", "notify", "dock", "badge", "bridge"]
         case .gettingStarted: ["tour", "tutorial", "onboarding", "help", "intro"]
         case .mcp: ["tools", "claude desktop", "cursor", "register", "json", "server"]
         case .diagnostics: ["perf", "performance", "timing", "log", "slow", "debug"]
