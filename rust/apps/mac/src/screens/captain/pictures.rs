@@ -4,15 +4,17 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use clawban_domain::ids::{BoardId, ThreadId};
 use clawban_domain::pr::PrDetails;
 use clawban_domain::pr::ids::PrId;
 use clawban_domain::pr::status::{ShownState, shown_state};
 use clawban_engine::query::View;
+use clawban_engine::services::{Care, Patient};
 use clawban_kit::chat::{Lookup, MediaState, PullRequestMark};
 use clawban_kit::markdown::{Media, MediaKind, Source};
 use rune::image::{ImageLimits, raster_rgba_contain, svg_rgba};
@@ -24,6 +26,8 @@ use crate::shell::state::AppState;
 
 /// The most pixels a side is kept with. A picture in a chat is 640 points wide at most.
 const SIDE: u32 = 1600;
+
+const CANT_SHOW: &str = "can't be shown";
 
 /// A picture as it was read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,7 +91,7 @@ fn decode(bytes: &[u8], is_svg: bool) -> Result<Picture, String> {
     } else {
         raster_rgba_contain(bytes, SIDE, SIDE, ImageLimits::default())
     };
-    let (width, height, rgba) = decoded.map_err(|_| "can't be shown".to_owned())?;
+    let (width, height, rgba) = decoded.map_err(|_| CANT_SHOW.to_owned())?;
     Ok(Picture {
         size: (width, height),
         rgba,
@@ -101,10 +105,14 @@ pub struct Looked {
     pub read: Result<Found, String>,
 }
 
+fn written(path: &Path) -> Option<SystemTime> {
+    let file = std::fs::metadata(path);
+    file.and_then(|file| file.modified()).ok()
+}
+
 /// Reads a file, unless it is still the one written at `known`. Blocks.
 pub fn look(path: &Path, kind: MediaKind, known: Option<SystemTime>) -> Option<Looked> {
-    let file = std::fs::metadata(path);
-    let written = file.and_then(|file| file.modified()).ok();
+    let written = written(path);
     if written.is_some() && written == known {
         return None;
     }
@@ -151,6 +159,35 @@ struct Asked {
     kind: MediaKind,
     /// When it was written, if what was read then is still here: it is read again only when it changed.
     known: Option<SystemTime>,
+}
+
+/// Answers what is asked for until nobody can ask any more. A file that `look` panics over can't be shown, like any other
+/// that doesn't decode: it is looked at again when it changed. The next one is read as ever.
+fn answer(
+    asked: &Receiver<Asked>,
+    home: &Path,
+    mut patient: Patient,
+    look: impl Fn(&Path, MediaKind, Option<SystemTime>) -> Option<Looked>,
+    mut hear: impl FnMut(String, Looked),
+) {
+    for Asked {
+        location,
+        kind,
+        known,
+    } in asked
+    {
+        let path = whole(&location, Some(home));
+        let looked = patient.serve(|| look(&path, kind, known));
+        let looked = looked.unwrap_or_else(|_| {
+            Some(Looked {
+                written: written(&path),
+                read: Err(CANT_SHOW.to_owned()),
+            })
+        });
+        if let Some(looked) = looked {
+            hear(location, looked);
+        }
+    }
 }
 
 /// What is known of a file.
@@ -200,25 +237,19 @@ pub struct Pictures {
 }
 
 impl Pictures {
-    /// Starts the thread that reads. Without one every picture stays on its way.
-    pub fn start(&mut self, handle: AppHandle<AppState>, home: PathBuf) {
+    /// Starts the thread that reads. Without one every picture stays on its way. `care` writes down what panics.
+    pub fn start(&mut self, handle: AppHandle<AppState>, home: PathBuf, care: &Arc<Care>) {
         if self.reader.is_some() {
             return;
         }
         let (send, asked) = channel::<Asked>();
+        let patient = care.of("chat-pictures", Duration::ZERO);
         let read = move || {
-            for Asked {
-                location,
-                kind,
-                known,
-            } in asked
-            {
-                if let Some(looked) = look(&whole(&location, Some(&home)), kind, known) {
-                    handle.update(move |app: &mut AppState, _| {
-                        app.chats_mut().hear_picture(location, looked);
-                    });
-                }
-            }
+            answer(&asked, &home, patient, look, |location, looked| {
+                handle.update(move |app: &mut AppState, _| {
+                    app.chats_mut().hear_picture(location, looked);
+                });
+            });
         };
         let started = thread::Builder::new()
             .name("chat-pictures".to_owned())
@@ -435,9 +466,8 @@ impl Lookup for InChat<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc::Receiver;
-
     use super::*;
+    use crate::testing::{care_in_a_folder, services_log};
 
     fn png(width: u32, height: u32) -> Vec<u8> {
         let pixels = vec![120_u8; (width * height * 4) as usize];
@@ -505,6 +535,49 @@ mod tests {
         std::fs::write(&icon, svg).unwrap();
         assert!(read(&icon, MediaKind::Image).is_ok());
         assert!(read(&folder.path().join("missing.png"), MediaKind::Image).is_err());
+    }
+
+    #[test]
+    fn a_picture_whose_decoding_panics_cant_be_shown_and_the_next_one_is_read() {
+        let (folder, care) = care_in_a_folder();
+        let names = [
+            "bad-1.png",
+            "bad-2.png",
+            "bad-3.png",
+            "bad-4.png",
+            "good.png",
+        ];
+        let (send, asked) = channel();
+        for name in names {
+            std::fs::write(folder.path().join(name), png(4, 2)).unwrap();
+            let asked = Asked {
+                location: format!("~/{name}"),
+                kind: MediaKind::Image,
+                known: None,
+            };
+            send.send(asked).unwrap();
+        }
+        drop(send);
+        let mut heard = Vec::new();
+        let picky = |path: &Path, kind, known| {
+            assert!(path.ends_with("good.png"), "a broken picture");
+            look(path, kind, known)
+        };
+        let patient = care.of("chat-pictures", Duration::ZERO);
+        answer(&asked, folder.path(), patient, picky, |location, looked| {
+            heard.push((location, looked));
+        });
+        assert_eq!(heard.len(), names.len(), "each is answered");
+        let (good, bad) = heard.split_last().unwrap();
+        for (location, looked) in bad {
+            assert_eq!(looked.read, Err("can't be shown".to_owned()), "{location}");
+            assert!(looked.written.is_some(), "not read again until it changes");
+        }
+        assert_eq!((good.0.as_str(), size(&good.1)), ("~/good.png", (4, 2)));
+        let log = services_log(&folder);
+        assert_eq!(log.len(), 4, "{log:?}");
+        assert!(log[0].ends_with("chat-pictures panicked and goes on: a broken picture"));
+        assert!(care.troubles().is_empty(), "it goes on");
     }
 
     #[test]

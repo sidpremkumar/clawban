@@ -22,6 +22,7 @@ use super::bay::Mate;
 use super::blueprint::canvas_of;
 use crate::screens::captain::conversation::{self, Room};
 use crate::screens::captain::subject::{Subject, Who};
+use crate::shell::sending::Sending;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -213,7 +214,9 @@ fn caught_up(app: &AppState, theme: &Theme, state: &MissionState<'_>, chat: &Sub
     };
     let id = state.mission.id;
     let draw = (!canvas_of(state.board, state.mission)).then(|| {
-        let draw = Button::secondary("Draw blueprint canvas").key("caught-up-draw");
+        let draw = Button::secondary("Draw blueprint canvas")
+            .key("caught-up-draw")
+            .disabled(app.is_sending(&Sending::PlanCanvas(id)));
         let draw = draw.on_press(move |app: &mut AppState, tx| app.ask_for_plan_canvas(id, tx));
         row().child(draw.build(theme))
     });

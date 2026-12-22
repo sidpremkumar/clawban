@@ -30,7 +30,7 @@ pub fn ring(theme: &Theme, el: El) -> El {
 /// Light or dark for what macOS draws: menus, the title bar and dialogs.
 pub fn color_scheme(app: &AppState) -> ColorScheme {
     let appearance = &app.settings().appearance;
-    if appearance.theme == CLASSIC_ID {
+    if app.theme_id(&appearance.theme) == CLASSIC_ID {
         return ColorScheme::Dark;
     }
     let t3 = app.t3_theme();

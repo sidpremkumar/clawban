@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use clawban_domain::agent_runtime::RuntimeKind;
+use clawban_domain::agent_runtime::{RexCli, RuntimeKind};
 use clawban_domain::board::{Board, BoardContext};
 use clawban_domain::chat::text::clip;
 use clawban_domain::chat::transcript::{Item, ItemKind};
@@ -15,10 +15,12 @@ use clawban_domain::inbox::review::{LatestRun, WATCHING_FOR};
 use clawban_domain::time::Timestamp;
 use clawban_engine::monitor::Reach;
 use clawban_engine::services::Desk;
+use clawban_integrations::rex::hooks::{HookError, HookStatus, TRUST_HINT};
 use clawban_kit::ui::{Toast, ToastTone};
 use rune::Tx;
 
 use super::subject::Subject;
+use crate::screens::settings::outside::Outside;
 use crate::shell::state::AppState;
 
 /// How many of the inbox's and the chat's last things are in it.
@@ -37,6 +39,12 @@ pub struct Known {
     pub captain_run: Option<LatestRun>,
     pub minion_run: Option<LatestRun>,
     pub rex_reachable: Option<bool>,
+    /// When Rex's hook last said something about the captain.
+    pub hook_spoke_at: Option<Timestamp>,
+    /// Whether Codex runs that hook.
+    pub codex_hook: Option<&'static str>,
+    /// Why nothing is asked of GitHub now.
+    pub github_pause: Option<String>,
     pub dead_letters: Vec<DeadLetter>,
     /// How full each thread's context is, in words.
     pub context: Vec<(ThreadId, String)>,
@@ -62,6 +70,16 @@ fn run(run: Option<LatestRun>, now: Timestamp, in_rex: bool) -> String {
         None => "unreadable (T3 database)".to_owned(),
         Some(LatestRun::Active) => "running".to_owned(),
         Some(LatestRun::Ended { at, .. }) => format!("idle, last run ended {}", ago(at, now)),
+    }
+}
+
+fn trust(status: Result<HookStatus, HookError>) -> &'static str {
+    match status {
+        Ok(HookStatus::Installed) => "trusted",
+        Ok(HookStatus::Untrusted) => TRUST_HINT,
+        Ok(HookStatus::NotInstalled) => "not installed",
+        Ok(HookStatus::Outdated) => "outdated, install it again",
+        Err(_) => "unknown, its settings can't be read",
     }
 }
 
@@ -127,7 +145,16 @@ pub fn report(on: BoardContext<'_>, chat: &[Item], known: &Known, now: Timestamp
         yes(known.can_message)
     ));
     if board.rex.is_some() || known.rex_reachable.is_some() {
-        line(format!("Rex reachable: {}", yes(known.rex_reachable)));
+        // What the hook says comes by itself. Without it Clawban has to look at the pane.
+        let tier = match known.hook_spoke_at {
+            Some(_) => "Tier 1 (hook)",
+            None => "Tier 3 (poll)",
+        };
+        line(format!(
+            "Rex reachable: {} · tier: {tier} · hook age: {}",
+            yes(known.rex_reachable),
+            ago(known.hook_spoke_at, now)
+        ));
         for (name, thread) in [("captain", captain), ("minion", minion)] {
             if let Some(rex) = thread.and_then(|thread| thread.rex.as_ref()) {
                 line(format!(
@@ -138,6 +165,12 @@ pub fn report(on: BoardContext<'_>, chat: &[Item], known: &Known, now: Timestamp
                 ));
             }
         }
+    }
+    if let Some(status) = known.codex_hook {
+        line(format!("Codex /hooks trust: {status}"));
+    }
+    if let Some(why) = &known.github_pause {
+        line(format!("GitHub paused: {}", clip(why, 140)));
     }
     let quiet = known.captain_run.map(|run| run.is_lull(now));
     line(format!(
@@ -297,7 +330,13 @@ fn said(kind: &ItemKind) -> String {
 }
 
 /// What the services know about `on`. Reads the threads' latest runs, so it blocks.
-fn known(desk: &Desk, on: BoardContext<'_>, is_live: bool, now: Timestamp) -> Known {
+fn known(
+    desk: &Desk,
+    outside: &Outside,
+    on: BoardContext<'_>,
+    is_live: bool,
+    now: Timestamp,
+) -> Known {
     let health = desk.monitor.health();
     let reached = |reach: &Reach| match reach {
         Reach::NotAsked => None,
@@ -321,16 +360,29 @@ fn known(desk: &Desk, on: BoardContext<'_>, is_live: bool, now: Timestamp) -> Kn
         let health = desk.gauge.health(&thread)?;
         Some((thread, health.summary()))
     });
+    let captain = on.board.captain.as_ref().map(|captain| &captain.thread);
+    let eyes = &desk.tools.eyes;
+    let rounds = desk.triage.rounds(on.board.id);
+    let in_rex = |thread: &CoordinatorThread| thread.effective_runtime() == RuntimeKind::Rex;
+    let has_rex = on.board.rex.is_some() || captain.is_some_and(in_rex);
+    let codex = has_rex
+        .then(|| outside.hook_status(RexCli::Codex))
+        .flatten();
     Known {
         context: context.collect(),
+        last_digest_check: rounds.checked_at,
+        last_digest_attempt: rounds.tried_at,
+        in_view_since: rounds.in_view_since,
+        hook_spoke_at: captain.and_then(|captain| eyes.hook_spoke_at(captain)),
+        codex_hook: codex.map(trust),
+        github_pause: eyes.github_pause().map(|why| why.to_string()),
         t3_reachable: reached(&health.t3),
         rex_reachable: reached(&health.rex),
         can_message: Some(is_live),
-        captain_run: run(on.board.captain.as_ref().map(|captain| &captain.thread)),
+        captain_run: run(captain),
         minion_run: run(on.board.minion.as_ref().map(|minion| &minion.thread)),
         dead_letters,
         pr_events,
-        ..Known::default()
     }
 }
 
@@ -339,7 +391,7 @@ impl AppState {
         let Some(engine) = self.engine().cloned() else {
             return;
         };
-        let (board, seen) = (subject.board, self.seen());
+        let (board, seen, outside) = (subject.board, self.seen(), Outside::of(self));
         let chat = self.chats().and_then(|chats| chats.get(subject.thread()));
         let items = chat.map_or_else(Vec::new, |chat| chat.thread.items().to_vec());
         let is_live = self.is_live();
@@ -350,7 +402,7 @@ impl AppState {
             let on = board.with(&facts);
             let known = engine
                 .services()
-                .map(|desk| known(&desk, on, is_live, seen.now));
+                .map(|desk| known(&desk, &outside, on, is_live, seen.now));
             Some(report(on, &items, &known.unwrap_or_default(), seen.now))
         };
         let copy = |app: &mut Self, text: Option<String>, tx: &mut Tx| {
@@ -368,9 +420,12 @@ impl AppState {
 mod tests {
     use std::collections::HashMap;
 
+    use clawban_domain::agent_runtime::{RexAgentRef, WorktreeKind};
     use clawban_domain::board::mission_facts::{MissionFacts, MissionStanding};
     use clawban_domain::coordinator::{Captain, HandoffDigest, Minion, MissionMate};
-    use clawban_domain::ids::{BatchId, BoardId, InboxItemId, MissionId};
+    use clawban_domain::ids::{
+        AgentId, BatchId, BoardId, InboxItemId, MissionId, RexBlockId, RexSessionId, RexWindowId,
+    };
     use clawban_domain::inbox::{InboxItem, InboxKind};
     use clawban_domain::pr::events::{EventLog, Outcome, Via};
     use clawban_engine::recycle::pressure::ContextHealth;
@@ -456,6 +511,51 @@ mod tests {
         ] {
             assert!(text.contains(words), "{words} isn't in {text}");
         }
+    }
+
+    #[test]
+    fn a_board_in_rex_says_how_clawban_hears_of_it() {
+        let mut board = board();
+        let thread = board.captain.as_mut().map(|captain| &mut captain.thread);
+        let thread = thread.unwrap();
+        thread.runtime = Some(RuntimeKind::Rex);
+        thread.rex = Some(RexAgentRef {
+            agent_id: AgentId::new("cb_0123456789abcdef0123456789abcdef"),
+            session_id: RexSessionId::new("session-1"),
+            window_id: RexWindowId::new("window:1111"),
+            block_id: RexBlockId::new("block-1"),
+            cli: RexCli::Claude,
+            model: None,
+            worktree_kind: WorktreeKind::Git,
+            pane_count: None,
+        });
+        let hears = Known {
+            rex_reachable: Some(true),
+            hook_spoke_at: Some(before(60)),
+            codex_hook: Some(trust(Ok(HookStatus::Untrusted))),
+            github_pause: Some("GitHub's rate limit is used up.".to_owned()),
+            ..Known::default()
+        };
+        let text = written(&board, &hears);
+        for words in [
+            "Rex reachable: yes · tier: Tier 1 (hook) · hook age: 60s ago",
+            "Rex captain: session session-1 · block block-1 · cli Claude",
+            "Codex /hooks trust: Run /hooks in codex to trust Clawban's hooks",
+            "GitHub paused: GitHub's rate limit is used up.",
+        ] {
+            assert!(text.contains(words), "{words} isn't in {text}");
+        }
+        let looks = Known {
+            rex_reachable: Some(false),
+            ..Known::default()
+        };
+        let text = written(&board, &looks);
+        let words = "Rex reachable: NO · tier: Tier 3 (poll) · hook age: never";
+        assert!(text.contains(words), "{text}");
+        assert!(
+            !text.contains("Codex") && !text.contains("GitHub"),
+            "{text}"
+        );
     }
 
     #[test]

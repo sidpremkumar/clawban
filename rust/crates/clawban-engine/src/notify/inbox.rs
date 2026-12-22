@@ -65,6 +65,17 @@ struct Letter {
 
 type Letters = Vec<(Letter, (CoordinatorThread, String))>;
 
+/// When a board's Inbox was looked after, for a bug report.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rounds {
+    /// The last look at all Inboxes.
+    pub checked_at: Option<Timestamp>,
+    /// The last send to the captain, one that failed too.
+    pub tried_at: Option<Timestamp>,
+    /// Since when the captain's chat is in view, as of the last look.
+    pub in_view_since: Option<Timestamp>,
+}
+
 /// Looks after the Inboxes.
 pub struct Triage {
     tools: Tools,
@@ -89,6 +100,16 @@ impl Triage {
 
     fn note<T>(&self, board: BoardId, change: impl FnOnce(&mut Note) -> T) -> T {
         change(self.desk().boards.entry(board).or_default())
+    }
+
+    pub fn rounds(&self, board: BoardId) -> Rounds {
+        let desk = self.desk();
+        let note = desk.boards.get(&board);
+        Rounds {
+            checked_at: desk.checked_at,
+            tried_at: note.and_then(|note| note.tried_at),
+            in_view_since: note.and_then(|note| note.in_view_since),
+        }
     }
 
     /// One look at every Inbox, at most every [`CHECK_EVERY`].

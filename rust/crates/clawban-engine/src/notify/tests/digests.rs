@@ -11,7 +11,7 @@ use clawban_domain::time::{Span, Timestamp};
 use super::{Crew, item, mins};
 use crate::command::{BoardCommand, InboxCommand, PanelEdit, UiCommand};
 use crate::notify::OnShow;
-use crate::notify::inbox::{CHECK_EVERY, ResendError, Triage};
+use crate::notify::inbox::{CHECK_EVERY, ResendError, Rounds, Triage};
 use crate::ports::Target;
 use crate::testing::T0;
 
@@ -454,6 +454,27 @@ fn a_captain_raises_what_waits_once_while_the_user_watches_its_chat() {
     assert_eq!(desk.item("ib-1").presented_at, Some(desk.now()));
     assert_eq!(desk.item("ib-3").presented_at, None);
     assert!(desk.after(DIGEST_SPACING).is_empty());
+}
+
+#[test]
+fn a_bug_report_can_say_when_the_inbox_was_looked_after() {
+    let desk = Desk::new();
+    let board = desk.board;
+    assert_eq!(desk.triage.rounds(board), Rounds::default());
+    open_chat(&desk, board);
+    desk.chat_in_view(true);
+    desk.check();
+    let looked = desk.now();
+    let mut rounds = Rounds {
+        checked_at: Some(looked),
+        tried_at: None,
+        in_view_since: Some(looked),
+    };
+    assert_eq!(desk.triage.rounds(board), rounds);
+    desk.file("ib-1", InboxKind::Decision, "Which DB?");
+    assert_eq!(desk.after(SETTLES).len(), 1);
+    (rounds.checked_at, rounds.tried_at) = (Some(desk.now()), Some(desk.now()));
+    assert_eq!(desk.triage.rounds(board), rounds);
 }
 
 #[test]

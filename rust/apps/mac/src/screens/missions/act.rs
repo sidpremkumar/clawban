@@ -19,6 +19,7 @@ use rune::{PopupAnchor, PopupItem, PopupMenu, Tx};
 
 use super::state::Ask;
 use super::workbench::claw::Crate;
+use crate::shell::sending::Sending;
 use crate::shell::state::AppState;
 
 /// What the coordinator would have heard, for the notice of a dry run.
@@ -223,7 +224,8 @@ impl AppState {
             return;
         };
         let would_have = format!("ask for a canvas of “{}”'s plan", mission.title);
-        self.tell_coordinator(to, canvas_request(mission), would_have, |_, _| {}, tx);
+        let asks = Sending::PlanCanvas(id);
+        self.tell_coordinator(asks, to, canvas_request(mission), would_have, |_, _| {}, tx);
     }
 
     /// Shows only the mission's cards on the board, or all of them again. From the Shipping Yard it goes back to the

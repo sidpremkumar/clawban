@@ -12,6 +12,7 @@ use rune::{Cx, El, col, el, row};
 use crate::screens::at;
 use crate::screens::captain::subject;
 use crate::shell::route::Route;
+use crate::shell::sending::Sending;
 use crate::shell::state::AppState;
 
 /// How wide a chat gets, so its lines stay readable.
@@ -156,11 +157,13 @@ fn canvas(app: &AppState, cx: &mut Cx<AppState>, theme: &Theme, board: &Board) -
         .role("region")
         .label("Board canvas")
         .fill(theme.p.canvas.color());
+    let is_asking = app.is_sending(&Sending::BoardCanvas(board.id));
     let Some(main) = board.with(&facts).main_canvas() else {
         let make = Button::primary("Make canvas")
             .leading(&icons::PLUS)
             .key("yard-canvas-ask")
             .help("Ask the captain to draw the board's canvas")
+            .disabled(is_asking)
             .on_press(|app: &mut AppState, tx| app.ask_for_canvas(false, tx));
         return face.child(
             EmptyState::new(&icons::STACK, "No board canvas yet")
@@ -169,7 +172,7 @@ fn canvas(app: &AppState, cx: &mut Cx<AppState>, theme: &Theme, board: &Board) -
                 .build(theme),
         );
     };
-    face.child(strip(app, theme, main))
+    face.child(strip(app, theme, main, is_asking))
         .child(rule(theme))
         .child(
             el().w_full()
@@ -179,13 +182,14 @@ fn canvas(app: &AppState, cx: &mut Cx<AppState>, theme: &Theme, board: &Board) -
         )
 }
 
-fn strip(app: &AppState, theme: &Theme, canvas: &Canvas) -> El {
+fn strip(app: &AppState, theme: &Theme, canvas: &Canvas, is_asking: bool) -> El {
     let p = &theme.p;
     let age = app.now().since(canvas.updated_at).compact();
     let refresh = Button::secondary("Ask captain to refresh")
         .leading(&icons::ARROW_CYCLE)
         .key("yard-canvas-ask")
         .help("Ask the captain to bring this canvas up to date")
+        .disabled(is_asking)
         .on_press(|app: &mut AppState, tx| app.ask_for_canvas(true, tx));
     row()
         .w_full()
