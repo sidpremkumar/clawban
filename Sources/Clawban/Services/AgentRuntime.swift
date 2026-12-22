@@ -24,6 +24,7 @@ struct AgentStartRequest: Sendable {
     var useWorktree: Bool
     var t3ProjectID: String?
     var t3Model: T3ModelChoice?
+    var t3ModelOptions: [T3ModelOptionSelection] = []
     var rexWorkspace: RexWorkspaceLink?
     var rexCLI: RexCLIProvider?
     var rexModel: String?

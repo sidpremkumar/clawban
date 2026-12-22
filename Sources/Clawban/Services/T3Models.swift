@@ -78,6 +78,14 @@ enum T3ModelOptionValue: Equatable, Hashable, Sendable {
         }
     }
 
+    /// Value formatted for `t3 thread start --option id=value`.
+    var cliValue: String {
+        switch self {
+        case .string(let s): s
+        case .bool(let b): b ? "true" : "false"
+        }
+    }
+
     static func parse(_ raw: Any?) -> T3ModelOptionValue? {
         if let s = raw as? String {
             let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)

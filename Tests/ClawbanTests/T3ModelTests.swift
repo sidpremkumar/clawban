@@ -1,3 +1,4 @@
+import SQLite3
 import XCTest
 @testable import Clawban
 
@@ -351,5 +352,68 @@ final class T3ModelTests: XCTestCase {
         await chat.setModelSelection(failedTarget)
         XCTAssertEqual(chat.modelSelection, next)
         XCTAssertTrue(chat.error?.contains("rejected by server") == true)
+    }
+
+    func testStartThreadArgumentsIncludeModelAndOptions() {
+        let model = T3ModelChoice(provider: "antigravity", model: "gemini-4-neon")
+        let plain = T3Client.startThreadArguments(
+            projectID: "proj-1",
+            title: "[🦞 App] Fix bug",
+            baseBranch: "main",
+            branch: "clawban/fix-bug",
+            model: model
+        )
+        XCTAssertEqual(plain, [
+            "thread", "start", "--json",
+            "--title", "[🦞 App] Fix bug",
+            "--worktree", "main",
+            "--branch", "clawban/fix-bug",
+            "--provider", "antigravity",
+            "--model", "gemini-4-neon",
+            "proj-1", "-",
+        ])
+
+        let withOptions = T3Client.startThreadArguments(
+            projectID: "proj-1",
+            title: nil,
+            baseBranch: nil,
+            branch: nil,
+            model: model,
+            modelOptions: [
+                .init(id: "thought_level", value: .string("xhigh")),
+                .init(id: "fastMode", value: .bool(true)),
+                .init(id: "thinking", value: .bool(false)),
+            ]
+        )
+        XCTAssertEqual(withOptions, [
+            "thread", "start", "--json",
+            "--provider", "antigravity",
+            "--model", "gemini-4-neon",
+            "--option", "thought_level=xhigh",
+            "--option", "fastMode=true",
+            "--option", "thinking=false",
+            "proj-1", "-",
+        ])
+    }
+
+    func testProjectDefaultModelSelectionPreservesOptionsFromSQLite() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("claw-proj-default-\(UUID()).sqlite").path
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(path, &db), SQLITE_OK)
+        defer { sqlite3_close(db) }
+        let sql = """
+            CREATE TABLE projection_projects (project_id TEXT PRIMARY KEY, default_model_selection_json TEXT);
+            INSERT INTO projection_projects VALUES ('p-1', '{"instanceId":"claudeAgent","model":"claude-opus-5-5","options":[{"id":"effort","value":"high"}]}');
+            INSERT INTO projection_projects VALUES ('p-empty', NULL);
+            """
+        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+
+        let sel = try XCTUnwrap(T3Client.projectDefaultModelSelection(projectID: "p-1", dbPath: path))
+        XCTAssertEqual(sel.provider, "claudeAgent")
+        XCTAssertEqual(sel.model, "claude-opus-5-5")
+        XCTAssertEqual(sel.options, [.init(id: "effort", value: .string("high"))])
+        XCTAssertNil(T3Client.projectDefaultModelSelection(projectID: "p-empty", dbPath: path))
+        XCTAssertNil(T3Client.projectDefaultModelSelection(projectID: "p-missing", dbPath: path))
     }
 }

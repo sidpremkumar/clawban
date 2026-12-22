@@ -37,6 +37,9 @@ struct CardDetailView: View {
     @State private var startRuntimeOverride: AgentRuntimeKind? = nil
     @State private var prListExpanded = false
     @State private var showingBlockedRequest = false
+    @State private var t3Providers: [T3Provider] = []
+    @State private var t3ModelSelection: T3ThreadModelSelection?
+    @State private var defaultT3ModelSelection: T3ThreadModelSelection?
 
     static let width: CGFloat = 380
     static let expandedWidth: CGFloat = 480
@@ -145,6 +148,38 @@ struct CardDetailView: View {
             .frame(width: targetWidth)
             .animation(Theme.snappy, value: targetWidth)
             .onAppear { localRepos = LocalRepoDefaults.load() }
+            .onChange(of: cardID) { _, _ in
+                t3ModelSelection = nil
+                defaultT3ModelSelection = nil
+            }
+            .task(id: "\(cardID)|\(showingStartOptions)|\(AppStore.effectiveT3(card, board)?.projectID ?? "")") {
+                guard showingStartOptions, card.agent == nil else { return }
+                if t3Providers.isEmpty && !ClawbanApp.isTesting {
+                    if ClawbanApp.isDemo {
+                        let loaded = await Task.detached { T3Models.load() }.value
+                        t3Providers = loaded.isEmpty ? T3Models.demoProviders : loaded
+                    } else if T3Client.isInstalled {
+                        t3Providers = await Task.detached { T3Models.load() }.value
+                    }
+                }
+                if let configured = T3Client.configuredModel(for: .agent, board: board) {
+                    defaultT3ModelSelection = T3ThreadModelSelection(provider: configured.provider, model: configured.model)
+                    return
+                }
+                if ClawbanApp.isDemo {
+                    defaultT3ModelSelection = T3ThreadModelSelection(provider: "claudeAgent", model: "claude-opus-5-5",
+                                                                     options: [.init(id: "effort", value: .string("high"))])
+                    return
+                }
+                guard let projectID = AppStore.effectiveT3(card, board)?.projectID,
+                      !ClawbanApp.isTesting, T3Client.isInstalled else {
+                    defaultT3ModelSelection = nil
+                    return
+                }
+                let resolved = await Task.detached { await T3Client.resolveModelSelection(projectID: projectID) }.value
+                guard !Task.isCancelled else { return }
+                defaultT3ModelSelection = resolved
+            }
         } else {
             Color.clear.frame(width: 1, height: 1)
         }
@@ -748,7 +783,12 @@ struct CardDetailView: View {
                     Button {
                         if fromTicket, let ticket { startFromTicket(card.id, ticket) } else {
                             let extra = extraInstructions
-                            Task { await agents.startAgent(cardID: card.id, extraInstructions: extra, useWorktree: useWorktree) }
+                            let model = t3ModelSelection?.choice
+                            let options = t3ModelSelection?.options ?? []
+                            Task {
+                                await agents.startAgent(cardID: card.id, extraInstructions: extra,
+                                                        useWorktree: useWorktree, model: model, modelOptions: options)
+                            }
                         }
                     } label: {
                         Label("Start agent", systemImage: "play.fill").frame(maxWidth: .infinity)
@@ -767,6 +807,21 @@ struct CardDetailView: View {
                 }
             }
             if showingStartOptions {
+                if !t3Providers.isEmpty || (t3ModelSelection ?? defaultT3ModelSelection) != nil {
+                    HStack(spacing: 6) {
+                        Text("Model").dsFont(.meta).foregroundStyle(Theme.textDim)
+                        T3SessionModelControls(
+                            selection: t3ModelSelection ?? defaultT3ModelSelection,
+                            defaultSelection: defaultT3ModelSelection,
+                            providers: t3Providers,
+                            isOverridden: t3ModelSelection != nil,
+                            compact: true,
+                            onSelect: { t3ModelSelection = $0 },
+                            onResetToDefault: { t3ModelSelection = nil }
+                        )
+                        Spacer(minLength: 0)
+                    }
+                }
                 TextField("Extra instructions (optional)", text: $extraInstructions, axis: .vertical)
                     .lineLimit(1...4)
                     .panelField()
@@ -794,6 +849,8 @@ struct CardDetailView: View {
         }
         let extra = extraInstructions
         let worktree = useWorktree
+        let model = t3ModelSelection?.choice
+        let options = t3ModelSelection?.options ?? []
         fetchingTicket = true
         ticketError = nil
         Task {
@@ -801,7 +858,8 @@ struct CardDetailView: View {
                 let issue = try await client.issue(idOrIdentifier: ticket.issueID, comments: true)
                 fetchingTicket = false
                 await agents.startAgent(cardID: cardID, extraInstructions: extra, useWorktree: worktree,
-                                        promptOverride: AgentMonitor.ticketPrompt(issue, extra: extra, board: store.card(cardID).flatMap { store.board($0.boardID) }))
+                                        promptOverride: AgentMonitor.ticketPrompt(issue, extra: extra, board: store.card(cardID).flatMap { store.board($0.boardID) }),
+                                        model: model, modelOptions: options)
             } catch {
                 fetchingTicket = false
                 ticketError = "Couldn't fetch \(ticket.identifier): \(error.localizedDescription)"
