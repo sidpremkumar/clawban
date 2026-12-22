@@ -2,6 +2,7 @@ use std::fs::{self, File};
 use std::sync::Arc;
 
 use clawban_domain::agent_runtime::{SendRequest, StartIn, StartRequest};
+use clawban_domain::board::column::LinearStateKind;
 use clawban_domain::card::agent::{AgentStatus, RequestKind};
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::secrets::Redacted;
@@ -75,6 +76,8 @@ fn do_everything(out: &Outbound) -> Vec<bool> {
             &["a".to_owned()],
         )),
         told(out.write_linear(&Plan::default())),
+        told(out.save_milestone(&milestone())),
+        told(out.move_issue(&"i-1".into(), &state())),
         told(out.connect_to_t3()),
         told(out.let_go(&card)),
         told(out.regenerate_title(&"th-1".into())),
@@ -87,6 +90,22 @@ fn do_everything(out: &Outbound) -> Vec<bool> {
         in_thread(out, ThreadAct::CancelQueued(RunId::new("run-2"))),
         in_thread(out, set_model()),
     ]
+}
+
+fn milestone() -> MilestoneWrite {
+    MilestoneWrite {
+        to: MilestonePlace::NewIn("p".into()),
+        name: "Offline".to_owned(),
+        goal: String::new(),
+    }
+}
+
+fn state() -> LinearState {
+    LinearState {
+        id: "s-done".into(),
+        name: "Done".to_owned(),
+        kind: LinearStateKind::Completed,
+    }
 }
 
 fn in_thread(out: &Outbound, act: ThreadAct) -> bool {
@@ -136,7 +155,7 @@ fn secret(value: &str) -> Response {
 }
 
 /// Every way there is to act: each method of `Hands`, and for `change_thread` each [`ThreadAct`].
-const WAYS: usize = 21;
+const WAYS: usize = 23;
 
 #[test]
 fn a_dry_run_reaches_no_runtime_github_or_linear() {
@@ -156,7 +175,7 @@ fn with_leave_every_act_is_done() {
     let out = hands.live(Arc::new(FakeClock::at(T0)));
     assert_eq!(do_everything(&out), [true; WAYS]);
     assert_eq!(hands.take().len(), WAYS);
-    assert_eq!(out.summary(), "live, 21 sent");
+    assert_eq!(out.summary(), "live, 23 sent");
 }
 
 #[test]
