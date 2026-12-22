@@ -107,7 +107,11 @@ pub fn row_of(
         .key(key(id))
         .label(badges.said(board))
         .py(5.5)
-        .on_press(move |app: &mut AppState, tx: &mut Tx| app.run(Command::OpenBoard(id), tx))
+        .on_press(move |app: &mut AppState, tx: &mut Tx| {
+            if !app.is_board_mention(id, tx) {
+                app.run(Command::OpenBoard(id), tx);
+            }
+        })
         .on_key(move |app: &mut AppState, ev: &KeyEvent, tx| {
             let is_menu =
                 ev.key == Key::ContextMenu || (ev.key == Key::Function(10) && ev.mods.shift);
