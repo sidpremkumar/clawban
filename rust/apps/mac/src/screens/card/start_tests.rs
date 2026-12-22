@@ -7,7 +7,7 @@ use clawban_domain::ids::CardId;
 use clawban_engine::command::SettingsCommand;
 use clawban_engine::ports::fakes::{FakeLookups, SampleLinear};
 use clawban_store::settings::local_repos::LocalRepo;
-use rune::{Key, PopupEntry};
+use rune::{Key, PopupEntry, TextEdit};
 
 use super::hands::{BROKEN_KEYS, live_rig, live_rig_with, with_broken_keys};
 use super::parts::key;
@@ -251,7 +251,7 @@ fn a_folder_dialog_that_fails_says_so_only_on_the_card_that_asked() {
     rig.update(|app, tx| {
         app.pick_card_folder(first, tx);
         let other = scenes::open(app, IDLE).unwrap();
-        *app.card_draft(other, Draft::Notes) = rune::TextEdit::new("Half a thought");
+        *app.card_draft(other, Draft::Notes) = TextEdit::new("Half a thought");
         second = Some(other);
     });
     let second = second.unwrap();
@@ -263,4 +263,34 @@ fn a_folder_dialog_that_fails_says_so_only_on_the_card_that_asked() {
     rig.update(move |app, tx| app.pick_card_folder(first, tx));
     let panel = rig.app().card_panel(first).unwrap();
     assert!(panel.start.repo_error.is_some());
+}
+
+#[test]
+fn a_cards_words_are_a_draft_until_they_are_saved_or_its_agent_starts() {
+    let mut rig = Rig::new();
+    let card = |rig: &Rig, has_agent| {
+        let view = rig.app().view().unwrap();
+        let mut cards = view.all_cards().iter();
+        let found = cards.find(|card| card.agent.is_some() == has_agent);
+        found.unwrap().clone()
+    };
+    let idle = card(&rig, false);
+    rig.update(|app, _| app.card = Some(idle.id));
+    rig.update(|app, _| {
+        app.card_draft(idle.id, Draft::Notes);
+    });
+    assert!(!rig.app().has_open_draft(), "nothing is changed yet");
+    rig.update(|app, _| *app.card_draft(idle.id, Draft::Notes) = TextEdit::new("Half a thought"));
+    assert!(rig.app().has_open_draft());
+    rig.update(|app, tx| app.end_card_draft(idle.id, Draft::Notes, tx));
+    assert!(!rig.app().has_open_draft(), "it is saved");
+    rig.update(|app, _| app.card_panel_mut(idle.id).start.extra = TextEdit::new("Half a thought"));
+    assert!(rig.app().has_open_draft(), "extra instructions");
+
+    let started = card(&rig, true);
+    rig.update(|app, _| {
+        app.card = Some(started.id);
+        app.card_panel_mut(started.id).start.extra = TextEdit::new("Half a thought");
+    });
+    assert!(!rig.app().has_open_draft(), "its agent has them");
 }

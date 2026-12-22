@@ -42,6 +42,7 @@ use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
 pub const SCREEN: Screen = Screen {
+    has_draft: AppState::has_card_draft,
     scenes: scenes::ALL,
     ..Screen::new(Route::Card, ("card", "Card"), view)
 };

@@ -18,6 +18,7 @@ use rune::{
 };
 
 use super::command::Command;
+use super::drafts::is_typed;
 use super::sidebar::symbol;
 use super::state::AppState;
 use super::views::ring;
@@ -50,6 +51,12 @@ impl Default for QuickAdd {
             title: TextEdit::new(""),
             added: None,
         }
+    }
+}
+
+impl QuickAdd {
+    pub fn has_draft(&self) -> bool {
+        self.shown != Shown::No && is_typed(&self.title)
     }
 }
 

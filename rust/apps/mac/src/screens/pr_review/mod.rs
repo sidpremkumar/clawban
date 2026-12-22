@@ -57,10 +57,7 @@ pub const SCREEN: Screen = Screen {
         }
     },
     poll: AppState::poll_reviews,
-    has_draft: |app| {
-        let sheet = app.reviews().and_then(|reviews| reviews.sheet.as_ref());
-        sheet.is_some_and(sheets::Sheet::has_draft)
-    },
+    has_draft: |app| app.reviews().is_some_and(state::Reviews::has_draft),
     scenes: scenes::ALL,
     ..Screen::new(Route::PrReview, ("pr_review", "PR review"), view)
 };

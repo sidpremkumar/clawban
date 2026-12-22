@@ -41,6 +41,7 @@ pub const SCREEN: Screen = Screen {
         app.settle_bridge();
         app.read_open_requests(tx);
     },
+    has_draft: |app| app.bridge().is_some_and(Bridge::has_draft),
     scenes: scenes::ALL,
     ..Screen::new(Route::Bridge, ("bridge", "The Bridge"), view)
 };

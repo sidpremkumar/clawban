@@ -793,3 +793,29 @@ fn the_sheet_opens_within_its_budget() {
     }
     panic!("no opening kept to {BUDGET:?}: {took:?}");
 }
+
+/// A dialog that ends when the sheet is open for another board says nothing there.
+#[test]
+fn a_dialog_that_fails_says_so_only_in_the_sheet_that_asked() {
+    let asks: [fn(&mut AppState, &mut Tx); 2] = [agents::pick_repo, general::choose_picture];
+    for ask in asks {
+        for is_reopened in [false, true] {
+            let mut rig = Rig::new();
+            open_board(&mut rig, "Chores");
+            let trailhead = rig.board("Trailhead");
+            // While one dialog is open, asking for another fails.
+            rig.update(ask);
+            rig.update(|app, tx| {
+                ask(app, tx);
+                if is_reopened {
+                    let asked = state(app).ask();
+                    let other = fresh(app, Some(About::Board(trailhead)), asked);
+                    *state(app) = other;
+                }
+            });
+            let sheet = sheet(&rig);
+            let says_so = sheet.repo_error.is_some() || sheet.pictures.error.is_some();
+            assert_eq!(says_so, !is_reopened);
+        }
+    }
+}

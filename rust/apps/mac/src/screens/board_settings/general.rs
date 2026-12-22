@@ -222,7 +222,7 @@ fn picture_field(sheet: &Sheet<'_>) -> El {
         .build(theme);
     let choose = Button::secondary("Choose Image…")
         .key("choose-picture")
-        .on_press(|_: &mut AppState, tx| choose_picture(tx))
+        .on_press(choose_picture)
         .build(theme);
     let words = pictures.error.as_ref().map_or_else(
         || {
@@ -246,18 +246,24 @@ fn picture_field(sheet: &Sheet<'_>) -> El {
         .child(words)
 }
 
-fn choose_picture(tx: &mut Tx) {
+/// The sheet can be gone, or open for another board, before the dialog is.
+pub(super) fn choose_picture(app: &mut AppState, tx: &mut Tx) {
+    let opened = state(app).ask();
     let kinds = ["png", "jpg", "jpeg", "gif", "webp"];
     let options = FileDialogOptions {
         title: "Choose an image for the board".to_owned(),
         filters: vec![("Images".to_owned(), kinds.map(str::to_owned).to_vec())],
         ..FileDialogOptions::default()
     };
-    tx.open_file(options, |app: &mut AppState, answer, tx| match answer {
-        Ok(Some(file)) => read_picture(app, file, tx),
-        Ok(None) => {}
-        Err(why) => state(app).pictures.error = Some(Refused::because(why)),
-    });
+    tx.open_file(
+        options,
+        move |app: &mut AppState, answer, tx| match answer {
+            _ if !state(app).is_current(opened) => {}
+            Ok(Some(file)) => read_picture(app, file, tx),
+            Ok(None) => {}
+            Err(why) => state(app).pictures.error = Some(Refused::because(why)),
+        },
+    );
 }
 
 pub(super) fn read_picture(app: &mut AppState, file: PathBuf, tx: &mut Tx) {
