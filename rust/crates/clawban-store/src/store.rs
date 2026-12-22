@@ -1,6 +1,8 @@
 //! The open workspace: hands out snapshots, takes changes, and saves them a moment later on its own thread.
 
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::any::Any;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -17,6 +19,21 @@ use crate::workspace::file::{self, LoadError, SaveError};
 pub const SAVE_DELAY: Duration = Duration::from_millis(300);
 /// Under constant change, a save happens after this many delays anyway.
 const MAX_DELAYS: u32 = 10;
+
+/// Writes a workspace into a data folder, as [`file::save`] does.
+pub type Save = fn(&DataRoot, &Workspace) -> Result<(), SaveError>;
+
+type Hear = Box<dyn Fn(&(dyn Any + Send)) + Send + Sync>;
+
+/// Who hears what a save that panicked said.
+#[derive(Default)]
+struct Listener(OnceLock<Hear>);
+
+impl std::fmt::Debug for Listener {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Listener").finish_non_exhaustive()
+    }
+}
 
 /// Why a store can't be opened.
 #[derive(Debug, thiserror::Error)]
@@ -58,6 +75,8 @@ struct Shared {
     /// The newest generation on disk. Held while writing: whoever gets it reads the newest workspace, so an older one
     /// never lands on top of a newer one.
     written: Mutex<u64>,
+    save: Save,
+    on_panic: Listener,
 }
 
 #[derive(Debug)]
@@ -66,19 +85,23 @@ struct State {
     /// Goes up with every change.
     generation: u64,
     last_error: Option<String>,
+    /// The last save panicked.
+    has_panicked: bool,
     closing: bool,
 }
 
 impl Store {
     /// Opens the workspace in the locked folder.
     pub fn open(locked: LockedRoot, clock: &dyn Clock) -> Result<(Self, Found), OpenError> {
-        Self::open_with_delay(locked, clock, SAVE_DELAY)
+        Self::open_with(locked, clock, SAVE_DELAY, file::save)
     }
 
-    fn open_with_delay(
+    /// Like [`Store::open`], and `save` writes the workspace after `delay`. For tests.
+    pub fn open_with(
         locked: LockedRoot,
         clock: &dyn Clock,
         delay: Duration,
+        save: Save,
     ) -> Result<(Self, Found), OpenError> {
         let context = Context::new(Timestamp::from(clock.now()), Seed::random()?);
         let (workspace, found) = match file::load(locked.root(), context)? {
@@ -94,10 +117,13 @@ impl Store {
                 workspace: Arc::new(workspace),
                 generation: 0,
                 last_error: None,
+                has_panicked: false,
                 closing: false,
             }),
             changed: Condvar::new(),
             written: Mutex::new(0),
+            save,
+            on_panic: Listener::default(),
         });
         let for_writer = Arc::clone(&shared);
         let writer = std::thread::Builder::new()
@@ -151,6 +177,16 @@ impl Store {
     pub fn last_error(&self) -> Option<String> {
         self.shared.state().last_error.clone()
     }
+
+    /// Whether the last save panicked. The next change tries again, and so does closing the store.
+    pub fn has_panicked(&self) -> bool {
+        self.shared.state().has_panicked
+    }
+
+    /// `hear` gets what a save that panics says, on the thread that saved. Only the first one given is kept.
+    pub fn on_panic(&self, hear: impl Fn(&(dyn Any + Send)) + Send + Sync + 'static) {
+        let _ = self.shared.on_panic.0.set(Box::new(hear));
+    }
 }
 
 impl Drop for Store {
@@ -199,7 +235,8 @@ impl Shared {
         }
     }
 
-    /// Writes the newest workspace, unless it is on disk already.
+    /// Writes the newest workspace, unless it is on disk already. A save that panics is one that failed: the file is
+    /// replaced as a whole or not at all, and the generation stays unwritten, so the next save writes it.
     fn write(&self) -> Result<(), SaveError> {
         let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
         let state = self.state();
@@ -208,8 +245,17 @@ impl Shared {
         if generation == *written {
             return Ok(());
         }
-        let result = file::save(&self.root, &workspace);
+        // It only reads the workspace, which nobody changes any more.
+        let saved = catch_unwind(AssertUnwindSafe(|| (self.save)(&self.root, &workspace)));
+        let (result, panic) = match saved {
+            Ok(result) => (result, None),
+            Err(panic) => (Err(SaveError::Panicked), Some(panic)),
+        };
+        if let (Some(panic), Some(hear)) = (&panic, self.on_panic.0.get()) {
+            hear(&**panic);
+        }
         let mut state = self.state();
+        state.has_panicked = panic.is_some();
         match &result {
             Ok(()) => {
                 *written = generation;
@@ -241,7 +287,19 @@ mod tests {
 
     fn open(root: &DataRoot, delay: Duration) -> (Store, Found) {
         let locked = LockedRoot::acquire(root.clone()).unwrap();
-        Store::open_with_delay(locked, &SystemClock, delay).unwrap()
+        Store::open_with(locked, &SystemClock, delay, file::save).unwrap()
+    }
+
+    /// Panics over one board, and saves any other number of them.
+    fn no_single_board(root: &DataRoot, workspace: &Workspace) -> Result<(), SaveError> {
+        assert!(workspace.boards.len() != 1, "one board");
+        file::save(root, workspace)
+    }
+
+    fn open_panicky(root: &DataRoot, delay: Duration) -> Store {
+        let locked = LockedRoot::acquire(root.clone()).unwrap();
+        let store = Store::open_with(locked, &SystemClock, delay, no_single_board);
+        store.unwrap().0
     }
 
     fn add(store: &Store, n: u8) {
@@ -381,6 +439,46 @@ mod tests {
         store.save_now().unwrap();
         assert_eq!(store.last_error(), None);
         assert_eq!(on_disk(&root), 1);
+    }
+
+    #[test]
+    fn a_save_that_panics_is_told_to_its_caller_and_the_next_one_reaches_the_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = root(&dir);
+        let store = open_panicky(&root, NEVER);
+        store.save_now().unwrap();
+        add(&store, 1);
+        for _ in 0..2 {
+            assert!(matches!(store.save_now(), Err(SaveError::Panicked)));
+            assert!(store.has_panicked() && store.last_error().is_some());
+            assert!(!root.workspace().exists(), "nothing half written");
+        }
+        add(&store, 2);
+        store.save_now().unwrap();
+        assert!(!store.has_panicked() && store.last_error().is_none());
+        assert_eq!(on_disk(&root), 2);
+    }
+
+    #[test]
+    fn the_thread_that_saves_goes_on_after_a_panic() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = root(&dir);
+        let store = open_panicky(&root, Duration::ZERO);
+        let (tell, told) = std::sync::mpsc::channel();
+        store.on_panic(move |panic| {
+            let thread = std::thread::current().name().map(str::to_owned);
+            let why = panic.downcast_ref::<&str>().copied();
+            tell.send((thread, why.map(str::to_owned))).unwrap();
+        });
+        add(&store, 1);
+        let (thread, why) = told.recv().unwrap();
+        assert_eq!(thread.as_deref(), Some("clawban-store"));
+        assert_eq!(why.as_deref(), Some("one board"));
+        // Nobody asks for this one to be saved, nor closes the store.
+        add(&store, 2);
+        while on_disk(&root) != 2 {
+            std::thread::yield_now();
+        }
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Follows T3 Code's theme. What it looks like is the kit's to work out.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use clawban_integrations::theme_sync::{self, Paths, T3Theme, Watch};
@@ -13,6 +14,7 @@ pub struct Follower {
     engine: Engine,
     source: Option<(Paths, Mutex<Watch>)>,
     theme: Mutex<Option<Arc<T3Theme>>>,
+    has_looked: AtomicBool,
     /// The theme the user made in T3 Code and picked in Clawban, if they did. Kept while its file is being replaced.
     own: Mutex<Option<String>>,
 }
@@ -24,6 +26,7 @@ impl Follower {
             engine,
             source: paths.map(|paths| (paths.clone(), Mutex::new(Watch::new(paths)))),
             theme: Mutex::default(),
+            has_looked: AtomicBool::new(false),
             own: Mutex::default(),
         }
     }
@@ -32,6 +35,11 @@ impl Follower {
     pub fn theme(&self) -> Option<Arc<T3Theme>> {
         let theme = self.theme.lock().unwrap_or_else(PoisonError::into_inner);
         theme.clone()
+    }
+
+    /// It looked, and there is no sign of T3 Code. Not so while it hasn't looked yet.
+    pub fn is_missing(&self) -> bool {
+        self.has_looked.load(Ordering::Acquire) && self.theme().is_none()
     }
 
     /// [`Self::refresh`], unless Clawban shows a theme of its own. The first time it reads either way, to know which
@@ -55,7 +63,7 @@ impl Follower {
     }
 
     /// Looks whether the files changed, and if so reads a copy of them. Says [`Change::ThemeChanged`] when the theme is
-    /// another one.
+    /// another one, and when the first look finds none.
     pub fn refresh(&self) {
         let Some((paths, watch)) = &self.source else {
             return;
@@ -66,7 +74,8 @@ impl Follower {
         }
         let read = theme_sync::read(paths).map(Arc::new);
         let mut theme = self.theme.lock().unwrap_or_else(PoisonError::into_inner);
-        if *theme != read {
+        let is_first = !self.has_looked.swap(true, Ordering::AcqRel);
+        if *theme != read || (is_first && read.is_none()) {
             *theme = read;
             drop(theme);
             self.engine.announce(Change::ThemeChanged);
@@ -108,9 +117,13 @@ mod tests {
             );
             (id, heard.len())
         };
+        assert!(!follower.is_missing(), "it hasn't looked");
+        assert_eq!(look(), (None, 1));
+        assert!(follower.is_missing());
         assert_eq!(look(), (None, 0));
         pick("iris");
         assert_eq!(look(), (Some("iris".to_owned()), 1));
+        assert!(!follower.is_missing());
         assert_eq!(look(), (Some("iris".to_owned()), 0));
 
         let follow = |theme: &str| {
