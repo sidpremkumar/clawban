@@ -2,7 +2,7 @@
 
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::card::Card;
-use clawban_domain::ids::{BoardId, CardId};
+use clawban_domain::ids::{BoardId, CardId, ThreadId};
 use clawban_domain::pr::ids::PrId;
 use clawban_domain::search::mentions;
 use clawban_engine::command::{PanelEdit, UiCommand};
@@ -111,14 +111,19 @@ impl AppState {
         let Some(board) = self.selected else { return };
         let edit = PanelEdit::ComposerForMention;
         self.apply(UiCommand::Panel { board, edit }, tx);
-        let Some(on) = subject::on_show(self) else {
-            return;
-        };
-        let chat = self.chats_mut().chat(on.thread());
+        if let Some(on) = subject::on_show(self) {
+            self.write_in_chat(on.thread(), reference, tx);
+        }
+    }
+
+    /// Puts words in the message to `thread`, as [`Self::mention_in_chat`] does, and the keyboard in its box once that is
+    /// on show.
+    pub fn write_in_chat(&mut self, thread: &ThreadId, words: &str, tx: &mut Tx) {
+        let chat = self.chats_mut().chat(thread);
         // A form may stand in the box's place: the message is what the user writes now.
         chat.aside = chat.form.as_ref().map(|(id, _)| id.clone());
         let caret = chat.draft.caret();
-        let (text, end) = mentions::insert(&chat.draft.markdown(), Some(caret), reference);
+        let (text, end) = mentions::insert(&chat.draft.markdown(), Some(caret), words);
         chat.draft.insert(&text[caret..end]);
         chat.picker = super::chat::Picker::default();
         tx.focus_when_shown(FIELD, false);

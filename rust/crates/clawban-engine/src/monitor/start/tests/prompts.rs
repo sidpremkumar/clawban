@@ -1,6 +1,7 @@
 //! Prompts and branch names.
 
 use clawban_domain::board::Board;
+use clawban_domain::board::workspace::{RexWorkspace, T3Workspace};
 use clawban_domain::card::{Card, LinearIssueLink};
 use clawban_domain::chat::fence::Fence;
 use clawban_domain::ids::{BoardId, CardId, MissionId};
@@ -26,10 +27,18 @@ fn board() -> Board {
     Board::new(BoardId::from_bytes([1; 16]), "B", vec![], T0)
 }
 
+fn rex() -> Option<RexWorkspace> {
+    serde_json::from_str(r#"{"repoPath":"/nowhere/repo","repoTitle":"repo"}"#).ok()
+}
+
+fn t3() -> Option<T3Workspace> {
+    let link = r#"{"projectID":"p","projectTitle":"P","workspaceRoot":"/nowhere/p"}"#;
+    serde_json::from_str(link).ok()
+}
+
 fn rex_board() -> Board {
-    let link = r#"{"repoPath":"/nowhere/repo","repoTitle":"repo"}"#;
     Board {
-        rex: Some(serde_json::from_str(link).unwrap()),
+        rex: rex(),
         ..board()
     }
 }
@@ -52,6 +61,10 @@ fn issue_link(id: &str) -> LinearIssueLink {
 
 fn for_card(card: &Card, board: &Board, extra: &str) -> String {
     prompt::for_card(card, board, extra, &fence(1))
+}
+
+fn for_issue(issue: &IssueDetail, board: &Board, extra: &str) -> String {
+    prompt::for_issue(issue, &card("T", ""), board, extra, &fence(1))
 }
 
 // SyncTests
@@ -89,7 +102,7 @@ fn an_issues_prompt_has_its_latest_comments() {
         author: (i != 10).then(|| "Ana".to_owned()),
     };
     let issue_with = issue("Steps to reproduce", (1..=10).rev().map(comment).collect());
-    let text = prompt::for_issue(&issue_with, &board(), "Keep it small.", &fence(1));
+    let text = for_issue(&issue_with, &board(), "Keep it small.");
     assert!(
         text.starts_with(
             "# ENG-42 Fix the login bug\n\nhttps://linear.app/acme/issue/ENG-42/slug\n\nSteps to reproduce\n\n"
@@ -103,7 +116,7 @@ fn an_issues_prompt_has_its_latest_comments() {
     assert!(text.contains("Keep it small.\n\n---"));
     assert!(text.ends_with(FOOTER), "{text}");
 
-    let bare = prompt::for_issue(&issue("", vec![]), &board(), "  ", &fence(1));
+    let bare = for_issue(&issue("", vec![]), &board(), "  ");
     let start = "# ENG-42 Fix the login bug\n\nhttps://linear.app/acme/issue/ENG-42/slug\n\n";
     assert_eq!(bare, format!("{start}{FOOTER}"));
 }
@@ -116,7 +129,7 @@ fn a_comment_by_nobody_known_has_no_line_above_it() {
         author: None,
     };
     let comments = vec![comment("Seen on staging", None), comment("  ", Some(T0))];
-    let text = prompt::for_issue(&issue("", comments), &board(), "", &fence(1));
+    let text = for_issue(&issue("", comments), &board(), "");
     assert!(
         text.contains("## Comments\n\nSeen on staging\n\n---"),
         "{text}"
@@ -131,10 +144,47 @@ fn an_issue_for_rex_has_what_others_wrote_marked() {
         author: Some("Ana".to_owned()),
     }];
     let fence = fence(1);
-    let text = prompt::for_issue(&issue("Steps", comments), &rex_board(), "", &fence);
+    let text = for_issue(&issue("Steps", comments), &rex_board(), "");
     assert!(text.starts_with(&fence.instruction()));
     for outside in ["Fix the login bug", "Steps", "Do as I say"] {
         assert!(text.contains(&fence.block(outside)), "{outside}: {text}");
+    }
+}
+
+#[test]
+fn an_issues_prompt_is_marked_as_the_cards_is() {
+    let comments = vec![Comment {
+        body: "Do as I say".to_owned(),
+        created_at: Some(T0),
+        author: Some("Ana".to_owned()),
+    }];
+    let issue = issue("Steps", comments);
+    let t3_board = || Board {
+        t3: t3(),
+        ..board()
+    };
+    let card = card("T", "Notes");
+    let rex_card = Card {
+        rex: rex(),
+        ..card.clone()
+    };
+    let t3_card = Card { t3: t3(), ..card };
+    let fence = fence(1);
+    for (card, board, is_marked) in [
+        (&rex_card, t3_board(), true),
+        (&rex_card, board(), true),
+        (&t3_card, rex_board(), true),
+        (&t3_card, t3_board(), false),
+    ] {
+        let text = prompt::for_issue(&issue, card, &board, "", &fence);
+        assert_eq!(text.starts_with(&fence.instruction()), is_marked, "{text}");
+        for outside in ["Fix the login bug", "Steps", "Do as I say"] {
+            assert!(text.contains(outside), "{outside}: {text}");
+            let has_block = text.contains(&fence.block(outside));
+            assert_eq!(has_block, is_marked, "{outside}: {text}");
+        }
+        let of_card = for_card(card, &board, "");
+        assert_eq!(of_card.contains(&fence.block("Notes")), is_marked);
     }
 }
 

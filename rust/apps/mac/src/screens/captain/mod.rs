@@ -8,7 +8,6 @@ pub mod conversation;
 mod debug;
 mod demo;
 mod empty;
-mod gate;
 mod header;
 mod link_copy;
 mod links;

@@ -1,6 +1,7 @@
 //! The chat in the whole app, on the demo's boards.
 
 mod panels;
+mod review;
 
 use std::time::Duration;
 
@@ -18,6 +19,7 @@ use super::source::{Batch, Facts, Lines, Read};
 use super::subject::{self, Who};
 use super::thread::Line;
 use super::{demo, scenes};
+use crate::screens::bridge::outside;
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
 use crate::testing::Rig;
@@ -409,7 +411,7 @@ fn each_kind_of_request_is_answered_by_keyboard_and_not_sent() {
 
 #[test]
 fn a_captain_starts_a_minion_starts_and_a_lost_chat_starts_again_only_when_live() {
-    let mut rig = Rig::new();
+    let mut rig = outside::rig();
     let empty = rig.board("Chores");
     rig.update(|app, tx| app.start_crew(empty, tx));
     // Nowhere to work: this is no dry run's business.

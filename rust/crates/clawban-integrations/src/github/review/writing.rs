@@ -233,8 +233,5 @@ fn mutate(client: &Client, query: &str, vars: &[Var<'_>]) -> Result<(), GhError>
 }
 
 fn send(client: &Client, method: &str, path: &str, body: &impl Serialize) -> Result<(), GhError> {
-    let body = serde_json::to_vec(body).map_err(|e| GhError::Failed(e.to_string()))?;
-    // The text goes through stdin, so it isn't in the process list.
-    let invocation = gh(["api", "-X", method, path, "--input", "-"]).stdin(body);
-    client.success(invocation.timeout(TIMEOUT)).map(drop)
+    client.write(method, path, body, TIMEOUT).map(drop)
 }
