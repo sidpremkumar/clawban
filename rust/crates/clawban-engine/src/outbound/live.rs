@@ -14,18 +14,10 @@ use rustix::fs::{FlockOperation, Mode, OFlags, flock};
 use rustix::io::Errno;
 use rustix::process::{Pid, test_kill_process};
 
+pub use clawban_store::workspace::Origin;
+
 /// The shipped app's bundle id.
 const BUNDLE_ID: &[u8] = b"com.sidpremkumar.clawban";
-
-/// Where the open workspace came from.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Origin {
-    /// Made here.
-    #[default]
-    Own,
-    /// Copied from the shipped app's data folder.
-    ImportedFromReal,
-}
 
 /// Why nothing may be sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

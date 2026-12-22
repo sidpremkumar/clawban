@@ -7,7 +7,7 @@ use std::sync::Arc;
 use clawban_domain::secrets::SecretKey;
 use clawban_domain::time::{Clock, SystemClock, Timestamp};
 use clawban_engine::engine::{Engine, StartError};
-use clawban_engine::outbound::live::{self, InstalledApp, LiveRefused, Permit, ShippedApp};
+use clawban_engine::outbound::live::{InstalledApp, LiveRefused, Permit, ShippedApp};
 use clawban_engine::ports::fakes::Fakes;
 use clawban_engine::services::{Config, StartServicesError};
 use clawban_integrations::process::SystemRunner;
@@ -197,10 +197,6 @@ impl Place {
     /// Leave to act on agents, which imported boards don't get while the installed app watches the same ones. The boards
     /// open either way, and the user is told why.
     fn permit(&self, origin: Origin) -> Result<Permit, LiveRefused> {
-        let origin = match origin {
-            Origin::Own => live::Origin::Own,
-            Origin::ImportedFromReal => live::Origin::ImportedFromReal,
-        };
         Permit::ask(Arc::new(move || origin), Arc::clone(&self.shipped))
     }
 
