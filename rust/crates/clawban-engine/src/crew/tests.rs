@@ -1,0 +1,421 @@
+use clawban_domain::agent_runtime::RuntimeError;
+use clawban_domain::board::Board;
+use clawban_domain::ids::BoardId;
+use clawban_domain::mission::mates::MateBrief;
+use clawban_domain::mission::model::Mission;
+
+use super::*;
+use crate::command::{BoardCommand, BoardField, CanvasCommand, SettingsCommand};
+use crate::outbound::fakes::FakeHands;
+use crate::outbound::{Answer, Outbound};
+use crate::testing::{Rig, T0, link, pane};
+
+fn prompt(rig: &Rig, board: BoardId, seat: Seat) -> String {
+    let view = rig.view();
+    let place = Place::find(&view, board, seat).unwrap();
+    place.prompt(&rig.engine, &view, MateBrief::Planning)
+}
+
+/// The captain's prompt alone, the captain's beside a minion, and the minion's.
+fn prompts(rig: &Rig, board: BoardId) -> [String; 3] {
+    let solo = prompt(rig, board, Seat::Captain);
+    rig.set_minion(board, "minion-1");
+    [
+        solo,
+        prompt(rig, board, Seat::Captain),
+        prompt(rig, board, Seat::Minion),
+    ]
+}
+
+#[track_caller]
+fn has(text: &str, phrases: &[&str]) {
+    for phrase in phrases {
+        assert!(text.contains(phrase), "missing: {phrase}");
+    }
+}
+
+#[test]
+fn every_prompt_is_filled_in_completely() {
+    for is_rex in [false, true] {
+        let rig = Rig::new();
+        let board = rig.personal("Kitchen");
+        if is_rex {
+            rig.use_rex(board);
+        }
+        let mission = rig.propose(board, "New oven");
+        let mut all = prompts(&rig, board).to_vec();
+        all.push(prompt(&rig, board, Seat::MissionMate(mission)));
+        let view = rig.view();
+        let place = Place::find(&view, board, Seat::MissionMate(mission)).unwrap();
+        all.push(place.prompt(&rig.engine, &view, MateBrief::Handoff));
+        for prompt in all {
+            assert!(!prompt.contains("{{"), "{prompt}");
+            has(&prompt, &["Kitchen", &board.to_string()]);
+        }
+    }
+}
+
+// MateMinionTests
+
+#[test]
+fn each_role_is_told_what_it_is() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let [solo, captain, minion] = prompts(&rig, board);
+    has(&solo, &["Work like the user's minion"]);
+    assert!(!solo.contains("You and your minion"));
+    has(&captain, &["You and your minion", "clawban_tell_minion"]);
+    has(
+        &minion,
+        &[
+            "You and the captain",
+            "Run the board.",
+            "`clawban_notify_user` is refused for you",
+            "[Clawban]",
+        ],
+    );
+    assert!(!minion.contains("**Ask when you're not sure.**"));
+}
+
+#[test]
+fn captains_ask_with_a_picker_and_the_minion_never_does() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let [solo, captain, minion] = prompts(&rig, board);
+    has(
+        &solo,
+        &["`AskUserQuestion`", "don't add an \"Other\" option"],
+    );
+    assert!(!solo.contains("put the options and the one you would pick in the message"));
+    for prompt in [&solo, &captain] {
+        has(prompt, &["Ask with options to pick from"]);
+    }
+    assert!(!minion.contains("Ask with options to pick from"));
+}
+
+#[test]
+fn captains_brief_the_user_before_a_question() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let [solo, captain, minion] = prompts(&rig, board);
+    for prompt in [&solo, &captain] {
+        has(
+            prompt,
+            &[
+                "switching in cold",
+                "what it's about",
+                "what happened",
+                "what's at stake",
+                "your pick and why",
+                "what's waiting",
+                "Inbox item from the minion",
+            ],
+        );
+    }
+    has(&captain, &["short decision brief first"]);
+    assert!(!minion.contains("Brief the user before every decision question"));
+}
+
+#[test]
+fn captains_put_an_agents_question_to_the_user_and_the_minion_leaves_it_to_them() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let [solo, captain, minion] = prompts(&rig, board);
+    has(&solo, &["`clawban_answer_agent` {card, answers}"]);
+    assert!(!solo.contains("the user answers it themselves in T3"));
+    has(
+        &captain,
+        &[
+            "`clawban_answer_agent` {card, answers}",
+            "The `[Clawban]` events you do get are a card's agent asking",
+        ],
+    );
+    has(&minion, &["Clawban sends it to the captain"]);
+    assert!(!minion.contains("Agents' questions go through you"));
+    assert!(!minion.contains("the user answers it in T3 themselves"));
+}
+
+#[test]
+fn whoever_talks_to_the_user_draws_long_answers() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let [solo, captain, minion] = prompts(&rig, board);
+    has(&solo, &["`html_render`"]);
+    has(&captain, &["`html_render`"]);
+    assert!(!minion.contains("`html_render`"));
+}
+
+// MateAskedRepliesTests
+
+#[test]
+fn both_know_who_an_agents_answer_goes_to() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let [_, captain, minion] = prompts(&rig, board);
+    has(
+        &captain,
+        &["Answers to what you ask agents come back to you"],
+    );
+    has(
+        &minion,
+        &["Clawban gives the captain that agent's answer too"],
+    );
+}
+
+// BoardSignalsTests
+
+#[test]
+fn only_who_gets_the_boards_events_is_told_of_them() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let signals = "Clawban also tells you when a PR is approved, gets changes requested";
+    let [solo, captain, minion] = prompts(&rig, board);
+    has(&solo, &[signals]);
+    has(&minion, &[signals]);
+    assert!(!captain.contains(signals));
+}
+
+// MateInstructionsTests, MateCanvasTests, CanvasTidyTests, BoardMainCanvasTests
+
+#[test]
+fn a_captain_asks_when_unsure() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let prompt = prompt(&rig, board, Seat::Captain);
+    has(
+        &prompt,
+        &[
+            "Work like the user's minion",
+            "Ask when you're not sure",
+            "`clawban_notify_user` with kind `question`",
+            "turns green and ready for review",
+        ],
+    );
+    assert!(!prompt.contains("Do not change anything until the user asks"));
+}
+
+#[test]
+fn a_captain_speaks_through_its_canvases_and_tidies_them() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    has(
+        &prompt(&rig, board, Seat::Captain),
+        &[
+            "Speak through the canvas",
+            "clawban_canvas_publish",
+            "Tidy your canvases",
+            "sits beside the chat",
+        ],
+    );
+}
+
+// BoardCanvasLinkTests
+
+#[test]
+fn linked_canvases_are_named() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let address = "https://studio.vitalize.build/c/c9";
+    assert!(!prompt(&rig, board, Seat::Captain).contains(address));
+    rig.run(CanvasCommand::Link {
+        board,
+        canvas: "c9".into(),
+        title: Some("Tracker".to_owned()),
+    });
+    has(&prompt(&rig, board, Seat::Captain), &[address, "Tracker"]);
+}
+
+#[test]
+fn a_linear_board_is_told_what_syncs_and_which_labels_it_gets() {
+    let rig = Rig::new();
+    let board = rig.linear("Eng", "ENG", None);
+    let labels = vec!["agent".to_owned(), "ui".to_owned()];
+    rig.run(BoardCommand::Edit(board, BoardField::PrLabels(labels)));
+    let name = link("ENG", None).team_name;
+    has(
+        &prompt(&rig, board, Seat::Captain),
+        &[
+            &format!("mirrors Linear ({name}, team ENG)"),
+            "the GitHub labels `agent`, `ui` to every PR",
+        ],
+    );
+    let local = rig.personal("Home");
+    has(
+        &prompt(&rig, local, Seat::Captain),
+        &["not synced to Linear"],
+    );
+}
+
+// MissionTests
+
+#[test]
+fn the_chosen_number_of_stages_at_once_is_said_everywhere() {
+    let rig = Rig::new();
+    let board = rig.personal("B");
+    let mut missions = rig.engine.settings().missions;
+    missions.max_parallel_stages = 7;
+    rig.run(SettingsCommand::Missions(Box::new(missions)));
+    let prompt = prompt(&rig, board, Seat::Captain);
+    has(
+        &prompt,
+        &[
+            "can run up to 7 in parallel",
+            "dispatching up to 7 ready",
+            "start up to 7 ready stages",
+            "(up to cap 7)",
+        ],
+    );
+    assert!(!prompt.contains("up to 2"));
+}
+
+#[test]
+fn the_users_instructions_come_last() {
+    let mut board = Board::new(BoardId::from_bytes([1; 16]), "B", vec![], T0);
+    assert_eq!(prompts::instructions_text("  \n", &board), None);
+    board.captain_instructions = Some(" Label PRs. ".to_owned());
+    assert_eq!(
+        prompts::instructions_text("Be brief.", &board).as_deref(),
+        Some("For every board:\nBe brief.\n\nFor this board:\nLabel PRs.")
+    );
+    let rig = Rig::new();
+    let id = rig.personal("B");
+    let own = BoardField::CaptainInstructions(Some("Label PRs.".to_owned()));
+    rig.run(BoardCommand::Edit(id, own));
+    let prompt = prompt(&rig, id, Seat::Captain);
+    assert!(prompt.contains("## The user's standing instructions"));
+    assert!(prompt.ends_with("For this board:\nLabel PRs."), "{prompt}");
+}
+
+// Starting them
+
+fn t3_board(rig: &Rig) -> BoardId {
+    let board = rig.project("Trailhead");
+    rig.use_t3(board);
+    board
+}
+
+#[test]
+fn a_new_captain_takes_the_seat_and_knows_the_instructions() {
+    let rig = Rig::new();
+    let board = t3_board(&rig);
+    let hands = FakeHands::shared();
+    let out = hands.live(rig.fakes.clock.clone());
+    start_captain(&rig.engine, &out, board).unwrap();
+    assert_eq!(hands.take(), ["start [⚓ captain]: Trailhead"]);
+    let captain = rig.board(board).captain.unwrap();
+    assert_eq!(captain.thread.thread_id.as_str(), "new-1");
+    let current = clawban_domain::coordinator::updates::CURRENT_VERSION;
+    assert_eq!(captain.thread.instructions_version, Some(current));
+}
+
+#[test]
+fn a_board_without_a_project_gets_no_captain() {
+    let rig = Rig::new();
+    let board = rig.project("Trailhead");
+    let hands = FakeHands::shared();
+    let out = hands.live(rig.fakes.clock.clone());
+    let error = start_captain(&rig.engine, &out, board).unwrap_err();
+    assert!(matches!(error, CrewError::NowhereToWork));
+    assert!(hands.take().is_empty());
+}
+
+#[test]
+fn a_dry_run_seats_nobody() {
+    let rig = Rig::new();
+    let board = t3_board(&rig);
+    let out = Outbound::dry_run(rig.fakes.clock.clone());
+    let started = start_captain(&rig.engine, &out, board).unwrap();
+    assert_eq!(started, Answer::DryRun);
+    assert_eq!(rig.board(board).captain, None);
+    assert_eq!(out.entries().len(), 1);
+}
+
+#[test]
+fn the_minion_starts_first_so_the_captain_knows_of_it() {
+    let rig = Rig::new();
+    let board = t3_board(&rig);
+    let hands = FakeHands::shared();
+    let out = hands.live(rig.fakes.clock.clone());
+    let (captain, trouble) = start_captain_with_minion(&rig.engine, &out, board);
+    captain.unwrap();
+    assert!(trouble.is_none());
+    assert_eq!(
+        hands.take(),
+        [
+            "start [🤖 minion]: Trailhead",
+            "start [⚓ captain]: Trailhead"
+        ]
+    );
+    assert!(hands.prompts.lock().unwrap()[1].contains("You and your minion"));
+}
+
+#[test]
+fn a_minion_that_cant_start_doesnt_keep_the_captain_from_it() {
+    let rig = Rig::new();
+    let board = t3_board(&rig);
+    let hands = FakeHands::shared();
+    let out = hands.live(rig.fakes.clock.clone());
+    hands.fail(RuntimeError::Failed("T3 is asleep".to_owned()));
+    let (captain, trouble) = start_captain_with_minion(&rig.engine, &out, board);
+    captain.unwrap();
+    assert!(trouble.unwrap().to_string().contains("T3 is asleep"));
+    assert!(rig.board(board).minion.is_none());
+    assert!(!hands.prompts.lock().unwrap()[0].contains("You and your minion"));
+}
+
+#[test]
+fn a_captain_that_runs_is_told_of_its_new_minion() {
+    let rig = Rig::new();
+    let board = t3_board(&rig);
+    rig.set_captain(board, "captain-1");
+    let hands = FakeHands::shared();
+    let out = hands.live(rig.fakes.clock.clone());
+    start_minion(&rig.engine, &out, board).unwrap();
+    let note = prompts::minion_split_note().to_owned();
+    assert_eq!(hands.take_sent(), [("captain-1".to_owned(), note)]);
+}
+
+#[test]
+fn a_rex_captain_is_let_go_of_only_once_its_successor_runs() {
+    let rig = Rig::new();
+    let board = rig.project("Trailhead");
+    rig.use_rex(board);
+    let hands = FakeHands::shared();
+    let out = hands.live(rig.fakes.clock.clone());
+    start_captain(&rig.engine, &out, board).unwrap();
+    rig.put(|work| {
+        let captain = work.boards.get_mut(board).unwrap().captain.as_mut();
+        captain.unwrap().thread.rex = Some(pane("block:1"));
+    });
+    hands.take();
+    start_captain(&rig.engine, &out, board).unwrap();
+    assert_eq!(
+        hands.take(),
+        ["start [⚓ captain]: Trailhead", "retire new-1"]
+    );
+}
+
+#[test]
+fn a_mission_handed_over_is_announced() {
+    let rig = Rig::new();
+    let board = t3_board(&rig);
+    rig.set_captain(board, "captain-1");
+    let mission = rig.propose(board, "Offline sync");
+    let hands = FakeHands::shared();
+    let out = hands.live(rig.fakes.clock.clone());
+    start_mission_mate(&rig.engine, &out, board, mission, MateBrief::Handoff).unwrap();
+
+    let started: Mission = rig.mission(mission);
+    let title = format!("start [⚓ mate]: {} (Trailhead)", started.title);
+    assert_eq!(hands.take()[0], title);
+    let mate = started.live_mate().unwrap();
+    assert_eq!(mate.thread.thread_id.as_str(), "new-1");
+    let posts = rig.board(board).crew_messages;
+    assert_eq!(posts[0].text, "Mission handed to its own mate.");
+    let sent = hands.take_sent();
+    assert_eq!(sent[0].0, "captain-1");
+    has(
+        &sent[0].1,
+        &["moved to its own mate", "clawban_tell_mission_mate"],
+    );
+}

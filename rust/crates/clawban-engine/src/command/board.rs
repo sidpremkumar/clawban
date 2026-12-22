@@ -558,7 +558,7 @@ fn set_columns(
     Ok(())
 }
 
-fn watch(board: &mut Board, edit: WatchEdit) {
+pub(super) fn watch(board: &mut Board, edit: WatchEdit) {
     let watches = &mut board.watched_prs;
     match edit {
         WatchEdit::Add(watch) => {

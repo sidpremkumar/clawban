@@ -68,7 +68,7 @@ impl Seen<'_> {
 }
 
 /// What a mission's rules look at on a board, for questions about how it stands. Nothing is started from it.
-fn site<'a>(work: &'a Workspace, board: &'a Board, seen: Seen<'a>) -> Site<'a> {
+pub(crate) fn site<'a>(work: &'a Workspace, board: &'a Board, seen: Seen<'a>) -> Site<'a> {
     Site {
         board,
         cards: work.cards.on(board.id),

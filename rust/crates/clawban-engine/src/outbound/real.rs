@@ -1,0 +1,155 @@
+//! The hands that really act: T3 Code, Rex, GitHub and Linear.
+
+use std::sync::Arc;
+
+use clawban_domain::agent_runtime::{
+    RuntimeError, RuntimeKind, RuntimeRegistry, SendRequest, SettleRequest, StartIn, StartRequest,
+    Started,
+};
+use clawban_domain::card::agent::{AgentStatus, CardAgent};
+use clawban_domain::coordinator::CoordinatorThread;
+use clawban_domain::ids::ThreadId;
+use clawban_domain::time::Clock;
+use clawban_integrations::github::labels::{self, LabelError};
+use clawban_integrations::github::{Client, GhError, PrId};
+use clawban_integrations::linear::LinearApi;
+use clawban_integrations::linear::sync::Plan;
+use clawban_integrations::linear::sync::{Executed, execute};
+use clawban_integrations::rex::RexRuntime;
+use clawban_integrations::rex::runtime::StartCoordinator as StartInRex;
+use clawban_integrations::t3::server::Server;
+
+use super::{Hands, Part, StartCoordinator};
+use crate::ports::PortError;
+
+const NO_PROJECT: &str = "Link the board to a T3 Code project in Board Settings first.";
+const NO_LINEAR: &str = "Clawban isn't connected to Linear.";
+
+/// Asks for the Linear connection, which comes and goes with the user's key.
+pub type AskLinear = Arc<dyn Fn() -> Option<Arc<dyn LinearApi>> + Send + Sync>;
+
+pub struct RealHandsParts {
+    pub runtimes: RuntimeRegistry,
+    pub t3: Server,
+    /// `None` while Rex is turned off.
+    pub rex: Option<Arc<RexRuntime>>,
+    pub github: Arc<Client>,
+    pub linear: AskLinear,
+    pub clock: Arc<dyn Clock>,
+}
+
+pub struct RealHands {
+    parts: RealHandsParts,
+}
+
+impl RealHands {
+    pub const fn new(parts: RealHandsParts) -> Self {
+        Self { parts }
+    }
+
+    fn rex(&self) -> Result<&RexRuntime, RuntimeError> {
+        let rex = self.parts.rex.as_deref();
+        rex.ok_or(RuntimeError::Unavailable(RuntimeKind::Rex))
+    }
+
+    fn t3_failed(error: impl std::fmt::Display) -> RuntimeError {
+        RuntimeError::Failed(error.to_string())
+    }
+}
+
+impl Hands for RealHands {
+    fn send(&self, agent: &CardAgent, request: &SendRequest) -> Result<(), RuntimeError> {
+        self.parts.runtimes.for_agent(agent)?.send(agent, request)
+    }
+
+    fn send_to_coordinator(
+        &self,
+        to: &CoordinatorThread,
+        request: &SendRequest,
+    ) -> Result<(), RuntimeError> {
+        if to.effective_runtime() == RuntimeKind::Rex {
+            return self.rex()?.send_to_coordinator(to, request);
+        }
+        let thread = CardAgent::new(to.thread_id.clone(), AgentStatus::Unknown, to.started_at);
+        self.send(&thread, request)
+    }
+
+    fn settle(&self, agent: &CardAgent, request: SettleRequest) -> Result<(), RuntimeError> {
+        self.parts.runtimes.for_agent(agent)?.settle(agent, request)
+    }
+
+    fn retire(&self, coordinator: &CoordinatorThread) -> Result<(), RuntimeError> {
+        if coordinator.effective_runtime() == RuntimeKind::Rex {
+            self.rex()?.detach_coordinator(coordinator);
+            return Ok(());
+        }
+        let settled = self.parts.t3.set_settled(&coordinator.thread_id, true);
+        settled.map_err(Self::t3_failed)
+    }
+
+    fn start(&self, request: &StartRequest) -> Result<Started, RuntimeError> {
+        let kind = match request.start_in {
+            StartIn::T3 { .. } => RuntimeKind::T3,
+            StartIn::Rex { .. } => RuntimeKind::Rex,
+        };
+        self.parts.runtimes.get(kind)?.start(request)
+    }
+
+    fn start_coordinator(
+        &self,
+        request: &StartCoordinator<'_>,
+    ) -> Result<CoordinatorThread, RuntimeError> {
+        let board = request.board;
+        if board.rex.is_some() {
+            return self.rex()?.start_coordinator(&StartInRex {
+                is_minion: request.part == Part::Minion,
+                board,
+                prompt: request.prompt,
+                cli: None,
+                model: None,
+                window_label: request.window,
+            });
+        }
+        let Some(project) = &board.t3 else {
+            return Err(RuntimeError::Failed(NO_PROJECT.to_owned()));
+        };
+        let started = self.start(&StartRequest {
+            card: None,
+            board: board.id,
+            board_name: board.name.clone(),
+            title: Some(request.title.to_owned()),
+            prompt: request.prompt.to_owned(),
+            base_branch: None,
+            branch: None,
+            use_worktree: false,
+            start_in: StartIn::T3 {
+                project: project.project_id.clone(),
+                model: request.model.cloned(),
+            },
+            allow_slash_passthrough: false,
+        })?;
+        let mut thread = CoordinatorThread::new(started.thread, self.parts.clock.now().into());
+        thread.link = started.link;
+        Ok(thread)
+    }
+
+    fn rename(&self, thread: &ThreadId, title: &str) -> Result<(), RuntimeError> {
+        let renamed = self.parts.t3.set_title(thread, title);
+        renamed.map_err(Self::t3_failed)
+    }
+
+    fn restart_session(&self, thread: &ThreadId) -> Result<usize, RuntimeError> {
+        let restarted = self.parts.t3.restart_session(thread);
+        restarted.map_err(Self::t3_failed)
+    }
+
+    fn add_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError> {
+        let pull = PrId::parse(pull).ok_or(LabelError::Gh(GhError::NotFound))?;
+        labels::add(&self.parts.github, &pull, labels)
+    }
+
+    fn write_linear(&self, plan: &Plan) -> Result<Executed, PortError> {
+        let linear = (self.parts.linear)().ok_or_else(|| PortError(NO_LINEAR.to_owned()))?;
+        Ok(execute(plan, &*linear))
+    }
+}

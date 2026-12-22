@@ -6,6 +6,9 @@
 //! passes the time in and does the sending. `file` keeps it on disk, so quitting loses nothing.
 
 pub mod file;
+mod mail;
+
+pub use mail::{Mail, MailState, REPLY_WAIT, Replies};
 
 use std::collections::{BTreeMap, BTreeSet};
 
