@@ -78,7 +78,13 @@ impl Reading {
         let script = Arc::new(Script(Mutex::new(reads.collect())));
         let is_there = Arc::downgrade(&script);
         let library: Arc<dyn Library> = script;
-        let follower = Follower::start(library, self.handle.clone(), AppState::hear_chat).unwrap();
+        let follower = Follower::start(
+            library,
+            self.handle.clone(),
+            AppState::hear_chat,
+            &self.rt.state.engine().unwrap().care(),
+        )
+        .unwrap();
         self.rt
             .update(|app, _| app.chats_mut().read_by(subject.thread(), follower));
         self.follow(subject);
@@ -148,7 +154,13 @@ fn a_chat_that_comes_on_show_in_a_hidden_window_is_read_once_it_can_be_seen() {
         let script = Script(Mutex::new(vec![Some(Read::Missing)]));
         let library = Arc::new(Opened(script, opened.clone()));
         let is_there = Arc::downgrade(&library);
-        let follower = Follower::start(library, app.handle.clone(), AppState::hear_chat).unwrap();
+        let follower = Follower::start(
+            library,
+            app.handle.clone(),
+            AppState::hear_chat,
+            &app.rt.state.engine().unwrap().care(),
+        )
+        .unwrap();
         app.rt.update(|app, tx| {
             app.chats_mut().read_by(captain.thread(), follower);
             app.show_window(false, tx);

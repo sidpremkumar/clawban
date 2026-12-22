@@ -11,6 +11,7 @@ use clawban_domain::agent_runtime::RexAgentRef;
 use clawban_domain::ids::{CanvasId, ThreadId, TranscriptItemId};
 use clawban_domain::inbox::review::LatestRun;
 use clawban_engine::ports::{Lookups, T3Transcripts};
+use clawban_engine::services::{Care, Patient};
 use clawban_integrations::process::SystemRunner;
 use clawban_integrations::rex::telemetry::Telemetry;
 use clawban_integrations::rex::transcript::{self as rex, TranscriptSources, Update};
@@ -30,6 +31,8 @@ use crate::shell::state::AppState;
 /// How often a chat is read while its agent works, and while nothing goes on.
 const BUSY: Duration = Duration::from_millis(400);
 const IDLE: Duration = Duration::from_secs(3);
+/// Why a chat isn't read when reading it panicked.
+const PANICKED: &str = "Reading this chat failed. What went wrong is in logs/services.log.";
 
 /// What a runtime says about a thread besides its items.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -287,17 +290,19 @@ enum Order {
 pub struct Follower(Sender<Order>);
 
 impl Follower {
-    /// `heard` gets what is read, in the window.
+    /// `heard` gets what is read, in the window. A read that panics is written down by `care`.
     pub fn start(
         library: Arc<dyn Library>,
         handle: AppHandle<AppState>,
         heard: fn(&mut AppState, &ThreadId, Read, &mut rune::Tx),
+        care: &Arc<Care>,
     ) -> std::io::Result<Self> {
         let (orders, taken) = channel();
+        let patient = care.of("chat", IDLE);
         std::thread::Builder::new()
             .name("clawban-chat".to_owned())
             .spawn(move || {
-                follow(&*library, &taken, |thread, read| {
+                follow(&*library, &taken, patient, |thread, read| {
                     let thread = thread.clone();
                     handle.update(move |app, tx| heard(app, &thread, read, tx));
                 });
@@ -321,14 +326,60 @@ impl Follower {
     }
 }
 
-fn follow(library: &dyn Library, orders: &Receiver<Order>, mut say: impl FnMut(&ThreadId, Read)) {
-    let mut open: Option<(Key, Box<dyn Transcript>)> = None;
-    let mut wanted = None;
+/// What is read, and what is to be.
+#[derive(Default)]
+struct OnShow {
+    open: Option<(Key, Box<dyn Transcript>)>,
+    wanted: Option<Key>,
+}
+
+impl OnShow {
+    /// Opens what is wanted and looks what is new in it.
+    fn look(&mut self, library: &dyn Library) -> Option<(ThreadId, Read)> {
+        if let Some(key) = &self.wanted {
+            if self.open.as_ref().is_none_or(|(now, _)| now != key) {
+                self.open = None;
+                // Still wanted while it is opened, for if that panics.
+                let transcript = library.open(key);
+                let key = self.wanted.take()?;
+                let Some(transcript) = transcript else {
+                    return Some((key.thread, Read::Missing));
+                };
+                self.open = Some((key, transcript));
+            }
+            self.wanted = None;
+        }
+        let (key, transcript) = self.open.as_mut()?;
+        let read = transcript.read()?;
+        Some((key.thread.clone(), read))
+    }
+
+    /// Looking panicked. How far the transcript got can't be told, so it is opened anew the next time. Which thread it
+    /// was.
+    fn start_over(&mut self) -> Option<ThreadId> {
+        let open = self.open.take().map(|(key, _)| key);
+        self.wanted = self.wanted.take().or(open);
+        self.wanted.as_ref().map(|key| key.thread.clone())
+    }
+}
+
+fn follow(
+    library: &dyn Library,
+    orders: &Receiver<Order>,
+    mut patient: Patient,
+    mut say: impl FnMut(&ThreadId, Read),
+) {
+    let mut on_show = OnShow::default();
     let mut wait = IDLE;
+    // Instead of `wait`, since a look that panicked.
+    let mut pause = None;
     let mut is_visible = true;
     loop {
-        match next_order(orders, is_visible.then_some(wait)) {
-            Ok(Order::Follow(key)) => wanted = Some(key),
+        match next_order(orders, is_visible.then_some(pause.unwrap_or(wait))) {
+            Ok(Order::Follow(key)) => {
+                on_show.wanted = Some(key);
+                pause = None;
+            }
             Ok(Order::Show(now)) if now == is_visible => continue,
             Ok(Order::Show(now)) => is_visible = now,
             Ok(Order::Look) | Err(RecvTimeoutError::Timeout) => {}
@@ -337,26 +388,25 @@ fn follow(library: &dyn Library, orders: &Receiver<Order>, mut say: impl FnMut(&
         if !is_visible {
             continue;
         }
-        if let Some(key) = wanted.take()
-            && open.as_ref().is_none_or(|(now, _)| *now != key)
-        {
-            open = match library.open(&key) {
-                Some(transcript) => Some((key, transcript)),
-                None => {
-                    say(&key.thread, Read::Missing);
-                    None
+        match patient.serve(|| on_show.look(library)) {
+            Ok(found) => {
+                pause = None;
+                let Some((thread, read)) = found else {
+                    continue;
+                };
+                if let Read::Changed(batch) = &read {
+                    let is_busy = matches!(batch.facts.run, RunState::Running);
+                    wait = if is_busy { BUSY } else { IDLE };
                 }
-            };
-        }
-        let Some((key, transcript)) = &mut open else {
-            continue;
-        };
-        if let Some(read) = transcript.read() {
-            if let Read::Changed(batch) = &read {
-                let is_busy = matches!(batch.facts.run, RunState::Running);
-                wait = if is_busy { BUSY } else { IDLE };
+                say(&thread, read);
             }
-            say(&key.thread, read);
+            Err(longer) => {
+                let thread = on_show.start_over();
+                // Said once, however often it panics.
+                if let (Some(thread), None) = (thread, pause.replace(longer)) {
+                    say(&thread, Read::Failed(PANICKED.to_owned()));
+                }
+            }
         }
     }
 }
@@ -373,6 +423,7 @@ pub mod tests {
     use clawban_integrations::t3::db::sample::{Layout, SampleHome};
 
     use super::*;
+    use crate::testing::{care_in_a_folder as lab, services_log};
 
     /// Says what it is given, one thing at a time.
     pub struct Script(pub Mutex<Vec<Option<Read>>>);
@@ -553,8 +604,75 @@ pub mod tests {
         orders.send(Order::Follow(key())).unwrap();
         drop(orders);
         let mut told = 0;
-        follow(&script, &taken, |_, _| told += 1);
+        follow(&script, &taken, lab().1.of("chat", IDLE), |_, _| told += 1);
         assert_eq!(told, 2);
+    }
+
+    /// Whose thread `bad` panics when it is opened, and whose others do at their first look.
+    struct Broken(Mutex<usize>);
+
+    impl Library for Broken {
+        fn open(&self, key: &Key) -> Option<Box<dyn Transcript>> {
+            assert!(key.thread != ThreadId::new("bad"), "can't open it");
+            let mut opened = self.0.lock().unwrap();
+            *opened += 1;
+            Some(Box::new(Shaky(*opened == 1)))
+        }
+    }
+
+    struct Shaky(bool);
+
+    impl Transcript for Shaky {
+        fn read(&mut self) -> Option<Read> {
+            assert!(!self.0, "can't read it");
+            Some(Read::Changed(Box::new(Batch {
+                lines: Lines::Merge(Vec::new()),
+                facts: Facts::default(),
+            })))
+        }
+    }
+
+    /// The orders are all there before the first is taken, so no pause comes in.
+    #[test]
+    fn a_look_that_panics_is_told_once_and_the_next_one_reads_the_chat() {
+        let (orders, taken) = channel();
+        let bad = Key {
+            thread: ThreadId::new("bad"),
+            rex: None,
+        };
+        for order in [
+            Order::Follow(key()),
+            Order::Look,
+            Order::Follow(bad),
+            Order::Look,
+            Order::Look,
+            Order::Look,
+            Order::Follow(key()),
+        ] {
+            orders.send(order).unwrap();
+        }
+        drop(orders);
+        let (folder, care) = lab();
+        let mut told = Vec::new();
+        follow(
+            &Broken(Mutex::new(0)),
+            &taken,
+            care.of("chat", IDLE),
+            |thread, read| told.push((thread.clone(), matches!(read, Read::Changed(_)))),
+        );
+        let told: Vec<_> = told
+            .iter()
+            .map(|(on, is_read)| (on.as_str(), *is_read))
+            .collect();
+        assert_eq!(
+            told,
+            [("t", false), ("t", true), ("bad", false), ("t", true)]
+        );
+        let log = services_log(&folder);
+        assert_eq!(log.len(), 5, "{log:?}");
+        assert!(log[0].ends_with("chat panicked and goes on: can't read it"));
+        assert!(log[1].ends_with("chat panicked and goes on: can't open it"));
+        assert!(care.troubles().is_empty(), "it goes on");
     }
 
     /// The orders are all there before the first is taken, so no pause between two looks comes in.
@@ -574,7 +692,7 @@ pub mod tests {
         orders.send(Order::Show(true)).unwrap();
         drop(orders);
         let mut told = 0;
-        follow(&script, &taken, |_, _| told += 1);
+        follow(&script, &taken, lab().1.of("chat", IDLE), |_, _| told += 1);
         assert_eq!(told, 2, "one before it was hidden and one after");
     }
 }
