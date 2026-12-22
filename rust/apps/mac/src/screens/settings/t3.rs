@@ -173,7 +173,6 @@ fn ask(app: &mut AppState, tx: &mut Tx, act: fn(&Outside, &Engine) -> Result<(),
         let t3 = &mut state(app).t3;
         t3.is_connecting = false;
         t3.refused = asked.err();
-        app.refresh_integrations();
         load(app, tx);
     };
     look_up(app, tx, move || act(&outside, &engine), done);

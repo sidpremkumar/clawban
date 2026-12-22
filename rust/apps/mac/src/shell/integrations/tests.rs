@@ -24,12 +24,26 @@ fn the_line_follows_what_the_engine_says_without_asking_the_services() {
     rig.update(|app, _| scenes::all(app));
     assert_eq!(level(&rig, Service::T3), Level::Ok);
     assert_eq!(level(&rig, Service::Rex), Level::Failing);
-    for change in [Change::SyncChanged, Change::HealthChanged] {
+    let board = rig.app().selected.unwrap();
+    for change in [
+        Change::SyncChanged,
+        Change::HealthChanged,
+        Change::BoardsChanged,
+        Change::BoardChanged(board),
+    ] {
         rig.update(|app, _| app.integrations.clear());
         rig.update(|app, tx| app.changed(&change, tx));
         assert_eq!(level(&rig, Service::Linear), Level::Ok, "{change:?}");
         assert_eq!(level(&rig, Service::Grafana), Level::Failing);
     }
+}
+
+#[test]
+fn whoever_connects_t3_the_services_are_asked_again() {
+    let mut rig = Rig::new();
+    rig.update(|app, _| app.integrations.clear());
+    rig.update(|app, tx| app.changed(&Change::T3ConnectionChanged, tx));
+    assert_eq!(level(&rig, Service::T3), Level::Ok);
 }
 
 fn is_offer_open(app: &AppState) -> bool {

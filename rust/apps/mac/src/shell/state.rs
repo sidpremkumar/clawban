@@ -313,7 +313,13 @@ impl AppState {
         }
         match change {
             Change::SettingsChanged => self.integrations_follow_settings(),
-            Change::HealthChanged | Change::SyncChanged => self.integrations_changed(),
+            // The monitor connects by itself too, not only the user in Settings.
+            Change::T3ConnectionChanged => self.refresh_integrations(),
+            // Which boards there are says whether Linear is needed, and how its last sync went.
+            Change::HealthChanged
+            | Change::SyncChanged
+            | Change::BoardsChanged
+            | Change::BoardChanged(_) => self.integrations_changed(),
             _ => {}
         }
         self.settle(tx);
