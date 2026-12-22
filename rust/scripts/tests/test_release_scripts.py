@@ -206,6 +206,7 @@ class Plans(Scripts):
                      "rust/crates/clawban-engine/src/board/tests.rs", "rust/crates/clawban-engine/src/board_tests.rs",
                      "rust/apps/workbench/src/main.rs", "rust/apps/ios/src/lib.rs", "rust/scripts/tests/test_x.py",
                      "rust/scripts/check.sh", "rust/scripts/sparkle-host/main.swift", "rust/AGENTS.md",
+                     "rust/scripts/lab-data.sh", "rust/scripts/render-tour-video.sh",
                      "Sources/Clawban/App.swift", "project.yml", "docs/releasing.md", "scripts/rune/publish-update.sh"]:
             self.assertEqual(self.plan(file), "none", file)
         self.assertEqual(self.plan("rust/docs/a.md", "rust/crates/a/src/lib.rs"), "release")
