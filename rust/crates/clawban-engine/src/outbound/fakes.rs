@@ -12,9 +12,10 @@ use clawban_domain::ids::ThreadId;
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::linear::sync::Executed;
 use clawban_integrations::linear::sync::Plan;
+use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 
 use super::live::{Origin, Permit, ShippedApp};
-use super::{Hands, Outbound, Settle, StartCoordinator};
+use super::{Hands, Outbound, Settle, StartCoordinator, ThreadAct, ThreadError};
 use crate::ports::PortError;
 use crate::testing::T0;
 
@@ -43,6 +44,11 @@ pub(crate) struct FakeHands {
     pub calls: Mutex<Vec<String>>,
     pub sent: Mutex<Vec<(ThreadId, SendRequest)>>,
     pub prompts: Mutex<Vec<String>>,
+    /// The agents asked for, those that couldn't start too.
+    pub starts: Mutex<Vec<StartRequest>>,
+    /// Branches that are there already.
+    pub taken_branches: Mutex<Vec<String>>,
+    is_rex: Mutex<bool>,
     pub failures: Mutex<VecDeque<RuntimeError>>,
     /// Runs while a session is being started.
     pub on_start: Mutex<Option<OnStart>>,
@@ -63,6 +69,11 @@ impl FakeHands {
 
     pub(crate) fn fail(&self, error: RuntimeError) {
         self.failures.lock().unwrap().push_back(error);
+    }
+
+    /// Agents start in Rex from now on.
+    pub(crate) fn runs_in_rex(&self) {
+        *self.is_rex.lock().unwrap() = true;
     }
 
     /// The calls since the last look.
@@ -137,6 +148,15 @@ impl Hands for FakeHands {
             "start {}",
             request.branch.as_deref().unwrap_or("-")
         ))?;
+        self.starts.lock().unwrap().push(request.clone());
+        if let Some(branch) = &request.branch
+            && self.taken_branches.lock().unwrap().contains(branch)
+        {
+            // T3's own words.
+            return Err(RuntimeError::Failed(format!(
+                "T3 Code: Branch \"{branch}\" already exists in project \"web-app\". No thread was created."
+            )));
+        }
         self.prompts.lock().unwrap().push(request.prompt.clone());
         if let Some(run) = &*self.on_start.lock().unwrap() {
             run();
@@ -145,7 +165,11 @@ impl Hands for FakeHands {
         Ok(Started {
             thread: format!("new-{count}").as_str().into(),
             link: Some(format!("t3://thread/new-{count}")),
-            runtime: RuntimeKind::T3,
+            runtime: if *self.is_rex.lock().unwrap() {
+                RuntimeKind::Rex
+            } else {
+                RuntimeKind::T3
+            },
             rex: None,
             branch: request.branch.clone(),
             worktree_path: None,
@@ -173,8 +197,27 @@ impl Hands for FakeHands {
         self.call(format!("rename {thread}: {title}"))
     }
 
+    fn regenerate_title(&self, thread: &ThreadId) -> Result<(), RuntimeError> {
+        self.call(format!("title {thread}"))
+    }
+
     fn restart_session(&self, thread: &ThreadId) -> Result<usize, RuntimeError> {
         self.call(format!("restart {thread}")).map(|()| 1)
+    }
+
+    fn change_thread(&self, thread: &ThreadId, act: &ThreadAct) -> Result<(), ThreadError> {
+        let _ = self.call(format!("in {thread}: {act}"));
+        Ok(())
+    }
+
+    fn answer(
+        &self,
+        thread: &ThreadId,
+        request: &PendingRequest,
+        _response: &Response,
+    ) -> Result<(), AnswerError> {
+        let _ = self.call(format!("answer {} in {thread}", request.id));
+        Ok(())
     }
 
     fn add_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError> {

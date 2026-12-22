@@ -14,6 +14,7 @@ pub mod flights;
 mod pulls;
 pub mod real_eyes;
 pub mod schedule;
+pub mod start;
 #[cfg(test)]
 mod tests;
 
@@ -40,11 +41,12 @@ use crate::command::{CardCommand, CardField, Command};
 use crate::engine::Engine;
 use crate::events::Errand;
 use crate::notify::{Herald, Tools};
-use crate::outbound::Outbound;
+use crate::outbound::{Attempt, Outbound};
 use crate::outbox::Mail;
 use agent::{Event, Sighting, Step};
 use eyes::Eyes;
 use flights::{Flights, Ticket};
+use start::Starts;
 
 /// How many agents are looked at together.
 const CHUNK: usize = 8;
@@ -83,6 +85,8 @@ struct Desk {
     labelling: Labelling,
     /// When each folder's branches were last looked up on GitHub.
     searched: HashMap<String, Timestamp>,
+    /// When threads that wait for their title were last given it.
+    renamed: HashMap<CardId, Attempt>,
 }
 
 impl Default for Desk {
@@ -94,6 +98,7 @@ impl Default for Desk {
             left_alone: HashSet::new(),
             labelling: Labelling::default(),
             searched: HashMap::new(),
+            renamed: HashMap::new(),
         }
     }
 }
@@ -124,6 +129,7 @@ pub struct Monitor {
     health: Arc<Mutex<Health>>,
     herald: Herald,
     flights: Flights,
+    starts: Starts,
     desk: Mutex<Desk>,
 }
 
@@ -137,6 +143,7 @@ impl Monitor {
             health: tools.health.clone(),
             herald: Herald::new(tools),
             flights: Flights::default(),
+            starts: Starts::default(),
             desk: Mutex::default(),
         }
     }
@@ -316,7 +323,11 @@ impl Monitor {
             };
             seen.iter().filter_map(plan).collect()
         });
+        let looked_at: Vec<_> = tickets.iter().map(|ticket| ticket.card).collect();
         drop(tickets);
+        for card in looked_at {
+            self.retitle_if_due(card);
+        }
         self.follow_up(progress)
     }
 

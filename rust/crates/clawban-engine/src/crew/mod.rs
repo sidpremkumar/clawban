@@ -1,8 +1,11 @@
 //! The sessions that coordinate a board: its captain, its minion, and the mate of each mission.
 
 mod brief;
+pub mod connection;
 pub mod prompts;
+pub mod restarts;
 mod start;
+pub mod upkeep;
 
 pub(crate) use start::launch;
 pub use start::{
@@ -11,7 +14,7 @@ pub use start::{
 
 use clawban_domain::agent_runtime::RuntimeError;
 use clawban_domain::board::Board;
-use clawban_domain::board::workspace::ThreadModel;
+use clawban_domain::board::workspace::{ByRole, ThreadModel};
 use clawban_domain::card::title::{MISSION_MATE_MARK, captain_title};
 use clawban_domain::coordinator::{CoordinatorThread, HandoffDigest};
 use clawban_domain::ids::{BoardId, MissionId};
@@ -56,6 +59,24 @@ const fn part_of(seat: Seat) -> Part {
         Seat::Minion => Part::Minion,
         Seat::MissionMate(_) => Part::MissionMate,
     }
+}
+
+/// The T3 model for a kind of thread on a board: the board's choice, else the one in Settings. `None` is T3's own.
+pub(crate) fn chosen_model(
+    board: &Board,
+    settings: &Settings,
+    kind: impl Fn(&ByRole<ThreadModel>) -> &Option<ThreadModel>,
+) -> Option<ThreadModel> {
+    let choices = [board.models.as_ref(), Some(&settings.t3.models)];
+    let mut chosen = choices.into_iter().flatten();
+    chosen
+        .find_map(|by_role| kind(by_role).clone())
+        .or_else(|| {
+            Some(ThreadModel {
+                provider: settings.t3.provider.clone()?,
+                model: settings.t3.model.clone()?,
+            })
+        })
 }
 
 /// One place on a board and who can be in it.
@@ -118,19 +139,9 @@ impl<'v> Place<'v> {
 
     /// The model the user chose for it on T3.
     pub fn model(&self, settings: &Settings) -> Option<ThreadModel> {
-        let choices = [self.board.models.as_ref(), Some(&settings.t3.models)];
-        let mut chosen = choices.into_iter().flatten().filter_map(|by_role| {
-            let one = match self.seat {
-                Seat::Minion => &by_role.minion,
-                Seat::Captain | Seat::MissionMate(_) => &by_role.captain,
-            };
-            one.clone()
-        });
-        chosen.next().or_else(|| {
-            Some(ThreadModel {
-                provider: settings.t3.provider.clone()?,
-                model: settings.t3.model.clone()?,
-            })
+        chosen_model(self.board, settings, |by_role| match self.seat {
+            Seat::Minion => &by_role.minion,
+            Seat::Captain | Seat::MissionMate(_) => &by_role.captain,
         })
     }
 

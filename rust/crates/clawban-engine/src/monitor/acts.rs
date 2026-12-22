@@ -162,7 +162,7 @@ impl Monitor {
         Ok((answer, progress))
     }
 
-    fn has_thread(&self, card: CardId, thread: &ThreadId) -> bool {
+    pub(super) fn has_thread(&self, card: CardId, thread: &ThreadId) -> bool {
         self.agent_of(card).is_ok_and(|a| a.thread_id == *thread)
     }
 

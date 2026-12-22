@@ -2,10 +2,15 @@ use std::fs::{self, File};
 use std::sync::Arc;
 
 use clawban_domain::agent_runtime::{SendRequest, StartIn, StartRequest};
-use clawban_domain::card::agent::AgentStatus;
+use clawban_domain::card::agent::{AgentStatus, RequestKind};
 use clawban_domain::coordinator::CoordinatorThread;
+use clawban_domain::secrets::Redacted;
 use clawban_integrations::linear::sync::Plan;
 use clawban_integrations::process::{FakeRunner, Output, Tool};
+use clawban_integrations::t3::command::{Command, ProviderSessionId, RunId};
+use clawban_integrations::t3::db::queue::Push;
+use clawban_integrations::t3::models::ModelSelection;
+use clawban_integrations::t3::requests::{Form, SecretPrompt};
 use rustix::fs::{FlockOperation, flock};
 
 use super::fakes::{FakeApp, FakeHands};
@@ -69,11 +74,68 @@ fn do_everything(out: &Outbound) -> Vec<bool> {
             &["a".to_owned()],
         )),
         told(out.write_linear(&Plan::default())),
+        told(out.connect_to_t3()),
+        told(out.let_go(&card)),
+        told(out.regenerate_title(&"th-1".into())),
+        told(out.answer(&"th-1".into(), &secret_request(), &secret("hunter2"))),
+        in_thread(out, ThreadAct::Stop),
+        in_thread(out, send_now(Push::Steer)),
+        in_thread(out, send_now(Push::Interrupt)),
+        in_thread(out, push(Push::Steer)),
+        in_thread(out, push(Push::Interrupt)),
+        in_thread(out, ThreadAct::CancelQueued(RunId::new("run-2"))),
+        in_thread(out, set_model()),
     ]
 }
 
-/// Every way there is to act: `Hands` has as many methods.
-const WAYS: usize = 10;
+fn in_thread(out: &Outbound, act: ThreadAct) -> bool {
+    told(out.change_thread(&"th-1".into(), &act))
+}
+
+fn send_now(how: Push) -> ThreadAct {
+    let message = "Stop that".to_owned();
+    ThreadAct::SendNow { message, how }
+}
+
+fn push(how: Push) -> ThreadAct {
+    let run = RunId::new("run-2");
+    ThreadAct::Push { run, how }
+}
+
+fn set_model() -> ThreadAct {
+    let model = ThreadModel {
+        provider: "codex".to_owned(),
+        model: "gpt-6".to_owned(),
+    };
+    ThreadAct::SetModel {
+        selection: ModelSelection {
+            model,
+            options: vec![],
+        },
+        from: None,
+    }
+}
+
+fn secret_request() -> PendingRequest {
+    PendingRequest {
+        id: "item-1".into(),
+        kind: RequestKind::Secret,
+        title: "Secret: MAP_TOKEN".to_owned(),
+        form: Form::Secret(SecretPrompt {
+            label: "MAP_TOKEN".to_owned(),
+            reason: String::new(),
+            placeholder: None,
+            url: None,
+        }),
+    }
+}
+
+fn secret(value: &str) -> Response {
+    Response::Secret(Some(Redacted::new(value.to_owned())))
+}
+
+/// Every way there is to act: each method of `Hands`, and for `change_thread` each [`ThreadAct`].
+const WAYS: usize = 21;
 
 #[test]
 fn a_dry_run_reaches_no_runtime_github_or_linear() {
@@ -93,7 +155,29 @@ fn with_leave_every_act_is_done() {
     let out = hands.live(Arc::new(FakeClock::at(T0)));
     assert_eq!(do_everything(&out), [true; WAYS]);
     assert_eq!(hands.take().len(), WAYS);
-    assert_eq!(out.summary(), "live, 10 sent");
+    assert_eq!(out.summary(), "live, 21 sent");
+}
+
+#[test]
+fn an_answer_is_written_down_without_what_it_says() {
+    for out in [
+        Outbound::dry_run(Arc::new(FakeClock::at(T0))),
+        FakeHands::shared().live(Arc::new(FakeClock::at(T0))),
+    ] {
+        let _ = out.answer(&"th-1".into(), &secret_request(), &secret("hunter2"));
+        let entries = out.entries();
+        assert_eq!(entries[0].act.to_string(), "answer item-1 in th-1");
+        assert!(!format!("{entries:?}").contains("hunter2"));
+    }
+}
+
+#[test]
+fn what_only_t3_can_do_is_refused_for_a_pane_in_rex() {
+    let hands = FakeHands::shared();
+    let out = hands.live(Arc::new(FakeClock::at(T0)));
+    let refused = out.change_thread(&"rex:block-1".into(), &ThreadAct::Stop);
+    assert_eq!(refused, Err(OutboundError::Failed(ThreadError::InRex)));
+    assert!(hands.take().is_empty() && out.entries().is_empty());
 }
 
 #[test]
@@ -202,4 +286,20 @@ fn it_is_looked_for_by_name() {
     let calls = runner.calls();
     assert_eq!(calls[0].tool, Tool::Lsof);
     assert!(calls[0].args_text().contains(&"Clawban".to_owned()));
+}
+
+// RestartSessionsTests
+
+#[test]
+fn a_sessions_end_is_asked_for_in_t3s_words() {
+    let detach = Command::detach_session("th-1".into(), ProviderSessionId::new("ps-1"));
+    assert_eq!(
+        serde_json::to_value(&detach).unwrap(),
+        serde_json::json!({
+            "type": "provider-session.detach",
+            "threadId": "th-1",
+            "providerSessionId": "ps-1",
+            "reason": "client-requested",
+        })
+    );
 }

@@ -17,9 +17,12 @@ use clawban_integrations::linear::sync::Plan;
 use clawban_integrations::linear::sync::{Executed, execute};
 use clawban_integrations::rex::RexRuntime;
 use clawban_integrations::rex::runtime::{SettleOptions, StartCoordinator as StartInRex};
+use clawban_integrations::t3::command::Command;
+use clawban_integrations::t3::db::queue::Push;
+use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response, respond};
 use clawban_integrations::t3::server::Server;
 
-use super::{Hands, Part, Settle, StartCoordinator};
+use super::{Hands, Part, Settle, StartCoordinator, ThreadAct, ThreadError};
 use crate::ports::PortError;
 
 const NO_PROJECT: &str = "Link the board to a T3 Code project in Board Settings first.";
@@ -157,9 +160,46 @@ impl Hands for RealHands {
         renamed.map_err(Self::t3_failed)
     }
 
+    fn regenerate_title(&self, thread: &ThreadId) -> Result<(), RuntimeError> {
+        let asked = Command::regenerate_title(thread.clone());
+        self.parts.t3.dispatch(&asked).map_err(Self::t3_failed)
+    }
+
     fn restart_session(&self, thread: &ThreadId) -> Result<usize, RuntimeError> {
         let restarted = self.parts.t3.restart_session(thread);
         restarted.map_err(Self::t3_failed)
+    }
+
+    fn change_thread(&self, thread: &ThreadId, act: &ThreadAct) -> Result<(), ThreadError> {
+        let t3 = &self.parts.t3;
+        if t3.tokens.load().is_none() {
+            t3.connect()?;
+        }
+        match act {
+            ThreadAct::Stop => t3.stop(thread)?,
+            ThreadAct::SendNow { message, how } => match how {
+                Push::Steer => t3.send_now(thread, message)?,
+                Push::Interrupt => t3.send_interrupting(thread, message)?,
+            },
+            ThreadAct::Push { run, how } => t3.push(*how, thread, run)?,
+            ThreadAct::CancelQueued(run) => t3.dispatch(&Command::CancelQueued {
+                thread: thread.clone(),
+                run: run.clone(),
+            })?,
+            ThreadAct::SetModel { selection, from } => {
+                t3.set_model(thread, selection.clone(), from.as_deref())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn answer(
+        &self,
+        thread: &ThreadId,
+        request: &PendingRequest,
+        response: &Response,
+    ) -> Result<(), AnswerError> {
+        respond(&self.parts.t3, thread, request, response)
     }
 
     fn add_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError> {
