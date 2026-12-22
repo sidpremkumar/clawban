@@ -61,6 +61,8 @@ struct Sights {
     /// How the coordinators' runs stand. Those that aren't here never ran.
     coordinators: HashMap<ThreadId, Option<LatestRun>>,
     is_connected: bool,
+    /// Every folder is one, or none.
+    is_repo: bool,
     pulls: HashMap<String, PrDetails>,
     /// What GitHub says once it's asked.
     news: HashMap<String, PrDetails>,
@@ -82,6 +84,7 @@ impl Default for FakeEyes {
         Self {
             sights: Mutex::new(Sights {
                 is_connected: true,
+                is_repo: true,
                 ..Sights::default()
             }),
             gate: Gate::default(),
@@ -178,6 +181,10 @@ impl FakeEyes {
 
     pub(crate) fn connected(&self, on: bool) {
         self.sights().is_connected = on;
+    }
+
+    pub(crate) fn no_repos(&self) {
+        self.sights().is_repo = false;
     }
 
     /// GitHub has something new about a pull request, for whoever asks next.
@@ -279,6 +286,10 @@ impl Eyes for FakeEyes {
 
     fn is_connected_to_t3(&self) -> bool {
         self.sights().is_connected
+    }
+
+    fn is_repo(&self, _: &str) -> bool {
+        self.sights().is_repo
     }
 
     fn refresh_pulls(&self, urls: &[String], _: &HashSet<String>, _: bool) -> Refreshed {

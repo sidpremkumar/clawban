@@ -16,7 +16,7 @@ use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{BoardId, CardId, ThreadId};
-use clawban_domain::time::Timestamp;
+use clawban_domain::time::{Span, Timestamp};
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::linear::sync::Executed;
 use clawban_integrations::linear::sync::Plan;
@@ -90,6 +90,8 @@ pub trait Hands: Send + Sync {
         request: &StartCoordinator<'_>,
     ) -> Result<CoordinatorThread, RuntimeError>;
     fn rename(&self, thread: &ThreadId, title: &str) -> Result<(), RuntimeError>;
+    /// Has T3 make up a title for the thread.
+    fn regenerate_title(&self, thread: &ThreadId) -> Result<(), RuntimeError>;
     /// Makes the thread's next message start a fresh agent session. Returns how many were ended.
     fn restart_session(&self, thread: &ThreadId) -> Result<usize, RuntimeError>;
     fn add_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError>;
@@ -124,6 +126,7 @@ pub enum Act {
         thread: ThreadId,
         title: String,
     },
+    RegenerateTitle(ThreadId),
     RestartSession(ThreadId),
     AddLabels {
         pull: String,
@@ -147,6 +150,7 @@ impl fmt::Display for Act {
             Self::Start { title, .. } => write!(f, "start an agent: {title}"),
             Self::StartCoordinator { title, .. } => write!(f, "start {title}"),
             Self::Rename { thread, title } => write!(f, "rename {thread} to {title}"),
+            Self::RegenerateTitle(thread) => write!(f, "have T3 title {thread}"),
             Self::RestartSession(thread) => write!(f, "restart the session of {thread}"),
             Self::AddLabels { pull, labels } => {
                 write!(f, "label {pull} with {}", labels.join(", "))
@@ -201,6 +205,9 @@ pub enum OutboundError<E> {
     /// Rex held an automated message back: the pane is at work, asks the user something, or hasn't said how it is.
     #[error("{0}")]
     Busy(String),
+    /// The branch of a new agent is there already.
+    #[error("a branch named `{0}` already exists")]
+    BranchTaken(String),
     #[error("{0}")]
     Failed(E),
 }
@@ -216,9 +223,47 @@ impl OutboundError<RuntimeError> {
             other => other,
         }
     }
+
+    /// Tells [`Self::BranchTaken`] from a failure. T3 says it in words only, so this one place compares them.
+    fn of_start(self, branch: Option<&str>) -> Self {
+        let Some(branch) = branch else { return self };
+        let words = format!("branch \"{}\" already exists", branch.to_lowercase());
+        match self {
+            Self::Failed(RuntimeError::BranchExists(name)) => Self::BranchTaken(name),
+            Self::Failed(RuntimeError::Failed(why)) if why.to_lowercase().contains(&words) => {
+                Self::BranchTaken(branch.to_owned())
+            }
+            other => other,
+        }
+    }
 }
 
 pub type Acted<T, E = RuntimeError> = Result<Answer<T>, OutboundError<E>>;
+
+/// How something that is tried again later went the last time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Attempt {
+    At(Timestamp),
+    /// A dry run wrote it down, and once is enough.
+    Withheld,
+}
+
+impl Attempt {
+    pub const fn of<T, E>(answer: &Acted<T, E>, now: Timestamp) -> Self {
+        match answer {
+            Ok(Answer::DryRun) => Self::Withheld,
+            _ => Self::At(now),
+        }
+    }
+
+    /// It is too early to try again.
+    pub fn holds(self, now: Timestamp, wait: Span) -> bool {
+        match self {
+            Self::At(at) => now.since(at) < wait,
+            Self::Withheld => true,
+        }
+    }
+}
 
 enum Mode {
     DryRun,
@@ -375,7 +420,8 @@ impl Outbound {
             card: request.card,
             title: request.title.clone().unwrap_or_default(),
         };
-        self.act(act, |hands| hands.start(request))
+        let started = self.act(act, |hands| hands.start(request));
+        started.map_err(|why| why.of_start(request.branch.as_deref()))
     }
 
     pub fn start_coordinator(&self, request: &StartCoordinator<'_>) -> Acted<CoordinatorThread> {
@@ -393,6 +439,12 @@ impl Outbound {
             title: title.to_owned(),
         };
         self.act(act, |hands| hands.rename(thread, title))
+    }
+
+    pub fn regenerate_title(&self, thread: &ThreadId) -> Acted<()> {
+        self.act(Act::RegenerateTitle(thread.clone()), |hands| {
+            hands.regenerate_title(thread)
+        })
     }
 
     pub fn restart_session(&self, thread: &ThreadId) -> Acted<usize> {

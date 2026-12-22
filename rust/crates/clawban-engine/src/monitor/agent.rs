@@ -106,6 +106,8 @@ pub enum Event {
     SettledForDone,
     /// Its card left Done.
     LeftDone,
+    /// Its thread has the board's mark now, in this title. `None`: it won't get one.
+    TitleMarked(Option<String>),
     /// Pull requests were found on its branch.
     PullsFound(Vec<PullRequestRef>),
     /// How a pull request stands on GitHub.
@@ -121,7 +123,11 @@ impl Event {
             | Self::PaneClosed(_)
             | Self::PullsFound(_)
             | Self::PullSays(_) => true,
-            Self::UserWrote | Self::Settled(_) | Self::SettledForDone | Self::LeftDone => false,
+            Self::UserWrote
+            | Self::Settled(_)
+            | Self::SettledForDone
+            | Self::LeftDone
+            | Self::TitleMarked(_) => false,
         }
     }
 }
@@ -177,6 +183,12 @@ pub fn step(agent: &CardAgent, event: &Event, now: Timestamp) -> Step {
             new.done_settle_handled = true;
         }
         Event::LeftDone => new.done_settle_handled = false,
+        Event::TitleMarked(title) => {
+            new.title_prefixed = Some(true);
+            if title.is_some() {
+                new.thread_title.clone_from(title);
+            }
+        }
         Event::PullsFound(found) => {
             for pull in found {
                 if new.pull_requests.iter().all(|known| known.url != pull.url) {

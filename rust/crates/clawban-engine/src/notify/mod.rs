@@ -79,7 +79,7 @@ impl Sent {
             Ok(Answer::DryRun) => Self::DryRun,
             Err(OutboundError::Held(why)) => Self::NotNow(why.to_string()),
             Err(OutboundError::Busy(why)) => Self::NotNow(why),
-            Err(OutboundError::Failed(why)) => Self::Failed(why.to_string()),
+            Err(why) => Self::Failed(why.to_string()),
         }
     }
 }

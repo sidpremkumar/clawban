@@ -163,6 +163,11 @@ impl Eyes for RealEyes {
         self.parts.tokens.load().is_some()
     }
 
+    fn is_repo(&self, folder: &str) -> bool {
+        let git = Git::new(&*self.parts.runner, folder);
+        git.is_repo().unwrap_or(false)
+    }
+
     fn refresh_pulls(&self, urls: &[String], working: &HashSet<String>, force: bool) -> Refreshed {
         self.parts.pulls.refresh(urls, working, force)
     }

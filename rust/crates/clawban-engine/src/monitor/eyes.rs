@@ -64,6 +64,9 @@ pub trait Eyes: Send + Sync {
     /// Clawban has what it takes to change threads in T3.
     fn is_connected_to_t3(&self) -> bool;
 
+    /// Whether a folder is in a git repo. One that can't be asked about isn't.
+    fn is_repo(&self, folder: &str) -> bool;
+
     /// Reads the pull requests whose time has come, or with `force` all of them.
     fn refresh_pulls(&self, urls: &[String], working: &HashSet<String>, force: bool) -> Refreshed;
 
