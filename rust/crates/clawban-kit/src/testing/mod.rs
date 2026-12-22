@@ -1,6 +1,7 @@
 //! Golden snapshots: render an app headlessly to PNG and compare it with `rust/goldens/<area>/<name>.png`.
 //!
-//! Run the tests with `CLAWBAN_BLESS=1` to write the goldens instead of checking them.
+//! Run the tests with `CLAWBAN_BLESS=1` to write the goldens instead of checking them. `README.md` beside this file
+//! has the rules every golden follows.
 
 mod compare;
 
@@ -15,6 +16,19 @@ pub use compare::{Difference, Tolerance};
 /// (rust/AGENTS.md); Cargo rebuilds this crate when the variable changes.
 const BLESS: bool =
     matches!(option_env!("CLAWBAN_BLESS"), Some(value) if matches!(value.as_bytes(), b"1"));
+
+/// How many pixels a point is in every golden, whatever display the test runs on.
+pub const SCALE: &str = "1";
+
+/// The monospaced family a golden's app names in `AppSpec::families`, since the system's own is off.
+pub const MONO_FAMILY: &str = "IBM Plex Mono";
+
+/// Leaves this process only the fonts that come with the build, so text is the same on every Mac.
+pub fn use_golden_fonts() {
+    static MONO: &[u8] = include_bytes!("fonts/IBMPlexMono-Regular.ttf");
+    rune::text::set_system_fonts(false);
+    rune::text::add_static_font(MONO);
+}
 
 /// One golden: which picture it is and how to render it.
 #[derive(Clone, Debug)]
@@ -62,8 +76,9 @@ pub fn assert_golden<S: 'static>(app: App<S>, golden: &Golden<'_>) {
     }
 }
 
-/// Renders `app` at 1x and compares it with the golden, or writes the golden when blessing.
+/// Renders `app` at [`SCALE`] with [`use_golden_fonts`] and compares it with the golden, or writes the golden when blessing.
 pub fn check_golden<S: 'static>(app: App<S>, golden: &Golden<'_>) -> Result<(), GoldenError> {
+    use_golden_fonts();
     let file = format!("{}/{}.png", golden.area, golden.name);
     let expected = rust_root().join("goldens").join(&file);
     let actual = rust_root().join("target/goldens").join(&file);
@@ -77,7 +92,7 @@ pub fn check_golden<S: 'static>(app: App<S>, golden: &Golden<'_>) -> Result<(), 
             "--size",
             &format!("{width}x{height}"),
             "--scale",
-            "1",
+            SCALE,
             "--settle",
         ],
     )?;

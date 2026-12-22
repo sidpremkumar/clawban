@@ -71,7 +71,7 @@ mod tests {
     fn the_sidebar_lists_every_pane_and_a_press_opens_it() {
         let mut rt = app().headless_runtime(SIZE, Env::new(true, 1.0));
         rt.frame(0.0);
-        assert_eq!(panes::ALL.len(), 11);
+        assert_eq!(panes::ALL.len(), 12);
         for pane in panes::ALL {
             let (x, y) = rt
                 .find(pane.id)

@@ -5,6 +5,7 @@ mod board_spike;
 mod domain;
 mod github;
 mod grafana;
+mod kit;
 mod linear;
 mod missions;
 mod rex;
@@ -16,6 +17,7 @@ use crate::pane::Pane;
 
 pub static ALL: &[Pane] = &[
     about::PANE,
+    kit::PANE,
     board_spike::PANE,
     webview_spike::PANE,
     domain::PANE,

@@ -1,0 +1,33 @@
+//! The parts every screen is made of.
+//!
+//! A component is a small builder: plain values in, and `build(&theme)` returns an `El`. Each control names itself to
+//! a screen reader, takes keyboard focus and is pressed with Space or Return.
+
+mod badge;
+mod board_icon;
+mod button;
+mod color_picker;
+mod field;
+pub mod icons;
+mod inline_name;
+mod overlay;
+mod sheet;
+mod states;
+mod toast;
+
+#[cfg(test)]
+mod tests;
+
+pub use badge::{Chip, Pill, mono_badge, status_dot};
+pub use board_icon::{BoardIcon, board_icon};
+pub use button::{Button, Tier};
+pub use color_picker::{ColorChoice, ColorPickerState, PRESETS, Swatch, status_color_picker};
+pub use field::Field;
+pub use inline_name::{InlineName, inline_name};
+pub use overlay::{PopoverTrigger, help_card, popover, segmented};
+pub use sheet::{SheetChrome, panel_row, panel_section, rule, workspace_header};
+pub use states::{DryRunNotice, EmptyState, ErrorState, LoadingState};
+pub use toast::{Toast, ToastAction, ToastCenter, ToastId, ToastTone, toasts};
+
+/// Handlers a component was given, to be put on the element that needs them.
+type Wire = Box<dyn FnOnce(rune::El) -> rune::El>;

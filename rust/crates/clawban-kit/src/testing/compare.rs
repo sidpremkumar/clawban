@@ -9,7 +9,8 @@ pub(super) struct Picture {
     pub rgba: Vec<u8>,
 }
 
-/// How far a snapshot may drift from its golden. The default absorbs antialiasing differences between GPUs, but
+/// How far a snapshot may drift from its golden. Every golden uses the default, set here and nowhere else: when two
+/// Macs disagree, fix what makes them differ rather than loosen this for one test. It absorbs antialiasing differences between GPUs, but
 /// not a changed letter.
 #[derive(Clone, Copy, Debug)]
 pub struct Tolerance {
