@@ -15,6 +15,7 @@ use super::world::{
     GOOD_BRIEF, To, World, dag_draft, draft, has, lacks, numbered, plan, question, strings,
 };
 use crate::board::column::ColumnRole;
+use crate::board::fixtures::project_board;
 
 fn asking(question: &str) -> MissionEvent {
     MissionEvent::DecisionAsked(QuestionDraft {
@@ -307,4 +308,21 @@ fn a_plans_graph_is_validated_and_gives_waves_deps_and_scopes() {
     assert_eq!(dag::dependency_tags(&w.m.stages, 2), ["S1"]);
     assert_eq!(w.m.stages[1].scopes(), ["Sources/A/*.swift"]);
     assert_eq!(w.m.stages[1].size.map(|s| s.as_str()), Some("M"));
+}
+
+/// From `BoardMainCanvasTests`.
+#[test]
+fn asking_for_a_boards_canvas_names_the_one_to_reuse() {
+    let mut board = project_board("Eng");
+    let make = planning::board_canvas_request(board.with(&[]), false);
+    assert!(make.starts_with("[Clawban]"));
+    has(&make, &["favorite: true"]);
+    lacks(&make, &["id: \""]);
+    let canvas =
+        r#"{"id":"status","title":"Status","version":1,"updatedAt":"2026-12-10T12:00:00Z"}"#;
+    board.canvases = vec![serde_json::from_str(canvas).unwrap()];
+    let refresh = planning::board_canvas_request(board.with(&[]), true);
+    has(&refresh, &["id: \"status\"", "clawban_canvas_get"]);
+    let again = planning::board_canvas_request(board.with(&[]), false);
+    has(&again, &["id: \"status\""]);
 }

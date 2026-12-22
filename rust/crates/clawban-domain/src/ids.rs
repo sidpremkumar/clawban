@@ -120,6 +120,8 @@ uuid_id! {
     EscapeId,
     /// A sidebar section.
     SectionId,
+    /// A review buddy.
+    BuddyId,
     /// A note on a board's message board.
     MessageId,
     /// A batch of events waiting to reach a coordinator.

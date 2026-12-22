@@ -49,6 +49,7 @@ const DATES: &[&str] = &[
     "remoteUpdatedAt",
     "resolvedAt",
     "reviewRequestedAt",
+    "retiredAt",
     "reviewedAt",
     "since",
     "startedAt",
@@ -254,7 +255,7 @@ fn rename(object: &mut Object, old: &str, new: &str) {
 }
 
 /// The objects in `value`: itself, or its elements.
-fn objects(value: Option<&mut Value>) -> Vec<&mut Object> {
+pub(super) fn objects(value: Option<&mut Value>) -> Vec<&mut Object> {
     match value {
         Some(Value::Object(one)) => vec![one],
         Some(Value::Array(many)) => many.iter_mut().filter_map(Value::as_object_mut).collect(),
@@ -272,7 +273,7 @@ fn dates(object: &mut Object, parts: &[&str]) {
     }
 }
 
-fn dates_in(value: &mut Value) {
+pub(super) fn dates_in(value: &mut Value) {
     match value {
         Value::Object(fields) => {
             own_dates(fields);
@@ -285,21 +286,31 @@ fn dates_in(value: &mut Value) {
 
 fn own_dates(object: &mut Object) {
     for key in DATES {
-        if let Some(value) = object.get_mut(*key)
-            && let Some(seconds) = value.as_f64()
-        {
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "saturates far from any date"
-            )]
-            let millis = ((seconds + APPLE_EPOCH) * 1000.0).round() as i64;
-            *value = Timestamp::from_unix_millis(millis).to_string().into();
+        if let Some(value) = object.get_mut(*key) {
+            date(value);
         }
     }
 }
 
+/// Writes a date of Apple's as ISO 8601.
+pub(super) fn date(value: &mut Value) {
+    if let Some(seconds) = value.as_f64() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "saturates far from any date"
+        )]
+        let millis = ((seconds + APPLE_EPOCH) * 1000.0).round() as i64;
+        *value = Timestamp::from_unix_millis(millis).to_string().into();
+    }
+}
+
 /// Puts the time of the import where a date the new types need is missing or isn't one.
-fn fill_dates(object: &mut Object, kind: &str, needs: &[(&str, &str)], context: &mut Context) {
+pub(super) fn fill_dates(
+    object: &mut Object,
+    kind: &str,
+    needs: &[(&str, &str)],
+    context: &mut Context,
+) {
     let now = context.now;
     for (part, key) in needs {
         let (holders, field) = if part.is_empty() {

@@ -180,10 +180,13 @@ pub fn results<'c, 'b>(
 
 /// The order for an empty query: the agents in flight as the sidebar lists them, then every other card with an agent,
 /// the latest change first.
-pub fn default_order<'c>(in_flight: Vec<&'c Card>, all: &'c [Card]) -> Vec<&'c Card> {
+pub fn default_order<'c>(
+    in_flight: Vec<&'c Card>,
+    all: impl IntoIterator<Item = &'c Card>,
+) -> Vec<&'c Card> {
     let shown: HashSet<CardId> = in_flight.iter().map(|c| c.id).collect();
     let mut rest: Vec<_> = all
-        .iter()
+        .into_iter()
         .filter(|c| c.agent.is_some() && !shown.contains(&c.id))
         .collect();
     rest.sort_by_key(|c| Reverse(recency(c)));
