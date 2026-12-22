@@ -417,15 +417,26 @@ fn a_search_for_a_linear_link_finds_its_card() {
 
 // Links from outside text
 
-/// What `link` opens when a message says it, with the links kept in `target`.
+/// What `link` opens from a chat or an inbox item, with the links kept in `target`.
 fn named(link: &str, target: LinearTarget) -> Openable {
+    let [chat, item] = [AppState::open_chat_link, AppState::open_named_link]
+        .map(|open| handed_over(link, target, open));
+    assert_eq!(chat, item, "{link}");
+    item
+}
+
+fn handed_over(
+    link: &str,
+    target: LinearTarget,
+    open: fn(&mut AppState, &str, &mut Tx),
+) -> Openable {
     let mut rig = Rig::new();
     rig.update(|app, tx| {
         let mut links = app.settings().links.clone();
         links.linear = Some(target);
         app.apply(SettingsCommand::Links(Box::new(links)), tx)
             .unwrap();
-        app.open_named_link(link, tx);
+        open(app, link, tx);
     });
     let mut opened = rig.fakes().opener.opened();
     assert_eq!(opened.len(), 1, "{link}");
