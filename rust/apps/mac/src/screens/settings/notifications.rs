@@ -13,6 +13,7 @@ use rune_notify::Permission;
 use super::catalog::Section;
 use super::group::change;
 use super::outside::{Outside, Refused};
+use super::setup::done;
 use super::{Shown, buttons, card, form, look_up, state};
 use crate::shell::state::AppState;
 
@@ -131,10 +132,7 @@ pub(super) fn section(shown: &Shown<'_>, layer: &mut Vec<El>) -> El {
     let settings = (permission == Some(Permission::Denied)).then(|| {
         Button::secondary("Open Notification Settings")
             .key("open-notification-settings")
-            .on_press(|app: &mut AppState, _| {
-                let opened = rune_notify::open_settings();
-                alerts_refused(app, opened.err().map(Refused::because));
-            })
+            .on_press(open_settings)
             .build(theme)
     });
     let test = Button::secondary("Send Test Notification")
@@ -178,6 +176,35 @@ pub(super) fn section(shown: &Shown<'_>, layer: &mut Vec<El>) -> El {
         Some(footer(permission)),
         rows,
     )
+}
+
+/// What the tour shows of it.
+pub(super) fn setup(shown: &Shown<'_>) -> Vec<El> {
+    let theme = shown.theme;
+    let alerts = &shown.state.alerts;
+    let front = form::on_new(&format!("front-{}", shown.app.is_in_front), load);
+    let mut rows = if is_allowed(alerts.permission) {
+        vec![done(theme, "Notifications are on")]
+    } else if alerts.permission == Some(Permission::Denied) {
+        let open = Button::secondary("Open System Settings")
+            .key("open-notification-settings")
+            .on_press(open_settings);
+        let words = "macOS has them turned off for Clawban.";
+        vec![form::note(theme, words), buttons([open.build(theme)])]
+    } else {
+        let allow = Button::primary("Allow notifications")
+            .key("request-permission")
+            .on_press(request);
+        vec![buttons([allow.build(theme)])]
+    };
+    rows.extend(alerts.refused.as_ref().map(|why| form::refusal(theme, why)));
+    rows.push(front);
+    rows
+}
+
+fn open_settings(app: &mut AppState, _: &mut Tx) {
+    let opened = rune_notify::open_settings();
+    alerts_refused(app, opened.err().map(Refused::because));
 }
 
 fn after(shown: &Shown<'_>, layer: &mut Vec<El>) -> El {

@@ -2,6 +2,7 @@
 
 pub mod alive;
 pub mod canvas;
+pub mod canvas_data;
 pub mod card_refs;
 pub mod column;
 pub mod completion;

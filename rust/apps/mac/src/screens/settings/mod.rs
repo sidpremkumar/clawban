@@ -24,6 +24,7 @@ pub(in crate::screens) mod reviews;
 mod rex;
 mod scenes;
 mod services;
+pub mod setup;
 mod system;
 mod t3;
 #[cfg(test)]
@@ -54,6 +55,11 @@ pub const SCREEN: Screen = Screen {
         // What macOS draws follows T3 Code too.
         if *change == Change::ThemeChanged {
             tx.set_color_scheme(views::color_scheme(app));
+        }
+        let shown = app.screens.get::<Window>().filter(|w| w.of.is_some());
+        let shows_t3 = shown.is_some_and(|w| w.category == Category::T3);
+        if *change == Change::T3ConnectionChanged && shows_t3 {
+            t3::load(app, tx);
         }
     },
     ..Screen::new(Route::Settings, ("settings", "Settings"), view)
@@ -90,6 +96,8 @@ struct Window {
     mcp: mcp::Mcp,
     alerts: notifications::Alerts,
     system: system::System,
+    /// For the tour; `None` until it was looked up.
+    tools: Option<setup::Tools>,
 }
 
 impl Window {

@@ -8,8 +8,8 @@ use std::sync::Arc;
 use clawban_domain::time::SystemClock;
 use clawban_engine::outbound::live::{Permit, ShippedApp};
 use clawban_engine::ports::{
-    AgentCli, CanvasPicture, CanvasRenderer, CliRegistration, CliStatus, Outside, PortError, Ports,
-    ThisMac, ThisMacParts,
+    AgentCli, CanvasPicture, CanvasRenderer, CliRegistration, CliStatus, DrawnCanvas, Outside,
+    PortError, Ports, ThisMac, ThisMacParts,
 };
 use clawban_engine::tokens::{TokenError, Tokens};
 use clawban_integrations::process::SystemRunner;
@@ -79,7 +79,7 @@ fn build() -> String {
 struct LaterStage;
 
 impl CanvasRenderer for LaterStage {
-    fn png(&self, _: &CanvasPicture) -> Result<Vec<u8>, PortError> {
+    fn png(&self, _: &CanvasPicture) -> Result<DrawnCanvas, PortError> {
         Err(PortError("this build can't draw canvases yet".to_owned()))
     }
 }

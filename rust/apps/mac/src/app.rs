@@ -152,6 +152,8 @@ fn started(app: &mut AppState, tx: &mut Tx) {
     }
     tx.set_color_scheme(views::color_scheme(app));
     app.settle(tx);
+    screens::diagnostics::watch(app);
+    screens::tour::greet(app, tx);
     app.open_pending(tx);
 }
 

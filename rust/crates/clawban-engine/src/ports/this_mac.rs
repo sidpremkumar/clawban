@@ -11,6 +11,7 @@ use clawban_domain::time::Clock;
 use clawban_integrations::github::Client;
 use clawban_integrations::github::cache::PrCache;
 use clawban_integrations::github::labels::LabelLists;
+use clawban_integrations::grafana::{GrafanaClient, GrafanaError};
 use clawban_integrations::http::guarded::GuardedClient;
 use clawban_integrations::http::{HttpClient, UreqClient};
 use clawban_integrations::linear::{self, LinearApi};
@@ -168,6 +169,15 @@ impl ThisMac {
         &self.runtimes
     }
 
+    /// The user's Grafana, at the address in the settings.
+    fn grafana(&self) -> Result<GrafanaClient, GrafanaError> {
+        let engine = self.engine.lock().unwrap_or_else(PoisonError::into_inner);
+        let engine = engine.upgrade().ok_or(GrafanaError::NotSetUp)?;
+        let address = &engine.settings().grafana.url;
+        let (http, clock) = (self.t3.http.clone(), self.parts.clock.clone());
+        GrafanaClient::new(address, &*self.parts.secrets, http, clock)
+    }
+
     fn serves(&self, engine: &Engine) {
         let mut served = self.engine.lock().unwrap_or_else(PoisonError::into_inner);
         *served = engine.downgrade();
@@ -238,6 +248,7 @@ impl Outside for ThisMac {
             rex: self.chosen_rex(engine),
             github: self.github.clone(),
             programs: self.parts.runner.clone(),
+            worktrees: Worktrees::new(self.parts.runner.clone(), self.parts.runner.home()),
             linear: Arc::new(move || linear.client()),
             clock: self.parts.clock.clone(),
         }))

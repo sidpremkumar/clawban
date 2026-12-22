@@ -1,6 +1,7 @@
 //! The clients are made here and asked nothing: no test in this file starts a program or reads the user's files.
 
 use clawban_domain::agent_runtime::RexCli;
+use clawban_domain::board::canvas::CanvasQuery;
 use clawban_domain::ids::{AgentId, BoardId, CardId};
 use clawban_integrations::github::labels::{LabelError, LabelSource};
 use clawban_integrations::http::images::ImageError;
@@ -384,4 +385,21 @@ fn what_a_thread_asks_is_read_without_the_users_keys() {
     secrets.save(SecretKey::LinearApiKey, Some(&key)).unwrap();
     let masked = "rm -rf build/[REDACTED]".to_owned();
     assert_eq!(prompt(), (format!("Approve: {masked}"), masked));
+}
+
+#[test]
+fn a_grafana_without_an_address_or_a_token_isnt_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let Launch { engine, mac } = launch(&dir, 1);
+    let not_set_up = || Err(GrafanaError::NotSetUp);
+    assert_eq!(mac.grafana_sources(), not_set_up(), "no engine");
+    mac.serves(&engine);
+    assert_eq!(mac.grafana_sources(), not_set_up(), "no address");
+    let query = CanvasQuery {
+        datasource: "mimir".to_owned(),
+        expr: Some("up".to_owned()),
+        sql: None,
+        legend: None,
+    };
+    assert_eq!(mac.grafana_run(&query, "1h"), Err(GrafanaError::NotSetUp));
 }

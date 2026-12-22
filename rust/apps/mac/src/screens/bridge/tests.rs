@@ -13,6 +13,7 @@ use super::queue::{row_key, title, what};
 use super::state::display_order;
 use super::{ROOT, uses_two_panes};
 use crate::app;
+use crate::screens::card::hands::live_rig;
 use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::shell::state::{AppState, Phase};
@@ -269,6 +270,21 @@ fn a_decision_is_answered_with_the_keyboard() {
     let items = rig.app().bridge_items();
     assert_eq!(items.len(), 3);
     assert_eq!(picked(&rig).id(), items[1].id(), "on to the next");
+}
+
+/// The engine tells the mission's captain by itself, so nothing is said to be held back or missing.
+#[test]
+fn a_decision_in_a_live_app_warns_of_nothing() {
+    let (mut rig, _written) = live_rig();
+    rig.run(Command::ToggleBridge);
+    let item = pick(&mut rig, is_question);
+    rig.key(Key::Enter, NONE);
+    type_text(&mut rig, "Ask which copy to keep");
+    rig.key(Key::Enter, CMD);
+    let items = rig.app().bridge_items();
+    assert!(items.iter().all(|other| other.id() != item.id()));
+    assert!(!has(&rig, DryRunNotice::TITLE));
+    assert!(!has(&rig, "can't tell the mission"));
 }
 
 #[test]

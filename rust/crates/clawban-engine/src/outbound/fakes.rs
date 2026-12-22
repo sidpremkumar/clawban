@@ -1,11 +1,13 @@
 //! Hands that act on nothing, for tests of what acts.
 
 use std::collections::VecDeque;
+use std::convert::Infallible;
 use std::fmt;
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use clawban_domain::agent_runtime::{
-    RuntimeError, RuntimeKind, SendRequest, StartRequest, Started,
+    RexCli, RuntimeError, RuntimeKind, SendRequest, StartRequest, Started,
 };
 use clawban_domain::board::workspace::{RexCliChoice, ThreadModel};
 use clawban_domain::card::agent::CardAgent;
@@ -13,13 +15,17 @@ use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{LinearIssueId, LinearStateId, ThreadId};
 use clawban_domain::mission::linear::RemoteMilestone;
 use clawban_domain::time::Timestamp;
+use clawban_integrations::clove::CloveError;
 use clawban_integrations::github::labels::LabelError;
+use clawban_integrations::github::pictures::Posted;
 use clawban_integrations::github::{Client, GhError};
 use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::{Executed, Plan, execute};
 use clawban_integrations::linear::{LinearApi, LinearError};
 use clawban_integrations::process::ProcessRunner;
+use clawban_integrations::rex::hooks::{HookError, HookInstaller};
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
+use clawban_integrations::worktree::{Candidate, SweepResult};
 
 #[cfg(test)]
 use super::Outbound;
@@ -27,9 +33,9 @@ use super::live::ShippedApp;
 use super::real::move_issue;
 use super::{
     Asker, GitHubAct, GitHubDone, Hands, MilestoneWrite, ProjectDraft, Settle, StartCoordinator,
-    ThreadAct, ThreadError,
+    Sweep, ThreadAct, ThreadError,
 };
-use crate::ports::PortError;
+use crate::ports::{AgentCli, CliRegistration, PortError};
 
 /// When everything that is started here starts.
 const T0: Timestamp = Timestamp::from_unix(1_796_904_000);
@@ -81,6 +87,8 @@ pub struct FakeHands {
     pub answers: Mutex<Vec<Response>>,
     /// The GitHub that is changed, and what runs commands, in tests of that.
     pub github: Option<(Client, Arc<dyn ProcessRunner>)>,
+    /// What `gh` says when the next change fails, without a GitHub.
+    pub github_failure: Mutex<Option<String>>,
     /// For each worktree that was to go with its pane, whether Clove's own steps are approved.
     pub approvals: Mutex<Vec<bool>>,
     /// Runs while a session is being started.
@@ -187,6 +195,33 @@ impl Hands for FakeHands {
 
     fn connect_to_t3(&self) -> Result<(), RuntimeError> {
         self.call("connect".to_owned())
+    }
+
+    fn set_rex_hook(&self, _: &HookInstaller, cli: RexCli, install: bool) -> Result<(), HookError> {
+        let call = format!("hook {cli:?} {install}");
+        lock(&self.calls).push(call);
+        Ok(())
+    }
+
+    fn set_tools(
+        &self,
+        _: &dyn CliRegistration,
+        cli: AgentCli,
+        add: bool,
+    ) -> Result<(), PortError> {
+        lock(&self.calls).push(format!("tools {cli:?} {add}"));
+        Ok(())
+    }
+
+    fn set_clove(&self, root: &Path, on: bool) -> Result<(), CloveError> {
+        lock(&self.calls).push(format!("clove {} {on}", root.display()));
+        Ok(())
+    }
+
+    fn sweep(&self, sweep: Sweep<'_>) -> Result<SweepResult, Infallible> {
+        let names: Vec<_> = sweep.picked.iter().map(Candidate::name).collect();
+        lock(&self.calls).push(format!("sweep {}", names.join(" ")));
+        Ok(SweepResult::default())
     }
 
     fn let_go(&self, agent: &CardAgent) -> Result<(), RuntimeError> {
@@ -296,7 +331,14 @@ impl Hands for FakeHands {
         let _ = self.call(act.to_string());
         match &self.github {
             Some((github, programs)) => act.run(github, &**programs),
-            None => Ok(GitHubDone::Sent),
+            None => match (lock(&self.github_failure).take(), act) {
+                (Some(why), _) => Err(GhError::Failed(why)),
+                (None, GitHubAct::PostImage { picture, .. }) => Ok(GitHubDone::Posted(Posted {
+                    url: "https://github.com/demo/picture".to_owned(),
+                    markdown: format!("![{}](https://github.com/demo/picture)", picture.alt),
+                })),
+                (None, _) => Ok(GitHubDone::Sent),
+            },
         }
     }
 

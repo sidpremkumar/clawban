@@ -9,12 +9,12 @@ use clawban_domain::inbox::{
 };
 use clawban_engine::command::InboxCommand;
 use clawban_engine::outbound;
-use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
 
 use super::lookup::{given, is_same};
 use super::refusal::Refusal;
 use super::show::InboxInfo;
+use super::sketch::Sketch;
 use super::{Answer, Ask, Tool, ToolError, dry_run, needed};
 use crate::auth;
 use crate::authz::Who;
@@ -31,7 +31,7 @@ pub(super) struct TellArgs {
     options: Option<Vec<OptionArg>>,
     pick: Option<Pick>,
     html: Option<String>,
-    sketch: Option<IgnoredAny>,
+    sketch: Option<Sketch>,
 }
 
 #[derive(Deserialize)]
@@ -123,9 +123,10 @@ impl Tool for TellMate {
         let options: Vec<_> = options.map(OptionArg::read).collect::<Result<_, _>>()?;
         let pick = args.pick.map(|pick| pick.among(&options)).transpose()?;
         let kind = kind(args.kind.as_deref())?;
-        if args.sketch.is_some() && args.html.is_none() {
-            return Err(ToolError::NotYet("`sketch` in clawban_tell_mate"));
-        }
+        let html = match (args.html, &args.sketch) {
+            (Some(html), _) => Some(html),
+            (None, sketch) => sketch.as_ref().map(Sketch::html).transpose()?,
+        };
 
         let detail = strip_kind_tag(message);
         let summary = flatten(args.summary.as_deref().unwrap_or_default());
@@ -136,9 +137,7 @@ impl Tool for TellMate {
         let id = InboxItemId::random_from(auth::random()?);
         let mut item = InboxItem::new(id, kind, summary, detail, ask.engine.now());
         item.card_id = card;
-        item.html = args
-            .html
-            .map(|html| html.chars().take(HTML_LIMIT).collect());
+        item.html = html.map(|html| html.chars().take(HTML_LIMIT).collect());
         (item.options, item.pick) = (options, pick);
         let said = format!(
             "Added {} ({}) to the user's inbox on \"{}\". Their answer comes back as a [User] Re: … message; carry on \

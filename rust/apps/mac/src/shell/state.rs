@@ -294,6 +294,7 @@ impl AppState {
         }
         self.refresh_menu();
         self.toasts.arm(tx);
+        screens::diagnostics::timings::settled(self, tx);
     }
 
     fn refresh_menu(&mut self) {

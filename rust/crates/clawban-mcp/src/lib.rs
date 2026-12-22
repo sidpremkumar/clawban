@@ -22,7 +22,7 @@ pub mod wiring;
 use clawban_engine::engine::Engine;
 
 pub use profile::McpProfile;
-pub use server::{ServeError, Server};
+pub use server::{ServeError, Server, ServerStatus};
 pub use wiring::Wiring;
 
 /// Starts serving the tools on the engine's boards. Dropping the server stops it.

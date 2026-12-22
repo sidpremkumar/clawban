@@ -20,6 +20,7 @@ use clawban_integrations::t3::transcript::RunState;
 
 use super::source::{Batch, Facts, Lines, Read};
 use super::thread::{Ask, Line};
+use crate::screens::pr_review;
 
 /// A chat being written down.
 #[derive(Default)]
@@ -100,6 +101,9 @@ pub fn read(view: &View, thread: &ThreadId) -> Read {
 
 /// The same, where an agent that waits does so with a request of `kind`.
 pub fn asking(view: &View, thread: &ThreadId, kind: RequestKind) -> Read {
+    if is_review(view, thread) {
+        return review();
+    }
     let boards = view.boards();
     let board = boards.iter().find(|board| {
         let captain = board.captain.as_ref();
@@ -352,6 +356,29 @@ pub fn long(items: usize) -> Read {
             )),
             _ => chat.think("Hm."),
         }
+    }
+    chat.read(Facts {
+        run: RunState::Done,
+        ..Facts::default()
+    })
+}
+
+/// Whether a review board has this thread, for a pull request or with a buddy.
+fn is_review(view: &View, thread: &ThreadId) -> bool {
+    let boards = view.boards();
+    let mut reviews = boards.iter().filter_map(|board| board.review.as_ref());
+    reviews.any(|review| {
+        let buddies = review.buddies.iter().map(|buddy| &buddy.thread);
+        let mut threads = review.threads.values().chain(buddies);
+        threads.any(|own| own.thread_id == *thread)
+    })
+}
+
+/// What PR Review's demo has to say about its pull request.
+fn review() -> Read {
+    let mut chat = Script::default();
+    for message in pr_review::demo::chat() {
+        chat.say(!message.by_agent, false, &message.text);
     }
     chat.read(Facts {
         run: RunState::Done,

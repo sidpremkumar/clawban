@@ -198,6 +198,11 @@ struct Control<'a> {
     is_changing: bool,
 }
 
+/// Two chats on show each have these: a menu opens at its own.
+fn control_key(key: &str, subject: &Subject) -> String {
+    format!("{key}-{}", subject.thread())
+}
+
 impl Control<'_> {
     fn build(self, theme: &Theme, subject: &Subject) -> El {
         let p = &theme.p;
@@ -213,7 +218,7 @@ impl Control<'_> {
             .truncate();
         let arrow = glyph(theme, &icons::CHEVRON_DOWN, TypeRole::Micro, p.text_faint);
         views::ring(theme, row())
-            .key(key)
+            .key(control_key(key, &subject))
             .role("button")
             .label(self.label)
             .a11y_value(self.text)
@@ -256,7 +261,8 @@ impl AppState {
             models(now, providers)
         };
         let (subject, all) = (subject.clone(), picks.picks);
-        tx.popup_menu(picks.menu, key, move |app: &mut Self, id, tx| {
+        let button = control_key(key, &subject);
+        tx.popup_menu(picks.menu, button, move |app: &mut Self, id, tx| {
             let at = id.and_then(|id| id.parse::<usize>().ok());
             if let Some(next) = at.and_then(|at| all.get(at)) {
                 app.set_model(&subject, next.clone(), tx);

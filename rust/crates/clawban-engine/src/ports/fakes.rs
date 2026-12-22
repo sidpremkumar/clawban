@@ -14,13 +14,13 @@ use clawban_domain::time::{Clock, Span, SystemClock, Timestamp};
 use clawban_integrations::linear::dates::UTC;
 
 use super::{
-    AgentCli, CanvasPicture, CanvasRenderer, CliRegistration, CliStatus, Notification, Notifier,
-    Openable, Opener, Outside, PortError, Ports, Secrets, Sound, SoundPlayer,
+    AgentCli, CanvasPicture, CanvasRenderer, CliRegistration, CliStatus, DrawnCanvas, Notification,
+    Notifier, Openable, Opener, Outside, PortError, Ports, Secrets, Sound, SoundPlayer,
 };
 
 pub use crate::outbound::fakes::FakeHands;
 pub use linear::SampleLinear;
-pub use lookups::FakeLookups;
+pub use lookups::{FakeGrafana, FakeLookups};
 pub use outside::Quiet;
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -171,10 +171,12 @@ impl Opener for FakeOpener {
     }
 }
 
-/// Draws every canvas as the same few bytes, unless told to fail.
+/// Draws every canvas as the same few bytes, 400 CSS pixels high, unless told to fail.
 #[derive(Debug, Default)]
 pub struct FakeCanvasRenderer {
     pub failure: Option<PortError>,
+    /// Every page is taller than what is drawn.
+    pub is_cut_off: bool,
     drawn: Mutex<Vec<CanvasPicture>>,
 }
 
@@ -188,11 +190,18 @@ impl FakeCanvasRenderer {
 }
 
 impl CanvasRenderer for FakeCanvasRenderer {
-    fn png(&self, picture: &CanvasPicture) -> Result<Vec<u8>, PortError> {
+    fn png(&self, picture: &CanvasPicture) -> Result<DrawnCanvas, PortError> {
         lock(&self.drawn).push(picture.clone());
         match &self.failure {
             Some(failure) => Err(failure.clone()),
-            None => Ok(Self::PNG.to_vec()),
+            None => Ok(DrawnCanvas {
+                png: Self::PNG.to_vec(),
+                width: picture.width,
+                height: 400,
+                pixel_width: picture.width * picture.scale,
+                pixel_height: 400 * picture.scale,
+                truncated: self.is_cut_off,
+            }),
         }
     }
 }
@@ -283,6 +292,7 @@ impl Fakes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ports::CanvasTheme;
 
     const T0: Timestamp = Timestamp::from_unix(1_000_000);
 
@@ -343,11 +353,15 @@ mod tests {
         let picture = CanvasPicture {
             canvas: "abc".into(),
             html: "<p>hi</p>".to_owned(),
-            width: 800.0,
-            dark: true,
+            board_json: "{}".to_owned(),
+            queries: BTreeMap::new(),
+            width: 800,
+            scale: 2,
+            theme: CanvasTheme::Light,
+            selector: None,
         };
         assert_eq!(
-            ports.canvases.png(&picture).unwrap(),
+            ports.canvases.png(&picture).unwrap().png,
             FakeCanvasRenderer::PNG
         );
         assert_eq!(fakes.canvases.drawn(), [picture]);

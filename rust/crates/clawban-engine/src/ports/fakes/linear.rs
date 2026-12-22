@@ -1,4 +1,4 @@
-//! A made-up user's Linear, to read. It takes no changes.
+//! A made-up user's Linear, to read. It takes no changes, but for new projects when a test lets it.
 
 use clawban_domain::board::column::{LinearState, LinearStateKind};
 use clawban_domain::card::Priority;
@@ -25,6 +25,8 @@ pub struct SampleLinear {
     pub issues: Vec<IssueDetail>,
     /// What every question is answered with instead.
     pub error: Option<LinearError>,
+    /// Projects can be made. They aren't kept.
+    pub makes_projects: bool,
 }
 
 impl SampleLinear {
@@ -69,6 +71,7 @@ impl SampleLinear {
             state: Some("started".to_owned()),
         };
         Self {
+            makes_projects: false,
             issues: vec![
                 issue(41, "Download maps for a region", &states[1]),
                 issue(42, "Show the map's age", &states[2]),
@@ -246,7 +249,19 @@ impl LinearApi for SampleLinear {
         self.refuse()
     }
 
-    fn create_project(&self, _: &str, _: Option<&str>, _: &[LinearTeamId]) -> Answer<NewProject> {
-        self.refuse()
+    fn create_project(
+        &self,
+        name: &str,
+        _: Option<&str>,
+        _: &[LinearTeamId],
+    ) -> Answer<NewProject> {
+        if !self.makes_projects {
+            return self.refuse();
+        }
+        self.say(NewProject {
+            id: "project-new".into(),
+            name: name.to_owned(),
+            url: Some("https://linear.app/example/project/new".to_owned()),
+        })
     }
 }

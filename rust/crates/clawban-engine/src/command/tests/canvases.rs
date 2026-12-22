@@ -147,6 +147,25 @@ fn a_bad_id_and_a_huge_page_are_refused() {
 }
 
 #[test]
+fn no_canvas_takes_the_page_of_another() {
+    let rig = Rig::new();
+    let (one, two) = (rig.personal("One"), rig.personal("Two"));
+    let named = |id: &str, html: &str| CanvasDraft {
+        id: Some(id.to_owned()),
+        ..page("Plan", html)
+    };
+    let first = send(&rig, one, named("plan", "first"));
+    for (board, id) in [(two, "plan"), (two, "PLAN"), (one, "Plan")] {
+        let canvas = Box::new(named(id, "other"));
+        let refused = rig.refuse(CanvasCommand::Publish { board, canvas });
+        assert!(matches!(refused, CommandError::CanvasIdTaken(taken) if taken == id));
+    }
+    let files = rig.engine.files();
+    assert_eq!(files.canvas_page(&first.id).unwrap(), "first");
+    assert_eq!(send(&rig, one, named("plan", "second")).version, 2);
+}
+
+#[test]
 fn a_studio_page_is_linked_once() {
     let rig = Rig::new();
     let board = rig.personal("B");

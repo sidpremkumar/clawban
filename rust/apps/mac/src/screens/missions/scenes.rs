@@ -98,6 +98,7 @@ pub fn step(app: &AppState, (board, mission): (BoardId, MissionId), event: Missi
         pulls: known.pulls.to_vec(),
         starting: Vec::new(),
         files: None,
+        ..Observed::default()
     };
     let command = MissionCommand::Step {
         board,

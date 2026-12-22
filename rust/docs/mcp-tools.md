@@ -19,8 +19,7 @@ agents Clawban started in T3. T3's captains, mission mates and minions, and thre
 agent in T3 can read the main token, so there a thread's word is a fence and not a lock. The three tools only the user
 has are closed to all of them.
 
-`Done` says whether this build has the tool. One that isn't there yet checks the caller's role, then says so and changes
-nothing.
+`Done` says whether the tool is there.
 
 | Tool | Family | User | Captain | Mission mate | Minion | Card agent | Done |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -61,27 +60,27 @@ nothing.
 | `clawban_notify_user` | Coordinators | yes | yes | yes | no | no | yes |
 | `clawban_inbox` | Coordinators | yes | yes | yes | yes | no | yes |
 | `clawban_inbox_resolve` | Coordinators | yes | yes | yes | yes | no | yes |
-| `clawban_start_mission` | Missions | yes | yes | yes | no | no | not yet |
-| `clawban_mission_ask` | Missions | yes | yes | yes | no | no | not yet |
-| `clawban_update_mission` | Missions | yes | yes | yes | no | no | not yet |
-| `clawban_submit_plan` | Missions | yes | yes | yes | no | no | not yet |
-| `clawban_stage_proof` | Missions | yes | yes | yes | no | no | not yet |
-| `clawban_review_plan` | Missions | yes | yes | yes | yes | no | not yet |
-| `clawban_check_result` | Missions | yes | yes | yes | yes | no | not yet |
-| `clawban_canvas_publish` | Canvases | yes | yes | yes | yes | no | not yet |
-| `clawban_sketch` | Canvases | yes | yes | yes | yes | no | not yet |
-| `clawban_canvas_get` | Canvases | yes | yes | yes | yes | no | not yet |
-| `clawban_canvas_list` | Canvases | yes | yes | yes | yes | yes | not yet |
-| `clawban_canvas_png` | Canvases | yes | yes | yes | yes | yes | not yet |
-| `clawban_canvas_delete` | Canvases | yes | yes | yes | yes | no | not yet |
-| `clawban_get_canvases` | Canvases | yes | yes | yes | yes | no | not yet |
-| `clawban_link_canvas` | Canvases | yes | yes | yes | yes | no | not yet |
-| `clawban_unlink_canvas` | Canvases | yes | yes | yes | yes | no | not yet |
-| `clawban_grafana_datasources` | Grafana | yes | yes | yes | yes | no | not yet |
-| `clawban_grafana_query` | Grafana | yes | yes | yes | yes | no | not yet |
+| `clawban_start_mission` | Missions | yes | yes | yes | no | no | yes |
+| `clawban_mission_ask` | Missions | yes | yes | yes | no | no | yes |
+| `clawban_update_mission` | Missions | yes | yes | yes | no | no | yes |
+| `clawban_submit_plan` | Missions | yes | yes | yes | no | no | yes |
+| `clawban_stage_proof` | Missions | yes | yes | yes | no | no | yes |
+| `clawban_review_plan` | Missions | yes | yes | yes | yes | no | yes |
+| `clawban_check_result` | Missions | yes | yes | yes | yes | no | yes |
+| `clawban_canvas_publish` | Canvases | yes | yes | yes | yes | no | yes |
+| `clawban_sketch` | Canvases | yes | yes | yes | yes | no | yes |
+| `clawban_canvas_get` | Canvases | yes | yes | yes | yes | no | yes |
+| `clawban_canvas_list` | Canvases | yes | yes | yes | yes | yes | yes |
+| `clawban_canvas_png` | Canvases | yes | yes | yes | yes | yes | yes |
+| `clawban_canvas_delete` | Canvases | yes | yes | yes | yes | no | yes |
+| `clawban_get_canvases` | Canvases | yes | yes | yes | yes | no | yes |
+| `clawban_link_canvas` | Canvases | yes | yes | yes | yes | no | yes |
+| `clawban_unlink_canvas` | Canvases | yes | yes | yes | yes | no | yes |
+| `clawban_grafana_datasources` | Grafana | yes | yes | yes | yes | no | yes |
+| `clawban_grafana_query` | Grafana | yes | yes | yes | yes | no | yes |
 
-Two things a done tool can't do yet: `clawban_tell_mate` refuses a `sketch` (`html` works), and `clawban_open` needs the
-app's window, which nothing hands to the server so far.
+Two things don't work in every build yet: `clawban_open` needs the app's window, which nothing hands to the server so
+far, and `clawban_canvas_png` says that this build can't draw canvases until the canvas screen can.
 
 `clawban_create_board` with `create_linear_project` makes the project last, just before the board. A dry run makes
 neither: without its project the board would mirror the whole team.
@@ -94,6 +93,28 @@ answer with `{"error": "unsupported_on_rex", "hint": …}`. An agent's question 
 called that once, and threads from then use the old names. So do the arguments `make_me_master`, `master_thread_id` and
 `start_master`, and `by: "master"` or `"captain"`, which mean `"mate"`.
 
+## Missions
+
+A mission's own mate runs only its mission, whatever tool it uses, and proposes no other. For everybody else a mission
+goes through the board's captain: minions, card agents and T3 threads that aren't the captain are refused, except that
+the minion reviews plans and reports the closing checks. One call of `clawban_update_mission` holds as a whole or not at
+all. Approving an amendment, and the digests of an approved plan, are the user's in the app: no caller can pass them.
+
+Whoever makes a call that its own mission reacts to reads the reaction in the answer, and gets no message about it.
+Pull requests are taken as Clawban last saw them on GitHub. A plan's write scopes are compared with the files at the
+head of the board's repository, when git can list them.
+
+## Canvases and Grafana
+
+A canvas belongs to one board. Its page is kept in a file by its id alone, so an `id` that is another board's is
+refused.
+
+`clawban_canvas_png` writes to `path`, which has to be a whole path that ends in `.png`, or else to a new file in the
+data folder's `renders`. The picture is there whatever comes of putting it on a pull request.
+
+Grafana is read, never written. Publishing a canvas tries each of its queries once, over the last 15 minutes, and the
+answer warns of those that fail or find nothing.
+
 ## What an answer looks like
 
 One line in Clawban's own words, then JSON. Prose that came from outside (notes, what agents said, inbox items) stands
@@ -104,9 +125,9 @@ instructions. Ids, titles, links and names aren't fenced, since other tools take
 
 A tool that would start or message somebody goes through the engine's gate. In a dry run nobody is started or messaged,
 and the answer says "This is a dry run" and what would have happened. Changes to Clawban's own boards are made as usual.
-An inbox item whose answer the minion wasn't sent stays open. Linear and T3 are read as usual; an icon at `image_url`
-isn't downloaded. In `--demo` nothing runs that could start anybody, so those tools say that Clawban's services aren't
-running.
+A canvas's picture is saved but not put on the pull request. An inbox item whose answer the minion wasn't sent stays
+open. Linear, T3 and Grafana are read as usual; an icon at `image_url` isn't downloaded. In `--demo` nothing runs that
+could start anybody, so those tools say that Clawban's services aren't running.
 
 ## The server
 

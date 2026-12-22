@@ -10,6 +10,7 @@ use rune::{El, TextEdit, Tx, el};
 use super::catalog::Section;
 use super::outside::{Outside, Refused};
 use super::services::has;
+use super::setup::done;
 use super::{
     Shown, buttons, card, disclosure, form, load_all, look_up, outcome, state, unreadable,
 };
@@ -86,7 +87,7 @@ pub(super) fn section(shown: &Shown<'_>) -> El {
         None => Saved::default(),
     };
     let is_known = state.saved.is_some();
-    let mut rows = vec![sign_in_row(shown, saved, is_known), rule(theme)];
+    let mut rows = vec![sign_in_row(shown, saved, is_known, None), rule(theme)];
     let name = "Use a personal API key instead";
     rows.push(disclosure(
         theme,
@@ -102,7 +103,31 @@ pub(super) fn section(shown: &Shown<'_>) -> El {
     card(shown, Section::Linear, Some(footer), rows)
 }
 
-fn sign_in_row(shown: &Shown<'_>, saved: Saved, is_known: bool) -> El {
+/// What the tour shows of it.
+pub(super) fn setup(shown: &Shown<'_>, skip: El) -> Vec<El> {
+    let theme = shown.theme;
+    let state = &shown.state.linear;
+    let saved = match &state.saved {
+        Some(Err(why)) => return vec![unreadable(theme, why, load_all)],
+        Some(Ok(saved)) => *saved,
+        None => Saved::default(),
+    };
+    if saved.signed_in {
+        return vec![done(theme, "Signed in with Linear")];
+    }
+    if saved.has_key {
+        return vec![done(theme, "Linear API key saved")];
+    }
+    let mut rows = vec![
+        sign_in_row(shown, saved, state.saved.is_some(), Some(skip)),
+        form::note(theme, "Or paste a personal API key"),
+    ];
+    rows.extend(key_rows(shown, saved));
+    rows.extend(state.result.as_ref().map(|result| outcome(theme, result)));
+    rows
+}
+
+fn sign_in_row(shown: &Shown<'_>, saved: Saved, is_known: bool, beside: Option<El>) -> El {
     let theme = shown.theme;
     let busy = shown.state.linear.busy;
     if saved.signed_in {
@@ -139,7 +164,8 @@ fn sign_in_row(shown: &Shown<'_>, saved: Saved, is_known: bool) -> El {
             })
             .build(theme)
     });
-    buttons(std::iter::once(sign_in.build(theme)).chain(cancel))
+    let all = std::iter::once(sign_in.build(theme)).chain(cancel);
+    buttons(all.chain(beside))
 }
 
 fn key_rows(shown: &Shown<'_>, saved: Saved) -> Vec<El> {

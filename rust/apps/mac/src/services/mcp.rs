@@ -11,7 +11,7 @@ use clawban_integrations::rex::redact::Redactor;
 use clawban_mcp::authz::Denial;
 use clawban_mcp::profile::ProfileError;
 use clawban_mcp::wiring::{Audit, Secrets};
-use clawban_mcp::{McpProfile, ServeError, Wiring};
+use clawban_mcp::{McpProfile, ServeError, ServerStatus, Wiring};
 
 /// Why agents can't reach Clawban.
 #[derive(Debug, thiserror::Error)]
@@ -29,6 +29,12 @@ enum Trouble {
 pub struct Server(Result<clawban_mcp::Server, Trouble>);
 
 impl Server {
+    /// Its port and how much it was used, or why it doesn't run.
+    pub fn status(&self) -> Result<ServerStatus, String> {
+        let server = self.0.as_ref();
+        server.map(|s| s.status()).map_err(ToString::to_string)
+    }
+
     pub fn stop(self) {
         if let Ok(server) = self.0 {
             server.stop();
@@ -168,8 +174,19 @@ mod tests {
         let token = config["token"].as_str().unwrap();
         let answer = call(port, token, "clawban_list_boards", "{}");
         assert!(answer.contains("Trailhead"), "{answer}");
+        assert_eq!(server.status(), Ok(ServerStatus { port, calls: 1 }));
         server.stop();
         assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_server_that_doesnt_run_says_why() {
+        let why = std::io::Error::other("no such folder");
+        let status = Server(Err(Trouble::Bridge(why))).status();
+        assert_eq!(
+            status,
+            Err("can't tell where the app is: no such folder".to_owned())
+        );
     }
 
     #[test]

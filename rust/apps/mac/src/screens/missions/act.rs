@@ -78,6 +78,7 @@ impl AppState {
             pulls: known.pulls.to_vec(),
             starting: known.starting.to_vec(),
             files: None,
+            ..Observed::default()
         };
         let command = MissionCommand::Step {
             board,

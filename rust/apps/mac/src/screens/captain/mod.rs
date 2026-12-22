@@ -21,7 +21,7 @@ mod pictures;
 mod recovery;
 mod scenes;
 mod source;
-mod starts;
+pub mod starts;
 pub mod subject;
 mod thread;
 mod transcript;
