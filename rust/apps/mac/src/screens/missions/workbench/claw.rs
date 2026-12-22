@@ -1,6 +1,7 @@
 //! The claw that carries an answer from the decisions to the mate: it comes down on what the user picked, lifts it as a
 //! crate, runs it along and puts it down in the [`bay`](super::bay). Only a show: the mission has the answer already.
 
+use clawban_kit::ui::counted;
 use std::cell::Cell;
 use std::f32::consts::PI;
 
@@ -49,10 +50,9 @@ impl Crate {
     }
 
     pub fn approval(cards: usize) -> Self {
-        let s = if cards == 1 { "" } else { "s" };
         Self {
             tag: "Approve".to_owned(),
-            summary: format!("{cards} stage card{s} created"),
+            summary: format!("{} created", counted(cards, "stage card")),
             kind: Kind::Approval,
         }
     }

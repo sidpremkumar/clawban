@@ -20,7 +20,7 @@ use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_kit::composer::{Composer, ComposerActions, ComposerKey};
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::TypeRole;
-use clawban_kit::ui::{Button, SheetChrome, icons, segmented};
+use clawban_kit::ui::{Button, SheetChrome, counted, icons, segmented};
 use rune::{Cx, El, FileDialogOptions, Key, KeyEvent, ScrollSpec, Tx, col, el};
 
 pub use self::model::{Models, values};
@@ -173,8 +173,7 @@ fn composer(theme: &Theme, new: &NewSession) -> El {
     });
     let count = match new.files.len() {
         0 => "Drop files or paste ⌘V".to_owned(),
-        1 => "1 attachment".to_owned(),
-        count => format!("{count} attachments"),
+        count => counted(count, "attachment"),
     };
     Composer::new(&new.draft, placeholder)
         .files(&shown)

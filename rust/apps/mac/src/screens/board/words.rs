@@ -2,6 +2,7 @@
 
 use clawban_domain::time::{Span, Timestamp};
 use clawban_integrations::linear::dates::{Day, FixedOffset, LocalTime};
+use clawban_kit::ui::counted;
 
 use crate::platform::zone::SystemZone;
 use crate::shell::state::AppState;
@@ -60,8 +61,7 @@ impl Now {
             31_536_000..63_072_000 => return "last year".to_owned(),
             _ => (seconds / 31_536_000, "year"),
         };
-        let s = if count == 1 { "" } else { "s" };
-        format!("{count} {unit}{s} ago")
+        format!("{} ago", counted(count as usize, unit))
     }
 }
 

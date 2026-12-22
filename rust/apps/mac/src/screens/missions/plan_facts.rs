@@ -457,8 +457,7 @@ fn digests(
         "matches original".to_owned()
     } else {
         let count = mission.approved_amendments().len();
-        let s = if count == 1 { "" } else { "s" };
-        format!("{count} approved amendment{s}")
+        counted(count, "approved amendment")
     };
     let frozen = mission.frozen_at.map(|at| {
         let words = format!("Frozen {}", Now::of(app).ago(at));

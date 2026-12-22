@@ -5,6 +5,7 @@ use clawban_domain::mission::Mission;
 use clawban_engine::command::MissionCommand;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{SEMIBOLD, TypeRole};
+use clawban_kit::ui::counted;
 use rune::{El, col, row};
 
 use super::parts::{bullet, fold, label, pressable, small};
@@ -16,8 +17,7 @@ use crate::shell::state::AppState;
 fn details_label(decisions: usize, assumed: usize) -> String {
     let mut words = "Details".to_owned();
     if decisions > 0 {
-        let s = if decisions == 1 { "" } else { "s" };
-        words = format!("{words} · {decisions} decision{s}");
+        words = format!("{words} · {}", counted(decisions, "decision"));
     }
     if assumed > 0 {
         words = format!("{words} · {assumed} assumed");

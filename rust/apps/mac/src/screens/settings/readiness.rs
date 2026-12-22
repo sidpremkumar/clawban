@@ -1,5 +1,6 @@
 //! What Rex needs on this Mac, one by one.
 
+use clawban_kit::ui::counted;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -50,12 +51,6 @@ const NO_REX: &str =
     "Rex CLI not found in trusted directories (~/.local/bin, /opt/homebrew/bin, Rex Server.app).";
 
 pub const ALL_CLIS: [RexCli; 3] = [RexCli::Claude, RexCli::Codex, RexCli::Agy];
-
-/// "1 session", "2 sessions".
-fn sessions(count: usize) -> String {
-    let end = if count == 1 { "" } else { "s" };
-    format!("{count} session{end}")
-}
 
 /// Where the answers come from.
 pub struct Probe<'a> {
@@ -120,7 +115,7 @@ impl Probe<'_> {
             let words = "Rex server not running — open Rex.app or start a Rex agent to launch it.";
             return Item::Warning(words.to_owned());
         };
-        let count = sessions(found.len());
+        let count = counted(found.len(), "session");
         let clients = client.clients().unwrap_or_default();
         if clients.iter().any(|c| c.is_app && c.is_connected) {
             Item::Ok(format!("Running ({count}) · Rex.app connected"))

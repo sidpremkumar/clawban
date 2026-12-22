@@ -1,5 +1,6 @@
 //! What of a board's inbox shows, in which order, and how the bar over the chat counts it.
 
+use clawban_kit::ui::counted;
 use std::cmp::Reverse;
 
 use clawban_domain::board::Board;
@@ -65,9 +66,8 @@ impl<'a> Items<'a> {
     pub fn bar_text(&self, waiting: usize) -> Option<String> {
         let (needs, fyi) = self.split();
         let held = self.open.iter().filter(|item| item.is_held()).count();
-        let agents = if waiting == 1 { "agent" } else { "agents" };
         let parts = [
-            (waiting, format!("{waiting} {agents} waiting")),
+            (waiting, format!("{} waiting", counted(waiting, "agent"))),
             (needs, format!("{needs} need you")),
             (fyi, format!("{fyi} fyi")),
             (held, format!("{held} with captain")),

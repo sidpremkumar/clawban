@@ -566,10 +566,16 @@ fn a_skeleton_is_no_wider_than_its_room() {
         // The outermost takes the whole window.
         row().child(el().w(*room).child(skeleton.build(&theme)))
     };
-    for (room, middle) in [(300.0, 150.0), (900.0, 320.0)] {
+    // The longer line is 0.8 of the row, 12 in from either edge.
+    for (room, middle, line) in [(300.0, 150.0, 122.4), (900.0, 320.0, 258.4)] {
         let mut rt = Runtime::new(room, view, (1000.0, 300.0), Env::new(true, 1.0));
         rt.frame(0.0);
         let (x, _) = rt.find("skeleton-0").expect("a row");
         assert!((x - middle).abs() < 0.5, "{room}: {x}");
+        let (x, _) = rt.find("skeleton-line-0.8").expect("a line");
+        assert!(
+            (x - line).abs() < 1.0,
+            "{room}: the line's middle is at {x}"
+        );
     }
 }

@@ -8,7 +8,9 @@ use clawban_integrations::http::status::Service;
 use clawban_integrations::linear::model::Project;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
-use clawban_kit::ui::{BoardIcon, Button, Field, board_icon, icons, mono_badge, segmented};
+use clawban_kit::ui::{
+    BoardIcon, Button, Field, board_icon, counted, icons, mono_badge, segmented,
+};
 use rune::{El, FileDialogOptions, SurfaceFit, TextEdit, Tx, col, el, row};
 
 use super::draft::{IconKind, Kind, emoji};
@@ -672,8 +674,7 @@ pub(super) fn elsewhere(sheet: &Sheet<'_>) -> El {
     let all = settings.review.actions.as_ref().map(Vec::len);
     let actions = match all.or(own) {
         None | Some(0) => "None".to_owned(),
-        Some(1) => "1 action".to_owned(),
-        Some(count) => format!("{count} actions"),
+        Some(count) => counted(count, "action"),
     };
     let value = |words: String| theme.text(words, TypeRole::Body, theme.p.text);
     let rows = [

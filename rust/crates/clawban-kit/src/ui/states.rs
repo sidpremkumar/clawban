@@ -120,10 +120,16 @@ impl LoadingState {
             } => {
                 let row = || {
                     let bar = |part: f32| {
-                        el().w((width - 24.0) * part)
-                            .h(8.0)
-                            .radius(radius::SM)
-                            .fill(p.ink().faded(0.08))
+                        // A part of the row, whatever is left of its width.
+                        let line = el().h(8.0).radius(radius::SM).fill(p.ink().faded(0.08));
+                        row()
+                            .w_full()
+                            .child(
+                                line.key(format!("skeleton-line-{part}"))
+                                    .grow(part)
+                                    .flex_basis(0.0),
+                            )
+                            .child(el().grow(1.0 - part).flex_basis(0.0))
                     };
                     let face = col()
                         .w_full()

@@ -11,6 +11,7 @@ use clawban_engine::query::View;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::Button;
+use clawban_kit::ui::counted;
 use clawban_kit::ui::icons::{self, glyph};
 use rune::{El, PointerPress, Tx, row};
 
@@ -60,8 +61,7 @@ pub fn button_words(items: &[PrItem]) -> (usize, usize, String) {
         .count();
     let mut help = match open {
         0 => "Pull requests on this board".to_owned(),
-        1 => "1 open pull request".to_owned(),
-        many => format!("{many} open pull requests"),
+        some => counted(some, "open pull request"),
     };
     if failing > 0 {
         help.push_str(&format!(", {failing} failing"));

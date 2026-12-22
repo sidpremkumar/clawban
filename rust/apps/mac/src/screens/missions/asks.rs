@@ -4,6 +4,7 @@ use clawban_domain::mission::cancel::CancelPreview;
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::Button;
+use clawban_kit::ui::counted;
 use clawban_kit::ui::icons::{self, glyph};
 use rune::{El, Tx, col, el, row};
 
@@ -20,11 +21,6 @@ struct Words {
     yes: &'static str,
     no: &'static str,
     is_destructive: bool,
-}
-
-/// "s" unless there is one.
-const fn s(count: usize) -> &'static str {
-    if count == 1 { "" } else { "s" }
 }
 
 /// What lies over the panel, or nothing.
@@ -56,10 +52,10 @@ pub fn view(app: &AppState, theme: &Theme) -> Option<El> {
         Ask::ApproveAnyway(_) => {
             let count = mission.stages.len();
             let body = format!(
-                "The minion hasn't finished vetting rev {} yet. Approving now creates {count} stage card{} and \
+                "The minion hasn't finished vetting rev {} yet. Approving now creates {} and \
                  freezes the plan without waiting for the 5-lens verdict.",
                 mission.plan_revision.unwrap_or(1),
-                s(count)
+                counted(count, "stage card")
             );
             let words = Words {
                 title: format!("Approve \"{title}\" before the 5-lens review finishes?"),
@@ -139,7 +135,7 @@ fn cancel(theme: &Theme, preview: &CancelPreview, deletes: bool) -> El {
     });
     let count = preview.unstarted.len();
     let delete = (count > 0).then(|| {
-        let label = format!("Delete {count} unstarted card{}", s(count));
+        let label = format!("Delete {}", counted(count, "unstarted card"));
         let mut about = "Cards no agent has worked on. Cards with an agent, a branch or a PR, hands-off cards and \
                          Done cards are never deleted."
             .to_owned();

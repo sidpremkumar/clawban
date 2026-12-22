@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use clawban_integrations::worktree::SweepResult;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::TypeRole;
-use clawban_kit::ui::{Button, Chip, icons, mono_badge};
+use clawban_kit::ui::{Button, Chip, counted, icons, mono_badge};
 use rune::{El, Tx, col, el, row};
 
 use super::{Settings, Sheet, divider, state};
@@ -64,7 +64,7 @@ impl Trees {
                 0 => String::new(),
                 bytes => format!(" ({} reclaimed)", size(Some(bytes))),
             };
-            format!("Removed {count} clean worktree{}{size}.", plural(count))
+            format!("Removed {}{size}.", counted(count, "clean worktree"))
         });
         let stayed: Vec<_> = result.skipped.iter().chain(&result.failed).collect();
         self.warning = (!stayed.is_empty()).then(|| {
@@ -76,8 +76,8 @@ impl Trees {
             let named: Vec<_> = named.collect();
             let count = stayed.len();
             format!(
-                "Kept {count} worktree{} after revalidation: {}",
-                plural(count),
+                "Kept {} after revalidation: {}",
+                counted(count, "worktree"),
                 named.join(" · ")
             )
         });
@@ -97,16 +97,11 @@ impl Trees {
         let removable = found.iter().filter(|t| t.kept.is_none());
         let own = removable.clone().filter(|t| t.is_tracked).count();
         format!(
-            "{} worktree{} · {own} tracked & clean · {} removable",
-            found.len(),
-            plural(found.len()),
+            "{} · {own} tracked & clean · {} removable",
+            counted(found.len(), "worktree"),
             removable.count()
         )
     }
-}
-
-const fn plural(count: usize) -> &'static str {
-    if count == 1 { "" } else { "s" }
 }
 
 /// As the Finder says it: "88 MB", "1.2 GB".
