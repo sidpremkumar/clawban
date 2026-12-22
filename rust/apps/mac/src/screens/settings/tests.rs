@@ -135,6 +135,7 @@ fn place_of(key: &str) -> Option<At> {
         "clawban.remindAfterHours" => Page(Notifications, "remind-after"),
         "ClawbanBetaUpdates" => Page(System, "beta-updates"),
         "SUEnableAutomaticChecks" => Page(System, "automatic-updates"),
+        "SUAutomaticallyUpdate" => Page(System, "install-automatically"),
         "perfTimingsEnabled" => Page(System, "perf-timings"),
         "gettingStarted.seen.v2" => Elsewhere("the tour, once it was shown"),
         "linearTeamKeys" => Elsewhere("the sync, from the user's teams in Linear"),
@@ -163,6 +164,7 @@ fn all_pages() -> BTreeMap<String, Vec<String>> {
             window.rex.args_open = true;
             window.system.updater = Some(system::Updater {
                 is_automatic: true,
+                installs_by_itself: false,
                 is_beta: false,
                 line: String::new(),
             });
@@ -188,7 +190,10 @@ fn every_preference_is_changed_here_or_known_to_be_changed_elsewhere() {
     let keys = rows
         .iter()
         .map(|row| (row[1].trim_matches('`'), row[5]))
-        .chain([("SUEnableAutomaticChecks", "")]);
+        .chain([
+            ("SUEnableAutomaticChecks", ""),
+            ("SUAutomaticallyUpdate", ""),
+        ]);
     for (key, home) in keys {
         let is_view_state = home.starts_with("`ui-state.json`");
         match place_of(key) {
@@ -675,10 +680,30 @@ fn nothing_outside_happens_without_live() {
         );
     }
     // Every other button about updates is held back too.
-    for button in ["automatic-updates", "check-updates", "install-update"] {
+    for button in [
+        "automatic-updates",
+        "install-automatically",
+        "check-updates",
+        "install-update",
+    ] {
         let mut rig = rig_at("settings/updates");
         press(&mut rig, button);
         assert!(is_built(&rig, "updates-refused"), "{button}");
+    }
+}
+
+#[test]
+fn a_waiting_update_says_whether_it_installs_by_itself() {
+    let mut rig = rig_at("settings/updates");
+    for (by_itself, says) in [(true, "It installs by itself"), (false, "It waits until")] {
+        rig.update(|app, _| {
+            let updater = state(app).system.updater.as_mut();
+            updater.unwrap().installs_by_itself = by_itself;
+        });
+        let status = rig.rt.elements().into_iter();
+        let mut status = status.filter(|e| e.key.as_deref() == Some("update-status"));
+        let said = status.next().and_then(|e| e.text.or(e.label)).unwrap();
+        assert!(said.starts_with(says), "{said}");
     }
 }
 

@@ -78,7 +78,7 @@ fn build(exe: PathBuf, lab: LabArgs, place: Place, phase: Phase) -> App<AppState
     app.init(move || {
         let updates = match &identity {
             Ok(identity) if !rune::is_headless() => {
-                Updates::start(exe, identity, &lab, &handle, poll_updates)
+                Updates::start(exe, identity, &lab, &handle, poll_updates, install_if_idle)
             }
             _ => Err(NoUpdates::NotConfigured),
         };
@@ -215,6 +215,12 @@ fn poll_updates(app: &mut AppState, tx: &mut Tx) {
     }
 }
 
+fn install_if_idle(app: &mut AppState, _: &mut Tx) {
+    if let Ok(updates) = &mut app.build.updates {
+        updates.look_if_idle();
+    }
+}
+
 /// Nothing here can be lost: every change is saved as it is made. Screens with unsaved work answer `Defer` for
 /// `QuitReason::Update`.
 fn may_quit(_: &mut AppState, _: QuitReason, _: &mut Tx) -> QuitResponse {
@@ -227,5 +233,8 @@ fn quit(app: &mut AppState, _: &mut Tx) {
     }
     if let Phase::Ready(session) = &mut app.phase {
         session.stop();
+    }
+    if let Ok(updates) = &mut app.build.updates {
+        updates.finish_quit();
     }
 }
