@@ -182,18 +182,8 @@ pub fn view(theme: &Theme, tickets: &Tickets) -> El {
 fn content(theme: &Theme, tickets: &Tickets) -> El {
     match &tickets.found {
         Found::Loading => LoadingState::Spinner("Checking Linear…".to_owned()).build(theme),
-        Found::Failed(Refused::DryRun(notice)) => {
-            let words = "Clawban didn't check Linear for tickets.";
-            col()
-                .w_full()
-                .h_full()
-                .center()
-                .gap(10.0)
-                .child(theme.text(words, TypeRole::Body, theme.p.text_dim))
-                .child(notice.badge(theme))
-        }
-        Found::Failed(Refused::Because(why)) => ErrorState::new("Clawban couldn't check Linear")
-            .reason(why)
+        Found::Failed(why) => ErrorState::new("Clawban couldn't check Linear")
+            .reason(why.words())
             .retry(Button::secondary("Retry").key("retry").on_press(load))
             .build(theme),
         Found::Missing(missing) if missing.is_empty() => EmptyState::new(
