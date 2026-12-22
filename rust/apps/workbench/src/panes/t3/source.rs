@@ -12,6 +12,7 @@ use clawban_domain::secrets::Redacted;
 use clawban_domain::time::{Clock, SystemClock, Timestamp};
 use clawban_integrations::http::{HttpClient, HttpError, Request, Response, UreqClient};
 use clawban_integrations::process::SystemRunner;
+use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::t3::cli::Cli;
 use clawban_integrations::t3::db::sample::{Layout, SAMPLE_NOW, SampleError, SampleHome};
 use clawban_integrations::t3::db::threads::ThreadRow;
@@ -136,12 +137,15 @@ impl Source {
     }
 
     pub fn open(&self, thread: &ThreadId) -> Result<Opened, DbError> {
-        let mut reader = TranscriptReader::new(thread.clone());
+        // It has none of the user's keys to look for, only what the well-known kinds of token look like.
+        let redactor = Arc::<Redactor>::default();
+        let requests = self.database().masked_requests(thread, &redactor)?;
+        let mut reader = TranscriptReader::new(thread.clone(), redactor);
         let batch = reader.read(self.database(), &self.server.paths.attachments())?;
         Ok(Opened {
             items: batch.items,
             latest_run: batch.latest_run,
-            requests: self.database().waiting_requests(thread)?,
+            requests,
         })
     }
 }

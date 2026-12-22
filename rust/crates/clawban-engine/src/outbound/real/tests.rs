@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use clawban_domain::agent_runtime::RuntimeRegistry;
 use clawban_domain::board::workspace::ThreadModel;
+use clawban_domain::pr::action::{Context, expand};
 use clawban_domain::secrets::Redacted;
 use clawban_integrations::http::UreqClient;
 use clawban_integrations::process::{FakeRunner, Output, ProcessRunner, Tool};
@@ -97,7 +98,8 @@ impl Desk {
                 }),
             },
             rex: Arc::new(|| None),
-            github: Arc::new(Client::new(runner, clock.clone())),
+            github: Arc::new(Client::new(runner.clone(), clock.clone())),
+            programs: runner,
             linear: Arc::new(|| None),
             clock: clock.clone(),
         });
@@ -330,4 +332,60 @@ fn clawban_connects_to_t3_before_its_first_act() {
     let cli = desk.cli.clone();
     assert_eq!(kinds(&desk.hears(&ThreadAct::Stop)), ["run.interrupt"]);
     assert_eq!(cli.calls().len(), 1, "it asked for a token");
+}
+
+#[test]
+fn a_github_act_goes_through_gh_and_a_review_command_through_the_shell() {
+    let desk = Desk::new(0);
+    let pr = PrId::parse("acme/trailhead#4").unwrap();
+    let context = Context {
+        pr: pr.clone(),
+        head: String::new(),
+        base: String::new(),
+        title: String::new(),
+    };
+    let command = expand("review {number}", &context);
+    let body = "Nice".to_owned();
+    for act in [
+        GitHubAct::Comment {
+            pr: pr.clone(),
+            body,
+        },
+        GitHubAct::RunAction { pr, command },
+    ] {
+        desk.out.change_github(&act).unwrap();
+    }
+    let tools: Vec<_> = desk.cli.calls().iter().map(|call| call.tool).collect();
+    assert_eq!(tools, [Tool::Gh, Tool::Zsh]);
+}
+
+#[test]
+fn labels_are_put_on_and_taken_off_a_pull_request() {
+    let desk = Desk::new(0);
+    let (link, labels) = (
+        "https://github.com/acme/trailhead/pull/4",
+        ["bug".to_owned(), "maps".to_owned()],
+    );
+    desk.out.add_labels(link, &labels).unwrap();
+    desk.out.remove_labels(link, &labels).unwrap();
+    let calls = desk.cli.calls();
+    let asked: Vec<Vec<_>> = calls
+        .iter()
+        .map(|call| call.args.iter().map(|arg| arg.to_str().unwrap()).collect())
+        .collect();
+    let edit = |change| ["pr", "edit", link, change, "bug,maps"];
+    assert_eq!(asked, [edit("--add-label"), edit("--remove-label")]);
+    let says: Vec<_> = desk
+        .out
+        .entries()
+        .iter()
+        .map(|e| e.act.to_string())
+        .collect();
+    assert_eq!(
+        says,
+        [
+            format!("label {link} with bug, maps"),
+            format!("take bug, maps off {link}")
+        ]
+    );
 }

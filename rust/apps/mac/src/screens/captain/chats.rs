@@ -309,10 +309,6 @@ impl AppState {
         if subject.runtime != RuntimeKind::T3 {
             return;
         }
-        if self.place.is_demo() {
-            self.chats_mut().providers = Some(demo::providers().into());
-            return;
-        }
         let Some(lookups) = self.lookups() else {
             return;
         };

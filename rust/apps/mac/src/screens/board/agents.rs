@@ -19,36 +19,15 @@ use clawban_engine::services::Desk;
 use clawban_kit::ui::DryRunNotice;
 use rune::Tx;
 
+use crate::screens::prs::github::Trouble;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
 const NO_SERVICES: &str = "Clawban's services aren't running, so nothing was sent.";
 
-/// Whether `gh` can say more of a pull request than its number.
-///
-/// GAP (S15 part 7): the monitor doesn't say yet, so it is always ready.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum GitHub {
-    #[default]
-    Ready,
-    Missing,
-    SignedOut,
-}
-
-impl GitHub {
-    pub const fn hint(self) -> Option<&'static str> {
-        match self {
-            Self::Ready => None,
-            Self::Missing => Some("Install the GitHub CLI (gh) to see titles, checks and reviews."),
-            Self::SignedOut => Some("Run `gh auth login` to see titles, checks and reviews."),
-        }
-    }
-}
-
 /// What the monitor last said about the board on show.
 #[derive(Default)]
 pub struct Agents {
-    pub github: GitHub,
     pub pulls: Rc<[PrDetails]>,
     /// Cards whose agent is being started, by anyone.
     pub starting: Vec<CardId>,
@@ -59,6 +38,16 @@ pub struct Agents {
     pub settle_error: Option<(CardId, String)>,
     /// What triage was last told the user looks at.
     pub on_show: OnShow,
+}
+
+impl Agents {
+    /// Why GitHub says nothing about pull requests at the moment.
+    pub fn github_trouble(&self) -> Option<Trouble> {
+        match &self.health.github {
+            Reach::Silent(why) => Some(why.clone().into()),
+            Reach::NotAsked | Reach::Answers => None,
+        }
+    }
 }
 
 /// What came of asking the services for something.

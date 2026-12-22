@@ -807,7 +807,8 @@ fn polling_200_unchanged_threads() {
     let database = home.database();
     let threads: Vec<_> = (0..200).map(|n| id(&format!("t{n}"))).collect();
     let attachments = home.paths().attachments();
-    let new_reader = |id: &ThreadId| crate::t3::transcript::TranscriptReader::new(id.clone());
+    let new_reader =
+        |id: &ThreadId| crate::t3::transcript::TranscriptReader::new(id.clone(), Arc::default());
     let mut readers: Vec<_> = threads.iter().map(new_reader).collect();
     for reader in &mut readers {
         reader.read_changes(&database, &attachments).unwrap();

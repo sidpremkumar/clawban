@@ -293,6 +293,8 @@ impl AppState {
 mod tests {
     use rune::PopupEntry;
 
+    use clawban_engine::ports::fakes::FakeLookups;
+
     use super::super::demo;
     use super::*;
 
@@ -312,7 +314,7 @@ mod tests {
 
     #[test]
     fn a_hidden_model_is_listed_only_while_it_is_used() {
-        let mut providers = demo::providers();
+        let mut providers = FakeLookups::sample().models;
         providers[0].models[1].hidden = true;
         let hidden = providers[0].models[1].slug.clone();
         let used = providers[0].models[0].slug.clone();
@@ -324,14 +326,14 @@ mod tests {
 
     #[test]
     fn a_model_t3_no_longer_lists_is_named_on_top() {
-        let picks = models(&on("claude-old"), &demo::providers());
+        let picks = models(&on("claude-old"), &FakeLookups::sample().models);
         assert_eq!(titles(&picks)[0], ("claude-old · Claude".to_owned(), true));
         assert_eq!(picks.picks.len(), 2);
     }
 
     #[test]
     fn picking_a_level_changes_only_that() {
-        let providers = demo::providers();
+        let providers = FakeLookups::sample().models;
         let now = demo::model().selection;
         let option = providers[0].models[0].reasoning().unwrap();
         let value = option.effective(Some(&now), None);

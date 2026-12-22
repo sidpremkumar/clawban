@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use super::client::{Client, GhError, Var, repo_vars};
+use super::labels::LabelNode;
 use super::wire::{self, CommitNode, Decision, Lenient, MergeableState, Nodes, RateLimit};
 use clawban_domain::pr::ids::{PrId, RepoId};
 
@@ -240,6 +241,7 @@ struct PrNode {
     merge_queue_entry: Option<QueueEntry>,
     auto_merge_request: Option<IgnoredAny>,
     commits: Option<Nodes<CommitNode<IgnoredAny>>>,
+    labels: Option<Nodes<LabelNode>>,
 }
 
 #[derive(Deserialize)]
@@ -273,6 +275,10 @@ impl PrNode {
             auto_merge: self.auto_merge_request.is_some(),
             mergeable: wire::mergeable(self.mergeable),
             proof_text: proof::section(self.body.as_deref()),
+            labels: wire::nodes(self.labels)
+                .into_iter()
+                .map(LabelNode::label)
+                .collect(),
         }
     }
 }

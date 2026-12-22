@@ -7,6 +7,8 @@ use clawban_integrations::http::images::ImageError;
 use clawban_integrations::http::{HttpError, Request, Response};
 use clawban_integrations::rex::audit::Entry;
 use clawban_integrations::rex::runtime::{PaneRole, PaneTokens, TokenOwner};
+use clawban_integrations::t3::db::sample::{Layout, SampleHome};
+use clawban_integrations::t3::requests::Form;
 use clawban_store::lock::LockedRoot;
 use clawban_store::secrets::SecretFile;
 use clawban_store::seed::Seed;
@@ -102,6 +104,13 @@ fn rex_writes_to_the_log_that_others_are_given() {
     mac.audit().record(Entry::new("spawn"));
     assert!(AuditLog::file_in(dir.path()).exists());
     assert!(!dir.path().join("rex/audit.log").exists());
+}
+
+#[test]
+fn whoever_reads_github_waits_for_the_same_rate_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = launch(&dir, 1).mac;
+    assert!(Arc::ptr_eq(&mac.github(), &mac.github));
 }
 
 #[test]
@@ -258,4 +267,27 @@ fn transcripts_are_read_with_the_one_set_of_clients_and_without_the_users_keys()
         let read = redactor.redact(&format!("export KEY={key}"));
         assert!(!read.contains(key), "{read}");
     }
+}
+
+#[test]
+fn what_a_thread_asks_is_read_without_the_users_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let sample = SampleHome::build(Layout::Current).unwrap();
+    let mut mac = launch(&dir, 1).mac;
+    let clock = mac.parts.clock.clone();
+    let database = Arc::new(Database::new(sample.database(), clock));
+    Arc::get_mut(&mut mac).unwrap().t3.database = database;
+    let prompt = || {
+        let request = mac.requests(&"thread-cleanup".into()).unwrap().remove(0);
+        let Form::Approval(approval) = request.form else {
+            panic!("{request:?}")
+        };
+        (request.title, approval.prompt)
+    };
+    assert!(prompt().1.contains("old-photos"));
+    let key = Redacted::new("old-photos".to_owned());
+    let secrets = &mac.parts.secrets;
+    secrets.save(SecretKey::LinearApiKey, Some(&key)).unwrap();
+    let masked = "rm -rf build/[REDACTED]".to_owned();
+    assert_eq!(prompt(), (format!("Approve: {masked}"), masked));
 }
