@@ -6,13 +6,16 @@
 # Builds the lab app (debug: Rune refuses a feed on http://127.0.0.1 in a release build), installs it in a throwaway
 # Applications folder under target/update-lab, and serves it feeds from 127.0.0.1:
 #   1. beta: version N finds N+1, installs it, relaunches as N+1
-#   2. N+1 switches to stable and moves back to the older version there
+#   2. N+1 leaves beta while the full release is older: it stays, also after a relaunch, until the release passes it.
+#      From then on it is an ordinary stable copy, so when that release is withdrawn it goes back with it
 #   3. a tampered archive, a manifest signed by another key, an app signed by another team, and a sequence number
 #      lower than one already seen are each refused, with the installed app left as it was
+#   4. the handover: a Swift app with the shipping UpdateController.swift and Sparkle updates into the Rune app, which
+#      keeps its track and then updates itself
 #
 # With APPLE_SIGN_IDENTITY set, every build is signed with it and checked by the policy that ships: an Apple Development
 # certificate of that team. Without it the builds are self-signed. macOS won't start a self-signed app that names a team,
-# so then 1 and 2 accept any valid signature, and the team check in 3 stops at "Update ready" for the right team.
+# so then 1, 2 and 4 accept any valid signature, and the team check in 3 stops at "Update ready" for the right team.
 #
 # Every other key and certificate is made here for this run and deleted at the end. Nothing goes into the login keychain.
 # It refuses to run for any bundle id but a lab one, so it can't reach the installed Clawban or its preferences.
@@ -25,7 +28,7 @@ LAB=$PWD/target/update-lab
 APP=$LAB/Applications/Clawban.app
 WWW=$LAB/www
 LOG=$LAB/status.log
-OLD=0.1.1001 NEW=0.1.1002 BAD=0.1.1003
+SWIFT=0.1.900 OLD=0.1.1001 NEW=0.1.1002 BAD=0.1.1003
 TEAM=LABTEAMAAA OTHER_TEAM=LABTEAMBBB
 APPLE=${APPLE_SIGN_IDENTITY:-}
 unset APPLE_SIGN_IDENTITY
@@ -73,38 +76,21 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 rm -rf "$LAB"
-mkdir -p "$LAB/Applications" "$WWW" "$LAB/home/Library/Preferences" "$LAB/home/Library/Keychains"
+mkdir -p "$LAB/Applications" "$WWW"
 defaults delete "$ID" >/dev/null 2>&1 || true
 rm -rf "$HOME/Library/Caches/$ID"
 
 # --- Throwaway identities -------------------------------------------------------------------------------------------
-# codesign finds an identity only through the user's keychain search list. That list lives under $HOME, so these run
-# with a HOME of their own and the real list never changes.
-KEYCHAIN=$LAB/lab.keychain-db
-in_lab_home() { HOME=$LAB/home "$@"; }
-make_identity() { # <team>: a self-signed code signing certificate
-  local dir=$LAB/$1
-  mkdir -p "$dir"
-  /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout "$dir/key.pem" -out "$dir/cert.pem" \
-    -config <(printf '%s\n' '[req]' 'distinguished_name=dn' 'x509_extensions=ext' 'prompt=no' '[dn]' "CN=Clawban lab $1" \
-      "OU=$1" '[ext]' 'basicConstraints=critical,CA:false' 'keyUsage=critical,digitalSignature' \
-      'extendedKeyUsage=critical,codeSigning') 2>/dev/null
-  /usr/bin/openssl pkcs12 -export -inkey "$dir/key.pem" -in "$dir/cert.pem" -out "$dir/id.p12" -passout pass:lab
-  in_lab_home security import "$dir/id.p12" -k "$KEYCHAIN" -P lab -T /usr/bin/codesign >/dev/null
-}
-sha1_of() { /usr/bin/openssl x509 -in "$LAB/$1/cert.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g'; }
-in_lab_home security create-keychain -p lab "$KEYCHAIN"
-in_lab_home security set-keychain-settings "$KEYCHAIN"
-in_lab_home security unlock-keychain -p lab "$KEYCHAIN"
-in_lab_home security list-keychains -d user -s "$KEYCHAIN"
-make_identity $TEAM
-make_identity $OTHER_TEAM
-in_lab_home security set-key-partition-list -S apple-tool:,apple: -s -k lab "$KEYCHAIN" >/dev/null 2>&1
+. scripts/lab-signing.sh
+lab_signing_setup "$LAB/signing" $TEAM $OTHER_TEAM
 
 SIGNER=$(scripts/bundle-mac.sh --tool rune-update-sign)
 PUBLIC_KEY=$("$SIGNER" keygen --out "$LAB/feed.key" | grep -Eo '[A-Za-z0-9+/]{43}=' | head -1)
 "$SIGNER" keygen --out "$LAB/wrong.key" >/dev/null
 [ -n "$PUBLIC_KEY" ] || die "rune-update-sign printed no public key"
+SPARKLE=$(scripts/sparkle.sh)
+(umask 077 && head -c 32 /dev/urandom | base64 >"$LAB/sparkle.key")
+SPARKLE_KEY=$(swift scripts/ed25519.swift public "$LAB/sparkle.key")
 
 # --- Builds ---------------------------------------------------------------------------------------------------------
 PORT=$(/usr/bin/python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
@@ -124,7 +110,7 @@ say "Building the lab app ($ID)"
 VERSION=$OLD BUILD=202601010001 \
   CLAWBAN_UPDATE_KEY=$PUBLIC_KEY CLAWBAN_UPDATE_TEAM=$TEAM \
   CLAWBAN_BETA_FEED=http://127.0.0.1:$PORT/beta.json CLAWBAN_STABLE_FEED=http://127.0.0.1:$PORT/stable.json \
-  CLAWBAN_UPDATE_REQUIREMENT=$POLICY \
+  CLAWBAN_UPDATE_REQUIREMENT=$POLICY SPARKLE_PUBLIC_KEY=$SPARKLE_KEY \
   scripts/bundle-mac.sh --debug >"$LAB/build.log" 2>&1 || { tail -40 "$LAB/build.log" >&2; die "build failed"; }
 
 make_build() { # <version> <build number> <signer> <archive> [requirement]: the same binaries, another version and signature
@@ -134,7 +120,7 @@ make_build() { # <version> <build number> <signer> <archive> [requirement]: the 
   plutil -replace CFBundleShortVersionString -string "$1" "$app/Contents/Info.plist"
   plutil -replace CFBundleVersion -string "$2" "$app/Contents/Info.plist"
   [ -z "${5:-}" ] || plutil -replace ClawbanUpdateRequirement -string "$5" "$app/Contents/Info.plist"
-  for helper in clawban-mcp-bridge clawban-rex-hook; do seal "$3" "$app/Contents/MacOS/$helper" --identifier "$ID.$helper"; done
+  for helper in clawban-mcp clawban-mcp-bridge clawban-rex-hook; do seal "$3" "$app/Contents/MacOS/$helper" --identifier "$ID.$helper"; done
   seal "$3" "$app"
   codesign --verify --deep --strict "$app"
   ditto -c -k --keepParent "$app" "$WWW/$4.zip"
@@ -143,20 +129,53 @@ seal() { # <signer> <path> [codesign arguments]: `ours`, or a team to sign as wi
   local signer=$1 path=$2
   shift 2
   if [ "$signer" != ours ]; then
-    in_lab_home codesign --force --keychain "$KEYCHAIN" --team-identifier "$signer" --sign "$(sha1_of "$signer")" "$@" "$path" 2>/dev/null
+    in_lab_home codesign --force --keychain "$LAB_KEYCHAIN" --team-identifier "$signer" --sign "$(lab_sha1 "$signer")" "$@" "$path" 2>/dev/null
   elif [ -n "$APPLE" ]; then
     codesign --force --sign "$APPLE" "$@" "$path" 2>/dev/null
   else
-    in_lab_home codesign --force --keychain "$KEYCHAIN" --sign "$(sha1_of $TEAM)" "$@" "$path" 2>/dev/null
+    in_lab_home codesign --force --keychain "$LAB_KEYCHAIN" --sign "$(lab_sha1 $TEAM)" "$@" "$path" 2>/dev/null
   fi
 }
+make_swift_app() { # the app the handover starts from, built by the compiler alone
+  local app=$LAB/stage/swift/Clawban.app framework part
+  framework=$app/Contents/Frameworks/Sparkle.framework
+  mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks"
+  ditto "$SPARKLE/Sparkle.framework" "$framework"
+  swiftc -swift-version 5 -target arm64-apple-macosx15.0 -F "$SPARKLE" -framework Sparkle \
+    -Xlinker -rpath -Xlinker @executable_path/../Frameworks -o "$app/Contents/MacOS/Clawban" \
+    scripts/sparkle-host/main.swift ../Sources/Clawban/Services/UpdateController.swift
+  plutil -create xml1 "$app/Contents/Info.plist"
+  plutil -insert NSAppTransportSecurity -json '{"NSAllowsArbitraryLoads": true}' "$app/Contents/Info.plist"
+  plutil -insert SUEnableAutomaticChecks -bool YES "$app/Contents/Info.plist"
+  plutil -insert SUAutomaticallyUpdate -bool YES "$app/Contents/Info.plist"
+  while read -r key value; do plutil -insert "$key" -string "$value" "$app/Contents/Info.plist"; done <<KEYS
+CFBundleExecutable Clawban
+CFBundleIdentifier $ID
+CFBundleName Clawban
+CFBundlePackageType APPL
+CFBundleShortVersionString $SWIFT
+CFBundleVersion 202601010000
+LSMinimumSystemVersion 15.0
+SUPublicEDKey $SPARKLE_KEY
+SUFeedURL http://127.0.0.1:$PORT/no-such-appcast.xml
+ClawbanBetaFeedURL http://127.0.0.1:$PORT/appcast.xml
+ClawbanUpdatesEnabled YES
+KEYS
+  for part in XPCServices/Installer.xpc XPCServices/Downloader.xpc Autoupdate Updater.app; do
+    seal ours "$framework/Versions/B/$part"
+  done
+  seal ours "$framework"
+  seal ours "$app"
+  codesign --verify --deep --strict "$app"
+}
 PACKING=()
+make_swift_app & PACKING+=($!)
 make_build $OLD 202601010001 ours old & PACKING+=($!)
 make_build $NEW 202601010002 ours new & PACKING+=($!)
 make_build $BAD 202601010003 ours good & PACKING+=($!)
 make_build $BAD 202601010003 $OTHER_TEAM other-team & PACKING+=($!)
 if [ -z "$APPLE" ]; then
-  make_build $OLD 202601010001 ours strict "identifier \"$ID\" and certificate leaf = H\"$(sha1_of $TEAM)\"" & PACKING+=($!)
+  make_build $OLD 202601010001 ours strict "identifier \"$ID\" and certificate leaf = H\"$(lab_sha1 $TEAM)\"" & PACKING+=($!)
   make_build $BAD 202601010003 $TEAM same-team & PACKING+=($!)
 fi
 for job in "${PACKING[@]}"; do wait "$job" || die "packing a build failed"; done
@@ -208,11 +227,30 @@ check_app $NEW
 shot update-after
 stop_app
 
-say "2. Switch to stable: $NEW back to $OLD"
+say "2. Leaving beta: $NEW stays while the full release is $OLD"
 launch --lab-track stable --lab-install
+expect "^$NEW stable Up to date"
+shot left-beta
+sleep 1
+stop_app
+check_app $NEW
+[ "$(defaults read "$ID" ClawbanBetaUpdates)" = 0 ] || die "the track was not saved"
+say "- opened again"
+launch --lab-install
+expect "^$NEW stable Up to date"
+stop_app
+check_app $NEW
+say "- the full release passes it: $BAD"
+publish stable $BAD 2 good
+launch --lab-install
+expect "^$BAD stable Up to date"
+stop_app
+check_app $BAD
+say "- $BAD is withdrawn: $OLD again, with a higher sequence"
+publish stable $OLD 3 old
+launch --lab-install
 expect "^$OLD stable Up to date"
 check_app $OLD
-[ "$(defaults read "$ID" ClawbanBetaUpdates)" = 0 ] || die "the track was not saved"
 stop_app
 
 say "3. Refused updates"
@@ -266,3 +304,36 @@ publish beta $BAD 15 good
 launch --lab-install
 expect "^$BAD beta Up to date"
 check_app $BAD
+stop_app
+
+say "4. Handover: Swift $SWIFT with Sparkle to Rune $OLD"
+defaults delete "$ID"
+rm -rf "$APP" "$HOME/Library/Caches/$ID"
+cp -cR "$LAB/stage/swift/Clawban.app" "$APP"
+defaults write "$ID" ClawbanBetaUpdates -bool YES
+publish beta $OLD 20 old
+echo "<ul><li>Lab</li></ul>" >"$LAB/notes.html"
+../scripts/rune/appcast.sh $OLD 202601010001 "http://127.0.0.1:$PORT/old.zip" \
+  "$("$SPARKLE/bin/sign_update" --ed-key-file "$LAB/sparkle.key" "$WWW/old.zip")" "$LAB/notes.html" >"$WWW/appcast.xml"
+launch
+expect "^$SWIFT swift beta started"
+expect "^$SWIFT swift Update ready: $OLD"
+wait_for_rune() {
+  local n=0
+  until [ "$(installed 2>/dev/null)" = $OLD ] && [ -n "$(pids)" ]; do
+    n=$((n + 1))
+    [ $n -lt 600 ] || die "Sparkle never opened the Rune app"
+    sleep 0.1
+  done
+}
+wait_for_rune
+sleep 1
+check_app $OLD
+say "  Sparkle installed and opened the Rune app $(installed)"
+shot handover
+stop_app
+say "- which is still on beta, and updates itself to $NEW"
+publish beta $NEW 21 new
+launch --lab-install
+expect "^$NEW beta Up to date"
+check_app $NEW
