@@ -77,6 +77,8 @@ pub struct AppState {
     pub outside: Outside,
     pub build: Build,
 
+    /// The window has the keyboard, so the user is looking at it.
+    pub is_in_front: bool,
     pub selected: Option<BoardId>,
     pub card: Option<CardId>,
     pub over: Over,
@@ -115,6 +117,7 @@ impl AppState {
             place,
             outside,
             build,
+            is_in_front: false,
             selected: None,
             card: None,
             over: Over::default(),
