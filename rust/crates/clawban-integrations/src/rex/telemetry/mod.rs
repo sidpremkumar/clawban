@@ -9,10 +9,14 @@ use clawban_domain::agent_runtime::RexAgentRef;
 use clawban_domain::ids::{AgentId, RexBlockId};
 use clawban_domain::inbox::review::LatestRun;
 use clawban_domain::time::{Clock, Span, Timestamp};
-use clawban_rex_protocol::event::{MAX_LINE_BYTES, RexEvent};
-use clawban_rex_protocol::state::{HookState, MAX_STATE_FILE_BYTES, StateFile, file_name};
-use clawban_rex_protocol::{Provider, id};
+use clawban_rex_protocol::event::MAX_LINE_BYTES;
+use clawban_rex_protocol::id;
+use clawban_rex_protocol::state::{MAX_STATE_FILE_BYTES, StateFile, file_name};
 use rustix::fs::{Mode, OFlags};
+
+pub use clawban_rex_protocol::Provider;
+pub use clawban_rex_protocol::event::RexEvent;
+pub use clawban_rex_protocol::state::HookState;
 
 use super::private_files;
 use super::redact::Redactor;
@@ -80,6 +84,11 @@ impl Telemetry {
             exits: Mutex::default(),
             cache: Mutex::default(),
         }
+    }
+
+    /// The file the hook writes about an agent.
+    pub fn file_of(&self, agent: &AgentId, block: &RexBlockId) -> PathBuf {
+        self.folder.join(file_name(agent.as_str(), block.as_str()))
     }
 
     /// Notes that the program in a pane ended.
