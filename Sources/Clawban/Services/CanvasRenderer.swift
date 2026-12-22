@@ -241,7 +241,7 @@ enum CanvasRenderer {
         // MARK: Page messages
 
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-            guard let body = m.body as? [String: Any], (body["type"] as? String) == "query",
+            guard CanvasHTML.accepts(m), let body = m.body as? [String: Any], (body["type"] as? String) == "query",
                   let id = body["id"] as? Int, let name = body["name"] as? String else { return }
             let range = body["range"] as? String ?? "1h"
             let queries = self.queries, grafana = self.grafana
