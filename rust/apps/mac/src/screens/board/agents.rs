@@ -1,6 +1,6 @@
 //! What a card does with its agent outside Clawban: start, settle, detach, label its pull requests.
 //!
-//! GAP (S15 part 5): the engine will hand the app one shared set with `Outbound`, `Triage`, `Monitor` and the pull
+//! GAP (S15 part 6): the engine will hand the app one shared set with `Outbound`, `Triage`, `Monitor` and the pull
 //! requests as GitHub has them. Until then this holds an `Outbound` that sends nothing, with `--live` too, and
 //! [`AppState::on_show`] is where `Triage::shows` goes. Nothing else in the two screens knows the difference.
 
@@ -82,7 +82,7 @@ impl AppState {
     pub fn note_on_show(&mut self) {
         let now = (self.selected, self.card);
         if let Some(agents) = self.agents_mut() {
-            // GAP (S15 part 5): `Triage::shows(OnShow { board, card })` goes here, when this changes.
+            // GAP (S15 part 6): `Triage::shows(OnShow { board, card })` goes here, when this changes.
             agents.on_show = Some(now);
         }
     }
@@ -216,7 +216,7 @@ impl AppState {
 
     /// Reads the board's pull requests from GitHub again.
     pub fn refresh_pulls(&mut self, _: &mut Tx) {
-        // GAP (S15 part 5): the monitor's own pull requests are read again here.
+        // GAP (S15 part 6): the monitor's own pull requests are read again here.
     }
 
     pub fn agent_of(&self, id: CardId) -> Option<CardAgent> {
