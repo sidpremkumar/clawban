@@ -2,7 +2,7 @@
 //! the Swift app's files are only ever read, and stay as they are.
 
 mod report;
-mod side_files;
+pub(crate) mod side_files;
 
 use std::path::Path;
 
@@ -17,6 +17,7 @@ use crate::atomic::WriteError;
 use crate::decode::{self, Misfit};
 use crate::lock::LockedRoot;
 use crate::migrate::{self, Context, Document, NotAnObject, UpgradeError};
+use crate::paths::DataRoot;
 use crate::report::{Notes, Reason};
 use crate::seed::Seed;
 use crate::workspace::file::{self, SaveError};
@@ -86,6 +87,19 @@ pub fn import(
     imported.report.side_files = side_files::copy(folder_of(store_json), root)?;
     file::save(root, &imported.workspace)?;
     Ok(imported)
+}
+
+/// What the Swift app's own folder holds, read where it is. Nothing is copied: the folders beside the store are already
+/// in their place.
+pub(crate) fn in_place(
+    root: &DataRoot,
+    now: Timestamp,
+    seed: Seed,
+) -> Result<Imported, ImportError> {
+    if root.workspace().symlink_metadata().is_ok() {
+        return Err(ImportError::AlreadyThere);
+    }
+    dry_run(&root.swift_store(), now, seed)
 }
 
 fn read(store_json: &Path) -> Result<Vec<u8>, ImportError> {

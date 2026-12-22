@@ -86,10 +86,11 @@ impl Telemetry {
         }
     }
 
-    /// Where the hook writes in the app's data folder, the path of a `DataRoot`. The hook's installer and everything that
-    /// reads what it wrote take the folder from here.
+    /// Where the hook writes in the app's data folder, the path of a `DataRoot`. It has the name the Swift app
+    /// gave it, whose hooks may still be in agents' settings. The hook's installer and everything that reads what it wrote
+    /// take the folder from here.
     pub fn states_dir_in(data_root: &Path) -> PathBuf {
-        data_root.join("rex/states")
+        data_root.join("rex-state")
     }
 
     /// The file the hook writes about an agent.

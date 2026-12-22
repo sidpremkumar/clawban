@@ -7,6 +7,8 @@ use clawban_engine::engine::Engine;
 use clawban_engine::services::{Config, Services, StartServicesError};
 use clawban_mcp::ServerStatus;
 
+use crate::profile::Profile;
+
 /// The services as they run. Dropping it stops them too.
 #[must_use = "dropping it stops the services"]
 #[derive(Debug)]
@@ -41,10 +43,14 @@ impl Running {
     }
 }
 
-pub fn start(engine: &Engine, config: Config) -> Result<Running, StartServicesError> {
+pub fn start(
+    engine: &Engine,
+    config: Config,
+    profile: Profile,
+) -> Result<Running, StartServicesError> {
     Ok(Running {
         engine: clawban_engine::services::start(engine, config)?,
-        mcp: mcp::start(engine, config),
+        mcp: mcp::start(engine, profile),
     })
 }
 
@@ -57,7 +63,7 @@ mod tests {
     fn they_start_as_told_and_stop() {
         let demo = demo_engine();
         for live in [false, true] {
-            let running = start(&demo.engine, Config { live }).unwrap();
+            let running = start(&demo.engine, Config { live }, Profile::Dev).unwrap();
             assert_eq!(running.is_live(), live);
             assert_eq!(running.mcp_server().map(|server| server.calls), Ok(0));
             running.stop();

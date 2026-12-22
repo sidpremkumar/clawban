@@ -1,7 +1,10 @@
 //! The tokens Clawban keeps: the one for T3's server, and one for each Rex pane that may call Clawban's own tools.
 //!
 //! They are in `tokens/` under the data folder, in files only the user can read. The list of pane tokens holds hashes,
-//! so it gives nothing away.
+//! so it gives nothing away. It is written as the Swift app writes it, so either app can take the folder over from the
+//! other without ending the agents that run.
+
+mod listed;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -71,18 +74,14 @@ impl From<Role> for PaneRole {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(from = "listed::Record", into = "listed::Record")]
 struct Record {
     token_hash: String,
     role: Role,
-    #[serde(rename = "boardID")]
     board: BoardId,
-    #[serde(rename = "cardID", default, skip_serializing_if = "Option::is_none")]
     card: Option<CardId>,
-    #[serde(rename = "agentID")]
     agent: AgentId,
     /// The pane it works for. Without one the token does nothing yet.
-    #[serde(rename = "blockID", default, skip_serializing_if = "Option::is_none")]
     block: Option<RexBlockId>,
     created_at: Timestamp,
 }
@@ -112,6 +111,7 @@ type OnT3Change = Box<dyn Fn() + Send + Sync>;
 /// The tokens of one data folder. It backs both [`TokenStore`] and [`PaneTokens`].
 pub struct Tokens {
     folder: PathBuf,
+    t3_file: PathBuf,
     kept: Mutex<Kept>,
     /// Told every token, so none is ever shown.
     redactor: Arc<Redactor>,
@@ -168,6 +168,7 @@ impl Tokens {
         let panes = live.into_iter().map(|r| (r.agent.clone(), r)).collect();
         let tokens = Self {
             folder,
+            t3_file: root.t3_token(),
             kept: Mutex::new(Kept { panes, seed }),
             redactor,
             clock,
@@ -200,7 +201,7 @@ impl Tokens {
     }
 
     fn t3_file(&self) -> PathBuf {
-        self.folder.join("t3-server")
+        self.t3_file.clone()
     }
 
     fn save_list(&self, panes: &BTreeMap<AgentId, Record>) -> Result<(), TokenError> {

@@ -14,6 +14,9 @@ use crate::startup::{Found, ImportRefused, Session, StartupError};
 pub fn view(app: &AppState, theme: &Theme) -> El {
     match &app.phase {
         Phase::FirstLaunch { refused, .. } => first_launch(theme, refused.as_deref()),
+        Phase::TakingOver(_) => {
+            LoadingState::Spinner("Backing up and importing your boards…".to_owned()).build(theme)
+        }
         Phase::Importing => LoadingState::Spinner("Importing your boards…".to_owned()).build(theme),
         Phase::Failed(why) => failed(theme, why),
         Phase::Ready(_) => no_board(app, theme),
@@ -100,6 +103,7 @@ fn failed(theme: &Theme, why: &StartupError) -> El {
         .key("try-again")
         .on_press(AppState::open_again);
     let title = match why {
+        StartupError::SwiftAppRuns => "The earlier Clawban is still open",
         StartupError::Secrets(_) => "Your saved keys couldn't be read",
         _ => "Your boards couldn't be opened",
     };
@@ -165,6 +169,7 @@ impl AppState {
             move || place.open(),
             |app, found, tx| {
                 app.enter(Phase::of(found));
+                app.take_over(tx);
                 app.settle(tx);
                 app.open_pending(tx);
             },
@@ -196,6 +201,7 @@ impl Phase {
                 locked: Some(locked),
                 refused: None,
             },
+            Ok(Found::Swift(locked)) => Self::TakingOver(Some(locked)),
             Err(why) => Self::Failed(why),
         }
     }

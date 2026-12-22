@@ -247,3 +247,47 @@ fn a_panes_broken_token_is_reported_and_the_others_go_on() {
     assert!(matches!(&troubles[..], [TokenError::NotText(path)] if *path == files[0]));
     assert!(matches!(again.whose(&good), Bearer::Pane { .. }));
 }
+
+/// Written by the Swift app's `ScopedTokenStore.Record` and its encoder, with sample tokens.
+const SWIFTS: &str = include_str!("../../fixtures/swift-registry.json");
+
+#[test]
+fn the_agents_the_swift_app_started_keep_their_tokens() {
+    let desk = Desk::new();
+    let folder = desk.folder.path().join("tokens");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(desk.list(), SWIFTS).unwrap();
+    for agent in ["captain", "card", "pending"] {
+        let file = folder.join(format!("cb_{agent}.token"));
+        std::fs::write(file, format!("sample-{agent}")).unwrap();
+    }
+    let tokens = desk.open().unwrap();
+    let whose = |token: &str| match tokens.whose(token) {
+        Bearer::Pane { owner, block } => {
+            Some((owner.role, owner.card.is_some(), block.to_string()))
+        }
+        Bearer::NotYet | Bearer::Nobody => None,
+    };
+    let captain = (PaneRole::Captain, false, "block-1".to_owned());
+    assert_eq!(whose("sample-captain"), Some(captain));
+    let card = (PaneRole::Card, true, "block-2".to_owned());
+    assert_eq!(whose("sample-card"), Some(card));
+
+    // The one whose pane never started is gone, as in the Swift app. The list is written for that app too: every field
+    // it asks for, each of the kind it wants.
+    assert_eq!(tokens.whose("sample-pending"), Bearer::Nobody);
+    let read = |list: &str| -> Vec<serde_json::Value> {
+        serde_json::from_str(&list.to_lowercase()).unwrap()
+    };
+    let written = read(&std::fs::read_to_string(desk.list()).unwrap());
+    let swifts = read(SWIFTS);
+    assert_eq!(written.len(), 2);
+    for (mut ours, mut theirs) in written.into_iter().zip(swifts) {
+        let at = |record: &mut serde_json::Value| {
+            let at = record["createdat"].take();
+            at.as_f64().expect("a number of seconds")
+        };
+        assert!((at(&mut ours) - at(&mut theirs)).abs() < 0.001);
+        assert_eq!(ours, theirs);
+    }
+}
