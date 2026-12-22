@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use clawban_integrations::github::Client;
 use clawban_integrations::poller::CancelToken;
 use clawban_integrations::rex::audit::AuditLog;
 use clawban_integrations::rex::redact::Redactor;
@@ -43,4 +44,6 @@ pub trait Outside: Send + Sync {
     fn build(&self) -> String;
     /// Tells `on_event` what happens to panes until `cancel`. Blocks.
     fn listen_to_rex(&self, cancel: &CancelToken, on_event: &mut dyn FnMut(&RexEvent));
+    /// The one that reads GitHub. Whoever else reads it shares this one, so a rate limit found by any holds back all.
+    fn github(&self) -> Arc<Client>;
 }

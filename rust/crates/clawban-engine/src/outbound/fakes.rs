@@ -12,13 +12,19 @@ use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{LinearIssueId, LinearStateId, ThreadId};
 use clawban_domain::mission::linear::RemoteMilestone;
 use clawban_integrations::github::labels::LabelError;
+use clawban_integrations::github::{Client, GhError};
+use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::{Executed, Plan, execute};
 use clawban_integrations::linear::{LinearApi, LinearError};
+use clawban_integrations::process::ProcessRunner;
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 
 use super::live::{Origin, Permit, ShippedApp};
 use super::real::move_issue;
-use super::{Hands, MilestoneWrite, Outbound, Settle, StartCoordinator, ThreadAct, ThreadError};
+use super::{
+    GitHubAct, GitHubDone, Hands, MilestoneWrite, Outbound, ProjectDraft, Settle, StartCoordinator,
+    ThreadAct, ThreadError,
+};
 use crate::ports::PortError;
 use crate::testing::T0;
 
@@ -57,6 +63,8 @@ pub(crate) struct FakeHands {
     /// The Linear that is written to, in tests of that.
     pub linear: Mutex<Option<Arc<dyn LinearApi>>>,
     pub failures: Mutex<VecDeque<RuntimeError>>,
+    /// The GitHub that is changed, and what runs commands, in tests of that.
+    pub github: Option<(Client, Arc<dyn ProcessRunner>)>,
     /// For each worktree that was to go with its pane, whether Clove's own steps are approved.
     pub approvals: Mutex<Vec<bool>>,
     /// Runs while a session is being started.
@@ -68,6 +76,17 @@ pub(crate) struct FakeHands {
 impl FakeHands {
     pub(crate) fn shared() -> Arc<Self> {
         Arc::default()
+    }
+
+    /// Hands that ask `runner` for `gh` and for the user's shell.
+    pub(crate) fn on_github(
+        runner: Arc<dyn ProcessRunner>,
+        clock: Arc<dyn clawban_domain::time::Clock>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            github: Some((Client::new(runner.clone(), clock), runner)),
+            ..Self::default()
+        })
     }
 
     /// A gate that is open, with these hands behind it.
@@ -239,6 +258,19 @@ impl Hands for FakeHands {
         Ok(())
     }
 
+    fn remove_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError> {
+        let _ = self.call(format!("unlabel {pull} {}", labels.join(",")));
+        Ok(())
+    }
+
+    fn change_github(&self, act: &GitHubAct) -> Result<GitHubDone, GhError> {
+        let _ = self.call(act.to_string());
+        match &self.github {
+            Some((github, programs)) => act.run(github, &**programs),
+            None => Ok(GitHubDone::Sent),
+        }
+    }
+
     fn write_linear(&self, plan: &Plan) -> Result<Executed, PortError> {
         let _ = self.call(format!("linear {}", plan.ops.len()));
         let linear = self.linear.lock().unwrap().clone();
@@ -250,6 +282,12 @@ impl Hands for FakeHands {
         let _ = self.call(format!("milestone {}", write.name));
         let linear = self.linear.lock().unwrap().clone();
         write.run(&*linear.ok_or(LinearError::NotConnected)?)
+    }
+
+    fn create_project(&self, draft: &ProjectDraft) -> Result<NewProject, LinearError> {
+        let _ = self.call(format!("project {}", draft.name));
+        let linear = self.linear.lock().unwrap().clone();
+        draft.run(&*linear.ok_or(LinearError::NotConnected)?)
     }
 
     fn move_issue(&self, issue: &LinearIssueId, to: &LinearStateId) -> Result<(), LinearError> {

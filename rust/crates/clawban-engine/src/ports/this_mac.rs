@@ -237,6 +237,7 @@ impl Outside for ThisMac {
             t3: self.t3.clone(),
             rex: self.chosen_rex(engine),
             github: self.github.clone(),
+            programs: self.parts.runner.clone(),
             linear: Arc::new(move || linear.client()),
             clock: self.parts.clock.clone(),
         }))
@@ -278,6 +279,10 @@ impl Outside for ThisMac {
         let mut on_event = |event| on_event(&event);
         self.telemetry
             .listen(&*self.parts.runner, cancel, &mut on_event, &mut on_gap);
+    }
+
+    fn github(&self) -> Arc<Client> {
+        self.github.clone()
     }
 }
 
