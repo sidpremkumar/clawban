@@ -8,7 +8,6 @@ use clawban_kit::theme::Theme;
 use clawban_kit::tokens::radius;
 use rune::{Align, Beat, Cx, El, LoopSpec, PointerPress, Sequence, Side, Tx, col, el, row};
 use std::rc::Rc;
-use std::sync::LazyLock;
 
 use super::header_drag::{self, draggable, floating};
 use super::state::access;
@@ -78,16 +77,17 @@ fn access_ref(app: &AppState) -> Option<std::cell::Ref<'_, BoardState>> {
 
 /// The ring round the card a notification or the next bar pointed at. It pulses three times and goes.
 fn pointed(app: &AppState, theme: &Theme, state: &BoardState) -> Option<El> {
-    static PULSE: LazyLock<Vec<Beat>> = LazyLock::new(|| {
-        let mut beats = vec![Beat::new(0.0).opacity(0.3)];
-        for _ in 0..3 {
-            beats.push(Beat::new(0.45).opacity(1.0));
-            beats.push(Beat::new(0.45).opacity(0.3));
-        }
-        beats.push(Beat::new(0.8).opacity(0.0));
-        beats.push(Beat::new(4.0).opacity(0.0));
-        beats
-    });
+    /// Each beat's time counts from the start. The last one holds until the ring goes.
+    const PULSE: &[Beat] = &[
+        Beat::new(0.0).opacity(0.3),
+        Beat::new(0.45).opacity(1.0),
+        Beat::new(0.9).opacity(0.3),
+        Beat::new(1.35).opacity(1.0),
+        Beat::new(1.8).opacity(0.3),
+        Beat::new(2.25).opacity(1.0),
+        Beat::new(2.7).opacity(0.3),
+        Beat::new(3.5).opacity(0.0),
+    ];
     let spot = app.pointed_card()?;
     if Some(spot.board) != app.selected || app.now().since(spot.at) >= POINTED {
         return None;
@@ -105,7 +105,7 @@ fn pointed(app: &AppState, theme: &Theme, state: &BoardState) -> Option<El> {
         .hover_passes_below()
         .a11y_hidden()
         .anchored(id, Side::Bottom, Align::Center, -(height + 2.0))
-        .looping(LoopSpec::sequence(Sequence::new(&PULSE)))
+        .looping(LoopSpec::sequence(Sequence::new(PULSE)))
         .on_mount(|_: &mut AppState, tx| {
             let due = tx.clock() + 6.1;
             tx.wake_at(due);
