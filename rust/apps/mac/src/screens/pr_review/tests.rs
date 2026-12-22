@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use clawban_domain::board::review::ReviewPr;
 use clawban_domain::pr::action::{Context, expand};
 use clawban_domain::pr::ids::PrId;
-use clawban_engine::command::{BoardCommand, ReviewEdit};
+use clawban_engine::command::{BoardCommand, ReviewEdit, SettingsCommand};
 use clawban_engine::outbound::{Act, Answer, GitHubAct};
 use clawban_integrations::github::review::{DraftComment, MergeMethod, Side, Verdict, WorkflowRun};
 use clawban_kit::ui::DryRunNotice;
@@ -25,6 +25,7 @@ use crate::screens::bridge::tests::{
     CMD, NONE, command_click, focus, has, settle, tab_reaches_everything, type_text,
 };
 use crate::screens::card::hands::live_rig;
+use crate::screens::settings::reviews::SHELL_WARNING;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 use crate::testing::Rig;
@@ -835,6 +836,33 @@ fn a_buddy_is_named_and_started_as_a_dry_run() {
 }
 
 // The settings
+
+#[test]
+fn a_command_that_feeds_a_second_shell_is_pointed_out() {
+    let mut rig = scene("pr_review/settings");
+    assert!(!has(&rig, SHELL_WARNING));
+    rig.update(|app, _| {
+        app.board_form().actions[0].command = TextEdit::new("sh -c 'echo {title}'");
+    });
+    settle(&mut rig);
+    assert!(has(&rig, SHELL_WARNING));
+}
+
+#[test]
+fn a_bot_added_by_hand_can_be_taken_out() {
+    let mut rig = Rig::new();
+    let mut review = rig.app().settings().review.clone();
+    review.bots.push("house-bot".to_owned());
+    rig.update(|app, tx| {
+        app.apply(SettingsCommand::Review(Box::new(review)), tx);
+    });
+    let mut rig = scene_on(rig, "pr_review/settings");
+    rig.click("review-bot-house-bot");
+    settle(&mut rig);
+    let bots = &rig.app().settings().review.bots;
+    assert!(!bots.iter().any(|bot| bot == "house-bot"));
+    assert!(rig.rt.find("review-bot-house-bot").is_none());
+}
 
 #[test]
 fn the_settings_save_the_searches_and_the_buttons() {

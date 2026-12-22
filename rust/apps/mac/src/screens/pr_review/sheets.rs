@@ -18,9 +18,10 @@ use rune::{El, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx, col, el, row};
 use super::bar::symbol;
 use super::chat::NewBuddy;
 use super::parts::{lit, long_field, semibold};
-use super::queue::{BOTS, LIST};
+use super::queue::LIST;
 use super::rules::{self, counted};
 use super::state::Shown;
+use crate::screens::settings::reviews::{BOTS, ICONS, SHELL_WARNING, feeds_a_shell, icon_name};
 use crate::shell::state::AppState;
 use crate::shell::views::{over, ring};
 
@@ -29,29 +30,6 @@ const SEARCHES: &str = "review-searches";
 pub const NAME: &str = "review-buddy-name";
 
 const FACES: [&str; 10] = ["🧐", "🔍", "🦉", "🛡️", "🧪", "🐛", "🤖", "🦊", "🐙", "⚡️"];
-/// The icons a button can have, as SF Symbols.
-const SYMBOLS: [&str; 20] = [
-    "terminal",
-    "checkmark.circle",
-    "checkmark.seal",
-    "hand.thumbsup",
-    "paperplane",
-    "play.fill",
-    "arrow.triangle.merge",
-    "arrow.triangle.branch",
-    "arrow.clockwise",
-    "ladybug",
-    "wand.and.stars",
-    "sparkles",
-    "bolt.fill",
-    "flag",
-    "star",
-    "tag",
-    "bell",
-    "eye",
-    "doc.text",
-    "hammer",
-];
 
 const SEARCH_HELP: &str = "One GitHub search per line, in the pull request search syntax (is:pr is added for you). \
 For example: review-requested:@me, repo:owner/name label:needs-review.";
@@ -264,12 +242,18 @@ fn settings(app: &AppState, theme: &Theme, shown: &Shown, form: &BoardForm) -> E
         |app, _| app.board_form().shows_own ^= true,
     );
     let on = &app.settings().review.bots;
-    let bots = BOTS.map(|(login, name)| {
+    // One that was added by hand, in the file, can be taken out here too.
+    let others = on
+        .iter()
+        .filter(|login| BOTS.iter().all(|(known, _)| known != login))
+        .map(|login| (login.as_str(), login.as_str()));
+    let bots = BOTS.into_iter().chain(others).map(|(login, name)| {
         let is_on = on.iter().any(|bot| bot == login);
+        let flip = login.to_owned();
         let mut button = Button::secondary(name)
             .key(format!("review-bot-{login}"))
             .selected(is_on)
-            .on_press(move |app: &mut AppState, tx| app.toggle_bot(login, tx));
+            .on_press(move |app: &mut AppState, tx| app.toggle_bot(&flip, tx));
         if is_on {
             button = button.tint(p.accent);
         }
@@ -403,7 +387,7 @@ fn action_row(theme: &Theme, at: usize, action: &ActionRow) -> El {
     .key(anchor)
     .help("Choose an icon")
     .on_press(move |_: &mut AppState, tx| {
-        let items = SYMBOLS.map(|name| PopupItem::new(name, name));
+        let items = ICONS.map(|name| PopupItem::new(name, icon_name(name)));
         let menu = PopupMenu::new().items(items);
         tx.popup_menu(menu, &opens, move |app: &mut AppState, picked, _| {
             let picked = picked.map(str::to_owned);
@@ -432,7 +416,7 @@ fn action_row(theme: &Theme, at: usize, action: &ActionRow) -> El {
         .on_press(move |app: &mut AppState, _| {
             app.board_form().actions.retain(|row| row.id != removes);
         });
-    row()
+    let fields = row()
         .w_full()
         .center_y()
         .gap(6.0)
@@ -443,7 +427,9 @@ fn action_row(theme: &Theme, at: usize, action: &ActionRow) -> El {
                 .child(title.build(theme)),
         )
         .child(el().grow(1.0).min_w(0.0).child(command.build(theme)))
-        .child(remove.build(theme))
+        .child(remove.build(theme));
+    let warning = feeds_a_shell(&action.command.text).then(|| amber(theme, SHELL_WARNING));
+    col().w_full().gap(4.0).child(fields).children(warning)
 }
 
 fn buddy(app: &AppState, theme: &Theme, shown: &Shown, new: &NewBuddy) -> El {

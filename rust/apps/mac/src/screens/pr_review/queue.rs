@@ -22,6 +22,7 @@ use super::sheets::Sheet;
 use super::state::Shown;
 use crate::screens::prs::advice;
 use crate::screens::prs::parts::{label_chip, state_mark};
+use crate::screens::settings::reviews::BOTS;
 use crate::shell::command::{Command, PrSite};
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
@@ -29,19 +30,6 @@ use crate::shell::views::ring;
 pub const WIDTH: f32 = 290.0;
 pub const LIST: &str = "review-queue";
 pub const SEARCH: &str = "review-search";
-
-/// The logins of the bots whose threads are flagged, with the names they are known by.
-pub const BOTS: [(&str, &str); 9] = [
-    ("cursor", "Bugbot"),
-    ("coderabbitai", "CodeRabbit"),
-    ("copilot-pull-request-reviewer", "Copilot"),
-    ("chatgpt-codex-connector", "Codex"),
-    ("claude", "Claude"),
-    ("greptile-apps", "Greptile"),
-    ("gemini-code-assist", "Gemini"),
-    ("sourcery-ai", "Sourcery"),
-    ("graphite-app", "Graphite"),
-];
 
 pub fn bot_name(login: &str) -> &str {
     let known = BOTS.iter().find(|(known, _)| *known == login);
