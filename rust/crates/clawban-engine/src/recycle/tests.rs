@@ -2,6 +2,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write as _;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -197,6 +198,40 @@ fn a_rex_transcript_of_another_project_is_not_read() {
         turn_ended: false,
     };
     assert_eq!(RexMeter::default().measure(&request), None);
+}
+
+#[test]
+fn a_rex_transcript_behind_a_link_is_not_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = fs::canonicalize(folder.path()).unwrap();
+    let (workspace, projects) = (root.join("repo-a"), root.join("projects"));
+    let name = project_folder_name(&workspace);
+    let own = projects.join(&name);
+    fs::create_dir_all(&own).unwrap();
+    let measured = |projects: &Path, transcript: &Path| {
+        let hook = hook(transcript);
+        RexMeter::default().measure(&Request {
+            workspace: &workspace,
+            projects,
+            hook: Some(&hook),
+            model: None,
+            turn_ended: false,
+        })
+    };
+    let real = own.join("session.jsonl");
+    fs::write(&real, usage(190_000, 0, 0, 2)).unwrap();
+    assert_eq!(measured(&projects, &real).unwrap().tokens, 190_000);
+
+    let link = own.join("link.jsonl");
+    symlink(&real, &link).unwrap();
+    assert_eq!(measured(&projects, &link), None, "even to one of its own");
+
+    // The project's folder is itself a link.
+    let elsewhere = root.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    symlink(&own, elsewhere.join(&name)).unwrap();
+    let linked = elsewhere.join(&name).join("session.jsonl");
+    assert_eq!(measured(&elsewhere, &linked), None);
 }
 
 #[test]

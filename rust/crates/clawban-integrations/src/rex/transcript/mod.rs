@@ -46,9 +46,9 @@ pub fn project_folder_name(workspace: &Path) -> String {
         .collect()
 }
 
-/// Opens the transcript at `path` if it is in the folder of `workspace`. `None` for any other file, and for a link
-/// anywhere below `projects`.
-fn open_confined(path: &Path, workspace: &Path, projects: &Path) -> Option<OwnedFd> {
+/// Opens the transcript at `path` if it is an ordinary file of this user's in the folder of `workspace`. `None` for any
+/// other file, and for a link anywhere below `projects`.
+pub fn open_confined(path: &Path, workspace: &Path, projects: &Path) -> Option<OwnedFd> {
     let name = project_folder_name(workspace);
     // The folder above may be reached through a link, such as /var on a Mac.
     let relative = path.strip_prefix(projects).ok().or_else(|| {
