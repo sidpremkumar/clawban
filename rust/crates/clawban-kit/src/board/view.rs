@@ -22,6 +22,7 @@ use super::metrics::{
 use super::model::{BoardCard, BoardColumn, CardMove, Id};
 use super::stack::Stack;
 use super::state::{BOARD_SCROLL_KEY, BoardKey, BoardState, LIFTED_SCALE, list_key};
+use crate::theme::{Palette, Theme};
 
 // `Theme.springy`, and the springs of `BoardDragController`.
 const SPRINGY: Spring = Spring::from_response(0.32, 0.78);
@@ -30,38 +31,6 @@ const LEAN: Spring = Spring::from_response(0.28, 0.7);
 const SWING_BACK: Spring = Spring::from_response(0.6, 0.32);
 /// The claw holds a card from this far above its top (`CarryingClaw.pivot`), so it hangs and swings from there.
 const PIVOT_ABOVE: f32 = 66.0;
-
-/// The colours of the Swift app's classic theme.
-mod palette {
-    use rune::Color;
-
-    pub fn canvas() -> Color {
-        Color::srgb_u8(8, 8, 10)
-    }
-    pub fn column() -> Color {
-        Color::srgb_u8(15, 15, 18)
-    }
-    pub fn card() -> Color {
-        Color::srgb_u8(23, 23, 27)
-    }
-    pub const CARD_BORDER: Color = ink(0.09);
-    pub const HAIRLINE: Color = ink(0.07);
-    pub const FOCUS: Color = ink(0.32);
-    pub const TEXT: Color = ink(0.92);
-    pub const TEXT_FAINT: Color = ink(0.32);
-    pub fn accent() -> Color {
-        Color::srgb_u8(92, 133, 255)
-    }
-
-    const fn ink(alpha: f32) -> Color {
-        Color {
-            r: 1.0,
-            g: 1.0,
-            b: 1.0,
-            a: alpha,
-        }
-    }
-}
 
 type OnMove<S> = Rc<dyn Fn(&mut S, &CardMove, &mut Tx)>;
 
@@ -74,6 +43,7 @@ struct Wiring<S: 'static> {
     /// Finds the board in the app's state; `None` ignores the event.
     access: fn(&mut S) -> Option<&mut BoardState>,
     on_move: OnMove<S>,
+    theme: Rc<Theme>,
 }
 
 impl<S: 'static> Clone for Wiring<S> {
@@ -81,6 +51,7 @@ impl<S: 'static> Clone for Wiring<S> {
         Self {
             access: self.access,
             on_move: self.on_move.clone(),
+            theme: self.theme.clone(),
         }
     }
 }
@@ -108,6 +79,7 @@ impl<S: 'static> Board<S> {
             wiring: Wiring {
                 access,
                 on_move: Rc::new(|_, _, _| {}),
+                theme: Rc::default(),
             },
         }
     }
@@ -115,6 +87,12 @@ impl<S: 'static> Board<S> {
     /// Called once per finished move. The board shows the move already; make it in the app's own data here.
     pub fn on_move(mut self, f: impl Fn(&mut S, &CardMove, &mut Tx) + 'static) -> Self {
         self.wiring.on_move = Rc::new(f);
+        self
+    }
+
+    /// Draws the board in this theme rather than the classic one.
+    pub fn theme(mut self, theme: Rc<Theme>) -> Self {
+        self.wiring.theme = theme;
         self
     }
 
@@ -147,7 +125,7 @@ impl<S: 'static> Board<S> {
             .grow(1.0)
             .min_h(0.0)
             .clip_soft(0.0)
-            .fill(palette::canvas())
+            .fill(wiring.theme.p.canvas.color())
             .drawn_rect_into(&state.frames.board)
             .focusable(true)
             .no_focus_ring()
@@ -240,13 +218,14 @@ fn on_key<S: 'static>(wiring: &Wiring<S>, s: &mut S, event: &KeyEvent, tx: &mut 
 }
 
 fn column<S: 'static>(wiring: &Wiring<S>, state: &BoardState, column: &BoardColumn) -> El {
+    let p = &wiring.theme.p;
     let gap = state.gap(&column.id);
     let held = !matches!(state.drag(), DragState::Settling { .. });
     let targeted = gap.is_some() && held;
     let (width, border) = if targeted {
-        (1.25, palette::FOCUS)
+        (1.25, p.focus_ring)
     } else {
-        (1.0, palette::HAIRLINE)
+        (1.0, p.hairline)
     };
     let mut shell = col()
         .key(format!("column-{}", column.id))
@@ -254,9 +233,9 @@ fn column<S: 'static>(wiring: &Wiring<S>, state: &BoardState, column: &BoardColu
         .h_full()
         .radius(8.0)
         .clip_soft(0.0)
-        .fill(palette::column())
-        .border(width, border)
-        .child(header(column))
+        .fill(p.column.color())
+        .border(width, border.color())
+        .child(header(p, column))
         .child(list(wiring, state, column, gap));
     if let Some(probe) = state.frames.probe(&column.id) {
         shell = shell.drawn_rect_into(&probe.column);
@@ -264,7 +243,7 @@ fn column<S: 'static>(wiring: &Wiring<S>, state: &BoardState, column: &BoardColu
     shell
 }
 
-fn header(column: &BoardColumn) -> El {
+fn header(p: &Palette, column: &BoardColumn) -> El {
     row()
         .gap(7.0)
         .px(12.0)
@@ -276,12 +255,12 @@ fn header(column: &BoardColumn) -> El {
         .child(
             text(&*column.title)
                 .font(TextStyle::new(13.0, 600.0))
-                .color(palette::TEXT),
+                .color(p.text.color()),
         )
         .child(
             text(column.cards.len().to_string())
                 .font(TextStyle::new(11.0, 400.0))
-                .color(palette::TEXT_FAINT),
+                .color(p.text_faint.color()),
         )
 }
 
@@ -292,6 +271,7 @@ fn list<S: 'static>(
     column: &BoardColumn,
     gap: Option<usize>,
 ) -> El {
+    let p = &wiring.theme.p;
     let stack = state.stack(&column.id).cloned().unwrap_or_default();
     let hole = state.hole(&column.id);
     // A settling card is back in the column; its outline shows where, but nothing has to make room.
@@ -299,14 +279,14 @@ fn list<S: 'static>(
     let pitch = state.pitch();
     let height = stack.height(hole) + if opens.is_some() { pitch } else { 0.0 };
     let outline = gap.map(|index| {
-        drop_gap(pitch - CARD_GAP)
+        drop_gap(p, pitch - CARD_GAP)
             .key(format!("gap-{index}"))
             .absolute(CARD_INSET, LIST_TOP + stack.slot_top(index, hole))
     });
     let empty = (column.cards.is_empty() && gap.is_none()).then(|| {
         text("No cards")
             .font(TextStyle::new(12.0, 400.0))
-            .color(palette::TEXT_FAINT)
+            .color(p.text_faint.color())
             .absolute(20.0, 16.0)
     });
 
@@ -332,9 +312,10 @@ fn list<S: 'static>(
                     // It keeps its room and its handlers: the drag is its own, and it can be caught again as it lands.
                     el().w(CARD_WIDTH).h(cards[i].height)
                 } else if ring.as_ref() == Some(&cards[i].id) {
-                    card_face(&cards[i]).border(1.5, palette::FOCUS)
+                    card_face(&wires.theme.p, &cards[i])
+                        .border(1.5, wires.theme.p.focus_ring.color())
                 } else {
-                    card_face(&cards[i])
+                    card_face(&wires.theme.p, &cards[i])
                 };
                 card(face, &wires, &cards[i], &title, i, cards.len())
                     .offset(
@@ -420,32 +401,32 @@ fn card<S: 'static>(
     action(face, "right", "Move to the next column", BoardKey::Right)
 }
 
-fn card_face(card: &BoardCard) -> El {
+fn card_face(p: &Palette, card: &BoardCard) -> El {
     const PADDING: f32 = 12.0;
     const LINE: f32 = 17.0;
     let lines = ((card.height - 2.0 * PADDING) / LINE).max(1.0) as usize;
     let title = text(&*card.title)
         .font(TextStyle::new(13.0, 500.0))
-        .color(palette::TEXT)
+        .color(p.text.color())
         .w_full()
         .max_lines(lines);
     el().w(CARD_WIDTH)
         .h(card.height)
         .padding(PADDING)
         .radius(8.0)
-        .fill(palette::card())
-        .border(1.0, palette::CARD_BORDER)
+        .fill(p.card.color())
+        .border(1.0, p.card_border.color())
         .shadow(1.0, 5.0, Color::BLACK.alpha(0.16))
         .child(title)
 }
 
 /// Where a held card will land.
-fn drop_gap(height: f32) -> El {
+fn drop_gap(p: &Palette, height: f32) -> El {
     el().w(CARD_WIDTH)
         .h(height)
         .radius(9.0)
-        .fill(palette::accent().alpha(0.08))
-        .border(1.2, palette::accent().alpha(0.55))
+        .fill(p.accent.faded(0.08))
+        .border(1.2, p.accent.faded(0.55))
         .border_dash(5.0, 4.0)
         .a11y_hidden()
 }
@@ -482,7 +463,7 @@ fn floating<S: 'static>(
     };
     let lift = carry.scale.clone();
     let done = wiring.clone();
-    let face = card_face(held)
+    let face = card_face(&wiring.theme.p, held)
         .shadow(shadow.0, shadow.1, Color::BLACK.alpha(shadow.2))
         .live_scale(scale)
         .on_mount_any(move |tx| {
