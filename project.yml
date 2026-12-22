@@ -9,6 +9,9 @@ packages:
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     from: 2.6.0
+  # Rune's SwiftUI host, copied from the Rune rev pinned in rust/Cargo.toml. Only ClawbanIOSRuneSpike uses it.
+  RuneView:
+    path: rust/apps/ios/RuneView
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -126,6 +129,49 @@ targets:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: Clawban iOS App Store
+  # Spike: an iPhone shell whose screens are drawn by Rune (rust/apps/ios). Never signed and never uploaded:
+  # rust/docs/spikes/ios.md.
+  ClawbanIOSRuneSpike:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: rust/apps/ios/shell
+        excludes: [Frameworks, Info.plist]
+    dependencies:
+      - package: RuneView
+      - framework: rust/apps/ios/shell/Frameworks/ClawbanRune.xcframework
+        embed: false
+    # The scheme's pre-action has already built it. This one is here to fail the build when the Rust doesn't compile,
+    # which a pre-action can't do. Declaring the XCFramework as an output would make a dependency cycle.
+    preBuildScripts:
+      - name: Build the Rust XCFramework
+        script: '"$SRCROOT/rust/scripts/build-ios-xcframework.sh"'
+        basedOnDependencyAnalysis: false
+    info:
+      path: rust/apps/ios/shell/Info.plist
+      properties:
+        CFBundleDisplayName: Clawban Rune Spike
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        # Rune asks for 120 Hz on ProMotion phones; iOS caps it at 60 without this.
+        CADisableMinimumFrameDurationOnPhone: true
+        UIApplicationSupportsIndirectInputEvents: true
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    settings:
+      base:
+        PRODUCT_NAME: ClawbanIOSRuneSpike
+        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.ios.runespike
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        # Rune's Simulator slice is Apple Silicon only.
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        MARKETING_VERSION: "0.0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        # The spike stays unsigned, so it can't be uploaded by mistake.
+        CODE_SIGNING_ALLOWED: "NO"
   ClawbanTests:
     type: bundle.unit-test
     platform: macOS
@@ -151,6 +197,19 @@ schemes:
     build:
       targets:
         ClawbanIOS: all
+    run:
+      config: Debug
+    archive:
+      config: Release
+  ClawbanIOSRuneSpike:
+    build:
+      targets:
+        ClawbanIOSRuneSpike: all
+      # Xcode looks for the XCFramework while it plans the build, before any phase runs, so it is built here.
+      preActions:
+        - name: Build the Rust XCFramework
+          settingsTarget: ClawbanIOSRuneSpike
+          script: '"$SRCROOT/rust/scripts/build-ios-xcframework.sh"'
     run:
       config: Debug
     archive:
