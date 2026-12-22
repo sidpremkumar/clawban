@@ -256,10 +256,11 @@ pub fn on_this_mac(rig: &mut Rig) {
     rig.update(|app, _| app.place.ports = PortsFor::ThisMac);
 }
 
-/// The same with a file of keys that can't be read.
+/// The same with keys that can't be read.
 pub fn with_broken_keys(rig: &mut Rig) {
+    let why = format!("secrets.json {BROKEN_KEYS}");
+    rig.fakes().secrets.fail(&why);
     on_this_mac(rig);
-    std::fs::write(rig.app().place.root.secrets(), "not json").unwrap();
 }
 
 /// What is said of those keys, wherever it is said.
