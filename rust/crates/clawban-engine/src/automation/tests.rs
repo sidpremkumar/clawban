@@ -100,6 +100,21 @@ fn a_missing_pane_is_not_settled() {
 }
 
 #[test]
+fn a_waiting_thread_is_not_settled_until_it_ends() {
+    let rig = Rig::new();
+    let board = rig.project("Work");
+    let is_left = |status, asks| {
+        let mut agent = agent("t", status);
+        agent.pending_request_count = asks;
+        let card = rig.add_agent(board, ColumnRole::Done, agent);
+        verdict(&rig.card(card), &rig.board(board), false) == Verdict::Leave
+    };
+    assert!(is_left(AgentStatus::Waiting, 0), "it still works");
+    assert!(is_left(AgentStatus::Waiting, 1));
+    assert!(!is_left(AgentStatus::Completed, 0));
+}
+
+#[test]
 fn a_label_is_worked_on_once_at_a_time_and_goes_again_after_a_failure() {
     let mut labelling = Labelling::default();
     let job = Job {
