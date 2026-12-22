@@ -2,7 +2,7 @@
 
 use clawban_kit::effects::{done_spark, loading_bar, pulse_dot, running_border, shimmer, spinner};
 use clawban_kit::theme::{Theme, ThemeColor};
-use clawban_kit::tokens::{TypeRole, radius};
+use clawban_kit::tokens::{Platform, TypeRole, radius};
 use clawban_kit::ui::{
     BoardIcon, Button, Chip, ColorChoice, ColorPickerState, DryRunNotice, Field, InlineName, Pill,
     PopoverTrigger, SheetChrome, Toast, ToastAction, ToastCenter, ToastTone, board_icon, help_card,
@@ -73,6 +73,7 @@ fn primitives(w: &mut Workbench) -> &mut Primitives {
 }
 
 pub fn view(theme: &Theme, state: &Primitives, layer: &mut Vec<El>) -> El {
+    let phone = theme.t.platform == Platform::IPhone;
     let left = [
         type_scale(theme),
         buttons(theme),
@@ -80,8 +81,11 @@ pub fn view(theme: &Theme, state: &Primitives, layer: &mut Vec<El>) -> El {
         fields(theme, state),
         overlays(theme, state, layer),
         effects(theme, state),
-        symbols(theme),
+        symbols(theme, phone),
     ];
+    let left = left
+        .into_iter()
+        .chain(phone.then(|| for_a_finger(theme, state)));
     let right = [
         toasts(
             theme,
@@ -313,7 +317,10 @@ fn effects(theme: &Theme, state: &Primitives) -> El {
     )
 }
 
-fn symbols(theme: &Theme) -> El {
+/// The icons only the iPhone app shows. The Mac page leaves them out, so it looks as it always has.
+const PHONE_ICONS: [&str; 2] = [icons::MISSION.name, icons::SHARE.name];
+
+fn symbols(theme: &Theme, phone: bool) -> El {
     let boards = [
         BoardIcon::Symbol("sailboat"),
         BoardIcon::Symbol("no.such.symbol"),
@@ -321,8 +328,35 @@ fn symbols(theme: &Theme) -> El {
     .map(|each| board_icon(theme, each, 20.0, theme.p.accent));
     let all = icons::ALL
         .iter()
+        .filter(|each| phone || !PHONE_ICONS.contains(&each.name))
         .map(|each| icon(*each, 16.0).color(theme.p.text_dim.color()));
     group(theme, "Icons", boards.into_iter().chain(all))
+}
+
+/// What an iPhone has of its own: its two icons, and a control whose labels are narrower than a finger.
+fn for_a_finger(theme: &Theme, state: &Primitives) -> El {
+    let noop = |_: &mut Workbench, _: &mut rune::Tx| {};
+    let large =
+        [&icons::MISSION, &icons::SHARE].map(|each| icon(each, 28.0).color(theme.p.text.color()));
+    let buttons = [
+        Button::icon(&icons::MISSION, "Mission"),
+        Button::icon(&icons::SHARE, "Share"),
+        Button::secondary("Mission").leading(&icons::MISSION),
+        Button::secondary("Share").leading(&icons::SHARE),
+    ]
+    .map(|button| button.on_press(noop).build(theme));
+    let days = segmented(
+        theme,
+        "Span",
+        &["D", "W", "M"],
+        state.view,
+        |w: &mut Workbench, i, _| primitives(w).view = i,
+    );
+    group(
+        theme,
+        "For a finger",
+        large.into_iter().chain(buttons).chain([days]),
+    )
 }
 
 fn sheet(theme: &Theme) -> El {

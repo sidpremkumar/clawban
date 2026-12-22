@@ -121,6 +121,7 @@ icons! {
     TAG "tag" line "M2.5 3.3v4.2l6 6a1 1 0 0 0 1.4 0l3.6-3.6a1 1 0 0 0 0-1.4l-6-6H3.3a.8.8 0 0 0-.8.8zM5 5.3v.1";
     FLAG "flag" line "M3.5 14V2.5M3.5 3c3-1.5 5.5 1.5 9 0v6.5c-3.5 1.5-6-1.5-9 0";
     FLAG_FILL "flag.fill" solid "M2.8 1.8h1.4v.6c2.7-.9 5.2 1.3 8.7 0v7.5c-3.5 1.4-5.9-.9-8.7 0V14.3H2.8z";
+    MISSION "scope" line "M8 3a5 5 0 1 0 0 10a5 5 0 1 0 0-10zM8 1.2v4.2M8 10.6v4.2M1.2 8h4.2M10.6 8h4.2";
     PEOPLE "person.2" line "M6 7.8a2.4 2.4 0 1 0 0-4.8a2.4 2.4 0 1 0 0 4.8zM1.8 13c0-2.2 1.7-3.6 4.2-3.6s4.2 1.4 4.2 3.6M10.6 3.2a2.3 2.3 0 0 1 0 4.4M12 9.7c1.4.5 2.2 1.7 2.2 3.3";
     GLOBE "globe" line "M8 2a6 6 0 1 0 0 12a6 6 0 1 0 0-12zM2 8h12M8 2c-3.4 3.4-3.4 8.6 0 12M8 2c3.4 3.4 3.4 8.6 0 12";
     STOP_CIRCLE "stop.circle" line "M8 2a6 6 0 1 0 0 12a6 6 0 1 0 0-12zM6.2 6.2h3.6v3.6H6.2z";
@@ -148,6 +149,7 @@ icons! {
     BOARD "square.grid.3x1.below.line.grid.1x2" line "M2.5 3.3h11M2.5 6.5h2.8v6.2H2.5zM6.6 6.5h2.8v6.2H6.6zM10.7 6.5h2.8v6.2h-2.8z";
     STACK "rectangle.on.rectangle" line "M5.5 5.5h7a1 1 0 0 1 1 1v5.5a1 1 0 0 1-1 1h-7a1 1 0 0 1-1-1V6.5a1 1 0 0 1 1-1zM2.5 10V4a1 1 0 0 1 1-1h7.5";
     SEND "paperplane.fill" solid "M14.8 1.2L1.2 6.3l4.7 2.5l5.2-4.3l-4.2 5.2l2.5 4.9z";
+    SHARE "square.and.arrow.up" line "M8 9.8V1.8M5 4.8l3-3l3 3M5 6.2H4a1.2 1.2 0 0 0-1.2 1.2v4.9A1.2 1.2 0 0 0 4 13.5h8a1.2 1.2 0 0 0 1.2-1.2V7.4A1.2 1.2 0 0 0 12 6.2h-1";
     SQUARE_DOWN "square.and.arrow.down" line "M8 2v7.5M5 6.7l3 3l3-3M5 5H4a1.2 1.2 0 0 0-1.2 1.2v6.1A1.2 1.2 0 0 0 4 13.5h8a1.2 1.2 0 0 0 1.2-1.2V6.2A1.2 1.2 0 0 0 12 5h-1";
 
     // Board icons a person can pick (`boardSymbols`)
@@ -234,6 +236,8 @@ mod tests {
     fn a_missing_form_falls_back_to_the_other_one() {
         assert_eq!(named("bolt").name, "bolt.fill");
         assert_eq!(named("sailboat.fill").name, "sailboat");
+        assert_eq!(named("scope").name, MISSION.name);
+        assert_eq!(named("square.and.arrow.up").name, SHARE.name);
         assert_eq!(named("no.such.symbol").name, "square.dashed");
     }
 }
