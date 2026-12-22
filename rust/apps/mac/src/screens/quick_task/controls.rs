@@ -18,6 +18,7 @@ use rune::{El, Icon, ScrollSpec, Tx, col, el, row};
 use super::model;
 use super::sources::abbreviated;
 use super::state::{NewSession, Picker, Projects};
+use super::ticket;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -293,23 +294,6 @@ pub fn panel(app: &AppState, theme: &Theme, new: &NewSession, layer: &mut Vec<El
     } else {
         t3(app, theme, new, layer)
     };
-    let view = app.view();
-    let board = new.board.and_then(|id| view.as_ref()?.board(id));
-    let ticket = board.filter(|board| board.linear.is_some()).map(|board| {
-        let is_on = new.ticket.unwrap_or(board.create_ticket_for_sessions);
-        toggle(
-            theme,
-            "session-ticket",
-            "Create Linear ticket".to_owned(),
-            is_on,
-            move |app: &mut AppState, _| app.new_session_mut().ticket = Some(!is_on),
-        )
-        .help(if is_on {
-            "The card becomes a Linear issue on the next sync"
-        } else {
-            "The card stays on this board and never syncs to Linear (you can create the ticket later)"
-        })
-    });
     let switches = col()
         .w_full()
         .gap(6.0)
@@ -333,7 +317,7 @@ pub fn panel(app: &AppState, theme: &Theme, new: &NewSession, layer: &mut Vec<El
                 new.hands_off = !new.hands_off;
             },
         ))
-        .children(ticket);
+        .children(ticket::switches(app, theme, new));
     col()
         .w_full()
         .shrink_by(0.0)

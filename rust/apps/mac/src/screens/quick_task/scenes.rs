@@ -15,6 +15,7 @@ pub const ALL: &[Scene] = &[
     ("quick_task/skills", skills),
     ("quick_task/models", models),
     ("quick_task/duplicate", duplicate),
+    ("quick_task/ticket", ticket),
     ("quick_task/files", files),
     ("quick_task/no-projects", no_projects),
     ("quick_task/no-t3", no_t3),
@@ -52,6 +53,14 @@ fn models(app: &mut AppState) {
 /// A title close to a session that is under way.
 fn duplicate(app: &mut AppState) {
     open(app, |new| new.draft.set("Save trails to a wishlist"));
+}
+
+/// A ticket that no card has yet.
+fn ticket(app: &mut AppState) {
+    open(app, |new| {
+        new.draft
+            .set("Fix TRL-301: the chart jumps on short trails");
+    });
 }
 
 fn files(app: &mut AppState) {

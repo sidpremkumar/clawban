@@ -147,6 +147,7 @@ impl AppState {
         new.scene = self.new_session_mut().scene.take();
         *self.new_session_mut() = new;
         self.read_skills(tx);
+        self.look_for_linear(tx);
         let Some(lookups) = self.lookups() else {
             return;
         };

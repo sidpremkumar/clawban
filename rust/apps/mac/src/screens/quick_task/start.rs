@@ -58,7 +58,10 @@ impl AppState {
         let Some((board, works_in)) = new.board.zip(new.works_in()) else {
             return;
         };
-        let (ticket, labels) = (new.ticket, new.labels.clone());
+        // Linking to a ticket takes the place of making one, and leaves the board's own choice alone.
+        let link = self.ticket_to_link();
+        let ticket = new.ticket.filter(|_| link.is_none());
+        let labels = new.labels.clone();
         let app_name = match new.runtime {
             RuntimeKind::T3 => "T3 Code",
             RuntimeKind::Rex => "Rex",
@@ -70,7 +73,7 @@ impl AppState {
             works_in,
             options: SessionOptions {
                 column: self.session_column(board),
-                create_ticket: ticket,
+                create_ticket: if link.is_some() { Some(false) } else { ticket },
             },
             hands_off: new.hands_off,
         };
@@ -95,6 +98,12 @@ impl AppState {
             started.map(|(answer, _)| answer)
         };
         let would_have = format!("start an agent in {app_name}");
-        self.act_outside(would_have, start, |_, _: Sent<()>, _| {}, tx);
+        let started = move |app: &mut Self, _: Sent<()>, tx: &mut Tx| {
+            // Also when the agent didn't start: the card is there.
+            if let Some(ticket) = link {
+                app.link_session(card, ticket, tx);
+            }
+        };
+        self.act_outside(would_have, start, started, tx);
     }
 }

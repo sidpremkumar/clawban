@@ -120,7 +120,7 @@ fn line_breaks_are_kept() {
 fn a_link_can_get_other_words() {
     let mut inline =
         Inline::parse("**see [#12](https://x.example) now** and [b](https://y.example)");
-    inline.relabel(0, "Fix the login");
+    inline.relabel(&[(0, "Fix the login".to_owned())]);
     assert_eq!(inline.text, "see Fix the login now and b");
     assert_eq!(
         &inline.text[inline.styles[0].0.clone()],
@@ -132,6 +132,26 @@ fn a_link_can_get_other_words() {
         .map(|link| &inline.text[link.range.clone()])
         .collect();
     assert_eq!(words, ["Fix the login", "b"]);
+}
+
+#[test]
+fn twenty_thousand_links_get_other_words_at_once() {
+    let mut inline = Inline::parse(&"**a [#1](u)[é](v)** ".repeat(10_000));
+    let words = |at: usize| (at * 2, format!("Title {at}"));
+    inline.relabel(&(0..10_000).map(words).collect::<Vec<_>>());
+    let (mut text, mut bold) = (String::new(), Vec::new());
+    for at in 0..10_000 {
+        let start = text.len();
+        text += &format!("a Title {at}é");
+        bold.push((start..text.len(), Style::Bold));
+        text += " ";
+    }
+    assert!(inline.text == text);
+    assert!(inline.styles == bold);
+    for (at, pair) in inline.links.chunks(2).enumerate() {
+        assert_eq!(inline.text[pair[0].range.clone()], format!("Title {at}"));
+        assert_eq!(&inline.text[pair[1].range.clone()], "é");
+    }
 }
 
 #[test]
@@ -161,4 +181,32 @@ fn a_bare_address_keeps_the_brackets_it_opens() {
     assert_eq!(urls("(https://x.example/a)."), ["https://x.example/a"]);
     assert_eq!(urls("Ends: https://x.example/a."), ["https://x.example/a"]);
     assert_eq!(urls(&format!("{page}: {page}?")), [page, page]);
+}
+
+#[test]
+fn two_hundred_thousand_marks_that_open_nothing_stay() {
+    for mark in ["<", "<a:", "[", "[a](", "[a](\n)", "&"] {
+        let text = mark.repeat(200_000 / mark.len());
+        let inline = Inline::parse(&text);
+        assert!(inline.text == text, "{mark} is left as it is");
+        assert!(inline.styles.is_empty() && inline.links.is_empty());
+    }
+}
+
+#[test]
+fn addresses_in_each_others_brackets_stay_text() {
+    let marks = "[a](<".repeat(40_000);
+    for end in [" > x)".to_owned(), " ".repeat(40_000) + ")"] {
+        let text = marks.clone() + &end;
+        let inline = Inline::parse(&text);
+        assert!(inline.text == text && inline.links.is_empty());
+    }
+}
+
+#[test]
+fn a_long_address_is_still_a_link() {
+    let url = format!("https://example.com/?q={}", "a".repeat(10_000));
+    let inline = Inline::parse(&format!("[a]({url})"));
+    assert_eq!(inline.text, "a");
+    assert!(inline.links[0].url == url);
 }
