@@ -47,7 +47,7 @@ impl ThemeColor {
     }
 
     /// With its opacity multiplied by `by`.
-    pub(super) const fn thinned(self, by: f64) -> Self {
+    pub const fn thinned(self, by: f64) -> Self {
         self.with_alpha(self.a * by)
     }
 

@@ -95,8 +95,9 @@ impl Palette {
             .unwrap_or(text_dim)
             .ensuring_contrast(sidebar, 4.0, sidebar_text);
         let line = |key: &str, alpha: f64| match c(key).or_else(|| c("border")) {
-            Some(border) => border.with_alpha(alpha),
-            None if dark => hairline.with_alpha(alpha),
+            Some(border) => border.thinned(alpha),
+            // The white that stands in for a border is as faint as a line should be.
+            None if dark => hairline,
             None => surfaces.card_border.thinned(alpha),
         };
 
@@ -223,7 +224,7 @@ fn dark_surfaces(canvas: ThemeColor, c: impl Fn(&str) -> Option<ThemeColor>) -> 
                 if color.distance(on) < near {
                     WHITE.with_alpha(white)
                 } else {
-                    color.with_alpha(alpha)
+                    color.thinned(alpha)
                 }
             };
             (
@@ -258,15 +259,13 @@ fn light_surfaces(canvas: ThemeColor, c: impl Fn(&str) -> Option<ThemeColor>) ->
         raw
     };
     let card = WHITE.blended(canvas, 0.10);
-    let named = c("border");
-    let border = named.unwrap_or(BLACK.with_alpha(0.10));
+    let border = c("border").unwrap_or(BLACK.with_alpha(0.10));
     Surfaces {
         column,
         card,
         card_hover: card.blended(c("accentSurface").unwrap_or(column), 0.42),
         card_border: border,
-        // Black that stands in for a border is faint, and stays so.
-        hairline: named.map_or(border.thinned(0.75), |border| border.with_alpha(0.75)),
+        hairline: border.thinned(0.75),
         hairline_strong: c("input").unwrap_or(border.blended(BLACK, 0.14)),
     }
 }
