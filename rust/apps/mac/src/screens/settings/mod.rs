@@ -219,6 +219,16 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         })
 }
 
+impl AppState {
+    /// Saves what was just typed in an open Settings window.
+    pub fn save_settings_text(&mut self, tx: &mut Tx) {
+        let window = self.screens.get::<Window>();
+        if window.is_some_and(|window| window.of.is_some()) {
+            texts::save(self, tx);
+        }
+    }
+}
+
 fn is_open_for(app: &AppState, about: &About) -> bool {
     let state = app.screens.get::<Window>();
     state.is_some_and(|state| state.of.as_ref() == Some(about))

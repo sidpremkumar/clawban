@@ -10,6 +10,12 @@ mod scenes;
 #[cfg(test)]
 mod tests;
 
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::{Arc, Weak};
+
+use clawban_domain::ids::BoardId;
+use clawban_engine::query::View;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::{Button, Field, SheetChrome, icons};
@@ -30,6 +36,18 @@ pub struct Search {
     /// The result the arrows are on; the first when it is gone.
     picked: Option<Found>,
     limit: usize,
+    last: RefCell<Option<Searched>>,
+}
+
+/// The last search and what it was made from. The order of the agents is as old as that: it settles while the window is
+/// open.
+struct Searched {
+    query: String,
+    /// The boards and cards as they were. Kept alive by the engine only, for as long as they are the newest.
+    view: Weak<View>,
+    /// The board on show, which comes first.
+    board: Option<BoardId>,
+    found: Rc<[Found]>,
 }
 
 impl Default for Search {
@@ -38,6 +56,7 @@ impl Default for Search {
             query: TextEdit::default(),
             picked: None,
             limit: STEP,
+            last: RefCell::default(),
         }
     }
 }
@@ -184,9 +203,29 @@ impl AppState {
         };
     }
 
-    fn found(&self) -> Vec<Found> {
-        let text = self.search().map_or("", |search| &search.query.text);
-        find::find(self, text)
+    /// What the query finds. It is only searched for again when the query or the boards changed.
+    fn found(&self) -> Rc<[Found]> {
+        let (Some(search), Some(view)) = (self.search(), self.view()) else {
+            return Rc::default();
+        };
+        let mut last = search.last.borrow_mut();
+        let is_same = |last: &&Searched| {
+            search.query.text == last.query
+                && last.board == self.selected
+                && std::ptr::eq(last.view.as_ptr(), Arc::as_ptr(&view))
+        };
+        if let Some(last) = last.as_ref().filter(is_same) {
+            return Rc::clone(&last.found);
+        }
+        let query = search.query.text.to_string();
+        let found: Rc<[Found]> = find::find(self, &view, &query).into();
+        *last = Some(Searched {
+            query,
+            view: Arc::downgrade(&view),
+            board: self.selected,
+            found: Rc::clone(&found),
+        });
+        found
     }
 
     fn pick_found(&mut self, found: Found) {

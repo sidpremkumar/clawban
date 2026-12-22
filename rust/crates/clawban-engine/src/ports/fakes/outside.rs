@@ -1,11 +1,11 @@
 //! A world where nothing happens and nothing may be done.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use clawban_domain::agent_runtime::RuntimeError;
-use clawban_domain::card::agent::CardAgent;
+use clawban_domain::agent_runtime::{AgentSnapshot, RuntimeError};
+use clawban_domain::card::agent::{AgentStatus, CardAgent};
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::ThreadId;
 use clawban_domain::inbox::review::LatestRun;
@@ -21,7 +21,7 @@ use clawban_integrations::rex::telemetry::RexEvent;
 use clawban_integrations::t3::db::messages::UserMessage;
 use clawban_integrations::t3::db::runs::RunSignature;
 
-use super::SampleLinear;
+use super::{SampleLinear, lock};
 use crate::command::Visit;
 use crate::engine::Engine;
 use crate::monitor::agent::Sighting;
@@ -31,6 +31,14 @@ use crate::outbound::fakes::{FakeApp, FakeHands};
 use crate::outbound::live::ShippedApp;
 use crate::ports::Outside;
 use crate::sync::LinearReader;
+
+/// What an agent does when it is looked at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Doing {
+    Working,
+    /// It waits until the user answers this.
+    Asking(String),
+}
 
 /// For services in a dry run: no agent answers, and there is only what is put in here. Asking for the hands that would
 /// send something panics, unless there are some that only write it down, so a test in which something would really be
@@ -43,6 +51,8 @@ pub struct Quiet {
     pub github_pause: Option<GhError>,
     /// What looking at an agent fails with.
     pub silence: RuntimeError,
+    /// What every agent does. While that is nothing, looking at one fails.
+    pub agents: Arc<Mutex<Option<Doing>>>,
     /// `None` isn't connected.
     pub linear: Option<Arc<SampleLinear>>,
     /// The one client everybody reads GitHub with.
@@ -59,6 +69,7 @@ impl Default for Quiet {
             pulls: Vec::new(),
             github_pause: None,
             silence: RuntimeError::Failed("nothing to see".to_owned()),
+            agents: Arc::default(),
             linear: None,
             github: Arc::new(Client::new(Arc::new(nothing), Arc::new(SystemClock))),
             hands: None,
@@ -110,8 +121,24 @@ impl Outside for Quiet {
 }
 
 impl Eyes for Quiet {
-    fn look(&self, _: &CardAgent) -> Result<Sighting, RuntimeError> {
-        Err(self.silence.clone())
+    fn look(&self, agent: &CardAgent) -> Result<Sighting, RuntimeError> {
+        let kind = agent.effective_runtime();
+        let seen = |status| AgentSnapshot::new(agent.thread_id.clone(), kind, status);
+        let snapshot = match lock(&self.agents).clone() {
+            None => return Err(self.silence.clone()),
+            Some(Doing::Working) => seen(AgentStatus::Running),
+            Some(Doing::Asking(question)) => AgentSnapshot {
+                pending_request_count: 1,
+                waiting_request: Some(question.clone()),
+                last_message: Some(question),
+                ..seen(AgentStatus::Waiting)
+            },
+        };
+        Ok(Sighting {
+            snapshot,
+            failure: None,
+            has_exited: false,
+        })
     }
 
     fn latest_runs(&self, _: &[ThreadId]) -> HashMap<ThreadId, RunSignature> {

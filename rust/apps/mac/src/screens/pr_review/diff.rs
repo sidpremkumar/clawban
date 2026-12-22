@@ -468,7 +468,7 @@ impl AppState {
             return false;
         };
         let pull = self.pull_mut(&pr);
-        let Some(rows) = pull.diffs.get(path).cloned() else {
+        let Some(rows) = pull.diffs.get(path) else {
             return false;
         };
         let at = pull

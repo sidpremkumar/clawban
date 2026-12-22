@@ -1,4 +1,7 @@
+use std::rc::Rc;
+
 use clawban_domain::ids::CardId;
+use clawban_engine::command::{CardCommand, CardField};
 use rune::{Key, Mods};
 
 use super::find::Found;
@@ -33,7 +36,7 @@ fn a_word_of_a_title_finds_the_card_and_return_opens_it() {
     assert_eq!(focus(&rig), super::FIELD);
     type_text(&mut rig, "elevation");
     let found = card(&rig, "Trail page with an elevation chart");
-    assert_eq!(rig.app().found(), [Found::Agent(found)]);
+    assert_eq!(*rig.app().found(), [Found::Agent(found)]);
     press(&mut rig, Key::Enter, NONE);
     assert!(rig.app().sheet.is_none());
     let panels = &rig.app().ui().boards.captain_panels;
@@ -126,4 +129,50 @@ fn every_control_is_reached_with_tab_and_has_a_name() {
     for key in [super::FIELD, "search-clear", "search-board", "search-open"] {
         assert!(visited.iter().any(|v| v == key), "{key}: {visited:?}");
     }
+}
+
+/// The lists of results that were made while `act` ran, each frame looked at. A search makes a new one.
+fn searches(rig: &mut Rig, act: impl FnOnce(&mut Rig), frames: usize) -> usize {
+    let mut lists = vec![rig.app().found()];
+    act(rig);
+    for _ in 0..frames {
+        let now = rig.app().found();
+        // The old ones are kept, so no new one can be at the place of another.
+        if !lists.iter().any(|list| Rc::ptr_eq(list, &now)) {
+            lists.push(now);
+        }
+        rig.rt.invalidate();
+        rig.rt.frame(1.0 / 60.0);
+    }
+    lists.len() - 1
+}
+
+#[test]
+fn it_searches_again_only_for_another_query_or_other_boards() {
+    let mut rig = open();
+    type_text(&mut rig, "trail");
+    assert_eq!(searches(&mut rig, |_| {}, 30), 0, "drawn again");
+    let arrows = |rig: &mut Rig| {
+        for key in [Key::Down, Key::Down, Key::Up] {
+            press(rig, key, NONE);
+        }
+    };
+    assert_eq!(searches(&mut rig, arrows, 3), 0, "the arrows");
+    let typed = |rig: &mut Rig| type_text(rig, "s");
+    assert_eq!(searches(&mut rig, typed, 30), 1, "a key");
+
+    // The window's own state isn't searched; what is on the boards is.
+    let aside = |rig: &mut Rig| rig.run(Command::ToggleSidebar);
+    assert_eq!(searches(&mut rig, aside, 3), 0, "the sidebar");
+    rig.update(|app, _| app.search_for("zeppelin".to_owned()));
+    assert!(rig.app().found().is_empty());
+    let id = card(&rig, "Save trails to a wishlist");
+    let rename = |rig: &mut Rig| {
+        let title = CardField::Title("Zeppelin".to_owned());
+        rig.update(|app, tx| {
+            app.apply(CardCommand::Edit(id, vec![title]), tx).unwrap();
+        });
+    };
+    assert_eq!(searches(&mut rig, rename, 3), 1, "another title");
+    assert_eq!(rig.app().found().len(), 1);
 }
