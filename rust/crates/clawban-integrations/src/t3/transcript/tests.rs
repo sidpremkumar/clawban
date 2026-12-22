@@ -615,7 +615,7 @@ fn a_registered_token_is_masked_in_an_approval_wherever_it_is_read() {
     let database = home.database();
     let mut reader = TranscriptReader::new(id("t"), redactor.clone());
     let batch = reader.read(&database, Path::new(ATTACHMENTS)).unwrap();
-    let requests = database.masked_requests(&id("t"), &redactor).unwrap();
+    let requests = database.waiting_requests(&id("t"), &redactor).unwrap();
     assert_eq!(pending_request(&batch.items), Some(&requests[0]));
     let Form::Approval(form) = &requests[0].form else {
         panic!("{requests:?}")
