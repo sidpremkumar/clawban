@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build a beta of the Rune Mac app and publish it as a GitHub prerelease. The Rune counterpart of
-# scripts/publish-update.sh, which keeps publishing the Swift app until the cutover (rust/docs/releasing-rune.md).
+# scripts/publish-update.sh, which published the Swift app (rust/docs/releasing-rune.md).
 #
 #   scripts/rune/publish-update.sh --dry-run [--out <folder>]   everything but the upload; prints the gh commands instead
 #   scripts/rune/publish-update.sh                              the real thing; normally only CI runs it
@@ -49,7 +49,7 @@ for tool in cargo swift ditto git python3 xmllint plutil; do command -v "$tool" 
 # --- Which keys, before anything is built ---------------------------------------------------------------------------
 MANIFEST_KEY=${CLAWBAN_MANIFEST_KEY_FILE:-$HOME/.clawban-release/rune-manifest-ed25519.key}
 SPARKLE_KEY=${CLAWBAN_SPARKLE_KEY_FILE:-$HOME/.clawban-release/sparkle-ed25519.key}
-BUNDLE_ID=$(sed -n 's/^id = "\(.*\)"$/\1/p' rust/apps/mac/rune.toml)
+read -r BUNDLE_ID _ <<<"$(CLAWBAN_SHIPPED=1 rust/scripts/bundle-mac.sh --identity)"
 SPARKLE_PUBLIC=$(project SUPublicEDKey)
 IDENTITY=$(project CODE_SIGN_IDENTITY)
 TEAM=$(project DEVELOPMENT_TEAM)
@@ -61,7 +61,7 @@ if [ "$DRY_RUN" = 0 ]; then
   echo "signed with: $SIGNED_WITH"
   case "$SIGNED_WITH" in "release key "*) ;; *) die "refusing to publish with a lab key: $MANIFEST_KEY isn't the key in scripts/rune/manifest-key.pub" ;; esac
   [ "${CLAWBAN_RUNE_RELEASE:-}" = 1 ] || die "CLAWBAN_RUNE_RELEASE isn't 1: the Rune app doesn't ship yet"
-  [ "$BUNDLE_ID" = "$RELEASE_ID" ] || die "rust/apps/mac/rune.toml has the lab bundle id $BUNDLE_ID"
+  [ "$BUNDLE_ID" = "$RELEASE_ID" ] || die "rust/apps/mac/rune.toml has the bundle id $BUNDLE_ID, not $RELEASE_ID"
   [ -f "$SPARKLE_KEY" ] || die "no Sparkle key at $SPARKLE_KEY (docs/releasing.md)"
   [ "$(swift rust/scripts/ed25519.swift public "$SPARKLE_KEY")" = "$SPARKLE_PUBLIC" ] || die "$SPARKLE_KEY isn't the key in project.yml's SUPublicEDKey"
   has_identity || die "no signing identity \"$IDENTITY\" in the keychain"
@@ -115,7 +115,7 @@ fi
 # --- Build ----------------------------------------------------------------------------------------------------------
 say "Building Clawban $VERSION ($BUILD) from $SHA"
 [ -z "$(git status --porcelain --untracked-files=no)" ] || echo "note: uncommitted changes are in the build"
-VERSION=$VERSION BUILD=$BUILD CLAWBAN_DISPLAY_NAME=Clawban \
+VERSION=$VERSION BUILD=$BUILD CLAWBAN_SHIPPED=1 \
   APPLE_SIGN_IDENTITY=$SIGNER CLAWBAN_SIGN_HOME=$SIGN_HOME \
   CLAWBAN_BETA_FEED=https://github.com/$REPO/releases/download/$FEED_TAG/beta.json \
   CLAWBAN_STABLE_FEED=https://github.com/$REPO/releases/latest/download/stable.json \
@@ -124,6 +124,8 @@ VERSION=$VERSION BUILD=$BUILD CLAWBAN_DISPLAY_NAME=Clawban \
   rust/scripts/bundle-mac.sh >"$WORK/build.log" 2>&1 || { tail -40 "$WORK/build.log" >&2; die "the build failed"; }
 APP=$OUT/Clawban.app
 ditto rust/target/bundle/Clawban.app "$APP"
+# It has the installed app's id. Left in the build folder, macOS could open it for a clawban:// link.
+rm -rf rust/target/bundle/Clawban.app
 codesign --verify --deep --strict "$APP" || die "signature check failed"
 plist() { plutil -extract "$1" raw "$APP/Contents/Info.plist"; }
 [ "$(plist SUPublicEDKey)" = "$SPARKLE_PUBLIC" ] || die "SUPublicEDKey isn't project.yml's: Swift copies would refuse the update"

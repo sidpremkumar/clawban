@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/ci-promote-plan.sh — should the push-to-main release (.github/workflows/ci.yml, job "release") also promote
+# scripts/ci-promote-plan.sh — should the push-to-main release (.github/workflows/rune-release.yml) also promote
 # the newest beta to a release that every copy gets? Prints one word:
 #
 #   promote   a PR labelled "release" was merged, or a commit has a "Release: stable" line, since the last promotion
@@ -7,8 +7,8 @@
 #
 # "Since the last promotion" is the commits after the one the latest release names as "Promoted at `sha`" (or, for a
 # release made before promotions existed, "Built from `sha`"). So a label is acted on once, and a promotion that
-# fails is retried by the next push. Label a PR before merging it; for one already merged, run the workflow by hand
-# with "promote" (docs/releasing.md).
+# fails is retried by the next push. Label a PR before merging it; for one already merged, push a commit with a
+# "Release: stable" line (docs/releasing.md).
 #
 # Usage: scripts/ci-promote-plan.sh [-v]   (-v explains the decision on stderr)
 #   CLAWBAN_RELEASES_REPO  where releases live (default sidpremkumar/clawban). Needs gh (GH_TOKEN works).

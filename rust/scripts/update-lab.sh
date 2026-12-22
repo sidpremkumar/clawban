@@ -37,14 +37,14 @@ LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSe
 say() { printf '%s  %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-ID=$(sed -n 's/^id = "\(.*\)"$/\1/p' apps/mac/rune.toml)
-SCHEME=$(sed -n 's/^schemes = \["\(.*\)"\]$/\1/p' apps/mac/rune.toml)
+unset CLAWBAN_SHIPPED
+read -r ID SCHEME <<<"$(scripts/bundle-mac.sh --identity)"
 case "$ID" in
-  com.sidpremkumar.clawban) die "apps/mac/rune.toml has the real bundle id $ID; the lab would touch the installed Clawban" ;;
+  com.sidpremkumar.clawban) die "the build has the real bundle id $ID; the lab would touch the installed Clawban" ;;
   *.runelab) ;;
-  *) die "'$ID' in apps/mac/rune.toml is not a lab bundle id (….runelab)" ;;
+  *) die "'$ID' is not a lab bundle id (….runelab)" ;;
 esac
-[ "$SCHEME" != clawban ] || die "apps/mac/rune.toml has the real URL scheme; the lab would take over clawban:// links"
+[ "$SCHEME" != clawban ] || die "the build has the real URL scheme; the lab would take over clawban:// links"
 
 SERVER=
 pids() { pgrep -f "^$APP/Contents/MacOS/clawban" || true; }

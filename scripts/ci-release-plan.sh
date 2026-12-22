@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# scripts/ci-release-plan.sh — should the push-to-main release (.github/workflows/ci.yml, job "release")
+# scripts/ci-release-plan.sh — should the push-to-main release (.github/workflows/rune-release.yml)
 # publish a new beta build for HEAD? Prints one word:
 #
 #   release   something the app is built from changed since the last published build
@@ -15,7 +15,8 @@
 #
 # Usage: scripts/ci-release-plan.sh [-v]   (-v explains the decision on stderr)
 #   CLAWBAN_RELEASES_REPO  where releases live (default sidpremkumar/clawban). Needs gh (GH_TOKEN works).
-#   CLAWBAN_RUNE_RELEASE=1 Clawban.app is the Rune app (rust/), not the Swift one: rust/docs/releasing-rune.md
+#   CLAWBAN_RUNE_RELEASE=1 Clawban.app is the Rune app (rust/). Without it the paths are the Swift app's, which nothing builds
+#                          any more: rust/docs/releasing-rune.md
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERBOSE="${1:-}"
