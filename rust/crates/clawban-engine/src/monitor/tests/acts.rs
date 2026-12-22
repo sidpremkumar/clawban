@@ -409,10 +409,10 @@ fn a_failed_message_changes_nothing() {
 fn detaching_lets_go_of_a_pane_and_leaves_a_thread_be() {
     let watch = Watch::new();
     let pane = watch.with_pane(|_| {});
-    watch.monitor.detach(pane).unwrap();
+    assert_eq!(watch.monitor.detach(pane).unwrap(), Answer::Done(()));
     assert_eq!(watch.hands.take(), ["let go rex:block:1"]);
     let thread = watch.with_card(ColumnRole::Todo, completed("t-1"));
-    watch.monitor.detach(thread).unwrap();
+    assert_eq!(watch.monitor.detach(thread).unwrap(), Answer::Done(()));
     assert_eq!(watch.hands.take(), NOTHING);
     assert!(watch.card(pane).agent.is_none() && watch.card(thread).agent.is_none());
     let none = watch.monitor.detach(thread).unwrap_err();
@@ -443,7 +443,8 @@ fn a_dry_run_keeps_the_boards_current_and_reaches_no_agent() {
     dry.set_settled(card, true, Worktree::Keep, Asker::User)
         .unwrap();
     dry.complete_board(watch.card(card).board_id).unwrap();
-    dry.detach(pane_card).unwrap();
+    assert_eq!(dry.detach(pane_card).unwrap(), Answer::DryRun);
+    assert!(watch.card(pane_card).agent.is_none(), "the card is its own");
     assert!(
         !watch.agent(card).settled,
         "nothing was, so nothing says so"
