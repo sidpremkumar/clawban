@@ -5,7 +5,7 @@ use std::f32::consts::FRAC_PI_2;
 
 use rune::{El, Icon, col, el, icon, row};
 
-use super::context::ChatCx;
+use super::context::{ALL, ChatCx, NOTE, WORK};
 use super::media::image_strip;
 use super::message::MessageText;
 use super::model::{
@@ -104,7 +104,7 @@ fn message<S: 'static>(
             .children(has_words.then(|| words(cx, false).w_full()))
             .children(link);
     }
-    let id = format!("all-{}", item.id);
+    let id = format!("{ALL}{}", item.id);
     let all = cx.state.is_unfolded(&id);
     let more = text.excerpt.is_some().then(|| {
         let label = if all { "Show less" } else { "Show all" };
@@ -243,7 +243,7 @@ fn activity<S: 'static>(
     items: &[ChatItem],
 ) -> El {
     let (theme, p) = (cx.theme, &cx.theme.p);
-    let fold = format!("work-{id}");
+    let fold = format!("{WORK}{id}");
     let figure = |words: String, color| {
         let text = theme.text(words, TypeRole::Mono, color);
         text.shrink_by(0.0)
@@ -296,7 +296,7 @@ fn note<S: 'static>(
     body: &MessageText,
 ) -> El {
     let (theme, p) = (cx.theme, &cx.theme.p);
-    let fold = format!("note-{id}");
+    let fold = format!("{NOTE}{id}");
     let open = cx.state.is_unfolded(&fold);
     let name = theme
         .strong(kind.label(), TypeRole::Meta, p.text_dim)

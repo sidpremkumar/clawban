@@ -22,6 +22,7 @@ use super::chats::{Chats, TRANSCRIPT};
 use super::link_copy;
 use super::subject::Subject;
 use super::window::Sample;
+use crate::screens::quick_task::files::is_picture;
 use crate::shell::state::AppState;
 use crate::shell::views;
 
@@ -167,10 +168,9 @@ fn rows(draw: &Draw<'_>, chat: &Chat) -> El {
     });
     let around = surroundings(draw);
     let state = &draw.chats.state;
-    let copied = copied(state);
     let blocks = chat.rows().rows().iter().map(|line| {
         // Only what of the state is about this row.
-        let version = (line.version, around, folds(state, &copied, &line.block));
+        let version = (line.version, around, state.version_of(&line.block));
         let build = || {
             #[cfg(test)]
             draw.chats.built.set(draw.chats.built.get() + 1);
@@ -187,35 +187,6 @@ fn rows(draw: &Draw<'_>, chat: &Chat) -> El {
         .gap(12.0)
         .children(earlier)
         .children(blocks)
-}
-
-/// What the kit puts before an id for each thing that unfolds: a step, a long message, an agent's work, a note.
-const FOLDS: [&str; 4] = ["", "all-", "work-", "note-"];
-
-/// What is unfolded in a row and whether something in it was just copied, in few bytes.
-fn folds(state: &ChatState, copied: &str, block: &ChatBlock) -> u64 {
-    let mut hash = DefaultHasher::new();
-    let mut note = |id: &str| {
-        for fold in FOLDS {
-            state.is_unfolded(&format!("{fold}{id}")).hash(&mut hash);
-        }
-        if copied.contains(id) {
-            copied.hash(&mut hash);
-        }
-    };
-    note(block.id());
-    if let ChatBlock::Activity { items, .. } = block {
-        items.iter().for_each(|item| note(&item.id));
-    }
-    hash.finish()
-}
-
-/// The kit keeps what was copied to itself; only that it changed matters here.
-fn copied(state: &ChatState) -> String {
-    let text = format!("{state:?}");
-    text.split_once("copied")
-        .map(|(_, rest)| rest.to_owned())
-        .unwrap_or_default()
 }
 
 /// T3's queue, then what was sent that T3 doesn't show yet.
@@ -252,8 +223,8 @@ fn posted(draw: &Draw<'_>, post: &Post) -> El {
     let pictures: Vec<_> = post
         .files
         .iter()
-        .filter(|file| file.is_image)
-        .map(|file| file.path.display().to_string())
+        .filter(|file| is_picture(file))
+        .map(|file| file.display().to_string())
         .collect();
     let bubble = bubble(draw, &format!("post-{}", post.id), words, &pictures);
     let below = match &post.fate {
