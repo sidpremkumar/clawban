@@ -38,14 +38,14 @@ use crate::testing::{Rig, app_at};
 
 /// T3 doesn't answer, and every pull request has a title.
 #[derive(Clone)]
-struct Nowhere {
+pub struct Nowhere {
     /// Why GitHub says nothing.
     pause: Option<GhError>,
     github: Arc<Client>,
 }
 
 impl Nowhere {
-    fn new(pause: Option<GhError>) -> Self {
+    pub fn new(pause: Option<GhError>) -> Self {
         let no_gh = FakeRunner::always(Err(ProcessError::NotInstalled(Tool::Gh)));
         let github = Arc::new(Client::new(Arc::new(no_gh), Arc::new(SystemClock)));
         Self { pause, github }

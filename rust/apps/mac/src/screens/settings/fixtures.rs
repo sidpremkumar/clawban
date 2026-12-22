@@ -16,6 +16,7 @@ use clawban_integrations::rex::import::Pane;
 use clawban_integrations::t3::models::{Model, Provider};
 
 use super::outside::Threads;
+use super::readiness::{Item, Readiness};
 use super::repos::{RepoFacts, Tree, Workspaces};
 use clawban_engine::demo::NOW as DEMO_NOW;
 
@@ -332,4 +333,38 @@ pub fn states() -> Vec<WorkflowState> {
         color: HexColor::parse(color),
     };
     states.map(state).collect()
+}
+
+/// Whose Linear the demo is connected to.
+pub const VIEWER: &str = "Robin Example";
+pub const GRAFANA: &str = "Connected to Trailhead: 3 queryable datasource(s)";
+
+pub fn readiness() -> Readiness {
+    use clawban_integrations::rex::hooks::HookStatus;
+    let path = |cli: RexCli, path: Option<&str>| (cli, path.map(str::to_owned));
+    Readiness {
+        cli: Item::Ok("v1.4.0 (API rev 41)".to_owned()),
+        server: Item::Ok("Running (2 sessions) · Rex.app connected".to_owned()),
+        clove: Item::Optional(
+            "Not installed (optional — Rex falls back to git worktree).".to_owned(),
+        ),
+        agents: vec![
+            path(RexCli::Claude, Some("~/.local/bin/claude")),
+            path(RexCli::Codex, Some("/opt/homebrew/bin/codex")),
+            path(RexCli::Agy, None),
+        ],
+        hooks: vec![
+            (RexCli::Claude, Ok(HookStatus::Installed)),
+            (RexCli::Codex, Ok(HookStatus::Untrusted)),
+            (RexCli::Agy, Ok(HookStatus::NotInstalled)),
+        ],
+    }
+}
+
+/// T3 Code with one of its own themes on.
+pub fn t3_theme() -> clawban_integrations::theme_sync::T3Theme {
+    clawban_integrations::theme_sync::T3Theme {
+        id: Some("iris".to_owned()),
+        ..Default::default()
+    }
 }

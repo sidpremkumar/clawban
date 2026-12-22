@@ -118,7 +118,8 @@ impl Settings {
         )
     }
 
-    pub fn updater(&self, identity: &Identity, track: Track) -> UpdaterConfig {
+    /// `automatic` is whether it looks for updates by itself, or only when the user asks.
+    pub fn updater(&self, identity: &Identity, track: Track, automatic: bool) -> UpdaterConfig {
         let mut config = UpdaterConfig::new("Clawban", &identity.version)
             // Named outright: Rune's own default for a beta build is a feed called "dev".
             .with_channels(track.build_channel(), track.as_str())
@@ -126,6 +127,7 @@ impl Settings {
         config.bundle_id.clone_from(&identity.bundle_id);
         config.excluded_sibling_binaries = super::helpers();
         config.check_interval = CHECK_EVERY;
+        config.auto_check = automatic;
         config
     }
 }
@@ -205,7 +207,9 @@ pub mod tests {
 
     #[test]
     fn a_configured_build_requires_a_signature_a_rising_sequence_and_the_team() {
-        let config = Settings::of(&lab()).unwrap().updater(&lab(), Track::Beta);
+        let config = Settings::of(&lab())
+            .unwrap()
+            .updater(&lab(), Track::Beta, true);
         assert_eq!(config.feed_channel, "beta");
         assert_eq!(config.build_channel, BuildChannel::Beta);
         assert_eq!(config.bundle_id, "com.example.lab");
@@ -216,6 +220,16 @@ pub mod tests {
             MacTeamPolicy::apple_development("TEAM123456")
         );
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn it_looks_for_updates_by_itself_only_when_the_user_lets_it() {
+        let settings = Settings::of(&lab()).unwrap();
+        for automatic in [true, false] {
+            let config = settings.updater(&lab(), Track::Stable, automatic);
+            assert_eq!(config.auto_check, automatic);
+            assert_eq!(config.check_interval, CHECK_EVERY);
+        }
     }
 
     #[test]
