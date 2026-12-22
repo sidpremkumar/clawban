@@ -32,7 +32,6 @@ pub mod goldens;
 #[cfg(test)]
 pub mod tests;
 
-use clawban_store::settings::ui_state::PanelTab;
 use rune::{Cx, El, col};
 
 use self::chats::Chats;
@@ -126,11 +125,10 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         let Some(chat) = Subject::of(view, board, who.clone()) else {
             return empty::view(app, board, &theme);
         };
-        let is_agent = matches!(who, Who::Agent(_));
-        if panel.crew_open && !is_agent && subject::tab(&panel, board) != PanelTab::Minion {
+        let has_missions = matches!(who, Who::Captain | Who::MissionMate(_));
+        if panel.crew_open && has_missions {
             return missions::message_board(app, &theme, (view, board), room.width, layer);
         }
-        let has_missions = matches!(who, Who::Captain | Who::MissionMate(_));
         let over = has_missions.then(|| {
             let mission = subject::mission(view, board, &panel);
             let on = (view, board);

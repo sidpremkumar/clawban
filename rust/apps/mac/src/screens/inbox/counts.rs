@@ -51,9 +51,14 @@ impl<'a> Items<'a> {
         (needs, mine.count() - needs)
     }
 
+    /// How many wait on the user, the `waiting` agents with them.
+    pub fn needs_user(&self, waiting: usize) -> usize {
+        self.split().0 + waiting
+    }
+
     /// Whether something in it, or one of the `waiting` agents, can't go on without the user.
     pub fn is_blocking(&self, waiting: usize) -> bool {
-        waiting > 0 || self.split().0 > 0
+        self.needs_user(waiting) > 0
     }
 
     /// "1 agent waiting · 2 need you · 1 fyi · 1 with captain". `None` when there is nothing to count.
@@ -133,6 +138,8 @@ mod tests {
             all(&some).bar_text(2).as_deref(),
             Some("2 agents waiting · 2 need you · 1 fyi")
         );
+        assert_eq!(all(&some).needs_user(2), 4);
+        assert_eq!(all(&[held(Decision, 0)]).needs_user(0), 0);
     }
 
     #[test]

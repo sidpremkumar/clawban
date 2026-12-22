@@ -6,7 +6,7 @@ use super::strings::mates as words;
 use super::text;
 use crate::board::Board;
 use crate::coordinator::{CoordinatorThread, CrewMember, CrewMessage, MissionMate};
-use crate::ids::{MessageId, MissionId, ThreadId};
+use crate::ids::{MessageId, MissionId};
 use crate::time::{Span, Timestamp};
 
 /// How long after a mission's mate failed to start before opening its tab tries again.
@@ -128,7 +128,7 @@ pub struct Recipient {
     pub to: CrewMember,
     /// `None` for the captain.
     pub mission: Option<MissionId>,
-    pub thread: ThreadId,
+    pub thread: CoordinatorThread,
 }
 
 impl Recipient {
@@ -162,7 +162,7 @@ pub fn recipients(board: &Board, missions: &[Mission]) -> Vec<Recipient> {
         label: words::CAPTAIN.to_owned(),
         to: CrewMember::Captain,
         mission: None,
-        thread: c.thread.thread_id.clone(),
+        thread: c.thread.clone(),
     });
     let mates = missions
         .iter()
@@ -172,7 +172,7 @@ pub fn recipients(board: &Board, missions: &[Mission]) -> Vec<Recipient> {
                 label: m.title.clone(),
                 to: CrewMember::MissionMate(m.title.clone()),
                 mission: Some(m.id),
-                thread: m.live_mate()?.thread.thread_id.clone(),
+                thread: m.live_mate()?.thread.clone(),
             })
         });
     captain.chain(mates).collect()

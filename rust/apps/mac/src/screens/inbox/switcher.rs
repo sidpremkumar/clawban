@@ -10,12 +10,7 @@ use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
 pub fn view(theme: &Theme, shown: &Shown<'_>, shows_posts: bool) -> El {
-    let needs = shown
-        .items
-        .open
-        .iter()
-        .filter(|item| item.kind.needs_user());
-    let needs = needs.filter(|item| !item.is_held()).count() + shown.waiting.len();
+    let needs = shown.items.needs_user(shown.waiting.len());
     let posts = shown.board.crew_messages.len();
     let pages = [
         (

@@ -3,7 +3,7 @@
 
 use clawban_domain::agent_runtime::SendRequest;
 use clawban_domain::board::Board;
-use clawban_domain::coordinator::{CoordinatorThread, CrewMember, CrewMessage};
+use clawban_domain::coordinator::{CrewMember, CrewMessage};
 use clawban_domain::ids::{BoardId, MessageId, MissionId};
 use clawban_domain::mission::mates::{Recipient, recipients, short_name};
 use clawban_engine::command::{CoordinatorCommand, PanelEdit, UiCommand};
@@ -331,9 +331,7 @@ impl AppState {
         let Some(to) = chosen(&all, desk.to).cloned() else {
             return;
         };
-        let Some(thread) = thread_of(view, board, &to) else {
-            return;
-        };
+        let thread = to.thread.clone();
         let text = desk.draft.text.clone();
         let Ok(mut seed) = Seed::random() else {
             self.warn("Clawban couldn't make an id for the message.", tx);
@@ -389,17 +387,6 @@ impl AppState {
                 self.warn(to.couldnt_reach(&why), tx);
             }
         }
-    }
-}
-
-fn thread_of(view: &View, board: &Board, to: &Recipient) -> Option<CoordinatorThread> {
-    match to.mission {
-        None => board.captain.as_ref().map(|captain| captain.thread.clone()),
-        Some(id) => view
-            .mission(id)?
-            .1
-            .live_mate()
-            .map(|mate| mate.thread.clone()),
     }
 }
 

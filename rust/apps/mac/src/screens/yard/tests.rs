@@ -1,5 +1,8 @@
+use clawban_domain::coordinator::Minion;
 use clawban_domain::ids::BoardId;
+use clawban_engine::command::{CoordinatorCommand, PanelEdit, UiCommand};
 use clawban_kit::ui::DryRunNotice;
+use clawban_store::settings::ui_state::PanelTab;
 use rune::{Key, Mods};
 
 use super::chat::rail_width;
@@ -90,6 +93,26 @@ fn the_rows_switch_the_chat() {
     let card = card.unwrap().id;
     rig.click(&format!("yard-agent-{card}"));
     assert_eq!(shown(&rig, board).agent_card, Some(card));
+    rig.click("yard-crew");
+    assert!(rig.rt.find("crew-field").is_some());
+}
+
+/// The Yard has no tabs, so the one the panel was left on beside the board says nothing here.
+#[test]
+fn the_message_board_shows_after_the_panel_was_left_on_the_minion() {
+    let (mut rig, board) = yard("Trailhead");
+    rig.update(|app, tx| {
+        let view = app.view().unwrap();
+        let captain = view.board(board).unwrap().captain.as_ref().unwrap();
+        let thread = captain.thread.clone();
+        let minion = Box::new(Minion { thread });
+        app.apply(CoordinatorCommand::SetMinion(board, Some(minion)), tx);
+        let edit = PanelEdit::Tab(PanelTab::Minion);
+        app.apply(UiCommand::Panel { board, edit }, tx);
+    });
+    rig.click("yard-crew");
+    assert!(rig.rt.find("crew-field").is_some());
+    assert!(rig.rt.find("composer").is_none());
 }
 
 /// A press with ⌘ held names the row in the chat, and the chat on show stays.
