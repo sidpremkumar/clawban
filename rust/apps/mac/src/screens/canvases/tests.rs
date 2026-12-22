@@ -9,12 +9,12 @@ use clawban_domain::inbox::{InboxItem, InboxKind};
 use clawban_engine::command::{CanvasCommand, CanvasDraft, PanelEdit, UiCommand};
 use clawban_kit::webview::{MessageError, PageEvent, PageMessage, Pick};
 use clawban_store::settings::ui_state::PanelTab;
-use rune::{Key, NativeView};
+use rune::{Key, NativeView, PhysicalInput};
 
 use super::scenes::{self, PLAN};
 use super::state::{Place, Sheet};
 use crate::screens::bridge::tests::{
-    command_click, has, settle, tab_reaches_everything, type_text,
+    CMD, command_click, has, settle, tab_reaches_everything, type_text,
 };
 use crate::screens::captain::subject;
 use crate::screens::missions::tests::{NONE, press};
@@ -331,6 +331,16 @@ fn a_page_under_a_popover_gets_no_clicks() {
     assert!(!is_inert(&rig));
     rig.update(|app, _| app.sidebar.integrations_open = true);
     assert!(is_inert(&rig));
+}
+
+#[test]
+fn pages_hear_that_command_is_held() {
+    let (mut rig, _) = rig(scenes::page);
+    for (mods, is_down) in [(CMD, true), (NONE, false)] {
+        rig.rt.physical_input(PhysicalInput::Modifiers(mods));
+        rig.frames();
+        assert_eq!(rig.app().canvases().unwrap().command, is_down);
+    }
 }
 
 #[test]

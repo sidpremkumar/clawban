@@ -109,6 +109,8 @@ pub enum Sheet {
 pub struct Canvases {
     pub open: HashMap<Place, Open>,
     pub last_load: u64,
+    /// Whether ⌘ is held, for pages that load meanwhile.
+    pub command: bool,
     /// How often the user tried to load a page again.
     pub tries: HashMap<Place, u32>,
     /// How tall each page is, in points. Kept while it is scrolled away.

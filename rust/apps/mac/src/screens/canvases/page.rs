@@ -244,11 +244,9 @@ impl AppState {
 
     /// ⌘ went down or up: with it held, a page outlines the part a click would quote.
     pub fn tell_pages_of_command(&mut self, is_down: bool) {
-        let open = self
-            .canvases()
-            .into_iter()
-            .flat_map(|own| own.open.values());
-        for web in open.filter_map(|open| open.web.as_ref()) {
+        let own = self.canvases_mut();
+        own.command = is_down;
+        for web in own.open.values().filter_map(|open| open.web.as_ref()) {
             web.set_command_key(is_down);
         }
     }
@@ -282,12 +280,16 @@ impl AppState {
 
     /// Something happened in a page.
     pub(super) fn hear_page(&mut self, place: &Place, load: u64, event: PageEvent, tx: &mut Tx) {
+        let is_command_down = self.canvases_mut().command;
         let Some(open) = self.open_at(place, load) else {
             return;
         };
         match event {
             PageEvent::Loaded => {
                 open.status = Status::Ready;
+                if let Some(web) = &open.web {
+                    web.set_command_key(is_command_down);
+                }
                 self.measure_page(place);
             }
             PageEvent::LoadFailed(why) => open.status = Status::Failed(why),
