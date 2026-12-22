@@ -19,7 +19,7 @@ final class AgentsInFlightTests: XCTestCase {
         var held = CardAgent(threadID: "t-2", status: .completed)
         held.backgroundWork = "Wait until the pilot session exits"
         let background = try card("Background", held)
-        let asking = try card("Asking", CardAgent(threadID: "t-3", status: .waiting))
+        let asking = try card("Asking", CardAgent(threadID: "t-3", status: .waiting, pendingRequestCount: 1))
         let failed = try card("Failed", CardAgent(threadID: "t-4", status: .failed))
 
         let ids = Set(store.agentCardsInFlight.map(\.id))
@@ -73,7 +73,7 @@ final class AgentsInFlightTests: XCTestCase {
             return try XCTUnwrap(store.card(c.id))
         }
         let toReview = try card("PR waiting", .completed, column: review)
-        let asking = try card("PR but asking", .waiting, column: review)
+        let asking = try card("PR but asking", .waiting, column: review) { $0.pendingRequestCount = 1 }
         let running = try card("PR, still running", .running, column: review)
         let inDone = try card("PR in Done", .completed, column: done)
         let settled = try card("Settled", .completed, column: review) { $0.settled = true }

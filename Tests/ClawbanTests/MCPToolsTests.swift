@@ -526,6 +526,143 @@ final class MCPToolsTests: XCTestCase {
         XCTAssertNil(store.card(card.id)?.agent)
     }
 
+    // MARK: Idle watching agents vs real questions
+
+    /// The agent's turn ended while it watches its PR: T3 reports the thread "waiting", with no request for the user.
+    /// That's idle, not a question: it takes messages, and nothing counts it as waiting on the user.
+    func testAgentIdleWatchingItsPRTakesMessagesAndIsntWaitingOnTheUser() async throws {
+        let (r, store) = router()
+        let b = makeBoard(store, "Agents")
+        let card = try XCTUnwrap(store.addCard(title: "Rune S8", boardID: b.id, columnID: b.columns[1].id))
+        var agent = CardAgent(threadID: "t-8", status: .waiting, branch: "clawban/s8",
+                              pullRequests: [PullRequestRef(number: 236, url: "https://github.com/o/r/pull/236", state: "open")],
+                              lastMessage: "All three CI checks passed on #236. It's waiting for review. I'm still watching the PR.")
+        agent.backgroundWork = "Watching PR #236"
+        store.setAgent(agent, for: card.id)
+        var sent: [(String, String)] = []
+        r.t3Send = { sent.append(($0, $1)) }
+        r.t3Conversation = { id, _ in
+            (T3ThreadSnapshot(threadID: id, status: .waiting, pendingRequestCount: 0, branch: "clawban/s8",
+                              pullRequests: agent.pullRequests),
+             [T3Message(role: "assistant", text: agent.lastMessage ?? "")])
+        }
+
+        let stored = try XCTUnwrap(store.card(card.id)?.agent)
+        XCTAssertFalse(stored.awaitsUserAnswer)
+        XCTAssertFalse(stored.needsInput)
+        XCTAssertTrue(stored.isIdleWatching)
+        XCTAssertEqual(stored.idleReason, "watching_pr")
+
+        let read = await call(r, "clawban_read_agent", ["card": "rune s8"])
+        XCTAssertFalse(read.isError, read.text)
+        let d = try XCTUnwrap(read.data as? [String: Any])
+        XCTAssertEqual(d["status"] as? String, "waiting")
+        XCTAssertEqual(d["needs_input"] as? Bool, false)
+        XCTAssertEqual(d["idle_reason"] as? String, "watching_pr")
+        XCTAssertNil(d["pending_questions"])
+        XCTAssertNil(d["other_requests"])
+        XCTAssertFalse(read.text.contains("needs input"), read.text)
+        XCTAssertTrue(read.text.contains("idle watching its PR"), read.text)
+
+        let send = await call(r, "clawban_send_to_agent", ["card": card.id.uuidString, "message": "Address the review on #236"])
+        XCTAssertFalse(send.isError, send.text)
+        XCTAssertEqual(sent.map(\.0), ["t-8"])
+        XCTAssertEqual(sent.map(\.1), ["Address the review on #236"])
+
+        // Not counted as waiting on the user anywhere.
+        let board = try XCTUnwrap(store.board(b.id))
+        let now = try XCTUnwrap(store.card(card.id))
+        XCTAssertFalse(board.needsUser(now))
+        XCTAssertTrue(board.cardsNeedingUser([now]).isEmpty)
+        XCTAssertTrue(store.cardsNeedingInput.isEmpty)
+        XCTAssertEqual(store.agentGroup(now), .background)
+        let canvas = CanvasBoardData.snapshot(board: board, cards: [now], pr: { _ in nil })
+        XCTAssertEqual((canvas["counts"] as? [String: Any])?["waitingOnUser"] as? Int, 0)
+        let status = await call(r, "clawban_board_status", ["board": b.name])
+        let sd = try XCTUnwrap(status.data as? [String: Any])
+        XCTAssertEqual(sd["waiting"] as? [String], [])
+        XCTAssertEqual(sd["running"] as? [String], [card.id.uuidString], "Idle watching its PR is still on the job")
+        let info = try XCTUnwrap(r.cardInfo(now, board: board)["agent"] as? [String: Any])
+        XCTAssertEqual(info["needs_input"] as? Bool, false)
+        XCTAssertEqual(info["idle_reason"] as? String, "watching_pr")
+
+        // Going idle isn't told to the captain as a question, and doesn't notify the user.
+        var n = MateNotifications()
+        var running = now.agent!
+        running.status = .running
+        running.backgroundWork = nil
+        _ = n.observe(cardID: card.id, agent: running)
+        let events = n.observe(cardID: card.id, agent: now.agent!)
+        XCTAssertFalse(events.contains { if case .needsInput = $0 { return true }; return false }, "\(events)")
+        XCTAssertTrue(MateNotifications.userNotifications(for: [.needsInput(lastMessage: nil)], agent: now.agent!).isEmpty)
+    }
+
+    /// The true positive is unchanged: an agent with an open question refuses messages, is counted, and notifies.
+    func testAgentWithAnOpenQuestionStillWaitsOnTheUser() async throws {
+        let (r, store) = router()
+        let b = makeBoard(store, "Agents")
+        let card = try XCTUnwrap(store.addCard(title: "Rune S11", boardID: b.id, columnID: b.columns[1].id))
+        var agent = CardAgent(threadID: "t-11", status: .waiting, pendingRequestCount: 1, lastMessage: "Apply now?")
+        agent.waitingRequest = "Apply infra/planetscale now?"
+        agent.waitingKind = .question
+        store.setAgent(agent, for: card.id)
+        var sent = 0
+        r.t3Send = { _, _ in sent += 1 }
+        r.t3Requests = { _ in [Self.questionRequest(thread: "t-11")].compactMap { $0 } }
+        r.t3Conversation = { id, _ in (T3ThreadSnapshot(threadID: id, status: .waiting, pendingRequestCount: 1, pullRequests: []), []) }
+
+        let stored = try XCTUnwrap(store.card(card.id)?.agent)
+        XCTAssertTrue(stored.awaitsUserAnswer)
+        XCTAssertTrue(stored.needsInput)
+        XCTAssertFalse(stored.isIdleWatching)
+        XCTAssertNil(stored.idleReason)
+
+        let read = await call(r, "clawban_read_agent", ["card": "rune s11"])
+        let d = try XCTUnwrap(read.data as? [String: Any])
+        XCTAssertEqual(d["needs_input"] as? Bool, true)
+        XCTAssertNil(d["idle_reason"])
+        XCTAssertEqual((d["pending_questions"] as? [[String: Any]])?.count, 2)
+
+        let refused = await call(r, "clawban_send_to_agent", ["card": card.id.uuidString, "message": "Apply it"])
+        XCTAssertTrue(refused.isError)
+        XCTAssertTrue(refused.text.contains("is waiting for the user's answer to its question, so it can't take messages now"),
+                      refused.text)
+        XCTAssertEqual(sent, 0)
+
+        let board = try XCTUnwrap(store.board(b.id))
+        let now = try XCTUnwrap(store.card(card.id))
+        XCTAssertTrue(board.needsUser(now))
+        XCTAssertEqual(store.cardsNeedingInput.map(\.id), [card.id])
+        XCTAssertEqual(store.agentGroup(now), .needsInput)
+        let canvas = CanvasBoardData.snapshot(board: board, cards: [now], pr: { _ in nil })
+        XCTAssertEqual((canvas["counts"] as? [String: Any])?["waitingOnUser"] as? Int, 1)
+        let status = await call(r, "clawban_board_status", ["board": b.name])
+        XCTAssertEqual((status.data as? [String: Any])?["waiting"] as? [String], [card.id.uuidString])
+        XCTAssertEqual(MateNotifications.userNotifications(for: [.needsInput(lastMessage: nil)], agent: now.agent!).count, 1)
+
+        // The stored state can lag: a fresh T3 snapshot with an open request still refuses.
+        store.setAgent(CardAgent(threadID: "t-11", status: .running), for: card.id)
+        let lagging = await call(r, "clawban_send_to_agent", ["card": card.id.uuidString, "message": "Apply it"])
+        XCTAssertTrue(lagging.isError, lagging.text)
+        XCTAssertEqual(sent, 0)
+    }
+
+    /// Rex's `waiting` comes from its hooks on a permission or input prompt, so it stays a question.
+    func testRexWaitingStillAwaitsTheUser() {
+        var a = CardAgent(threadID: "pane", status: .waiting)
+        a.runtime = .rex
+        XCTAssertTrue(a.awaitsUserAnswer)
+        XCTAssertTrue(a.needsInput)
+        XCTAssertFalse(a.isIdleWatching)
+        XCTAssertNil(a.idleReason)
+        var t3 = CardAgent(threadID: "t", status: .waiting)
+        XCTAssertEqual(t3.idleReason, "background_work")
+        XCTAssertTrue(t3.isLive, "A waiting T3 run still blocks a second start")
+        XCTAssertTrue(t3.isBackgroundWorking)
+        t3.status = .completed
+        XCTAssertFalse(t3.isIdleWatching)
+    }
+
     func testSettleThread() async throws {
         let store = AppStore(fileURL: fileURL)
         let monitor = AgentMonitor(store: store)

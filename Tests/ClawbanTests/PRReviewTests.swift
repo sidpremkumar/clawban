@@ -58,8 +58,11 @@ final class PRReviewTests: XCTestCase {
 
     func testReviewActionQuotesPlaceholders() {
         let a = ReviewAction(title: "t", symbol: nil, command: "echo {repo} {number} {url}")
-        let out = a.resolved(for: PRKey(repo: "o/it's", number: 5))
+        let out = a.preview(for: PRKey(repo: "o/it's", number: 5))
         XCTAssertEqual(out, "echo 'o/it'\\''s' '5' 'https://github.com/o/it'\\''s/pull/5'")
+        let run = a.invocation(for: PRKey(repo: "o/it's", number: 5), base: [:])
+        XCTAssertEqual(run.command, "echo \"${CLAWBAN_REPO}\" \"${CLAWBAN_PR_NUMBER}\" \"${CLAWBAN_PR_URL}\"")
+        XCTAssertEqual(run.environment["CLAWBAN_REPO"], "o/it's")
     }
 
     // MARK: Parsing
@@ -560,8 +563,11 @@ final class PRReviewBoardPolishTests: XCTestCase {
     func testActionPlaceholdersBothStyles() {
         var ctx = ReviewAction.Context(key: PRKey(repo: "o/r", number: 7))
         ctx.head = "feat/x"; ctx.base = "main"; ctx.title = "it's"
-        let out = ReviewAction.expand("a {repo} $REPO_NAME ${PR_NUMBER} {head} $BASE_BRANCH {title} {owner}", context: ctx)
-        XCTAssertEqual(out, "a 'o/r' 'r' '7' 'feat/x' 'main' 'it'\\''s' 'o'")
+        let template = "a {repo} $REPO_NAME ${PR_NUMBER} {head} $BASE_BRANCH {title} {owner}"
+        XCTAssertEqual(ReviewAction.expand(template, context: ctx, as: .preview), "a 'o/r' 'r' '7' 'feat/x' 'main' 'it'\\''s' 'o'")
+        XCTAssertEqual(ReviewAction.expand(template, context: ctx),
+                       "a \"${CLAWBAN_REPO}\" \"${CLAWBAN_REPO_NAME}\" \"${CLAWBAN_PR_NUMBER}\" \"${CLAWBAN_HEAD_BRANCH}\" "
+                       + "\"${CLAWBAN_BASE_BRANCH}\" \"${CLAWBAN_PR_TITLE}\" \"${CLAWBAN_OWNER}\"")
     }
 
     func testActionOutcomeReportsStatusAndTail() {

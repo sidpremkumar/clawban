@@ -47,9 +47,10 @@ final class ReviewActionRunner {
         guard !running.contains(k) else { return }
         running.insert(k)
         outcomes[k] = nil
-        let command = a.resolved(for: key, detail: detail)
+        let run = a.invocation(for: key, detail: detail)
         Task {
-            let out = await ProcessRunner.run("/bin/zsh", arguments: ["-lc", command], timeout: Self.timeout)
+            let out = await ProcessRunner.run("/bin/zsh", arguments: ["-lc", run.command], environment: run.environment,
+                                              timeout: Self.timeout)
             running.remove(k)
             outcomes[k] = Self.outcome(a, prID: key.id, result: out)
             await then()
