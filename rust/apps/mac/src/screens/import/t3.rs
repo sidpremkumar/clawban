@@ -305,22 +305,12 @@ fn thread_row(app: &AppState, theme: &Theme, row_: &Row, is_highlighted: bool) -
         .as_ref()
         .map(|(_, board)| format!("On {board}"));
     let state_name = agent.display_state(false);
-    let tint = if agent.needs_input() {
-        Some(p.amber_text)
-    } else {
-        agent.status.is_active().then_some(p.blue)
-    };
-    let mut state_chip = Chip::new(&state_name);
-    if let Some(tint) = tint {
-        state_chip = state_chip.tint(tint);
-    }
     let mut chips = Vec::new();
     chips.extend(
         on.as_ref()
             .map(|on| Chip::new(on).tint(p.green).build(theme)),
     );
-    chips.extend(thread.settled.then(|| Chip::new("Settled").build(theme)));
-    chips.push(state_chip.build(theme));
+    chips.extend(list::status(theme, &agent));
     let help = match &row_.on_card {
         Some((_, board)) => format!("Already on {board}: selects its card"),
         None => "Double-click or press Return to import".to_owned(),

@@ -14,6 +14,7 @@ use rune_kit::{DatePickerState, DateValue};
 
 use crate::screens::Scene;
 use crate::screens::board::scenes::busy;
+use crate::shell::route::{About, Route, Sheet};
 use crate::shell::state::AppState;
 
 const RUNNING: &str = "Weather forecast for the trip dates";
@@ -61,12 +62,37 @@ fn change(app: &AppState, command: CardCommand) {
     }
 }
 
-/// Shows the board with this card open.
+/// Shows the board of this card, with the card open.
 pub fn open(app: &mut AppState, title: &str) -> Option<CardId> {
     busy(app);
     let view = app.view()?;
-    let card = view.cards_on(app.selected?).find(|c| c.title == title)?.id;
-    app.card = Some(card);
+    let boards = view.boards().into_iter();
+    let mut cards = boards.flat_map(|board| view.cards_on(board.id));
+    let card = cards.find(|card| card.title == title)?;
+    (app.selected, app.card) = (Some(card.board_id), Some(card.id));
+    Some(card.id)
+}
+
+/// Has the card's agent come after these threads, which it had before.
+pub fn with_past(app: &AppState, card: CardId, threads: &[&str]) {
+    let Some(now) = app.agent_of(card) else {
+        return;
+    };
+    for thread in threads {
+        let past = CardAgent {
+            thread_id: (*thread).into(),
+            ..now.clone()
+        };
+        change(app, CardCommand::SetAgent(card, Some(Box::new(past))));
+    }
+    change(app, CardCommand::SetAgent(card, Some(Box::new(now))));
+}
+
+/// Shows one of the card's sheets over it.
+pub fn sheet(app: &mut AppState, title: &str, route: Route) -> Option<CardId> {
+    let card = open(app, title)?;
+    let about = About::Card(card);
+    app.sheet = Some(Sheet { route, about });
     Some(card)
 }
 

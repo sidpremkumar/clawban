@@ -19,6 +19,7 @@ use clawban_engine::notify::OnShow;
 use clawban_engine::outbound::Hands;
 use clawban_engine::outbound::live::ShippedApp;
 use clawban_engine::ports::Outside;
+use clawban_engine::ports::fakes::Quiet;
 use clawban_integrations::github::cache::Refreshed;
 use clawban_integrations::github::{Client, GhError};
 use clawban_integrations::poller::CancelToken;
@@ -37,7 +38,7 @@ use crate::shell::state::{AppState, Phase};
 use crate::startup::{Place, PortsFor};
 use crate::testing::{Rig, app_at};
 
-/// T3 doesn't answer, and every pull request has a title.
+/// For what [`Quiet`] can't say: T3 doesn't answer, GitHub is silent for a reason, and there is one client for GitHub.
 #[derive(Clone)]
 pub struct Nowhere {
     /// Why GitHub says nothing.
@@ -145,10 +146,10 @@ impl Outside for Nowhere {
 }
 
 fn trailhead() -> Rig {
-    trailhead_on(Nowhere::new(None))
+    trailhead_on(Quiet::default())
 }
 
-fn trailhead_on(outside: Nowhere) -> Rig {
+fn trailhead_on(outside: impl Outside + 'static) -> Rig {
     let folder = tempfile::tempdir().unwrap();
     let mut place = Place::demo(folder.path()).unwrap();
     if let PortsFor::Demo(fakes) = &mut place.ports {
@@ -195,7 +196,11 @@ fn a_thread_is_settled_through_the_monitor() {
 
 #[test]
 fn pull_requests_have_the_titles_the_monitor_read() {
-    let mut rig = trailhead();
+    let url = "https://github.com/demo/trailhead/pull/42";
+    let mut rig = trailhead_on(Quiet {
+        pulls: vec![PrDetails::open(42, url, "Title of 42")],
+        ..Quiet::default()
+    });
     rig.update(AppState::board_changed);
     rig.click("board-prs");
     assert!(rig.says("Title of 42"));
@@ -224,7 +229,7 @@ fn triage_hears_what_the_user_looks_at() {
 
 #[test]
 fn a_runtime_that_does_not_answer_is_named_over_the_board() {
-    let mut rig = trailhead();
+    let mut rig = trailhead_on(Nowhere::new(None));
     let board = rig.app().selected.unwrap();
     rig.update(move |app, tx| app.refresh_agents(board, tx));
     rig.run(Command::OpenBoard(board));

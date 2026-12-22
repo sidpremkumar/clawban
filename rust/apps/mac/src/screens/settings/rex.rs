@@ -397,10 +397,7 @@ pub(super) fn add_repo(app: &mut AppState, folder: &Path, tx: &mut Tx) {
     let (outside, folder) = (Outside::of(app), folder.to_owned());
     rex(app).repo_refused = None;
     let done = |app: &mut AppState, found: Result<LocalRepo, Refused>, tx: &mut Tx| match found {
-        Ok(repo) => change(app, tx, |g: &mut RexSettings| {
-            remove(&mut g.local_repos, Path::new(&repo.path));
-            g.local_repos.push(repo);
-        }),
+        Ok(repo) => app.remember_repo(repo, tx),
         Err(why) => rex(app).repo_refused = Some(why),
     };
     look_up(app, tx, move || outside.local_repo(&folder), done);

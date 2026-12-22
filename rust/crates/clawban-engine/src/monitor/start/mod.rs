@@ -20,6 +20,7 @@ use clawban_domain::mission::model::Mission;
 use clawban_domain::mission::strings::refusals::StartRefusal;
 use clawban_domain::pr::PrDetails;
 use clawban_domain::time::{Span, Timestamp};
+use clawban_integrations::t3::models::ThreadRole;
 
 use super::acts::Did;
 use super::agent::Event;
@@ -268,7 +269,8 @@ impl Monitor {
                 )
             }
             (_, _, Some(t3)) => {
-                let usual = || chosen_model(board, &self.engine.settings(), |by| &by.agent);
+                let settings = self.engine.settings();
+                let usual = || chosen_model(Some(board), &settings, ThreadRole::Agent);
                 let start_in = StartIn::T3 {
                     project: t3.project_id.clone(),
                     model: options.model.clone().or_else(usual),
