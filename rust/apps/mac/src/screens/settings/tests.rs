@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use clawban_domain::agent_runtime::RexCli;
 use clawban_domain::board::column::ColumnRole;
 use clawban_domain::color::HexColor;
 use clawban_domain::secrets::{Redacted, SecretKey};
@@ -13,7 +14,7 @@ use clawban_engine::engine::Engine;
 use clawban_engine::monitor::eyes::Eyes;
 use clawban_engine::outbound::Hands;
 use clawban_engine::outbound::live::ShippedApp;
-use clawban_engine::ports::fakes::Fakes;
+use clawban_engine::ports::fakes::{Fakes, Quiet};
 use clawban_engine::ports::{Outside as Mac, Ports};
 use clawban_engine::tokens::Tokens;
 use clawban_integrations::poller::CancelToken;
@@ -34,7 +35,6 @@ use rune::{ColorScheme, Key, TextEdit};
 use super::outside::{Outside, Refused};
 use super::testing::{NONE, check_keyboard, golden, rig_at, scenes_of, type_in};
 use super::*;
-use crate::screens::board::desk_tests::Nowhere;
 use crate::shell::command::Command;
 use crate::shell::state::Phase;
 use crate::startup::{Place, PortsFor};
@@ -229,6 +229,16 @@ fn search_goes_to_the_section_and_a_theme_recolours_the_app() {
     }
 }
 
+#[test]
+fn the_rail_still_changes_the_page_while_a_search_finds_nothing() {
+    let mut rig = Rig::new();
+    show_category(&mut rig, Category::Appearance);
+    rig.update(|_, tx| tx.focus(finder::FIELD, false));
+    type_in(&mut rig, "zzzz");
+    rig.click("category-Rex Runtime");
+    assert_eq!(window(&rig).category, Category::Rex);
+}
+
 fn id_of_tile(id: &str) -> &'static str {
     match id {
         "grove" => "theme-grove",
@@ -360,7 +370,7 @@ fn a_command_that_hands_a_value_to_a_second_shell_is_pointed_out() {
 // Following T3 Code's theme.
 
 /// Nothing real, but T3 Code's theme in a folder.
-struct WithTheme(Nowhere, Paths);
+struct WithTheme(Quiet, Paths);
 
 impl Mac for WithTheme {
     fn eyes(&self, engine: &Engine) -> Arc<dyn Eyes> {
@@ -409,7 +419,7 @@ fn beside_t3(write: impl FnOnce(&Paths)) -> (Rig, Paths, tempfile::TempDir) {
     write(&paths);
     let mut place = Place::demo(folder.path()).unwrap();
     if let PortsFor::Demo(fakes) = &mut place.ports {
-        fakes.outside = Some(Arc::new(WithTheme(Nowhere::new(None), paths.clone())));
+        fakes.outside = Some(Arc::new(WithTheme(Quiet::default(), paths.clone())));
     }
     let phase = Phase::of(place.open());
     (Rig::with(app_at(place, phase), folder), paths, home)
@@ -430,7 +440,7 @@ fn a_theme_the_user_made_in_t3_colours_the_window_when_it_is_picked_by_hand() {
 }
 
 #[test]
-fn connecting_t3_goes_through_the_gate_and_is_written_down_there() {
+fn connecting_t3_and_rexs_hooks_go_through_the_gate_and_are_written_down_there() {
     use clawban_engine::outbound::Act;
     let (rig, _, home) = beside_t3(|_| {});
     let engine = rig.app().engine().unwrap();
@@ -441,8 +451,14 @@ fn connecting_t3_goes_through_the_gate_and_is_written_down_there() {
         clock: Arc::new(SystemClock),
     };
     assert!(matches!(mac.connect_t3(engine), Err(Refused::DryRun(_))));
+    let (cli, install) = (RexCli::Codex, false);
+    let refused = mac.set_hook(engine, cli, install).unwrap_err();
+    let would = "remove Clawban's hooks in Codex";
+    assert_eq!(refused, Refused::dry_run(would));
     let entries = engine.services().unwrap().tools.out.entries();
-    assert_eq!(entries.last().map(|e| &e.act), Some(&Act::ConnectToT3));
+    let acts: Vec<_> = entries.into_iter().map(|e| e.act).collect();
+    let hook = Act::SetRexHook { cli, install };
+    assert!(acts.ends_with(&[Act::ConnectToT3, hook]), "{acts:?}");
 }
 
 #[test]
@@ -814,7 +830,7 @@ fn on_this_mac_hooks_and_tokens_are_only_touched_by_a_live_app() {
     };
     let engine = demo.app().engine().unwrap();
     let held = [
-        mac.set_hook(clawban_domain::agent_runtime::RexCli::Claude, true),
+        mac.set_hook(engine, RexCli::Claude, true),
         mac.connect_t3(engine),
         mac.sign_in(engine).map(|_| ()),
         mac.set_clove(true, "/code/trailhead"),
@@ -823,6 +839,24 @@ fn on_this_mac_hooks_and_tokens_are_only_touched_by_a_live_app() {
     for refused in held {
         assert!(matches!(refused, Err(Refused::DryRun(_))), "{refused:?}");
     }
+}
+
+#[test]
+fn an_open_t3_page_looks_again_when_the_connection_changes() {
+    let mut rig = Rig::new();
+    open_window(&mut rig);
+    show_category(&mut rig, Category::T3);
+    let looks_again = |rig: &mut Rig| {
+        rig.update(|app, tx| {
+            state(app).t3 = t3::T3::default();
+            app.changed(&Change::T3ConnectionChanged, tx);
+        });
+        let kept = rig.app().screens.get::<Window>().unwrap();
+        kept.t3.facts.is_some()
+    };
+    assert!(looks_again(&mut rig));
+    show_category(&mut rig, Category::Rex);
+    assert!(!looks_again(&mut rig), "another page is on show");
 }
 
 // Every state.
@@ -846,9 +880,7 @@ fn every_control_has_a_name_and_is_reached_with_tab() {
 
 #[test]
 fn how_each_state_looks() {
-    // The Mac picks one of several fonts for the ⌘ in the footer of Links, and its lines are as tall as that font.
-    let drawn = |name: &&str| *name != "links";
-    for name in scenes_of("settings").into_iter().filter(drawn) {
+    for name in scenes_of("settings") {
         golden("settings", name);
     }
 }

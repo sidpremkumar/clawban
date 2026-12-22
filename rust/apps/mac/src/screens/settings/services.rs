@@ -9,13 +9,13 @@ use clawban_domain::board::workspace::ByRole;
 use clawban_domain::secrets::{Redacted, SecretKey, SecretSource};
 use clawban_domain::time::{Clock, SystemClock};
 use clawban_engine::engine::Engine;
-use clawban_engine::outbound::Answer;
+use clawban_engine::outbound::{Act, Answer};
 use clawban_engine::ports::{Openable, PortError};
 use clawban_integrations::clove;
 use clawban_integrations::grafana::GrafanaClient;
 use clawban_integrations::http::UreqClient;
 use clawban_integrations::linear::{self, LinearApi, oauth};
-use clawban_integrations::process::SystemRunner;
+use clawban_integrations::process::{SystemRunner, Tool};
 use clawban_integrations::rex::hooks::{ConfigFiles, HookInstaller};
 use clawban_integrations::rex::telemetry::Telemetry;
 use clawban_integrations::t3::cli::Cli;
@@ -27,6 +27,9 @@ use super::fixtures;
 use super::outside::{Outside, Refused};
 use super::readiness::{Probe, Readiness};
 use super::repos::Workspaces;
+use super::setup::Tools;
+
+const NOT_READY: &str = "Clawban isn't ready yet.";
 
 /// One secret, as it was typed and before it is saved.
 struct Typed {
@@ -228,7 +231,7 @@ impl Outside {
         let desk = engine.services().filter(|_| !matches!(self, Self::Demo));
         let answer = match desk {
             Some(desk) => desk.tools.out.connect_to_t3().map_err(Refused::because)?,
-            None if self.acts() => return Err(Refused::because("Clawban isn't ready yet.")),
+            None if self.acts() => return Err(Refused::because(NOT_READY)),
             None => Answer::DryRun,
         };
         match answer {
@@ -246,6 +249,22 @@ impl Outside {
         }
         let forgotten = engine.tokens().map(|tokens| tokens.forget_t3());
         forgotten.unwrap_or(Ok(())).map_err(Refused::because)
+    }
+
+    /// Which agent tools are on this Mac. Only looks for their files.
+    pub fn tools(&self) -> Tools {
+        if matches!(self, Self::Demo) {
+            return Tools {
+                t3: true,
+                rex: true,
+            };
+        }
+        let runner = SystemRunner::new();
+        let is_there = |tool| runner.locate(tool).is_some();
+        Tools {
+            t3: is_there(Tool::T3),
+            rex: is_there(Tool::Rex),
+        }
     }
 
     /// Looks at everything Rex needs. Only for when Rex is on: it runs `rex` and `clove`.
@@ -278,22 +297,24 @@ impl Outside {
     }
 
     /// Adds Clawban's hook to a CLI's own settings, or takes it out.
-    pub fn set_hook(&self, cli: RexCli, install: bool) -> Result<(), Refused> {
-        if !self.acts() {
-            let doing = if install { "install" } else { "remove" };
-            let name = cli.display_name();
-            return Err(Refused::dry_run(format!(
-                "{doing} Clawban's hooks in {name}"
-            )));
-        }
-        let missing = || Refused::because("Can't tell where Clawban's hook program is.");
-        let installer = self.installer().ok_or_else(missing)?;
-        let done = if install {
-            installer.install(cli)
-        } else {
-            installer.uninstall(cli)
+    pub fn set_hook(&self, engine: &Engine, cli: RexCli, install: bool) -> Result<(), Refused> {
+        let desk = engine.services().filter(|_| !matches!(self, Self::Demo));
+        let answer = match desk {
+            Some(desk) => {
+                let missing = || Refused::because("Can't tell where Clawban's hook program is.");
+                let installer = self.installer().ok_or_else(missing)?;
+                let set = desk.tools.out.set_rex_hook(&installer, cli, install);
+                set.map_err(Refused::because)?
+            }
+            None if self.acts() => return Err(Refused::because(NOT_READY)),
+            None => Answer::DryRun,
         };
-        done.map(|_| ()).map_err(Refused::because)
+        match answer {
+            Answer::Done(()) => Ok(()),
+            Answer::DryRun => Err(Refused::dry_run(
+                Act::SetRexHook { cli, install }.to_string(),
+            )),
+        }
     }
 
     /// The repos Clove manages, by their real paths.
