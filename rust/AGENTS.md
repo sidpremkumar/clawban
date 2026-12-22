@@ -102,11 +102,15 @@ Dev builds use `~/Library/Application Support/Clawban-RuneDev`, or `$CLAWBAN_HOM
 `~/Library/Application Support/Clawban` or to the preferences domain `com.sidpremkumar.clawban`: those are the user's
 real boards. Reading them for an import is fine; open them read-only.
 
+`clawban-rex-hook` has no default folder: without `--state-dir` it writes nothing. `HookInstaller` always passes one, and
+changes only the entries that run its own `program`; those of the shipped app, or of any other copy, stay as they are.
+
 ## The Workbench
 
-Every wave A pane is registered in `apps/workbench/src/panes/mod.rs`. To fill one, edit **only its own file**:
+Every pane is registered in `apps/workbench/src/panes/mod.rs`. A new one adds its line there, like the others, and the
+rest goes in **its own file**:
 
-1. Replace `Pane::stub(..)` with a full `Pane { id, title, init, view, scenes, commands }`. `panes/about.rs` is the example.
+1. Define a full `Pane { id, title, init, view, scenes, commands }`. `panes/about.rs` is the example.
 2. Keep the pane's state in its own struct. `init` inserts it (`states.insert(MyPane::default())`); the view reads it
    with `w.states.get::<MyPane>()` and handlers change it with `w.states.get_mut::<MyPane>()`.
 3. The first scene has the pane's id and opens it. Add a scene for each state worth a snapshot; `--scene` takes the name.

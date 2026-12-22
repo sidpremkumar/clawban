@@ -17,7 +17,7 @@ use rune::TextEdit;
 
 use crate::command::{Command, Outcome};
 use crate::pane::{Pane, Scene, Workbench};
-use source::{Agent, Plans, Player, Row};
+use source::{Agent, PlanError, Plans, Player, Row};
 
 pub const PANE: Pane = Pane {
     init: |states| states.insert(RexPane::sample()),
@@ -27,7 +27,9 @@ pub const PANE: Pane = Pane {
         about: "rex <repo folder>: its worktrees and why each stays, without changing any",
         run: print_worktrees,
     }],
-    ..Pane::stub("rex", "Rex", SCENES)
+    id: "rex",
+    title: "Rex",
+    scenes: SCENES,
 };
 
 const SCENES: &[Scene] = &[
@@ -157,7 +159,7 @@ fn fail_hooks(w: &mut Workbench, error: fn(std::path::PathBuf) -> HookError) {
         pane.picked = Some(Picked::Hooks(RexCli::Claude));
         for (cli, plan) in &mut pane.plans {
             if *cli == RexCli::Claude {
-                *plan = Err(error("/Users/alice/.claude/settings.json".into()));
+                *plan = Err(error("/Users/alice/.claude/settings.json".into()).into());
             }
         }
     });
@@ -358,6 +360,18 @@ impl From<&HookError> for Trouble {
             HookError::Changed(_) => ("The settings just changed", "Open this again."),
         };
         Self::new(title, next, Some(error.to_string()))
+    }
+}
+
+impl From<&PlanError> for Trouble {
+    fn from(error: &PlanError) -> Self {
+        match error {
+            PlanError::Hook(error) => error.into(),
+            PlanError::NoFolder(why) => {
+                let next = "Set CLAWBAN_HOME to a folder of its own, or unset it.";
+                Self::new("The hook has nowhere to write", next, Some(why.clone()))
+            }
+        }
     }
 }
 

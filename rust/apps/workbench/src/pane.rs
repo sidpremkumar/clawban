@@ -7,7 +7,6 @@ use rune::{AppHandle, Cx, El};
 use rune_kit::Kit;
 
 use crate::command::Command;
-use crate::empty_state::empty_state;
 use crate::panes;
 
 /// A named state of the window, for `--scene`.
@@ -25,20 +24,6 @@ pub struct Pane {
     pub scenes: &'static [Scene],
     /// Run as `clawban-workbench <name>`.
     pub commands: &'static [Command],
-}
-
-impl Pane {
-    /// A pane a later stage fills in.
-    pub const fn stub(id: &'static str, title: &'static str, scenes: &'static [Scene]) -> Self {
-        Self {
-            id,
-            title,
-            init: |_| {},
-            view: not_built_yet,
-            scenes,
-            commands: &[],
-        }
-    }
 }
 
 /// An app that shows one pane and nothing else, so that a golden of it changes only when that pane does.
@@ -62,18 +47,6 @@ pub fn alone(id: &'static str) -> rune::App<Workbench> {
         workbench.open(id);
         workbench
     })
-}
-
-fn not_built_yet(w: &Workbench, _: &mut Cx<Workbench>, k: &Kit) -> El {
-    empty_state(
-        k,
-        "Not built yet",
-        format!(
-            "A later stage of the Rune port fills in {}.",
-            w.pane().title
-        ),
-        None,
-    )
 }
 
 /// The window's state: the open pane, and every pane's own state.

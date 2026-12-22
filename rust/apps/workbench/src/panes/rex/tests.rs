@@ -53,6 +53,21 @@ fn the_samples_are_read_and_only_added_to() {
         let changed = |line: &Line| matches!(line, Line::Added(_));
         assert!(plan.lines.iter().any(changed), "{cli:?}");
         assert!(plan.file.starts_with("~/."), "{}", plan.file);
+
+        let shipped = "/Applications/Clawban.app/Contents/MacOS/clawban-rex-hook";
+        let mut shown_as_it_was = false;
+        for line in &plan.lines {
+            match line {
+                Line::Added(line) if line.contains("clawban-rex-hook") => {
+                    assert!(line.contains("--state-dir"), "{line}");
+                    assert!(line.contains("/Clawban-RuneDev/rex-state"), "{line}");
+                    assert!(!line.contains(shipped), "{line}");
+                }
+                Line::Same(line) => shown_as_it_was |= line.contains(shipped),
+                _ => {}
+            }
+        }
+        assert!(shown_as_it_was, "{cli:?}: the shipped app's entry");
     }
 }
 

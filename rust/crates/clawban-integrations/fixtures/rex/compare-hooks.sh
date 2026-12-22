@@ -1,6 +1,7 @@
 #!/bin/bash
 # Gives two rex hook binaries every input in hook-inputs/ and compares what they print and write, byte for byte.
 #   compare-hooks.sh <swift hook> <rust hook>
+# Both get --state-dir, a temporary folder each, through run-hook.sh, so neither writes where an installed app looks.
 # Only the two timestamps are blanked first: the runs are not at the same moment.
 # With RECORD=1 the first binary's files are saved in hook-outputs/, which the hook's own tests compare with.
 set -euo pipefail
