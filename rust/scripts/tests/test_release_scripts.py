@@ -16,7 +16,11 @@ with open(folder + "/calls", "a") as log:
 releases = folder + "/releases.json"
 def jq(query, file):
     sys.exit(subprocess.run(["/usr/bin/jq", "-r", query, file]).returncode)
-if args[0] == "api":
+if args[0] == "api" and args[1].endswith("/releases/latest"):
+    latest = [r for r in json.load(open(releases)) if not r["prerelease"]][0]
+    json.dump(latest, open(folder + "/latest.json", "w"))
+    jq(args[args.index("--jq") + 1], folder + "/latest.json")
+elif args[0] == "api":
     jq(args[args.index("--jq") + 1], releases)
 elif args[:2] == ["pr", "list"]:
     jq(args[args.index("--jq") + 1], folder + "/prs.json")
@@ -222,6 +226,17 @@ class Plans(Scripts):
             self.assertEqual(self.script("ci-promote-plan.sh", **env).stdout, "none\n")
             self.pull_requests([{"number": 1, "title": "T", "mergeCommit": {"oid": self.git("rev-parse", "HEAD")}}])
             self.assertEqual(self.script("ci-promote-plan.sh", **env).stdout, "promote\n")
+
+    def test_a_label_waits_for_the_next_push_however_many_betas_came_since_the_release(self):
+        released = self.git("rev-parse", "--short", "HEAD")
+        betas = [{"tag_name": f"v0.1.{n}", "draft": False, "prerelease": True, "body": ""} for n in range(200, 100, -1)]
+        self.releases([*betas, {"tag_name": "v0.1.1", "draft": False, "prerelease": False, "body": f"Built from `{released}`."}])
+        self.commit("Labelled", "rust/a.rs")
+        self.pull_requests([{"number": 1, "title": "T", "mergeCommit": {"oid": self.git("rev-parse", "HEAD")}}])
+        self.commit("Its release failed, and this came after", "rust/a.rs")
+        self.assertEqual(self.script("ci-promote-plan.sh").stdout, "promote\n")
+        # GitHub lists 100 at most, so the release is asked for by name.
+        self.assertIn("api repos/sidpremkumar/clawban/releases/latest", "\n".join(self.calls()))
 
     def ios_plan(self, file):
         """What the iPhone plan says about one commit since the last TestFlight build."""

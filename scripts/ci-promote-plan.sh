@@ -23,8 +23,8 @@ LABEL=release
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 
 if [ "${CLAWBAN_RUNE_RELEASE:-}" = 1 ]; then say "CLAWBAN_RUNE_RELEASE is 1: promoting builds of the Rune app (rust/)"; fi
-body=$(gh api "repos/$REPO/releases?per_page=30" \
-  --jq '[.[] | select(.draft | not) | select(.prerelease | not) | select(.tag_name | startswith("v"))][0].body // ""')
+# Asked for by name: with a beta per merge, a list of the newest builds soon doesn't reach back to it.
+body=$(gh api "repos/$REPO/releases/latest" --jq '.body // ""')
 mark=$(sed -n 's/.*Promoted at `\([0-9a-f]*\)`.*/\1/p' <<< "$body" | head -1)
 [ -n "$mark" ] || mark=$(sed -n 's/.*Built from `\([0-9a-f]*\)`.*/\1/p' <<< "$body" | head -1)
 base=""
