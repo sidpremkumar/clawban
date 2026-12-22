@@ -15,6 +15,7 @@ use clawban_engine::engine::Engine;
 use clawban_engine::events::{Change, Event};
 use clawban_engine::query::{Seen, View, shows_shipping_yard};
 use clawban_integrations::http::status::ServiceStatus;
+use clawban_integrations::theme_sync::T3Theme;
 use clawban_kit::theme::{
     self, Appearance, AppearanceMode, CLASSIC_ID, Palette, Theme, ThemeDefinition,
 };
@@ -32,6 +33,7 @@ use super::route::{Over, Route, Sheet};
 use super::sidebar::SidebarState;
 use crate::identity::{Identity, IdentityError};
 use crate::platform::menu;
+use crate::screens::settings::followed;
 use crate::screens::{self, ScreenStates};
 use crate::startup::{self, Session, StartupError};
 use crate::update::{NoUpdates, Updates};
@@ -69,6 +71,8 @@ struct Look {
     mode: settings::AppearanceMode,
     zoom: f64,
     system_dark: bool,
+    /// What T3 Code looks like, for a theme that follows it and for the user's own themes from there.
+    t3: Option<Arc<T3Theme>>,
 }
 
 pub struct AppState {
@@ -368,6 +372,7 @@ impl AppState {
             mode: settings.appearance.mode,
             zoom: self.ui().effective_zoom(),
             system_dark: self.system_dark.get(),
+            t3: self.t3_theme(),
         };
         let mut kept = self.look.borrow_mut();
         if let Some((from, theme)) = &*kept
@@ -380,6 +385,21 @@ impl AppState {
         theme
     }
 
+    /// T3 Code's theme, as the engine follows it.
+    pub fn t3_theme(&self) -> Option<Arc<T3Theme>> {
+        self.engine()?.services()?.theme.theme()
+    }
+
+    pub fn is_system_dark(&self) -> bool {
+        self.system_dark.get()
+    }
+
+    /// Whether a theme has colours for light and dark. Classic is dark only.
+    pub fn has_both_appearances(&self, id: &str) -> bool {
+        let theme = definition(id, self.t3_theme().as_deref());
+        id != CLASSIC_ID && theme.supports(Appearance::Light) && theme.supports(Appearance::Dark)
+    }
+
     /// Told by the window's view, which is the first to know.
     pub fn note_system_dark(&self, dark: bool) {
         self.system_dark.set(dark);
@@ -387,24 +407,18 @@ impl AppState {
 }
 
 /// The theme the user chose. One that follows T3 Code, or is gone, is T3 Code's own.
-pub fn definition(id: &str) -> ThemeDefinition {
+pub fn definition(id: &str, t3: Option<&T3Theme>) -> ThemeDefinition {
     let id = if id == SYNC_THEME {
         theme::DEFAULT_ID
     } else {
         id
     };
-    ThemeDefinition::find(id)
+    followed::find(t3, id)
         .or_else(|| ThemeDefinition::find(theme::DEFAULT_ID))
         .unwrap_or_else(|| {
             let mut all = ThemeDefinition::built_in();
             all.swap_remove(0)
         })
-}
-
-/// Whether a theme has colours for light and dark. Classic is dark only.
-pub fn has_both_appearances(id: &str) -> bool {
-    let theme = definition(id);
-    id != CLASSIC_ID && theme.supports(Appearance::Light) && theme.supports(Appearance::Dark)
 }
 
 /// Light or dark, going by the user's choice and the Mac's.
@@ -417,14 +431,27 @@ pub fn appearance(mode: settings::AppearanceMode, system_dark: bool) -> Appearan
     mode.resolve(system_dark)
 }
 
+/// A theme's colours. One that follows T3 Code is as light or dark as T3 Code; the others go by `preferred`.
+pub fn palette(
+    id: &str,
+    t3: Option<&T3Theme>,
+    preferred: Appearance,
+    system_dark: bool,
+) -> Palette {
+    if id == CLASSIC_ID {
+        return Palette::CLASSIC;
+    }
+    if let Some(t3) = t3.filter(|_| id == SYNC_THEME) {
+        let (theme, side) = followed::followed(t3, system_dark);
+        return theme.palette(side);
+    }
+    definition(id, t3).palette(preferred)
+}
+
 fn theme_of(look: &Look) -> Theme {
     let preferred = appearance(look.mode, look.system_dark);
     #[expect(clippy::cast_possible_truncation, reason = "between 0.7 and 1.8")]
     let zoom = Zoom::new(look.zoom as f32);
-    let palette = if look.theme == CLASSIC_ID {
-        Palette::CLASSIC
-    } else {
-        definition(&look.theme).palette(preferred)
-    };
+    let palette = palette(&look.theme, look.t3.as_deref(), preferred, look.system_dark);
     Theme::new(palette, Tokens::MAC.zoomed(zoom))
 }

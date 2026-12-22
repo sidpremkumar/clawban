@@ -2,11 +2,11 @@
 //! changes until Save.
 
 mod agents;
-mod columns;
+pub mod columns;
 mod draft;
 mod general;
 mod labels;
-mod models;
+pub mod models;
 mod save;
 mod scenes;
 #[cfg(test)]

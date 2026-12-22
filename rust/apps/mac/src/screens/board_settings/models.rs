@@ -63,7 +63,7 @@ pub fn t3_options(
     options
 }
 
-fn t3_id(provider: &str, model: &str) -> String {
+pub fn t3_id(provider: &str, model: &str) -> String {
     format!("{provider}\n{model}")
 }
 

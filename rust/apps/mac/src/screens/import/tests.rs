@@ -1,11 +1,14 @@
 //! The import sheets on the demo's boards, by mouse and by keyboard.
 
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
 use clawban_domain::board::{Board, LinearLink};
 use clawban_domain::card::Card;
 use clawban_domain::ids::{BoardId, CardId};
-
 use clawban_domain::secrets::{Redacted, SecretKey};
 use clawban_engine::command::{BoardCommand, BoardField, DueTodayPlan, SettingsCommand};
+use clawban_engine::ports::fakes::FakeLookups;
 use clawban_integrations::linear::due_today::{Due, Request};
 use clawban_store::paths::DataRoot;
 use clawban_store::secrets::SecretFile;
@@ -119,42 +122,60 @@ fn an_issue_that_isnt_there_says_so_and_leaves_the_sheet_open() {
     assert!(!rig.says("Linear has no issue TRL-999."));
 }
 
-#[test]
-fn linear_isnt_asked_without_live_nor_without_a_key() {
-    let folder = tempfile::tempdir().unwrap();
-    let root = DataRoot::new(folder.path().join("data")).unwrap();
-    let demo = Rig::new();
-    let mac = Outside::Mac {
+/// This Mac with a made-up T3, Rex and Linear, and its own data folder.
+fn mac(root: &DataRoot, lookups: FakeLookups) -> Outside {
+    Outside::Mac {
+        lookups: Some(Arc::new(lookups)),
         root: root.clone(),
         live: false,
-        clock: demo.app().place.clock.clone(),
-    };
-    assert_eq!(mac.has_linear(), Ok(false));
+        clock: Rig::new().app().place.clock.clone(),
+    }
+}
+
+#[test]
+fn linear_is_read_without_live_but_not_without_a_key() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = DataRoot::new(folder.path().join("data")).unwrap();
+    let nothing = mac(&root, FakeLookups::default());
+    assert_eq!(nothing.has_linear(), Ok(false));
     let not_connected = "Linear isn't connected. Sign in, or add an API key, in Settings.";
     assert_eq!(
-        mac.search_issues("trail"),
+        nothing.search_issues("trail"),
         Err(Refused::because(not_connected))
     );
     let key = Redacted::new("made-up".to_owned());
     SecretFile::new(&root)
         .set(SecretKey::LinearApiKey, &key)
         .unwrap();
+
+    let mac = mac(&root, FakeLookups::sample());
     assert_eq!(mac.has_linear(), Ok(true));
-    let would_have = |answer| match answer {
-        Err(Refused::DryRun(notice)) => notice.would_have,
-        other => panic!("not a dry run: {other:?}"),
-    };
+    assert_eq!(mac.search_issues("age").unwrap().len(), 1);
+    assert_eq!(mac.issue("TRL-41").unwrap().identifier, "TRL-41");
+    let team = mac.teams().unwrap().remove(0);
+    assert!(!mac.states(&team.id).unwrap().is_empty());
+    assert!(!mac.projects(&team.id).unwrap().is_empty());
     let day = "2026-07-14".parse().unwrap();
-    let asked = [
-        would_have(mac.search_issues("trail").map(|_| ())),
-        would_have(mac.issue("TRL-1").map(|_| ())),
-        would_have(mac.due_issues(day, false).map(|_| ())),
-        would_have(mac.teams().map(|_| ())),
-        would_have(mac.projects(&"team".into()).map(|_| ())),
-    ];
-    assert_eq!(asked[0], "search Linear for \"trail\"");
-    assert_eq!(asked[1], "fetch TRL-1 from Linear");
-    assert!(asked.iter().all(|a| !a.is_empty()));
+    let due = mac.due(day, true, true).unwrap();
+    let teams: BTreeSet<_> = due.issues.iter().map(|issue| &issue.team.id).collect();
+    assert!(due.states.keys().eq(teams));
+}
+
+#[test]
+fn threads_and_panes_come_from_t3_and_rex_when_they_are_there() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = DataRoot::new(folder.path().join("data")).unwrap();
+    let sample = mac(&root, FakeLookups::sample());
+    let found = sample.threads().unwrap();
+    assert_eq!((found.projects.len(), found.threads.len()), (2, 2));
+    assert_eq!(sample.panes().unwrap().len(), 2);
+    let workspaces = sample.workspaces();
+    assert!(workspaces.is_installed && !workspaces.providers.is_empty());
+
+    let nothing = mac(&root, FakeLookups::default());
+    assert_eq!(nothing.threads(), None);
+    assert_eq!(nothing.panes(), Ok(Vec::new()));
+    assert!(!nothing.workspaces().is_installed);
 }
 
 #[test]
@@ -163,11 +184,7 @@ fn a_file_of_keys_that_cant_be_read_is_said_and_left_alone() {
     let root = DataRoot::new(folder.path().join("data")).unwrap();
     root.create().unwrap();
     std::fs::write(root.secrets(), "{ not json").unwrap();
-    let mac = Outside::Mac {
-        root: root.clone(),
-        live: true,
-        clock: Rig::new().app().place.clock.clone(),
-    };
+    let mac = mac(&root, FakeLookups::sample());
     let Err(Refused::Because(why)) = mac.issue("TRL-1") else {
         panic!("the file can't be read");
     };

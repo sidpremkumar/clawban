@@ -210,13 +210,9 @@ pub fn settings_button() -> Button {
 
 /// The file of keys can't be read, so nobody knows whether Linear is connected.
 fn unreadable(theme: &Theme, why: &Refused) -> El {
-    let reason = match why {
-        Refused::Because(words) => words.clone(),
-        Refused::DryRun(notice) => notice.would_have.clone(),
-    };
     let retry = Button::secondary("Try Again").key("retry").on_press(load);
     ErrorState::new("Clawban can't read its saved keys")
-        .reason(reason)
+        .reason(why.words())
         .retry(retry)
         .build(theme)
 }
@@ -243,7 +239,7 @@ fn search_body(app: &AppState, theme: &Theme, issues: &Issues, reference: Option
         .gap(10.0)
         .padding(16.0)
         .child(field)
-        .child(form::on_new(issues.term(), search).absolute(0.0, 0.0))
+        .child(form::on_new(issues.term(), search))
         .children(results)
         .children(issues.error.as_ref().map(|why| form::refusal(theme, why)))
 }

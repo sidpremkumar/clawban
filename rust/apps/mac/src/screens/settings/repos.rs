@@ -7,26 +7,23 @@ use std::sync::Arc;
 
 use clawban_domain::agent_runtime::WorktreeKind;
 use clawban_domain::board::workspace::T3Project;
-use clawban_domain::ids::LinearTeamId;
 use clawban_domain::pr::labels::Label;
 use clawban_engine::command::SettingsCommand;
+use clawban_engine::ports::PictureError;
 use clawban_integrations::clove::{self, Layout};
 use clawban_integrations::git::Git;
-use clawban_integrations::github::labels::{self, LabelError, LabelSource};
-use clawban_integrations::github::{Client, GhError};
-use clawban_integrations::http::guarded::GuardedClient;
-use clawban_integrations::http::images::{Image, MAX_ICON_BYTES, board_icon};
+use clawban_integrations::github::GhError;
+use clawban_integrations::github::labels::{LabelError, LabelSource};
+use clawban_integrations::http::images::{Image, MAX_ICON_BYTES};
 use clawban_integrations::linear::dates::{Day, UTC};
-use clawban_integrations::linear::due_today::{self, Due};
-use clawban_integrations::linear::model::WorkflowState;
 use clawban_integrations::process::{SystemRunner, Tool};
-use clawban_integrations::t3::models::{self, Provider};
+use clawban_integrations::t3::models::Provider;
 use clawban_integrations::worktree::{Candidate, Confirmed, SweepResult, Violation, Worktrees};
 use clawban_store::settings::local_repos::{LocalRepo, RepoProbe, register};
 use rune::Tx;
 
 use super::fixtures;
-use super::outside::{Outside, Refused, t3_projects};
+use super::outside::{Outside, Refused};
 use crate::platform::zone::SystemZone;
 use crate::shell::state::AppState;
 
@@ -55,7 +52,7 @@ pub struct RepoFacts {
 pub enum NoLabels {
     NotInstalled,
     SignedOut,
-    Refused(Refused),
+    Because(String),
 }
 
 /// A worktree as the list shows it.
@@ -122,22 +119,21 @@ impl Outside {
     }
 
     pub fn workspaces(&self) -> Workspaces {
-        let Self::Mac { clock, .. } = self else {
+        let Self::Mac { lookups, .. } = self else {
             return fixtures::workspaces();
         };
-        let runner = Arc::new(SystemRunner::new());
-        let (paths, projects) = t3_projects(&runner, clock);
-        if !paths.launcher().exists() {
+        let lookups = lookups.as_ref().filter(|lookups| lookups.t3_installed());
+        let Some(lookups) = lookups else {
             return Workspaces::default();
-        }
-        let (projects, error) = match projects {
+        };
+        let (projects, error) = match lookups.t3_projects() {
             Ok(projects) => (projects, None),
-            Err(why) => (Vec::new(), Some(why)),
+            Err(why) => (Vec::new(), Some(why.to_string())),
         };
         Workspaces {
             is_installed: true,
             projects,
-            providers: models::load(&paths),
+            providers: lookups.t3_models(),
             error,
         }
     }
@@ -183,34 +179,39 @@ impl Outside {
             .map_err(|why| Refused::Because(format!("Couldn't update t3.json: {why}")))
     }
 
-    pub fn labels(&self, folder: &Path) -> Result<Vec<Label>, NoLabels> {
-        let Self::Mac { live, clock, .. } = self else {
+    /// The labels of the repo `folder` is in. `again` doesn't take what was read before.
+    pub fn labels(&self, folder: &Path, again: bool) -> Result<Vec<Label>, NoLabels> {
+        let Self::Mac { lookups, .. } = self else {
             return Ok(fixtures::labels());
         };
-        let runner = Arc::new(SystemRunner::new());
-        if runner.locate(Tool::Gh).is_none() {
-            return Err(NoLabels::NotInstalled);
-        }
-        if !live {
-            let would_have = "list the repo's labels on GitHub";
-            return Err(NoLabels::Refused(Refused::dry_run(would_have)));
-        }
-        let folder = expanded(runner.home(), &folder.to_string_lossy());
-        let client = Client::new(runner, Arc::clone(clock));
-        labels::list(&client, &LabelSource::Folder(folder)).map_err(|why| match why {
+        let Some(lookups) = lookups else {
+            return Ok(Vec::new());
+        };
+        let folder = expanded(SystemRunner::new().home(), &folder.to_string_lossy());
+        let labels = lookups.labels(&LabelSource::Folder(folder), again);
+        labels.map_err(|why| match why {
             LabelError::Gh(GhError::NotInstalled) => NoLabels::NotInstalled,
             LabelError::Gh(GhError::NotLoggedIn) => NoLabels::SignedOut,
-            other => NoLabels::Refused(Refused::because(other)),
+            other => NoLabels::Because(other.to_string()),
         })
     }
 
     /// Downloads a picture for a board, from a public address only.
     pub fn icon(&self, url: &str) -> Result<Vec<u8>, Refused> {
-        if !matches!(self, Self::Mac { live: true, .. }) {
-            return Err(Refused::dry_run(format!("download {url}")));
+        let held = || Refused::dry_run(format!("download {url}"));
+        let Self::Mac {
+            lookups: Some(lookups),
+            live: true,
+            ..
+        } = self
+        else {
+            return Err(held());
+        };
+        match lookups.picture(url) {
+            Ok(image) => Ok(image.bytes),
+            Err(PictureError::DryRun) => Err(held()),
+            Err(PictureError::Image(why)) => Err(Refused::because(why)),
         }
-        let image = board_icon(&GuardedClient::new(), url).map_err(Refused::because)?;
-        Ok(image.bytes)
     }
 
     /// Reads a picture the user picked.
@@ -276,31 +277,6 @@ impl Outside {
                 ))
             }
         }
-    }
-
-    /// The states of a team's workflow, which are the columns of its board.
-    pub fn states(&self, team: &LinearTeamId) -> Result<Vec<WorkflowState>, Refused> {
-        let team = team.clone();
-        let mut all = self.linear(
-            "read the team's workflow in Linear".to_owned(),
-            || Ok(BTreeMap::from([(team.clone(), fixtures::states())])),
-            |api| api.team_states(std::slice::from_ref(&team)),
-        )?;
-        Ok(all.remove(&team).unwrap_or_default())
-    }
-
-    /// The tickets due on a day, with what a new board for them needs.
-    pub fn due(&self, day: Day, include_overdue: bool, is_new: bool) -> Result<Due, Refused> {
-        self.linear(
-            format!("ask Linear for the tickets due {}", day.short()),
-            || {
-                Ok(Due {
-                    issues: fixtures::due(),
-                    states: BTreeMap::new(),
-                })
-            },
-            |api| due_today::fetch(api, day, include_overdue, is_new),
-        )
     }
 }
 
