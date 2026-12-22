@@ -11,7 +11,7 @@ use rune::{El, PopupItem, PopupMenu, Tx, el, row};
 use super::command::Command;
 use super::route::Route;
 use super::state::AppState;
-use crate::screens;
+use crate::screens::{self, yard};
 
 pub const HEIGHT: f32 = 44.0;
 /// Where macOS puts the window's own buttons, and the room they take.
@@ -110,6 +110,7 @@ pub fn view(app: &AppState, theme: &Theme) -> El {
         .child(sidebar.build(theme))
         .children(title(app, theme))
         .child(el().grow(1.0))
+        .children(yard::toolbar_button(app, theme))
         .child(find.build(theme))
 }
 

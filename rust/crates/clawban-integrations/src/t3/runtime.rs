@@ -15,7 +15,7 @@ use clawban_domain::time::{Span, Timestamp};
 use super::cli::{CliError, StartThread};
 use super::db::state::ThreadSnapshot;
 use super::db::{ChangeStamp, Reading};
-use super::models::{self, ModelSelection};
+use super::models::{self, ModelSelection, OptionValue};
 use super::requests::Waiting;
 use super::server::{Server, ServerError};
 
@@ -150,9 +150,21 @@ impl AgentRuntime for T3Runtime {
     }
 
     fn start(&self, request: &StartRequest) -> Result<Started, RuntimeError> {
-        let StartIn::T3 { project, model } = &request.start_in else {
+        let StartIn::T3 {
+            project,
+            model,
+            options,
+        } = &request.start_in
+        else {
             return Err(RuntimeError::Failed("Missing T3 project ID.".to_owned()));
         };
+        let mut selection = match model {
+            Some(model) => model.clone().into(),
+            None => self.automatic_model(project),
+        };
+        for (id, value) in options {
+            selection.set_option(id, OptionValue::Choice(value.clone()));
+        }
         let in_worktree =
             |name: &Option<String>| filled(name.as_ref()).filter(|_| request.use_worktree);
         let started = self.server.cli.start(&StartThread {
@@ -161,10 +173,7 @@ impl AgentRuntime for T3Runtime {
             prompt: request.prompt.clone(),
             base_branch: in_worktree(&request.base_branch),
             branch: in_worktree(&request.branch),
-            model: match model {
-                Some(model) => model.clone().into(),
-                None => self.automatic_model(project),
-            },
+            model: selection,
         })?;
         Ok(Started {
             thread: started.id,

@@ -1,0 +1,196 @@
+use clawban_domain::ids::BoardId;
+use clawban_kit::ui::DryRunNotice;
+use rune::{Key, Mods};
+
+use super::chat::rail_width;
+use super::{ROOT, panel, scenes};
+use crate::screens::bridge::tests::{has, settle, tab_reaches_everything};
+use crate::shell::command::Command;
+use crate::shell::route::Route;
+use crate::testing::Rig;
+
+const NONE: Mods = Mods {
+    shift: false,
+    cmd: false,
+    alt: false,
+    ctrl: false,
+    logo: false,
+};
+
+fn yard(name: &str) -> (Rig, BoardId) {
+    let mut rig = Rig::new();
+    rig.update(|app, _| {
+        scenes::open(app, name).unwrap();
+    });
+    let board = rig.board(name);
+    (rig, board)
+}
+
+fn mission(rig: &Rig, board: BoardId, title: &str) -> clawban_domain::ids::MissionId {
+    let view = rig.app().view().unwrap();
+    let missions = view.missions_on(board).iter();
+    let mut found = missions.filter(|m| m.title == title);
+    found.next().unwrap().id
+}
+
+fn shown(rig: &Rig, board: BoardId) -> clawban_store::settings::ui_state::CaptainPanel {
+    let view = rig.app().view().unwrap();
+    panel(rig.app(), view.board(board).unwrap())
+}
+
+#[test]
+fn it_lays_out_with_its_missions() {
+    let (rig, board) = yard("Trailhead");
+    assert_eq!(rig.app().main_route(), Some(Route::Yard));
+    let elements = rig.rt.elements();
+    let root = elements.iter().find(|e| e.key.as_deref() == Some(ROOT));
+    let [_, _, width, height] = root.unwrap().rect;
+    assert!(width > 0.0 && height > 0.0);
+    for title in ["Offline mode", "Trail sharing"] {
+        let key = format!("yard-mission-{}", mission(&rig, board, title));
+        assert!(rig.rt.find(&key).is_some(), "{title}");
+    }
+    // Proposed and cancelled ones aren't under way.
+    let key = format!("yard-mission-{}", mission(&rig, board, "Search overhaul"));
+    assert!(rig.rt.find(&key).is_none());
+}
+
+#[test]
+fn what_is_next_opens_where_it_is_answered() {
+    let (mut rig, board) = yard("Trailhead");
+    assert!(has(&rig, "Up next: Answer 1 question, Offline mode"));
+    rig.click("yard-up-next");
+    let offline = mission(&rig, board, "Offline mode");
+    assert_eq!(shown(&rig, board).mission, Some(offline));
+    let view = rig.app().view().unwrap();
+    assert_eq!(view.board(board).unwrap().live_mission_id, Some(offline));
+    assert_eq!(rig.app().main_route(), Some(Route::Yard));
+}
+
+#[test]
+fn the_rows_switch_the_chat() {
+    let (mut rig, board) = yard("Trailhead");
+    let sharing = mission(&rig, board, "Trail sharing");
+    rig.click(&format!("yard-mission-{sharing}"));
+    assert_eq!(shown(&rig, board).mission, Some(sharing));
+    assert!(
+        rig.rt.find("yard-canvas").is_none(),
+        "only the board's chat"
+    );
+    rig.click("yard-crew");
+    assert!(shown(&rig, board).crew_open);
+    assert!(has(&rig, "the message board"));
+    rig.click("yard-chat");
+    let panel = shown(&rig, board);
+    assert!(!panel.crew_open && panel.mission.is_none());
+
+    let view = rig.app().view().unwrap();
+    let mut cards = view.cards_on(board);
+    let card = cards.find(|c| c.title == "Save trails to a wishlist");
+    let card = card.unwrap().id;
+    rig.click(&format!("yard-agent-{card}"));
+    assert_eq!(shown(&rig, board).agent_card, Some(card));
+}
+
+#[test]
+fn a_section_folds() {
+    let (mut rig, _) = yard("Trailhead");
+    assert!(rig.rt.find("yard-fold-Failed").is_some());
+    let running = |rig: &Rig| {
+        let elements = rig.rt.elements();
+        elements
+            .iter()
+            .filter(|e| {
+                e.key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("yard-agent"))
+            })
+            .count()
+    };
+    let before = running(&rig);
+    rig.click("yard-fold-Failed");
+    settle(&mut rig);
+    assert_eq!(running(&rig), before - 2);
+    rig.click("yard-fold-Failed");
+    rig.click("yard-fold-Running");
+    assert_eq!(running(&rig), before + 1);
+}
+
+#[test]
+fn escape_goes_back_to_the_board() {
+    let (mut rig, _) = yard("Trailhead");
+    rig.click("yard-chat");
+    rig.key(Key::Escape, NONE);
+    assert_eq!(rig.app().main_route(), Some(Route::Board));
+}
+
+#[test]
+fn the_canvas_hides() {
+    let (mut rig, board) = yard("Trailhead");
+    assert!(has(&rig, "Ask captain to refresh"));
+    rig.click("yard-canvas");
+    settle(&mut rig);
+    assert!(shown(&rig, board).board_canvas_hidden);
+    assert!(!has(&rig, "Ask captain to refresh"));
+}
+
+#[test]
+fn asking_for_a_canvas_is_a_dry_run() {
+    for name in ["Trailhead", "Chores"] {
+        let (mut rig, _) = yard(name);
+        rig.click("yard-canvas-ask");
+        assert!(has(&rig, DryRunNotice::TITLE), "{name}");
+    }
+}
+
+#[test]
+fn the_chat_leaves_the_canvas_half_the_room() {
+    for (room, width) in [(600.0, 330.0), (900.0, 432.0), (1600.0, 460.0)] {
+        assert!((rail_width(room) - width).abs() < 0.1, "{room}");
+    }
+}
+
+#[test]
+fn tab_reaches_every_control() {
+    for (name, scene) in scenes::ALL {
+        let mut rig = Rig::new();
+        rig.update(|app, _| scene(app));
+        let visited = tab_reaches_everything(&mut rig);
+        assert!(visited.iter().any(|key| key == "yard-board"), "{name}");
+    }
+}
+
+#[test]
+fn the_toolbar_and_the_shortcut_open_it_and_close_it() {
+    let mut rig = Rig::new();
+    let board = rig.board("Trailhead");
+    rig.run(Command::OpenBoard(board));
+    assert!(has(&rig, "waiting on you"));
+    rig.click("shipping-yard");
+    assert_eq!(rig.app().main_route(), Some(Route::Yard));
+    rig.click("shipping-yard");
+    assert_eq!(rig.app().main_route(), Some(Route::Board));
+
+    let entry = |rig: &Rig| {
+        let all = crate::platform::menu::entries(rig.app());
+        let entry = all
+            .into_iter()
+            .find(|e| e.title == "Shipping Yard")
+            .unwrap();
+        (entry.keys, entry.enabled)
+    };
+    assert_eq!(entry(&rig), (Some("alt+mod+y"), true));
+    rig.run(Command::ToggleShippingYard);
+    assert_eq!(rig.app().main_route(), Some(Route::Yard));
+
+    // There is no yard to open where no board is on show, or on a board without a captain.
+    rig.run(Command::ToggleBridge);
+    assert!(!entry(&rig).1);
+    let chores = rig.board("Chores");
+    rig.run(Command::OpenBoard(chores));
+    settle(&mut rig);
+    assert!(!entry(&rig).1);
+    assert!(rig.rt.find("shipping-yard").is_none());
+    rig.run(Command::ToggleShippingYard);
+    assert_eq!(rig.app().main_route(), Some(Route::Board));
+}

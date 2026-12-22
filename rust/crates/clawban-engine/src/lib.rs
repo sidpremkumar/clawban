@@ -8,9 +8,11 @@
 //! May import domain, store and integrations. Must not import `clawban-mcp`, `clawban-kit` or Rune.
 
 pub mod command;
+pub mod demo;
 pub mod engine;
 pub mod events;
 pub mod files;
+pub mod for_mcp;
 pub mod ports;
 pub mod query;
 pub mod services;

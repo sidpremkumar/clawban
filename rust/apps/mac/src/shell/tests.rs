@@ -158,6 +158,7 @@ fn the_menus_have_every_command_with_its_shortcut() {
         ("Board", "Back", Some("mod+[")),
         ("Board", "Forward", Some("mod+]")),
         ("Board", "The Bridge", Some("shift+mod+b")),
+        ("Board", "Shipping Yard", Some("alt+mod+y")),
         ("Board", "Find Agent…", Some("mod+k")),
         ("Board", "Sync with Linear", Some("mod+r")),
         ("Board", "Board Settings…", Some("shift+mod+comma")),
@@ -463,12 +464,19 @@ fn everything_in_the_sidebar_and_toolbar_is_reached_with_tab() {
     let visited = tab_through(&mut rig);
     let elements = rig.rt.elements();
     let controls = elements.iter().filter(|e| e.focusable && !e.disabled);
-    for control in controls {
+    let group = |path: &str| path.rsplit_once('/').map(|(group, _)| group.to_owned());
+    for control in controls.clone() {
         let key = control.key.as_ref().unwrap_or(&control.path);
-        assert!(
-            visited.contains(key),
-            "Tab never reaches {key}: {visited:?}"
-        );
+        // Tab reaches one of a group's choices, and the arrow keys the others.
+        let is_choice = ["option", "radio", "tab"].contains(&control.role);
+        let is_reached = controls.clone().any(|other| {
+            let is_it = other.path == control.path;
+            let is_beside = is_choice
+                && other.role == control.role
+                && group(&other.path) == group(&control.path);
+            (is_it || is_beside) && visited.contains(other.key.as_ref().unwrap_or(&other.path))
+        });
+        assert!(is_reached, "Tab never reaches {key}: {visited:?}");
         let name = control.accessible_name.as_deref().unwrap_or_default();
         assert!(!name.is_empty(), "VoiceOver has no name for {key}");
     }
@@ -776,7 +784,7 @@ fn a_live_copy_stops_acting_once_the_installed_app_opens() {
     let agent = CardAgent::new(
         ThreadId::new("none"),
         AgentStatus::Unknown,
-        crate::ports::DEMO_NOW,
+        clawban_engine::demo::NOW,
     );
     let refused = t3
         .settle(

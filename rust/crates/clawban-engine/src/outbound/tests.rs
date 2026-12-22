@@ -50,6 +50,7 @@ fn do_everything(out: &Outbound) -> Vec<bool> {
         start_in: StartIn::T3 {
             project: "p".into(),
             model: None,
+            options: Vec::new(),
         },
         allow_slash_passthrough: false,
     };

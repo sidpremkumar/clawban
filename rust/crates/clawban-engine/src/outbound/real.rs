@@ -166,6 +166,7 @@ impl Hands for RealHands {
             start_in: StartIn::T3 {
                 project: project.project_id.clone(),
                 model: request.model.cloned(),
+                options: Vec::new(),
             },
             allow_slash_passthrough: false,
         })?;
