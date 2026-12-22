@@ -14,7 +14,8 @@ use super::model::Mission;
 use super::plan::stage_tag;
 use super::text::{first, normalized, same};
 
-const VERSION: u32 = 1;
+/// The canonical form that a plan's digest is made from.
+pub const VERSION: u32 = 1;
 
 // Fields are hashed in this order, which has to stay alphabetical: that's what the canonical form is.
 

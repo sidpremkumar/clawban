@@ -1,12 +1,12 @@
 //! Pictures of the inbox in each of its states.
 
-use crate::screens::captain::goldens::check_in;
+use crate::screens::captain::goldens::{DOCKED, check_in};
 
 macro_rules! goldens {
     ($($name:ident => $file:literal, $scene:literal);+ $(;)?) => {
         $(#[test]
         fn $name() {
-            check_in("mac/inbox", $file, $scene);
+            check_in("mac/inbox", $file, $scene, DOCKED);
         })+
     };
 }

@@ -66,11 +66,28 @@ impl AppState {
     pub(super) fn settle_bridge(&mut self) {
         let items = self.bridge_items();
         let view = self.view();
-        // The inbox has the same forms, also for what the Bridge doesn't list.
-        let is_in_inbox = |id: &ItemId| {
-            let board = view.as_ref().and_then(|view| view.board(id.board_id));
-            let mut open = board.into_iter().flat_map(Board::open_inbox);
-            matches!(&id.key, ItemKey::Inbox(item) if open.any(|each| each.id == *item))
+        // The inbox and the missions have the same forms, also for what the Bridge doesn't list.
+        let is_asked_elsewhere = |id: &ItemId| {
+            let Some(view) = view.as_ref() else {
+                return false;
+            };
+            match &id.key {
+                ItemKey::Inbox(item) => {
+                    let mut open = view
+                        .board(id.board_id)
+                        .into_iter()
+                        .flat_map(Board::open_inbox);
+                    open.any(|each| each.id == *item)
+                }
+                ItemKey::Question(asked) => {
+                    let missions = view.missions_on(id.board_id).iter();
+                    let mut waiting = missions
+                        .filter(|mission| mission.phase.is_open())
+                        .flat_map(|mission| &mission.questions);
+                    waiting.any(|each| each.id == *asked)
+                }
+                _ => false,
+            }
         };
         let Some(bridge) = self.bridge_mut() else {
             return;
@@ -80,7 +97,7 @@ impl AppState {
         let order = &bridge.order;
         bridge
             .answers
-            .retain(|id, _| order.contains(id) || is_in_inbox(id));
+            .retain(|id, _| order.contains(id) || is_asked_elsewhere(id));
     }
 
     pub(super) fn pick_item(&mut self, id: ItemId) {
