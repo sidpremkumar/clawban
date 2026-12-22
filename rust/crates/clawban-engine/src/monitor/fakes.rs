@@ -18,11 +18,11 @@ use clawban_integrations::t3::db::runs::RunSignature;
 
 use super::Monitor;
 use super::agent::{FailureSeen, Sighting};
-use super::eyes::Eyes;
+use super::eyes::{Eyes, Recent};
 use crate::command::Visit;
 use crate::notify::Tools;
 use crate::outbound::fakes::FakeHands;
-use crate::outbox::{Mail, Outbox};
+use crate::outbox::Mail;
 use crate::testing::{Rig, T0, agent, pane};
 
 /// Holds looks up until it's opened.
@@ -58,9 +58,13 @@ struct Sights {
     visits: Vec<Visit>,
     runs: HashMap<ThreadId, RunSignature>,
     said: HashMap<ThreadId, UserMessage>,
+    titles: HashMap<ThreadId, String>,
+    recent: HashMap<ThreadId, Vec<Recent>>,
     /// How the coordinators' runs stand. Those that aren't here never ran.
     coordinators: HashMap<ThreadId, Option<LatestRun>>,
     is_connected: bool,
+    /// Every folder is one, or none.
+    is_repo: bool,
     pulls: HashMap<String, PrDetails>,
     /// What GitHub says once it's asked.
     news: HashMap<String, PrDetails>,
@@ -82,6 +86,7 @@ impl Default for FakeEyes {
         Self {
             sights: Mutex::new(Sights {
                 is_connected: true,
+                is_repo: true,
                 ..Sights::default()
             }),
             gate: Gate::default(),
@@ -166,6 +171,15 @@ impl FakeEyes {
         self.sights().said.insert(thread.into(), message);
     }
 
+    pub(crate) fn titled(&self, thread: &str, title: &str) {
+        self.sights().titles.insert(thread.into(), title.to_owned());
+    }
+
+    /// The last items of a thread.
+    pub(crate) fn shows(&self, thread: &str, recent: Vec<Recent>) {
+        self.sights().recent.insert(thread.into(), recent);
+    }
+
     /// How a coordinator's latest run stands; `None` for one that can't be read.
     pub(crate) fn runs(&self, coordinator: &str, run: Option<LatestRun>) {
         self.sights().coordinators.insert(coordinator.into(), run);
@@ -178,6 +192,10 @@ impl FakeEyes {
 
     pub(crate) fn connected(&self, on: bool) {
         self.sights().is_connected = on;
+    }
+
+    pub(crate) fn no_repos(&self) {
+        self.sights().is_repo = false;
     }
 
     /// GitHub has something new about a pull request, for whoever asks next.
@@ -277,8 +295,23 @@ impl Eyes for FakeEyes {
         run.copied().unwrap_or(Some(never))
     }
 
+    fn titles(&self, threads: &[ThreadId]) -> HashMap<ThreadId, String> {
+        let mut titles = self.sights().titles.clone();
+        titles.retain(|thread, _| threads.contains(thread));
+        titles
+    }
+
+    fn recent(&self, thread: &ThreadId) -> Vec<Recent> {
+        let recent = self.sights().recent.get(thread).cloned();
+        recent.unwrap_or_default()
+    }
+
     fn is_connected_to_t3(&self) -> bool {
         self.sights().is_connected
+    }
+
+    fn is_repo(&self, _: &str) -> bool {
+        self.sights().is_repo
     }
 
     fn refresh_pulls(&self, urls: &[String], _: &HashSet<String>, _: bool) -> Refreshed {
@@ -334,7 +367,7 @@ impl Watch {
         let eyes = Arc::<FakeEyes>::default();
         let out = hands.live(rig.engine.ports().clock.clone());
         let engine = rig.engine.clone();
-        let mail = Arc::new(Mail::new(Outbox::default(), T0));
+        let mail = Arc::new(Mail::new(T0));
         let tools = Tools::new(engine, out, mail, eyes.clone());
         let monitor = Arc::new(Monitor::new(tools.clone()));
         Self {

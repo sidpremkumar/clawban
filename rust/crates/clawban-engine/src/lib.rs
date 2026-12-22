@@ -11,6 +11,7 @@ pub mod command;
 pub mod demo;
 pub mod engine;
 pub mod events;
+pub mod files;
 pub mod for_mcp;
 pub mod ports;
 pub mod query;

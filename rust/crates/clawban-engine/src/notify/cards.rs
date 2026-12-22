@@ -6,6 +6,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::card::Card;
 use clawban_domain::card::agent::CardAgent;
+use clawban_domain::chat::fence::Fence;
 use clawban_domain::coordinator::report::{
     self, ASKER_HAS_THE_REPLY, AgentWatch, CardEvent, ReadyAnnouncements,
 };
@@ -83,6 +84,16 @@ impl Herald {
     /// first after a launch is what later ones are compared with.
     pub(crate) fn observe(&self, card: CardId, agent: &CardAgent) -> Vec<CardEvent> {
         self.desk().agents.observe(card, agent)
+    }
+
+    /// Clawban started the agent itself, so how it is now is no news.
+    pub(crate) fn began(&self, card: CardId, agent: &CardAgent) {
+        self.desk().agents.set_baseline(card, agent.clone());
+    }
+
+    /// Marks what others wrote in one message.
+    pub(crate) fn fence(&self) -> Fence {
+        self.tools.fence()
     }
 
     pub(crate) fn forget(&self, card: CardId) {

@@ -17,7 +17,7 @@ use crate::monitor::acts::Worktree;
 use crate::monitor::fakes::{PANE, Watch, completed, with_pulls};
 use crate::notify::Tools;
 use crate::outbound::{Answer, Outbound};
-use crate::outbox::{Mail, Outbox};
+use crate::outbox::Mail;
 use crate::testing::{T0, agent, errands, pane, pr};
 use clawban_domain::time::Span;
 
@@ -371,10 +371,7 @@ fn detaching_lets_go_of_a_pane_and_leaves_a_thread_be() {
 fn a_dry_run_keeps_the_boards_current_and_reaches_no_agent() {
     let watch = Watch::new();
     let out = Outbound::dry_run(watch.engine.ports().clock.clone());
-    let (engine, mail) = (
-        watch.engine.clone(),
-        Arc::new(Mail::new(Outbox::default(), T0)),
-    );
+    let (engine, mail) = (watch.engine.clone(), Arc::new(Mail::new(T0)));
     let dry = Monitor::new(Tools::new(engine, out.clone(), mail, watch.eyes.clone()));
     let running = with_pulls("t-1", AgentStatus::Running, &[open_pr()]);
     let card = watch.with_card(ColumnRole::InProgress, running);
