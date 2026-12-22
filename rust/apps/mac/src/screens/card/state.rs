@@ -22,7 +22,8 @@ pub struct CardPanel {
     pub reply_open: bool,
     /// The request under a stuck loop.
     pub request_open: bool,
-    /// The calendar, while it is open.
+    pub is_due_open: bool,
+    /// The month and day the calendar is on. The picker writes here once more after a day is picked.
     pub due: Option<DatePickerState>,
     pub pulls: Pulls,
     pub start: Start,

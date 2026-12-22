@@ -120,7 +120,7 @@ fn stuck(shown: &Shown<'_>, state: &LoopState) -> El {
                 .help(
                     "Clear the loop circuit breaker, resolve its linked Inbox item, and resume automated steering",
                 )
-                .on_press(move |app: &mut AppState, tx: &mut Tx| app.reset_loop(id, tx))
+                .on_press(move |app: &mut AppState, tx: &mut Tx| app.reset_loop_from_card(id, tx))
                 .build(theme)
                 .w_full(),
         )

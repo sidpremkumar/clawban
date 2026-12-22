@@ -247,6 +247,8 @@ impl AppState {
             return;
         };
         let done = move |app: &mut Self, came: Came<ActError>, tx: &mut Tx| match came {
+            // The pane goes on being kept for: only the card let go of it.
+            Came::Of(Ok(_)) if !app.is_live() => app.say_dry_run(&Act::LetGo(agent.thread_id), tx),
             Came::Of(Ok(_)) => {}
             Came::Withheld => {
                 app.apply(CardCommand::SetAgent(id, None), tx);
@@ -281,7 +283,7 @@ impl AppState {
     }
 
     /// Lets the captain steer a stuck agent again.
-    pub fn reset_loop(&mut self, id: CardId, tx: &mut Tx) {
+    pub fn reset_loop_from_card(&mut self, id: CardId, tx: &mut Tx) {
         if let Some(engine) = self.engine() {
             guard::reset_card(engine, id, "Reset from Card Detail");
         }

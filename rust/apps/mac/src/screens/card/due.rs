@@ -34,7 +34,8 @@ fn noon(now: Now, date: DateValue) -> Option<Timestamp> {
 pub fn control(shown: &Shown<'_>, layer: &mut Vec<El>) -> Vec<El> {
     let (theme, now, id) = (shown.theme, shown.now, shown.detail.card.id);
     let p = &theme.p;
-    let open = shown.app.card_panel(id).and_then(|p| p.due.as_ref());
+    let panel = shown.app.card_panel(id).filter(|p| p.is_due_open);
+    let open = panel.and_then(|p| p.due.as_ref());
     let due = shown.detail.card.due_date;
     let button = match due {
         Some(due) => {
@@ -83,15 +84,15 @@ pub fn control(shown: &Shown<'_>, layer: &mut Vec<El>) -> Vec<El> {
             })
             .on_select_tx(move |app: &mut AppState, picked: DateValue, tx: &mut Tx| {
                 app.set_due(id, noon(now, picked), tx);
-                app.card_panel_mut(id).due = None;
+                app.close_due(id, tx);
             })
-            .on_escape(move |app: &mut AppState, _: &mut Tx| app.card_panel_mut(id).due = None);
+            .on_escape(move |app: &mut AppState, tx: &mut Tx| app.close_due(id, tx));
         if let Some(today) = date(now, now.at) {
             picker = picker.today(today);
         }
         el().padding(10.0).child(picker.build(&kit))
     };
-    let close = move |app: &mut AppState, _: &mut Tx| app.card_panel_mut(id).due = None;
+    let close = move |app: &mut AppState, _: &mut Tx| app.card_panel_mut(id).is_due_open = false;
     let mut parts = vec![popover(theme, trigger, calendar, close, layer).shrink_by(0.0)];
     if due.is_some() {
         parts.push(
@@ -119,8 +120,8 @@ pub fn control(shown: &Shown<'_>, layer: &mut Vec<El>) -> Vec<El> {
 impl AppState {
     /// Opens the calendar, or closes it. A card without a date is due today until another is picked.
     pub fn toggle_due(&mut self, id: CardId, tx: &mut Tx) {
-        if self.card_panel(id).is_some_and(|panel| panel.due.is_some()) {
-            self.card_panel_mut(id).due = None;
+        if self.card_panel(id).is_some_and(|panel| panel.is_due_open) {
+            self.card_panel_mut(id).is_due_open = false;
             return;
         }
         let now = Now::of(self);
@@ -130,7 +131,20 @@ impl AppState {
         if due.is_none() {
             self.set_due(id, shown.and_then(|day| noon(now, day)), tx);
         }
-        self.card_panel_mut(id).due = Some(DatePickerState::new(shown));
+        let panel = self.card_panel_mut(id);
+        (panel.is_due_open, panel.due) = (true, Some(DatePickerState::new(shown)));
+        // The arrow keys move from day to day, so the shown one takes the keyboard.
+        if let Some(day) = shown {
+            let (year, month, day) = (day.year(), day.month(), day.day());
+            let day = format!("{}-day-{year:04}-{month:02}-{day:02}", key("days", id));
+            tx.focus_when_shown(day, true);
+        }
+    }
+
+    /// Closes the calendar and gives the keyboard back to its button.
+    fn close_due(&mut self, id: CardId, tx: &mut Tx) {
+        self.card_panel_mut(id).is_due_open = false;
+        tx.focus(key("due", id), true);
     }
 
     fn set_due(&mut self, id: CardId, due: Option<Timestamp>, tx: &mut Tx) {

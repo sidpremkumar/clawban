@@ -113,7 +113,7 @@ fn in_rex(agent: &mut CardAgent, status: AgentStatus) {
     });
 }
 
-fn repo() -> RexWorkspace {
+pub fn repo() -> RexWorkspace {
     RexWorkspace {
         repo_title: "trailhead".to_owned(),
         ..RexWorkspace::new("/demo/trailhead")
@@ -172,7 +172,8 @@ fn calendar(app: &mut AppState) {
     if let Some(card) = open(app, FAILED) {
         // A month of its own, so the picture doesn't change with the demo's clock.
         let state = DatePickerState::new(DateValue::new(2026, 3, 4));
-        app.card_panel_mut(card).due = Some(state);
+        let panel = app.card_panel_mut(card);
+        (panel.is_due_open, panel.due) = (true, Some(state));
     }
 }
 

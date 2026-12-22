@@ -37,7 +37,7 @@ use crate::startup::{Place, PortsFor};
 use crate::testing::{Rig, app_at};
 
 /// T3 doesn't answer, and every pull request has a title.
-struct Nowhere;
+pub struct Nowhere;
 
 impl Eyes for Nowhere {
     fn look(&self, _: &CardAgent) -> Result<Sighting, RuntimeError> {

@@ -185,7 +185,6 @@ fn title(app: &AppState, theme: &Theme, detail: &CardDetail<'_>) -> El {
     // Only words until it is being edited.
     let ring = p.focus_ring.faded(if edit.focused { 1.0 } else { 0.0 });
     el().w_full()
-        .px(3.0)
         .py(1.0)
         .radius(radius::SM)
         .border(1.0, ring)

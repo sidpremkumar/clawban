@@ -534,7 +534,7 @@ impl AppState {
                 let remove = Worktree::Remove { keep_forks: false };
                 return self.settle_agent(card, true, remove, tx);
             }
-            Pick::ResetLoop => return self.reset_loop(card, tx),
+            Pick::ResetLoop => return self.reset_loop_from_card(card, tx),
             Pick::Detach => return self.detach_agent(card, tx),
             Pick::Refresh => return self.refresh_agent(card, tx),
             Pick::Settle(on) => return self.settle_agent(card, on, Worktree::Keep, tx),

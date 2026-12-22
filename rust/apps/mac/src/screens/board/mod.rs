@@ -5,7 +5,7 @@ mod banners;
 mod canvas;
 pub mod columns;
 #[cfg(test)]
-mod desk_tests;
+pub mod desk_tests;
 mod events;
 pub mod face;
 #[cfg(test)]

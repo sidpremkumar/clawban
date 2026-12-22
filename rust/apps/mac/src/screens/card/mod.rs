@@ -5,6 +5,8 @@ mod cta;
 mod due;
 #[cfg(test)]
 mod goldens;
+#[cfg(test)]
+mod hands;
 mod header;
 mod menu;
 mod meta;
@@ -72,16 +74,19 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         Some(agent) => agent::view(&shown, agent),
         None => start::view(&shown),
     };
+    // What is over a field may come and go while it has the keyboard.
+    let agent =
+        (!agent.is_empty()).then(|| col().key("card-agent").w_full().gap(10.0).children(agent));
     let sections = col()
         .w_full()
         .shrink_by(0.0)
         .gap(10.0)
         .padding(12.0)
-        .child(header::view(app, &theme, &detail, shown.is_turn))
+        .child(header::view(app, &theme, &detail, shown.is_turn).key("card-header"))
         .children(agent)
-        .child(meta::view(&shown, &mut layer))
-        .children(pulls::view(&shown))
-        .child(notes::view(&shown));
+        .child(meta::view(&shown, &mut layer).key("card-facts"))
+        .children(pulls::view(&shown).map(|pulls| pulls.key("card-prs")))
+        .child(notes::view(&shown).key("card-notes"));
     let resets = resets_loop(&shown);
     panel
         .on_key(move |app: &mut AppState, event: &KeyEvent, tx: &mut Tx| {
@@ -119,22 +124,26 @@ fn press_key(
             true
         }
         (Key::Enter, Some(card)) if event.mods.cmd && event.mods.shift => {
-            app.reset_loop(card, tx);
+            app.reset_loop_from_card(card, tx);
             true
         }
         _ => false,
     }
 }
 
-/// Nothing to see. It puts the keyboard on the filled button when a card opens, so Return does what it says.
+/// Nothing to see. It puts the keyboard on the filled button when a card opens, so Return does what it says. A card
+/// without one takes it too, or Escape wouldn't reach the panel.
 fn focuses(shown: &Shown<'_>) -> El {
     let id = shown.detail.card.id;
     let has_button = !matches!(shown.cta, PrimaryCta::InlineRequest | PrimaryCta::None);
     el().key(format!("card-focus-{id}")).a11y_hidden().on_mount(
         move |_: &mut AppState, tx: &mut Tx| {
-            if has_button {
-                tx.focus_when_shown(primary_key(id), false);
-            }
+            let first = if has_button {
+                primary_key(id)
+            } else {
+                parts::key("menu", id)
+            };
+            tx.focus_when_shown(first, false);
         },
     )
 }
