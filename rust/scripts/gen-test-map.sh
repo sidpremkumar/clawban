@@ -2,7 +2,8 @@
 # Tracks which Swift tests the Rune port has ported. rust/docs/test-map/README.md explains the format.
 #   gen-test-map.sh           every file in Tests/ClawbanTests/, its test count, and how many are mapped
 #   gen-test-map.sh --check   the Swift test files no stage has claimed, then the ones only partly mapped
-# Either way it fails when a stage's file has a malformed row or names a Swift test that doesn't exist.
+# Either way it fails when a stage's file has a malformed row, names a Swift test or a Rust test that doesn't exist, or
+# defers a test without saying which Rust test covers it, that it isn't needed, or that it is an open gap.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -17,6 +18,40 @@ import pathlib, re, sys
 swift = {}
 for path in sorted(pathlib.Path("Tests/ClawbanTests").rglob("*.swift")):
     swift[path.name] = set(re.findall(r"^\s*(?:@\w+\s+)*func (test\w*)", path.read_text(), re.M))
+
+# The names of what the Rust side has: functions, and the goldens a macro makes tests of.
+rust_names = set()
+for folder in ("apps", "bins", "crates", "scripts"):
+    for path in pathlib.Path("rust", folder).rglob("*.*"):
+        if path.suffix in (".rs", ".py") and "target" not in path.parts:
+            text = path.read_text()
+            rust_names.update(re.findall(r"\b(?:fn|def) (\w+)", text))
+            if path.name == "goldens.rs":
+                rust_names.update(re.findall(r"^\s+(\w+)(?: =>|:) ", text, re.M))
+
+
+def names_a_test(text):
+    # A name of one word counts only at the end of a path, since it could be any word.
+    named = re.findall(r"\b\w+_\w+\b", text) + re.findall(r"::(\w+)\b(?!::)", text)
+    return any(name in rust_names for name in named)
+
+
+# What the stages say, outside their tables, of tests that another stage deferred: (file, paragraph) by Swift test.
+prose = {}
+for path in sorted(pathlib.Path("rust/docs/test-map").glob("S*.md")):
+    for part in re.split(r"\n(?= *- |\n|\|)", path.read_text()):
+        if not part.lstrip().startswith("|"):
+            for test in set(re.findall(r"\btest[A-Z]\w+", part)):
+                prose.setdefault(test, []).append((path.name, part))
+
+
+def is_covered(test, deferred_in):
+    for file, part in prose.get(test, []):
+        # A list under the test's line says it part by part.
+        if file != deferred_in and (names_a_test(part) or part.rstrip().endswith("part by part:")):
+            return True
+    return False
+
 
 mapped, problems = {}, []
 for path in sorted(pathlib.Path("rust/docs/test-map").glob("S*.md")):
@@ -33,8 +68,14 @@ for path in sorted(pathlib.Path("rust/docs/test-map").glob("S*.md")):
             problems.append(f"{where}: no {file} in Tests/ClawbanTests")
         elif test not in swift[file]:
             problems.append(f"{where}: no {test} in {file}")
-        elif rust == "deferred:":
-            problems.append(f"{where}: say why {test} is deferred")
+        elif rust.startswith("deferred:"):
+            why = rust.removeprefix("deferred:").strip()
+            if why.startswith(("not needed,", "open gap,")) or is_covered(test, path.name):
+                mapped.setdefault(file, {})[test] = where
+            else:
+                problems.append(f"{where}: name the Rust test that covers {test}, or say `not needed, why` or `open gap, why`")
+        elif not names_a_test(rust):
+            problems.append(f"{where}: no Rust test is called what {test} is mapped to")
         elif test in mapped.setdefault(file, {}):
             problems.append(f"{where}: {test} is already mapped in {mapped[file][test]}")
         else:

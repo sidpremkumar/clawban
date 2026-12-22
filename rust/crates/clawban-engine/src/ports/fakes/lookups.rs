@@ -71,8 +71,35 @@ pub struct FakeLookups {
     pub is_picture_refused: bool,
     /// Threads in T3 with what was said in them. Any other can't be read. More can come in while a test runs.
     pub conversations: Arc<Mutex<Vec<Conversation>>>,
+    /// Happens while a thread's requests are looked up, once.
+    pub meanwhile: Meanwhile,
     /// What stands in Rex panes.
     pub pane_texts: Vec<(RexBlockId, String)>,
+}
+
+/// Something that happens while a lookup takes its time, for what looks again afterwards.
+#[derive(Clone, Default)]
+pub struct Meanwhile(Arc<Mutex<Option<Happening>>>);
+
+type Happening = Box<dyn FnOnce() + Send>;
+
+impl Meanwhile {
+    pub fn set(&self, happens: impl FnOnce() + Send + 'static) {
+        *lock(&self.0) = Some(Box::new(happens));
+    }
+
+    fn happen(&self) {
+        let happens = lock(&self.0).take();
+        if let Some(happens) = happens {
+            happens();
+        }
+    }
+}
+
+impl std::fmt::Debug for Meanwhile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Meanwhile")
+    }
 }
 
 /// A Grafana that knows the answers in it.
@@ -201,6 +228,7 @@ impl FakeLookups {
             repo_files: None,
             grafana: None,
             conversations: Arc::default(),
+            meanwhile: Meanwhile::default(),
             pane_texts: vec![],
             picture: b"\x89PNG\r\n\x1a\nsample".to_vec(),
         }
@@ -288,6 +316,7 @@ impl Lookups for FakeLookups {
     }
 
     fn requests(&self, thread: &ThreadId) -> Result<Vec<PendingRequest>, DbError> {
+        self.meanwhile.happen();
         let own = self.requests.iter().filter(|(of, _)| of == thread);
         Ok(own.map(|(_, request)| request.clone()).collect())
     }

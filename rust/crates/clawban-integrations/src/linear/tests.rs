@@ -175,6 +175,7 @@ fn issues_are_read_page_by_page() {
     assert_eq!(first.labels, ["bug"]);
     assert!(first.assignee.as_ref().unwrap().is_you);
     assert_eq!(second.parent.as_ref().unwrap().identifier, "ENG-1");
+    assert!(first.parent.is_none());
     let filter = &http.requests()[0].sent_json()["variables"]["filter"];
     assert_eq!(filter["team"]["id"]["eq"], "t");
     assert_eq!(filter["project"]["id"]["eq"], "p");

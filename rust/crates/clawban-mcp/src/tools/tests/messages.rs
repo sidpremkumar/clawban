@@ -449,6 +449,31 @@ fn a_card_that_goes_round_in_circles_isnt_steered() {
 }
 
 #[test]
+fn a_guard_that_trips_while_t3_is_asked_stops_the_message() {
+    let lookups = t3(AgentStatus::Completed, &[], &[]);
+    let meanwhile = lookups.meanwhile.clone();
+    let (rig, card) = on(lookups, AgentStatus::Completed);
+    let engine = rig.engine.clone();
+    meanwhile.set(move || {
+        let paused = json!({"kind": "ci_loop", "bounceCount": 3, "seenAttemptKeys": [],
+                            "pausedAt": "2026-12-01T00:00:00Z", "summary": "CI failed"});
+        let view = engine.view();
+        let mut agent = view.card(card).unwrap().agent.clone().unwrap();
+        agent.loop_state = Some(serde_json::from_value(paused).unwrap());
+        engine
+            .apply(CardCommand::SetAgent(card, Some(Box::new(agent))))
+            .unwrap();
+    });
+    let said = send(&rig, "Retry CI", None);
+    assert!(
+        said.is_error && said.text.contains("CI failed"),
+        "{}",
+        said.text
+    );
+    assert!(sent(&rig).is_empty());
+}
+
+#[test]
 fn nothing_is_sent_or_answered_in_a_dry_run() {
     let rig = Rig::dry_run_beside(Quiet::default(), t3(AgentStatus::Running, &[], &[]));
     crewed(&rig, AgentStatus::Running);

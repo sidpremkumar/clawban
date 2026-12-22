@@ -313,6 +313,18 @@ fn cards_are_found_by_thread_issue_and_pull_request() {
         .map(|(t, w)| (t.as_str(), w.as_str()))
         .collect();
     assert_eq!(workspaces, [("ENG", "acme"), ("OPS", "acme")]);
+    // With two workspaces, nobody can tell which one a team without a card is in.
+    let mut elsewhere = issue(2, "Elsewhere");
+    elsewhere.identifier = "FAR-2".to_owned();
+    elsewhere.url = "https://linear.app/other/issue/FAR-2".to_owned();
+    rig.run(CardCommand::ImportIssue {
+        board: rig.personal("P"),
+        issue: Box::new(elsewhere),
+        column: None,
+    });
+    let both = rig.view().linear_workspaces(&["ops"]);
+    let both: Vec<_> = both.iter().map(|(t, w)| (&t[..], &w[..])).collect();
+    assert_eq!(both, [("ENG", "acme"), ("FAR", "other")]);
     // A card on its way out has no agent that anyone looks for.
     rig.run(CardCommand::Delete(synced));
     assert!(rig.view().card_with_thread(&"t-1".into()).is_none());
