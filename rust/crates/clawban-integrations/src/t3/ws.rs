@@ -330,7 +330,7 @@ fn follow(
     Ok(())
 }
 
-#[cfg(test)]
-pub(super) mod fake;
+#[cfg(any(test, feature = "testing"))]
+pub mod fake;
 #[cfg(test)]
 mod tests;
