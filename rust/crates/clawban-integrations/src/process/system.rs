@@ -1,10 +1,14 @@
 //! The runner that starts real processes, and the environment they get.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use super::{Invocation, Output, ProcessError, ProcessRunner, spawn};
+use super::{
+    Invocation, Output, ProcessError, ProcessRunner, ProcessStreamer, StreamEnd, Tool, spawn,
+    stream,
+};
+use crate::poller::CancelToken;
 
 /// The variables a child process may inherit. Everything else, tokens included, stays out.
 const INHERITED: &[&str] = &[
@@ -50,6 +54,17 @@ impl SystemRunner {
             env,
         }
     }
+
+    /// Where `tool` is, when a copy passes the checks. For a program someone else is to start, such as the CLI in a Rex
+    /// pane; everything here goes by [`Tool`].
+    pub fn locate(&self, tool: Tool) -> Option<PathBuf> {
+        tool.locate(&self.home, self.user)
+    }
+
+    /// The home folder tools and their files are looked up in.
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
 }
 
 impl Default for SystemRunner {
@@ -60,11 +75,27 @@ impl Default for SystemRunner {
 
 impl ProcessRunner for SystemRunner {
     fn run(&self, invocation: &Invocation) -> Result<Output, ProcessError> {
-        let program = invocation
-            .tool
-            .locate(&self.home, self.user)
+        let program = self
+            .locate(invocation.tool)
             .ok_or(ProcessError::NotInstalled(invocation.tool))?;
         spawn::run(&program, invocation, &self.env, self.kill_grace)
+    }
+}
+
+impl ProcessStreamer for SystemRunner {
+    fn stream(
+        &self,
+        invocation: &Invocation,
+        longest_line: usize,
+        cancel: &CancelToken,
+        on_line: &mut dyn FnMut(&[u8]),
+    ) -> Result<StreamEnd, ProcessError> {
+        let program = self
+            .locate(invocation.tool)
+            .ok_or(ProcessError::NotInstalled(invocation.tool))?;
+        let command = spawn::command(&program, invocation, &self.env);
+        let lines = stream::Lines::new(longest_line, on_line);
+        stream::run(command, invocation.tool, lines, cancel, self.kill_grace)
     }
 }
 

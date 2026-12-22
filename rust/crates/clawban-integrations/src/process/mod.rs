@@ -4,10 +4,13 @@
 //! [`SystemRunner`] runs a [`Tool`] only from the folders it is trusted in, never through a shell or by searching `PATH`,
 //! with an allow-listed environment, a timeout and a cap on output. Tests use [`FakeRunner`], which starts nothing.
 //!
+//! A [`ProcessStreamer`] hands over a process's lines as it prints them, for one that runs until it's told to stop.
+//!
 //! Every call blocks until the process ends, so make it off the UI thread.
 
 mod fake;
 mod spawn;
+mod stream;
 mod system;
 mod tool;
 pub mod version;
@@ -17,6 +20,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub use fake::FakeRunner;
+pub use stream::{ProcessStreamer, StreamEnd};
 pub use system::SystemRunner;
 pub use tool::Tool;
 
