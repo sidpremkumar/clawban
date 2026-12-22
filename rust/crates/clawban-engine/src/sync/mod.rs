@@ -6,6 +6,7 @@
 pub mod due_today;
 mod pass;
 mod reader;
+pub mod suggest;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

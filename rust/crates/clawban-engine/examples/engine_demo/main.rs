@@ -2,7 +2,11 @@
 //!
 //! `cargo run -p clawban-engine --example engine_demo`
 //!
+//! With `-- monitor` it replays the lives of two cards instead: [`monitor`].
+//!
 //! Nothing outside that folder is read or written: the clock, the agents and everything else outside are fakes.
+
+mod monitor;
 
 use std::error::Error;
 use std::fmt;
@@ -198,6 +202,14 @@ fn scripted(demo: &Demo) -> Result<(), Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    match std::env::args().nth(1).as_deref() {
+        None => commands(),
+        Some("monitor") => monitor::run(),
+        Some(other) => Err(format!("no such mode: {other}").into()),
+    }
+}
+
+fn commands() -> Result<(), Box<dyn Error>> {
     let dir = tempfile::tempdir()?;
     let fakes = Fakes::at(demo::NOW);
     let engine = demo::open(dir.path(), &fakes)?;

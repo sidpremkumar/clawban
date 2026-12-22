@@ -282,6 +282,18 @@ fn an_unchanged_database_is_not_read_again_and_a_write_is_seen_at_once() {
     assert_ne!(world.rig.card(card).agent, None);
 }
 
+#[test]
+fn a_read_that_failed_is_tried_again_though_t3_writes_nothing() {
+    let world = World::new(false);
+    let eyes = &world.monitor.eyes;
+    let t3 = rusqlite::Connection::open(world.home.database()).unwrap();
+    let away = "ALTER TABLE orchestration_v2_projection_runs RENAME TO away";
+    t3.execute(away, []).unwrap();
+    assert!(eyes.has_t3_news() && !eyes.has_t3_news());
+    assert!(eyes.latest_runs(&["thread-elevation".into()]).is_empty());
+    assert!(eyes.has_t3_news());
+}
+
 // SettleRunningGuardTests
 
 #[test]

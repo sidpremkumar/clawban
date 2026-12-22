@@ -443,3 +443,25 @@ fn a_form_can_be_set_aside_for_a_message() {
     rig.key(Key::Enter);
     assert_eq!(rig.0.state.others, ["message"]);
 }
+
+#[test]
+fn a_rows_version_changes_with_what_of_the_state_it_shows() {
+    let row = message("m", Speaker::Agent, "```sh\ncargo test\n```");
+    let other = message("n", Speaker::User, "hello");
+    let mut rig = Rig::chat(vec![message("m", Speaker::Agent, "```sh\ncargo test\n```")]);
+    let mut seen = vec![rig.0.state.chat.version_of(&row)];
+    let others = rig.0.state.chat.version_of(&other);
+    rig.click("copy-m-0-0");
+    seen.push(rig.0.state.chat.version_of(&row));
+    rig.0.state.chat.poll(60.0);
+    assert_eq!(rig.0.state.chat.version_of(&row), seen[0]);
+    for fold in ["m", "all-m", "work-m", "note-m"] {
+        rig.0.state.chat.toggle(fold);
+        seen.push(rig.0.state.chat.version_of(&row));
+    }
+    assert_eq!(rig.0.state.chat.version_of(&other), others);
+    let count = seen.len();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen.len(), count, "each one shows");
+}

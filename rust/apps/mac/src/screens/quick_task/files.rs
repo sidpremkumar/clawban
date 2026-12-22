@@ -13,8 +13,8 @@ use rune::{ClipboardContent, Tx};
 use super::state::Added;
 use crate::shell::state::AppState;
 
-const PICTURES: [&str; 10] = [
-    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp",
+const PICTURES: [&str; 11] = [
+    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tiff", "tif", "bmp", "svg",
 ];
 
 pub fn is_picture(path: &Path) -> bool {
@@ -59,7 +59,7 @@ fn new_folder(attachments: &Path) -> io::Result<PathBuf> {
     Ok(folder.keep())
 }
 
-fn copied(from: &Path, attachments: &Path) -> io::Result<PathBuf> {
+pub fn copied(from: &Path, attachments: &Path) -> io::Result<PathBuf> {
     let from = fs::canonicalize(from)?;
     let name = from.file_name().filter(|_| from.is_file());
     let name = name.ok_or_else(|| io::Error::other("it isn't a file"))?;
@@ -68,7 +68,7 @@ fn copied(from: &Path, attachments: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-fn pasted(bytes: &[u8], attachments: &Path) -> io::Result<PathBuf> {
+pub fn pasted(bytes: &[u8], attachments: &Path) -> io::Result<PathBuf> {
     let path = new_folder(attachments)?.join("image.png");
     private_files::write(&path, bytes).map_err(io::Error::other)?;
     Ok(path)
@@ -86,7 +86,7 @@ fn added(path: PathBuf, name: String) -> Added {
 }
 
 impl AppState {
-    fn attachments_folder(&self) -> PathBuf {
+    pub fn attachments_folder(&self) -> PathBuf {
         self.place.root.path().join("attachments")
     }
 
