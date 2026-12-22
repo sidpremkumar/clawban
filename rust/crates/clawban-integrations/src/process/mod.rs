@@ -83,7 +83,7 @@ impl Invocation {
         self
     }
 
-    /// Ends it after `timeout`: SIGTERM first, then SIGKILL two seconds later.
+    /// Ends it and what it started after `timeout`: SIGTERM first, then SIGKILL two seconds later.
     pub const fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
         self
