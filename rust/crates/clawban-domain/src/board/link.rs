@@ -49,8 +49,8 @@ impl DeepLink {
             "board" => {
                 let id = id.parse().ok()?;
                 Some(match view.as_deref() {
-                    // "mate" is what captains were called.
-                    Some("mate" | "captain") => Self::Captain(id),
+                    // Captains were called masters, then mates.
+                    Some("mate" | "captain" | "master") => Self::Captain(id),
                     Some("inbox") => Self::Inbox(id),
                     _ => Self::Board(id),
                 })
@@ -112,5 +112,25 @@ pub fn parse_canvas_link(text: &str) -> Option<(BoardId, CanvasId)> {
             Some((board.parse().ok()?, CanvasId::new(canvas)))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_captains_first_name_is_read_however_the_link_ends() {
+        let id: BoardId = "0B5E4C0A-7C3B-4B52-9A59-6B1C6B1F3A11".parse().unwrap();
+        for end in [
+            "master",
+            "Master",
+            "master/",
+            "master?from=note",
+            "master#top",
+        ] {
+            let link = format!("clawban://board/{id}/{end}");
+            assert_eq!(DeepLink::parse(&link), Some(DeepLink::Captain(id)), "{end}");
+        }
     }
 }

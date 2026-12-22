@@ -301,3 +301,26 @@ proptest! {
         prop_assert_eq!(folder.open(), workspace);
     }
 }
+
+#[test]
+fn the_origin_is_saved_only_when_the_boards_are_real() {
+    let folder = folder();
+    save(&folder.root, &sample()).unwrap();
+    assert!(folder.json().get("origin").is_none());
+    assert_eq!(folder.open().origin, Origin::Own);
+
+    let imported = Workspace {
+        origin: Origin::ImportedFromReal,
+        ..sample()
+    };
+    save(&folder.root, &imported).unwrap();
+    assert_eq!(folder.json()["origin"], "importedFromReal");
+    assert_eq!(folder.open(), imported);
+
+    // Guessing here could let the app act on real boards.
+    let mut file = folder.json();
+    file["origin"] = "elsewhere".into();
+    folder.write(&file);
+    let error = folder.load().unwrap_err();
+    assert!(matches!(error, LoadError::Unreadable { part, .. } if part == "origin"));
+}

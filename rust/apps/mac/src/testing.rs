@@ -1,0 +1,159 @@
+//! The demo boards for tests: a folder of their own, fakes for everything outside it.
+
+use clawban_domain::ids::BoardId;
+use clawban_engine::engine::Engine;
+use clawban_engine::ports::fakes::Fakes;
+use clawban_store::paths::DataRoot;
+use rune::{Env, Key, KeyEvent, Mods, Runtime, Tx};
+use tempfile::TempDir;
+
+use crate::app;
+use crate::shell::command::Command;
+use crate::shell::state::{AppState, Build, Outside, Phase};
+use crate::startup::{Found, Place, PortsFor, Session};
+use crate::update::NoUpdates;
+
+pub struct Demo {
+    pub engine: Engine,
+    pub root: DataRoot,
+    _folder: TempDir,
+}
+
+impl Demo {
+    pub fn board(&self, name: &str) -> BoardId {
+        board(&self.engine, name)
+    }
+}
+
+pub fn board(engine: &Engine, name: &str) -> BoardId {
+    let view = engine.view();
+    let board = view.boards().into_iter().find(|b| b.name == name);
+    board
+        .unwrap_or_else(|| panic!("no board is called `{name}`"))
+        .id
+}
+
+/// The demo's boards as the app opens them, services and all.
+pub fn demo_session() -> (Session, TempDir) {
+    let folder = tempfile::tempdir().unwrap();
+    let Found::Boards(session) = Place::demo(folder.path()).unwrap().open().unwrap() else {
+        panic!("the demo has boards");
+    };
+    (*session, folder)
+}
+
+/// The same without services, for a test that starts its own.
+pub fn demo_engine() -> Demo {
+    let (session, folder) = demo_session();
+    if let Some(services) = session.services {
+        services.stop();
+    }
+    let root = Place::demo(folder.path()).unwrap().root;
+    // Written by the services as they stopped.
+    let _ = std::fs::remove_file(root.ui_state());
+    Demo {
+        engine: session.engine,
+        root,
+        _folder: folder,
+    }
+}
+
+/// The app at `place`, which updates nothing. An app takes every link, as on a Mac with all of them installed.
+pub fn app_at(place: Place, phase: Phase) -> AppState {
+    let exe = std::path::Path::new("/nowhere/clawban");
+    let build = Build {
+        identity: crate::identity::Identity::of(exe),
+        updates: Err(NoUpdates::NotConfigured),
+    };
+    let outside = Outside {
+        has_handler: |_| true,
+    };
+    AppState::new(place, phase, build, outside)
+}
+
+const SIZE: (f32, f32) = (1280.0, 800.0);
+
+/// The whole app on the demo's boards, without a window.
+pub struct Rig {
+    pub rt: Runtime<AppState>,
+    _folder: TempDir,
+}
+
+impl Rig {
+    pub fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let place = Place::demo(folder.path()).unwrap();
+        let phase = Phase::of(place.open());
+        Self::with(app_at(place, phase), folder)
+    }
+
+    pub fn with(app: AppState, folder: TempDir) -> Self {
+        let mut rt = app::shell(app::spec("Clawban".to_owned()))
+            .init(move || app)
+            .headless_runtime(SIZE, Env::new(true, 1.0));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        Self {
+            rt,
+            _folder: folder,
+        }
+    }
+
+    pub fn app(&self) -> &AppState {
+        &self.rt.state
+    }
+
+    pub fn fakes(&self) -> &Fakes {
+        match &self.app().place.ports {
+            PortsFor::Demo(fakes) => fakes,
+            PortsFor::ThisMac => panic!("this app has no fakes"),
+        }
+    }
+
+    pub fn board(&self, name: &str) -> BoardId {
+        board(self.app().engine().unwrap(), name)
+    }
+
+    pub fn frames(&mut self) {
+        for _ in 0..3 {
+            self.rt.frame(1.0 / 60.0);
+        }
+    }
+
+    pub fn update(&mut self, change: impl FnOnce(&mut AppState, &mut Tx)) {
+        self.rt.update(change);
+        self.frames();
+    }
+
+    pub fn run(&mut self, command: Command) {
+        self.update(|app, tx| app.run(command, tx));
+    }
+
+    pub fn key(&mut self, key: Key, mods: Mods) {
+        self.rt.key(KeyEvent { key, mods });
+        self.frames();
+    }
+
+    pub fn click(&mut self, key: &str) {
+        let (x, y) = self
+            .rt
+            .find(key)
+            .unwrap_or_else(|| panic!("{key} isn't built"));
+        self.rt.pointer_move(x, y);
+        self.rt.pointer_down(x, y);
+        self.rt.pointer_up(x, y);
+        self.frames();
+    }
+
+    /// Whether these words are somewhere in the window, where they can be seen.
+    pub fn says(&self, words: &str) -> bool {
+        let elements = self.rt.elements();
+        elements.iter().any(|e| {
+            let [x, y, width, height] = e.rect;
+            let is_inside = x >= 0.0 && y >= 0.0 && x + width <= SIZE.0 && y + height <= SIZE.1;
+            let said = [&e.text, &e.label, &e.accessible_name];
+            is_inside && said.iter().any(|s| s.as_deref() == Some(words))
+        })
+    }
+}

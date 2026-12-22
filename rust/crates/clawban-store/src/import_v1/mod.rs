@@ -19,8 +19,8 @@ use crate::lock::LockedRoot;
 use crate::migrate::{self, Context, Document, NotAnObject, UpgradeError};
 use crate::report::{Notes, Reason};
 use crate::seed::Seed;
-use crate::workspace::Workspace;
 use crate::workspace::file::{self, SaveError};
+use crate::workspace::{Origin, Workspace};
 
 /// The schema of the Swift app's `store.json`.
 const V1: u32 = 1;
@@ -66,12 +66,14 @@ pub fn dry_run(store_json: &Path, now: Timestamp, seed: Seed) -> Result<Imported
 }
 
 /// Imports the Swift app's `store.json` and the folders beside it into the locked folder. The new workspace is written
-/// last, so an import that is cut short starts over the next time.
+/// last, so an import that is cut short starts over the next time. `origin` says whether these are boards the user
+/// really works with.
 pub fn import(
     into: &LockedRoot,
     store_json: &Path,
     now: Timestamp,
     seed: Seed,
+    origin: Origin,
 ) -> Result<Imported, ImportError> {
     let root = into.root();
     if root.workspace().symlink_metadata().is_ok() {
@@ -79,6 +81,7 @@ pub fn import(
     }
     let bytes = read(store_json)?;
     let mut imported = convert(&bytes, now, seed)?;
+    imported.workspace.origin = origin;
     file::keep_copy(root, "store.v1-backup", &bytes, now)?;
     imported.report.side_files = side_files::copy(folder_of(store_json), root)?;
     file::save(root, &imported.workspace)?;

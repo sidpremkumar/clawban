@@ -81,7 +81,7 @@ impl AgentGroup {
 }
 
 /// The agent is done working and has a pull request open, and the card is still open.
-fn is_to_review(card: &Card, agent: &CardAgent, on: BoardContext<'_>) -> bool {
+pub fn is_to_review(card: &Card, agent: &CardAgent, on: BoardContext<'_>) -> bool {
     agent.open_pr_count() > 0
         && !agent.is_working()
         && !agent.needs_input()

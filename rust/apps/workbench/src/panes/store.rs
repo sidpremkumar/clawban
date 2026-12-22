@@ -106,7 +106,13 @@ fn import(store_json: &Path) -> Result<Preview, Box<dyn Error>> {
     let root = DataRoot::new(folder.0.join("data"))?;
     let locked = LockedRoot::acquire(root)?;
     let now = Timestamp::from(SystemClock.now());
-    let imported = import_v1::import(&locked, store_json, now, Seed::random()?)?;
+    let imported = import_v1::import(
+        &locked,
+        store_json,
+        now,
+        Seed::random()?,
+        clawban_store::workspace::Origin::Own,
+    )?;
     let (store, _) = Store::open(locked, &SystemClock)?;
     let workspace = store.snapshot();
     let boards = workspace.boards.iter().map(|board| BoardRow {

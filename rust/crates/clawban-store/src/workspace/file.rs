@@ -1,5 +1,6 @@
 //! `workspace.json`: `{ "schema": 3, "minor": 0, "boards": [], "missions": { "<board id>": [] }, "cards": [],
-//! "sections": [], "linearSync": { "<board id>": {} } }`.
+//! "sections": [], "linearSync": { "<board id>": {} }, "origin": "importedFromReal" }`. Without `origin`, the boards are
+//! the user's own.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -13,9 +14,9 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-use super::Workspace;
 use super::linear::{AgreedIssues, LinearSnapshots};
 use super::unknown::{Unknown, restore};
+use super::{Origin, Workspace};
 use crate::atomic::{self, ReadError, WriteError};
 use crate::decode::{self, Decoded, Misfit};
 use crate::migrate::{self, CURRENT, Context, Document, Schema, UpgradeError};
@@ -187,11 +188,21 @@ pub(crate) fn from_document(
             match serde_json::from_value::<BTreeMap<BoardId, AgreedIssues>>(snapshots) {
                 Ok(snapshots) => snapshots.into_iter().map(|(b, s)| (b, s.into())).collect(),
                 Err(_) => {
-                    misfit("linearSync", notes)?;
+                    misfit("linearSync", notes.as_deref_mut())?;
                     LinearSnapshots::new()
                 }
             }
         }
+    };
+    let origin = match file.remove("origin") {
+        None | Some(Value::Null) => Origin::Own,
+        Some(origin) => match serde_json::from_value(origin) {
+            Ok(origin) => origin,
+            Err(_) => {
+                misfit("origin", notes)?;
+                Origin::Own
+            }
+        },
     };
     file.retain(|_, value| !value.is_null());
     unknown.top = file;
@@ -201,6 +212,7 @@ pub(crate) fn from_document(
         cards: cards.into(),
         sections,
         linear_sync,
+        origin,
         unknown: unknown.into(),
     })
 }
@@ -273,6 +285,10 @@ pub(crate) fn encode(workspace: &Workspace) -> Result<Vec<u8>, serde_json::Error
         ("sections".to_owned(), sections),
         ("linearSync".to_owned(), serde_json::to_value(linear_sync)?),
     ]);
+    if workspace.origin != Origin::Own {
+        let origin = serde_json::to_value(workspace.origin)?;
+        file.insert("origin".to_owned(), origin);
+    }
     restore(&mut file, Some(&unknown.top));
     serde_json::to_vec_pretty(&file)
 }
