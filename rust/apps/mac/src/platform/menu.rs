@@ -125,6 +125,10 @@ pub fn entries(app: &AppState) -> Vec<Entry> {
     }
     entries.push(Entry::run(HELP, "Getting Started", Command::GettingStarted));
     entries.push(Entry::run(HELP, "Diagnostics", Command::Diagnostics));
+    if app.has_backup() {
+        let title = "Show Backup from Before This Version";
+        entries.push(Entry::run(HELP, title, Command::ShowBackup));
+    }
     entries
 }
 

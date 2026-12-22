@@ -6,9 +6,10 @@ use clawban_domain::ids::CardId;
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{MEDIUM, TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
-use rune::{El, Icon, Tx, col, el, row};
+use rune::{El, Icon, col, el, row};
 
 use super::state::Draft;
+use crate::screens::settings::form::on_new;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -149,14 +150,14 @@ pub fn link(theme: &Theme, key: String, label: &str, ink: ThemeColor) -> El {
         .child(theme.styled(label, style, ink))
 }
 
-/// Nothing to see. It is another element for each text of a field, so what is typed is saved as it is typed.
+/// Nothing to see. It is another element for each text of a field, so each key puts off
+/// saving what is typed until the typing rests.
 pub fn saver(app: &AppState, card: CardId, which: Draft) -> Option<El> {
     let typed = app.card_panel(card)?.draft(which)?;
     let mut hash = DefaultHasher::new();
     typed.text.hash(&mut hash);
-    Some(
-        el().key(format!("save-{which:?}-{card}-{:x}", hash.finish()))
-            .a11y_hidden()
-            .on_mount(move |app: &mut AppState, tx: &mut Tx| app.save_card_draft(card, which, tx)),
-    )
+    let what = format!("save-{which:?}-{card}-{:x}", hash.finish());
+    Some(on_new(&what, move |app, tx| {
+        app.save_card_text_soon(card, tx);
+    }))
 }

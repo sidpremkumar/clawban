@@ -299,13 +299,18 @@ fn agent_entries(menu: &mut Menu, app: &AppState, card: &Card, board: &Board) {
     } else if agent.turn_dismissed {
         menu.add("Restore “Your Turn”", Pick::DismissTurn(false));
     }
-    let is_free = !agent.status.is_active();
+    let is_kept = !app.is_letting_go(card.id);
+    let is_free = is_kept && !agent.status.is_active();
     match (runtime, agent.settled) {
         (RuntimeKind::Rex, true) => {}
         (RuntimeKind::Rex, false) => {
             menu.add_with("Settle Pane", Pick::Settle(true), |i| i.enabled(is_free));
         }
-        (RuntimeKind::T3, true) => menu.add("Unsettle Thread", Pick::Settle(false)),
+        (RuntimeKind::T3, true) => {
+            menu.add_with("Unsettle Thread", Pick::Settle(false), |i| {
+                i.enabled(is_kept)
+            });
+        }
         (RuntimeKind::T3, false) => {
             menu.add_with("Settle Thread", Pick::Settle(true), |i| i.enabled(is_free));
         }
@@ -568,6 +573,8 @@ impl AppState {
     }
 
     fn pick_for_card(&mut self, card: CardId, pick: Pick, tx: &mut Tx) {
+        // A ticket, for one, is made of what the card says.
+        self.save_card_text(tx);
         let command = match pick {
             Pick::MoveTo(column) if self.is_in(card, column) => return,
             Pick::MoveTo(column) => CardCommand::Move {

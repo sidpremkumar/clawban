@@ -21,8 +21,8 @@ use super::{
 
 pub use crate::outbound::fakes::FakeHands;
 pub use linear::SampleLinear;
-pub use lookups::{FakeGrafana, FakeLookups};
-pub use outside::Quiet;
+pub use lookups::{FakeGrafana, FakeLookups, Meanwhile};
+pub use outside::{Doing, Quiet};
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)

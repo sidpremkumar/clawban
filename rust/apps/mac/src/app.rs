@@ -10,8 +10,9 @@ use rune::{
 };
 
 use crate::args::Args;
-use crate::identity::Identity;
+use crate::identity::{Identity, IdentityError};
 use crate::platform::{activate, links, notify, opener, tray};
+use crate::profile::Profile;
 use crate::screens;
 use crate::shell::command::Command;
 use crate::shell::state::{AppState, Build, Outside, Phase};
@@ -24,6 +25,7 @@ const MIN_SIZE: (f32, f32) = (900.0, 560.0);
 
 /// Starts the app, or hands over to the copy that already has the data folder.
 pub fn run(exe: PathBuf, args: Args, lab: LabArgs, home_override: Option<PathBuf>) -> ExitCode {
+    let identity = Identity::of(&exe);
     // Kept until the end: dropping it deletes the demo's boards.
     let demo = args.demo.then(tempfile::tempdir);
     let place = match &demo {
@@ -33,7 +35,10 @@ pub fn run(exe: PathBuf, args: Args, lab: LabArgs, home_override: Option<PathBuf
             return ExitCode::FAILURE;
         }
         None => match std::env::home_dir() {
-            Some(home) => Place::real(home_override, &home, args.live),
+            Some(home) => match Profile::of(&identity) {
+                Profile::Release => Place::release(&home),
+                Profile::Dev => Place::real(home_override, &home, args.live),
+            },
             None => {
                 eprintln!("this user has no home folder");
                 return ExitCode::FAILURE;
@@ -55,12 +60,17 @@ pub fn run(exe: PathBuf, args: Args, lab: LabArgs, home_override: Option<PathBuf
         eprintln!("Clawban already runs on this data folder (process {pid}); brought it forward");
         return ExitCode::SUCCESS;
     }
-    build(exe, lab, place, Phase::of(found)).run();
+    build(exe, identity, lab, place, Phase::of(found)).run();
     ExitCode::SUCCESS
 }
 
-fn build(exe: PathBuf, lab: LabArgs, place: Place, phase: Phase) -> App<AppState> {
-    let identity = Identity::of(&exe);
+fn build(
+    exe: PathBuf,
+    identity: Result<Identity, IdentityError>,
+    lab: LabArgs,
+    place: Place,
+    phase: Phase,
+) -> App<AppState> {
     let title = match &identity {
         Ok(identity) => identity.name.clone(),
         Err(_) => "Clawban".to_owned(),
@@ -140,6 +150,7 @@ pub fn shell(spec: AppSpec<AppState>) -> App<AppState> {
         })
         .on_open_url(open_url)
         .on_window_event(window_events)
+        .on_close(|app, tx| app.show_window(false, tx))
         .on_modifiers(|app, mods, _| app.tell_pages_of_command(mods.cmd))
         .on_quit_request_with_reason(may_quit)
         .on_quit(quit)
@@ -154,6 +165,7 @@ fn started(app: &mut AppState, tx: &mut Tx) {
         }
     }
     tx.set_color_scheme(views::color_scheme(app));
+    app.take_over(tx);
     app.settle(tx);
     screens::diagnostics::watch(app);
     screens::tour::greet(app, tx);
@@ -188,11 +200,18 @@ fn key(app: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-/// The mouse's own back and forward buttons, and whether the window is in front.
+/// The mouse's own back and forward buttons, and whether the window is in front and can be seen.
 pub fn window_events(app: &mut AppState, event: &WindowEvent, tx: &mut Tx) -> bool {
     if let WindowEvent::Focused(is_in_front) = event {
         app.is_in_front = *is_in_front;
+        if *is_in_front {
+            app.show_window(true, tx);
+        }
         return true;
+    }
+    if let WindowEvent::Occluded(is_hidden) = event {
+        app.show_window(!is_hidden, tx);
+        return false;
     }
     let WindowEvent::PointerButton {
         button,
@@ -236,7 +255,10 @@ fn may_quit(app: &mut AppState, reason: QuitReason, _: &mut Tx) -> QuitResponse 
     QuitResponse::Quit
 }
 
-fn quit(app: &mut AppState, _: &mut Tx) {
+pub fn quit(app: &mut AppState, tx: &mut Tx) {
+    // What was typed a moment ago waits for a pause that doesn't come now.
+    app.save_card_text(tx);
+    app.save_settings_text(tx);
     if let Ok(updates) = &mut app.build.updates {
         updates.quitting();
     }

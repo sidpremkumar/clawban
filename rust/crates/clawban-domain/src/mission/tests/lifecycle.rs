@@ -103,6 +103,8 @@ fn each_phase_takes_only_its_own_events() {
         let world = || {
             let mut w = World::building(MissionAutonomy::RunToEnd);
             w.m.phase = *phase;
+            // Nothing runs again before it was asked for.
+            w.m.check_requested_at = Some(w.now);
             if matches!(phase, Planning | Approve) {
                 w.m.original_plan_digest = None;
             }

@@ -5,6 +5,7 @@ mod origins;
 mod pulls;
 mod rules;
 mod said;
+mod tidy;
 mod watches;
 
 use std::ops::Deref;

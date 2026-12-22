@@ -1,5 +1,6 @@
 //! Two chats on show at once, each read on a thread of its own.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -7,7 +8,7 @@ use clawban_domain::ids::BoardId;
 use rune::{AppHandle, Env, Runtime};
 
 use super::super::source::tests::Script;
-use super::super::source::{Follower, Library};
+use super::super::source::{Follower, Key, Library, Transcript};
 use super::super::subject::Subject;
 use super::*;
 use crate::app;
@@ -77,7 +78,13 @@ impl Reading {
         let script = Arc::new(Script(Mutex::new(reads.collect())));
         let is_there = Arc::downgrade(&script);
         let library: Arc<dyn Library> = script;
-        let follower = Follower::start(library, self.handle.clone(), AppState::hear_chat).unwrap();
+        let follower = Follower::start(
+            library,
+            self.handle.clone(),
+            AppState::hear_chat,
+            &self.rt.state.engine().unwrap().care(),
+        )
+        .unwrap();
         self.rt
             .update(|app, _| app.chats_mut().read_by(subject.thread(), follower));
         self.follow(subject);
@@ -125,6 +132,49 @@ fn a_message_reaches_its_own_chat_and_closing_one_ends_only_its_reader() {
 
     app.rt.update(|app, _| app.close_chat_of(agent.thread()));
     app.until(|_| of_agent.upgrade().is_none());
+}
+
+/// Opens what another says, and counts it.
+struct Opened(Script, Arc<AtomicUsize>);
+
+impl Library for Opened {
+    fn open(&self, key: &Key) -> Option<Box<dyn Transcript>> {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.open(key)
+    }
+}
+
+/// A reader does what it was told before it ends, so nothing it did can be missed.
+#[test]
+fn a_chat_that_comes_on_show_in_a_hidden_window_is_read_once_it_can_be_seen() {
+    for is_shown_again in [false, true] {
+        let mut app = reading();
+        let [captain, _] = app.open_two();
+        let opened = Arc::new(AtomicUsize::new(0));
+        let script = Script(Mutex::new(vec![Some(Read::Missing)]));
+        let library = Arc::new(Opened(script, opened.clone()));
+        let is_there = Arc::downgrade(&library);
+        let follower = Follower::start(
+            library,
+            app.handle.clone(),
+            AppState::hear_chat,
+            &app.rt.state.engine().unwrap().care(),
+        )
+        .unwrap();
+        app.rt.update(|app, tx| {
+            app.chats_mut().read_by(captain.thread(), follower);
+            app.show_window(false, tx);
+        });
+        app.follow(&captain);
+        app.rt
+            .update(|app, tx| app.acted(&captain, &Sent::Done(()), String::new(), "", tx));
+        if is_shown_again {
+            app.rt.update(|app, tx| app.show_window(true, tx));
+        }
+        app.rt.update(|app, _| app.close_chat_of(captain.thread()));
+        app.until(|_| is_there.upgrade().is_none());
+        assert_eq!(opened.load(Ordering::SeqCst), usize::from(is_shown_again));
+    }
 }
 
 /// Without a reader given to it: the demo's T3 has no transcripts, which each chat's own reader finds out.

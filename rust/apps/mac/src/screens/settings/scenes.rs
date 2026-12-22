@@ -162,8 +162,10 @@ pub const ALL: &[Scene] = &[
     }),
     ("settings/mcp-unavailable", |app| {
         fill(app, Category::Mcp, |w| {
-            let why =
-                PortError("this build can't add Clawban's tools to agent CLIs yet".to_owned());
+            let why = PortError(
+                "only the installed Clawban is added to agent CLIs, not a development build"
+                    .to_owned(),
+            );
             w.mcp
                 .show(DEMO_BRIDGE.to_owned(), vec![(AgentCli::Claude, Err(why))]);
         });

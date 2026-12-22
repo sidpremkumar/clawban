@@ -14,11 +14,14 @@ pub mod route;
 pub mod scenes;
 #[allow(dead_code, reason = "S18's board keeps its place with these")]
 pub mod scroll;
+pub mod sending;
 pub mod sidebar;
 pub mod state;
 pub mod states;
+pub mod takeover;
 pub mod toolbar;
 pub mod views;
+mod visible;
 
 #[cfg(test)]
 mod background_tests;
@@ -28,3 +31,5 @@ mod goldens;
 mod outside_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod visible_tests;

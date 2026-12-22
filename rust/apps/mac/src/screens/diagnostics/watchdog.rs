@@ -1,14 +1,17 @@
 //! Notices when the main thread stops answering and writes down where it is stuck, so a freeze on someone else's Mac can be
-//! found out from their log. A thread of its own asks the main thread for a sign of life every half second.
+//! found out from their log. A thread of its own asks the main thread for a sign of life every half second
+//! while the window can be seen.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use clawban_domain::time::Clock;
+use clawban_engine::services::{Care, Patient, Round as Went};
 
 use super::logs::Entry;
+use crate::repeat::next_order;
 
 /// How often it asks, and what silence counts as a hang.
 #[derive(Clone, Debug)]
@@ -57,6 +60,14 @@ impl Watch {
             hung_since: None,
             reports: 0,
         }
+    }
+
+    /// Looking panicked, perhaps halfway: whether the thread was asked can't be told, so it is asked again.
+    const fn forget(&mut self, now: Instant) {
+        self.answered_at = now;
+        self.is_asked = false;
+        self.hung_since = None;
+        self.reports = 0;
     }
 
     /// The watchdog itself woke much too late: the Mac slept, or a debugger held the app. The silence says nothing then.
@@ -113,40 +124,60 @@ impl Reporter {
     }
 }
 
-/// Watches until it is dropped.
-pub struct Watchdog {
-    is_over: Arc<AtomicBool>,
-}
-
-impl Drop for Watchdog {
-    fn drop(&mut self) {
-        self.is_over.store(true, Ordering::Relaxed);
-    }
-}
+/// Watches until it is dropped. It is told whether the window can be seen.
+pub struct Watchdog(Sender<bool>);
 
 impl Watchdog {
-    /// `build` says which build it is, and `log` is the file for its reports.
+    /// `build` says which build it is, and `log` is the file for its reports. `care` looks after it.
     pub fn start(
         watched: Arc<dyn Watched>,
         pace: Pace,
         clock: Arc<dyn Clock>,
         build: String,
         log: PathBuf,
+        care: &Arc<Care>,
     ) -> std::io::Result<Self> {
-        let is_over = Arc::new(AtomicBool::new(false));
-        let stop = Arc::clone(&is_over);
-        let every = pace.every;
-        let mut round = Round::new(watched, pace, Reporter { clock, build, log });
+        let (tell, told) = channel();
+        let patient = care.of("watchdog", pace.every);
+        let round = Round::new(watched, pace, Reporter { clock, build, log });
         // A thread of its own: it sleeps for as long as the app runs, which would keep one of the pool's.
         std::thread::Builder::new()
             .name("clawban-watchdog".to_owned())
-            .spawn(move || {
-                while !stop.load(Ordering::Relaxed) {
-                    std::thread::sleep(every);
-                    round.go();
+            .spawn(move || watch(round, &told, patient))?;
+        Ok(Self(tell))
+    }
+
+    /// Rests while the window can't be seen: nobody waits for it then.
+    pub fn show(&self, is_visible: bool) {
+        // The thread is only gone when the app is ending, or when it panicked too often.
+        let _ = self.0.send(is_visible);
+    }
+}
+
+fn watch(mut round: Round, told: &Receiver<bool>, mut patient: Patient) {
+    let mut is_visible = true;
+    let mut pause = round.every;
+    loop {
+        let work = match next_order(told, is_visible.then_some(pause)) {
+            Ok(now) => {
+                let is_back = now && !is_visible;
+                is_visible = now;
+                if !is_back {
+                    continue;
                 }
-            })?;
-        Ok(Self { is_over })
+                Round::begin_again
+            }
+            Err(RecvTimeoutError::Timeout) => Round::go,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        pause = match patient.round(|| work(&mut round)) {
+            Went::Done(()) => round.every,
+            Went::Again(pause) => {
+                round.forget();
+                pause
+            }
+            Went::Over => return,
+        };
     }
 }
 
@@ -169,6 +200,21 @@ impl Round {
             watch: Arc::new(Mutex::new(Watch::new(pace, now))),
             last: now,
         }
+    }
+
+    fn forget(&self) {
+        let now = self.reporter.clock.instant();
+        let mut known = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
+        known.forget(now);
+    }
+
+    /// After a rest. That it heard nothing meanwhile is no hang.
+    fn begin_again(&mut self) {
+        self.last = self.reporter.clock.instant();
+        let mut known = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
+        known.start_over(self.last);
+        drop(known);
+        self.go();
     }
 
     fn go(&mut self) {
@@ -210,6 +256,7 @@ impl Round {
 /// `HangWatchdogTests`, on a made-up thread and with time that passes when a test says so.
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     use clawban_domain::time::SystemClock;
     use clawban_engine::demo;
@@ -217,6 +264,9 @@ mod tests {
 
     use super::*;
     use crate::screens::diagnostics::logs;
+    use crate::testing::{care_in_a_folder, services_log};
+
+    const EVERY: Duration = Duration::from_millis(500);
 
     type Job = Box<dyn FnOnce() + Send>;
 
@@ -315,6 +365,95 @@ mod tests {
         assert_eq!(lab.written(), []);
     }
 
+    /// What it is told is all there before it starts, so no pause between two rounds comes in.
+    #[test]
+    fn a_window_that_cannot_be_seen_is_not_watched_and_asked_once_when_it_can() {
+        let asked = |told: &[bool]| {
+            let lab = Lab::new();
+            let (tell, hears) = channel();
+            told.iter().for_each(|now| tell.send(*now).unwrap());
+            drop(tell);
+            watch(
+                lab.round,
+                &hears,
+                care_in_a_folder().1.of("watchdog", EVERY),
+            );
+            lab.thread.0.lock().unwrap().len()
+        };
+        assert_eq!(asked(&[false, false]), 0);
+        assert_eq!(asked(&[false, true, true]), 1);
+    }
+
+    /// Panics the first times it is asked, and counts how often it is.
+    struct Fragile {
+        panics: usize,
+        asked: AtomicUsize,
+    }
+
+    impl Watched for Fragile {
+        fn ask(&self, _: Job) {
+            let before = self.asked.fetch_add(1, Ordering::SeqCst);
+            assert!(before >= self.panics, "can't ask");
+        }
+
+        fn stack(&self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    /// The window comes back five times, all of it told before the watchdog starts, so no pause comes in.
+    #[test]
+    fn a_round_that_panics_is_written_down_and_the_next_one_asks_again() {
+        let times_asked = |panics| {
+            let mut lab = Lab::new();
+            let fragile = Arc::new(Fragile {
+                panics,
+                asked: AtomicUsize::new(0),
+            });
+            lab.round.watched = fragile.clone();
+            let (tell, hears) = channel();
+            for _ in 0..5 {
+                tell.send(false).unwrap();
+                tell.send(true).unwrap();
+            }
+            drop(tell);
+            let (folder, care) = care_in_a_folder();
+            watch(lab.round, &hears, care.of("watchdog", EVERY));
+            let asked = fragile.asked.load(Ordering::SeqCst);
+            (asked, services_log(&folder), care.troubles())
+        };
+        // Once more after the panic, and then no more, as it hasn't answered.
+        let (asked, log, troubles) = times_asked(1);
+        assert_eq!(asked, 2);
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert!(log[0].ends_with("watchdog panicked and starts again: can't ask"));
+        assert!(troubles.is_empty());
+
+        let (asked, log, troubles) = times_asked(usize::MAX);
+        assert_eq!((asked, log.len()), (3, 3), "like any service");
+        assert!(
+            troubles.len() == 1 && troubles[0].contains("\"watchdog\" service"),
+            "{troubles:?}"
+        );
+    }
+
+    #[test]
+    fn an_hour_out_of_sight_is_no_hang() {
+        let mut lab = Lab::new();
+        lab.go();
+        lab.thread.get_to_it();
+        lab.clock.pass(Duration::from_secs(60 * 60));
+        lab.round.begin_again();
+        assert_eq!(lab.thread.0.lock().unwrap().len(), 1, "asked at once");
+        lab.thread.get_to_it();
+        lab.go();
+        assert_eq!(lab.written(), []);
+        for _ in 0..5 {
+            lab.go();
+        }
+        assert_eq!(lab.written().len(), 1, "and it watches again");
+    }
+
     #[test]
     fn it_watches_on_a_thread_of_its_own_until_it_is_dropped() {
         struct Rings(Mutex<std::sync::mpsc::Sender<Option<String>>>);
@@ -337,7 +476,15 @@ mod tests {
         };
         let watched = Arc::new(Rings(Mutex::new(ring)));
         let (clock, log) = (Arc::new(SystemClock), folder.path().join("hangs.log"));
-        let dog = Watchdog::start(watched, pace, clock, "lab".to_owned(), log).unwrap();
+        let dog = Watchdog::start(
+            watched,
+            pace,
+            clock,
+            "lab".to_owned(),
+            log,
+            &care_in_a_folder().1,
+        )
+        .unwrap();
         let name = rang.recv().unwrap();
         assert_eq!(name.as_deref(), Some("clawban-watchdog"));
         drop(dog);

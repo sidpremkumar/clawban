@@ -73,6 +73,7 @@ in the whole workspace, tests included. This is the closed list of places that m
 | `clawban-kit/src/webview/tests.rs` | runs its own test binary again, so WebKit gets a main thread |
 | `bins/clawban-rex-hook/src/main.rs` | reads `CLAWBAN_AGENT_ID` and `REX_BLOCK` |
 | `bins/clawban-mcp-bridge/src/main.rs` | reads `CLAWBAN_HOME`, since it can't import the store |
+| `bins/clawban-mcp-bridge/src/launch.rs` | opens the installed app it is a part of |
 | `main` of `apps/mac`, `apps/workbench` and `apps/ios` (`src/lib.rs`) | process start |
 
 `check-layout.sh` rejects the attribute anywhere else. Don't get around it with another call that reads the same thing.
@@ -104,9 +105,17 @@ Dev builds use `~/Library/Application Support/Clawban-RuneDev`, or `$CLAWBAN_HOM
 `~/Library/Application Support/Clawban` or to the preferences domain `com.sidpremkumar.clawban`: those are the user's
 real boards. Reading them for an import is fine; open them read-only.
 
+Only a bundle whose id is `com.sidpremkumar.clawban` is a release (`apps/mac/src/profile.rs`): it works in the Swift app's
+folder, on port 47821, live. On its first start there it backs the Swift app's data up and imports it
+(`clawban-store/src/takeover`), and never changes `store.json` or the preferences. Test it with `Place::release` on a
+temporary home, and never start a bundle with that id: it would take over the user's own Clawban.
+
+What both apps read keeps the Swift app's form, so the user can go back: `tokens/registry.json`, `secrets.json`, `mcp.json`
+and the hook's files in `rex-state/`.
+
 Logs go in the data folder too, under `logs/`: `~/Library/Logs/Clawban` is the shipped app's.
 
-`clawban-rex-hook` has no default folder: without an absolute `--state-dir` it writes nothing. `HookInstaller` always passes one, and
+`clawban-rex-hook` has no default folder outside the shipped app: without an absolute `--state-dir` it writes nothing. `HookInstaller` always passes one, and
 changes only the entries that run its own `program`; those of the shipped app, or of any other copy, stay as they are.
 
 ## The Workbench

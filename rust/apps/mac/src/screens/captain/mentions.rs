@@ -135,10 +135,8 @@ fn named(
         )
     });
     let work = view.workspace();
-    let all: Vec<_> = work.cards.iter().cloned().collect();
-    let all_boards: Vec<_> = work.boards.iter().cloned().collect();
     let title = |url: &str| pulls.iter().find(|pull| pull.url == url);
-    let cards = mentions::cards(&all, &all_boards, query, Some(home), title, CARDS);
+    let cards = mentions::cards(&work.cards, &work.boards, query, Some(home), title, CARDS);
     let cards = cards.into_iter().map(|found| {
         let card = found.card;
         let away = (card.board_id != home).then(|| view.board(card.board_id));
@@ -174,7 +172,7 @@ fn named(
             }
         }));
     }
-    let boards = mentions::boards(&all_boards, query, Some(home), OTHERS);
+    let boards = mentions::boards(&work.boards, query, Some(home), OTHERS);
     choices.extend(boards.iter().map(|found| match found {
         BoardMatch::Board(board) => of("board", &board.name, found.reference()),
         BoardMatch::Canvas(canvas, board) => Choice {

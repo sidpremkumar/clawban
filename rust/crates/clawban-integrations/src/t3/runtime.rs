@@ -96,6 +96,10 @@ impl T3Runtime {
         let mut reads = self.reads();
         // The database's status, so a lasting disagreement doesn't send every read to the CLI.
         let status = stored.as_ref().map_or(told.status, |stored| stored.status);
+        // The CLI is asked about an older one anyway.
+        reads
+            .threads
+            .retain(|_, (at, _)| now.since(*at) < CROSS_CHECK_EVERY);
         reads.threads.insert(thread.clone(), (now, status));
         reads.counts.cli += 1;
         if stored.is_some_and(|stored| !stored.agrees_with(&told)) {

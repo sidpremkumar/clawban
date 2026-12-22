@@ -1,18 +1,19 @@
-//! The MCP server agents talk to Clawban through, on a dev build's own port and in its own folder. The shipped app's
-//! profile isn't used here.
+//! The MCP server agents talk to Clawban through: a dev build's on its own port and in its own folder, the shipped app's
+//! where the Swift app had it.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::ids::{BoardId, RexBlockId};
 use clawban_engine::engine::Engine;
-use clawban_engine::services::Config;
 use clawban_integrations::rex::audit::{AuditLog, Entry};
 use clawban_integrations::rex::redact::Redactor;
 use clawban_mcp::authz::Denial;
 use clawban_mcp::profile::ProfileError;
 use clawban_mcp::wiring::{Audit, Secrets, Window};
-use clawban_mcp::{McpProfile, ServeError, ServerStatus, Wiring};
+use clawban_mcp::{ServeError, ServerStatus, Wiring};
+
+use crate::profile::Profile;
 
 /// Why agents can't reach Clawban.
 #[derive(Debug, thiserror::Error)]
@@ -156,12 +157,14 @@ fn audit_log(engine: &Engine) -> Arc<AuditLog> {
     )
 }
 
-fn serve(engine: &Engine, window: Arc<AppWindow>) -> Result<clawban_mcp::Server, Trouble> {
-    let root = engine.root();
-    let bridge = std::env::current_exe()?.with_file_name("clawban-mcp-bridge");
-    let mut profile = McpProfile::dev(root, bridge);
+fn serve(
+    engine: &Engine,
+    window: Arc<AppWindow>,
+    profile: Profile,
+) -> Result<clawban_mcp::Server, Trouble> {
+    let mut profile = profile.mcp(engine.root())?;
     if cfg!(test) {
-        // Tests run side by side, and beside a dev build.
+        // Tests run side by side, and beside a dev build and the installed app.
         profile = profile.on_port(0)?;
     }
     let outside = engine.ports().outside.as_ref();
@@ -182,9 +185,9 @@ fn serve(engine: &Engine, window: Arc<AppWindow>) -> Result<clawban_mcp::Server,
     Ok(clawban_mcp::serve(engine, profile, wiring)?)
 }
 
-pub fn start(engine: &Engine, _config: Config) -> Server {
+pub fn start(engine: &Engine, profile: Profile) -> Server {
     let window = Arc::<AppWindow>::default();
-    let server = serve(engine, window.clone());
+    let server = serve(engine, window.clone(), profile);
     if !cfg!(test) {
         let root = engine.root().path().display();
         match server.as_ref().map(|s| (s.port(), s.trouble())) {
@@ -217,6 +220,7 @@ mod tests {
     use clawban_store::paths::DataRoot;
     use clawban_store::seed::Seed;
 
+    use clawban_mcp::McpProfile;
     use clawban_mcp::authz::{Caller, Reason, Who};
 
     use super::*;
@@ -245,7 +249,7 @@ mod tests {
     #[test]
     fn it_serves_the_demos_boards_from_the_demos_folder() {
         let demo = demo_engine();
-        let server = start(&demo.engine, Config { live: false });
+        let server = start(&demo.engine, Profile::Dev);
         let port = server.running.as_ref().unwrap().port();
         assert_ne!(port, 47821);
         let file = demo.root.path().join("mcp.json");
@@ -369,7 +373,7 @@ mod tests {
             Some((card.board_id, agent.thread_id.to_string()))
         });
         let (board, thread) = agents.unwrap();
-        let server = start(&demo.engine, Config { live: false });
+        let server = start(&demo.engine, Profile::Dev);
         let running = server.running.as_ref().unwrap();
         let config = std::fs::read(demo.root.path().join("mcp.json")).unwrap();
         let config: serde_json::Value = serde_json::from_slice(&config).unwrap();
@@ -430,7 +434,7 @@ mod tests {
         let mac = Arc::new(this_mac(&DataRoot::new(&folder).unwrap(), &fakes));
         fakes.outside = Some(mac.clone());
         let engine = demo::empty(&folder, &fakes).unwrap();
-        let server = start(&engine, Config { live: false });
+        let server = start(&engine, Profile::Dev);
         let config = std::fs::read(folder.join("mcp.json")).unwrap();
         let config: serde_json::Value = serde_json::from_slice(&config).unwrap();
         let token = config["token"].as_str().unwrap();

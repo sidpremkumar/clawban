@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use clawban_domain::board::Board;
 use clawban_domain::board::column::ColumnRole;
 use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::ids::{BoardId, CardId};
@@ -20,7 +21,8 @@ use clawban_store::seed::Seed;
 use clawban_store::settings::Saved;
 use clawban_store::settings::ui_state::UiState;
 use clawban_store::store::Store;
-use clawban_store::workspace::Origin;
+use clawban_store::workspace::file::{self, SaveError};
+use clawban_store::workspace::{Origin, Workspace};
 
 use super::*;
 use crate::command::{PanelEdit, SettingsCommand, UiCommand};
@@ -49,6 +51,8 @@ pub(crate) struct World {
     /// How often somebody asked for the hands.
     handed_out: AtomicUsize,
     is_listening: AtomicBool,
+    /// Listening to Rex panics.
+    is_broken: AtomicBool,
 }
 
 impl Outside for World {
@@ -79,6 +83,7 @@ impl Outside for World {
     }
 
     fn listen_to_rex(&self, cancel: &CancelToken, _: &mut dyn FnMut(&RexEvent)) {
+        assert!(!self.is_broken.load(Ordering::SeqCst), "Rex is broken");
         self.is_listening.store(true, Ordering::SeqCst);
         while !cancel.is_cancelled() {
             std::thread::sleep(Duration::from_millis(5));
@@ -168,6 +173,63 @@ fn everybody_gets_the_one_set_for_as_long_as_it_runs() {
 }
 
 #[test]
+fn many_at_once_start_one_set() {
+    let (rig, world, _) = merged();
+    let everybody = std::sync::Barrier::new(100);
+    let started: Vec<_> = std::thread::scope(|scope| {
+        let start = || {
+            everybody.wait();
+            start(&rig.engine, LIVE)
+        };
+        let threads: Vec<_> = (0..100).map(|_| scope.spawn(start)).collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let is_refused = |one: &&Result<Services, _>| matches!(one, Err(StartServicesError::Running));
+    assert_eq!(started.iter().filter(is_refused).count(), 99);
+    assert_eq!(world.handed_out.load(Ordering::SeqCst), 1);
+    drop(started);
+    start(&rig.engine, LIVE).unwrap().stop();
+}
+
+#[test]
+fn one_set_runs_without_an_outside_too() {
+    let rig = Rig::new();
+    let services = start(&rig.engine, LIVE).unwrap();
+    let second = start(&rig.engine, LIVE).unwrap_err();
+    assert!(matches!(second, StartServicesError::Running));
+    services.stop();
+    start(&rig.engine, LIVE).unwrap().stop();
+}
+
+#[test]
+fn a_service_that_keeps_panicking_is_among_the_troubles_and_the_others_go_on() {
+    let (rig, world, card) = merged();
+    world.is_broken.store(true, Ordering::SeqCst);
+    let mut rex = rig.engine.settings().rex.clone();
+    rex.enabled = true;
+    rig.run(SettingsCommand::Rex(Box::new(rex)));
+    let services = start(&rig.engine, Config::default()).unwrap();
+    let desk = rig.engine.services().unwrap();
+    while desk.troubles().is_empty() {
+        std::thread::yield_now();
+    }
+    let troubles = desk.troubles();
+    assert!(
+        troubles.len() == 1 && troubles[0].contains("\"rex\" service"),
+        "{troubles:?}"
+    );
+    // The others still do what comes up.
+    let agent = with_pulls("t-2", AgentStatus::Completed, &[pr(2, PrState::Open)]);
+    let board = rig.engine.view().card(card).unwrap().board_id;
+    world.eyes.pulls("t-2", &[pr(2, PrState::Merged)]);
+    let later = rig.add_agent(board, ColumnRole::Review, agent);
+    while rig.role(later) != ColumnRole::Done {
+        std::thread::yield_now();
+    }
+    services.stop();
+}
+
+#[test]
 fn without_an_outside_there_is_nothing_to_act_with() {
     let rig = Rig::new();
     let services = start(&rig.engine, LIVE).unwrap();
@@ -227,6 +289,49 @@ fn a_broken_outbox_is_among_the_troubles() {
     );
     services.stop();
     assert_eq!(std::fs::read(&file).unwrap(), b"{");
+}
+
+#[test]
+fn boards_whose_saving_panics_are_among_the_troubles_until_they_are_saved() {
+    fn save(root: &DataRoot, workspace: &Workspace) -> Result<(), SaveError> {
+        assert!(workspace.boards.len() != 1, "one board");
+        file::save(root, workspace)
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = DataRoot::new(dir.path().to_owned()).unwrap();
+    let mut fakes = Fakes::at(T0);
+    fakes.outside = Some(Arc::new(World::default()));
+    let locked = LockedRoot::acquire(root.clone()).unwrap();
+    let (store, _) = Store::open_with(locked, &*fakes.clock, Duration::ZERO, save).unwrap();
+    let engine = Engine::with_seed(store, fakes.ports(), Seed::fixed([9; 16])).unwrap();
+    let services = start(&engine, Config::default()).unwrap();
+    let desk = engine.services().unwrap();
+    assert!(desk.troubles().is_empty());
+    let add = |id: u8, name: &str| {
+        let mut work = Workspace::clone(engine.view().workspace());
+        let id = BoardId::from_bytes([id; 16]);
+        work.boards.push(Board::new(id, name, vec![], T0));
+        engine.put_workspace(work);
+    };
+
+    add(1, "Work");
+    wait_until(|| !desk.troubles().is_empty());
+    let troubles = desk.troubles();
+    assert!(
+        troubles.len() == 1 && troubles[0].contains("\"store\" service failed"),
+        "{troubles:?}"
+    );
+    let log = std::fs::read_to_string(root.path().join("logs/services.log")).unwrap();
+    assert!(
+        log.contains("store panicked and goes on: one board"),
+        "{log}"
+    );
+    assert!(engine.save_now().is_err());
+
+    add(2, "Garden");
+    wait_until(|| desk.troubles().is_empty());
+    assert!(root.workspace().exists());
+    services.stop();
 }
 
 #[test]

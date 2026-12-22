@@ -8,6 +8,7 @@ pub mod main_thread;
 pub mod menu;
 pub mod notify;
 pub mod opener;
+pub mod preferences;
 pub mod sounds;
 pub mod tray;
 pub mod video;

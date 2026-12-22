@@ -98,7 +98,8 @@ impl Desk {
         progress
     }
 
-    /// What is wrong with Clawban's own files, for the app to show. Each is left as it is until the user corrects it.
+    /// What is wrong with Clawban's own files, each of which is left as it is until the user corrects it, whether
+    /// saving the boards panicked, and which services have stopped. For the app to show.
     pub fn troubles(&self) -> Vec<String> {
         let engine = &self.tools.engine;
         let files = [self.dispatcher.trouble(), self.upkeep.trouble()];
@@ -110,6 +111,8 @@ impl Desk {
         files
             .chain(secrets.err().map(|why| why.to_string()))
             .chain(tokens.map(|why| why.to_string()))
+            .chain(engine.save_trouble())
+            .chain(engine.care().troubles())
             .collect()
     }
 }

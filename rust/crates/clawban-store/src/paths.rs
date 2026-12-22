@@ -1,4 +1,5 @@
-//! Where Clawban's data folder is. Dev builds never touch the shipped app's folder (rust/AGENTS.md).
+//! Where Clawban's data folder is. Dev builds never touch the shipped app's folder (rust/AGENTS.md); the shipped app
+//! itself takes over the one the Swift app left.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -32,7 +33,7 @@ pub enum RootError {
 }
 
 /// The folder everything is kept in. It can't be the shipped app's folder or anything inside it, so no write that
-/// goes through a `DataRoot` lands there.
+/// goes through a `DataRoot` lands there, except in the shipped app itself: see [`Self::of_the_shipped_app`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataRoot(PathBuf);
 
@@ -58,6 +59,15 @@ impl DataRoot {
         )
     }
 
+    /// The shipped app's own folder. Only the build that is the shipped app may ask for it.
+    pub fn of_the_shipped_app(user_home: &Path) -> Result<Self, RootError> {
+        if !user_home.is_absolute() {
+            return Err(RootError::NotAbsolute);
+        }
+        let support = user_home.join("Library").join(APP_SUPPORT);
+        Ok(Self(support.join(SHIPPED_FOLDER)))
+    }
+
     /// Makes the folder, private to the user, when it isn't there.
     pub fn create(&self) -> Result<(), WriteError> {
         atomic::create_private_dir(&self.0)
@@ -69,6 +79,16 @@ impl DataRoot {
 
     pub fn workspace(&self) -> PathBuf {
         self.0.join("workspace.json")
+    }
+
+    /// The Swift app's boards. They are only read.
+    pub fn swift_store(&self) -> PathBuf {
+        self.0.join("store.json")
+    }
+
+    /// The token for T3's server, where the Swift app keeps it too.
+    pub fn t3_token(&self) -> PathBuf {
+        self.0.join("t3-token")
     }
 
     pub fn settings(&self) -> PathBuf {
@@ -89,17 +109,22 @@ impl DataRoot {
 
     /// `<stem>-<time>.json`, or with a number after the time when that name is taken.
     pub(crate) fn dated(&self, stem: &str, now: Timestamp) -> PathBuf {
+        self.dated_with(stem, now, ".json")
+    }
+
+    /// The same with another ending, or none for a folder.
+    pub(crate) fn dated_with(&self, stem: &str, now: Timestamp, ending: &str) -> PathBuf {
         let time: String = now
             .to_string()
             .chars()
             .filter(char::is_ascii_alphanumeric)
             .collect();
-        let first = self.0.join(format!("{stem}-{time}.json"));
+        let first = self.0.join(format!("{stem}-{time}{ending}"));
         if !first.exists() {
             return first;
         }
         (2..)
-            .map(|n| self.0.join(format!("{stem}-{time}-{n}.json")))
+            .map(|n| self.0.join(format!("{stem}-{time}-{n}{ending}")))
             .find(|path| !path.exists())
             .unwrap_or(first)
     }
