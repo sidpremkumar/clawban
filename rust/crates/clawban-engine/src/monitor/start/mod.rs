@@ -8,9 +8,7 @@ mod tests;
 use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use clawban_domain::agent_runtime::{
-    RexCli, RuntimeError, RuntimeKind, StartIn, StartRequest, Started,
-};
+use clawban_domain::agent_runtime::{RuntimeError, RuntimeKind, StartIn, StartRequest, Started};
 use clawban_domain::board::Board;
 use clawban_domain::board::workspace::{OptionSelection, RexCliChoice, ThreadModel};
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
@@ -256,9 +254,10 @@ impl Monitor {
             (RuntimeKind::Rex, Some(rex), _) => {
                 let usual = rex.models.as_ref().and_then(|models| models.agent.clone());
                 let choice = options.rex.clone().or(usual);
+                let default_cli = self.engine.settings().rex.default_cli.card;
                 let start_in = StartIn::Rex {
                     workspace: rex.clone(),
-                    cli: choice.as_ref().map_or(RexCli::Claude, |choice| choice.cli),
+                    cli: choice.as_ref().map_or(default_cli, |choice| choice.cli),
                     model: choice.and_then(|choice| choice.model),
                 };
                 (

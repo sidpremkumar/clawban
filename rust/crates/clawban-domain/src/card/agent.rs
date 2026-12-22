@@ -13,6 +13,8 @@ use crate::time::{Span, Timestamp};
 pub const UNREAD_FINISH_WINDOW: Span = Span::hours(12);
 /// T3 stamps a visit when a run ends, whether or not anyone looked; a visit this close to the finish is that stamp.
 const FINISH_STAMP_SLACK: Span = Span::seconds(5);
+/// What a thread is said to wait on when its runtime doesn't say what.
+pub const UNNAMED_WORK: &str = "Background task running";
 
 /// The state of an agent's thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -240,9 +242,10 @@ impl CardAgent {
         self.loop_state.as_ref().is_some_and(LoopState::is_paused)
     }
 
-    /// Running, waiting or needing input: a second start would compete with it.
+    /// Running, waiting (on the user or on its own background work) or needing input: a second start would compete
+    /// with it.
     pub fn is_live(&self) -> bool {
-        self.status.is_active() || self.needs_input()
+        self.status.is_active() || self.status == AgentStatus::Waiting || self.needs_input()
     }
 
     /// The latest run finished recently and the user hasn't seen it.
@@ -262,7 +265,7 @@ impl CardAgent {
 
     /// The run ended but the runtime still holds the thread for background work.
     pub fn is_background_working(&self) -> bool {
-        self.background_work.is_some() && !self.status.is_active()
+        (self.background_work.is_some() || self.is_waiting_on_work()) && !self.status.is_active()
     }
 
     /// Running, or waiting on background work: not ready for review.
@@ -270,25 +273,22 @@ impl CardAgent {
         self.status.is_active() || self.is_background_working()
     }
 
-    /// Waiting on something, usually the user. See [`Self::awaits_user`] for the narrower question.
+    /// The agent needs the user: [`Self::awaits_user`], under the name boards, badges and counts read.
     pub fn needs_input(&self) -> bool {
-        self.status == AgentStatus::Waiting || self.has_request()
+        self.awaits_user()
     }
 
-    fn has_request(&self) -> bool {
-        self.pending_request_count > 0 || self.waiting_request.is_some()
-    }
-
-    /// The agent has an open request addressed to the user. T3 also marks a run "waiting" while it waits on CI or its
-    /// own background work; in Rex, waiting is always a request.
+    /// The one source of truth for "this agent waits on the user's answer": it has an open request addressed to them.
+    /// T3 also marks a run "waiting" once its turn ended while it watches its pull request, a background task or a
+    /// subagent; in Rex, waiting is always a request.
     pub fn awaits_user(&self) -> bool {
-        match self.effective_runtime() {
-            RuntimeKind::Rex => self.needs_input(),
-            RuntimeKind::T3 => self.has_request(),
-        }
+        self.pending_request_count > 0
+            || self.waiting_request.is_some()
+            || (self.effective_runtime() == RuntimeKind::Rex && self.status == AgentStatus::Waiting)
     }
 
-    /// T3 holds a live run "waiting" with no request for the user: it is still working.
+    /// T3 ended the agent's turn but holds the thread "waiting" with no request for the user: it watches its pull
+    /// request, a background task or a subagent, and takes messages. Swift's `isIdleWatching`.
     pub fn is_waiting_on_work(&self) -> bool {
         self.effective_runtime() == RuntimeKind::T3
             && self.status == AgentStatus::Waiting
@@ -373,6 +373,7 @@ impl CardAgent {
             }
             AgentStatus::Missing if self.effective_runtime() == RuntimeKind::Rex => "Pane missing",
             AgentStatus::Missing => "Thread missing",
+            AgentStatus::Waiting => "Waiting",
             _ => "Unknown",
         }
         .to_owned()

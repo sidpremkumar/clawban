@@ -1,0 +1,207 @@
+//! An app that is live, whose hands only write down what they were asked to do.
+
+use std::sync::{Arc, Mutex};
+
+use clawban_domain::agent_runtime::{RuntimeError, SendRequest, StartRequest, Started};
+use clawban_domain::card::agent::CardAgent;
+use clawban_domain::coordinator::CoordinatorThread;
+use clawban_domain::ids::{LinearIssueId, LinearStateId, ThreadId};
+use clawban_domain::mission::linear::RemoteMilestone;
+use clawban_domain::time::SystemClock;
+use clawban_engine::engine::Engine;
+use clawban_engine::monitor::eyes::Eyes;
+use clawban_engine::outbound::live::ShippedApp;
+use clawban_engine::outbound::{
+    GitHubAct, GitHubDone, Hands, MilestoneWrite, ProjectDraft, Settle, StartCoordinator,
+    ThreadAct, ThreadError,
+};
+use clawban_engine::ports::{Outside, PortError};
+use clawban_integrations::github::labels::LabelError;
+use clawban_integrations::github::{Client, GhError};
+use clawban_integrations::linear::LinearError;
+use clawban_integrations::linear::model::NewProject;
+use clawban_integrations::linear::sync::{Executed, Plan};
+use clawban_integrations::poller::CancelToken;
+use clawban_integrations::rex::audit::AuditLog;
+use clawban_integrations::rex::redact::Redactor;
+use clawban_integrations::rex::telemetry::RexEvent;
+use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
+
+use crate::screens::board::desk_tests::Nowhere;
+use crate::shell::state::Phase;
+use crate::startup::{Place, PortsFor};
+use crate::testing::{Rig, app_at};
+
+/// Why a pane with a forked worktree isn't settled.
+pub const FORKED: &str = "clove rm refused: clone has child forks; re-run with --keep-forks";
+
+#[derive(Default)]
+pub struct Written {
+    pub answers: Mutex<Vec<(ThreadId, Response)>>,
+    pub started: Mutex<Vec<StartRequest>>,
+    pub settled: Mutex<Vec<Settle>>,
+}
+
+struct Live(Arc<Written>);
+
+struct NotThere;
+
+impl ShippedApp for NotThere {
+    fn holds_its_lock(&self) -> bool {
+        false
+    }
+
+    fn is_running(&self) -> bool {
+        false
+    }
+}
+
+pub fn live_rig() -> (Rig, Arc<Written>) {
+    let written = Arc::<Written>::default();
+    let folder = tempfile::tempdir().unwrap();
+    let mut place = Place::demo(folder.path()).unwrap();
+    (place.live, place.shipped) = (true, Arc::new(NotThere));
+    if let PortsFor::Demo(fakes) = &mut place.ports {
+        fakes.outside = Some(Arc::new(Live(Arc::clone(&written))));
+    }
+    let phase = Phase::of(place.open());
+    (Rig::with(app_at(place, phase), folder), written)
+}
+
+impl Outside for Live {
+    fn eyes(&self, engine: &Engine) -> Arc<dyn Eyes> {
+        Nowhere::new(None).eyes(engine)
+    }
+
+    fn github(&self) -> Arc<Client> {
+        Nowhere::new(None).github()
+    }
+
+    fn hands(&self, _: &Engine) -> Arc<dyn Hands> {
+        Arc::new(Self(Arc::clone(&self.0)))
+    }
+
+    fn shipped(&self) -> Arc<dyn ShippedApp> {
+        Arc::new(NotThere)
+    }
+
+    fn redactor(&self) -> Arc<Redactor> {
+        Arc::default()
+    }
+
+    fn audit(&self) -> Arc<AuditLog> {
+        Arc::new(AuditLog::new("/nowhere/audit.log", Arc::new(SystemClock)))
+    }
+
+    fn build(&self) -> String {
+        "1".to_owned()
+    }
+
+    fn listen_to_rex(&self, _: &CancelToken, _: &mut dyn FnMut(&RexEvent)) {}
+}
+
+fn unasked<T>() -> Result<T, RuntimeError> {
+    Err(RuntimeError::Failed("no test asks for this".to_owned()))
+}
+
+impl Hands for Live {
+    fn answer(
+        &self,
+        thread: &ThreadId,
+        _: &PendingRequest,
+        response: &Response,
+    ) -> Result<(), AnswerError> {
+        let mut answers = self.0.answers.lock().unwrap();
+        answers.push((thread.clone(), response.clone()));
+        Ok(())
+    }
+
+    /// Refuses to remove a worktree until its forks may stay.
+    fn settle(&self, _: &CardAgent, request: &Settle) -> Result<(), RuntimeError> {
+        self.0.settled.lock().unwrap().push(request.clone());
+        match &request.worktree {
+            Some(remove) if !remove.keep_forks => Err(RuntimeError::Failed(FORKED.to_owned())),
+            _ => Ok(()),
+        }
+    }
+
+    fn send(&self, _: &CardAgent, _: &SendRequest) -> Result<(), RuntimeError> {
+        unasked()
+    }
+
+    fn send_to_coordinator(
+        &self,
+        _: &CoordinatorThread,
+        _: &SendRequest,
+    ) -> Result<(), RuntimeError> {
+        unasked()
+    }
+
+    fn connect_to_t3(&self) -> Result<(), RuntimeError> {
+        Ok(())
+    }
+
+    fn let_go(&self, _: &CardAgent) -> Result<(), RuntimeError> {
+        unasked()
+    }
+
+    fn retire(&self, _: &CoordinatorThread) -> Result<(), RuntimeError> {
+        unasked()
+    }
+
+    fn start(&self, request: &StartRequest) -> Result<Started, RuntimeError> {
+        self.0.started.lock().unwrap().push(request.clone());
+        unasked()
+    }
+
+    fn start_coordinator(
+        &self,
+        _: &StartCoordinator<'_>,
+    ) -> Result<CoordinatorThread, RuntimeError> {
+        unasked()
+    }
+
+    fn rename(&self, _: &ThreadId, _: &str) -> Result<(), RuntimeError> {
+        unasked()
+    }
+
+    fn regenerate_title(&self, _: &ThreadId) -> Result<(), RuntimeError> {
+        unasked()
+    }
+
+    fn restart_session(&self, _: &ThreadId) -> Result<usize, RuntimeError> {
+        unasked()
+    }
+
+    fn change_thread(&self, _: &ThreadId, _: &ThreadAct) -> Result<(), ThreadError> {
+        Ok(())
+    }
+
+    fn add_labels(&self, _: &str, _: &[String]) -> Result<(), LabelError> {
+        Ok(())
+    }
+
+    fn remove_labels(&self, _: &str, _: &[String]) -> Result<(), LabelError> {
+        Ok(())
+    }
+
+    fn change_github(&self, _: &GitHubAct) -> Result<GitHubDone, GhError> {
+        Err(GhError::NotInstalled)
+    }
+
+    fn create_project(&self, _: &ProjectDraft) -> Result<NewProject, LinearError> {
+        Err(LinearError::NotConnected)
+    }
+
+    fn write_linear(&self, _: &Plan) -> Result<Executed, PortError> {
+        unreachable!("no board here syncs")
+    }
+
+    fn save_milestone(&self, _: &MilestoneWrite) -> Result<RemoteMilestone, LinearError> {
+        unreachable!("no board here syncs")
+    }
+
+    fn move_issue(&self, _: &LinearIssueId, _: &LinearStateId) -> Result<(), LinearError> {
+        unreachable!("no board here syncs")
+    }
+}

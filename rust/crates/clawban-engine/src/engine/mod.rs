@@ -185,6 +185,7 @@ impl Engine {
             seed,
             errands: Vec::new(),
             files: draft::FileChanges::default(),
+            deleted_boards: Vec::new(),
             is_sync: false,
         };
         let mut made = Made::Nothing;
@@ -202,6 +203,7 @@ impl Engine {
             ui: new_ui,
             errands,
             files,
+            deleted_boards,
             ..
         } = draft;
         // First, so a page that can't be written changes nothing.
@@ -212,6 +214,9 @@ impl Engine {
         inner.settings.set(new_settings);
         inner.ui.set(new_ui);
         files.remove(&inner.files);
+        if let Some(tokens) = &inner.ports.tokens {
+            tokens.end_on(&deleted_boards);
+        }
         inner.hub.publish(&changes, &errands);
         Ok(Outcome {
             made,

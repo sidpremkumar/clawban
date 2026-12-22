@@ -14,18 +14,21 @@ use clawban_integrations::http::images::{Image, MAX_ICON_BYTES};
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::{Block, Inspection, Session, Window};
 use clawban_integrations::rex::import::Pane;
+use clawban_integrations::rex::transcript::TranscriptSources;
 use clawban_integrations::t3::cli::{ThreadListing, ThreadSummary};
 use clawban_integrations::t3::command::RequestId;
 use clawban_integrations::t3::db::DbError;
 use clawban_integrations::t3::db::threads::ThreadModelState;
-use clawban_integrations::t3::models::{Model, ModelSelection, Provider};
+use clawban_integrations::t3::models::{
+    Choice, Model, ModelOption, ModelSelection, OptionKind, Provider,
+};
 use clawban_integrations::t3::requests::{
     Form, PendingRequest, Question, QuestionOption, Questions,
 };
 use clawban_integrations::t3::skills::{Skill, SkillKind, SkillSource};
 
 use super::SampleLinear;
-use crate::ports::{Lookups, PictureError};
+use crate::ports::{Lookups, PictureError, T3Transcripts};
 use crate::sync::LinearReader;
 
 /// Answers from what is in it. [`Default`] has nothing in it.
@@ -76,12 +79,12 @@ impl FakeLookups {
             updated_at: None,
             parent: None,
         };
-        let model = |slug: &str, name: &str| Model {
+        let model = |slug: &str, name: &str, efforts: &[&str], default: &str| Model {
             slug: slug.to_owned(),
             name: name.to_owned(),
             aliases: vec![],
             hidden: false,
-            options: vec![],
+            options: vec![effort(efforts, default)],
         };
         let block = |id: &str, label: &str, creator: &str| Block {
             id: id.into(),
@@ -97,7 +100,7 @@ impl FakeLookups {
             options: vec![],
         };
         let running = ThreadModelState {
-            selection: picked("claude-opus-5-6"),
+            selection: picked("claude-opus-5-5"),
             reported: None,
         };
         let skill = |name: &str, description: &str, kind| Skill {
@@ -113,7 +116,7 @@ impl FakeLookups {
         };
         Self {
             t3_installed: true,
-            default_models: vec![("demo".into(), picked("claude-sonnet-5-6"))],
+            default_models: vec![("demo".into(), picked("claude-sonnet-5-5"))],
             thread_models: vec![("demo-elevation".into(), running)],
             requests: vec![("demo-icons".into(), icon_question())],
             skills: vec![
@@ -138,8 +141,18 @@ impl FakeLookups {
                 id: "claudeAgent".to_owned(),
                 name: "Claude".to_owned(),
                 models: vec![
-                    model("claude-opus-5-6", "Opus 5.6"),
-                    model("claude-sonnet-5-6", "Sonnet 5.6"),
+                    model(
+                        "claude-opus-5-5",
+                        "Claude Opus 5.5",
+                        &["Low", "Medium", "High", "Max"],
+                        "Medium",
+                    ),
+                    model(
+                        "claude-sonnet-5-5",
+                        "Claude Sonnet 5.5",
+                        &["Low", "Medium", "High"],
+                        "High",
+                    ),
                 ],
             }],
             sessions: vec![Inspection {
@@ -162,6 +175,24 @@ impl FakeLookups {
             is_picture_refused: false,
             picture: b"\x89PNG\r\n\x1a\nsample".to_vec(),
         }
+    }
+}
+
+/// How hard a model thinks, with the levels it knows.
+fn effort(levels: &[&str], default: &str) -> ModelOption {
+    let levels = levels.iter().map(|level| Choice {
+        id: level.to_lowercase(),
+        label: (*level).to_owned(),
+        description: None,
+        is_default: *level == default,
+    });
+    ModelOption {
+        id: "effort".to_owned(),
+        label: "Reasoning".to_owned(),
+        role: None,
+        kind: OptionKind::Select(levels.collect()),
+        current: None,
+        prompt_only: vec![],
     }
 }
 
@@ -277,6 +308,14 @@ impl Lookups for FakeLookups {
             return Err(PictureError::DryRun);
         }
         Ok(Image::check(self.picture.clone(), MAX_ICON_BYTES)?)
+    }
+
+    fn t3_transcripts(&self) -> Option<T3Transcripts> {
+        None
+    }
+
+    fn rex_transcripts(&self) -> Option<TranscriptSources> {
+        None
     }
 }
 

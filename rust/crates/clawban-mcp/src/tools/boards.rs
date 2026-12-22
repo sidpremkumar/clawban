@@ -84,7 +84,7 @@ impl Tool for GetBoard {
             cards: shown
                 .cards
                 .into_iter()
-                .map(|c| CardInfo::of(c, board, relations.remove(&c.id), ask))
+                .map(|c| CardInfo::of(c, board, relations.remove(&c.id), &ask.view, ask))
                 .collect(),
         });
         let whole = WholeBoard {

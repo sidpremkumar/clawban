@@ -60,7 +60,7 @@ fn live(connections: usize) -> Live {
     let wiring = Wiring {
         panes: Arc::new(Panes(token(PaneRole::Card, board, Some(card), "card"))),
         audit: rig.log.clone(),
-        window: None,
+        ..Wiring::default()
     };
     let profile = McpProfile::dev(rig.engine.root(), "/tmp/bridge");
     let limits = Limits {

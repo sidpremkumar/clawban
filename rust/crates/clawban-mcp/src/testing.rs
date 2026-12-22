@@ -1,5 +1,6 @@
 //! Boards in a temporary folder, with everybody who can call a tool on them.
 
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use clawban_domain::agent_runtime::RexAgentRef;
@@ -17,7 +18,8 @@ use clawban_engine::command::{
 use clawban_engine::demo;
 use clawban_engine::engine::Engine;
 use clawban_engine::for_mcp::{PaneRole, TokenOwner};
-use clawban_engine::ports::fakes::Fakes;
+use clawban_engine::ports::fakes::{FakeLookups, Fakes, Quiet};
+use clawban_engine::services::{self, Config, Services};
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -80,22 +82,40 @@ pub(crate) struct Rig {
     pub router: Router,
     pub log: Arc<Log>,
     pub window: Arc<Opened>,
+    // Stopped before its folder goes.
+    services: Option<Services>,
     _dir: TempDir,
 }
 
 impl Rig {
     pub(crate) fn new() -> Self {
-        Self::on(demo::empty)
+        Self::on(demo::empty, &Fakes::at(demo::NOW))
+    }
+
+    /// With this in T3, Rex and Linear.
+    pub(crate) fn beside(lookups: FakeLookups) -> Self {
+        let mut fakes = Fakes::at(demo::NOW);
+        fakes.lookups = Arc::new(lookups);
+        Self::on(demo::empty, &fakes)
+    }
+
+    /// With services in a dry run, beside `world`.
+    pub(crate) fn dry_run(world: Quiet) -> Self {
+        let mut fakes = Fakes::at(demo::NOW);
+        fakes.outside = Some(Arc::new(world));
+        let mut rig = Self::on(demo::empty, &fakes);
+        rig.services = Some(services::start(&rig.engine, Config::default()).unwrap());
+        rig
     }
 
     /// With the demo's boards.
     pub(crate) fn demo() -> Self {
-        Self::on(demo::open)
+        Self::on(demo::open, &Fakes::at(demo::NOW))
     }
 
-    fn on(open: impl Fn(&std::path::Path, &Fakes) -> Result<Engine, demo::DemoError>) -> Self {
+    fn on(open: impl Fn(&Path, &Fakes) -> Result<Engine, demo::DemoError>, fakes: &Fakes) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let engine = open(dir.path(), &Fakes::at(demo::NOW)).unwrap();
+        let engine = open(dir.path(), fakes).unwrap();
         let (log, window) = (Arc::new(Log::default()), Arc::new(Opened::default()));
         let wiring = Wiring {
             audit: log.clone(),
@@ -107,6 +127,7 @@ impl Rig {
             engine,
             log,
             window,
+            services: None,
             _dir: dir,
         }
     }

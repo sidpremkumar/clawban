@@ -5,7 +5,6 @@ use clawban_domain::board::workspace::RexWorkspace;
 use clawban_kit::composer::Attachment;
 use rune::TextEdit;
 
-use super::sources::demo;
 use super::state::{Added, NewSession, Picker, Projects};
 use crate::screens::Scene;
 use crate::shell::route::{About, Route, Sheet};
@@ -99,7 +98,6 @@ fn rex(app: &mut AppState) {
         new.runtime = RuntimeKind::Rex;
         new.rex = Some(RexWorkspace::new("/demo/trailhead"));
         new.rex_model = TextEdit::new("not a model");
-        new.providers = demo().providers;
         new.draft.set(ASK);
     });
 }

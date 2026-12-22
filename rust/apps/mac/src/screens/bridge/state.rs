@@ -2,7 +2,8 @@
 
 use std::collections::HashMap;
 
-use clawban_domain::bridge::{Item, ItemId, Step, by_board, resolved_selection, step};
+use clawban_domain::board::Board;
+use clawban_domain::bridge::{Item, ItemId, ItemKey, Step, by_board, resolved_selection, step};
 use clawban_domain::ids::ThreadId;
 use clawban_kit::chat::ChatState;
 use rune::{TextEdit, Tx};
@@ -46,7 +47,7 @@ impl AppState {
         display_order(items.unwrap_or_default(), self.ui().bridge.group_by_board)
     }
 
-    pub(super) fn bridge(&self) -> Option<&Bridge> {
+    pub fn bridge(&self) -> Option<&Bridge> {
         self.screens.get()
     }
 
@@ -64,13 +65,22 @@ impl AppState {
     /// Keeps the selection on something that is there, and forgets the forms of what is gone.
     pub(super) fn settle_bridge(&mut self) {
         let items = self.bridge_items();
+        let view = self.view();
+        // The inbox has the same forms, also for what the Bridge doesn't list.
+        let is_in_inbox = |id: &ItemId| {
+            let board = view.as_ref().and_then(|view| view.board(id.board_id));
+            let mut open = board.into_iter().flat_map(Board::open_inbox);
+            matches!(&id.key, ItemKey::Inbox(item) if open.any(|each| each.id == *item))
+        };
         let Some(bridge) = self.bridge_mut() else {
             return;
         };
         bridge.picked = resolved_selection(bridge.picked.as_ref(), &bridge.order, &items);
         bridge.order = items.iter().map(Item::id).collect();
         let order = &bridge.order;
-        bridge.answers.retain(|id, _| order.contains(id));
+        bridge
+            .answers
+            .retain(|id, _| order.contains(id) || is_in_inbox(id));
     }
 
     pub(super) fn pick_item(&mut self, id: ItemId) {

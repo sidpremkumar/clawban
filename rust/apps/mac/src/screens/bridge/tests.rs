@@ -477,3 +477,45 @@ fn a_key_event_is_taken_once() {
     rig.frames();
     assert_ne!(rig.app().main_route(), Some(Route::Bridge));
 }
+
+#[test]
+fn a_typed_reply_is_kept_while_its_item_is_open_and_forgotten_once_it_is_not() {
+    use clawban_domain::bridge::{ItemId, ItemKey};
+    use clawban_domain::ids::InboxItemId;
+    use clawban_domain::inbox::InboxKind;
+    use clawban_domain::inbox::messages::Responder;
+    use clawban_engine::command::InboxCommand;
+
+    let mut rig = Rig::new();
+    let view = rig.app().view().unwrap();
+    let boards = view.boards();
+    let board = boards.iter().find(|b| b.captain.is_some()).unwrap().id;
+    // The Bridge doesn't list what only tells something; the inbox does, with the same form.
+    let told = InboxItem::new(
+        InboxItemId::new("ib-0000f1"),
+        InboxKind::Fyi,
+        "The build is green",
+        "",
+        rig.app().now(),
+    );
+    let item = told.id.clone();
+    let key = ItemKey::Inbox(item.clone());
+    let id = ItemId {
+        board_id: board,
+        key,
+    };
+    rig.update(|app, tx| {
+        let item = Box::new(told);
+        app.apply(InboxCommand::Add { board, item }, tx);
+        app.typed_mut(&id).typed.text = "Thanks".to_owned();
+        app.settle_bridge();
+    });
+    let typed = |rig: &Rig| rig.app().answer_to(&id).map(|a| a.typed.text.clone());
+    assert_eq!(typed(&rig).as_deref(), Some("Thanks"));
+    rig.update(|app, tx| {
+        let by = Responder::User;
+        app.apply(InboxCommand::Dismiss { board, item, by }, tx);
+        app.settle_bridge();
+    });
+    assert_eq!(typed(&rig), None);
+}

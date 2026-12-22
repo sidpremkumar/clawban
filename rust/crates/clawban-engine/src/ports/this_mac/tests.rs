@@ -1,12 +1,14 @@
 //! The clients are made here and asked nothing: no test in this file starts a program or reads the user's files.
 
 use clawban_domain::agent_runtime::RexCli;
-use clawban_domain::ids::BoardId;
+use clawban_domain::ids::{AgentId, BoardId, CardId};
 use clawban_integrations::github::labels::{LabelError, LabelSource};
 use clawban_integrations::http::images::ImageError;
 use clawban_integrations::http::{HttpError, Request, Response};
 use clawban_integrations::rex::audit::Entry;
 use clawban_integrations::rex::runtime::{PaneRole, PaneTokens, TokenOwner};
+use clawban_integrations::t3::db::sample::{Layout, SampleHome};
+use clawban_integrations::t3::requests::Form;
 use clawban_store::lock::LockedRoot;
 use clawban_store::secrets::SecretFile;
 use clawban_store::seed::Seed;
@@ -14,7 +16,7 @@ use clawban_store::store::Store;
 use tempfile::TempDir;
 
 use super::*;
-use crate::command::SettingsCommand;
+use crate::command::{BoardCommand, BoardDraft, ColumnsDraft, SettingsCommand};
 use crate::outbound::fakes::FakeApp;
 use crate::ports::fakes::{FakeSecrets, Fakes};
 use crate::ports::{Lookups, PictureError, Ports};
@@ -88,6 +90,56 @@ fn tokens_for_t3_and_for_a_pane_are_still_good_after_a_restart() {
     );
     let block = "block:1".into();
     assert_eq!(tokens.whose(&pane), Bearer::Pane { owner, block });
+}
+
+#[test]
+fn deleting_a_board_ends_the_tokens_of_everybody_on_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let launched = launch(&dir, 1);
+    let engine = &launched.engine;
+    let board = |name: &str| {
+        let draft = BoardDraft {
+            name: name.to_owned(),
+            columns: ColumnsDraft::Personal,
+            fields: vec![],
+        };
+        let made = engine.apply(BoardCommand::Create(Box::new(draft)));
+        made.unwrap().made.board().unwrap()
+    };
+    let (gone, kept) = (board("Gone"), board("Kept"));
+    let tokens = engine.tokens().unwrap();
+    let issue = |board, role, card, agent: &str| {
+        let agent = AgentId::new(agent);
+        let owner = TokenOwner {
+            role,
+            board,
+            card,
+            agent: agent.clone(),
+        };
+        let file = tokens.issue(&owner).unwrap();
+        let block = format!("block:{agent}");
+        tokens.activate(&agent, &block.as_str().into()).unwrap();
+        let token = std::fs::read_to_string(&file).unwrap();
+        (file, token)
+    };
+    let card = Some(CardId::from_bytes([2; 16]));
+    let ended = [
+        issue(gone, PaneRole::Captain, None, "cb_1"),
+        issue(gone, PaneRole::Minion, None, "cb_2"),
+        issue(gone, PaneRole::Card, card, "cb_3"),
+    ];
+    let (_, other) = issue(kept, PaneRole::Captain, None, "cb_4");
+
+    let refused = [BoardCommand::Delete(gone), BoardCommand::Delete(gone)];
+    assert!(engine.apply_all(refused.map(Into::into)).is_err());
+    assert!(matches!(tokens.whose(&ended[0].1), Bearer::Pane { .. }));
+
+    engine.apply(BoardCommand::Delete(gone)).unwrap();
+    for (file, token) in &ended {
+        assert_eq!(tokens.whose(token), Bearer::Nobody);
+        assert!(!file.exists());
+    }
+    assert!(matches!(tokens.whose(&other), Bearer::Pane { .. }));
 }
 
 #[test]
@@ -246,4 +298,46 @@ fn a_picture_is_only_asked_for_by_a_live_app_and_never_on_this_machine_or_its_ne
         let refused = matches!(refused, Err(PictureError::Image(ImageError::Download(_))));
         assert!(refused, "{address}");
     }
+}
+
+#[test]
+fn transcripts_are_read_with_the_one_set_of_clients_and_without_the_users_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = launch(&dir, 1).mac;
+    let t3 = mac.t3_transcripts().unwrap();
+    assert!(Arc::ptr_eq(&t3.database, &mac.t3.database));
+    let rex = mac.rex_transcripts().unwrap();
+    assert!(Arc::ptr_eq(&rex.telemetry, &mac.telemetry));
+
+    let key = "lin_api_not_a_real_key";
+    let value = Redacted::new(key.to_owned());
+    let secrets = &mac.parts.secrets;
+    secrets.save(SecretKey::LinearApiKey, Some(&value)).unwrap();
+    for redactor in [&t3.redactor, &rex.redactor] {
+        let read = redactor.redact(&format!("export KEY={key}"));
+        assert!(!read.contains(key), "{read}");
+    }
+}
+
+#[test]
+fn what_a_thread_asks_is_read_without_the_users_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let sample = SampleHome::build(Layout::Current).unwrap();
+    let mut mac = launch(&dir, 1).mac;
+    let clock = mac.parts.clock.clone();
+    let database = Arc::new(Database::new(sample.database(), clock));
+    Arc::get_mut(&mut mac).unwrap().t3.database = database;
+    let prompt = || {
+        let request = mac.requests(&"thread-cleanup".into()).unwrap().remove(0);
+        let Form::Approval(approval) = request.form else {
+            panic!("{request:?}")
+        };
+        (request.title, approval.prompt)
+    };
+    assert!(prompt().1.contains("old-photos"));
+    let key = Redacted::new("old-photos".to_owned());
+    let secrets = &mac.parts.secrets;
+    secrets.save(SecretKey::LinearApiKey, Some(&key)).unwrap();
+    let masked = "rm -rf build/[REDACTED]".to_owned();
+    assert_eq!(prompt(), (format!("Approve: {masked}"), masked));
 }

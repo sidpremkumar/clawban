@@ -239,7 +239,12 @@ fn empty_query_lists_in_flight_first_then_recent() {
     w.add("Older", settled(-3600));
     w.add("Running", |c| edit(c, |a| a.status = AgentStatus::Running));
     w.add("Newer", settled(-60));
-    w.add("Asking", |c| edit(c, |a| a.status = AgentStatus::Waiting));
+    w.add("Asking", |c| {
+        edit(c, |a| {
+            a.status = AgentStatus::Waiting;
+            a.pending_request_count = 1;
+        })
+    });
     w.add("Plain card", |c| c.agent = None);
     let on = w.boards[0].with(&[]);
     let in_flight = AgentGroup::ALL
