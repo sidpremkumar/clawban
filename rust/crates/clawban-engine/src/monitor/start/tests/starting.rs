@@ -166,6 +166,7 @@ fn an_agent_gets_the_given_model_or_the_boards() {
     watch.monitor.start_agent(one, &usual()).unwrap();
     let given = StartOptions {
         model: Some(model("given")),
+        options: vec![("effort".to_owned(), "high".to_owned())],
         ..usual()
     };
     watch.monitor.start_agent(two, &given).unwrap();
@@ -175,6 +176,11 @@ fn an_agent_gets_the_given_model_or_the_boards() {
         StartIn::Rex { .. } => panic!("it starts in T3"),
     });
     assert_eq!(models.collect::<Vec<_>>(), ["boards", "given"]);
+    let options = starts.iter().map(|start| match &start.start_in {
+        StartIn::T3 { options, .. } => options.clone(),
+        StartIn::Rex { .. } => panic!("it starts in T3"),
+    });
+    assert_eq!(options.collect::<Vec<_>>(), [vec![], given.options]);
 }
 
 #[test]

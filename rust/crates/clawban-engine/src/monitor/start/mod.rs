@@ -49,6 +49,8 @@ pub struct StartOptions {
     /// Takes the place of the prompt made from the card.
     pub prompt: Option<String>,
     pub model: Option<ThreadModel>,
+    /// Set on the model of a thread in T3, by id: `("effort", "high")`.
+    pub options: Vec<(String, String)>,
     pub rex: Option<RexCliChoice>,
     /// Start even though the card's agent is still at work.
     pub replaces_running: bool,
@@ -271,6 +273,7 @@ impl Monitor {
                 let start_in = StartIn::T3 {
                     project: t3.project_id.clone(),
                     model: options.model.clone().or_else(usual),
+                    options: options.options.clone(),
                 };
                 (
                     start_in,
