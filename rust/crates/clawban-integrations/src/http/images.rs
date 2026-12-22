@@ -4,11 +4,13 @@
 
 use std::time::Duration;
 
+use clawban_domain::board::icon::{self, ImageKind};
+
 use super::HttpError;
 use super::guarded::{GuardError, GuardedClient, Limits};
 
 /// The largest board icon, downloaded or picked from disk.
-pub const MAX_ICON_BYTES: u64 = 5 * 1024 * 1024;
+pub const MAX_ICON_BYTES: u64 = icon::MAX_BYTES as u64;
 
 const ICON: Limits = Limits {
     max_bytes: MAX_ICON_BYTES,
@@ -25,56 +27,10 @@ const PR_IMAGE: Limits = Limits {
     content_type: "image/",
 };
 
-/// A picture's file format.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ImageFormat {
-    Png,
-    Jpeg,
-    Gif,
-    WebP,
-}
-
-impl ImageFormat {
-    /// The format `bytes` start like.
-    pub fn sniff(bytes: &[u8]) -> Option<Self> {
-        match bytes {
-            [0x89, b'P', b'N', b'G', ..] => Some(Self::Png),
-            [0xFF, 0xD8, 0xFF, ..] => Some(Self::Jpeg),
-            [b'G', b'I', b'F', b'8', ..] => Some(Self::Gif),
-            [
-                b'R',
-                b'I',
-                b'F',
-                b'F',
-                _,
-                _,
-                _,
-                _,
-                b'W',
-                b'E',
-                b'B',
-                b'P',
-                ..,
-            ] => Some(Self::WebP),
-            _ => None,
-        }
-    }
-
-    /// The file extension it is saved with.
-    pub const fn extension(self) -> &'static str {
-        match self {
-            Self::Png => "png",
-            Self::Jpeg => "jpg",
-            Self::Gif => "gif",
-            Self::WebP => "webp",
-        }
-    }
-}
-
 /// A picture that passed the checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
-    pub format: ImageFormat,
+    pub format: ImageKind,
     pub bytes: Vec<u8>,
 }
 
@@ -100,7 +56,7 @@ impl Image {
         if bytes.len() as u64 > limit {
             return Err(ImageError::TooLarge { limit });
         }
-        let format = ImageFormat::sniff(&bytes).ok_or(ImageError::NotAnImage)?;
+        let format = ImageKind::sniff(&bytes).ok_or(ImageError::NotAnImage)?;
         Ok(Self { format, bytes })
     }
 }

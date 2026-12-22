@@ -3,7 +3,7 @@
 /// Largest image taken as an icon.
 pub const MAX_BYTES: usize = 5 * 1024 * 1024;
 
-/// The kinds of image an icon can be.
+/// The kinds of image an icon can be, and a picture from the web.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageKind {
     Png,
@@ -32,10 +32,15 @@ impl ImageKind {
         if image.len() > MAX_BYTES {
             return Err(IconError::TooLarge);
         }
+        Self::sniff(image).ok_or(IconError::UnknownKind)
+    }
+
+    /// The kind `image` starts like, whatever its size.
+    pub fn sniff(image: &[u8]) -> Option<Self> {
         match image {
-            [0x89, b'P', b'N', b'G', ..] => Ok(Self::Png),
-            [0xFF, 0xD8, 0xFF, ..] => Ok(Self::Jpeg),
-            [b'G', b'I', b'F', b'8', ..] => Ok(Self::Gif),
+            [0x89, b'P', b'N', b'G', ..] => Some(Self::Png),
+            [0xFF, 0xD8, 0xFF, ..] => Some(Self::Jpeg),
+            [b'G', b'I', b'F', b'8', ..] => Some(Self::Gif),
             [
                 b'R',
                 b'I',
@@ -50,8 +55,8 @@ impl ImageKind {
                 b'B',
                 b'P',
                 ..,
-            ] => Ok(Self::WebP),
-            _ => Err(IconError::UnknownKind),
+            ] => Some(Self::WebP),
+            _ => None,
         }
     }
 

@@ -1,14 +1,14 @@
 //! Measures the context of a coordinator in a Rex pane. Claude Code counts its tokens in the transcript it writes; for
 //! the other agents they are estimated from the text since the context was last compacted.
 
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use clawban_domain::time::Timestamp;
 use clawban_integrations::rex::telemetry::{HookSnapshot, HookState};
-use clawban_integrations::rex::transcript::project_folder_name;
+use clawban_integrations::rex::transcript::open_confined;
 use serde::Deserialize;
 
 use super::pressure::{ContextHealth, limit_of};
@@ -59,7 +59,8 @@ impl RexMeter {
     pub fn measure(&mut self, request: &Request<'_>) -> Option<ContextHealth> {
         let path = request.hook?.transcript_path.as_deref()?;
         let path = Path::new(path);
-        let mut file = open_confined(path, request.workspace, request.projects)?;
+        // The hook's state file names it, and any program can write that.
+        let mut file = File::from(open_confined(path, request.workspace, request.projects)?);
         let found = file.metadata().ok()?;
         let hook = request.hook.map(|hook| (hook.state, hook.updated_at));
         let now = LastRead {
@@ -109,29 +110,6 @@ fn hook_ended_a_turn(
         HookState::Completed | HookState::Waiting | HookState::Failed
     );
     is_at_rest && (before == HookState::Running || at > since)
-}
-
-/// Opens the transcript at `path` if it is a plain file in the project folder of `workspace`. The hook's state file
-/// names it, and any program can write that, so a link or a path elsewhere is refused.
-fn open_confined(path: &Path, workspace: &Path, projects: &Path) -> Option<File> {
-    let projects = projects.canonicalize().ok()?;
-    let folder = projects.join(project_folder_name(workspace));
-    let resolves_inside = |file: &File| {
-        let real = path.canonicalize().ok()?;
-        let relative = real.strip_prefix(&folder).ok()?;
-        let named = path.ends_with(Path::new(folder.file_name()?).join(relative));
-        let on_disk = fs::symlink_metadata(&real).ok()?;
-        let opened = file.metadata().ok()?;
-        let is_same = (on_disk.dev(), on_disk.ino()) == (opened.dev(), opened.ino());
-        (named && is_same && opened.is_file()).then_some(())
-    };
-    // Before it is opened, since opening a pipe waits for its other end.
-    if !fs::symlink_metadata(path).ok()?.is_file() {
-        return None;
-    }
-    let file = File::open(path).ok()?;
-    resolves_inside(&file)?;
-    Some(file)
 }
 
 /// The whole lines in the last part of the file.

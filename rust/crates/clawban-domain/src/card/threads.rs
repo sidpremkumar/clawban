@@ -292,7 +292,7 @@ pub fn candidates<'t>(
 mod tests {
     use super::*;
     use crate::board::fixtures::{
-        T0, after, board_id, captain, card_in, card_with, column as new_column, edit,
+        T0, after, board_id, captain, card_in, card_with, column as new_column, edit, minion,
         personal_board, pr, project_board,
     };
     use crate::pr::PrState;
@@ -371,6 +371,7 @@ mod tests {
             Some("abc-1")
         );
         assert_eq!(named("  abc-1\n").as_deref(), Some("abc-1"));
+        assert_eq!(named("mcp:abc-1").as_deref(), Some("mcp:abc-1"));
         assert_eq!(named("   "), None);
     }
 
@@ -378,9 +379,13 @@ mod tests {
     fn rows_hide_captains_and_sub_threads_and_mark_threads_on_cards() {
         let mut board = project_board("Trailhead");
         board.captain = captain("mate-1");
+        board.minion = minion("minion-1");
         let taken = card_with(&board, "mcp:taken-1", AgentStatus::Idle);
         let mut going = card_with(&board, "freed-1", AgentStatus::Idle);
         going.pending_archive = true;
+        // Rex's ids are its own, even when one is spelled like a thread's.
+        let mut rex = card_with(&board, "free-1", AgentStatus::Idle);
+        edit(&mut rex, |a| a.runtime = Some(RuntimeKind::Rex));
         let project = T3Project {
             id: "proj-1".into(),
             title: "Trailhead".to_owned(),
@@ -389,6 +394,7 @@ mod tests {
         let threads = [
             titled("taken-1", "Fix login", 10),
             titled("mcp:mate-1", "Fix login", 50),
+            titled("minion-1", "Fix login", 60),
             titled("free-1", "Fix login", 30),
             ThreadSummary {
                 parent: Some("free-1".into()),
@@ -401,7 +407,7 @@ mod tests {
             },
         ];
         let id = taken.id;
-        let claims = claims(&[board], &[taken, going]);
+        let claims = claims(&[board], &[taken, going, rex]);
         let rows = rows(&threads, &[project], &claims);
         let ids: Vec<_> = rows.iter().map(|r| r.thread.id.as_str()).collect();
         assert_eq!(ids, ["free-1", "freed-1", "taken-1", "other"]);
@@ -439,6 +445,11 @@ mod tests {
         );
         assert_eq!(role(&with_prs(&[PrState::Closed])), ColumnRole::Todo);
         assert_eq!(role(&thread("a", AgentStatus::Idle, 0)), ColumnRole::Todo);
+        let settled = ThreadSummary {
+            settled: true,
+            ..thread("a", AgentStatus::Running, 0)
+        };
+        assert_eq!(role(&settled), ColumnRole::InProgress, "it still runs");
 
         let personal = personal_board("P");
         let column = with_prs(&[PrState::Open]).column(&personal, None, T0);
@@ -453,6 +464,35 @@ mod tests {
         let stuff = vec![new_column("Stuff", ColumnRole::Backlog)];
         let bare = Board::new(board_id(), "X", stuff, T0);
         assert_eq!(running.column(&bare, None, T0).unwrap().name, "Stuff");
+    }
+
+    #[test]
+    fn the_agent_and_the_notes_of_a_card_come_from_its_thread() {
+        let listed = ThreadSummary {
+            pull_requests: vec![pr(4, Some(PrState::Open))],
+            ..thread("mcp:abc-1", AgentStatus::Completed, 100)
+        };
+        let from = "Imported from T3: https://app.t3.codes/threads/mcp:abc-1";
+        assert_eq!(listed.notes(), from);
+        let agent = listed.agent(T0);
+        assert_eq!(agent.thread_id, listed.id);
+        assert_eq!(agent.title_prefixed, None, "it is never renamed");
+        assert_eq!(agent.launched_by_clawban, Some(false));
+        assert_eq!(agent.thread_title.as_deref(), Some(TITLE));
+        assert_eq!(agent.pull_requests, listed.pull_requests);
+        assert_eq!(
+            (agent.status, agent.started_at),
+            (AgentStatus::Completed, T0)
+        );
+        assert_eq!(agent.updated_at, listed.updated_at);
+
+        let blank = ThreadSummary {
+            title: String::new(),
+            link: None,
+            ..listed
+        };
+        assert_eq!(blank.card_title(), "Untitled T3 session");
+        assert_eq!(blank.notes(), "Imported from T3: thread mcp:abc-1");
     }
 
     #[test]

@@ -86,6 +86,15 @@ fn a_cards_agent_is_named_under_its_mission_by_the_linear_id() {
         Origin::card(&bare, &board, &[]).subtitle(),
         "OVH Migration › Nightly migration of the claim table"
     );
+    let stage = Card {
+        mission_id: Some(mission.id),
+        title: "a".repeat(60),
+        ..bare
+    };
+    assert_eq!(
+        Origin::card(&stage, &board, &[mission]).speaker_label(),
+        format!("🎯 Mission: Debezium claim-check › {}…", "a".repeat(39))
+    );
 }
 
 #[test]
