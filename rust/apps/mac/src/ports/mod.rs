@@ -8,8 +8,7 @@ use std::sync::Arc;
 use clawban_domain::time::SystemClock;
 use clawban_engine::outbound::live::{Permit, ShippedApp};
 use clawban_engine::ports::{
-    AgentCli, CanvasPicture, CanvasRenderer, CliRegistration, CliStatus, DrawnCanvas, Outside,
-    PortError, Ports, ThisMac, ThisMacParts,
+    AgentCli, CliRegistration, CliStatus, Outside, PortError, Ports, ThisMac, ThisMacParts,
 };
 use clawban_engine::tokens::{TokenError, Tokens};
 use clawban_integrations::process::SystemRunner;
@@ -22,6 +21,7 @@ use crate::platform::notify::MacNotifier;
 use crate::platform::opener::MacOpener;
 use crate::platform::sounds::MacSounds;
 use crate::platform::zone::SystemZone;
+use crate::screens::canvases::render::OffScreen;
 
 /// The real ones. Agents are started and written to only with a `permit`. `seed` makes the tokens agents show, so it has to
 /// be random.
@@ -55,7 +55,7 @@ pub fn real(
         sounds: Arc::new(MacSounds),
         opener: Arc::new(MacOpener),
         runtimes: runtimes::guarded(&mac, permit),
-        canvases: Arc::new(LaterStage),
+        canvases: Arc::new(OffScreen::new(mac.clone())),
         clis: Arc::new(LaterStage),
         tokens: Some(tokens),
         lookups: mac.clone(),
@@ -77,12 +77,6 @@ fn build() -> String {
 
 /// What no stage has built yet, saying so.
 struct LaterStage;
-
-impl CanvasRenderer for LaterStage {
-    fn png(&self, _: &CanvasPicture) -> Result<DrawnCanvas, PortError> {
-        Err(PortError("this build can't draw canvases yet".to_owned()))
-    }
-}
 
 impl LaterStage {
     fn no_tools() -> PortError {

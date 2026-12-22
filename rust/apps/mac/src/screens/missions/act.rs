@@ -14,13 +14,11 @@ use clawban_domain::mission::strings::planning::canvas_request;
 use clawban_engine::command::{MissionCommand, Observed, PanelEdit, UiCommand};
 use clawban_engine::engine::Engine;
 use clawban_engine::events::Change;
-use clawban_integrations::linear::urls;
 use clawban_store::settings::ui_state::PanelTab;
 use rune::{PopupAnchor, PopupItem, PopupMenu, Tx};
 
 use super::state::Ask;
 use super::workbench::claw::Crate;
-use crate::shell::open;
 use crate::shell::state::AppState;
 
 /// What the coordinator would have heard, for the notice of a dry run.
@@ -241,14 +239,6 @@ impl AppState {
         for edit in edits {
             self.apply(UiCommand::Panel { board, edit }, tx);
         }
-    }
-
-    /// Opens a page of Linear where the user has its links open.
-    pub fn open_in_linear(&mut self, url: String, tx: &mut Tx) {
-        let has_app = self.outside.has_handler;
-        let target = open::linear_target(&self.settings().links, &has_app);
-        let url = urls::destination(None, &url, target, |_| None, has_app);
-        self.open_link_outside(url, tx);
     }
 
     pub fn ask_to_cancel(&mut self, mission: MissionId) {

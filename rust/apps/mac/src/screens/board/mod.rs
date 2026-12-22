@@ -105,7 +105,12 @@ fn width(app: &AppState, cx: &Cx<AppState>) -> f32 {
 
 fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     let theme = app.theme();
-    let screen = col().key("board-screen").w_full().h_full();
+    // What it had open goes with it: an open popover keeps clicks from the pages.
+    let screen = col()
+        .key("board-screen")
+        .w_full()
+        .h_full()
+        .on_unmount(|app: &mut AppState, _| app.close_popover());
     let (Some(data), Some(own)) = (app.view(), app.board_screen()) else {
         return screen.child(canvas::skeleton(&theme));
     };
@@ -120,18 +125,33 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     };
     let next = next::bar(&data, board, app.seen_here(), Now::of(app), shown);
     let next = next.build(&theme, width(app, cx), events::next_pressed, &mut layer);
+    let has_more = !layer.is_empty();
     let columns = if board.columns.is_empty() {
         canvas::skeleton(&theme)
     } else {
         canvas::view(app, &theme, cx).unwrap_or_else(|| canvas::skeleton(&theme))
     };
+    let shown = own.popover;
+    let popover = shown.and_then(|open| popover(app, &theme, open, own));
+    // The column or the cards it was about are gone, so nothing is left to close.
+    let is_gone = match shown {
+        None => false,
+        Some(Popover::More) => !has_more,
+        Some(_) => popover.is_none(),
+    };
+    let closer = is_gone.then(|| {
+        el().key("popover-gone")
+            .a11y_hidden()
+            .on_mount(|app: &mut AppState, _| app.close_popover())
+    });
     screen
         .child(next)
         .children(banners::view(app, &theme))
         .child(columns)
         .child(on_show(app))
         .children(layer)
-        .children(own.popover.and_then(|open| popover(app, &theme, open, own)))
+        .children(popover)
+        .children(closer)
 }
 
 /// Nothing to see. It is another element for everything the user can look at, so triage hears when that changes.

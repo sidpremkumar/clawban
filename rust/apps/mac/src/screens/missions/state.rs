@@ -117,6 +117,11 @@ impl Missions {
         self.peek = (self.peek != Some(peek)).then_some(peek);
     }
 
+    /// Closes this popover, if it is the one that is open.
+    pub fn close_peek(&mut self, peek: Peek) {
+        self.peek = self.peek.filter(|open| *open != peek);
+    }
+
     /// Forgets the missions that are gone or over.
     pub fn keep(&mut self, open: &HashSet<MissionId>) {
         self.autonomy.retain(|id, _| open.contains(id));

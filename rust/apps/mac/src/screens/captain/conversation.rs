@@ -52,6 +52,7 @@ pub fn view(app: &AppState, theme: &Rc<Theme>, subject: &Subject, room: Room) ->
     let chat = chats.get(subject.thread()).unwrap_or(&empty);
     let width = room.width.min(READABLE);
     let draw = Draw {
+        app,
         theme,
         chats,
         subject,

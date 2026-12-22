@@ -334,16 +334,20 @@ impl AppState {
         chats.chat(thread).heard(read, who);
     }
 
+    /// Tells a chat what its board has now.
+    pub fn relink_chat(&mut self, subject: &Subject) {
+        if let Some((index, canvases)) = surroundings(self, subject.board) {
+            let chat = self.chats_mut().chat(subject.thread());
+            chat.relink(index, canvases);
+        }
+    }
+
     /// The boards changed: names in the chat may lead elsewhere, and a finish may have come while the user looks at it.
     pub fn chats_changed(&mut self, _: &Change, tx: &mut Tx) {
         let open = self.chats().map(|chats| &chats.open[..]);
         let open = open.unwrap_or_default().iter().map(|(on, _)| on.clone());
         for shown in open.collect::<Vec<_>>() {
-            if let Some((index, canvases)) = surroundings(self, shown.board) {
-                self.chats_mut()
-                    .chat(shown.thread())
-                    .relink(index, canvases);
-            }
+            self.relink_chat(&shown);
             self.read_finish(&shown, tx);
         }
     }

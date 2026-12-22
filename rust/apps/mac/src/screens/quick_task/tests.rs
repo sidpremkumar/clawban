@@ -5,6 +5,7 @@ use clawban_domain::board::LinearLink;
 use clawban_domain::card::Card;
 use clawban_engine::command::{BoardCommand, BoardField};
 use clawban_engine::outbound::Act;
+use clawban_engine::ports::Openable;
 use clawban_engine::ports::fakes::FakeLookups;
 use clawban_integrations::t3::models::OptionValue;
 use clawban_store::settings::local_repos::LocalRepo;
@@ -309,6 +310,9 @@ fn attached_files_are_copied_and_go_with_a_closed_sheet() {
     assert_eq!(std::fs::read_to_string(&copy).unwrap(), "snow");
     assert!(has(&rig, "Couldn't attach gone.txt"));
     assert!(sheet(&rig).can_start());
+    rig.update(|app, tx| app.open_attached(0, tx));
+    let expected = Openable::File(copy.clone());
+    assert_eq!(rig.fakes().opener.opened(), [expected]);
 
     rig.click("close-sheet");
     settle(&mut rig);

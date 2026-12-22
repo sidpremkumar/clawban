@@ -138,6 +138,7 @@ pub fn shell(spec: AppSpec<AppState>) -> App<AppState> {
         })
         .on_open_url(open_url)
         .on_window_event(window_events)
+        .on_modifiers(|app, mods, _| app.tell_pages_of_command(mods.cmd))
         .on_quit_request_with_reason(may_quit)
         .on_quit(quit)
 }

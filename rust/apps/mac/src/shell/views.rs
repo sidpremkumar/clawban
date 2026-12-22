@@ -27,13 +27,6 @@ pub fn ring(theme: &Theme, el: El) -> El {
     el.focus_ring(2.0, 1.0, theme.p.accent.color())
 }
 
-/// Closes the sheet that is up.
-pub fn close_sheet() -> Button {
-    Button::secondary("Close")
-        .key("close-sheet")
-        .on_press(|app: &mut AppState, _| app.sheet = None)
-}
-
 /// Light or dark for what macOS draws: menus, the title bar and dialogs.
 pub fn color_scheme(app: &AppState) -> ColorScheme {
     let appearance = &app.settings().appearance;

@@ -276,6 +276,16 @@ fn an_image_named_in_the_text_is_shown_once() {
 }
 
 #[test]
+fn a_pages_id_cannot_leave_the_attachments_folder() {
+    let folder = Path::new(ATTACHMENTS);
+    let page = stored_page(folder, "page-1");
+    assert_eq!(page, Some(folder.join("page-1.html")));
+    for id in ["../../etc/passwd", "a/b", "a.b", ""] {
+        assert_eq!(stored_page(folder, id), None, "{id}");
+    }
+}
+
+#[test]
 fn an_image_id_cannot_leave_the_attachments_folder() {
     let sent = item(
         "u",

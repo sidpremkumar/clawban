@@ -15,7 +15,6 @@ pub mod prs;
 pub mod quick_task;
 pub mod search;
 pub mod settings;
-mod stub;
 pub mod tour;
 pub mod yard;
 
@@ -40,6 +39,7 @@ pub type Tools = fn(&AppState, &Theme, f32) -> Vec<El>;
 pub struct Screen {
     pub route: Route,
     /// The folder's name, which is also the name of its goldens folder and of its first scene.
+    #[cfg_attr(not(test), expect(dead_code, reason = "only the tests look it up"))]
     pub id: &'static str,
     pub title: &'static str,
     /// Adds the screen's own state, if it has any: `|states| states.insert(MyState::default())`.

@@ -18,7 +18,7 @@ use super::json::{self, Document, Object};
 use super::legacy;
 use super::requests::{Form, PendingRequest, Questions, request_kind};
 use crate::rex::redact::Redactor;
-pub use images::{file_marker, image_marker};
+pub use images::{file_marker, image_marker, stored_page};
 
 /// Most characters kept of a tool's output.
 pub const OUTPUT_CAP: usize = 6000;

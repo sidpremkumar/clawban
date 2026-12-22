@@ -4,8 +4,8 @@ use clawban_domain::board::link::DeepLink;
 use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::card::Card;
 use clawban_domain::card::agent::{AgentStatus, RequestKind};
-use clawban_domain::chat::transcript::{Item, ItemKind, ItemStatus, Tool, ToolKind};
-use clawban_domain::ids::{BoardId, ThreadId, TranscriptItemId};
+use clawban_domain::chat::transcript::{Item, ItemKind, ItemStatus, Page, Tool, ToolKind};
+use clawban_domain::ids::{BoardId, CanvasId, ThreadId, TranscriptItemId};
 use clawban_domain::mission::Mission;
 use clawban_engine::query::View;
 use clawban_integrations::t3::command::RequestId;
@@ -92,6 +92,34 @@ impl Script {
             facts,
         }))
     }
+}
+
+/// The page of [`drawn`] that isn't a canvas.
+pub const DRAWN: &str = "demo-page";
+
+/// A chat in which the captain drew `canvas`, and a page in the chat itself.
+pub fn drawn(canvas: &CanvasId) -> Read {
+    let done = ItemStatus::Completed;
+    let mut chat = Script::default();
+    chat.user("How does an export run now? Draw it, please.");
+    let asked = ("{\"title\":\"Trail export plan\"}", "Published version 2");
+    chat.tool(ToolKind::Mcp, "Called clawban_canvas_publish", asked, done);
+    let published = chat.lines[1].item.id.clone();
+    chat.agent("The plan is up to date. Here are the two file formats side by side:");
+    let asked = ("{\"title\":\"GPX and FIT\"}", "Rendered");
+    chat.tool(ToolKind::Mcp, "Called html_render", asked, done);
+    if let ItemKind::Tool(tool) = &mut chat.lines[3].item.kind {
+        tool.page = Some(Page {
+            attachment_id: DRAWN.to_owned(),
+            title: "GPX and FIT".to_owned(),
+            height: 180,
+        });
+    }
+    chat.agent("GPX first: every app reads it.");
+    chat.read(Facts {
+        canvases: [(published, canvas.clone())].into(),
+        ..Facts::default()
+    })
 }
 
 /// What the demo has in this thread.

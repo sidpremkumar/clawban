@@ -17,6 +17,7 @@ pub mod picker;
 mod snapshot;
 #[cfg(test)]
 mod tests;
+mod wheel;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -29,7 +30,8 @@ use serde::de::DeserializeOwned;
 pub use crate::theme::Palette;
 use crate::theme::ThemeColor;
 pub use message::{MessageError, PageEvent, PageMessage, Pick};
-pub use snapshot::{Picture, SnapshotError, SnapshotSize};
+pub use snapshot::{Answers, Asked, Drawing, Picture, SnapshotError, SnapshotSize, draw};
+pub use wheel::Wheel;
 
 use page::{Backdrop, Page};
 
@@ -137,21 +139,61 @@ impl WebView {
 
     /// Shows a canvas: locked down, in the theme's colours, with the runtime and ⌘-click.
     pub fn load_canvas(&self, html: &str, palette: &Palette) {
-        self.inner
-            .page
-            .install_picker(&picker::script(&palette.accent.css()));
+        self.pick_with(Some(palette));
         self.load_html(&canvas_html::document(html, palette), None);
         self.inner.shown.borrow_mut().background = Some(palette.column);
     }
 
+    /// Lets ⌘-click pick a part of the pages loaded from now on, outlined in the palette's accent, or not. A canvas always
+    /// has it.
+    pub fn pick_with(&self, palette: Option<&Palette>) {
+        let script = palette.map(|palette| picker::script(&palette.accent.css()));
+        self.inner.page.set_scripts(script.as_deref());
+    }
+
+    pub fn set_wheel(&self, wheel: Wheel) {
+        self.inner.page.set_wheel(wheel);
+    }
+
+    /// Whether the page lies on a browser's white, as one with only its own styles expects, or shows the window where it
+    /// paints nothing.
+    pub fn set_opaque(&self, opaque: bool) {
+        self.inner.page.set_backdrop(if opaque {
+            Backdrop::Opaque
+        } else {
+            Backdrop::Clear
+        });
+    }
+
+    /// Draws the page this many times its own size.
+    pub fn set_zoom(&self, zoom: f32) {
+        self.inner.page.set_zoom(f64::from(zoom));
+    }
+
+    /// Passes on how tall the page is, in points at a zoom of 1. Ask once it is loaded.
+    pub fn content_height(&self, done: impl FnOnce(f32) + 'static) {
+        const HEIGHT: &str = "Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)";
+        self.evaluate_then::<f32>(HEIGHT, |height| {
+            if let Ok(height) = height
+                && height > 0.0
+            {
+                done(height);
+            }
+        });
+    }
+
     /// Hands the page the live board. While it loads the newest board is kept and handed over once it's ready.
     pub fn push_board(&self, board: &impl Serialize) -> Result<(), WebViewError> {
-        let json = to_json(board)?;
+        self.push_board_json(to_json(board)?);
+        Ok(())
+    }
+
+    /// The same for a board that is JSON already.
+    pub fn push_board_json(&self, json: String) {
         self.inner.shown.borrow_mut().board = Some(json);
         if self.inner.loaded.get() {
             self.inner.hand_over_board();
         }
-        Ok(())
     }
 
     /// Runs a script in the page. A failure is ignored; use [`evaluate_then`](Self::evaluate_then) to hear about it.
@@ -182,15 +224,18 @@ impl WebView {
             Ok(value) => (true, to_json(value)?),
             Err(reason) => (false, to_json(&reason)?),
         };
-        self.evaluate(&format!(
-            "window.__clawbanReply && window.__clawbanReply({id}, {ok}, {json})"
-        ));
+        self.evaluate(&reply_script(id, ok, &json));
         Ok(())
+    }
+
+    /// Answers a [`PageMessage::Query`] with JSON, or with why there is none.
+    pub fn reply_json(&self, id: u32, answer: &Asked) {
+        self.evaluate(&answer_script(id, answer));
     }
 
     /// Tells the page ⌘ went down or up while it didn't have the keyboard, so it can outline what a click would pick.
     pub fn set_command_key(&self, down: bool) {
-        self.evaluate(&format!(
+        self.inner.page.evaluate_in_our_world(&format!(
             "window.__clawbanCommand && window.__clawbanCommand({down})"
         ));
     }
@@ -209,7 +254,13 @@ impl WebView {
             background: shown.background.unwrap_or(ThemeColor::rgb(1.0, 1.0, 1.0)),
             size,
         };
-        snapshot::take(self.inner.page.main(), request, done);
+        // A picture of this page isn't connected to a data source; `draw` is.
+        snapshot::take(
+            self.inner.page.main(),
+            request,
+            Box::new(snapshot::refuse),
+            done,
+        );
     }
 }
 
@@ -235,6 +286,21 @@ impl Inner {
 /// JSON is a subset of JavaScript, so the board goes into the script as it is.
 fn board_script(json: &str) -> String {
     format!("window.__clawbanBoard && window.__clawbanBoard({json})")
+}
+
+fn reply_script(id: u32, ok: bool, json: &str) -> String {
+    format!("window.__clawbanReply && window.__clawbanReply({id}, {ok}, {json})")
+}
+
+fn answer_script(id: u32, answer: &Asked) -> String {
+    match answer {
+        Ok(json) => reply_script(id, true, json),
+        Err(why) => reply_script(
+            id,
+            false,
+            &serde_json::Value::from(why.as_str()).to_string(),
+        ),
+    }
 }
 
 fn to_json(value: &impl Serialize) -> Result<String, WebViewError> {

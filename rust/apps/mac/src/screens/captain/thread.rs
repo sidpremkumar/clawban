@@ -7,7 +7,7 @@ use std::rc::Rc;
 use clawban_domain::card::agent::RequestKind as Asked;
 use clawban_domain::chat::activity::{ActivitySummary, Block, group};
 use clawban_domain::chat::provenance::{Note, NoteKind as From, Provenance};
-use clawban_domain::chat::transcript::{Image, Item, ItemKind, ItemStatus, ToolKind};
+use clawban_domain::chat::transcript::{Image, Item, ItemKind, ItemStatus, Page, ToolKind};
 use clawban_domain::ids::{CanvasId, TranscriptItemId};
 use clawban_kit::chat::{
     self, ChatBlock, ChatImage, ChatItem, MessageText, NoteKind, Speaker, ToolCall,
@@ -98,14 +98,37 @@ pub fn said(item: &Item) -> Option<&str> {
     }
 }
 
+/// What a tool call drew.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drew {
+    pub item: TranscriptItemId,
+    pub canvas: Option<CanvasId>,
+    /// A page of the chat's own.
+    pub page: Option<Page>,
+}
+
+impl Drew {
+    fn of(item: &Item, canvas: Option<&CanvasId>) -> Option<Self> {
+        let page = match &item.kind {
+            ItemKind::Tool(tool) => tool.page.clone(),
+            _ => None,
+        };
+        (page.is_some() || canvas.is_some()).then(|| Self {
+            item: item.id.clone(),
+            canvas: canvas.cloned(),
+            page,
+        })
+    }
+}
+
 /// One row of the chat.
 #[derive(Debug)]
 pub struct Row {
     pub block: ChatBlock,
     /// Another one means it looks different.
     pub version: u64,
-    /// The canvas its tool call drew, which goes under it.
-    pub canvas: Option<CanvasId>,
+    /// What its tool call drew, which goes under it.
+    pub drew: Option<Drew>,
 }
 
 /// The rows on show, and what they were made from.
@@ -151,8 +174,11 @@ impl Rows {
             chat
         };
         for block in group(items, &standalone) {
-            let (block, canvas) = match block {
-                Block::Item(item) => (ChatBlock::Item(read(item)), canvases.get(&item.id).cloned()),
+            let (block, drew) = match block {
+                Block::Item(item) => {
+                    let drew = Drew::of(item, canvases.get(&item.id));
+                    (ChatBlock::Item(read(item)), drew)
+                }
                 Block::Activity(work) => {
                     let summary = summary(&ActivitySummary::of(&work));
                     let items = work.into_iter().map(&mut read).collect();
@@ -160,13 +186,13 @@ impl Rows {
                 }
             };
             let row = match old.remove(block.id()) {
-                Some(row) if row.block == block && row.canvas == canvas => row,
+                Some(row) if row.block == block && row.drew == drew => row,
                 _ => {
                     self.last += 1;
                     Row {
                         block,
                         version: self.last,
-                        canvas,
+                        drew,
                     }
                 }
             };
@@ -377,7 +403,8 @@ mod tests {
         let canvas = HashMap::from([(TranscriptItemId::new("i3"), CanvasId::new("cv-1"))]);
         rows.show(&thread, 0, &canvas, &LinkIndex::default());
         assert_eq!(rows.rows().len(), 4);
-        assert_eq!(rows.rows()[2].canvas, Some(CanvasId::new("cv-1")));
+        let drew = rows.rows()[2].drew.as_ref().unwrap();
+        assert_eq!(drew.canvas, Some(CanvasId::new("cv-1")));
     }
 
     #[test]

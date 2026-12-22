@@ -16,7 +16,7 @@ use rune::{Cx, El, TextEdit, Tx, col, el, row};
 
 use crate::screens::Screen;
 use crate::screens::settings::form;
-use crate::shell::route::{About, Route};
+use crate::shell::route::{About, Route, Sheet};
 use crate::shell::state::AppState;
 
 pub const SCREEN: Screen = Screen {
@@ -50,6 +50,18 @@ fn about(app: &AppState) -> Option<BoardId> {
         About::Board(board) => Some(board),
         _ => None,
     }
+}
+
+/// Opens the sheet for `board` with these in its fields: a canvas that is linked gets another title this way.
+pub fn open(app: &mut AppState, board: BoardId, link: &str, title: &str) {
+    *state(app) = State {
+        link: TextEdit::new(link),
+        title: TextEdit::new(title),
+    };
+    app.sheet = Some(Sheet {
+        route: Route::LinkCanvas,
+        about: About::Board(board),
+    });
 }
 
 fn link(app: &mut AppState, tx: &mut Tx) {

@@ -153,6 +153,7 @@ fn lens_pill(
         |app: &mut AppState, _| app.missions_mut().peek = None,
         layer,
     )
+    .on_unmount(move |app: &mut AppState, _| app.missions_mut().close_peek(peek))
     .w_full()
 }
 
@@ -415,7 +416,7 @@ pub fn digest_chip(
     .child(theme.text(word, TypeRole::Micro, tone.ink))
     .child(theme.styled(short, style, tone.ink));
     let content = || digests(app, theme, mission, (original, effective), tone);
-    Some(popover(
+    let button = popover(
         theme,
         PopoverTrigger {
             key: "plan-digest",
@@ -426,7 +427,8 @@ pub fn digest_chip(
         content,
         |app: &mut AppState, _| app.missions_mut().peek = None,
         layer,
-    ))
+    );
+    Some(button.on_unmount(move |app: &mut AppState, _| app.missions_mut().close_peek(peek)))
 }
 
 fn digests(

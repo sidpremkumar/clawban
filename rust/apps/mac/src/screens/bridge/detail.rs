@@ -9,6 +9,7 @@ use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use super::queue::{item_key, waited};
 use super::{card, forms, requests};
+use crate::screens::canvases::state::Place;
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
@@ -51,7 +52,10 @@ pub fn body(app: &AppState, theme: &Theme, item: &Item, width: f32) -> El {
             ..
         } => forms::question(app, theme, item, (*mission_id, ask.id), *waiting),
         ItemKind::MissionContinue { mission_id, .. } => forms::go_on(app, theme, item, *mission_id),
-        ItemKind::Inbox(inbox) => forms::inbox(app, theme, item, inbox, width),
+        ItemKind::Inbox(inbox) => {
+            let place = Place::Bridge(inbox.id.clone());
+            forms::inbox(app, theme, item, (inbox, place), width)
+        }
         ItemKind::Card { card_id, need, .. } => card::view(app, theme, item, *card_id, need),
     }
 }

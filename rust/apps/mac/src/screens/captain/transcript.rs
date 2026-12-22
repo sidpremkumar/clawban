@@ -21,13 +21,16 @@ use super::chat::{Chat, Fate, Post, Scrolled, Status};
 use super::chats::{self, Chats, FIELD, TRANSCRIPT, region, viewport};
 use super::link_copy;
 use super::subject::Subject;
+use super::thread::Drew;
 use super::window::Sample;
+use crate::screens::canvases::cards;
 use crate::screens::quick_task::files::is_picture;
 use crate::shell::state::AppState;
 use crate::shell::views;
 
 /// What drawing a chat needs, beside the chat.
 pub struct Draw<'a> {
+    pub app: &'a AppState,
     pub theme: &'a Rc<Theme>,
     pub chats: &'a Chats,
     pub subject: &'a Subject,
@@ -177,7 +180,11 @@ fn rows(draw: &Draw<'_>, chat: &Chat) -> El {
             let block = chat_block(&chat_cx(draw, state), &line.block);
             link_copy::on(block, &line.block, draw.subject.thread())
         };
-        memo(format!("chat-{}", line.block.id()), version, build)
+        let block = memo(format!("chat-{}", line.block.id()), version, build);
+        match &line.drew {
+            Some(drew) => with_drawing(draw, block, drew),
+            None => block,
+        }
     });
     let blocks: Vec<El> = blocks.collect();
     col()
@@ -187,6 +194,25 @@ fn rows(draw: &Draw<'_>, chat: &Chat) -> El {
         .gap(12.0)
         .children(earlier)
         .children(blocks)
+}
+
+/// A tool call's row with the page or canvas it drew under it. Those are built each time: a page tells how it is doing.
+fn with_drawing(draw: &Draw<'_>, block: El, drew: &Drew) -> El {
+    let (app, theme) = (draw.app, draw.theme);
+    let at = (draw.subject.thread(), &drew.item);
+    let page = drew
+        .page
+        .as_ref()
+        .map(|page| cards::page(app, theme, at, page));
+    let canvas = drew.canvas.as_ref();
+    let canvas = canvas.map(|id| cards::canvas(app, theme, draw.subject.board, at, id));
+    col()
+        .key(format!("drew-{}", drew.item))
+        .w_full()
+        .gap(8.0)
+        .child(block)
+        .children(page)
+        .children(canvas)
 }
 
 /// T3's queue, then what was sent that T3 doesn't show yet.

@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use clawban_engine::ports::Openable;
 use clawban_integrations::rex::private_files::{self, private_folder};
 use clawban_integrations::t3::transcript::{file_marker, image_marker};
 use clawban_kit::composer::Attachment;
@@ -142,10 +143,10 @@ impl AppState {
 
     pub(super) fn open_attached(&mut self, at: usize, tx: &mut Tx) {
         let file = self.new_session().and_then(|new| new.files.get(at));
-        let Some(url) = file.and_then(|file| url::Url::from_file_path(&file.path).ok()) else {
+        let Some(path) = file.map(|file| file.path.clone()) else {
             return;
         };
-        self.open_text_link(url.as_str(), tx);
+        self.open_on_mac(&Openable::File(path), tx);
     }
 
     pub(super) fn remove_attached(&mut self, at: usize, tx: &mut Tx) {

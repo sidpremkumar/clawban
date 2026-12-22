@@ -616,7 +616,7 @@ impl AppState {
             Pick::Run(command) => self.run(command, tx),
             Pick::OpenPr(url) => self.open_pull_request_by_settings(&url, tx),
             Pick::Copy(text) => tx.copy(text),
-            Pick::OpenUrl(url) => self.open_link_outside(url, tx),
+            Pick::OpenUrl(url) => self.open_link_outside(&url, tx),
             Pick::Reveal(path) => self.open_on_mac(&Openable::Reveal(path.into()), tx),
             Pick::Color(column) => self.pick_color(column),
             Pick::Shift(column, index) => self.shift_column(column, index, tx),

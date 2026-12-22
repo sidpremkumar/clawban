@@ -3,8 +3,9 @@
 use clawban_domain::board::Board;
 use clawban_domain::card::Card;
 use clawban_domain::card::agent::RequestKind;
-use clawban_domain::ids::ThreadId;
+use clawban_domain::ids::{CanvasId, ThreadId};
 use clawban_engine::command::{PanelEdit, UiCommand};
+use clawban_engine::query::Loadable;
 use clawban_integrations::t3::command::RunId;
 use clawban_integrations::t3::db::queue::{Queue, QueuedRun};
 use clawban_integrations::t3::transcript::RunState;
@@ -15,6 +16,7 @@ use super::chats::message_notice;
 use super::demo;
 use super::recovery::{Role, notice};
 use super::source::Read;
+use super::subject;
 use crate::screens::{Scene, missions};
 use crate::shell::state::AppState;
 
@@ -116,6 +118,21 @@ impl AppState {
             self.chats_mut().chat(thread).heard(read, "agent");
         }
     }
+}
+
+/// The captain's chat in which it drew `canvas`, and a page of its own.
+pub fn with_pages(app: &mut AppState, canvas: &CanvasId) -> Option<ThreadId> {
+    let thread = captain(app)?;
+    let page = "<h3>GPX and FIT</h3><table><tr><th>Format</th><th>Read by</th></tr><tr><td>GPX</td><td>every app</td>\
+                </tr><tr><td>FIT</td><td>watches</td></tr></table>";
+    let pages = &mut app.canvases_mut().pages;
+    pages.insert(demo::DRAWN.to_owned(), Loadable::Ready(page.into()));
+    app.chats_mut()
+        .chat(&thread)
+        .heard(demo::drawn(canvas), "captain");
+    let subject = subject::on_show(app)?;
+    app.relink_chat(&subject);
+    Some(thread)
 }
 
 fn with(app: &mut AppState, change: impl FnOnce(&mut Chat)) {

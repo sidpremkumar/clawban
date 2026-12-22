@@ -2,6 +2,7 @@
 
 use clawban_domain::card::agent::RequestKind;
 use clawban_domain::ids::ColumnId;
+use clawban_domain::pr::list::PrFilter;
 use clawban_engine::command::CanvasCommand;
 use clawban_engine::ports::Openable;
 use clawban_integrations::t3::requests::{Form, PendingRequest};
@@ -11,6 +12,8 @@ use clawban_kit::ui::DryRunNotice;
 
 use super::events;
 use super::menus::{self, Menu, Pick};
+use super::state::Popover;
+use crate::screens::bridge::tests::settle;
 use crate::screens::settings::testing::rig_at;
 use crate::shell::command::Command;
 use crate::shell::route::{About, ImportSource, Route};
@@ -179,4 +182,36 @@ fn a_linked_canvas_opens_in_the_browser_from_the_bar() {
     for words in ["Trail status", "Link Canvas…", "Copy Link", "Unlink"] {
         assert!(titles(&menu).contains(words), "{words}");
     }
+}
+
+/// An open one keeps clicks from the canvases, so none may outlive what it is about.
+#[test]
+fn a_popover_is_closed_with_its_board_and_with_what_it_is_about() {
+    let mut rig = Rig::new();
+    let board = rig.board("Trailhead");
+    rig.run(Command::OpenBoard(board));
+    settle(&mut rig);
+    let open = |rig: &mut Rig, popover| {
+        rig.update(|app, _| app.board_screen_mut().unwrap().popover = Some(popover));
+        settle(rig);
+    };
+    let shown = |rig: &Rig| rig.app().board_screen().unwrap().popover;
+    let pulls = Popover::Pulls(PrFilter::Open);
+    for away in [Command::ToggleShippingYard, Command::ToggleBridge] {
+        open(&mut rig, pulls);
+        assert_eq!(shown(&rig), Some(pulls));
+        rig.run(away.clone());
+        settle(&mut rig);
+        assert_eq!(shown(&rig), None, "{away:?}");
+        rig.run(away);
+        settle(&mut rig);
+    }
+    // Its column was deleted meanwhile.
+    open(&mut rig, Popover::Color(ColumnId::from_bytes([1; 16])));
+    assert_eq!(shown(&rig), None);
+    // No card waits here, so there is no list of the others.
+    let chores = rig.board("Chores");
+    rig.run(Command::OpenBoard(chores));
+    open(&mut rig, Popover::More);
+    assert_eq!(shown(&rig), None);
 }

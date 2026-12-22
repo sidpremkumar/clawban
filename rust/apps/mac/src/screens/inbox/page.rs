@@ -12,6 +12,7 @@ use rune::{El, Icon, ScrollSpec, Tx, col, el, row};
 
 use super::counts::{Items, RESOLVED_ON_PAGE};
 use crate::screens::bridge::{forms, requests};
+use crate::screens::canvases::state::Place;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -55,7 +56,8 @@ impl Shown<'_> {
     pub fn rows(&self, app: &AppState, theme: &Theme, items: &[&InboxItem], width: f32) -> Vec<El> {
         let rows = items.iter().map(|inbox| {
             let item = self.item(ItemKind::Inbox((*inbox).clone()));
-            let row = forms::inbox(app, theme, &item, inbox, width);
+            let place = Place::Inbox(inbox.id.clone());
+            let row = forms::inbox(app, theme, &item, (inbox, place), width);
             let row = row.key(format!("item-{}", inbox.id));
             let is_quiet = inbox.is_held() || self.board.is_pending_captain_review(inbox);
             if is_quiet { row.opacity(0.6) } else { row }
