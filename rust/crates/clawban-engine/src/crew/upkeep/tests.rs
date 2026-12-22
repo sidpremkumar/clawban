@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use clawban_domain::agent_runtime::RuntimeError;
 use clawban_domain::chat::transcript::{Item, ItemKind, ItemStatus, Tool, ToolKind};
 use clawban_domain::coordinator::MissionMate;
@@ -353,6 +355,26 @@ fn a_dry_run_changes_nobody_and_writes_each_thing_down_once() {
     assert_eq!(count(|act| matches!(act, Act::Send { .. })), 2);
     assert_eq!(crew.version(crew.a), None);
     assert!(!file.exists());
+}
+
+#[test]
+fn what_was_tried_with_a_coordinator_goes_with_its_board() {
+    let mut crew = Crew::new();
+    crew.watch.eyes.titled("a-captain", "Coordinator");
+    let mut tools = crew.watch.tools.clone();
+    tools.out = Outbound::dry_run(crew.watch.engine.ports().clock.clone());
+    let file = restarts::path(&crew.watch.root());
+    crew.upkeep = Upkeep::new(tools, "100", file);
+    crew.fails("a-captain", crew.now());
+    crew.check();
+    let known = || {
+        let desk = crew.upkeep.desk();
+        [&desk.titles, &desk.updates, &desk.restarts].map(HashMap::len)
+    };
+    assert_eq!(known(), [1, 2, 2]);
+    crew.watch.run(BoardCommand::Delete(crew.a));
+    crew.check();
+    assert_eq!(known(), [0; 3]);
 }
 
 // MateUpdatesTests

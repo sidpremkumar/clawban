@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 
 use clawban_domain::board::Board;
-use clawban_domain::bridge::{Item, ItemId, ItemKey, Step, by_board, resolved_selection, step};
+use clawban_domain::bridge::{
+    Item, ItemId, ItemKey, Step, WaitingAgent, by_board, resolved_selection, step,
+};
 use clawban_domain::ids::ThreadId;
 use clawban_kit::chat::ChatState;
 use rune::{TextEdit, Tx};
@@ -102,6 +104,12 @@ impl AppState {
         let Some(bridge) = self.bridge_mut() else {
             return;
         };
+        if !bridge.requests.is_empty() {
+            let cards = view.iter().flat_map(|view| view.cards_with_agents());
+            let asking: Vec<_> = cards.filter_map(WaitingAgent::of).collect();
+            let still_asks = |thread: &ThreadId| asking.iter().any(|a| a.thread_id == *thread);
+            bridge.requests.retain(|thread, _| still_asks(thread));
+        }
         bridge.picked = resolved_selection(bridge.picked.as_ref(), &bridge.order, &items);
         bridge.order = items.iter().map(Item::id).collect();
         let order = &bridge.order;

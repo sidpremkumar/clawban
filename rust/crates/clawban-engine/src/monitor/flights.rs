@@ -133,6 +133,20 @@ impl Flights {
         log.last_look = None;
     }
 
+    /// The cards that were looked at.
+    pub fn cards(&self) -> Vec<CardId> {
+        self.state().logs.keys().copied().collect()
+    }
+
+    /// These cards are gone. One that is being looked at stays until that is over.
+    pub fn drop_landed(&self, cards: &HashSet<CardId>) {
+        let is_over = |log: &Log| log.flight == Flight::Landed;
+        let mut state = self.state();
+        state
+            .logs
+            .retain(|card, log| !(cards.contains(card) && is_over(log)));
+    }
+
     pub fn unsettle(&self, card: CardId) -> Unsettling<'_> {
         self.state().unsettling.insert(card);
         Unsettling {

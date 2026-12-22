@@ -221,6 +221,7 @@ impl Errands {
 
     /// Looks whether a mission that is being built or checked owes its coordinator a message.
     pub fn poll_builds(&self, monitor: &Monitor) {
+        self.tidy();
         let view = self.tools.engine.view();
         for board in view.workspace().boards.iter().filter(|b| !b.is_completed()) {
             let missions = view.missions_on(board.id).iter();
@@ -234,6 +235,28 @@ impl Errands {
                 self.feed(monitor, (board.id, mission), MissionEvent::BuildPolled);
             }
         }
+    }
+
+    /// Lets go of what is known of missions that are gone.
+    fn tidy(&self) {
+        // What is known now, and only then the missions: what is learned meanwhile may be of a newer one.
+        let known: HashSet<_> = {
+            let desk = self.desk();
+            let known = desk.mates.keys().chain(&desk.told);
+            let under_way = desk.under_way.iter().map(|(mission, _)| mission);
+            known.chain(under_way).copied().collect()
+        };
+        let view = self.tools.engine.view();
+        let mut gone = known;
+        gone.retain(|mission| view.mission(*mission).is_none());
+        if gone.is_empty() {
+            return;
+        }
+        let mut desk = self.desk();
+        desk.mates.retain(|mission, _| !gone.contains(mission));
+        desk.told.retain(|mission| !gone.contains(mission));
+        desk.under_way
+            .retain(|(mission, _)| !gone.contains(mission));
     }
 
     /// Tells the mission that something happened. One that is gone needn't know.

@@ -1,7 +1,7 @@
 //! The conversations the app has open: one [`Chat`] for each thread, the thread that reads the one on show, and what the
 //! user does in it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -238,19 +238,22 @@ impl Chats {
         self.skills.as_ref().map_or(&[], |(_, skills)| skills)
     }
 
-    /// Lets go of the chats that weren't on show for the longest. One with something typed stays.
-    pub(super) fn trim(&mut self, thread: &ThreadId) {
+    /// Lets go of the chats that weren't on show for the longest, and says which. One with something typed stays.
+    pub(super) fn trim(&mut self, thread: &ThreadId) -> Vec<ThreadId> {
+        let mut forgotten = Vec::new();
         self.recent.retain(|id| id != thread);
         self.recent.push(thread.clone());
         while self.recent.len() > KEPT {
             let gone = self.recent.iter().position(|id| self.on_show(id).is_none());
-            let Some(gone) = gone else { return };
+            let Some(gone) = gone else { break };
             let old = self.recent.remove(gone);
             self.pictures.forget(&old);
             if self.chats.get(&old).is_some_and(|chat| !chat.can_send()) {
                 self.chats.remove(&old);
             }
+            forgotten.push(old);
         }
+        forgotten
     }
 }
 
@@ -291,13 +294,31 @@ impl AppState {
         self.screens.get_mut().expect("it was just put there")
     }
 
+    /// What was drawn in chats goes with them.
+    fn forget_pages(&mut self, chats: &[ThreadId]) {
+        if chats.is_empty() || self.canvases().is_none() {
+            return;
+        }
+        let view = self.view();
+        let boards = view.iter().flat_map(|view| &view.workspace().boards);
+        let items: HashSet<_> = boards
+            .flat_map(|board| &board.inbox)
+            .map(|item| item.id.clone())
+            .collect();
+        for chat in chats {
+            self.canvases_mut()
+                .forget_chat(chat, |item| items.contains(item));
+        }
+    }
+
     /// A chat came on show: reads it from now on.
     pub fn open_chat_of(&mut self, subject: Subject, tx: &mut Tx) {
         let thread = subject.thread().clone();
         let board = subject.board;
         let around = surroundings(self, board);
+        let forgotten = self.chats_mut().trim(&thread);
+        self.forget_pages(&forgotten);
         let chats = self.chats_mut();
-        chats.trim(&thread);
         let at = chats.open.iter().position(|(on, _)| on.thread() == &thread);
         let follower = at.and_then(|at| chats.open.remove(at).1);
         chats.open.push((subject.clone(), follower));

@@ -22,7 +22,7 @@ use crate::outbound::OutboundError;
 use crate::query::View;
 
 /// Between two searches for the pull requests of a repo's branches.
-const SEARCH: Span = Span::seconds(30);
+pub(super) const SEARCH: Span = Span::seconds(30);
 
 /// How "Label existing PRs" went.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
