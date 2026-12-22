@@ -31,6 +31,7 @@ use clawban_integrations::t3::requests::{
 };
 use clawban_integrations::t3::skills::{Skill, SkillKind, SkillSource};
 
+use super::Bug;
 use super::{SampleLinear, lock};
 use crate::ports::{Lookups, PictureError, T3Transcripts};
 use crate::sync::LinearReader;
@@ -73,6 +74,8 @@ pub struct FakeLookups {
     pub conversations: Arc<Mutex<Vec<Conversation>>>,
     /// Happens while a thread's requests are looked up, once.
     pub meanwhile: Meanwhile,
+    /// Strikes at "rex_panes".
+    pub bug: Arc<Bug>,
     /// What stands in Rex panes.
     pub pane_texts: Vec<(RexBlockId, String)>,
 }
@@ -229,6 +232,7 @@ impl FakeLookups {
             grafana: None,
             conversations: Arc::default(),
             meanwhile: Meanwhile::default(),
+            bug: Arc::default(),
             pane_texts: vec![],
             picture: b"\x89PNG\r\n\x1a\nsample".to_vec(),
         }
@@ -326,6 +330,7 @@ impl Lookups for FakeLookups {
     }
 
     fn rex_panes(&self) -> Result<Vec<Pane>, RexError> {
+        self.bug.strike("rex_panes");
         let panes = self.sessions.iter().flat_map(|found| {
             let windows = found.windows.iter();
             let blocks = windows.flat_map(|w| w.blocks.iter().map(move |block| (w, block)));

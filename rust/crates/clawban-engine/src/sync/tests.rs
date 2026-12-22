@@ -18,7 +18,8 @@ use crate::command::{
 use crate::events::Event as Heard;
 use crate::outbound::Fate;
 use crate::outbound::fakes::FakeHands;
-use crate::testing::{Rig, T0, agent, changes, issue as detail};
+use crate::services::PANICKED;
+use crate::testing::{Rig, T0, agent, changes, issue as detail, on_a_pool};
 
 /// A board of team "t" and its Linear.
 struct Pair {
@@ -136,6 +137,25 @@ fn it_syncs_at_once_then_a_minute_later_and_soon_after_an_edit() {
     assert_eq!(pair.linear.remote().issues[0].title, "Offline maps");
     assert!(!pair.rig.card(card).dirty);
     assert_eq!(pair.after(5), [""; 0], "its own changes ask for no pass");
+}
+
+#[test]
+fn a_pass_that_panics_is_over_and_the_next_one_runs() {
+    let pair = Pair::live(vec![issue(1, "Offline", "s-prog")]);
+    pair.linear.bug.plant("states");
+    pair.rig.heard();
+    on_a_pool(|| drop(pair.after(0)));
+    assert!(!pair.syncer.is_syncing());
+    let told = changes(&pair.rig.heard());
+    assert_eq!(told.last(), Some(&Change::SyncChanged), "it stopped");
+    assert!(
+        pair.rig
+            .services_log()
+            .contains("a planted bug, at: states")
+    );
+    assert_eq!(pair.after(59), [""; 0], "not at once");
+    assert_eq!(pair.after(1), ["states", "issues"]);
+    assert_eq!(pair.rig.role(pair.card(1)), InProgress);
 }
 
 #[test]
@@ -347,6 +367,17 @@ fn an_issue_follows_the_card_that_refers_to_it() {
 }
 
 #[test]
+fn a_move_that_panics_takes_no_other_with_it() {
+    let (pair, card) = referring(true);
+    finish(&pair, card);
+    let todo = pair.rig.column(pair.rig.card(card).board_id, Todo);
+    pair.rig.go(card, MoveTo::Column(todo), By::User);
+    pair.hands.bug.plant("move i7 to s-done");
+    on_a_pool(|| pair.syncer.tick());
+    assert_eq!(pair.hands.take(), ["move i7 to s-todo"]);
+}
+
+#[test]
 fn a_dry_run_moves_no_issue() {
     let (pair, card) = referring(false);
     finish(&pair, card);
@@ -536,4 +567,38 @@ fn a_session_linked_to_a_ticket_never_makes_a_second_one() {
     session(true);
     pair.pass();
     assert!(has(&pair.linear.take(), "create Fix ENG-7"));
+}
+
+#[test]
+fn a_days_board_that_panics_can_be_asked_for_again() {
+    let pair = Pair::live(vec![]);
+    pair.linear.remote().due = vec![detail(1, "Fix the export")];
+    let due = pair.due_today();
+    pair.linear.bug.plant("due");
+    let mut asked = None;
+    on_a_pool(|| asked = Some(due.run(Ask::default())));
+    assert!(!due.is_building());
+    assert!(matches!(asked, Some(Err(DueTodayFailed::Broke))));
+    assert_eq!(due.report().error.as_deref(), Some(PANICKED));
+    assert!(due.run(Ask::default()).is_ok());
+    assert_eq!(due.report().error, None);
+}
+
+#[test]
+fn a_days_board_that_panics_by_itself_is_tried_again_at_its_next_time() {
+    let pair = Pair::live(vec![]);
+    pair.linear.remote().due = vec![detail(1, "Fix the export")];
+    pair.wants_it_daily("");
+    let due = pair.due_today();
+    let after = |seconds| {
+        pair.rig.fakes.clock.advance(Span::seconds(seconds));
+        on_a_pool(|| due.tick());
+    };
+    pair.linear.bug.plant("due");
+    after(20);
+    assert!(!is_made(&pair) && !due.is_building());
+    after(599);
+    assert!(!is_made(&pair), "not at once");
+    after(1);
+    assert!(is_made(&pair));
 }

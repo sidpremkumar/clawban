@@ -3,18 +3,25 @@
 
 use std::cell::Cell;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
+use clawban_domain::card::agent::{AgentStatus, CardAgent};
 use clawban_domain::ids::BoardId;
-use clawban_engine::command::{BoardCommand, CanvasCommand, CanvasDraft, SettingsCommand};
+use clawban_engine::command::{
+    BoardCommand, CanvasCommand, CanvasDraft, CardCommand, CommandError, SettingsCommand,
+};
 use clawban_engine::ports::Openable;
+use clawban_engine::ports::fakes::FakeClock;
+use clawban_engine::services::PANICKED;
 use clawban_store::settings::LinearTarget;
+use rune::Tx;
 
 use super::command::Command;
 use super::dialogs::Dialog;
 use super::route::Route;
-use super::state::Phase;
+use super::state::{AppState, Phase};
 use crate::startup::Place;
-use crate::testing::{Rig, app_at};
+use crate::testing::{Rig, app_at, on_a_pool};
 
 const TICKET: &str = "https://linear.app/acme/issue/TRL-7/a-title";
 
@@ -176,6 +183,50 @@ fn a_change_that_is_refused_in_the_background_is_said() {
 }
 
 #[test]
+fn an_agent_whose_opening_panics_can_be_opened_again() {
+    let mut rig = Rig::new();
+    let held = rig.hold_back();
+    let view = rig.app().view().unwrap();
+    let card = view.all_cards().iter().next().unwrap().id;
+    let agent = CardAgent {
+        link: Some("https://app.t3.codes/threads/e/t".to_owned()),
+        ..CardAgent::new("t3-1", AgentStatus::Running, clawban_engine::demo::NOW)
+    };
+    rig.update(|app, tx| {
+        let set = CardCommand::SetAgent(card, Some(Box::new(agent)));
+        app.apply(set, tx).unwrap();
+    });
+    let opener = Arc::clone(&rig.fakes().opener);
+    opener.bug.plant("open");
+    for opened in [0, 1] {
+        rig.update(|app, tx| app.run(Command::OpenAgentApp(card), tx));
+        on_a_pool(|| assert_eq!(held.catch_up(), 1));
+        rig.frames();
+        assert!(rig.app().opening.is_empty());
+        assert_eq!(opener.opened().len(), opened);
+    }
+}
+
+#[test]
+fn a_change_that_panics_is_said_to_have_failed() {
+    let mut rig = Rig::new();
+    let held = rig.hold_back();
+    let said = Arc::new(Mutex::new(None));
+    let says = Arc::clone(&said);
+    rig.update(|app, tx| {
+        let work = || -> Result<(), CommandError> { panic!("a bug") };
+        let done = move |_: &mut AppState, made: Result<(), CommandError>, _: &mut Tx| {
+            *says.lock().unwrap() = Some(made);
+        };
+        app.in_background(work, done, tx);
+    });
+    on_a_pool(|| assert_eq!(held.catch_up(), 1));
+    rig.frames();
+    let made = said.lock().unwrap().take();
+    assert!(matches!(made, Some(Err(CommandError::Broke))));
+}
+
+#[test]
 #[should_panic(expected = "apply_in_background")]
 fn a_running_app_refuses_to_touch_files_on_the_ui_thread() {
     let mut rig = Rig::new();
@@ -219,4 +270,26 @@ fn a_start_without_an_import_opens_the_store_in_the_background() {
         let asks_name = matches!(rig.app().dialog, Some(Dialog::Section(None)));
         assert_eq!(asks_name, route.is_none());
     }
+}
+
+#[test]
+fn a_start_that_panics_says_so_and_can_be_tried_again() {
+    let home = tempfile::tempdir().unwrap();
+    let mut place = Place::real(None, &home.path().canonicalize().unwrap(), false).unwrap();
+    let clock = Arc::new(FakeClock::at(clawban_engine::demo::NOW));
+    place.clock = clock.clone();
+    let phase = Phase::of(place.open());
+    let mut rig = Rig::with(app_at(place, phase), tempfile::tempdir().unwrap());
+    let held = rig.hold_back();
+    rig.run(Command::NewBoard);
+    clock.bug.plant("now");
+    on_a_pool(|| assert_eq!(held.catch_up(), 1));
+    rig.frames();
+    assert!(rig.says(PANICKED));
+
+    rig.click("try-again");
+    assert_eq!(held.catch_up(), 1);
+    rig.rt.state.handle = None;
+    rig.frames();
+    assert!(rig.rt.find("first-launch").is_some());
 }

@@ -9,8 +9,6 @@ mod watchdog;
 use std::sync::Arc;
 
 use clawban_domain::time::Timestamp;
-use clawban_engine::engine::Engine;
-use clawban_engine::services::Care;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::{Button, EmptyState, ErrorState, LoadingState, icons, rule};
@@ -81,11 +79,7 @@ pub fn watch(app: &mut AppState) {
         Err(_) => "clawban".to_owned(),
     };
     let clock = Arc::clone(&app.place.clock);
-    // Without boards there is no engine yet, only its folder.
-    let care = app.engine().map_or_else(
-        || Arc::new(Care::new(&app.place.root, clock.clone(), Arc::default())),
-        Engine::care,
-    );
+    let care = app.care();
     let log = logs::hangs_in(&app.place.root);
     let main = Arc::new(Thread::this());
     match Watchdog::start(main, Pace::default(), clock, build, log, &care) {

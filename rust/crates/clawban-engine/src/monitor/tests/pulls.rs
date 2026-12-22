@@ -13,7 +13,7 @@ use super::{merged_pr, open_pr};
 use crate::command::{BoardCommand, BoardField, By, CardCommand, MoveTo};
 use crate::monitor::fakes::{PANE, Watch, completed, with_pulls};
 use crate::monitor::pulls::{being_worked_on, to_read};
-use crate::testing::{T0, agent, pr};
+use crate::testing::{T0, agent, on_a_pool, pr};
 
 fn details(checks: PrChecks, sha: &str) -> PrDetails {
     PrDetails {
@@ -302,4 +302,24 @@ fn a_deleted_thread_takes_nothing_else_with_it() {
     watch.monitor.refresh(card);
     assert_eq!(watch.role(card), ColumnRole::Review);
     assert_eq!(watch.monitor.refresh(card), []);
+}
+
+#[test]
+fn a_label_that_panics_failed_and_can_be_tried_again() {
+    let watch = Watch::new();
+    let done = CardAgent {
+        pull_requests: vec![open_pr()],
+        ..completed("t-1")
+    };
+    let card = watch.with_card(ColumnRole::Review, done);
+    let board = watch.card(card).board_id;
+    let labels = BoardField::PrLabels(vec!["agent".to_owned()]);
+    watch.run(BoardCommand::Edit(board, labels));
+    watch.hands.bug.plant("label");
+    let mut report = None;
+    on_a_pool(|| report = Some(watch.monitor.label_board(board)));
+    let again = watch.monitor.label_board(board);
+    assert_eq!(again.labelled, 1);
+    let report = report.unwrap();
+    assert_eq!((report.labelled, report.failed), (0, 1));
 }

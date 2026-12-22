@@ -17,11 +17,13 @@ use clawban_engine::command::{CardCommand, InboxCommand};
 use clawban_engine::engine::Engine;
 use clawban_engine::outbound::Answer;
 use clawban_engine::services::Desk;
+use clawban_engine::services::PANICKED;
 use clawban_kit::ui::DryRunNotice;
 use rune::Tx;
 
 use super::detail;
 use super::forms;
+use crate::shell::after_panic::AfterPanic;
 use crate::shell::command::Command;
 use crate::shell::sending::Sending;
 use crate::shell::state::{AppState, Phase};
@@ -35,6 +37,12 @@ pub enum Sent<T> {
     Done(T),
     DryRun,
     Failed(String),
+}
+
+impl<T> AfterPanic for Sent<T> {
+    fn after_panic() -> Self {
+        Self::Failed(PANICKED.to_owned())
+    }
 }
 
 /// What the user does with an inbox item.

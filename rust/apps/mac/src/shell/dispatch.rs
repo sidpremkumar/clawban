@@ -16,6 +16,7 @@ use clawban_kit::ui::{Toast, ToastTone};
 use clawban_store::settings::ui_state::PanelTab;
 use rune::Tx;
 
+use super::after_panic::AfterPanic;
 use super::command::{Command, PrSite, ZoomStep};
 use super::dialogs::Dialog;
 use super::history::{CaptainSpot, Place};
@@ -314,8 +315,9 @@ impl AppState {
     }
 
     /// Does something that may take a while off the UI thread, and gives the app what came of it. Without a running app,
-    /// as in tests, it is done here. `false` when it couldn't be started, and `done` never hears.
-    pub fn in_background<T: Send + 'static>(
+    /// as in tests, it is done here. Work that panics is written down, and `done` gets a [failure](AfterPanic). `false` when
+    /// it couldn't be started, and `done` never hears.
+    pub fn in_background<T: AfterPanic + Send + 'static>(
         &mut self,
         work: impl FnOnce() -> T + Send + 'static,
         done: impl FnOnce(&mut Self, T, &mut Tx) + Send + 'static,
@@ -323,8 +325,10 @@ impl AppState {
     ) -> bool {
         match self.handle.clone() {
             Some(handle) => {
+                let care = self.care();
                 let started = (self.background)(Box::new(move || {
-                    let made = work();
+                    let made = care.once("work in the background", work);
+                    let made = made.unwrap_or_else(T::after_panic);
                     handle.update(move |app, tx| done(app, made, tx));
                 }));
                 if let Err(why) = started {

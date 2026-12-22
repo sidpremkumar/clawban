@@ -331,9 +331,9 @@ fn write(
     let log: PathBuf = logs::timings_in(&app.place.root);
     let work = move || {
         let _alone = file.lock().unwrap_or_else(PoisonError::into_inner);
-        logs::add_timing(&log, &line)
+        logs::add_timing(&log, &line).map_err(|why| why.to_string())
     };
-    let done = |_: &mut AppState, written: Result<(), _>, _: &mut Tx| {
+    let done = |_: &mut AppState, written: Result<(), String>, _: &mut Tx| {
         if let Err(why) = written {
             eprintln!("can't write the log of timings: {why}");
         }

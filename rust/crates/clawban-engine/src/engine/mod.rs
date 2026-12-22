@@ -25,7 +25,7 @@ use clawban_store::workspace::file::SaveError;
 use crate::command::{Command, CommandError, Made, Outcome};
 use crate::events::{Change, Errand, Event, Hub};
 use crate::ports::Ports;
-use crate::query::{Loadable, Pages, View};
+use crate::query::{Loadable, Pages, View, read_page};
 use crate::services::{Care, Desk};
 use crate::tokens::Tokens;
 
@@ -352,7 +352,9 @@ impl Engine {
         };
         let key = (canvas.clone(), found.version);
         let hub = Arc::clone(&inner.hub);
-        inner.pages.get(key, &inner.files, move |read| {
+        let files = inner.files.clone();
+        let from_disk = move |canvas: &CanvasId| read_page(&files, canvas);
+        inner.pages.get(key, self.care(), from_disk, move |read| {
             inner.ports.later.run(Box::new(move || {
                 read();
                 hub.publish(&[Change::PageRead(board)], &[]);

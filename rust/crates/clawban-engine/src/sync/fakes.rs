@@ -15,6 +15,7 @@ use clawban_integrations::linear::model::{
 use clawban_integrations::linear::{LinearApi, LinearError};
 
 use super::{AskLinear, LinearReader};
+use crate::ports::fakes::Bug;
 use crate::testing::{T0, states};
 
 type Answer<T> = Result<T, LinearError>;
@@ -35,7 +36,11 @@ pub(crate) struct Remote {
 }
 
 /// Each write moves its clock on by a minute.
-pub(crate) struct FakeLinear(Mutex<Remote>);
+pub(crate) struct FakeLinear {
+    remote: Mutex<Remote>,
+    /// Strikes at a call, by its name in `calls`.
+    pub bug: Bug,
+}
 
 /// An issue in the first state's column unless it says another.
 pub(crate) fn issue(number: u32, title: &str, state: &str) -> Issue {
@@ -61,7 +66,7 @@ pub(crate) fn issue(number: u32, title: &str, state: &str) -> Issue {
 
 impl FakeLinear {
     pub(crate) fn with(issues: Vec<Issue>) -> Arc<Self> {
-        Arc::new(Self(Mutex::new(Remote {
+        let remote = Remote {
             issues,
             states: states(),
             milestones: Vec::new(),
@@ -71,11 +76,15 @@ impl FakeLinear {
             refusal: None,
             calls: Vec::new(),
             ticks: 0,
-        })))
+        };
+        Arc::new(Self {
+            remote: Mutex::new(remote),
+            bug: Bug::default(),
+        })
     }
 
     pub(crate) fn remote(&self) -> MutexGuard<'_, Remote> {
-        self.0.lock().unwrap()
+        self.remote.lock().unwrap()
     }
 
     /// For what reads it.
@@ -90,6 +99,7 @@ impl FakeLinear {
     }
 
     fn read(&self, what: &str) -> Answer<MutexGuard<'_, Remote>> {
+        self.bug.strike(what);
         let mut remote = self.remote();
         remote.calls.push(what.to_owned());
         match remote.error.clone() {

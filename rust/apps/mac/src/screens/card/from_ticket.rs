@@ -4,11 +4,13 @@ use clawban_domain::chat::fence::Fence;
 use clawban_domain::ids::CardId;
 use clawban_engine::monitor::start::StartOptions;
 use clawban_engine::monitor::start::prompt;
+use clawban_engine::services::PANICKED;
 use clawban_integrations::linear::model::IssueDetail;
 use clawban_store::seed::Seed;
 use rune::Tx;
 
 use crate::screens::settings::outside::Outside;
+use crate::shell::after_panic::AfterPanic;
 use crate::shell::state::AppState;
 
 pub const NOT_CONNECTED: &str = "Connect Linear in Settings to fetch the ticket.";
@@ -18,6 +20,12 @@ enum Unread {
     NotConnected,
     /// In words for the user.
     Because(String),
+}
+
+impl AfterPanic for Unread {
+    fn after_panic() -> Self {
+        Self::Because(PANICKED.to_owned())
+    }
 }
 
 impl AppState {

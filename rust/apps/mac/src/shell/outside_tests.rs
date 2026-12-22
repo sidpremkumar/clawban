@@ -151,7 +151,7 @@ fn open_in_linear_uses_the_app_unless_the_user_chose_the_browser() {
 
 /// A Rex that only shows panes and warns that it can be controlled from afar.
 #[derive(Default)]
-struct FakeRex(Mutex<Vec<(RexSessionId, RexBlockId)>>);
+pub(super) struct FakeRex(Mutex<Vec<(RexSessionId, RexBlockId)>>);
 
 const WARNING: &str = "Rex Remote Control is on";
 

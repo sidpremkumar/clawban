@@ -166,7 +166,7 @@ impl Voice for DueTodayFailed {
     fn is_ours(&self) -> bool {
         match self {
             Self::Linear(why) => why.is_ours(),
-            Self::Busy | Self::NotConnected | Self::Refused(_) => true,
+            Self::Busy | Self::NotConnected | Self::Broke | Self::Refused(_) => true,
         }
     }
 }

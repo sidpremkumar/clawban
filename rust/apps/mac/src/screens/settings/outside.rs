@@ -12,6 +12,7 @@ use clawban_domain::secrets::SecretKey;
 use clawban_domain::time::Clock;
 use clawban_engine::engine::Engine;
 use clawban_engine::ports::{Lookups, Secrets};
+use clawban_engine::services::PANICKED;
 use clawban_engine::sync::LinearReader;
 use clawban_integrations::linear::LinearError;
 use clawban_integrations::linear::dates::Day;
@@ -22,6 +23,7 @@ use clawban_kit::ui::DryRunNotice;
 use clawban_store::secrets::SecretFile;
 
 use super::fixtures;
+use crate::shell::after_panic::AfterPanic;
 use crate::shell::state::AppState;
 
 /// Why there is no answer.
@@ -48,6 +50,12 @@ impl Refused {
             Self::Because(why) => why,
             Self::DryRun(notice) => &notice.would_have,
         }
+    }
+}
+
+impl AfterPanic for Refused {
+    fn after_panic() -> Self {
+        Self::because(PANICKED)
     }
 }
 

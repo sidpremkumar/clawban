@@ -1,5 +1,6 @@
 //! An engine over a temporary folder, for tests: a fixed clock, fake ports, and ids made from a fixed seed.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::Receiver;
 
 use clawban_domain::agent_runtime::RexAgentRef;
@@ -34,6 +35,11 @@ use crate::query::{Seen, View};
 
 pub(crate) const T0: Timestamp = Timestamp::from_unix(1_796_904_000);
 
+/// Runs it as Rune's pool runs a task: nobody hears of a panic.
+pub(crate) fn on_a_pool(work: impl FnOnce()) {
+    let _ = catch_unwind(AssertUnwindSafe(work));
+}
+
 pub(crate) struct Rig {
     pub engine: Engine,
     pub fakes: Fakes,
@@ -50,6 +56,12 @@ fn open(dir: &TempDir, fakes: &Fakes, seed: u8) -> Engine {
 impl Rig {
     pub(crate) fn new() -> Self {
         Self::over(Fakes::at(T0))
+    }
+
+    /// What `logs/services.log` says.
+    pub(crate) fn services_log(&self) -> String {
+        let file = self.root().path().join("logs/services.log");
+        std::fs::read_to_string(file).unwrap_or_default()
     }
 
     /// A rig whose services have something to look at.

@@ -89,7 +89,16 @@ fn build(
     app.init(move || {
         let updates = match &identity {
             Ok(identity) if !rune::is_headless() => {
-                Updates::start(exe, identity, &lab, &handle, poll_updates, install_if_idle)
+                let care = place.care();
+                Updates::start(
+                    exe,
+                    identity,
+                    &lab,
+                    &handle,
+                    poll_updates,
+                    install_if_idle,
+                    &care,
+                )
             }
             _ => Err(NoUpdates::NotConfigured),
         };

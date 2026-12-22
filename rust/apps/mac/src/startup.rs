@@ -11,7 +11,7 @@ use clawban_engine::engine::{Engine, StartError};
 use clawban_engine::outbound::live::{InstalledApp, LiveRefused, Permit, ShippedApp};
 use clawban_engine::ports::Ports;
 use clawban_engine::ports::fakes::Fakes;
-use clawban_engine::services::{Config, StartServicesError};
+use clawban_engine::services::{Care, Config, PANICKED, StartServicesError};
 use clawban_engine::tokens::TokenError;
 use clawban_integrations::process::SystemRunner;
 use clawban_store::import_v1::{self, ImportError};
@@ -30,6 +30,7 @@ use crate::ports;
 use crate::profile::Profile;
 use crate::screens::canvases::render::OffScreen;
 use crate::services::{self, Running};
+use crate::shell::after_panic::AfterPanic;
 
 /// Why there are no boards to show.
 #[derive(Debug, thiserror::Error)]
@@ -55,10 +56,19 @@ pub enum StartupError {
     /// The Swift app has the folder this one is to take over.
     #[error("the earlier Clawban is still open. Quit it, then try again")]
     SwiftAppRuns,
+    /// It panicked.
+    #[error("{PANICKED}")]
+    Broke,
     #[error(transparent)]
     Takeover(#[from] TakeoverError),
     #[error("can't tell where the app is: {0}")]
     Bridge(#[source] std::io::Error),
+}
+
+impl AfterPanic for StartupError {
+    fn after_panic() -> Self {
+        Self::Broke
+    }
 }
 
 /// Why nothing was imported.
@@ -185,6 +195,11 @@ impl Place {
             shipped: shipped(folder),
             preferences: preferences(),
         })
+    }
+
+    /// Looks after what runs before there is an engine, which has its own.
+    pub fn care(&self) -> Arc<Care> {
+        Arc::new(Care::new(&self.root, self.clock.clone(), Arc::default()))
     }
 
     pub const fn is_demo(&self) -> bool {

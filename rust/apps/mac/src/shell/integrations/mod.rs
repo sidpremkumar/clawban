@@ -30,6 +30,8 @@ use crate::screens::settings::outside::Outside;
 const TRIGGER: &str = "integrations";
 const LIST_WIDTH: f32 = 320.0;
 
+/// What a look is called where panics are written down.
+const LOOK: &str = "a look at the integrations";
 /// How often the services are asked again while nobody opens the list.
 const LOOK_EVERY: Duration = Duration::from_secs(5 * 60);
 
@@ -140,15 +142,20 @@ impl AppState {
             return;
         }
         let outside = Outside::of(self);
-        let looked = rune::task::spawn("clawban-integrations", move || {
-            let found = Facts::gather(&engine.runtimes(), &*engine.ports().secrets);
+        let looked = (self.background)(Box::new(move || {
+            let care = engine.care();
+            let gather = || Facts::gather(&engine.runtimes(), &*engine.ports().secrets);
+            let found = care.once(LOOK, gather);
             // The disk's part first: what follows waits for the services.
-            let first = found.clone();
-            handle.update(move |app, tx| app.found_integrations(first, tx));
-            let asked = found.map(|facts| ask(facts, &engine, &outside));
+            if let Some(first) = found.clone() {
+                handle.update(move |app, tx| app.found_integrations(first, tx));
+            }
+            let facts = found.and_then(Result::ok);
+            let asked = facts.and_then(|facts| care.once(LOOK, || ask(facts, &engine, &outside)));
+            // Also after a panic: the look is over, and what was known before stays.
             handle.update(move |app, tx| {
                 app.looked.is_looking = false;
-                if let Ok(facts) = asked {
+                if let Some(facts) = asked {
                     app.looked.facts = Some(facts);
                     app.integrations_changed();
                     app.settle(tx);
@@ -157,7 +164,7 @@ impl AppState {
                     app.refresh_integrations();
                 }
             });
-        });
+        }));
         if let Err(why) = looked {
             self.looked.is_looking = false;
             eprintln!("can't look at the integrations: {why}");
@@ -214,7 +221,12 @@ impl AppState {
             return;
         };
         let look = move || handle.update(|app, _| app.refresh_integrations());
-        if let Err(why) = repeat(LOOK_EVERY, look) {
+        if let Err(why) = repeat(
+            &self.care(),
+            "looking at the integrations",
+            LOOK_EVERY,
+            look,
+        ) {
             eprintln!("can't keep looking at the integrations: {why}");
         }
     }

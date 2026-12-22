@@ -11,6 +11,7 @@ use rune::{El, Tx};
 use super::catalog::Section;
 use super::outside::Outside;
 use super::{Shown, Window, form, fresh, linear, look_up, notifications, state, system, texts};
+use crate::shell::after_panic::AfterPanic;
 use crate::shell::route::About;
 use crate::shell::state::AppState;
 
@@ -19,6 +20,16 @@ use crate::shell::state::AppState;
 pub struct Tools {
     pub t3: bool,
     pub rex: bool,
+}
+
+impl AfterPanic for Tools {
+    /// As before there are any: the step says how to get them.
+    fn after_panic() -> Self {
+        Self {
+            t3: false,
+            rex: false,
+        }
+    }
 }
 
 /// Starts keeping what the steps show, as the window does while it is up.

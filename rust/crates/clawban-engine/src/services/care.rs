@@ -20,6 +20,10 @@ const MOST_IN_A_ROW: u32 = 3;
 const SHORTEST_PAUSE: Duration = pace(1000);
 const LONGEST_PAUSE: Duration = pace(60_000);
 
+/// What the user hears when something they asked for panicked.
+pub const PANICKED: &str =
+    "Something in Clawban itself went wrong. What it was is in logs/services.log.";
+
 /// Looks after all services, and the workers of the app around the engine: [`Engine::care`](crate::engine::Engine::care).
 pub struct Care {
     /// `services.log`.
@@ -47,6 +51,12 @@ impl Care {
             every,
             in_a_row: 0,
         }
+    }
+
+    /// Does one piece of work for somebody who has to note how it ended: a flag to clear, a time to set, an answer to
+    /// give. `None` when it panicked, which is written down. `name` is no service's.
+    pub fn once<T>(self: &Arc<Self>, name: &'static str, work: impl FnOnce() -> T) -> Option<T> {
+        self.of(name, Duration::ZERO).serve(work).ok()
     }
 
     fn stopped(&self) -> MutexGuard<'_, Vec<&'static str>> {

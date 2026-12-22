@@ -35,6 +35,7 @@ use super::{
     Asker, GitHubAct, GitHubDone, Hands, MilestoneWrite, ProjectDraft, Settle, StartCoordinator,
     Sweep, ThreadAct, ThreadError,
 };
+use crate::ports::fakes::Bug;
 use crate::ports::{AgentCli, CliRegistration, PortError};
 
 /// When everything that is started here starts.
@@ -95,6 +96,8 @@ pub struct FakeHands {
     pub on_start: Mutex<Option<OnStart>>,
     /// Runs while a thread is being settled, or unsettled.
     pub on_settle: Mutex<Option<OnSettle>>,
+    /// Strikes at a call, by the words in `calls`.
+    pub bug: Bug,
 }
 
 impl fmt::Debug for FakeHands {
@@ -152,6 +155,7 @@ impl FakeHands {
     }
 
     fn call(&self, what: String) -> Result<(), RuntimeError> {
+        self.bug.strike(&what);
         lock(&self.calls).push(what);
         lock(&self.failures).pop_front().map_or(Ok(()), Err)
     }

@@ -28,6 +28,25 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// A mistake in Clawban's own code: something panics, once.
+#[derive(Debug, Default)]
+pub struct Bug(Mutex<Option<&'static str>>);
+
+impl Bug {
+    /// It waits for the next thing done that begins with `at`.
+    pub fn plant(&self, at: &'static str) {
+        *lock(&self.0) = Some(at);
+    }
+
+    pub(crate) fn strike(&self, doing: &str) {
+        let mut planted = lock(&self.0);
+        let is_here = planted.is_some_and(|at| doing.starts_with(at));
+        let _ = planted.take_if(|_| is_here);
+        drop(planted);
+        assert!(!is_here, "a planted bug, at: {doing}");
+    }
+}
+
 /// Keeps the work until it is told to do it.
 #[derive(Default)]
 pub struct HeldBack {
@@ -56,6 +75,8 @@ pub struct FakeClock {
     now: Mutex<Timestamp>,
     start: Instant,
     passed: Mutex<Duration>,
+    /// Strikes at "now".
+    pub bug: Bug,
 }
 
 impl FakeClock {
@@ -64,6 +85,7 @@ impl FakeClock {
             now: Mutex::new(now),
             start: SystemClock.instant(),
             passed: Mutex::default(),
+            bug: Bug::default(),
         }
     }
 
@@ -84,6 +106,7 @@ impl FakeClock {
 
 impl Clock for FakeClock {
     fn now(&self) -> SystemTime {
+        self.bug.strike("now");
         let millis = u64::try_from(lock(&self.now).unix_millis()).unwrap_or_default();
         SystemTime::UNIX_EPOCH + Duration::from_millis(millis)
     }
@@ -98,6 +121,8 @@ impl Clock for FakeClock {
 pub struct FakeSecrets {
     all: Mutex<Vec<(SecretKey, String)>>,
     broken: Mutex<Option<PortError>>,
+    /// Strikes at "read".
+    pub bug: Bug,
 }
 
 impl FakeSecrets {
@@ -126,6 +151,7 @@ impl SecretSource for FakeSecrets {
 
 impl Secrets for FakeSecrets {
     fn read(&self, key: SecretKey) -> Result<Option<Redacted<String>>, PortError> {
+        self.bug.strike("read");
         let broken = lock(&self.broken).clone();
         broken.map_or_else(|| Ok(self.get(key)), Err)
     }
@@ -195,6 +221,8 @@ impl SoundPlayer for FakeSounds {
 pub struct FakeOpener {
     pub apps: Vec<String>,
     opened: Mutex<Vec<Openable>>,
+    /// Strikes at "open".
+    pub bug: Bug,
 }
 
 impl FakeOpener {
@@ -205,6 +233,7 @@ impl FakeOpener {
 
 impl Opener for FakeOpener {
     fn open(&self, what: &Openable) -> Result<(), PortError> {
+        self.bug.strike("open");
         lock(&self.opened).push(what.clone());
         Ok(())
     }
