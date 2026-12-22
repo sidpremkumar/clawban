@@ -79,7 +79,7 @@ pub fn view(app: &AppState, theme: &Rc<Theme>, subject: &Subject, room: Room) ->
     let hovers = thread.clone();
     let dropping = chat.dropping.then(|| drop_overlay(theme));
     col()
-        .key(format!("chat-{thread}"))
+        .key(super::chats::region(&thread))
         .role("region")
         .label(format!("Chat with the {}", subject.who.name()))
         .w_full()

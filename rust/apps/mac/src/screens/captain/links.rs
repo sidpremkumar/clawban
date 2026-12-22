@@ -11,7 +11,7 @@ use clawban_integrations::linear::urls::identifier;
 use clawban_kit::markdown::{LinkIndex, LinkedCard, LinkedPullRequest};
 use rune::Tx;
 
-use super::chats::FIELD;
+use super::chats::{FIELD, region};
 use super::subject;
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
@@ -126,6 +126,6 @@ impl AppState {
         let (text, end) = mentions::insert(&chat.draft.markdown(), Some(caret), words);
         chat.draft.insert(&text[caret..end]);
         chat.picker = super::chat::Picker::default();
-        tx.focus_when_shown(FIELD, false);
+        tx.focus_when_shown_in(region(thread), FIELD, false);
     }
 }

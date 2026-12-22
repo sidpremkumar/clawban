@@ -24,7 +24,7 @@ use clawban_kit::markdown::LinkIndex;
 use rune::{TextEdit, Tx};
 
 use super::act::Hands;
-use super::chat::ChatPane;
+use super::chat::{self, ChatPane};
 use super::demo::Demo;
 use super::github::{FromGitHub, Reads};
 use super::rules;
@@ -329,6 +329,7 @@ impl AppState {
 
     /// The screen came up, or shows another board.
     pub(super) fn open_reviews(&mut self, tx: &mut Tx) {
+        self.chats_mut().reopen = Some(chat::reopen);
         self.look_for_t3(tx);
         self.read_queue(false, tx);
         if let Some(pr) = self.review_board().and_then(|s| self.review_pull(&s)) {
@@ -451,7 +452,6 @@ impl AppState {
     fn open_pull(&mut self, pr: &PrId, tx: &mut Tx) {
         self.read_pull(pr, tx);
         self.read_files(pr, false, tx);
-        self.read_review_chat(tx);
     }
 
     /// Reads what GitHub says about a pull request now.
@@ -628,6 +628,6 @@ impl AppState {
                 has_changed = true;
             }
         }
-        has_changed | self.poll_review_chat(clock, tx)
+        has_changed
     }
 }

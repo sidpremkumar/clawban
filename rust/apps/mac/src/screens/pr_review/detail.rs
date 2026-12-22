@@ -132,7 +132,6 @@ fn title(page: &Page<'_>) -> El {
         .selected(shows_chat)
         .on_press(move |app: &mut AppState, tx| {
             app.edit_review(ReviewEdit::ChatHidden(shows_chat), tx);
-            app.read_review_chat(tx);
         });
     let buttons = [copy, open, chat].map(|button| button.build(theme));
     workspace_header(theme, leading, busy.into_iter().chain(buttons))
