@@ -43,7 +43,7 @@ for another team.
 
 ## Working configuration
 
-- **Identity**: `apps/mac/rune.toml` holds the bundle id and URL scheme, with lab values. The app reads everything else
+- **Identity**: `apps/mac/rune.toml` holds the bundle id and URL scheme; `bundle-mac.sh` gives a lab build others. The app reads everything else
   about itself from its own Info.plist (`src/identity.rs`).
 - **Bundling**: `scripts/bundle-mac.sh` wraps `rune bundle`, which has no field for extra executables, extra
   Info.plist keys, or a display name that differs from the file name. It adds those and signs again, helpers first.
@@ -107,8 +107,8 @@ the meantime.
 
 ## What changes at cutover
 
-- `rune.toml`: the real bundle id and scheme, given in its comment. `update-lab.sh` then refuses to run, by design.
-- `CLAWBAN_DISPLAY_NAME=Clawban`; the default is "Clawban Lab".
+- `rune.toml` has the real bundle id and scheme, and `CLAWBAN_SHIPPED=1` makes the build that keeps them, called Clawban.
+  Any other build is "Clawban Lab" with an id of its own, so `update-lab.sh` keeps working.
 - The real feeds, a new Ed25519 key for manifests, the team id and `APPLE_SIGN_IDENTITY`, all through
   `bundle-mac.sh`'s environment. Keep the private key beside the Sparkle key on the build Mac.
 - `CLAWBAN_UPDATE_REQUIREMENT` stays unset. Release builds ignore it.

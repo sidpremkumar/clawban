@@ -41,7 +41,7 @@ git merge-base --is-ancestor "$BUILT" HEAD || die "HEAD doesn't contain $BUILT, 
 MARK=$(git rev-parse --short HEAD)
 
 # Notes: every commit since the previous release, so stable copies see all the betas they skipped.
-PREV=$(gh api "repos/$REPO/releases?per_page=100" --jq "[$BUILDS[] | select(.prerelease | not)][0].body // \"\"" | built_from)
+PREV=$(gh api "repos/$REPO/releases/latest" --jq '.body // ""' | built_from)
 if [ -n "$PREV" ] && git cat-file -e "$PREV^{commit}" 2>/dev/null && git merge-base --is-ancestor "$PREV" "$BUILT"; then
   NOTES=$(git log -n 100 --no-merges --pretty='- %s' "$PREV..$BUILT")
 else
