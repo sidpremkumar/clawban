@@ -20,8 +20,11 @@ fn panel(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .children(app.panel_route().map(|route| (at(route).view)(app, cx)))
 }
 
-/// Compares the panel in `scene` with the golden `area/name`.
-pub fn check_in(area: &str, name: &str, scene: &str) {
+/// How big a panel is, docked in a small window.
+pub const DOCKED: (u32, u32) = (380, 756);
+
+/// Compares the panel in `scene`, this big, with the golden `area/name`.
+pub fn check_in(area: &str, name: &str, scene: &str, size: (u32, u32)) {
     let mut spec = app::spec("Clawban".to_owned());
     spec.families = ("Inter", MONO_FAMILY);
     spec.view = panel;
@@ -36,14 +39,14 @@ pub fn check_in(area: &str, name: &str, scene: &str) {
             area,
             name,
             scene,
-            size: (380, 756),
+            size,
             tolerance: Tolerance::default(),
         },
     );
 }
 
 fn check(name: &str, scene: &str) {
-    check_in("mac/captain", name, scene);
+    check_in("mac/captain", name, scene, DOCKED);
 }
 
 macro_rules! goldens {

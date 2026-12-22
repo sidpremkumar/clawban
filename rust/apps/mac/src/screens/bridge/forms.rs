@@ -23,7 +23,9 @@ use rune::{El, Tx, col, el, row};
 use super::act::Reply;
 use super::queue::item_key;
 use super::state::Bridge;
+use crate::screens::captain::subject;
 use crate::shell::command::{Command, PrSite};
+use crate::shell::route::Route;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -186,17 +188,16 @@ pub fn question(
     let options = asked.options.iter().enumerate();
     let options = options.map(|(at, raw)| option(theme, item, (mission_id, question), at, raw));
     let options = (!asked.options.is_empty()).then(|| col().w_full().gap(6.0).children(options));
+    // The mission's own tab already says whose question it is.
+    let is_on_its_tab = app.main_route() != Some(Route::Bridge)
+        && subject::panel(app, item.board_id).mission == Some(mission_id);
+    let from =
+        (!is_on_its_tab).then(|| mission_line(theme, item, mission_id, &mission.title, "asks"));
     panel(
         p.amber.faded(if p.dark { 0.08 } else { 0.06 }),
         p.amber.faded(0.42),
     )
-    .child(mission_line(
-        theme,
-        item,
-        mission_id,
-        &mission.title,
-        "asks",
-    ))
+    .children(from)
     .child(
         row()
             .w_full()

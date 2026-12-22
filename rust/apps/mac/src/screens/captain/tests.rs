@@ -55,7 +55,7 @@ fn spoken(rig: &Rig) -> String {
     rig.rt.accessibility_json().to_string()
 }
 
-fn toasts(rig: &Rig) -> Vec<String> {
+pub fn toasts(rig: &Rig) -> Vec<String> {
     let toasts = &rig.app().toasts;
     let toasts = toasts.ids().into_iter().filter_map(|id| toasts.get(id));
     toasts
