@@ -178,6 +178,7 @@ impl Place {
                 &self.root,
                 notifier.clone().unwrap_or_default(),
                 permit.as_ref(),
+                Arc::clone(&self.shipped),
                 Seed::random().map_err(StartError::from)?,
             )?,
         };
@@ -190,7 +191,14 @@ impl Place {
             notifier.asks(engine.clone());
         }
         let live = permit.is_some();
-        let services = services::start(&engine, Config { live })?;
+        let (services, not_live) = match services::start(&engine, Config { live }) {
+            // The installed app was opened in this very moment.
+            Err(StartServicesError::Refused(why)) => {
+                let services = services::start(&engine, Config { live: false })?;
+                (services, Some(why.to_string()))
+            }
+            started => (started?, not_live),
+        };
         Ok(Session {
             engine,
             services: Some(services),

@@ -105,7 +105,7 @@ impl Tools {
     }
 
     /// Tells the user something that isn't about the app itself.
-    fn notify(&self, id: String, title: &str, body: &str, target: Target) {
+    pub(crate) fn notify(&self, id: String, title: &str, body: &str, target: Target) {
         let notification = Notification {
             id,
             title: self.redactor.redact(title),
@@ -152,7 +152,11 @@ impl Tools {
 
     /// Sends a coordinator something Clawban has to say.
     pub(crate) fn send(&self, to: &CoordinatorThread, message: String) -> Sent {
-        let automated = true;
+        self.send_as(to, message, true)
+    }
+
+    /// Unless it is `automated`, it may reach a coordinator in Rex that is at work.
+    pub(crate) fn send_as(&self, to: &CoordinatorThread, message: String, automated: bool) -> Sent {
         let request = SendRequest { message, automated };
         Sent::of(self.out.send_to_coordinator(to, &request))
     }

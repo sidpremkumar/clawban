@@ -4,6 +4,8 @@ use std::sync::Arc;
 
 use clawban_domain::secrets::SecretKey;
 
+use crate::crew::errands::Errands;
+use crate::crew::finished::Farewell;
 use crate::crew::restarts;
 use crate::crew::upkeep::Upkeep;
 use crate::engine::Engine;
@@ -26,6 +28,9 @@ pub struct Desk {
     pub dispatcher: Dispatcher,
     pub nudges: Nudges,
     pub upkeep: Upkeep,
+    /// What missions leave to do. The screens ask it how starting a mission's mate goes.
+    pub errands: Errands,
+    farewell: Farewell,
     badge: Badge,
 }
 
@@ -41,6 +46,8 @@ impl Desk {
             dispatcher: Dispatcher::new(tools.clone(), file::path(root)),
             nudges: Nudges::new(tools.clone()),
             upkeep: Upkeep::new(tools.clone(), outside.build(), restarts::path(root)),
+            errands: Errands::new(tools.clone()),
+            farewell: Farewell::new(tools.clone()),
             badge: Badge::default(),
             tools,
         }
@@ -49,10 +56,12 @@ impl Desk {
     /// Looks at the agents, and tells coordinators and the user what is due.
     pub(super) fn round(&self) -> Vec<Progress> {
         let progress = self.monitor.poll(self.tools.is_in_front());
+        self.errands.poll_builds(&self.monitor);
         self.upkeep.check();
         self.triage.check();
         self.triage.refresh_owed();
         self.nudges.check();
+        self.farewell.check();
         self.badge.update(&self.tools.engine);
         progress
     }

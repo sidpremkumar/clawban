@@ -13,9 +13,9 @@ use clawban_domain::pr::ids::RepoId;
 use clawban_domain::pr::{PrDetails, PullRequestRef};
 use clawban_domain::time::{Clock, Span, Timestamp};
 use clawban_integrations::git::Git;
-use clawban_integrations::github::Client;
 use clawban_integrations::github::cache::{PrCache, Refreshed};
 use clawban_integrations::github::discovery::discover;
+use clawban_integrations::github::{Client, GhError};
 use clawban_integrations::process::ProcessRunner;
 use clawban_integrations::rex::RexRuntime;
 use clawban_integrations::rex::telemetry::Telemetry;
@@ -192,6 +192,10 @@ impl Eyes for RealEyes {
 
     fn refresh_pulls(&self, urls: &[String], working: &HashSet<String>, force: bool) -> Refreshed {
         self.parts.pulls.refresh(urls, working, force)
+    }
+
+    fn github_pause(&self) -> Option<GhError> {
+        self.parts.github.paused()
     }
 
     fn pull(&self, url: &str) -> Option<PrDetails> {

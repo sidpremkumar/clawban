@@ -29,7 +29,7 @@ use super::{Monitor, pull_urls};
 use crate::automation::moves;
 use crate::command::{CardCommand, CommandError};
 use crate::crew::chosen_model;
-use crate::events::Errand;
+use crate::events::{Change, Errand};
 use crate::outbound::{Acted, Answer, Attempt, OutboundError};
 use crate::query::{Seen, View, site};
 
@@ -90,13 +90,14 @@ impl Starts {
 
 /// While it lives, a card's agent is being started.
 struct Starting<'a> {
-    starts: &'a Starts,
+    monitor: &'a Monitor,
     card: CardId,
 }
 
 impl Drop for Starting<'_> {
     fn drop(&mut self) {
-        self.starts.cards().remove(&self.card);
+        self.monitor.starts.cards().remove(&self.card);
+        self.monitor.starting_changed(self.card);
     }
 }
 
@@ -189,10 +190,19 @@ impl Monitor {
         let mut starting = self.starts.cards();
         self.check(&starting, card, options)?;
         starting.insert(card);
+        drop(starting);
+        self.starting_changed(card);
         Ok(Starting {
-            starts: &self.starts,
+            monitor: self,
             card,
         })
+    }
+
+    fn starting_changed(&self, card: CardId) {
+        if let Some(card) = self.engine.view().card(card) {
+            let change = Change::StartingChanged(card.board_id);
+            self.engine.announce(change);
+        }
     }
 
     /// Starts an agent on the card. Its thread gets the board's mark in front of the card's title. A card that takes
