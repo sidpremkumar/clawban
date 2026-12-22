@@ -113,8 +113,11 @@ pub fn spec(title: String) -> AppSpec<AppState> {
     spec.scenes = screens::scenes().leak();
     spec.on_key = Some(key);
     spec.poll = Some(|app, now, tx| {
-        let is_changed = app.toasts.poll(now);
+        let mut is_changed = app.toasts.poll(now);
         app.toasts.arm(tx);
+        for screen in &screens::ALL {
+            is_changed |= (screen.poll)(app, now, tx);
+        }
         is_changed
     });
     spec
@@ -134,7 +137,7 @@ pub fn shell(spec: AppSpec<AppState>) -> App<AppState> {
             true
         })
         .on_open_url(open_url)
-        .on_window_event(mouse_buttons)
+        .on_window_event(window_events)
         .on_quit_request_with_reason(may_quit)
         .on_quit(quit)
 }
@@ -180,8 +183,12 @@ fn key(app: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-/// The mouse's own back and forward buttons.
-fn mouse_buttons(app: &mut AppState, event: &WindowEvent, tx: &mut Tx) -> bool {
+/// The mouse's own back and forward buttons, and whether the window is in front.
+pub fn window_events(app: &mut AppState, event: &WindowEvent, tx: &mut Tx) -> bool {
+    if let WindowEvent::Focused(is_in_front) = event {
+        app.is_in_front = *is_in_front;
+        return true;
+    }
     let WindowEvent::PointerButton {
         button,
         pressed: true,
