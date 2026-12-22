@@ -1,11 +1,15 @@
 //! The demo boards for tests: a folder of their own, fakes for everything outside it.
 
+use std::rc::Rc;
+use std::sync::Arc;
+
 use clawban_domain::ids::BoardId;
 use clawban_engine::engine::Engine;
-use clawban_engine::ports::fakes::Fakes;
+use clawban_engine::ports::Later;
+use clawban_engine::ports::fakes::{Fakes, HeldBack};
 use clawban_kit::testing::use_golden_fonts;
 use clawban_store::paths::DataRoot;
-use rune::{Env, Key, KeyEvent, Mods, Runtime, Tx};
+use rune::{AppHandle, Env, Key, KeyEvent, Mods, Runtime, Tx};
 use tempfile::TempDir;
 
 use crate::app;
@@ -83,6 +87,7 @@ const SIZE: (f32, f32) = (1280.0, 800.0);
 /// The whole app on the demo's boards, without a window.
 pub struct Rig {
     pub rt: Runtime<AppState>,
+    handle: AppHandle<AppState>,
     _folder: TempDir,
 }
 
@@ -95,7 +100,9 @@ impl Rig {
     }
 
     pub fn with(app: AppState, folder: TempDir) -> Self {
-        let mut rt = app::shell(app::spec("Clawban".to_owned()))
+        let shell = app::shell(app::spec("Clawban".to_owned()));
+        let handle = shell.handle();
+        let mut rt = shell
             .init(move || app)
             .headless_runtime(SIZE, Env::new(true, 1.0));
         for _ in 0..3 {
@@ -103,6 +110,7 @@ impl Rig {
         }
         Self {
             rt,
+            handle,
             _folder: folder,
         }
     }
@@ -116,6 +124,21 @@ impl Rig {
             PortsFor::Demo(fakes) => fakes,
             PortsFor::ThisMac => panic!("this app has no fakes"),
         }
+    }
+
+    /// From here on [`AppState::in_background`] works as in a running app, except that nothing is done before the test
+    /// says so.
+    pub fn hold_back(&mut self) -> Arc<HeldBack> {
+        let held = Arc::new(HeldBack::default());
+        let (keeps, handle) = (Arc::clone(&held), self.handle.clone());
+        self.update(|app, _| {
+            app.handle = Some(handle);
+            app.background = Rc::new(move |work| {
+                keeps.run(work);
+                Ok(())
+            });
+        });
+        held
     }
 
     pub fn board(&self, name: &str) -> BoardId {
