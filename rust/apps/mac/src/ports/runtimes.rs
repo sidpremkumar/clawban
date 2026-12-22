@@ -9,7 +9,7 @@ use clawban_engine::ports::{Openable, Opener, ThisMac};
 use super::guard::Guarded;
 use crate::platform::opener::MacOpener;
 
-const REX_APP: &str = "com.superlogical.rex";
+pub const REX_APP: &str = "com.superlogical.rex";
 
 /// The runtimes for everybody but the engine's own gate, which asks for leave itself.
 pub fn guarded(mac: &ThisMac, permit: Option<&Permit>) -> RuntimeRegistry {

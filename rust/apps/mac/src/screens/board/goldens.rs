@@ -39,6 +39,7 @@ macro_rules! goldens {
 goldens! {
     a_board_with_agents => "board/busy",
     a_card_held_over_another_column => "board/dragging",
+    a_column_held_past_the_next => "board/moving-column",
     an_empty_column => "board/empty-column",
     a_board_still_loading => "board/loading",
     a_board_linear_isnt_connected_for => "board/not-connected",

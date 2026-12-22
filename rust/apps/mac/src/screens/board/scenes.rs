@@ -15,6 +15,7 @@ use clawban_integrations::github::GhError;
 use clawban_integrations::http::status::{Level, Service, ServiceStatus};
 use clawban_kit::board::Slot;
 
+use super::header_drag::HeaderDrag;
 use super::state::{Popover, access};
 use crate::screens::Scene;
 use crate::shell::route::Route;
@@ -23,6 +24,7 @@ use crate::shell::state::AppState;
 pub const ALL: &[Scene] = &[
     ("board/busy", busy),
     ("board/dragging", dragging),
+    ("board/moving-column", moving_column),
     ("board/empty-column", empty_column),
     ("board/loading", loading),
     ("board/not-connected", not_connected),
@@ -82,6 +84,21 @@ pub fn dragging(app: &mut AppState) {
     if let Some(state) = access(app) {
         let to = Slot::new(to.to_string(), 1);
         state.pose_drag(&held.to_string(), to, [560.0, 190.0], 4.0);
+    }
+}
+
+fn moving_column(app: &mut AppState) {
+    busy(app);
+    let Some(held) = column(app, ColumnRole::Todo) else {
+        return;
+    };
+    if let Some(screen) = app.board_screen_mut() {
+        screen.header = HeaderDrag::Dragging {
+            column: held.to_string(),
+            at: [610.0, 24.0],
+            grab: [150.0, 24.0],
+            target: 2,
+        };
     }
 }
 

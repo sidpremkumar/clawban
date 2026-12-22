@@ -35,14 +35,35 @@ use crate::sync::LinearReader;
 /// For services in a dry run: no agent answers, and there is only what is put in here. Asking for the hands that would
 /// send something panics, unless there are some that only write it down, so a test in which something would really be
 /// sent fails.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone)]
 pub struct Quiet {
     /// What GitHub says.
     pub pulls: Vec<PrDetails>,
+    /// Why GitHub says nothing.
+    pub github_pause: Option<GhError>,
+    /// What looking at an agent fails with.
+    pub silence: RuntimeError,
     /// `None` isn't connected.
     pub linear: Option<Arc<SampleLinear>>,
+    /// The one client everybody reads GitHub with.
+    pub github: Arc<Client>,
     /// What live services act with.
     pub hands: Option<Arc<FakeHands>>,
+}
+
+impl Default for Quiet {
+    /// As where `gh` isn't installed.
+    fn default() -> Self {
+        let nothing = FakeRunner::always(Err(ProcessError::NotInstalled(Tool::Gh)));
+        Self {
+            pulls: Vec::new(),
+            github_pause: None,
+            silence: RuntimeError::Failed("nothing to see".to_owned()),
+            linear: None,
+            github: Arc::new(Client::new(Arc::new(nothing), Arc::new(SystemClock))),
+            hands: None,
+        }
+    }
 }
 
 impl Outside for Quiet {
@@ -83,16 +104,14 @@ impl Outside for Quiet {
         }
     }
 
-    /// As where `gh` isn't installed.
     fn github(&self) -> Arc<Client> {
-        let nothing = FakeRunner::always(Err(ProcessError::NotInstalled(Tool::Gh)));
-        Arc::new(Client::new(Arc::new(nothing), Arc::new(SystemClock)))
+        self.github.clone()
     }
 }
 
 impl Eyes for Quiet {
     fn look(&self, _: &CardAgent) -> Result<Sighting, RuntimeError> {
-        Err(RuntimeError::Failed("nothing to see".to_owned()))
+        Err(self.silence.clone())
     }
 
     fn latest_runs(&self, _: &[ThreadId]) -> HashMap<ThreadId, RunSignature> {
@@ -136,7 +155,7 @@ impl Eyes for Quiet {
     }
 
     fn github_pause(&self) -> Option<GhError> {
-        None
+        self.github_pause.clone()
     }
 
     fn pull(&self, url: &str) -> Option<PrDetails> {

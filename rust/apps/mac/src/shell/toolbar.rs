@@ -73,7 +73,7 @@ pub fn over_sidebar(app: &AppState, theme: &Theme) -> El {
 }
 
 /// The top of the screen on show: what it is, and how to get to the sidebar and the settings.
-pub fn view(app: &AppState, theme: &Theme) -> El {
+pub fn view(app: &AppState, theme: &Theme, width: f32) -> El {
     let p = &theme.p;
     let leading = (!app.sidebar_shown).then(|| {
         row()
@@ -110,8 +110,17 @@ pub fn view(app: &AppState, theme: &Theme) -> El {
         .child(sidebar.build(theme))
         .children(title(app, theme))
         .child(el().grow(1.0))
-        .children(yard::toolbar_button(app, theme))
+        .children(items(app, theme, width))
         .child(find.build(theme))
+}
+
+/// The screen's own, or the way to the Shipping Yard.
+fn items(app: &AppState, theme: &Theme, width: f32) -> Vec<El> {
+    let screen = app.main_route().map(screens::at);
+    match screen.and_then(|screen| screen.toolbar) {
+        Some(own) => own(app, theme, width),
+        None => yard::toolbar_button(app, theme).into_iter().collect(),
+    }
 }
 
 fn title(app: &AppState, theme: &Theme) -> Option<El> {

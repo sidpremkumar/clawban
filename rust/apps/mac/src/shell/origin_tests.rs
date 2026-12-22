@@ -178,6 +178,7 @@ fn tap(link: Option<DeepLink>) -> Tap {
     Tap {
         title: "Agent finished, your turn".to_owned(),
         link,
+        card: None,
     }
 }
 
@@ -208,6 +209,23 @@ fn landing_names_the_board_the_card_and_who_asked() {
     );
     let gone = DeepLink::Card(CardId::from_bytes([1; 16]));
     assert_eq!(Landing::of(&tap, gone, &view, T0), None);
+}
+
+#[test]
+fn a_chat_about_a_card_points_at_that_card() {
+    let (view, card) = with_agent(AgentStatus::Completed);
+    let inbox = DeepLink::Inbox(card.board_id);
+    let pointed = |id| {
+        let tap = Tap {
+            card: id,
+            ..tap(Some(inbox))
+        };
+        Landing::of(&tap, inbox, &view, T0).unwrap().origin.card
+    };
+    assert_eq!(pointed(Some(card.id)), Some(card.id));
+    assert_eq!(pointed(None), None);
+    let gone = CardId::from_bytes([1; 16]);
+    assert_eq!(pointed(Some(gone)), None);
 }
 
 #[test]

@@ -14,6 +14,7 @@ use super::links;
 use crate::shell::origin::{Tap, content};
 
 const LINK: &str = "url";
+const CARD: &str = "card";
 const TITLE: &str = "title";
 
 /// Posts what the engine says, naming the board it is about once the engine is there to ask.
@@ -63,6 +64,9 @@ impl Notifier for MacNotifier {
             note = note.info(LINK, link.to_string());
             lock(&self.links).insert(notification.id.clone(), link);
         }
+        if let Some(card) = notification.card {
+            note = note.info(CARD, card.to_string());
+        }
         let is_posted = rune_notify::post(&note);
         is_posted.then_some(()).ok_or_else(|| {
             PortError("macOS takes notifications only from an app in a bundle".to_owned())
@@ -98,5 +102,6 @@ fn tap(click: &Click) -> Tap {
     Tap {
         title: click.get(TITLE).unwrap_or_default().to_owned(),
         link: click.get(LINK).and_then(links::parse),
+        card: click.get(CARD).and_then(|id| id.parse().ok()),
     }
 }

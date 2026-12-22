@@ -18,13 +18,16 @@ use super::floating::{in_flight, in_hand};
 use super::frames::Scroll;
 use super::height::column_width;
 use super::metrics::COLUMN_GAP;
-use super::model::{BoardCard, BoardEvent, CardMove, ColumnLook, ColumnPress, Id};
+use super::model::{BoardCard, BoardEvent, CardMove, ColumnLook, ColumnPress, Id, MovingColumn};
+use super::moving::make_room;
 use super::state::{BOARD_SCROLL_KEY, BoardKey, BoardState};
 use crate::theme::Theme;
 use crate::tokens::Platform;
 
 /// Beside the first and the last column.
-const SIDE: f32 = 14.0;
+pub(super) const SIDE: f32 = 14.0;
+/// Over and under the columns.
+pub(super) const PAD: f32 = 12.0;
 
 type OnMove<S> = Rc<dyn Fn(&mut S, &CardMove, &mut Tx)>;
 type OnEvent<S> = Rc<dyn Fn(&mut S, &BoardEvent, &mut Tx)>;
@@ -33,6 +36,7 @@ type Faces = Rc<dyn Fn(&str) -> Option<Rc<CardFace>>>;
 /// Shows a [`BoardState`] kept somewhere in the app's state `S`.
 pub struct Board<S: 'static> {
     wiring: Wiring<S>,
+    moving: Option<MovingColumn>,
 }
 
 pub(super) struct Wiring<S: 'static> {
@@ -164,6 +168,7 @@ impl<S: 'static> Board<S> {
                 empty: "No cards".into(),
                 theme: Rc::default(),
             },
+            moving: None,
         }
     }
 
@@ -229,25 +234,35 @@ impl<S: 'static> Board<S> {
         self
     }
 
+    /// The column the app drags by its header: the others make room for it, and the board scrolls when it is held near
+    /// a side. Meanwhile [`BoardFrames::column`](super::BoardFrames::column) says where each column would be with none
+    /// in hand.
+    pub fn moving_column(mut self, moving: Option<MovingColumn>) -> Self {
+        self.moving = moving;
+        self
+    }
+
     pub fn build(self, state: &BoardState, cx: &Cx<S>) -> El {
         let wiring = self.wiring;
-        let columns = state
-            .columns()
-            .iter()
-            .map(|each| column(&wiring, state, each));
+        let columns = state.columns().iter();
+        let columns: Vec<_> = columns.map(|each| column(&wiring, state, each)).collect();
+        let columns = match &self.moving {
+            Some(moving) => make_room(&wiring, state, moving, columns),
+            None => probed(state, columns),
+        };
         let mut strip = row()
             .key(BOARD_SCROLL_KEY)
             .w_full()
             .h_full()
             .scroll_x()
-            .scroll_drag_auto_scroll(edge_scroll(state))
+            .scroll_drag_auto_scroll(edge_scroll(self.moving.is_some() || is_dragging(state)))
             .on_scroll_offset_state(scroll_handler(&wiring, None, 0))
             .child(
                 row()
                     .h_full()
                     .gap(COLUMN_GAP)
                     .px(SIDE)
-                    .py(12.0)
+                    .py(PAD)
                     .children(columns),
             );
         // A finger's scroll comes to rest on a column, but not while a held card scrolls the board.
@@ -287,10 +302,23 @@ impl<S: 'static> Board<S> {
 }
 
 /// How the board and its columns scroll under a card held near their edges: from 56 points in, up to the Swift board's
-/// 18 points a tick. Only once a card is lifted, so a press near an edge scrolls nothing.
-pub(super) fn edge_scroll(state: &BoardState) -> DragAutoScroll {
-    let dragging = matches!(state.drag(), DragState::Dragging { .. });
+/// 18 points a tick. Only once something is lifted, so a press near an edge scrolls nothing.
+pub(super) fn edge_scroll(dragging: bool) -> DragAutoScroll {
     DragAutoScroll::new(56.0, 18.0 * 60.0).on_pointer_drag(dragging)
+}
+
+pub(super) fn is_dragging(state: &BoardState) -> bool {
+    matches!(state.drag(), DragState::Dragging { .. })
+}
+
+/// Has each column tell where it is drawn.
+pub(super) fn probed(state: &BoardState, columns: Vec<El>) -> Vec<El> {
+    let both = columns.into_iter().zip(state.columns());
+    both.map(|(shell, column)| match state.frames.probe(&column.id) {
+        Some(probe) => shell.drawn_rect_into(&probe.column),
+        None => shell,
+    })
+    .collect()
 }
 
 pub(super) fn scroll_handler<S: 'static>(

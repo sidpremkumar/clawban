@@ -1,7 +1,6 @@
 //! The menu bar: every menu, item and shortcut as data, so a test can list them, and as Rune's menus.
 
 use clawban_domain::yard;
-use clawban_integrations::http::status::{Level, Service};
 use clawban_kit::theme::{CLASSIC_ID, ThemeDefinition};
 use clawban_kit::tokens::Zoom;
 use clawban_store::settings::{AppearanceMode, SYNC_THEME};
@@ -214,11 +213,6 @@ fn themes(app: &AppState) -> Vec<Entry> {
 }
 
 fn board(app: &AppState) -> [Entry; 9] {
-    let linear = app
-        .integrations
-        .iter()
-        .find(|s| s.service == Service::Linear);
-    let has_linear = linear.is_some_and(|s| !matches!(s.level, Level::Off | Level::NeedsSetup));
     let run = |title: &str, command| Entry::run(BOARD, title, command);
     [
         run("Back", Command::Back).keys("mod+["),
@@ -232,7 +226,7 @@ fn board(app: &AppState) -> [Entry; 9] {
         Entry::separator(BOARD),
         run("Sync with Linear", Command::SyncLinear)
             .keys("mod+r")
-            .enabled(has_linear),
+            .enabled(app.can_sync_linear()),
         run("Board Settings…", Command::BoardSettings(None)).keys("shift+mod+comma"),
     ]
 }

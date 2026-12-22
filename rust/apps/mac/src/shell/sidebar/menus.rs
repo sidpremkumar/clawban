@@ -25,7 +25,7 @@ pub fn board(app: &AppState, id: BoardId, anchor: PopupAnchor, tx: &mut Tx) {
         .item(PopupItem::new("settings", "Board Settings…"))
         .submenu("Move to Section", sections);
     if board.linear.is_some() {
-        menu = menu.item(PopupItem::new("sync", "Sync Now"));
+        menu = menu.item(PopupItem::new("sync", "Sync Now").enabled(app.can_sync_linear()));
     }
     let is_completed = board.completed_at.is_some();
     let completion = if is_completed {

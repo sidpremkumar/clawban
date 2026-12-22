@@ -170,6 +170,8 @@ pub fn content(notification: &Notification, view: Option<&View>) -> Content {
 pub struct Tap {
     pub title: String,
     pub link: Option<DeepLink>,
+    /// The card to point at when the link opens something else, such as a chat about it.
+    pub card: Option<CardId>,
 }
 
 /// Where a click goes: to what the notification is about, except that a card whose agent waits on the user opens the
@@ -201,9 +203,13 @@ pub struct Landing {
 impl Landing {
     /// `None` when what the link opens is gone.
     pub fn of(tap: &Tap, link: DeepLink, view: &View, at: Timestamp) -> Option<Self> {
+        let mut origin = Origin::of(link, view)?;
+        let named = tap.card.and_then(|id| view.card(id));
+        let named = named.filter(|card| card.board_id == origin.board_id);
+        origin.card = origin.card.or(named.map(|card| card.id));
         Some(Self {
             title: tap.title.clone(),
-            origin: Origin::of(link, view)?,
+            origin,
             at,
         })
     }

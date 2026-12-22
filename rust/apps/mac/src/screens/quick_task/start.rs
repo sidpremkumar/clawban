@@ -69,7 +69,7 @@ impl AppState {
             prompt: new.prompt(),
             works_in,
             options: SessionOptions {
-                column: None,
+                column: self.session_column(board),
                 create_ticket: ticket,
             },
             hands_off: new.hands_off,

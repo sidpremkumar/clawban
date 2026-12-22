@@ -3,7 +3,7 @@
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::board::review::ReviewPreset;
-use clawban_domain::ids::{BoardId, CardId, SectionId};
+use clawban_domain::ids::{BoardId, CardId, ColumnId, SectionId};
 use clawban_engine::command::{
     BoardCommand, CardCommand, Made, PanelEdit, SectionCommand, SettingsCommand, UiCommand,
 };
@@ -62,8 +62,9 @@ impl AppState {
             }
             Command::NewTask if self.selected.is_none() => self.act(Command::NewBoard, tx),
             Command::NewTask => self.on_board(Route::QuickTask),
-            Command::ImportSession => self.import(self.session_source(), tx),
-            Command::ImportLinearIssue => self.import(ImportSource::Linear, tx),
+            Command::ImportSession => self.import(self.session_source(), None, tx),
+            Command::ImportLinearIssue => self.import(ImportSource::Linear, None, tx),
+            Command::LinkCanvas => self.on_board(Route::LinkCanvas),
             Command::Back => self.step(true, tx),
             Command::Forward => self.step(false, tx),
             Command::ToggleBridge => {
@@ -136,7 +137,7 @@ impl AppState {
     }
 
     /// Where the sessions of the board on show run, which is where one to import is looked for.
-    fn session_source(&self) -> ImportSource {
+    pub fn session_source(&self) -> ImportSource {
         let view = self.view();
         let board = view.as_ref().and_then(|view| self.board(view));
         match self.engine().map(|e| e.runtimes().interactive(board)) {
@@ -145,10 +146,17 @@ impl AppState {
         }
     }
 
-    fn import(&mut self, source: ImportSource, tx: &mut Tx) {
+    /// The card goes into `column`, or where it fits.
+    pub fn import(&mut self, source: ImportSource, column: Option<ColumnId>, tx: &mut Tx) {
         if self.start_empty(tx) {
-            let column = None;
             self.open_sheet(Route::Import, About::Import { source, column });
+        }
+    }
+
+    /// A new session whose card goes into this column of the board on show.
+    pub fn new_session_in(&mut self, column: ColumnId) {
+        if let Some(board) = self.selected {
+            self.open_sheet(Route::QuickTask, About::NewSession { board, column });
         }
     }
 
@@ -419,7 +427,6 @@ impl AppState {
     }
 
     /// The card the board points at, if it is on show.
-    #[allow(dead_code, reason = "S18's board draws it")]
     pub fn pointed_card(&self) -> Option<Spotlight> {
         Spotlight::target(self.landing.as_ref(), self.spotlight)
     }

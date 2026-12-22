@@ -83,6 +83,7 @@ pub fn window(app: &AppState, cx: &mut Cx<AppState>) -> El {
     let sidebar = app
         .sidebar_shown
         .then(|| sidebar::view(app, &theme, &mut layer));
+    let width = cx.window_width() - sidebar_width(app);
     let detail = col()
         .key("detail")
         .role("main")
@@ -90,7 +91,7 @@ pub fn window(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .min_w(0.0)
         .h_full()
         .fill(p.canvas.color())
-        .child(toolbar::view(app, &theme))
+        .child(toolbar::view(app, &theme, width))
         .children(landing(app, &theme))
         .child(content(app, cx, &theme));
     let toasts = toasts(
@@ -116,6 +117,15 @@ pub fn window(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .children(dialogs::view(app, &theme))
         .children(layer)
         .child(toasts)
+}
+
+/// The room the sidebar takes.
+pub fn sidebar_width(app: &AppState) -> f32 {
+    if app.sidebar_shown {
+        points(app.ui().panels.width(Panel::Sidebar))
+    } else {
+        0.0
+    }
 }
 
 /// The screen on show and the panel at its edge, or what the app is waiting for.
@@ -198,11 +208,7 @@ fn resize_handle(width: f64, window: f64) -> El {
             }
             let Some(board) = app.selected else { return };
             // The board and this panel share what the sidebar leaves.
-            let sidebar = if app.sidebar_shown {
-                app.ui().panels.width(Panel::Sidebar)
-            } else {
-                0.0
-            };
+            let sidebar = f64::from(sidebar_width(app));
             let (start, moved) = (f64::from(drag.data), f64::from(drag.dx));
             let wide = Panel::Captain
                 .limits()

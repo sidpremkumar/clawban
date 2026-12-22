@@ -22,7 +22,7 @@ use rune::{TextEdit, Tx};
 
 use super::columns::{Faces, Filter};
 use super::face::Site;
-use super::header_drag::HeaderDrag;
+use super::header_drag::{self, HeaderDrag};
 use super::words::Now;
 use crate::shell::scroll;
 use crate::shell::state::AppState;
@@ -336,12 +336,13 @@ impl AppState {
         };
         let has_moved = screen.canvas_mut().state.poll(now);
         screen.canvas_mut().state.arm(tx);
+        let has_landed = header_drag::poll(&mut screen.header, now, tx);
         let is_minute = screen.next_minute.is_some_and(|due| now >= due);
         if is_minute {
             self.read_monitor();
             self.arm_minute(tx);
         }
-        has_moved || is_minute
+        has_moved || has_landed || is_minute
     }
 }
 

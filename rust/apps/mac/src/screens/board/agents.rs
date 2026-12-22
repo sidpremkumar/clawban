@@ -243,20 +243,24 @@ impl AppState {
     }
 
     /// Why T3 or Rex can't be reached, when this board needs it.
-    pub fn silent_runtime(&self) -> Option<String> {
+    /// The runtime of the board on show that doesn't answer, and why.
+    pub fn silent_runtime(&self) -> Option<(RuntimeKind, String)> {
         let view = self.view()?;
         let board = self.board(&view)?;
         let health = &self.agents()?.health;
-        let silent = |reach: &Reach, name: &str| match reach {
-            Reach::Silent(why) => Some(format!("{name}: {why}")),
+        let silent = |reach: &Reach, runtime| match reach {
+            Reach::Silent(why) => Some((runtime, why.to_string())),
             Reach::NotAsked | Reach::Answers => None,
         };
-        let rex = board.rex.as_ref().and_then(|_| silent(&health.rex, "Rex"));
+        let rex = board
+            .rex
+            .as_ref()
+            .and_then(|_| silent(&health.rex, RuntimeKind::Rex));
         rex.or_else(|| {
             board
                 .t3
                 .as_ref()
-                .and_then(|_| silent(&health.t3, "T3 Code"))
+                .and_then(|_| silent(&health.t3, RuntimeKind::T3))
         })
     }
 

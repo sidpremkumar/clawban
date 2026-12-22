@@ -238,8 +238,7 @@ fn link(app: &mut AppState, tx: &mut Tx) {
 fn waits_for_sync(app: &AppState, view: &View, card: CardId) -> bool {
     let is_linear = board_of(view, card).is_some_and(|board| board.linear.is_some());
     let syncs = view.card(card).is_some_and(|card| !card.local_only);
-    let desk = app.engine().and_then(|engine| engine.services());
-    is_linear && syncs && desk.is_some_and(|desk| desk.syncer.is_syncing())
+    is_linear && syncs && app.is_syncing()
 }
 
 fn view(app: &AppState, _: &mut Cx<AppState>) -> El {

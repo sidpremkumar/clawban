@@ -13,6 +13,8 @@ pub enum Route {
     CardThread,
     /// The Linear ticket for a card.
     CardTicket,
+    /// A canvas for the board on show.
+    LinkCanvas,
     Captain,
     Inbox,
     Missions,
@@ -32,12 +34,13 @@ pub enum Route {
 
 impl Route {
     #[cfg(test)]
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Board,
         Self::Card,
         Self::CardLabels,
         Self::CardThread,
         Self::CardTicket,
+        Self::LinkCanvas,
         Self::Captain,
         Self::Inbox,
         Self::Missions,
@@ -69,6 +72,7 @@ impl Route {
             Self::CardLabels
             | Self::CardThread
             | Self::CardTicket
+            | Self::LinkCanvas
             | Self::Search
             | Self::QuickTask
             | Self::Import
@@ -111,6 +115,11 @@ pub enum About {
     NewBoard,
     Board(BoardId),
     Card(CardId),
+    /// A new session, and the column its card goes into.
+    NewSession {
+        board: BoardId,
+        column: ColumnId,
+    },
     /// What to search for.
     Text(String),
     /// A part of the settings.

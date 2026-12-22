@@ -1,149 +1,28 @@
 //! The board on the engine's own services, with nothing real behind them and nothing sent.
 
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use clawban_domain::agent_runtime::{RuntimeError, RuntimeKind};
+use clawban_domain::board::workspace::RexWorkspace;
 use clawban_domain::card::Card;
 use clawban_domain::card::agent::CardAgent;
-use clawban_domain::coordinator::CoordinatorThread;
-use clawban_domain::ids::{CardId, ThreadId};
-use clawban_domain::inbox::review::LatestRun;
-use clawban_domain::pr::{PrDetails, PullRequestRef};
-use clawban_domain::time::SystemClock;
-use clawban_engine::command::Visit;
-use clawban_engine::engine::Engine;
-use clawban_engine::monitor::agent::Sighting;
-use clawban_engine::monitor::eyes::{Eyes, Recent};
+use clawban_domain::ids::CardId;
+use clawban_domain::pr::PrDetails;
+use clawban_engine::command::{BoardCommand, BoardField};
+use clawban_engine::monitor::Reach;
 use clawban_engine::notify::OnShow;
-use clawban_engine::outbound::Hands;
-use clawban_engine::outbound::live::ShippedApp;
-use clawban_engine::ports::Outside;
 use clawban_engine::ports::fakes::Quiet;
-use clawban_integrations::github::cache::Refreshed;
-use clawban_integrations::github::{Client, GhError};
-use clawban_integrations::poller::CancelToken;
-use clawban_integrations::process::{FakeRunner, ProcessError, Tool};
-use clawban_integrations::rex::audit::AuditLog;
-use clawban_integrations::rex::redact::Redactor;
-use clawban_integrations::rex::telemetry::RexEvent;
-use clawban_integrations::t3::db::messages::UserMessage;
-use clawban_integrations::t3::db::runs::RunSignature;
+use clawban_engine::ports::{Openable, Outside};
+use clawban_integrations::github::GhError;
 use clawban_kit::ui::DryRunNotice;
 
 use super::menus::Pick;
+use crate::ports::runtimes::REX_APP;
 use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::shell::state::{AppState, Phase};
 use crate::startup::{Place, PortsFor};
 use crate::testing::{Rig, app_at};
-
-/// For what [`Quiet`] can't say: T3 doesn't answer, GitHub is silent for a reason, and there is one client for GitHub.
-#[derive(Clone)]
-pub struct Nowhere {
-    /// Why GitHub says nothing.
-    pause: Option<GhError>,
-    github: Arc<Client>,
-}
-
-impl Nowhere {
-    pub fn new(pause: Option<GhError>) -> Self {
-        let no_gh = FakeRunner::always(Err(ProcessError::NotInstalled(Tool::Gh)));
-        let github = Arc::new(Client::new(Arc::new(no_gh), Arc::new(SystemClock)));
-        Self { pause, github }
-    }
-}
-
-impl Eyes for Nowhere {
-    fn look(&self, _: &CardAgent) -> Result<Sighting, RuntimeError> {
-        Err(RuntimeError::Unavailable(RuntimeKind::T3))
-    }
-
-    fn latest_runs(&self, _: &[ThreadId]) -> HashMap<ThreadId, RunSignature> {
-        HashMap::new()
-    }
-
-    fn unsettled(&self, _: &[ThreadId]) -> HashSet<ThreadId> {
-        HashSet::new()
-    }
-
-    fn visits(&self) -> Vec<Visit> {
-        Vec::new()
-    }
-
-    fn user_messages(&self, _: &[ThreadId]) -> HashMap<ThreadId, UserMessage> {
-        HashMap::new()
-    }
-
-    fn latest_run(&self, _: &CoordinatorThread) -> Option<LatestRun> {
-        None
-    }
-
-    fn titles(&self, _: &[ThreadId]) -> HashMap<ThreadId, String> {
-        HashMap::new()
-    }
-
-    fn recent(&self, _: &ThreadId) -> Vec<Recent> {
-        Vec::new()
-    }
-
-    fn is_connected_to_t3(&self) -> bool {
-        true
-    }
-
-    fn is_repo(&self, _: &str) -> bool {
-        true
-    }
-
-    fn refresh_pulls(&self, _: &[String], _: &HashSet<String>, _: bool) -> Refreshed {
-        Refreshed::default()
-    }
-
-    fn github_pause(&self) -> Option<GhError> {
-        self.pause.clone()
-    }
-
-    fn pull(&self, url: &str) -> Option<PrDetails> {
-        let number = url.rsplit('/').next()?.parse().ok()?;
-        Some(PrDetails::open(number, url, format!("Title of {number}")))
-    }
-
-    fn find_pulls(&self, _: &str, _: &[String]) -> HashMap<String, Vec<PullRequestRef>> {
-        HashMap::new()
-    }
-}
-
-impl Outside for Nowhere {
-    fn eyes(&self, _: &Engine) -> Arc<dyn Eyes> {
-        Arc::new(self.clone())
-    }
-
-    fn hands(&self, _: &Engine) -> Arc<dyn Hands> {
-        unreachable!("nobody may act without --live")
-    }
-
-    fn shipped(&self) -> Arc<dyn ShippedApp> {
-        unreachable!("only asked for --live")
-    }
-
-    fn redactor(&self) -> Arc<Redactor> {
-        Arc::default()
-    }
-
-    fn audit(&self) -> Arc<AuditLog> {
-        Arc::new(AuditLog::new("/nowhere/audit.log", Arc::new(SystemClock)))
-    }
-
-    fn build(&self) -> String {
-        "1".to_owned()
-    }
-
-    fn listen_to_rex(&self, _: &CancelToken, _: &mut dyn FnMut(&RexEvent)) {}
-
-    fn github(&self) -> Arc<Client> {
-        self.github.clone()
-    }
-}
 
 fn trailhead() -> Rig {
     trailhead_on(Quiet::default())
@@ -229,7 +108,10 @@ fn triage_hears_what_the_user_looks_at() {
 
 #[test]
 fn a_runtime_that_does_not_answer_is_named_over_the_board() {
-    let mut rig = trailhead_on(Nowhere::new(None));
+    let mut rig = trailhead_on(Quiet {
+        silence: RuntimeError::Unavailable(RuntimeKind::T3),
+        ..Quiet::default()
+    });
     let board = rig.app().selected.unwrap();
     rig.update(move |app, tx| app.refresh_agents(board, tx));
     rig.run(Command::OpenBoard(board));
@@ -258,7 +140,10 @@ fn the_pull_requests_say_why_github_is_silent() {
         ),
     ];
     for (why, words, is_unusable) in cases {
-        let mut rig = trailhead_on(Nowhere::new(Some(why)));
+        let mut rig = trailhead_on(Quiet {
+            github_pause: Some(why),
+            ..Quiet::default()
+        });
         rig.update(AppState::board_changed);
         rig.click("board-prs");
         assert!(rig.says(words), "{words}");
@@ -272,8 +157,75 @@ fn the_pull_requests_say_why_github_is_silent() {
 
 #[test]
 fn the_pull_request_screens_read_github_with_the_monitors_client() {
-    let outside = Nowhere::new(None);
-    let monitors = outside.github.clone();
+    let outside = Quiet::default();
+    let monitors = outside.github();
     let rig = trailhead_on(outside);
     assert!(Arc::ptr_eq(&rig.app().github_client(), &monitors));
+}
+
+#[test]
+fn a_pasted_pull_request_names_its_card_once_github_answers() {
+    let url = "https://github.com/demo/trailhead/pull/42";
+    let title_after = |pulls| {
+        let mut rig = trailhead_on(Quiet {
+            pulls,
+            ..Quiet::default()
+        });
+        let view = rig.app().view().unwrap();
+        let column = rig.app().board(&view).unwrap().columns[0].id;
+        rig.update(move |app, tx| app.add_card(column, url, tx));
+        let card = card_that(rig.app(), |card| card.notes == url);
+        let view = rig.app().view().unwrap();
+        view.card(card).unwrap().title.clone()
+    };
+    let known = vec![PrDetails::open(42, url, "Offline maps")];
+    assert_eq!(title_after(known), "#42 demo/trailhead Offline maps");
+    assert_eq!(title_after(Vec::new()), "#42 demo/trailhead");
+}
+
+#[test]
+fn a_pull_request_pasted_in_the_menu_bar_names_its_card_too() {
+    let url = "https://github.com/demo/trailhead/pull/42";
+    let mut rig = trailhead_on(Quiet {
+        pulls: vec![PrDetails::open(42, url, "Offline maps")],
+        ..Quiet::default()
+    });
+    rig.update(move |app, tx| {
+        app.quick_add.type_title(url);
+        app.quick_add(tx);
+    });
+    let view = rig.app().view().unwrap();
+    let mut added = view.cards_on(rig.board("Chores"));
+    let added = added.find(|card| card.notes == url).unwrap();
+    assert_eq!(added.title, "#42 demo/trailhead Offline maps");
+}
+
+#[test]
+fn a_rex_that_is_not_running_can_be_started_from_the_banner() {
+    for (why, button) in [
+        ("Rex isn't running: the daemon is gone", Some("Start Rex")),
+        (
+            "Turn on Remote Control in Rex",
+            Some("Enable Remote Control"),
+        ),
+        ("Unknown pane", None),
+    ] {
+        let mut rig = trailhead();
+        let board = rig.app().selected.unwrap();
+        rig.update(move |app, tx| {
+            let rex = RexWorkspace::new("/demo/trailhead");
+            app.apply(BoardCommand::Edit(board, BoardField::Rex(Some(rex))), tx);
+            app.agents_mut().unwrap().health.rex = Reach::Silent(why.into());
+        });
+        assert!(rig.says(&format!("Rex: {why}")));
+        assert_eq!(rig.rt.find("open-rex").is_some(), button.is_some(), "{why}");
+        if let Some(button) = button {
+            assert!(rig.says(button));
+            rig.click("open-rex");
+            let opened = rig.fakes().opener.opened();
+            assert!(
+                matches!(&opened[..], [Openable::App { bundle_id, .. }] if bundle_id == REX_APP)
+            );
+        }
+    }
 }

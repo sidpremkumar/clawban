@@ -16,6 +16,7 @@ use rune::Key;
 
 use super::due::partly;
 use super::*;
+use crate::screens::board::menus::{self, Pick};
 use crate::screens::settings::fixtures;
 use crate::screens::settings::outside::{Outside, Refused};
 use crate::screens::settings::testing::{NONE, check_keyboard, golden, rig_at, scenes_of, type_in};
@@ -377,6 +378,10 @@ fn due_board(rig: &mut Rig) -> BoardId {
 fn resync_offers_what_is_due_and_adds_what_is_ticked() {
     let mut rig = Rig::new();
     let board = due_board(&mut rig);
+    rig.run(Command::OpenBoard(board));
+    let resync = Pick::Import(ImportSource::DueToday, None);
+    let picks = menus::board(rig.app()).unwrap().picks;
+    assert!(picks.contains(&resync), "the board's menu has it");
     open_sheet(&mut rig, board, ImportSource::DueToday);
     assert!(
         rig.rt.find("ticket-TRL-301").is_none(),

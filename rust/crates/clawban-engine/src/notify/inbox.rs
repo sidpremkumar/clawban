@@ -16,7 +16,7 @@ use super::{OnShow, Sent, Tools};
 use crate::command::{Command, Digest, InboxCommand, InboxMark};
 use crate::events::Change;
 use crate::outbound::Answer;
-use crate::ports::Target;
+use crate::ports::{Notification, Target};
 use crate::query::{Seen, View, captain_chat_shows};
 
 /// How often to look.
@@ -315,9 +315,14 @@ impl Triage {
                     Some(card) => format!("{} — {summary}", card.label()),
                     None => summary.to_owned(),
                 };
-                let id = notification_id(&item.id);
-                let target = Target::Inbox(board.id);
-                self.tools.notify(id, title, &body, target);
+                self.tools.post(Notification {
+                    id: notification_id(&item.id),
+                    title: title.to_owned(),
+                    body,
+                    target: Some(Target::Inbox(board.id)),
+                    card: card.map(|card| card.id),
+                    sound: true,
+                });
             }
             if !due.is_empty() {
                 let notified = InboxCommand::Mark {
