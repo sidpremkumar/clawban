@@ -96,7 +96,7 @@ pub(super) fn load(app: &mut AppState, again: bool, tx: &mut Tx) {
     let asked = settings.ask();
     let of = folder.clone();
     app.in_background(
-        move || outside.labels(&folder),
+        move || outside.labels(&folder, again),
         move |app, found, _| {
             let state = state(app);
             let is_shown = state.labels.list.as_ref().is_some_and(|(at, _)| *at == of);
@@ -211,16 +211,11 @@ fn status(theme: &Theme, found: Option<&Result<Vec<Label>, NoLabels>>) -> Vec<El
             ),
             unlabelled(),
         ],
-        Some(Err(NoLabels::Refused(why))) => {
+        Some(Err(NoLabels::Because(why))) => {
             let retry = Button::secondary("Retry")
                 .key("retry-labels")
                 .on_press(|app: &mut AppState, tx| load(app, true, tx));
-            let why = match why {
-                Refused::Because(why) => {
-                    form::trouble(theme, &format!("Couldn't load labels: {why}"))
-                }
-                notice @ Refused::DryRun(_) => form::refusal(theme, notice),
-            };
+            let why = form::trouble(theme, &format!("Couldn't load labels: {why}"));
             let line = row().w_full().center_y().gap(8.0);
             vec![
                 line.child(col().grow(1.0).min_w(0.0).child(why))

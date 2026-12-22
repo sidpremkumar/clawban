@@ -284,7 +284,9 @@ pub fn tick_if(
         .py(3.0)
 }
 
-/// Runs `then` each time `what` is another one than it was, and when it first shows: an element without a size.
+/// Runs `then` each time `what` is another one than it was, and when it first shows: an element without a size,
+/// out of the way of the others.
 pub fn on_new(what: &str, then: impl Fn(&mut AppState, &mut Tx) + 'static) -> El {
-    el().key(format!("on-{what}")).a11y_hidden().on_mount(then)
+    let mark = el().key(format!("on-{what}")).absolute(0.0, 0.0);
+    mark.a11y_hidden().on_mount(then)
 }
