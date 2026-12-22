@@ -71,6 +71,10 @@ struct Sights {
     news: HashMap<String, PrDetails>,
     branches: HashMap<String, Vec<PullRequestRef>>,
     looks: Vec<ThreadId>,
+    /// T3 writes nothing, for tests of that. Otherwise there is always news.
+    is_t3_quiet: bool,
+    /// What was asked of T3's database, but for looks.
+    queries: Vec<&'static str>,
     asked_pulls: Vec<String>,
     searches: usize,
     github_pause: Option<GhError>,
@@ -201,6 +205,16 @@ impl FakeEyes {
         self.sights().github_pause = why;
     }
 
+    /// From now on T3 has written nothing since it was last asked, or always has.
+    pub(crate) fn t3_is_quiet(&self, quiet: bool) {
+        self.sights().is_t3_quiet = quiet;
+    }
+
+    /// What was asked of T3's database since the last call, but for looks.
+    pub(crate) fn queries(&self) -> Vec<&'static str> {
+        std::mem::take(&mut self.sights().queries)
+    }
+
     pub(crate) fn no_repos(&self) {
         self.sights().is_repo = false;
     }
@@ -270,11 +284,19 @@ impl Eyes for FakeEyes {
         })
     }
 
+    fn has_t3_news(&self) -> bool {
+        let mut sights = self.sights();
+        sights.queries.push("news");
+        !sights.is_t3_quiet
+    }
+
     fn latest_runs(&self, _: &[ThreadId]) -> HashMap<ThreadId, RunSignature> {
+        self.sights().queries.push("runs");
         self.sights().runs.clone()
     }
 
     fn unsettled(&self, threads: &[ThreadId]) -> HashSet<ThreadId> {
+        self.sights().queries.push("unsettled");
         let unsettled = self.sights().unsettled.clone();
         unsettled
             .into_iter()
@@ -283,16 +305,19 @@ impl Eyes for FakeEyes {
     }
 
     fn visits(&self) -> Vec<Visit> {
+        self.sights().queries.push("visits");
         self.sights().visits.clone()
     }
 
     fn user_messages(&self, threads: &[ThreadId]) -> HashMap<ThreadId, UserMessage> {
+        self.sights().queries.push("messages");
         let mut said = self.sights().said.clone();
         said.retain(|thread, _| threads.contains(thread));
         said
     }
 
     fn latest_run(&self, coordinator: &CoordinatorThread) -> Option<LatestRun> {
+        self.sights().queries.push("run");
         let never = LatestRun::Ended {
             at: None,
             cleanly: false,
@@ -303,6 +328,7 @@ impl Eyes for FakeEyes {
     }
 
     fn titles(&self, threads: &[ThreadId]) -> HashMap<ThreadId, String> {
+        self.sights().queries.push("titles");
         let mut titles = self.sights().titles.clone();
         titles.retain(|thread, _| threads.contains(thread));
         titles

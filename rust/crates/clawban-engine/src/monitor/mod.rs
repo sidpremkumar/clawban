@@ -82,6 +82,9 @@ enum Activation {
 /// What the monitor remembers between two rounds. None of it is saved: after a launch it starts over.
 struct Desk {
     runs: HashMap<ThreadId, RunSignature>,
+    /// T3 has written nothing since then, and a look that began later knows everything. `None` when that isn't known, or
+    /// a look failed.
+    t3_quiet_since: Option<Timestamp>,
     activation: Activation,
     settling: HashMap<CardId, Attempts>,
     /// Hands-off cards in Done that `moves.log` has a line about.
@@ -97,6 +100,7 @@ impl Default for Desk {
     fn default() -> Self {
         Self {
             runs: HashMap::new(),
+            t3_quiet_since: None,
             activation: Activation::Idle { last: None },
             settling: HashMap::new(),
             left_alone: HashSet::new(),
@@ -180,8 +184,10 @@ impl Monitor {
             let agents = agents.filter_map(|card| Some((card.id, card.agent.clone()?)));
             agents.partition(|(_, agent)| agent.effective_runtime() == RuntimeKind::Rex)
         };
-        let mut progress = self.look_at(&self.due_in_t3(&t3, every));
-        if !t3.is_empty() {
+        let quiet_since = self.t3_quiet_since();
+        let is_t3_quiet = quiet_since.is_some();
+        let mut progress = self.look_at(&self.due_in_t3(&t3, every, quiet_since));
+        if !t3.is_empty() && !is_t3_quiet {
             let visits = CardCommand::RecordVisits(self.eyes.visits());
             // It can't be refused.
             let _ = self.engine.apply(visits);
@@ -195,17 +201,44 @@ impl Monitor {
         self.label(retries);
         self.herald.announce_ready();
         self.herald.deliver_watched();
-        self.herald.report_user_messages();
+        if !is_t3_quiet {
+            self.herald.report_user_messages();
+        }
         self.settle_done();
         progress
     }
 
-    fn due_in_t3(&self, agents: &[(CardId, CardAgent)], every: Span) -> Vec<CardId> {
+    /// Since when T3 has written nothing, or `None` when there may be news.
+    fn t3_quiet_since(&self) -> Option<Timestamp> {
+        let has_news = self.eyes.has_t3_news();
+        // After the question: a look that begins now sees all that was written before it.
         let now = self.engine.now();
+        let mut desk = self.desk();
+        let quiet = desk.t3_quiet_since.filter(|_| !has_news);
+        let quiet = quiet.filter(|since| now.since(*since) < schedule::RECHECK_ALL);
+        if quiet.is_none() {
+            desk.t3_quiet_since = Some(now);
+        }
+        quiet
+    }
+
+    /// `quiet_since`: T3 has written nothing since then, so only agents nobody looked at after that are worth a look.
+    fn due_in_t3(
+        &self,
+        agents: &[(CardId, CardAgent)],
+        every: Span,
+        quiet_since: Option<Timestamp>,
+    ) -> Vec<CardId> {
+        let now = self.engine.now();
+        let can_differ = |(card, agent): &&(CardId, CardAgent)| {
+            let last = self.flights.last_look(*card);
+            quiet_since.is_none_or(|since| schedule::can_differ(agent, last, since, now))
+        };
+        let agents: Vec<_> = agents.iter().filter(can_differ).collect();
         let asks_t3 = |agent: &&(CardId, CardAgent)| agent.1.settled && agent.1.all_prs_done();
-        let merged = agents.iter().filter(asks_t3);
+        let merged = agents.iter().copied().filter(asks_t3);
         let merged: Vec<_> = merged.map(|(_, agent)| agent.thread_id.clone()).collect();
-        let unsettled = if merged.is_empty() {
+        let unsettled = if merged.is_empty() || quiet_since.is_some() {
             HashSet::new()
         } else {
             self.eyes.unsettled(&merged)
@@ -214,7 +247,7 @@ impl Monitor {
             let is_unsettled = unsettled.contains(&agent.thread_id);
             schedule::wants_look(agent, self.flights.last_look(*card), is_unsettled, now)
         };
-        let wanted: Vec<_> = agents.iter().filter(wants_look).collect();
+        let wanted: Vec<_> = agents.into_iter().filter(wants_look).collect();
         if wanted.is_empty() {
             return Vec::new();
         }
@@ -313,6 +346,12 @@ impl Monitor {
         drop(view);
         let seen = self.eyes.look_at(&agents);
         self.note_reach(&agents, &seen);
+        let is_lost =
+            |(ticket, seen): (&Ticket<'_>, &Result<_, _>)| seen.is_err() || !ticket.is_good();
+        if tickets.iter().zip(&seen).any(is_lost) {
+            // Its card doesn't have what this look found, so "nothing new" isn't enough for the next round.
+            self.desk().t3_quiet_since = None;
+        }
         let seen = agents.iter().zip(&tickets).zip(seen);
         let seen = seen.filter_map(|((agent, ticket), seen)| {
             let event = Event::Seen(Box::new(seen.ok()?));

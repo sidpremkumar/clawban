@@ -21,6 +21,7 @@ use clawban_integrations::t3::db::Database;
 use clawban_integrations::t3::paths::T3Paths;
 use clawban_integrations::t3::runtime::T3Runtime;
 use clawban_integrations::t3::server::Server;
+use clawban_integrations::theme_sync;
 use clawban_integrations::worktree::Worktrees;
 use clawban_store::paths::DataRoot;
 
@@ -30,6 +31,7 @@ use crate::monitor::eyes::Eyes;
 use crate::monitor::real_eyes::{RealEyes, RealEyesParts};
 use crate::outbound::live::ShippedApp;
 use crate::outbound::{Hands, RealHands, RealHandsParts};
+use crate::sync::LinearReader;
 use crate::tokens::Tokens;
 
 /// What the app brings.
@@ -212,6 +214,14 @@ impl Outside for ThisMac {
             linear: Arc::new(move || linear.client()),
             clock: self.parts.clock.clone(),
         }))
+    }
+
+    fn linear(&self) -> Option<LinearReader> {
+        self.linear.client().map(LinearReader::new)
+    }
+
+    fn theme_paths(&self) -> Option<theme_sync::Paths> {
+        Some(theme_sync::Paths::in_home(self.parts.runner.home()))
     }
 
     fn shipped(&self) -> Arc<dyn ShippedApp> {

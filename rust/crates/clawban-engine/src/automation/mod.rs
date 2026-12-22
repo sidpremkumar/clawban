@@ -4,6 +4,7 @@
 
 pub mod guard;
 pub mod labels;
+pub mod log;
 pub mod moves;
 pub mod settle;
 #[cfg(test)]

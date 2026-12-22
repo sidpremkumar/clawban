@@ -15,6 +15,25 @@ pub const FINISHED: Span = Span::seconds(60);
 /// Between two looks at a thread whose work merged, when T3 didn't say that it ran again.
 pub const MERGED: Span = Span::minutes(10);
 
+/// How long what T3 said about an agent at work holds while T3 writes nothing. Some of it hangs on the clock, and T3's
+/// CLI is asked now and then whether it says the same as its database.
+pub const RECHECK_LIVE: Span = Span::seconds(60);
+/// How long nothing T3 has is read again while it writes nothing.
+pub const RECHECK_ALL: Span = Span::minutes(10);
+
+/// Whether a look can find something new: there was none since T3 last wrote.
+pub fn can_differ(
+    agent: &CardAgent,
+    last_look: Option<Timestamp>,
+    quiet_since: Timestamp,
+    now: Timestamp,
+) -> bool {
+    last_look.is_none_or(|last| {
+        let is_live = AgentState::of(agent).is_live();
+        last < quiet_since || (is_live && now.since(last) >= RECHECK_LIVE)
+    })
+}
+
 /// Whether a thread whose work merged is looked at again: once after a launch, when it finished a run since, and now
 /// and then.
 pub fn rechecks_merged(
