@@ -190,8 +190,33 @@ fn a_header_dragged_past_the_next_column_changes_their_order() {
     // Between the name and the buttons.
     let grip = (x + 150.0, y + 24.0);
     carry(&mut rig, grip, (grip.0 + 200.0, grip.1));
-    rig.rt.pointer_up(grip.0 + 200.0, grip.1);
     settle(&mut rig);
+    let next = {
+        let canvas = rig.app().board_screen().unwrap().canvas();
+        format!("column-{}", canvas.state.columns()[1].id)
+    };
+    let left = |rig: &Rig| {
+        let elements = rig.rt.elements();
+        let shown = elements.iter().find(|e| e.key.as_deref() == Some(&next));
+        shown.unwrap().rect[0]
+    };
+    assert!((left(&rig) - x).abs() < 1.0, "the next one stepped aside");
+    assert!(rig.rt.find("column-gap").is_some());
+
+    // Escape puts it back.
+    rig.key(Key::Escape, NONE);
+    settle(&mut rig);
+    assert!(left(&rig) > x + 200.0);
+    assert!(rig.rt.find("column-gap").is_none());
+    assert_eq!(names(rig.app()), before);
+    rig.rt.pointer_up(grip.0 + 200.0, grip.1);
+
+    carry(&mut rig, grip, (grip.0 + 200.0, grip.1));
+    rig.rt.pointer_up(grip.0 + 200.0, grip.1);
+    rig.rt.frame(1.0 / 60.0);
+    assert!(names(rig.app()) != before, "moved before it has landed");
+    settle(&mut rig);
+    assert!(rig.rt.find("column-gap").is_none(), "it has landed");
     let after = names(rig.app());
     assert_ne!(before, after);
     let place = |name: &String| after.iter().position(|n| n == name);
@@ -499,12 +524,13 @@ fn a_drag_in_a_column_of_two_thousand_cards_keeps_its_frames_short() {
     let (mut rig, board) = trailhead();
     let todo = column(rig.app(), board, ColumnRole::Todo);
     fill(&rig, board, todo, 2000);
-    rig.frames();
+    // Lays out the new cards, which is no part of the drag.
+    rig.update(|_, _| {});
     let first = cards(rig.app(), todo)[0];
     let (x, y) = center(&rig, &first.to_string());
     rig.rt.pointer_move(x, y);
     rig.rt.pointer_down(x, y);
-    let mut spent = Vec::new();
+    let mut spent: Vec<f64> = Vec::new();
     for step in 0_u16..300 {
         // Down to the edge, where the column scrolls by itself, and up again.
         let part = f32::from(step % 150) / 150.0;
@@ -515,6 +541,7 @@ fn a_drag_in_a_column_of_two_thousand_cards_keeps_its_frames_short() {
     }
     let mut slow: Vec<_> = spent.iter().copied().enumerate().collect();
     slow.sort_by(|a, b| b.1.total_cmp(&a.1));
+    println!("first frames: {:.2?}", &spent[..6]);
     println!("slowest frames: {:.2?}", &slow[..4]);
     spent.sort_by(f64::total_cmp);
     let (half, late) = (spent[150], spent[297]);
@@ -568,6 +595,7 @@ fn a_card_a_notification_is_about_has_a_ring() {
     let tap = Tap {
         title: "Agent finished".to_owned(),
         link: Some(DeepLink::Card(card)),
+        card: None,
     };
     rig.run(Command::OpenBoard(rig.board("Chores")));
     rig.update(|app, tx| app.land(&tap, tx));

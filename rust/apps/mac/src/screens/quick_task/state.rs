@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use clawban_domain::agent_runtime::{RexCli, RuntimeKind};
 use clawban_domain::board::workspace::{RexWorkspace, T3Project, T3Workspace};
 use clawban_domain::card::session::title_from;
-use clawban_domain::ids::{BoardId, CardId};
+use clawban_domain::ids::{BoardId, CardId, ColumnId};
 use clawban_domain::search::agents::PastedReference;
 use clawban_engine::monitor::start::StartOptions;
 use clawban_integrations::rex::models::is_valid_model;
@@ -204,6 +204,14 @@ impl AppState {
         new
     }
 
+    /// The column whose plus opened the sheet, while the session is for that board.
+    pub(super) fn session_column(&self, on: BoardId) -> Option<ColumnId> {
+        match self.sheet.as_ref()?.about {
+            About::NewSession { board, column } if board == on => Some(column),
+            _ => None,
+        }
+    }
+
     /// The board the sheet was opened for.
     pub(super) fn session_board(&self) -> Option<BoardId> {
         let sheet = self.sheet.as_ref();
@@ -211,7 +219,7 @@ impl AppState {
             .filter(|s| s.route == Route::QuickTask)
             .map(|s| &s.about)
         {
-            Some(About::Board(board)) => Some(*board),
+            Some(About::Board(board) | About::NewSession { board, .. }) => Some(*board),
             _ => self.selected,
         }
     }

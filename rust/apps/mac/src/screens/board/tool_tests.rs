@@ -1,0 +1,153 @@
+//! The board's place in the window's toolbar, and its menus.
+
+use clawban_domain::ids::ColumnId;
+use clawban_engine::command::CanvasCommand;
+use clawban_engine::ports::Openable;
+use clawban_kit::board::{BoardEvent, ColumnPress, NextPress};
+use clawban_kit::ui::DryRunNotice;
+
+use super::events;
+use super::menus::{self, Menu, Pick};
+use crate::screens::settings::testing::rig_at;
+use crate::shell::command::Command;
+use crate::shell::route::{About, ImportSource, Route};
+use crate::shell::state::AppState;
+use crate::testing::Rig;
+
+const TOOLS: [&str; 5] = [
+    "board-options",
+    "board-prs",
+    "board-new",
+    "board-captain",
+    "board-filter",
+];
+
+fn trailhead() -> Rig {
+    let mut rig = Rig::new();
+    let board = rig.board("Trailhead");
+    rig.run(Command::OpenBoard(board));
+    rig
+}
+
+fn first_column(app: &AppState) -> ColumnId {
+    let view = app.view().unwrap();
+    app.board(&view).unwrap().columns[0].id
+}
+
+fn titles(menu: &Menu) -> String {
+    format!("{:?}", menu.menu)
+}
+
+fn is_in_the_toolbar(rig: &Rig, key: &str) -> bool {
+    let elements = rig.rt.elements();
+    let found = elements.iter().find(|e| e.key.as_deref() == Some(key));
+    found.is_some_and(|e| e.path.split('/').any(|part| part == "toolbar"))
+}
+
+#[test]
+fn the_boards_tools_are_in_the_windows_toolbar_while_the_board_is_on_show() {
+    let mut rig = trailhead();
+    for tool in TOOLS {
+        assert!(is_in_the_toolbar(&rig, tool), "{tool}");
+    }
+    let x = |key: &str| rig.rt.find(key).unwrap().0;
+    let order = TOOLS.map(x);
+    assert!(order.is_sorted(), "{order:?}");
+    assert!(x("board-captain") < x("shipping-yard") && x("shipping-yard") < x("board-filter"));
+
+    rig.run(Command::ToggleBridge);
+    for tool in TOOLS {
+        assert!(!is_in_the_toolbar(&rig, tool), "{tool} is the board's");
+    }
+    assert!(is_in_the_toolbar(&rig, "find-agent"));
+}
+
+#[test]
+fn the_tools_fit_the_smallest_window() {
+    let mut rig = trailhead();
+    for sidebar in [true, false] {
+        rig.update(move |app, _| app.sidebar_shown = sidebar);
+        rig.rt.set_viewport((900.0, 560.0), 1.0);
+        rig.frames();
+        let elements = rig.rt.elements();
+        let inside = |e: &&rune::ElementInfo| e.path.split('/').any(|part| part == "toolbar");
+        for each in elements.iter().filter(inside).filter(|e| e.focusable) {
+            let [x, _, width, _] = each.rect;
+            assert!(x + width <= 900.0, "{:?} ends at {}", each.key, x + width);
+        }
+    }
+}
+
+#[test]
+fn what_a_columns_plus_makes_goes_into_that_column() {
+    let mut rig = trailhead();
+    let column = first_column(rig.app());
+    let board = rig.app().selected.unwrap();
+    let picks = menus::add_menu(rig.app(), column).picks;
+    let t3 = Pick::Import(ImportSource::T3, Some(column));
+    let linear = Pick::Import(ImportSource::Linear, Some(column));
+    let all = [
+        Pick::NewSession(column),
+        t3.clone(),
+        Pick::NewCard(column),
+        linear.clone(),
+    ];
+    assert_eq!(picks, all);
+
+    rig.update(move |app, tx| app.pick(None, Pick::NewSession(column), tx));
+    let sheet = rig.app().sheet.clone().unwrap();
+    assert_eq!(sheet.route, Route::QuickTask);
+    assert_eq!(sheet.about, About::NewSession { board, column });
+    rig.click("close-sheet");
+    for (pick, source) in [(t3, ImportSource::T3), (linear, ImportSource::Linear)] {
+        rig.update(move |app, tx| app.pick(None, pick, tx));
+        let about = rig.app().sheet.clone().unwrap().about;
+        let column = Some(column);
+        assert_eq!(about, About::Import { source, column });
+        rig.click("close-sheet");
+    }
+    // The import button in the header.
+    let press = BoardEvent::Column {
+        column: column.to_string().into(),
+        press: ColumnPress::Import,
+    };
+    rig.update(move |app, tx| events::happened(app, &press, tx));
+    let (source, column) = (ImportSource::Linear, Some(column));
+    let about = rig.app().sheet.clone().unwrap().about;
+    assert_eq!(about, About::Import { source, column });
+}
+
+#[test]
+fn a_synced_board_is_synced_by_hand_and_a_dry_run_sends_nothing() {
+    let sync = Pick::Run(Command::SyncLinear);
+    let picks = |rig: &Rig| menus::board(rig.app()).unwrap().picks;
+    assert!(!picks(&trailhead()).contains(&sync));
+    let mut rig = rig_at("board/loading");
+    assert!(picks(&rig).contains(&sync));
+    rig.run(Command::SyncLinear);
+    assert!(rig.says(DryRunNotice::TITLE));
+}
+
+#[test]
+fn a_linked_canvas_opens_in_the_browser_from_the_bar() {
+    let mut rig = trailhead();
+    let board = rig.app().selected.unwrap();
+    rig.update(move |app, tx| {
+        let (canvas, title) = ("trail-status".into(), Some("Trail status".to_owned()));
+        app.apply(
+            CanvasCommand::Link {
+                board,
+                canvas,
+                title,
+            },
+            tx,
+        );
+    });
+    rig.update(|app, tx| events::next_pressed(app, NextPress::Canvas(0), tx));
+    let url = "https://studio.vitalize.build/c/trail-status".to_owned();
+    assert_eq!(rig.fakes().opener.opened(), [Openable::Url(url)]);
+    let menu = menus::board(rig.app()).unwrap();
+    for words in ["Trail status", "Link Canvas…", "Copy Link", "Unlink"] {
+        assert!(titles(&menu).contains(words), "{words}");
+    }
+}

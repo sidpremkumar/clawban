@@ -9,7 +9,7 @@ use clawban_kit::tokens::radius;
 use rune::{Align, Beat, Cx, El, LoopSpec, PointerPress, Sequence, Side, Tx, col, el, row};
 use std::rc::Rc;
 
-use super::header_drag::{self, draggable, floating};
+use super::header_drag::{self, draggable, moving};
 use super::state::access;
 use super::{events, menus};
 use crate::shell::state::AppState;
@@ -29,6 +29,7 @@ pub fn view(app: &AppState, theme: &Rc<Theme>, cx: &Cx<AppState>) -> Option<El> 
         .looks(move |id| looks.get(id).copied().unwrap_or_default())
         .selected(app.card.map(|id| id.to_string().into()))
         .lively(true)
+        .moving_column(moving(app))
         .on_move(events::moved)
         .on_event(events::happened)
         .build(&canvas.state, cx);
@@ -45,9 +46,8 @@ pub fn view(app: &AppState, theme: &Rc<Theme>, cx: &Cx<AppState>) -> Option<El> 
         })
         .on_secondary_press(context_menu)
         .child(col().w_full().h_full().child(draggable(kit)));
-    let floating = floating(app, theme);
     let ring = pointed(app, theme, &canvas.state);
-    Some(area.children(floating).children(ring))
+    Some(area.children(ring))
 }
 
 /// The menu of what is under the pointer, or of the card the keyboard is on.

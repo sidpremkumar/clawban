@@ -9,7 +9,7 @@
 //! - `drag`: the drag as a state machine.
 //! - `swing`: how far a carried card leans.
 //! - `state`: ties those together for the view's handlers; `editing`: what is being typed; `updates`: new data.
-//! - `view`, `column`, `floating`: the elements.
+//! - `view`, `column`, `floating`: the elements; `moving`: columns that make room for one in hand.
 //! - `face`, `pr`: what a card says, as plain values; `height`: how tall that makes it; `card_view`: drawing it.
 //! - `next_bar`, `health_pills`: what stands over the board, as plain values and elements.
 //! - `claw`, `dent`: the claw that holds a carried card.
@@ -31,6 +31,7 @@ mod frames;
 mod health_pills;
 mod height;
 mod model;
+mod moving;
 mod next_bar;
 mod pr;
 mod stack;
@@ -43,6 +44,8 @@ mod view;
 mod card_tests;
 #[cfg(test)]
 mod column_tests;
+#[cfg(test)]
+mod moving_tests;
 #[cfg(test)]
 mod sortable_probe;
 #[cfg(test)]
@@ -65,7 +68,8 @@ pub use health_pills::{
 pub use height::{card_height, card_width, column_width};
 pub use metrics::CARD_INSET;
 pub use model::{
-    BoardCard, BoardColumn, BoardEvent, CardMove, ColumnLook, ColumnPress, Id, Slot, apply_move,
+    BoardCard, BoardColumn, BoardEvent, CardMove, ColumnLook, ColumnPress, Id, MovingColumn, Slot,
+    apply_move,
 };
 pub use next_bar::{LinearNote, MissionFilter, NextBar, NextBarTier, NextPress, WaitingCard};
 pub use pr::{CardPr, PrSignal, PrState, pr_label};

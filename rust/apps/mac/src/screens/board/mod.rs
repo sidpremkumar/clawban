@@ -5,13 +5,14 @@ mod banners;
 mod canvas;
 pub mod columns;
 #[cfg(test)]
-pub mod desk_tests;
+mod desk_tests;
 mod events;
 pub mod face;
 #[cfg(test)]
 mod goldens;
 mod header_drag;
 mod hold;
+pub mod link;
 mod listing;
 pub mod menus;
 mod next;
@@ -19,8 +20,11 @@ pub mod prs;
 mod refs;
 pub mod scenes;
 mod state;
+mod sync;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tool_tests;
 mod tools;
 pub mod words;
 
@@ -38,7 +42,7 @@ use super::Screen;
 use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
-use crate::shell::views::points;
+use crate::shell::views::{points, sidebar_width};
 
 pub const SCREEN: Screen = Screen {
     init: |states| {
@@ -53,11 +57,16 @@ pub const SCREEN: Screen = Screen {
     },
     on_command: take,
     poll: AppState::poll_board,
+    toolbar: Some(tools::view),
     scenes: scenes::ALL,
     ..Screen::new(Route::Board, ("board", "The board"), view)
 };
 
 fn take(app: &mut AppState, command: &Command, tx: &mut Tx) -> bool {
+    if *command == Command::SyncLinear {
+        app.sync_linear(tx);
+        return true;
+    }
     if *command != Command::NewCard || app.main_route() != Some(Route::Board) {
         return false;
     }
@@ -81,11 +90,7 @@ fn take(app: &mut AppState, command: &Command, tx: &mut Tx) -> bool {
 fn width(app: &AppState, cx: &Cx<AppState>) -> f32 {
     let ui = app.ui();
     let (whole, _) = cx.window_size();
-    let sidebar = if app.sidebar_shown {
-        points(ui.panels.width(Panel::Sidebar))
-    } else {
-        0.0
-    };
+    let sidebar = sidebar_width(app);
     let panel = match app.panel_route() {
         Some(Route::Card) => ui.panels.width(Panel::Card),
         Some(_) => app.selected.map_or(0.0, |board| {
@@ -108,7 +113,7 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     let mut layer = Vec::new();
     let shown = next::Shown {
         mission: clawban_engine::query::mission_filter(&app.ui(), &data, board.id),
-        syncing: false,
+        syncing: app.is_syncing(),
         more_open: own.popover == Some(Popover::More),
     };
     let next = next::bar(&data, board, app.seen_here(), Now::of(app), shown);
@@ -119,7 +124,6 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         canvas::view(app, &theme, cx).unwrap_or_else(|| canvas::skeleton(&theme))
     };
     screen
-        .children(tools::view(app, &theme))
         .child(next)
         .children(banners::view(app, &theme))
         .child(columns)

@@ -1,7 +1,7 @@
 //! The engine's ports as this app has them: AppKit, the user's keys and the installed runtimes.
 
 mod guard;
-mod runtimes;
+pub mod runtimes;
 
 use std::sync::Arc;
 

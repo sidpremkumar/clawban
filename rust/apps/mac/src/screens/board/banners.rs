@@ -1,12 +1,15 @@
 //! What is wrong with the board's services, over its columns.
 
+use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::Board;
-use clawban_integrations::http::status::{Level, Service};
+use clawban_engine::ports::Openable;
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::TypeRole;
+use clawban_kit::ui::Button;
 use clawban_kit::ui::icons::{self, glyph};
 use rune::{El, Icon, row};
 
+use crate::ports::runtimes::REX_APP;
 use crate::shell::state::AppState;
 
 /// What Linear needs before this board can sync, if anything.
@@ -30,15 +33,56 @@ pub fn view(app: &AppState, theme: &Theme) -> Vec<El> {
     let Some(board) = view.as_ref().and_then(|view| app.board(view)) else {
         return Vec::new();
     };
-    let services = app.integrations.iter();
-    let known = services.into_iter().find(|s| s.service == Service::Linear);
-    let is_connected = known.is_none_or(|s| s.level != Level::NeedsSetup);
     let amber = theme.p.amber_text;
-    let linear = linear(board, is_connected);
+    let linear = linear(board, app.is_linear_connected());
     let linear = linear.map(|(text, icon)| banner(theme, text, icon, amber));
-    let silent = app.silent_runtime();
-    let silent = silent.map(|why| banner(theme, why, &icons::ALERT_OCTAGON_FILL, theme.p.red));
+    let silent = app.silent_runtime().map(|(runtime, why)| {
+        let text = format!("{}: {why}", runtime_name(runtime));
+        let action = (runtime == RuntimeKind::Rex)
+            .then(|| rex_action(&why))
+            .flatten();
+        let banner = banner(theme, text, &icons::ALERT_OCTAGON_FILL, theme.p.red);
+        banner.children(action.map(|title| open_rex(theme, title)))
+    });
     linear.into_iter().chain(silent).collect()
+}
+
+const fn runtime_name(runtime: RuntimeKind) -> &'static str {
+    match runtime {
+        RuntimeKind::Rex => "Rex",
+        RuntimeKind::T3 => "T3 Code",
+    }
+}
+
+/// What opening Rex's app would do about it, if that helps.
+fn rex_action(why: &str) -> Option<&'static str> {
+    let why = why.to_lowercase();
+    let is_down = [
+        "not running",
+        "remote control",
+        "not reachable",
+        "connect",
+        "daemon",
+    ];
+    if why.contains("remote control") {
+        Some("Enable Remote Control")
+    } else {
+        is_down
+            .iter()
+            .any(|w| why.contains(w))
+            .then_some("Start Rex")
+    }
+}
+
+fn open_rex(theme: &Theme, title: &str) -> El {
+    let app = || Openable::App {
+        bundle_id: REX_APP.to_owned(),
+        url: None,
+    };
+    Button::secondary(title)
+        .key("open-rex")
+        .on_press(move |state: &mut AppState, tx| state.open_on_mac(&app(), tx))
+        .build(theme)
 }
 
 fn banner(theme: &Theme, text: String, icon: &'static Icon, tint: ThemeColor) -> El {

@@ -42,6 +42,7 @@ pub enum Command {
     ImportSession,
     NewCard,
     ImportLinearIssue,
+    LinkCanvas,
 
     // Board
     Back,

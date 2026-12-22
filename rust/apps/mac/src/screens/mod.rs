@@ -23,6 +23,7 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 
 use clawban_engine::events::Change;
+use clawban_kit::theme::Theme;
 use rune::{Cx, El, Tx};
 
 use crate::shell::command::Command;
@@ -31,6 +32,9 @@ use crate::shell::state::AppState;
 
 /// A named state of the window, for `--scene` and goldens.
 pub type Scene = (&'static str, fn(&mut AppState));
+
+/// A screen's items in the window's toolbar, for the width there is for them.
+pub type Tools = fn(&AppState, &Theme, f32) -> Vec<El>;
 
 /// One screen. Its folder's `mod.rs` defines it as `SCREEN`.
 pub struct Screen {
@@ -53,6 +57,9 @@ pub struct Screen {
     pub poll: fn(&mut AppState, f64, &mut Tx) -> bool,
     /// More states worth a snapshot.
     pub scenes: &'static [Scene],
+    /// What it puts in the window's toolbar while it fills the window, after the title. The number is how wide the
+    /// toolbar is.
+    pub toolbar: Option<Tools>,
     /// How wide and tall it is, in points, where it is a sheet.
     pub size: (f32, f32),
 }
@@ -75,13 +82,15 @@ impl Screen {
             draws_own_bar: false,
             poll: |_, _, _| false,
             scenes: &[],
+            toolbar: None,
             size: (620.0, 480.0),
         }
     }
 }
 
-pub static ALL: [Screen; 20] = [
+pub static ALL: [Screen; 21] = [
     board::SCREEN,
+    board::link::SCREEN,
     card::SCREEN,
     card::labels::SCREEN,
     card::thread::SCREEN,

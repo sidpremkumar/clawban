@@ -13,7 +13,7 @@ use super::metrics::{CARD_GAP, CARD_INSET, LIST_BOTTOM, LIST_TOP};
 use super::model::{BoardCard, BoardColumn, BoardEvent, ColumnLook, ColumnPress, Id};
 use super::stack::Stack;
 use super::state::{BoardKey, BoardState, list_key};
-use super::view::{Wiring, edge_scroll, scroll_handler};
+use super::view::{Wiring, edge_scroll, is_dragging, scroll_handler};
 use crate::effects::done_spark;
 use crate::theme::Theme;
 use crate::tokens::{Platform, REGULAR, SEMIBOLD, TypeRole, radius};
@@ -54,11 +54,7 @@ pub(super) fn column<S: 'static>(
     });
     let mut shell = col()
         .key(format!("column-{}", column.id))
-        .w(if collapsed {
-            STRIP
-        } else {
-            wiring.column_width()
-        })
+        .w(self::width(wiring, state, &column.id))
         .shrink_by(0.0)
         .h_full()
         .radius(radius::LG)
@@ -76,10 +72,15 @@ pub(super) fn column<S: 'static>(
     if theme.t.platform == Platform::IPhone {
         shell = shell.scroll_snap_align_xy(ScrollSnapAlign::Start, ScrollSnapAlign::None);
     }
-    if let Some(probe) = state.frames.probe(&column.id) {
-        shell = shell.drawn_rect_into(&probe.column);
-    }
     shell
+}
+
+pub(super) fn width<S: 'static>(wiring: &Wiring<S>, state: &BoardState, column: &str) -> f32 {
+    if state.is_collapsed(column) {
+        STRIP
+    } else {
+        wiring.column_width()
+    }
 }
 
 /// The column's colour. In a Done column it sparks for each card that arrives.
@@ -361,7 +362,7 @@ fn list<S: 'static>(
         .scroll(ScrollSpec::default())
         // Every height is known, so nothing above the view changes size under it.
         .no_scroll_anchor()
-        .scroll_drag_auto_scroll(edge_scroll(state))
+        .scroll_drag_auto_scroll(edge_scroll(is_dragging(state)))
         .on_scroll_offset_state(scroll_handler(wiring, Some(column.id.clone()), 1))
         .child(content);
     if let Some(probe) = state.frames.probe(&column.id) {

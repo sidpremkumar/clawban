@@ -54,6 +54,18 @@ pub struct CardMove {
     pub to: Slot,
 }
 
+/// A column in hand. The app hears the drag and says where the column is; the board makes room for it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MovingColumn {
+    pub column: Id,
+    /// Where the gap is open, counting the other columns only: also the index the column has once it lands there.
+    pub gap: usize,
+    /// The column's left edge in the board's space, which it follows at once.
+    pub left: f32,
+    /// It was let go of: it springs into the gap, whatever `left` says.
+    pub landing: bool,
+}
+
 /// How a column looks, besides its name and colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ColumnLook {

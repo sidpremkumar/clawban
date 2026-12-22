@@ -1,11 +1,16 @@
 //! What someone does on the board, as commands.
 
+use std::collections::HashSet;
+
 use clawban_domain::card::Priority;
 use clawban_domain::ids::{CardId, ColumnId};
+use clawban_domain::pr::PrDetails;
 use clawban_domain::pr::link::PrLink;
 use clawban_engine::command::{
-    BoardCommand, By, CardCommand, CardDraft, CardField, ColumnField, MoveTo, PanelEdit, UiCommand,
+    BoardCommand, By, CardCommand, CardDraft, CardField, ColumnField, Made, MoveTo, PanelEdit,
+    UiCommand,
 };
+use clawban_engine::engine::Engine;
 use clawban_engine::monitor::start::StartOptions;
 use clawban_engine::ports::Openable;
 use clawban_integrations::linear::urls;
@@ -21,6 +26,7 @@ use super::state::{Popover, access};
 use crate::shell::command::Command;
 use crate::shell::open;
 use crate::shell::origin::Spotlight;
+use crate::shell::route::ImportSource;
 use crate::shell::state::AppState;
 
 /// A card was dropped: the board shows it there already, and the engine is told once.
@@ -114,7 +120,7 @@ fn column_pressed(app: &mut AppState, column: ColumnId, press: ColumnPress, tx: 
     match press {
         ColumnPress::Color => app.pick_color(column),
         ColumnPress::Add => menus::add_to_column(app, column, tx),
-        ColumnPress::Import => app.run(Command::ImportLinearIssue, tx),
+        ColumnPress::Import => app.import(ImportSource::Linear, Some(column), tx),
         ColumnPress::Collapse(on) => app.edit_column(column, ColumnField::Collapsed(on), tx),
     }
 }
@@ -165,16 +171,13 @@ pub fn next_pressed(app: &mut AppState, press: NextPress, tx: &mut Tx) {
             return;
         }
         NextPress::Canvas(index) => {
-            let canvas = app.view().and_then(|view| {
-                let list = view.canvases(board)?;
-                Some(list.canvases.get(index)?.id.clone())
+            let view = app.view();
+            let linked = view.as_ref().and_then(|view| {
+                let canvas = view.board(board)?.linked_canvases.get(index)?;
+                Some(canvas.url())
             });
-            app.card = None;
-            for edit in [
-                PanelEdit::Canvas(canvas),
-                PanelEdit::OpenOn(PanelTab::Canvas),
-            ] {
-                app.apply(UiCommand::Panel { board, edit }, tx);
+            if let Some(url) = linked {
+                app.open_link_outside(url, tx);
             }
             return;
         }
@@ -207,17 +210,51 @@ impl AppState {
     pub fn add_card(&mut self, column: ColumnId, title: &str, tx: &mut Tx) {
         let Some(board) = self.selected else { return };
         let link = PrLink::pasted(title);
+        let url = title.trim().to_owned();
+        let short = link.as_ref().map(|link| link.card_title(""));
         let draft = CardDraft {
             board,
             column,
-            title: link
-                .as_ref()
-                .map_or_else(|| title.to_owned(), |l| l.card_title("")),
-            notes: link.map(|_| title.trim().to_owned()).unwrap_or_default(),
+            title: short.clone().unwrap_or_else(|| title.to_owned()),
+            notes: link.as_ref().map_or_else(String::new, |_| url.clone()),
             priority: Priority::None,
             local_only: false,
         };
-        self.apply(CardCommand::Add(draft), tx);
+        let made = self.apply(CardCommand::Add(draft), tx);
+        if let (Some(Made::Card(card)), Some((link, short))) =
+            (made.map(|outcome| outcome.made), link.zip(short))
+        {
+            self.name_after_pull(card, (link, url), short, tx);
+        }
+    }
+
+    /// Titles a card after its pull request once GitHub has said what that is called, unless the user named it since.
+    fn name_after_pull(
+        &mut self,
+        card: CardId,
+        (link, url): (PrLink, String),
+        short: String,
+        tx: &mut Tx,
+    ) {
+        let Some(desk) = self.engine().and_then(Engine::services) else {
+            return;
+        };
+        let read = move || {
+            let eyes = &desk.tools.eyes;
+            eyes.refresh_pulls(std::slice::from_ref(&url), &HashSet::new(), true);
+            eyes.pull(&url)
+        };
+        let done = move |app: &mut Self, found: Option<PrDetails>, tx: &mut Tx| {
+            let view = app.view();
+            let now = view.as_ref().and_then(|view| view.card(card));
+            if let Some(found) = found
+                && now.is_some_and(|card| card.title == short)
+            {
+                let title = CardField::Title(link.card_title(&found.title));
+                app.apply(CardCommand::Edit(card, vec![title]), tx);
+            }
+        };
+        self.in_background(read, done, tx);
     }
 
     /// Opens the picker for a column's colour under its dot.

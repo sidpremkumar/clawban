@@ -60,10 +60,10 @@ pub fn bar(view: &View, board: &Board, seen: Seen<'_>, now: Now, shown: Shown) -
         open: summary.open,
         repo: repo(board),
         linear: linear(board, now),
-        canvases: view.canvases(board.id).map_or_else(Vec::new, |list| {
-            let titles = list.canvases.iter().map(|c| c.title.as_str().into());
-            titles.collect()
-        }),
+        canvases: {
+            let linked = board.linked_canvases.iter();
+            linked.map(|canvas| canvas.title.as_str().into()).collect()
+        },
         syncing: shown.syncing && board.linear.is_some(),
         more_open: shown.more_open,
     }

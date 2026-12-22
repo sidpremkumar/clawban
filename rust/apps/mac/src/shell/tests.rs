@@ -119,6 +119,7 @@ fn a_clicked_notification_lands_with_a_bar_that_says_why() {
     let tap = Tap {
         title: "Captain has news".to_owned(),
         link: Some(DeepLink::Captain(board)),
+        card: None,
     };
     rig.update(|app, tx| app.land(&tap, tx));
     assert_eq!(rig.app().selected, Some(board));
@@ -272,7 +273,8 @@ fn a_session_is_imported_from_where_the_board_runs_its_agents() {
 #[test]
 fn what_no_screen_answers_yet_says_so() {
     let mut rig = Rig::new();
-    rig.run(Command::SyncLinear);
+    rig.run(Command::Diagnostics);
+    rig.run(Command::NewCard);
     assert!(rig.says("This build can't do that yet"));
 }
 

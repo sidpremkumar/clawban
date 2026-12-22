@@ -6,10 +6,11 @@ use clawban_domain::board::{Board, card_refs};
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::card::session::Workspace;
 use clawban_domain::card::{Card, Priority};
-use clawban_domain::ids::{BoardId, CardId, ColumnId};
+use clawban_domain::ids::{BoardId, CanvasId, CardId, ColumnId};
 use clawban_domain::pr::list::{PrItem, deduplicated, sort};
 use clawban_engine::command::{
-    BoardCommand, By, CardCommand, CardField, ColumnField, MoveTo, PanelEdit, UiCommand,
+    BoardCommand, By, CanvasCommand, CardCommand, CardField, ColumnField, MoveTo, PanelEdit,
+    UiCommand,
 };
 use clawban_engine::monitor::acts::Worktree;
 use clawban_engine::monitor::start::StartOptions;
@@ -22,6 +23,7 @@ use super::columns::shown;
 use super::state::access;
 use crate::shell::command::{Command, PrSite};
 use crate::shell::open;
+use crate::shell::route::ImportSource;
 use crate::shell::state::AppState;
 
 /// The most pull requests a card's menu lists.
@@ -67,9 +69,15 @@ pub enum Pick {
     Shift(ColumnId, usize),
     Collapse(ColumnId, bool),
     NewCard(ColumnId),
+    /// A session whose card goes into this column.
+    NewSession(ColumnId),
+    /// Brings something in from elsewhere, into this column.
+    Import(ImportSource, Option<ColumnId>),
 
     ShowDone(bool),
-    Canvas(clawban_domain::ids::CanvasId),
+    /// The captain's canvas, in its panel.
+    CaptainsCanvas,
+    Unlink(CanvasId),
     ReviewBoard(bool),
 }
 
@@ -385,45 +393,61 @@ pub fn column(app: &AppState, id: ColumnId) -> Option<Menu> {
     Some(menu)
 }
 
-/// "T3" or "Rex": where the board on show starts agents.
-fn runtime_name(app: &AppState) -> &'static str {
-    let view = app.view();
-    let board = view.as_ref().and_then(|view| app.board(view));
-    match board.map(Board::effective_runtime) {
-        Some(RuntimeKind::Rex) => "Rex",
-        _ => "T3",
+/// Where the board on show starts its agents, and what its menus call that.
+fn runtime(app: &AppState) -> (ImportSource, &'static str) {
+    match app.session_source() {
+        ImportSource::Rex => (ImportSource::Rex, "Rex"),
+        _ => (ImportSource::T3, "T3"),
     }
 }
 
-/// The plus in a column's header.
-pub fn add_to_column(app: &AppState, column: ColumnId, tx: &mut Tx) {
-    let name = runtime_name(app);
+/// Whether a thread of T3's can be brought onto a board that starts its agents in Rex: it has no place for them yet.
+fn imports_from_both(app: &AppState) -> bool {
+    let view = app.view();
+    let board = view.as_ref().and_then(|view| app.board(view));
+    let is_open = board.is_some_and(|board| board.t3.is_none() && board.rex.is_none());
+    let has_t3 = app
+        .engine()
+        .is_some_and(|engine| engine.ports().lookups.t3_installed());
+    is_open && has_t3 && runtime(app).0 == ImportSource::Rex
+}
+
+fn import_sessions(menu: &mut Menu, app: &AppState, column: Option<ColumnId>) {
+    let (source, name) = runtime(app);
+    let title = format!("Import {name} Session…");
+    menu.add(title, Pick::Import(source, column));
+    if imports_from_both(app) {
+        menu.add("Import T3 Session…", Pick::Import(ImportSource::T3, column));
+    }
+}
+
+/// The plus in a column's header. What it makes goes into that column.
+pub fn add_menu(app: &AppState, column: ColumnId) -> Menu {
     let mut menu = Menu::default();
-    menu.add(format!("New {name} Session…"), Pick::Run(Command::NewTask));
-    menu.add(
-        format!("Import {name} Session…"),
-        Pick::Run(Command::ImportSession),
-    );
+    let (_, name) = runtime(app);
+    let title = format!("New {name} Session…");
+    menu.add(title, Pick::NewSession(column));
+    import_sessions(&mut menu, app, Some(column));
     menu.add("New Card", Pick::NewCard(column));
-    menu.add("Import from Linear…", Pick::Run(Command::ImportLinearIssue));
-    menu.open(None, format!("{column}-add"), tx);
+    let linear = Pick::Import(ImportSource::Linear, Some(column));
+    menu.add("Import from Linear…", linear);
+    menu
+}
+
+pub fn add_to_column(app: &AppState, column: ColumnId, tx: &mut Tx) {
+    add_menu(app, column).open(None, format!("{column}-add"), tx);
 }
 
 /// The other ways to add a card than the New button's own.
 pub fn new_menu(app: &AppState) -> Menu {
-    let name = runtime_name(app);
     let mut menu = Menu::default();
+    let (_, name) = runtime(app);
     menu.add(format!("New {name} Session…"), Pick::Run(Command::NewTask));
     menu.add("New Card", Pick::Run(Command::NewCard));
     menu.separator();
-    menu.add(
-        format!("Import {name} Session…"),
-        Pick::Run(Command::ImportSession),
-    );
-    menu.add(
-        "Import Linear Issue…",
-        Pick::Run(Command::ImportLinearIssue),
-    );
+    import_sessions(&mut menu, app, None);
+    let linear = Pick::Import(ImportSource::Linear, None);
+    menu.add("Import Linear Issue…", linear);
     menu
 }
 
@@ -442,7 +466,10 @@ pub fn board(app: &AppState) -> Option<Menu> {
     });
     menu.separator();
     if let Some(link) = &board.linear {
-        menu.add("Sync with Linear", Pick::Run(Command::SyncLinear));
+        let (title, can_sync) = app.linear_sync();
+        menu.add_with(title, Pick::Run(Command::SyncLinear), |item| {
+            item.enabled(can_sync)
+        });
         let summary = view.board_summary(board.id, app.seen())?;
         let workspace = summary.linear_url.and_then(|url| {
             let (_, path) = url.split_once("linear.app/")?;
@@ -454,15 +481,11 @@ pub fn board(app: &AppState) -> Option<Menu> {
             menu.add("Open in Linear", Pick::OpenUrl(url));
         }
     }
-    let canvases = view.canvases(board.id).map(|list| list.canvases);
-    let canvases = canvases.unwrap_or_default();
-    if !canvases.is_empty() {
-        menu.sub("Canvases", |menu| {
-            for canvas in canvases {
-                menu.add(&canvas.title, Pick::Canvas(canvas.id.clone()));
-            }
-        });
+    if board.due_today.is_some() {
+        let resync = Pick::Import(ImportSource::DueToday, None);
+        menu.add("Check Linear for Missing Tickets…", resync);
     }
+    canvases(&mut menu, board);
     menu.separator();
     let is_review = board.review.is_some();
     let title = if is_review {
@@ -476,6 +499,41 @@ pub fn board(app: &AppState) -> Option<Menu> {
         Pick::Run(Command::BoardSettings(Some(board.id))),
     );
     Some(menu)
+}
+
+/// The canvases the user linked, and the way to the captain's own.
+fn canvases(menu: &mut Menu, board: &Board) {
+    let link = || Pick::Run(Command::LinkCanvas);
+    let linked = &board.linked_canvases;
+    if linked.is_empty() && board.canvases.is_empty() {
+        return menu.add("Link Canvas…", link());
+    }
+    menu.sub("Canvas", |menu| {
+        if !board.canvases.is_empty() {
+            menu.add("Show the Captain's Canvas", Pick::CaptainsCanvas);
+            menu.separator();
+        }
+        for canvas in linked {
+            menu.add(&canvas.title, Pick::OpenUrl(canvas.url()));
+        }
+        if !linked.is_empty() {
+            menu.separator();
+        }
+        menu.add("Link Canvas…", link());
+        if linked.is_empty() {
+            return;
+        }
+        menu.sub("Copy Link", |menu| {
+            for canvas in linked {
+                menu.add(&canvas.title, Pick::Copy(canvas.url()));
+            }
+        });
+        menu.sub("Unlink", |menu| {
+            for canvas in linked {
+                menu.add(&canvas.title, Pick::Unlink(canvas.id.clone()));
+            }
+        });
+    });
 }
 
 pub fn open_board(app: &AppState, tx: &mut Tx) {
@@ -577,14 +635,15 @@ impl AppState {
                     screen.set_filter(board, &filter);
                 }
             }
-            Pick::Canvas(id) => {
+            Pick::NewSession(column) => self.new_session_in(column),
+            Pick::Import(source, column) => self.import(source, column, tx),
+            Pick::CaptainsCanvas => {
                 self.card = None;
-                for edit in [
-                    PanelEdit::Canvas(Some(id)),
-                    PanelEdit::OpenOn(PanelTab::Canvas),
-                ] {
-                    self.apply(UiCommand::Panel { board, edit }, tx);
-                }
+                let edit = PanelEdit::OpenOn(PanelTab::Canvas);
+                self.apply(UiCommand::Panel { board, edit }, tx);
+            }
+            Pick::Unlink(canvas) => {
+                self.apply(CanvasCommand::Unlink { board, canvas }, tx);
             }
             Pick::ReviewBoard(on) => {
                 self.apply(BoardCommand::SetReviewBoard(board, on), tx);
