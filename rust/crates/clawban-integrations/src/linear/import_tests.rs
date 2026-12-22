@@ -303,3 +303,17 @@ fn search_hit_scope() {
     assert!(!fits(Some("t"), None));
     assert!(fits(None, None));
 }
+
+#[test]
+fn a_saved_card_without_an_import_still_decodes() {
+    let mut card = local_card(&personal_board("Misc"));
+    let saved = serde_json::to_string(&card).unwrap();
+    assert!(!saved.contains("importedFrom"));
+    let read: Card = serde_json::from_str(&saved).unwrap();
+    assert_eq!(read, card);
+    assert_eq!(read.linear_issue(), None);
+
+    card = referenced(&card, &detail(), false, now()).unwrap();
+    let read: Card = serde_json::from_str(&serde_json::to_string(&card).unwrap()).unwrap();
+    assert_eq!(read.linear_issue().unwrap().identifier, "ENG-42");
+}
