@@ -3,14 +3,13 @@
 use clawban_domain::board::LinearLink;
 use clawban_domain::ids::CardId;
 use clawban_engine::command::{BoardCommand, BoardField, CardCommand};
-use clawban_engine::ports::fakes::SampleLinear;
-use clawban_integrations::linear::LinearApi;
 use clawban_integrations::linear::model::{IssueDetail, IssueHit};
 use rune::TextEdit;
 
 use super::State;
 use crate::screens::Scene;
 use crate::screens::card::scenes::sheet;
+use crate::screens::settings::fixtures;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -21,17 +20,17 @@ pub const ALL: &[Scene] = &[
         fill(app, |_| {});
     }),
     ("card/ticket/reference", |app| {
-        fill(app, |state| state.query = TextEdit::new("trl-41"));
+        fill(app, |state| state.query = TextEdit::new("trl-301"));
     }),
     ("card/ticket/results", |app| {
         fill(app, |state| {
-            searched(state, "map");
+            searched(state, "trail");
             state.hits = hits();
         });
     }),
     ("card/ticket/searching", |app| {
         fill(app, |state| {
-            searched(state, "map");
+            searched(state, "trail");
             state.is_searching = true;
         });
     }),
@@ -40,7 +39,7 @@ pub const ALL: &[Scene] = &[
     }),
     ("card/ticket/failed", |app| {
         fill(app, |state| {
-            searched(state, "map");
+            searched(state, "trail");
             state.error = Some("Linear could not be reached.".to_owned());
         });
     }),
@@ -79,18 +78,16 @@ fn searched(state: &mut State, term: &str) {
 }
 
 fn hits() -> Vec<IssueHit> {
-    let found = SampleLinear::sample().search_issues("map", 10);
-    found.unwrap_or_default()
+    fixtures::search("trail")
 }
 
 pub fn ticket() -> Box<IssueDetail> {
-    let mut issues = SampleLinear::sample().issues;
-    Box::new(issues.swap_remove(0))
+    Box::new(fixtures::due().swap_remove(0))
 }
 
 pub fn link() -> LinearLink {
     LinearLink {
-        team_id: "team-trail".into(),
+        team_id: "team-trl".into(),
         team_key: "TRL".to_owned(),
         team_name: "Trailhead".to_owned(),
         project_id: None,

@@ -9,7 +9,7 @@ use clawban_engine::ports::fakes::{FakeLookups, SampleLinear};
 use clawban_store::settings::local_repos::LocalRepo;
 use rune::{Key, PopupEntry};
 
-use super::hands::{live_rig, live_rig_with};
+use super::hands::{BROKEN_KEYS, live_rig, live_rig_with, with_broken_keys};
 use super::parts::key;
 use super::{model, place, scenes};
 use crate::screens::board::menus::Menu;
@@ -227,4 +227,15 @@ fn every_choice_is_reached_with_tab_and_has_a_name() {
         assert!(visited.contains(&key(control, id)), "{control}");
     }
     rig.key(Key::Escape, NONE);
+}
+
+#[test]
+fn a_start_from_a_ticket_says_that_the_keys_cannot_be_read() {
+    let (mut rig, written) = live_rig();
+    with_broken_keys(&mut rig);
+    let id = show(&mut rig, IDLE);
+    rig.click(&super::primary_key(id));
+    let why = rig.app().card_panel(id).unwrap().start.ticket_error.clone();
+    assert!(why.as_ref().unwrap().contains(BROKEN_KEYS), "{why:?}");
+    assert!(written.started.lock().unwrap().is_empty());
 }

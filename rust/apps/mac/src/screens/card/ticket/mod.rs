@@ -11,8 +11,6 @@ use clawban_domain::board::Board;
 use clawban_domain::ids::CardId;
 use clawban_engine::command::CardCommand;
 use clawban_engine::query::View;
-use clawban_engine::sync::LinearReader;
-use clawban_integrations::linear::LinearError;
 use clawban_integrations::linear::import::{in_scope, parse_reference};
 use clawban_integrations::linear::model::{IssueDetail, IssueHit};
 use clawban_kit::theme::Theme;
@@ -20,12 +18,12 @@ use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::{Button, Chip, Field, LoadingState, SheetChrome, icons, mono_badge};
 use rune::{Cx, El, TextEdit, Tx, col, el};
 
-use super::from_ticket::Unread;
 use super::sheet::{about, cancel, footnote};
 use crate::screens::Screen;
 use crate::screens::import::linear::{PAUSE, SHORTEST, settings_button};
 use crate::screens::import::list;
 use crate::screens::settings::form;
+use crate::screens::settings::outside::{Outside, Refused};
 use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
@@ -90,27 +88,25 @@ fn board_of(view: &View, card: CardId) -> Option<&Board> {
     view.board(view.card(card)?.board_id)
 }
 
+fn words(why: &Refused) -> String {
+    why.words().to_owned()
+}
+
 /// Asks Linear off the UI thread. An answer that comes after the sheet closed is dropped.
 fn ask<T: Send + 'static>(
     app: &mut AppState,
-    ask: impl FnOnce(&LinearReader) -> Result<T, LinearError> + Send + 'static,
-    done: impl FnOnce(&mut AppState, Result<T, Unread>, &mut Tx) + Send + 'static,
+    ask: impl FnOnce(&Outside) -> Result<T, Refused> + Send + 'static,
+    done: impl FnOnce(&mut AppState, Result<T, Refused>, &mut Tx) + Send + 'static,
     tx: &mut Tx,
 ) {
     let of = state(app).of;
-    let Some(lookups) = app.engine().map(|engine| engine.ports().lookups.clone()) else {
-        return;
-    };
-    let read = move || {
-        let linear = lookups.linear().ok_or(Unread::NotConnected)?;
-        ask(&linear).map_err(Unread::Linear)
-    };
+    let outside = Outside::of(app);
     let done = move |app: &mut AppState, found, tx: &mut Tx| {
         if state(app).of == of {
             done(app, found, tx);
         }
     };
-    app.in_background(read, done, tx);
+    app.in_background(move || ask(&outside), done, tx);
 }
 
 fn open(app: &mut AppState, id: CardId, tx: &mut Tx) {
@@ -121,10 +117,13 @@ fn open(app: &mut AppState, id: CardId, tx: &mut Tx) {
         of: Some(id),
         ..State::default()
     };
-    let done = |app: &mut AppState, found: Result<(), Unread>, _: &mut Tx| {
-        state(app).is_connected = Some(!matches!(found, Err(Unread::NotConnected)));
+    let done = |app: &mut AppState, found: Result<bool, Refused>, _: &mut Tx| {
+        let state = state(app);
+        // Keys that can't be read aren't the same as none.
+        state.error = found.as_ref().err().map(words);
+        state.is_connected = Some(found.unwrap_or(true));
     };
-    ask(app, |_| Ok(()), done, tx);
+    ask(app, Outside::has_linear, done, tx);
 }
 
 /// Searches once the user stops typing.
@@ -158,7 +157,7 @@ fn search(app: &mut AppState, tx: &mut Tx) {
 
 fn search_for(app: &mut AppState, term: String, tx: &mut Tx) {
     let asked = term.clone();
-    let done = move |app: &mut AppState, found: Result<Vec<IssueHit>, Unread>, _: &mut Tx| {
+    let done = move |app: &mut AppState, found: Result<Vec<IssueHit>, Refused>, _: &mut Tx| {
         let view = app.view();
         let state = state(app);
         if state.searched != term {
@@ -167,14 +166,14 @@ fn search_for(app: &mut AppState, term: String, tx: &mut Tx) {
         let board = state.of.and_then(|card| board_of(view.as_ref()?, card));
         let scope = board.and_then(|board| board.linear.as_ref());
         state.is_searching = false;
-        state.error = found.as_ref().err().map(ToString::to_string);
+        state.error = found.as_ref().err().map(words);
         let hits = found.unwrap_or_default().into_iter();
         let hits = hits.filter(|hit| scope.is_none_or(|scope| in_scope(hit, scope)));
         state.hits = hits.take(SHOWN).collect();
     };
     ask(
         app,
-        move |linear| linear.search_issues(&asked, ASKED),
+        move |outside| outside.search_issues(&asked, ASKED),
         done,
         tx,
     );
@@ -192,7 +191,7 @@ fn fetch(app: &mut AppState, reference: String, tx: &mut Tx) {
         return;
     }
     (state.fetching, state.error) = (Some(reference.clone()), None);
-    let done = |app: &mut AppState, issue: Result<IssueDetail, Unread>, tx: &mut Tx| {
+    let done = |app: &mut AppState, issue: Result<IssueDetail, Refused>, tx: &mut Tx| {
         let state = self::state(app);
         state.fetching = None;
         match issue {
@@ -201,10 +200,10 @@ fn fetch(app: &mut AppState, reference: String, tx: &mut Tx) {
                 // Return links it.
                 tx.focus_when_shown(LINK, false);
             }
-            Err(why) => state.error = Some(why.to_string()),
+            Err(why) => state.error = Some(words(&why)),
         }
     };
-    ask(app, move |linear| linear.issue(&reference, false), done, tx);
+    ask(app, move |outside| outside.issue(&reference), done, tx);
 }
 
 fn link(app: &mut AppState, tx: &mut Tx) {

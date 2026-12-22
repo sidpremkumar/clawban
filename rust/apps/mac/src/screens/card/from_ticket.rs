@@ -1,27 +1,23 @@
 //! Starting an agent with the card's Linear ticket, as it stands there now, for its prompt.
 
-use clawban_domain::agent_runtime::RuntimeKind;
-use clawban_domain::card::session::Workspace;
 use clawban_domain::chat::fence::Fence;
 use clawban_domain::ids::CardId;
 use clawban_engine::monitor::start::StartOptions;
 use clawban_engine::monitor::start::prompt;
-use clawban_integrations::linear::LinearError;
 use clawban_integrations::linear::model::IssueDetail;
 use clawban_store::seed::Seed;
 use rune::Tx;
 
+use crate::screens::settings::outside::Outside;
 use crate::shell::state::AppState;
 
 pub const NOT_CONNECTED: &str = "Connect Linear in Settings to fetch the ticket.";
 
 /// Why there is no answer from Linear.
-#[derive(Debug, thiserror::Error)]
-pub enum Unread {
-    #[error("Connect Linear in Settings to link tickets.")]
+enum Unread {
     NotConnected,
-    #[error(transparent)]
-    Linear(LinearError),
+    /// In words for the user.
+    Because(String),
 }
 
 impl AppState {
@@ -36,9 +32,14 @@ impl AppState {
         let (name, asked) = (issue.identifier.clone(), issue.issue_id.clone());
         let start = &mut self.card_panel_mut(id).start;
         (start.is_fetching, start.ticket_error) = (true, None);
+        let outside = Outside::of(self);
         let read = move || {
+            // Says why when the keys can't be read.
+            let has = outside.has_linear();
+            has.map_err(|why| Unread::Because(why.words().to_owned()))?;
             let linear = lookups.linear().ok_or(Unread::NotConnected)?;
-            linear.issue(asked.as_str(), true).map_err(Unread::Linear)
+            let issue = linear.issue(asked.as_str(), true);
+            issue.map_err(|why| Unread::Because(why.to_string()))
         };
         let done = move |app: &mut Self, issue: Result<IssueDetail, Unread>, tx: &mut Tx| {
             // The user may have gone to another card. The agent they asked for starts all the same.
@@ -49,7 +50,7 @@ impl AppState {
             let why = match issue {
                 Ok(issue) => return app.start_with(id, &issue, options, tx),
                 Err(Unread::NotConnected) => NOT_CONNECTED.to_owned(),
-                Err(Unread::Linear(why)) => format!("Couldn't fetch {name}: {why}"),
+                Err(Unread::Because(why)) => format!("Couldn't fetch {name}: {why}"),
             };
             if is_open {
                 app.card_panel_mut(id).start.ticket_error = Some(why);
@@ -67,19 +68,13 @@ impl AppState {
         let Some((card, board)) = card.zip(board) else {
             return;
         };
-        // The board's runtime decides whether what others wrote is marked, and a card may have a repo of its own.
-        let mut board = board.clone();
-        let workspace = Workspace::of(card, Some(&board));
-        if workspace.runtime == RuntimeKind::Rex {
-            board.rex = workspace.rex.cloned();
-        }
         let nonce = match Seed::random() {
             Ok(mut seed) => seed.bytes(),
             Err(why) => return self.warn(why.to_string(), tx),
         };
         let [a, b, c, d, e, f, g, h, ..] = nonce;
         let fence = Fence::random_from([a, b, c, d, e, f, g, h]);
-        let prompt = prompt::for_issue(issue, &board, &options.extra, &fence);
+        let prompt = prompt::for_issue(issue, card, board, &options.extra, &fence);
         let options = StartOptions {
             prompt: Some(prompt),
             ..options

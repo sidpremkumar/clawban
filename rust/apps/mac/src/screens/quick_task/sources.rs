@@ -6,19 +6,20 @@ use std::sync::Arc;
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::workspace::{RexWorkspace, T3Project, T3Workspace, ThreadModel};
 use clawban_domain::card::session::default_project;
+use clawban_engine::crew::chosen_model;
 use clawban_engine::ports::Lookups;
-use clawban_integrations::git::Git;
 use clawban_integrations::process::SystemRunner;
 use clawban_integrations::t3::db::Database;
 use clawban_integrations::t3::models::{
-    self, ModelSelection, OptionSelection, OptionValue, Provider, ThreadRole,
+    ModelSelection, OptionSelection, OptionValue, Provider, ThreadRole,
 };
 use clawban_integrations::t3::paths::T3Paths;
 use clawban_integrations::t3::skills::{Skill, SkillFolders, SkillKind, SkillSource, config_dir};
-use clawban_store::settings::local_repos::NotARepo;
+use clawban_store::settings::local_repos::LocalRepo;
 use rune::{FileDialogOptions, TextEdit, Tx};
 
 use super::state::{NewSession, Picker, Projects};
+use crate::screens::settings::outside::{Outside, Refused};
 use crate::shell::state::AppState;
 use crate::startup::PortsFor;
 
@@ -109,17 +110,6 @@ fn demo_skills() -> Vec<Skill> {
     ]
 }
 
-/// The repo a folder is in. Reads git, so call it off the UI thread.
-fn repo_in(folder: &Path, runner: &SystemRunner) -> Option<RexWorkspace> {
-    let git = Git::new(runner, folder);
-    let root = git.root().ok()?;
-    let mut repo = RexWorkspace::new(root.to_string_lossy());
-    if let Ok(Some(branch)) = git.default_branch() {
-        repo.base_branch = branch;
-    }
-    Some(repo)
-}
-
 /// `path` with the user's own folder as `~`.
 pub fn abbreviated(path: &str, home: &Path) -> String {
     match Path::new(path).strip_prefix(home) {
@@ -150,14 +140,7 @@ impl AppState {
             let repos = &settings.rex.local_repos;
             let known = repos.iter().find(|repo| Some(repo.path.as_str()) == last);
             let first = known.or_else(|| repos.first());
-            new.rex = board.rex.clone().or_else(|| {
-                first.map(|repo| RexWorkspace {
-                    repo_title: repo.title.clone(),
-                    base_branch: repo.default_branch.clone(),
-                    use_clove: repo.uses_clove,
-                    ..RexWorkspace::new(repo.path.clone())
-                })
-            });
+            new.rex = board.rex.clone().or_else(|| first.map(RexWorkspace::from));
             let choice = board
                 .rex
                 .as_ref()
@@ -234,17 +217,8 @@ impl AppState {
         let view = self.view();
         let id = self.session_board();
         let board = id.and_then(|id| view.as_ref()?.board(id));
-        let own = board.and_then(|board| board.models.as_ref());
-        let general = settings.t3.provider.clone().zip(settings.t3.model.clone());
-        let general = general.map(|(provider, model)| ThreadModel { provider, model });
-        let set = models::configured(
-            ThreadRole::Agent,
-            own,
-            &settings.t3.models,
-            general.as_ref(),
-        );
-        if let Some(set) = set {
-            self.new_session_mut().default_model = Some(set.clone().into());
+        if let Some(set) = chosen_model(board, &settings, ThreadRole::Agent) {
+            self.new_session_mut().default_model = Some(set.into());
             return;
         }
         if self.is_demo() {
@@ -335,16 +309,24 @@ impl AppState {
         };
         tx.open_folder(options, |app: &mut Self, picked, tx| match picked {
             Ok(Some(folder)) => {
-                let read = move || repo_in(&folder, &SystemRunner::new());
-                let done = |app: &mut Self, repo: Option<RexWorkspace>, tx: &mut Tx| match repo {
-                    Some(repo) => app.pick_repo(repo, tx),
-                    None => app.new_session_mut().rex_error = Some(NotARepo.to_string()),
-                };
-                app.in_background(read, done, tx);
+                let outside = Outside::of(app);
+                app.in_background(move || outside.local_repo(&folder), Self::got_repo, tx);
             }
             Ok(None) => {}
             Err(why) => app.warn(format!("Couldn't open the file dialog: {why}"), tx),
         });
+    }
+
+    /// Works in the repo that was chosen, which every board can choose from now on.
+    pub(super) fn got_repo(&mut self, repo: Result<LocalRepo, Refused>, tx: &mut Tx) {
+        match repo {
+            Ok(repo) => {
+                let place = RexWorkspace::from(&repo);
+                self.remember_repo(repo, tx);
+                self.pick_repo(place, tx);
+            }
+            Err(why) => self.new_session_mut().rex_error = Some(why.words().to_owned()),
+        }
     }
 
     pub(super) fn toggle_picker(&mut self, picker: Picker) {

@@ -211,3 +211,17 @@ impl Hands for Live {
         unreachable!("no board here syncs")
     }
 }
+
+/// Has the screens ask what the services are given, as on the user's Mac, rather than what the demo's sheets show.
+pub fn on_this_mac(rig: &mut Rig) {
+    rig.update(|app, _| app.place.ports = PortsFor::ThisMac);
+}
+
+/// The same with a file of keys that can't be read.
+pub fn with_broken_keys(rig: &mut Rig) {
+    on_this_mac(rig);
+    std::fs::write(rig.app().place.root.secrets(), "not json").unwrap();
+}
+
+/// What is said of those keys, wherever it is said.
+pub const BROKEN_KEYS: &str = "isn't valid at line 1, column 2.";

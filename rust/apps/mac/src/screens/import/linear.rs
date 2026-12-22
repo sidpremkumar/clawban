@@ -69,6 +69,9 @@ pub fn load(app: &mut AppState, tx: &mut Tx) {
     );
 }
 
+/// How many issues are asked for.
+const ASKED: u32 = 10;
+
 /// Searches once the user stops typing.
 fn search(app: &mut AppState, tx: &mut Tx) {
     let asked = state(app).ask();
@@ -105,7 +108,7 @@ fn search(app: &mut AppState, tx: &mut Tx) {
             issues.error = found.as_ref().err().cloned();
             issues.hits = found.unwrap_or_default();
         };
-        app.in_background(move || outside.search_issues(&term), found, tx);
+        app.in_background(move || outside.search_issues(&term, ASKED), found, tx);
     };
     app.in_background(rest, ask, tx);
 }

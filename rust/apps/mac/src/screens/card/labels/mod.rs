@@ -15,8 +15,6 @@ use clawban_domain::pr::labels::{Label, normalize, override_for, prs_to_label, t
 use clawban_engine::command::{CardCommand, CardField};
 use clawban_engine::outbound::{Act, Answer};
 use clawban_engine::services::Desk;
-use clawban_integrations::github::GhError;
-use clawban_integrations::github::labels::{LabelError, LabelSource};
 use clawban_kit::theme::Theme;
 use clawban_kit::ui::{Button, Field, SheetChrome, icons};
 use rune::{Cx, El, TextEdit, Tx, col, el, row};
@@ -26,6 +24,8 @@ use crate::screens::Screen;
 use crate::screens::bridge::act::Sent;
 use crate::screens::settings::form;
 use crate::screens::settings::label_picker::{Adding, Hooks, LabelPicker};
+use crate::screens::settings::outside::Outside;
+use crate::screens::settings::repos::NoLabels;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -44,7 +44,7 @@ struct State {
     /// The same as the sheet opened with them.
     first: Vec<String>,
     /// What the repo has; `None` while it is asked.
-    found: Option<Result<Vec<Label>, LabelError>>,
+    found: Option<Result<Vec<Label>, NoLabels>>,
     adding: Adding,
 }
 
@@ -89,17 +89,14 @@ fn load(app: &mut AppState, id: CardId, again: bool, tx: &mut Tx) {
     let view = app.view();
     let card = view.as_ref().and_then(|view| view.card(id));
     let root = card.and_then(|card| root(card, view.as_ref()?.board(card.board_id)?));
-    let lookups = app.engine().map(|engine| engine.ports().lookups.clone());
-    let (Some(root), Some(lookups)) = (root, lookups) else {
-        return;
-    };
-    let source = LabelSource::Folder(root.into());
+    let Some(root) = root else { return };
+    let outside = Outside::of(app);
     let done = move |app: &mut AppState, found, _: &mut Tx| {
         if state(app).of == Some(id) {
             state(app).found = Some(found);
         }
     };
-    app.in_background(move || lookups.labels(&source, again), done, tx);
+    app.in_background(move || outside.labels(Path::new(&root), again), done, tx);
 }
 
 /// The folder of the repo its agent works in.
@@ -241,11 +238,9 @@ fn body(theme: &Theme, (card, board): (&Card, &Board), state: &State, layer: &mu
     let failed = state.found.as_ref().and_then(|found| found.as_ref().err());
     let failed = failed.filter(|_| root.is_some());
     // Without gh there is nothing to try again: the names are typed.
-    let failed = failed.filter(|why| {
-        !matches!(
-            why,
-            LabelError::Gh(GhError::NotInstalled | GhError::NotLoggedIn)
-        )
+    let failed = failed.and_then(|why| match why {
+        NoLabels::NotInstalled | NoLabels::SignedOut => None,
+        NoLabels::Because(why) => Some(why),
     });
     let failed = failed.map(|why| {
         let retry = Button::secondary("Retry")

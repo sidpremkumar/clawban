@@ -87,20 +87,11 @@ pub fn repos(app: &AppState) -> Menu {
             repo.title,
             abbreviated(&repo.path, runner.home())
         );
-        menu.add(title, Pick::Repo(Box::new(workspace_in(repo))));
+        menu.add(title, Pick::Repo(Box::new(repo.into())));
     }
     menu.separator();
     menu.add("Choose folder…", Pick::RepoFolder);
     menu
-}
-
-fn workspace_in(repo: &LocalRepo) -> RexWorkspace {
-    RexWorkspace {
-        repo_title: repo.title.clone(),
-        base_branch: repo.default_branch.clone(),
-        use_clove: repo.uses_clove,
-        ..RexWorkspace::new(repo.path.clone())
-    }
 }
 
 /// T3's projects, or why there are none to choose from.
@@ -192,7 +183,7 @@ impl AppState {
             // Nothing leaves this Mac to look at a folder.
             Err(Refused::DryRun(_)) => return,
         };
-        let workspace = workspace_in(&repo);
+        let workspace = RexWorkspace::from(&repo);
         self.remember_repo(repo, tx);
         self.apply(
             CardCommand::Edit(id, vec![CardField::Rex(Some(workspace))]),

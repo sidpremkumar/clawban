@@ -1,7 +1,6 @@
 //! The labels sheet in each of its states, for a card of the demo.
 
 use clawban_engine::command::{CardCommand, CardField};
-use clawban_integrations::github::GhError;
 use clawban_integrations::github::labels::LabelError;
 use rune::TextEdit;
 
@@ -9,6 +8,7 @@ use super::State;
 use crate::screens::Scene;
 use crate::screens::card::scenes::sheet;
 use crate::screens::settings::fixtures;
+use crate::screens::settings::repos::NoLabels;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -25,13 +25,12 @@ pub const ALL: &[Scene] = &[
     ("card/labels/failed", |app| {
         fill(app, |state| {
             let folder = "~/code/trailhead".into();
-            state.found = Some(Err(LabelError::NoFolder(folder)));
+            let why = LabelError::NoFolder(folder).to_string();
+            state.found = Some(Err(NoLabels::Because(why)));
         });
     }),
     ("card/labels/signed-out", |app| {
-        fill(app, |state| {
-            state.found = Some(Err(GhError::NotLoggedIn.into()))
-        });
+        fill(app, |state| state.found = Some(Err(NoLabels::SignedOut)));
     }),
 ];
 

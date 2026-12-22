@@ -3,15 +3,18 @@
 use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::card::session::Workspace;
 use clawban_domain::ids::{CardId, ProjectId};
-use clawban_integrations::t3::models::{self, ModelSelection, Provider, ThreadRole};
+use clawban_engine::crew::chosen_model;
+use clawban_integrations::t3::models::{ModelSelection, Provider, ThreadRole};
 use rune::{El, Tx, el};
 
 use super::Shown;
+use crate::screens::settings::outside::Outside;
 use crate::shell::state::AppState;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub has_t3: bool,
+    /// `false` only when it is known not to be: keys that can't be read say so when the ticket is fetched.
     pub has_linear: bool,
     pub providers: Vec<Provider>,
     /// What a thread uses when no model is picked. `None` leaves it to T3.
@@ -35,6 +38,7 @@ impl AppState {
         };
         let set = self.model_set_for(id);
         let of = project.clone();
+        let outside = Outside::of(self);
         let read = move || {
             let has_t3 = lookups.t3_installed();
             let own = || {
@@ -44,7 +48,9 @@ impl AppState {
             };
             Found {
                 has_t3,
-                has_linear: lookups.linear().is_some(),
+                has_linear: outside
+                    .has_linear()
+                    .map_or(true, |has| has && lookups.linear().is_some()),
                 providers: if has_t3 {
                     lookups.t3_models()
                 } else {
@@ -66,17 +72,7 @@ impl AppState {
     fn model_set_for(&self, id: CardId) -> Option<ThreadModel> {
         let view = self.view()?;
         let board = view.board(view.card(id)?.board_id)?;
-        let settings = self.settings();
-        let t3 = &settings.t3;
-        let general = t3.provider.clone().zip(t3.model.clone());
-        let general = general.map(|(provider, model)| ThreadModel { provider, model });
-        models::configured(
-            ThreadRole::Agent,
-            board.models.as_ref(),
-            &t3.models,
-            general.as_ref(),
-        )
-        .cloned()
+        chosen_model(Some(board), &self.settings(), ThreadRole::Agent)
     }
 
     fn project_of(&self, id: CardId) -> Option<ProjectId> {

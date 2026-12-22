@@ -140,7 +140,7 @@ fn linear_is_read_without_live_but_not_without_a_key() {
     assert_eq!(nothing.has_linear(), Ok(false));
     let not_connected = "Linear isn't connected. Sign in, or add an API key, in Settings.";
     assert_eq!(
-        nothing.search_issues("trail"),
+        nothing.search_issues("trail", 10),
         Err(Refused::because(not_connected))
     );
     let key = Redacted::new("made-up".to_owned());
@@ -150,7 +150,7 @@ fn linear_is_read_without_live_but_not_without_a_key() {
 
     let mac = mac(&root, FakeLookups::sample());
     assert_eq!(mac.has_linear(), Ok(true));
-    assert_eq!(mac.search_issues("age").unwrap().len(), 1);
+    assert_eq!(mac.search_issues("age", 10).unwrap().len(), 1);
     assert_eq!(mac.issue("TRL-41").unwrap().identifier, "TRL-41");
     let team = mac.teams().unwrap().remove(0);
     assert!(!mac.states(&team.id).unwrap().is_empty());

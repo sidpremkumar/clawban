@@ -19,7 +19,7 @@ use clawban_integrations::linear::dates::{Day, UTC};
 use clawban_integrations::process::{SystemRunner, Tool};
 use clawban_integrations::t3::models::Provider;
 use clawban_integrations::worktree::{Candidate, Confirmed, SweepResult, Violation, Worktrees};
-use clawban_store::settings::local_repos::{LocalRepo, RepoProbe, register};
+use clawban_store::settings::local_repos::{LocalRepo, RepoProbe, register, remove};
 use rune::Tx;
 
 use super::fixtures;
@@ -292,7 +292,7 @@ impl AppState {
     /// Has a repo among those to choose from, on every board.
     pub fn remember_repo(&mut self, repo: LocalRepo, tx: &mut Tx) {
         let mut rex = self.settings().rex.clone();
-        rex.local_repos.retain(|known| known.path != repo.path);
+        remove(&mut rex.local_repos, Path::new(&repo.path));
         rex.local_repos.push(repo);
         rex.local_repos
             .sort_by_key(|repo| repo.title.to_lowercase());

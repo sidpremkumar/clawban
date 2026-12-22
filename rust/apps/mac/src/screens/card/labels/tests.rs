@@ -1,10 +1,13 @@
+use clawban_domain::board::workspace::{T3Project, T3Workspace};
 use clawban_domain::card::Card;
 use clawban_domain::ids::CardId;
+use clawban_engine::command::{CardCommand, CardField};
 use clawban_kit::ui::DryRunNotice;
 use rune::Key;
 
 use crate::screens::bridge::outside::rig as dry_rig;
 use crate::screens::bridge::tests::settle;
+use crate::screens::card::hands::on_this_mac;
 use crate::screens::card::scenes::open;
 use crate::screens::settings::testing::{NONE, check_keyboard, golden, rig_at, scenes_of, type_in};
 use crate::shell::command::Command;
@@ -107,4 +110,26 @@ fn every_state_looks_as_it_did() {
     for name in scenes_of("card/labels") {
         golden("card/labels", name);
     }
+}
+
+/// T3 may name a project's folder from the user's own.
+#[test]
+fn a_project_in_the_users_own_folder_has_its_labels_read() {
+    let mut rig = Rig::new();
+    on_this_mac(&mut rig);
+    rig.update(|app, tx| {
+        let id = open(app, WAITING).unwrap();
+        let project = T3Project {
+            id: "demo".into(),
+            title: "trailhead".to_owned(),
+            workspace_root: "~/code/trailhead".to_owned(),
+        };
+        let project = CardField::T3(Some(T3Workspace::for_project(&project, None, None)));
+        app.apply(CardCommand::Edit(id, vec![project]), tx);
+        app.run(Command::EditCardLabels(id), tx);
+    });
+    settle(&mut rig);
+    let found = &rig.app().screens.get::<super::State>().unwrap().found;
+    let names = found.as_ref().unwrap().as_ref().unwrap().iter();
+    assert_eq!(names.map(|l| &*l.name).collect::<Vec<_>>(), ["bug", "maps"]);
 }
