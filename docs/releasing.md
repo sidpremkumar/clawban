@@ -45,6 +45,14 @@ Both jobs run on the self-hosted runner `clawban-build-mac` on Sid's Mac. Nothin
 1. **build-and-test**: builds and runs the tests (about a minute when the build is warm), signed ad hoc. The same
    job runs on PRs from branches of this repo. PRs from forks get no CI: the repo is public, and their code would
    run on Sid's Mac.
+
+   A PR that changes only the Rust port skips the Swift build: its first step lists the PR's changed files (the
+   merge commit against the base branch) and `.github/scripts/ci-needs-swift.sh` prints `false` only when every path
+   is under `rust/` or `docs/proof/rune/`, or is `.github/workflows/rust.yml` or `rust-ios.yml`. The job then skips
+   XcodeGen and the build and still passes in seconds, so the build Mac stays free for the port's own checks. Any
+   other path (`Sources/`, `Tests/`, `project.yml`, `scripts/`, `ci.yml`, ...), a mixed PR, or a file list it
+   couldn't read builds Swift as usual. Pushes and manual runs always build. Test the rule with
+   `.github/scripts/ci-needs-swift-test.sh`.
 2. **release**, only after the tests pass:
    - **Plan**: `scripts/ci-release-plan.sh` compares `main` with the commit the newest build (beta or release) was
      built from (its body says ``Built from `sha` ``). If only docs, tests, `design/`, `.github/`, `*.md` or the
