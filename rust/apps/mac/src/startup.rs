@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use clawban_domain::secrets::SecretKey;
 use clawban_domain::time::{Clock, SystemClock, Timestamp};
+use clawban_engine::demo::{self, DemoError};
 use clawban_engine::engine::{Engine, StartError};
 use clawban_engine::outbound::live::{InstalledApp, LiveRefused, Permit, ShippedApp};
 use clawban_engine::ports::fakes::Fakes;
@@ -43,10 +44,8 @@ pub enum StartupError {
     Engine(#[from] StartError),
     #[error(transparent)]
     Services(#[from] StartServicesError),
-    #[error("can't make the demo's boards: {0}")]
-    Demo(#[from] ImportError),
-    #[error("can't make a folder for the demo: {0}")]
-    DemoFolder(#[from] std::io::Error),
+    #[error(transparent)]
+    Demo(#[from] DemoError),
 }
 
 /// Why nothing was imported.
@@ -124,7 +123,7 @@ impl Place {
     }
 
     pub fn demo(folder: &Path) -> Result<Self, RootError> {
-        let fakes = Fakes::at(ports::DEMO_NOW);
+        let fakes = Fakes::at(demo::NOW);
         Ok(Self {
             // macOS keeps temporary folders behind a link.
             root: DataRoot::new(folder.canonicalize()?.join("Clawban"))?,
@@ -149,7 +148,7 @@ impl Place {
         if self.root.workspace().exists() {
             Ok(Found::Boards(Box::new(self.start(locked)?)))
         } else if self.is_demo() {
-            demo_boards(&locked, self.now())?;
+            demo::fill(&locked)?;
             Ok(Found::Boards(Box::new(self.start(locked)?)))
         } else {
             Ok(Found::Nothing(locked))
@@ -228,20 +227,4 @@ impl Place {
 fn shipped(home: &Path) -> Arc<dyn ShippedApp> {
     let support = home.join("Library/Application Support");
     Arc::new(InstalledApp::new(&support, Arc::new(SystemRunner::new())))
-}
-
-/// Puts the demo boards in an empty folder.
-fn demo_boards(locked: &LockedRoot, now: Timestamp) -> Result<(), StartupError> {
-    const STORE: &[u8] =
-        include_bytes!("../../../crates/clawban-store/tests/fixtures/demo-store.json");
-    let source = tempfile::NamedTempFile::new()?;
-    std::fs::write(source.path(), STORE)?;
-    import_v1::import(
-        locked,
-        source.path(),
-        now,
-        Seed::fixed([1; 16]),
-        Origin::Own,
-    )?;
-    Ok(())
 }

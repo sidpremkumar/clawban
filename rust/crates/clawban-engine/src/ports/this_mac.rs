@@ -56,6 +56,7 @@ pub struct ThisMac {
     t3: Server,
     rex: Arc<RexRuntime>,
     telemetry: Arc<Telemetry>,
+    audit: Arc<AuditLog>,
     github: Arc<Client>,
     linear: Arc<Linear>,
     runtimes: RuntimeRegistry,
@@ -94,6 +95,8 @@ impl ThisMac {
         let telemetry =
             Telemetry::new(folder.join("states"), parts.redactor.clone(), clock.clone());
         let telemetry = Arc::new(telemetry);
+        let audit = AuditLog::file_in(parts.root.path());
+        let audit = Arc::new(AuditLog::new(audit, clock.clone()));
         let engine: Arc<Mutex<WeakEngine>> = Arc::default();
         let asked = engine.clone();
         let show_rex = parts.show_rex.clone();
@@ -103,7 +106,7 @@ impl ThisMac {
             worktrees: Worktrees::new(runner.clone(), &home),
             telemetry: telemetry.clone(),
             tokens: parts.tokens.clone(),
-            audit: Arc::new(AuditLog::new(folder.join("audit.log"), clock.clone())),
+            audit: audit.clone(),
             redactor: parts.redactor.clone(),
             clock: clock.clone(),
             settings: Arc::new(move || rex_settings(&asked)),
@@ -118,6 +121,7 @@ impl ThisMac {
             t3,
             rex,
             telemetry,
+            audit,
             github: Arc::new(Client::new(runner.clone(), clock.clone())),
             linear: Arc::new(Linear {
                 secrets: parts.secrets.clone(),
@@ -216,6 +220,10 @@ impl Outside for ThisMac {
 
     fn redactor(&self) -> Arc<Redactor> {
         self.parts.redactor.clone()
+    }
+
+    fn audit(&self) -> Arc<AuditLog> {
+        self.audit.clone()
     }
 
     fn build(&self) -> String {

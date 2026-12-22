@@ -117,12 +117,11 @@ mod tests {
     };
 
     use super::*;
-    use crate::ports::DEMO_NOW;
     use crate::testing::{Demo, demo_engine};
 
     fn draw(demo: &Demo, name: &str, shown: Shown, starting: &[CardId]) -> NextBar {
         let view = demo.engine.view();
-        let at = DEMO_NOW;
+        let at = clawban_engine::demo::NOW;
         let seen = Seen {
             now: at,
             pulls: &[],
