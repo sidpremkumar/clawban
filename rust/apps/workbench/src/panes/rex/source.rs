@@ -17,6 +17,7 @@ use clawban_integrations::rex::telemetry::{RexEvent, Telemetry};
 use clawban_integrations::rex::{RexClient, RexError};
 use clawban_integrations::worktree::state::State;
 use clawban_integrations::worktree::{Candidate, WorktreeError, Worktrees};
+use clawban_store::paths::{self, DataRoot, RootError};
 use serde_json::{Value, json};
 
 use super::diff::{self, Line};
@@ -27,8 +28,10 @@ const WORKTREES: &str =
     include_str!("../../../../../crates/clawban-integrations/fixtures/rex/worktrees.json");
 const STREAM: &str =
     include_str!("../../../../../crates/clawban-integrations/fixtures/rex/telemetry.jsonl");
-/// Where the hook is in an installed Clawban.
-const HOOK: &str = "/Applications/Clawban.app/Contents/MacOS/clawban-rex-hook";
+/// Where the hook is in an installed dev build. The shipped app's is in `Clawban.app`, and its entries aren't ours.
+const HOOK: &str = "/Applications/Clawban Lab.app/Contents/MacOS/clawban-rex-hook";
+/// Whose settings the samples are.
+const SAMPLE_HOME: &str = "/Users/sam";
 const AGENT: &str = "cb_0123456789abcdef0123456789abcdef";
 const BLOCK: &str = "block:01a2726e-b61e-7f43-9f7e-50d7a73c0b42";
 
@@ -137,27 +140,48 @@ pub struct Plan {
     pub lines: Vec<Line>,
 }
 
-pub type Plans = Vec<(RexCli, Result<Plan, HookError>)>;
+/// Why there is no plan.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PlanError {
+    #[error(transparent)]
+    Hook(#[from] HookError),
+    /// The hook has no folder of this build's to write in.
+    #[error("{0}")]
+    NoFolder(String),
+}
+
+pub type Plans = Vec<(RexCli, Result<Plan, PlanError>)>;
 
 /// The changes to the sample settings.
 pub fn sample_plans() -> Plans {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
     let folder = folder.join("../../crates/clawban-integrations/fixtures/rex/configs");
-    plans(&ConfigFiles {
+    let files = ConfigFiles {
         claude_settings: folder.join("claude-settings.json"),
         codex_hooks: folder.join("codex-hooks.json"),
         codex_config: folder.join("codex-config.toml"),
         agy_hooks: folder.join("agy-hooks.json"),
-    })
+    };
+    plans(&files, DataRoot::for_dev(None, Path::new(SAMPLE_HOME)))
 }
 
 /// The changes to this user's own settings, which are only read.
 pub fn live_plans() -> Plans {
-    plans(&ConfigFiles::in_home(SystemRunner::new().home()))
+    let runner = SystemRunner::new();
+    let root = DataRoot::for_dev(paths::home_override(), runner.home());
+    plans(&ConfigFiles::in_home(runner.home()), root)
 }
 
-fn plans(files: &ConfigFiles) -> Plans {
-    let installer = HookInstaller::new(files.clone(), HOOK);
+/// The hook would write in `root`, which can't be the shipped app's folder.
+fn plans(files: &ConfigFiles, root: Result<DataRoot, RootError>) -> Plans {
+    let root = match root {
+        Ok(root) => root,
+        Err(error) => {
+            let error = PlanError::NoFolder(error.to_string());
+            return CLIS.map(|cli| (cli, Err(error.clone()))).into();
+        }
+    };
+    let installer = HookInstaller::new(files.clone(), HOOK, root.path().join("rex-state"));
     let known_as = ConfigFiles::in_home(Path::new("~"));
     let plan = |cli: RexCli| {
         let status = installer.status(cli)?;
