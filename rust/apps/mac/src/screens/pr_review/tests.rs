@@ -467,7 +467,11 @@ fn approving_shows_the_dry_run_notice() {
 #[test]
 fn the_choices_of_a_review_fit_a_narrow_pane() {
     let mut rig = scene("pr_review/form");
-    let pane = rig.rt.find("review-pull").unwrap().rect;
+    let elements = rig.rt.elements();
+    let pane = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("review-pull"));
+    let pane = pane.unwrap().rect;
     let last = rig.rt.find_by_role("radio", "Changes").unwrap();
     assert!(last.rect[0] + last.rect[2] <= pane[0] + pane[2]);
     rig.rt.click(&last.path);

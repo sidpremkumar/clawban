@@ -50,6 +50,7 @@ impl Asked {
     fn would_have(&self, on: &PrId) -> String {
         match &self.act {
             GitHubAct::Comment { .. } | GitHubAct::LineComment { .. } => format!("comment on {on}"),
+            GitHubAct::PostImage { .. } => format!("put a picture on {on}"),
             GitHubAct::SubmitReview { verdict, .. } => match verdict {
                 Verdict::Approve => format!("approve {on}"),
                 Verdict::RequestChanges => format!("request changes on {on}"),
@@ -76,6 +77,7 @@ impl Asked {
     fn done(&self) -> String {
         let words = match &self.act {
             GitHubAct::Comment { .. } | GitHubAct::LineComment { .. } => "Comment posted.",
+            GitHubAct::PostImage { .. } => "Picture posted.",
             GitHubAct::SubmitReview { verdict, .. } => match verdict {
                 Verdict::Approve => "Approved.",
                 Verdict::RequestChanges => "Requested changes.",
@@ -122,7 +124,9 @@ impl Hands for Outbound {
     fn act(&self, act: &GitHubAct) -> Result<Answer<String>, ActError> {
         match self.change_github(act) {
             Ok(Answer::DryRun) => Ok(Answer::DryRun),
-            Ok(Answer::Done(GitHubDone::Sent)) => Ok(Answer::Done(String::new())),
+            Ok(Answer::Done(GitHubDone::Sent | GitHubDone::Posted(_))) => {
+                Ok(Answer::Done(String::new()))
+            }
             Ok(Answer::Done(GitHubDone::Ran(ended))) => heard(ended),
             Err(why) => Err(ActError::Refused(why.to_string())),
         }
