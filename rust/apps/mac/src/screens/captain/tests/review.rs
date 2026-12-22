@@ -12,10 +12,10 @@ use crate::screens::captain::note::Note;
 use crate::screens::captain::starts::Opening;
 use crate::screens::captain::subject::Subject;
 
-const PR: &str = "demo/trailhead#7";
+pub const PR: &str = "demo/trailhead#7";
 const LOST: &str = "Thread mcp:old not found";
 
-fn thread(id: &str) -> CoordinatorThread {
+pub fn thread(id: &str) -> CoordinatorThread {
     let view = Rig::new();
     let board = view.board("Trailhead");
     let view = view.app().view().unwrap();
@@ -39,7 +39,7 @@ fn buddy(thread: CoordinatorThread) -> ReviewBuddy {
 }
 
 /// A review board with a thread for the pull request and one for the buddy, in a dry run.
-fn rig() -> (Rig, BoardId) {
+pub fn rig() -> (Rig, BoardId) {
     let mut rig = outside::rig();
     let board = rig.board("Trailhead");
     let (pr, own) = (thread("mcp:pr"), buddy(thread("mcp:buddy")));
@@ -55,12 +55,12 @@ fn rig() -> (Rig, BoardId) {
     (rig, board)
 }
 
-fn whose(rig: &Rig, board: BoardId, who: Who) -> Option<Subject> {
+pub fn whose(rig: &Rig, board: BoardId, who: Who) -> Option<Subject> {
     let view = rig.app().view().unwrap();
     Subject::of(&view, view.board(board).unwrap(), who)
 }
 
-fn both() -> [Who; 2] {
+pub fn both() -> [Who; 2] {
     [
         Who::PrChat(PR.to_owned()),
         Who::ReviewBuddy(BuddyId::from_bytes([5; 16])),
