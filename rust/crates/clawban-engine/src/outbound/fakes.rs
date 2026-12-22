@@ -57,6 +57,8 @@ pub(crate) struct FakeHands {
     /// The Linear that is written to, in tests of that.
     pub linear: Mutex<Option<Arc<dyn LinearApi>>>,
     pub failures: Mutex<VecDeque<RuntimeError>>,
+    /// For each worktree that was to go with its pane, whether Clove's own steps are approved.
+    pub approvals: Mutex<Vec<bool>>,
     /// Runs while a session is being started.
     pub on_start: Mutex<Option<OnStart>>,
     /// Runs while a thread is being settled, or unsettled.
@@ -132,6 +134,10 @@ impl Hands for FakeHands {
             "unsettle"
         };
         self.call(format!("{what} {}", agent.thread_id))?;
+        if let Some(worktree) = &request.worktree {
+            let mut approvals = self.approvals.lock().unwrap();
+            approvals.push(worktree.approve_clove_steps);
+        }
         if let Some(run) = &*self.on_settle.lock().unwrap() {
             run(request.settled);
         }
