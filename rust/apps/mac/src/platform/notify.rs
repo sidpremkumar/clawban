@@ -12,6 +12,7 @@ use clawban_engine::query::View;
 use rune_notify::Click;
 
 use super::links;
+use super::main_thread::on_main;
 use crate::shell::origin::{Tap, content};
 
 const LINK: &str = "url";
@@ -19,10 +20,23 @@ const CARD: &str = "card";
 const TITLE: &str = "title";
 
 /// Posts what the engine says, naming the board it is about once the engine is there to ask.
-#[derive(Default)]
 pub struct MacNotifier {
     engine: Mutex<Option<Engine>>,
     links: Mutex<Links>,
+    /// Runs a job on the main thread, in the order they come.
+    on_main: fn(Job),
+}
+
+type Job = Box<dyn FnOnce() + Send>;
+
+impl Default for MacNotifier {
+    fn default() -> Self {
+        Self {
+            engine: Mutex::default(),
+            links: Mutex::default(),
+            on_main,
+        }
+    }
 }
 
 /// What the notifications that were posted open, by their id.
@@ -100,8 +114,12 @@ impl Notifier for MacNotifier {
 
     fn set_badge(&self, count: usize) {
         let count = u32::try_from(count).ok().filter(|count| *count > 0);
-        // A badge that isn't shown is all that is lost.
-        let _ = rune::taskbar::set_app_badge(count);
+        // The agents are looked at on a thread of their own, and macOS takes a badge only from the main one.
+        (self.on_main)(Box::new(move || {
+            if let Err(why) = rune::taskbar::set_app_badge(count) {
+                eprintln!("can't show the number on the Dock icon: {why}");
+            }
+        }));
     }
 }
 
@@ -128,10 +146,27 @@ fn tap(click: &Click) -> Tap {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+
     use clawban_engine::command::{BoardCommand, CardCommand};
 
     use super::*;
     use crate::testing::demo_engine;
+
+    #[test]
+    fn the_badge_is_set_on_the_main_thread_wherever_it_changed() {
+        static HANDED_OVER: AtomicUsize = AtomicUsize::new(0);
+        let notifier = MacNotifier {
+            on_main: |_| {
+                HANDED_OVER.fetch_add(1, Ordering::Relaxed);
+            },
+            ..MacNotifier::default()
+        };
+        thread::scope(|scope| scope.spawn(|| notifier.set_badge(2)).join()).unwrap();
+        notifier.set_badge(0);
+        assert_eq!(HANDED_OVER.load(Ordering::Relaxed), 2);
+    }
 
     #[test]
     fn the_link_of_a_notification_goes_with_it_and_with_what_it_leads_to() {
