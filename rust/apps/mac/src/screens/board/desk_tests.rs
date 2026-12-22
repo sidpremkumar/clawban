@@ -18,6 +18,7 @@ use clawban_engine::notify::OnShow;
 use clawban_engine::outbound::Hands;
 use clawban_engine::outbound::live::ShippedApp;
 use clawban_engine::ports::Outside;
+use clawban_integrations::github::GhError;
 use clawban_integrations::github::cache::Refreshed;
 use clawban_integrations::poller::CancelToken;
 use clawban_integrations::rex::redact::Redactor;
@@ -78,6 +79,10 @@ impl Eyes for Nowhere {
 
     fn refresh_pulls(&self, _: &[String], _: &HashSet<String>, _: bool) -> Refreshed {
         Refreshed::default()
+    }
+
+    fn github_pause(&self) -> Option<GhError> {
+        None
     }
 
     fn pull(&self, url: &str) -> Option<PrDetails> {
