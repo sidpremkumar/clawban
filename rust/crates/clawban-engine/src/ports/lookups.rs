@@ -1,6 +1,7 @@
 //! What is in T3 Code, Rex, Linear and the user's repos, to show or to choose from.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::workspace::T3Project;
@@ -11,9 +12,11 @@ use clawban_integrations::http::images::{Image, ImageError};
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::Inspection;
 use clawban_integrations::rex::import::Pane;
+use clawban_integrations::rex::redact::Redactor;
+use clawban_integrations::rex::transcript::TranscriptSources;
 use clawban_integrations::t3::cli::ThreadListing;
-use clawban_integrations::t3::db::DbError;
 use clawban_integrations::t3::db::threads::ThreadModelState;
+use clawban_integrations::t3::db::{Database, DbError};
 use clawban_integrations::t3::models::{ModelSelection, Provider};
 use clawban_integrations::t3::requests::PendingRequest;
 use clawban_integrations::t3::skills::Skill;
@@ -66,4 +69,21 @@ pub trait Lookups: Send + Sync {
     /// The picture for a board's icon at `address`, which an agent may have chosen: only a public one is asked, and only
     /// by a live app.
     fn picture(&self, address: &str) -> Result<Image, PictureError>;
+
+    /// What a [`TranscriptReader`](clawban_integrations::t3::transcript::TranscriptReader) of a T3 thread reads. `None`
+    /// where there are no transcripts.
+    fn t3_transcripts(&self) -> Option<T3Transcripts>;
+    /// What the transcript of an agent in Rex is made from. Its redactor knows the user's keys. `None` where there are no
+    /// transcripts.
+    fn rex_transcripts(&self) -> Option<TranscriptSources>;
+}
+
+/// Where T3 Code keeps what was said.
+#[derive(Clone)]
+pub struct T3Transcripts {
+    pub database: Arc<Database>,
+    /// The folder of the pictures and files in messages.
+    pub attachments: PathBuf,
+    /// Knows the user's keys, to keep them out of what is shown.
+    pub redactor: Arc<Redactor>,
 }

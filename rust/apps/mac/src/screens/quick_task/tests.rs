@@ -5,12 +5,13 @@ use clawban_domain::board::LinearLink;
 use clawban_domain::card::Card;
 use clawban_engine::command::{BoardCommand, BoardField};
 use clawban_engine::outbound::Act;
+use clawban_engine::ports::fakes::FakeLookups;
 use clawban_integrations::t3::models::OptionValue;
 use rune::Key;
 
 use super::files::message_text;
 use super::model::on_offer;
-use super::sources::{abbreviated, demo};
+use super::sources::abbreviated;
 use super::state::{NewSession, Projects, has_prompt_or_files};
 use crate::screens::bridge::outside;
 use crate::screens::bridge::tests::{
@@ -194,7 +195,7 @@ fn the_model_and_how_hard_it_thinks_are_picked_from_menus() {
 
 #[test]
 fn a_hidden_model_is_only_offered_while_it_is_in_use() {
-    let mut providers = demo().providers;
+    let mut providers = FakeLookups::sample().models;
     let hidden = providers[0].models[1].clone();
     providers[0].models[1].hidden = true;
     assert_eq!(on_offer(&providers, None)[0].1.len(), 1);

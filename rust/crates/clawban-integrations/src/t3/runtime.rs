@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::os::unix::fs::PermissionsExt;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use clawban_domain::agent_runtime::{
     AgentRuntime, AgentSnapshot, Capability, ReadRequest, RuntimeError, RuntimeKind, SendRequest,
@@ -19,6 +19,7 @@ use super::db::{ChangeStamp, Reading};
 use super::models::{self, ModelSelection, OptionSelection};
 use super::requests::Waiting;
 use super::server::{Server, ServerError};
+use crate::rex::redact::Redactor;
 
 /// How often the CLI is asked even though the database answers, to notice that T3 changed its layout.
 const CROSS_CHECK_EVERY: Span = Span::minutes(5);
@@ -44,13 +45,16 @@ struct Reads {
 /// Runs agents in T3 Code. Every call blocks, so make it off the UI thread.
 pub struct T3Runtime {
     server: Server,
+    redactor: Arc<Redactor>,
     reads: Mutex<Reads>,
 }
 
 impl T3Runtime {
-    pub fn new(server: Server) -> Self {
+    /// `redactor` masks what a card says its thread waits for.
+    pub fn new(server: Server, redactor: Arc<Redactor>) -> Self {
         Self {
             server,
+            redactor,
             reads: Mutex::default(),
         }
     }
@@ -218,7 +222,9 @@ impl AgentRuntime for T3Runtime {
         let id = &agent.thread_id;
         let snapshot = self.snapshot(id)?;
         let database = &self.server.database;
-        let waiting = database.waiting_requests(id).unwrap_or_default();
+        let waiting = database
+            .waiting_requests(id, &self.redactor)
+            .unwrap_or_default();
         let waiting = Waiting::of(&waiting);
         let background_work = if snapshot.status.is_active() {
             None

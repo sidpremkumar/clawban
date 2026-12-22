@@ -153,14 +153,14 @@ impl World {
                 folder.path().join("audit.log"),
                 clock.clone(),
             )),
-            redactor,
+            redactor: redactor.clone(),
             clock: clock.clone(),
             settings: Arc::new(RexSettings::default),
             prompts: folder.path().join("prompts"),
             home: "/nowhere".into(),
         }));
         let mut runtimes = RuntimeRegistry::default();
-        runtimes.register(Arc::new(T3Runtime::new(t3.clone())));
+        runtimes.register(Arc::new(T3Runtime::new(t3.clone(), redactor.clone())));
         runtimes.register(rex.clone());
         runtimes.rex_enabled = rex_is_on;
         let github = Arc::new(Client::new(runner.clone(), clock.clone()));

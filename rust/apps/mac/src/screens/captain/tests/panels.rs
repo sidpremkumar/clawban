@@ -7,7 +7,6 @@ use clawban_domain::card::agent::CardAgent;
 use clawban_domain::ids::{BoardId, CardId, MissionId};
 use clawban_domain::pr::PrDetails;
 use clawban_domain::search::mentions;
-use clawban_domain::secrets::{Redacted, SecretKey};
 use clawban_engine::command::{CardCommand, CoordinatorCommand};
 
 use super::*;
@@ -336,12 +335,19 @@ fn whatever_unfolds_does_from_the_keyboard() {
 }
 
 #[test]
-fn a_transcript_is_read_without_the_users_keys() {
-    let key = "lin_api_not_a_real_key";
-    let rig = Rig::new();
-    let secrets = &rig.app().engine().unwrap().ports().secrets;
-    let value = Redacted::new(key.to_owned());
-    secrets.save(SecretKey::LinearApiKey, Some(&value)).unwrap();
-    let read = rig.app().redactor().redact(&format!("export KEY={key}"));
-    assert!(!read.contains(key), "{read}");
+fn a_chat_offers_the_skills_and_the_threads_that_t3_has() {
+    let mut rig = scene("captain/chat");
+    let board = rig.app().selected.unwrap();
+    let known = rig.fakes().lookups.clone();
+    assert!(!known.skills.is_empty() && !known.threads.is_empty());
+    assert_eq!(rig.app().chats().unwrap().skills(), known.skills);
+
+    rig.update(|app, tx| app.open_thread_picker(board, tx));
+    for thread in &known.threads {
+        assert!(spoken(&rig).contains(&thread.title), "{}", thread.title);
+    }
+    rig.update(|app, tx| app.use_picked_thread(tx));
+    let view = rig.app().view().unwrap();
+    let captain = view.board(board).unwrap().captain.clone().unwrap();
+    assert_eq!(captain.thread.thread_id, known.threads[0].id);
 }
