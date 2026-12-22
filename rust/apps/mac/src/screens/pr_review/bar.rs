@@ -12,7 +12,7 @@ use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, rule, segmented};
 use clawban_store::settings::{MergeMethod as SavedMethod, ReviewAction, ReviewSettings};
-use rune::{El, PopupItem, PopupMenu, Tx, col, el, row};
+use rune::{El, Key, KeyEvent, PopupItem, PopupMenu, Tx, col, el, row};
 
 use super::act::{Asked, OwnButton};
 use super::parts::{Page, long_field, semibold};
@@ -379,7 +379,16 @@ fn form(page: &Page<'_>) -> El {
         row().center_y().child(picker).child(submit.grow(1.0))
     };
     let send = send.w_full();
+    let anywhere = page.pr.clone();
     let inner = col()
+        // The field takes ⌘Return itself. This is for the rest of the form.
+        .on_key(move |app: &mut AppState, event: &KeyEvent, tx| {
+            let is_send = event.key == Key::Enter && event.mods.cmd;
+            if is_send {
+                app.submit_review(&anywhere, tx);
+            }
+            is_send
+        })
         .w_full()
         .gap(8.0)
         .px(12.0)

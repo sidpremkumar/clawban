@@ -783,6 +783,19 @@ fn this_screen_sends_and_runs_nothing_itself() {
     assert!(read > 15);
 }
 
+#[test]
+fn command_return_sends_the_review_from_its_choices_too() {
+    let mut rig = open();
+    rig.click("review-form-open");
+    rig.frames();
+    rig.key(Key::Tab, NONE);
+    rig.key(Key::Right, NONE);
+    assert_eq!(pull(&rig).form.verdict, Verdict::Approve);
+    assert_ne!(focus(&rig), bar::SUMMARY);
+    rig.key(Key::Enter, CMD);
+    assert!(has(&rig, DryRunNotice::TITLE));
+}
+
 /// Not a picture: its emoji are drawn by the Mac's own font.
 #[test]
 fn a_buddy_is_named_and_started_as_a_dry_run() {
