@@ -3,6 +3,7 @@
 use clawban_domain::ids::BoardId;
 use clawban_engine::engine::Engine;
 use clawban_engine::ports::fakes::Fakes;
+use clawban_kit::testing::use_golden_fonts;
 use clawban_store::paths::DataRoot;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, Tx};
 use tempfile::TempDir;
@@ -60,6 +61,8 @@ pub fn demo_engine() -> Demo {
 
 /// The app at `place`, which updates nothing. An app takes every link, as on a Mac with all of them installed.
 pub fn app_at(place: Place, phase: Phase) -> AppState {
+    // A system font that one test loads stays for the whole process: a golden drawn after it would have its ⌘ and ⏎.
+    use_golden_fonts();
     let exe = std::path::Path::new("/nowhere/clawban");
     let build = Build {
         identity: crate::identity::Identity::of(exe),

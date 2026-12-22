@@ -209,7 +209,7 @@ pub fn view(app: &AppState, theme: &Theme, panes: &Panes, board: Option<&Board>)
     let chrome = SheetChrome::new(title, primary)
         .icon(&icons::TERMINAL)
         .subtitle(subtitle)
-        .footer(footnote(theme, "↑/↓ select · ⏎ import · esc close"))
+        .footer(footnote(theme, "↑/↓ select · ↩ import · esc close"))
         .cancel(cancel);
     let chrome = match super::sources(app, theme, ImportSource::Rex) {
         Some(sources) if !panes.onboarding => chrome.accessory(sources),
