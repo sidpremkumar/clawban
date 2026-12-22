@@ -4,7 +4,7 @@ use clawban_domain::card::Priority;
 use clawban_domain::card::agent::CardAgent;
 use clawban_engine::query::CardDetail;
 use clawban_kit::board as kit;
-use clawban_kit::theme::{Theme, ThemeColor};
+use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, Chip, Pill, status_dot};
@@ -14,6 +14,7 @@ use super::menu;
 use super::parts::{key, saver};
 use super::state::Draft;
 use crate::screens::board::{columns, face};
+use crate::shell::sidebar::symbol;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -87,11 +88,7 @@ fn breadcrumb(app: &AppState, theme: &Theme, detail: &CardDetail<'_>, is_turn: b
         );
     }
     if card.priority != Priority::None {
-        let ink = match card.priority {
-            Priority::Urgent => p.red_text,
-            Priority::High => p.amber_text,
-            _ => p.text_faint,
-        };
+        let ink = face::priority(card.priority).ink(theme);
         parts.push(
             theme
                 .text(card.priority.label(), TypeRole::Mono, ink)
@@ -114,29 +111,20 @@ fn breadcrumb(app: &AppState, theme: &Theme, detail: &CardDetail<'_>, is_turn: b
 /// What the agent is doing.
 fn pill(theme: &Theme, agent: &CardAgent, is_turn: bool) -> El {
     let p = &theme.p;
-    let open = agent.open_pr_count() > 0;
-    let is_bad = agent.status.is_finished_badly();
-    let (icon, look): (_, ThemeColor) = if agent.needs_input() {
-        (&icons::BUBBLE_QUESTION_FILL, p.amber_text)
-    } else if is_turn {
-        (&icons::ARROW_REPLY, p.amber_text)
-    } else if agent.status.is_active() {
-        (&icons::GEAR, p.blue)
-    } else if agent.is_background_working() {
-        (&icons::HOURGLASS, p.blue)
-    } else if agent.all_prs_done() {
-        (&icons::MERGE, p.purple)
-    } else if open {
-        (&icons::PULL_REQUEST, p.green)
-    } else if is_bad {
-        (&icons::XMARK_OCTAGON_FILL, p.red_text)
-    } else {
-        (&icons::CHECK_CIRCLE_FILL, p.text_dim)
-    };
-    let tint = if is_bad && !agent.needs_input() && !is_turn {
+    // One that waits for an answer keeps its icon, also while its run goes on.
+    let is_running = agent.status.is_active() && !agent.needs_input();
+    let tint = if agent.needs_input() || is_turn {
+        p.amber_text
+    } else if agent.status.is_finished_badly() {
         p.red_text
+    } else if agent.status.is_active() || agent.is_background_working() {
+        p.blue
+    } else if agent.all_prs_done() {
+        p.purple
+    } else if agent.open_pr_count() > 0 {
+        p.green
     } else {
-        look
+        p.text_dim
     };
     let help = if is_turn && !agent.needs_input() {
         face::YOUR_TURN
@@ -146,7 +134,7 @@ fn pill(theme: &Theme, agent: &CardAgent, is_turn: bool) -> El {
     Pill {
         text: agent.display_state(is_turn),
         tint,
-        icon: (!agent.status.is_active()).then_some(icon),
+        icon: (!is_running).then(|| symbol(agent, is_turn)),
         help: help.to_owned(),
     }
     .build(theme)

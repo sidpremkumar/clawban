@@ -1,20 +1,21 @@
 //! The card's facts: its column, priority, due date, who has it, and where its agent runs.
 
-use clawban_domain::agent_runtime::{RexCli, RuntimeKind};
+use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::card::{Assignee, Priority};
 use clawban_domain::ids::CardId;
+use clawban_integrations::rex::cli_name;
 use clawban_kit::tokens::{SEMIBOLD, TypeRole};
 use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{mono_badge, status_dot};
-use rune::{El, Icon, Tx, el, row};
+use rune::{El, Tx, el, row};
 
 use super::Shown;
 use super::cta::is_pane_gone;
 use super::due;
 use super::parts::{hairline, key, picker, well};
-use crate::screens::board::columns;
 use crate::screens::board::menus::{Menu, Pick};
+use crate::screens::board::{columns, face};
 use crate::shell::state::AppState;
 
 /// The most of a pane's id that is shown.
@@ -99,30 +100,20 @@ pub fn columns_menu(app: &AppState, id: CardId) -> Option<Menu> {
     Some(menu)
 }
 
-const fn priority_icon(priority: Priority) -> &'static Icon {
-    match priority {
-        Priority::None => &icons::MINUS,
-        Priority::Urgent => &icons::PRIORITY_URGENT,
-        Priority::High => &icons::PRIORITY_HIGH,
-        Priority::Medium => &icons::PRIORITY_MEDIUM,
-        Priority::Low => &icons::PRIORITY_LOW,
-    }
-}
-
 fn priority(shown: &Shown<'_>) -> El {
     let (theme, id) = (shown.theme, shown.detail.card.id);
-    let p = &theme.p;
     let now = shown.detail.card.priority;
-    let ink = match now {
-        Priority::Urgent => p.red_text,
-        Priority::High => p.amber_text,
-        _ => p.text_faint,
-    };
+    let drawn = face::priority(now);
     let name = match now {
         Priority::None => "Priority",
         other => other.label(),
     };
-    let lead = glyph(theme, priority_icon(now), TypeRole::Meta, ink);
+    let lead = glyph(
+        theme,
+        drawn.icon().unwrap_or(&icons::MINUS),
+        TypeRole::Meta,
+        drawn.ink(theme),
+    );
     picker(
         theme,
         key("priority", id),
@@ -186,15 +177,6 @@ fn assignee(shown: &Shown<'_>, who: Option<&Assignee>) -> El {
         )
 }
 
-/// The command that runs in the pane.
-const fn cli(cli: RexCli) -> &'static str {
-    match cli {
-        RexCli::Claude => "claude",
-        RexCli::Codex => "codex",
-        RexCli::Agy => "agy",
-    }
-}
-
 fn runtime(shown: &Shown<'_>, agent: &CardAgent) -> Vec<El> {
     let theme = shown.theme;
     let p = &theme.p;
@@ -216,7 +198,7 @@ fn runtime(shown: &Shown<'_>, agent: &CardAgent) -> Vec<El> {
         let block = rex.block_id.as_str();
         let short = block.chars().take(PANE).collect();
         let mut parts = vec![
-            mono_badge(theme, cli(rex.cli), None).shrink_by(0.0),
+            mono_badge(theme, cli_name(rex.cli), None).shrink_by(0.0),
             mono(short, p.text_dim).help(block),
         ];
         if let Some(panes) = rex.pane_count.filter(|panes| *panes > 1) {

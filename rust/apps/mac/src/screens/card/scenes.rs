@@ -96,7 +96,7 @@ fn finished(app: &mut AppState) {
     });
 }
 
-fn in_rex(agent: &mut CardAgent, status: AgentStatus) {
+pub fn in_rex(agent: &mut CardAgent, status: AgentStatus) {
     agent.runtime = Some(RuntimeKind::Rex);
     agent.status = status;
     agent.failure = None;

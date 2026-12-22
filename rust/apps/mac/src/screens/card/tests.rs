@@ -159,8 +159,25 @@ fn a_dry_run_says_what_it_would_have_sent() {
     let done = show(&mut rig, DONE);
     let entries = menu::menu(rig.app(), done).unwrap();
     choose(&mut rig, &key("menu", done), &entries, &Pick::Detach);
-    assert!(says_dry_run(&mut rig));
+    assert!(!says_dry_run(&mut rig), "a thread in T3 isn't told");
     assert!(card(&rig, done).agent.is_none());
+}
+
+/// Only the card lets go of a pane, and the notice says so, with Clawban's services and without them.
+#[test]
+fn a_dry_run_says_which_pane_it_would_have_let_go_of() {
+    for mut rig in [dry_rig(), Rig::new()] {
+        let id = show(&mut rig, DONE);
+        rig.update(move |app, tx| {
+            let mut agent = app.agent_of(id).unwrap();
+            scenes::in_rex(&mut agent, AgentStatus::Completed);
+            app.apply(CardCommand::SetAgent(id, Some(Box::new(agent))), tx);
+        });
+        let entries = menu::menu(rig.app(), id).unwrap();
+        choose(&mut rig, &key("menu", id), &entries, &Pick::Detach);
+        assert!(says_dry_run(&mut rig));
+        assert!(card(&rig, id).agent.is_none());
+    }
 }
 
 #[test]

@@ -6,6 +6,7 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::pr::PrDetails;
@@ -247,21 +248,19 @@ impl AppState {
             return;
         };
         let done = move |app: &mut Self, came: Came<ActError>, tx: &mut Tx| match came {
-            // The pane goes on being kept for: only the card let go of it.
-            Came::Of(Ok(_)) if !app.is_live() => app.say_dry_run(&Act::LetGo(agent.thread_id), tx),
-            Came::Of(Ok(_)) => {}
+            Came::Of(Ok(Answer::Done(()))) => {}
+            Came::Of(Ok(Answer::DryRun)) => app.say_dry_run(&Act::LetGo(agent.thread_id), tx),
             Came::Withheld => {
                 app.apply(CardCommand::SetAgent(id, None), tx);
-                app.say_dry_run(&Act::LetGo(agent.thread_id), tx);
+                // A thread in T3 isn't told.
+                if agent.effective_runtime() == RuntimeKind::Rex {
+                    app.say_dry_run(&Act::LetGo(agent.thread_id), tx);
+                }
             }
             Came::Of(Err(why)) => app.warn(why.to_string(), tx),
             Came::NotRunning => app.warn(NO_SERVICES, tx),
         };
-        self.ask(
-            move |desk| desk.monitor.detach(id).map(Answer::Done),
-            done,
-            tx,
-        );
+        self.ask(move |desk| desk.monitor.detach(id), done, tx);
     }
 
     /// Reads a card's agent and its pull requests again.
