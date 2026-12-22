@@ -320,3 +320,38 @@ fn a_token_never_gets_into_an_error() {
     let error = cli(Err(late)).1.issue_token().unwrap_err();
     assert!(!format!("{error:?} {error}").contains("sample-token"));
 }
+
+#[test]
+fn a_listed_thread_becomes_one_a_card_can_be_made_from() {
+    let listed = ThreadSummary {
+        id: id("mcp:th-1"),
+        title: "Fix the map".to_owned(),
+        status: AgentStatus::Running,
+        link: Some("t3-thread://th-1".to_owned()),
+        project: Some("proj-1".into()),
+        pull_requests: vec![],
+        settled: None,
+        created_at: Some(Timestamp::from_unix(1)),
+        updated_at: Some(Timestamp::from_unix(2)),
+        parent: Some(id("th-0")),
+    };
+    let expected = threads::ThreadSummary {
+        id: id("mcp:th-1"),
+        title: "Fix the map".to_owned(),
+        status: AgentStatus::Running,
+        link: Some("t3-thread://th-1".to_owned()),
+        created_at: Some(Timestamp::from_unix(1)),
+        updated_at: Some(Timestamp::from_unix(2)),
+        project_id: Some("proj-1".into()),
+        pull_requests: vec![],
+        settled: false,
+        parent: Some(id("th-0")),
+    };
+    assert_eq!(threads::ThreadSummary::from(listed.clone()), expected);
+
+    let settled = ThreadSummary {
+        settled: Some(true),
+        ..listed
+    };
+    assert!(threads::ThreadSummary::from(settled).settled);
+}
