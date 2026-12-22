@@ -165,6 +165,9 @@ app here doesn't use it yet: its port still says that this build can't add the t
 ### For the cutover
 
 - `apps/mac/src/ports/mod.rs` takes `Setup` for `clis` in place of `LaterStage`.
+- `Setup` refuses a config with a link anywhere above it. The hook installer shares its file code and stays as it was: it
+  refuses a file whose own folder is a link, and accepts a link higher up, such as `~/.gemini`. The final sweep can
+  reverse that.
 - The backup's name ends in `.clawban-rune.bak`, so a `.clawban.bak` that is there already stays as it is.
 - T3 Code's Claude config is the one its settings name. A `CLAUDE_CONFIG_DIR` in the environment of Clawban itself isn't
   looked at.

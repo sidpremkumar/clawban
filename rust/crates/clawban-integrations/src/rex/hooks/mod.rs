@@ -136,7 +136,7 @@ impl HookInstaller {
     /// The changes that install the hook. None when it's there already.
     pub fn plan_install(&self, cli: RexCli) -> Result<Vec<Edit>, HookError> {
         let path = self.files.hooks_of(cli);
-        let before = read(path)?;
+        let before = read_through_links(path)?;
         let text = before.as_deref().filter(|text| !text.trim().is_empty());
         let after = self.installed_in(cli, text.unwrap_or("{}\n"))?;
         Ok(edit(path, before, after))
@@ -168,7 +168,7 @@ impl HookInstaller {
     /// The changes that take the hook out. None when it isn't there.
     pub fn plan_uninstall(&self, cli: RexCli) -> Result<Vec<Edit>, HookError> {
         let path = self.files.hooks_of(cli);
-        let Some(before) = read(path)?.filter(|text| !text.trim().is_empty()) else {
+        let Some(before) = read_through_links(path)?.filter(|text| !text.trim().is_empty()) else {
             return Ok(Vec::new());
         };
         let ours = self.ours();
@@ -184,7 +184,7 @@ impl HookInstaller {
         }
         let mut edits = edit(path, Some(before), file.text);
         if !trusted.is_empty()
-            && let Some(config) = read(&self.files.codex_config)?
+            && let Some(config) = read_through_links(&self.files.codex_config)?
         {
             let after = codex_trust::without(&config, &trusted)
                 .map_err(|reason| unreadable(&self.files.codex_config, reason))?;
@@ -206,7 +206,7 @@ impl HookInstaller {
     /// Whether the hook is installed as [`Self::install`] would do it now, and trusted.
     pub fn status(&self, cli: RexCli) -> Result<HookStatus, HookError> {
         let path = self.files.hooks_of(cli);
-        let Some(text) = read(path)?.filter(|text| !text.trim().is_empty()) else {
+        let Some(text) = read_through_links(path)?.filter(|text| !text.trim().is_empty()) else {
             return Ok(HookStatus::NotInstalled);
         };
         let ours = self.ours();
@@ -226,7 +226,7 @@ impl HookInstaller {
         }
         if cli == RexCli::Codex {
             let keys = codex_trust::keys(path, root, &ours);
-            let config = read(&self.files.codex_config)?.unwrap_or_default();
+            let config = read_through_links(&self.files.codex_config)?.unwrap_or_default();
             let trusted = codex_trust::trusted(&config)
                 .map_err(|reason| unreadable(&self.files.codex_config, reason))?;
             if !keys.iter().all(|key| trusted.contains(key)) {
@@ -241,7 +241,7 @@ impl HookInstaller {
 /// written when a file isn't what the plan was made from.
 pub fn apply(edits: &[Edit]) -> Result<bool, HookError> {
     for edit in edits {
-        if read(&edit.path)? != edit.before {
+        if read_through_links(&edit.path)? != edit.before {
             return Err(HookError::Changed(edit.path.clone()));
         }
     }
@@ -288,9 +288,15 @@ fn quoted(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', r"'\''"))
 }
 
-/// The user's settings file, or `None` when there is none yet.
+/// The user's settings file, or `None` when there is none yet. One that lies under a linked folder is refused.
 pub fn read(path: &Path) -> Result<Option<String>, HookError> {
     no_links_to(path)?;
+    read_through_links(path)
+}
+
+/// The same, for the hooks, which accept a link higher up, such as `~/.gemini` for `~/.gemini/config/hooks.json`.
+/// Nothing is written into a folder that is a link itself: [`private_files`] refuses that.
+fn read_through_links(path: &Path) -> Result<Option<String>, HookError> {
     let Some(bytes) = private_files::read(path, LARGEST_FILE)? else {
         return Ok(None);
     };
