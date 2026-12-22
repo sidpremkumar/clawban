@@ -171,20 +171,23 @@ impl Tokens {
         self.scaled(role.point_size(self.platform) * 1.15)
     }
 
-    /// The side of an icon button. On an iPhone it is as large as a finger needs.
-    pub fn icon_button(self) -> f32 {
-        match self.platform {
-            Platform::Mac => self.scaled(24.0),
-            Platform::IPhone => self.scaled(24.0).max(44.0),
-        }
-    }
-
-    /// The height a labelled button or a text field has at least.
-    pub fn control_height(self) -> f32 {
+    /// The least height and width of anything that is tapped: what a finger needs on an iPhone. A pointer needs no
+    /// least size, so it is 0 on a Mac.
+    pub const fn touch_target(self) -> f32 {
         match self.platform {
             Platform::Mac => 0.0,
             Platform::IPhone => 44.0,
         }
+    }
+
+    /// The side of an icon button.
+    pub fn icon_button(self) -> f32 {
+        self.scaled(24.0).max(self.touch_target())
+    }
+
+    /// The height a labelled button or a text field has at least.
+    pub fn control_height(self) -> f32 {
+        self.touch_target()
     }
 
     pub fn telemetry_strip(self) -> f32 {
@@ -240,6 +243,18 @@ mod tests {
         }
         assert_eq!(Tokens::IPHONE.icon_button(), 44.0);
         assert_eq!(Tokens::MAC.icon_button(), 24.0);
+    }
+
+    #[test]
+    fn a_finger_has_its_44_points_at_every_zoom_and_a_pointer_no_least_size() {
+        for size in [Zoom::MIN, Zoom::ACTUAL, Zoom::MAX] {
+            let phone = Tokens::IPHONE.zoomed(size);
+            assert_eq!([phone.touch_target(), phone.control_height()], [44.0; 2]);
+            assert!(phone.icon_button() >= 44.0);
+            let mac = Tokens::MAC.zoomed(size);
+            assert_eq!([mac.touch_target(), mac.control_height()], [0.0; 2]);
+            assert!(close(mac.icon_button(), 24.0 * size.get()));
+        }
     }
 
     #[test]

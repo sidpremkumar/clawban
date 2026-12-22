@@ -48,6 +48,10 @@ const SCENES: &[Scene] = &[
         show(w, Page::Primitives, Look::CLASSIC);
         gallery(w).primitives.color_open = true;
     }),
+    ("kit/popover-iphone", |w| {
+        show(w, Page::Primitives, Look::IPHONE);
+        gallery(w).primitives.color_open = true;
+    }),
     ("kit/board", |w| show(w, Page::Board, Look::CLASSIC)),
     ("kit/board-iris", |w| show(w, Page::Board, Look::IRIS)),
     ("kit/board-light", |w| {
