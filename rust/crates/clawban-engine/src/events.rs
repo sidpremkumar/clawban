@@ -30,6 +30,12 @@ pub enum Change {
     ViewStateChanged,
     /// A canvas's page of this board has been read, or couldn't be: ask for it again.
     PageRead(BoardId),
+    /// GitHub says something new about a pull request of one of this board's cards.
+    PullsChanged(BoardId),
+    /// Whether T3, Rex or GitHub answers: [`Monitor::health`](crate::monitor::Monitor::health).
+    HealthChanged,
+    /// Which of this board's agents are being started: [`Monitor::starting`](crate::monitor::Monitor::starting).
+    StartingChanged(BoardId),
 }
 
 /// Something to do outside the workspace because of a change. One service does each kind; the screens can ignore them.

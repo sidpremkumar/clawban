@@ -2,6 +2,7 @@
 
 use clawban_domain::agent_runtime::RuntimeError;
 use clawban_domain::board::column::ColumnRole;
+use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::coordinator::MissionMate;
 use clawban_domain::ids::StageId;
 use clawban_domain::mission::decisions::QuestionDraft;
@@ -441,6 +442,7 @@ fn an_agent_that_cant_start_is_reported() {
         mission: crew.mission,
         effect: Box::new(Effect::StartAgent(card)),
     };
+    crew.eyes.status("new-1", AgentStatus::Running);
     crew.engine.tell(start.clone());
     crew.work();
     assert!(crew.card(card).agent.is_some());
@@ -468,7 +470,7 @@ fn a_dry_run_writes_each_act_down_once_and_changes_nothing() {
         crew.poll();
     }
     assert_eq!(crew.now().phase, MissionPhase::Build);
-    assert_eq!(crew.tools.out.withheld().len(), 1);
+    assert_eq!(crew.tools.out.entries().len(), 1);
 
     crew.change(|m| {
         m.phase = MissionPhase::Planning;
@@ -532,6 +534,6 @@ fn a_dry_run_lets_a_mate_go_on_paper_once() {
     crew.wait(Span::hours(1));
     crew.farewell.check();
     crew.farewell.check();
-    assert_eq!(crew.tools.out.withheld().len(), 1);
+    assert_eq!(crew.tools.out.entries().len(), 1);
     assert!(crew.now().live_mate().is_some());
 }

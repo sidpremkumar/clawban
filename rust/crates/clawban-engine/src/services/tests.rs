@@ -3,6 +3,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use clawban_domain::board::column::ColumnRole;
 use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::ids::{BoardId, CardId};
+use clawban_domain::mission::MissionEvent;
+use clawban_domain::mission::phase::MissionAutonomy;
 use clawban_domain::pr::PrState;
 use clawban_domain::secrets::{Redacted, SecretKey};
 use clawban_integrations::poller::CancelToken;
@@ -186,6 +188,24 @@ fn rex_is_listened_to_while_it_is_turned_on() {
     wait_until("it listens again", is_listening);
     services.stop();
     assert!(!is_listening(), "stopping doesn't wait for Rex");
+}
+
+#[test]
+fn what_a_mission_leaves_to_do_is_done_by_itself() {
+    let world = Arc::new(World::default());
+    let rig = Rig::with_outside(world.clone());
+    let board = rig.project("Work");
+    rig.use_t3(board);
+    rig.set_captain(board, "captain-1");
+    let mission = rig.propose(board, "Offline mode");
+    let services = start(&rig.engine, Config { live: true }).unwrap();
+    let autonomy = MissionAutonomy::PauseEachStage;
+    rig.step(board, mission, MissionEvent::PlanningStarted { autonomy });
+    wait_until("the mate and the captain are told", || {
+        world.hands.sent.lock().unwrap().len() == 2
+    });
+    assert!(rig.mission(mission).live_mate().is_some());
+    services.stop();
 }
 
 #[test]
