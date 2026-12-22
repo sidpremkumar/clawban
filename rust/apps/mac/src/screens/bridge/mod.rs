@@ -3,10 +3,10 @@
 //! The list is worked out from the boards each time ([`clawban_engine::query::View::bridge`]). What is kept here is only
 //! which item is picked and what is typed into its form.
 
-mod act;
+pub mod act;
 mod card;
 mod detail;
-mod forms;
+pub mod forms;
 #[cfg(test)]
 mod goldens;
 #[cfg(test)]
