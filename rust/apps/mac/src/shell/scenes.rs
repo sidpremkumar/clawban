@@ -1,8 +1,9 @@
 //! States of the window for `--scene` and goldens, and the way to any screen by its route.
 
 use clawban_domain::board::Board;
+use clawban_domain::board::review::ReviewPreset;
 use clawban_domain::ids::BoardId;
-use clawban_engine::command::{PanelEdit, UiCommand};
+use clawban_engine::command::{BoardCommand, PanelEdit, UiCommand};
 use clawban_store::settings::ui_state::PanelTab;
 use clawban_store::workspace::file::LoadError;
 
@@ -77,6 +78,9 @@ impl AppState {
             self.sheet = Some(Sheet { route, about });
             return;
         }
+        if route == Route::PrReview {
+            self.have_a_review_board();
+        }
         let Some(view) = self.view() else { return };
         let boards = view.boards();
         let first = |fits: &dyn Fn(&Board) -> bool| boards.iter().find(|b| fits(b)).map(|b| b.id);
@@ -92,6 +96,14 @@ impl AppState {
         self.show_panel(route, board);
         if route == Route::Card {
             self.card = view.cards_on(board).next().map(|card| card.id);
+        }
+    }
+
+    /// The demo has none of its own.
+    fn have_a_review_board(&self) {
+        let Some(view) = self.view() else { return };
+        if !view.boards().iter().any(|board| board.review.is_some()) {
+            self.quietly(BoardCommand::AddReviewBoard(ReviewPreset::NeedsReview));
         }
     }
 

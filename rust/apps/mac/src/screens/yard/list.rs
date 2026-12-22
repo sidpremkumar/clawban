@@ -1,5 +1,6 @@
 //! The yard's left column: the one thing to do next, the board's chat, its missions and its agents.
 
+use clawban_domain::board::link::DeepLink;
 use clawban_domain::board::mission_facts::MissionStanding;
 use clawban_domain::board::{Board, BoardContext};
 use clawban_domain::bridge::focus;
@@ -13,7 +14,7 @@ use clawban_kit::tokens::{BOLD, REGULAR, SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::icons::glyph;
 use clawban_kit::ui::{Button, icons, rule, status_dot, workspace_header};
 use clawban_store::settings::ui_state::CaptainPanel;
-use rune::{El, Icon, ScrollSpec, Tx, col, el, row};
+use rune::{El, Icon, Mods, ScrollSpec, Tx, col, el, row};
 
 use crate::shell::command::Command;
 use crate::shell::route::Route;
@@ -348,6 +349,8 @@ struct Row {
     detail: Option<String>,
     badge: Option<(String, Tone)>,
     is_selected: bool,
+    /// What a press with ⌘ held names in the chat.
+    mention: Option<DeepLink>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -365,6 +368,7 @@ impl Row {
             detail: None,
             badge: None,
             is_selected: false,
+            mention: None,
         }
     }
 
@@ -422,6 +426,17 @@ impl Row {
                     .children(detail),
             )
             .children(badge);
+        let face = match self.mention {
+            Some(link) => {
+                let name = move |app: &mut AppState, tx: &mut Tx| {
+                    if let Some(reference) = app.reference_to(&link.to_string()) {
+                        app.mention_in_chat(&reference, tx);
+                    }
+                };
+                face.on_press_with(Mods::CMD, name)
+            }
+            None => face,
+        };
         if self.is_selected {
             face.fill(p.selection_fill.color())
                 .border(1.0, p.selection_border.color())
@@ -476,6 +491,7 @@ fn mission_row(
     });
     row.badge = badge.map(|badge| (badge, Tone::Waits));
     row.is_selected = selection.is_mission(mission);
+    row.mention = Some(DeepLink::Mission(id));
     row.build(theme, move |app, tx| app.show_chat(board, Some(id), tx))
 }
 
@@ -535,6 +551,7 @@ fn agents(
             (state.badge_label(), tone)
         });
         row.is_selected = selection.agent == Some(id);
+        row.mention = Some(DeepLink::Card(id));
         rows.push(row.build(theme, move |app, tx| app.show_agent(id, tx)));
     }
     rows

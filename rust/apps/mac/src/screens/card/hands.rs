@@ -40,6 +40,9 @@ pub struct Written {
     pub answers: Mutex<Vec<(ThreadId, Response)>>,
     pub started: Mutex<Vec<StartRequest>>,
     pub settled: Mutex<Vec<Settle>>,
+    /// Each change of labels: the pull request, whether they were added, and which.
+    pub labels: Mutex<Vec<(String, bool, Vec<String>)>>,
+    pub on_github: Mutex<Vec<GitHubAct>>,
 }
 
 struct Live(Arc<Written>);
@@ -177,16 +180,21 @@ impl Hands for Live {
         Ok(())
     }
 
-    fn add_labels(&self, _: &str, _: &[String]) -> Result<(), LabelError> {
+    fn add_labels(&self, pull: &str, names: &[String]) -> Result<(), LabelError> {
+        let mut labels = self.0.labels.lock().unwrap();
+        labels.push((pull.to_owned(), true, names.to_vec()));
         Ok(())
     }
 
-    fn remove_labels(&self, _: &str, _: &[String]) -> Result<(), LabelError> {
+    fn remove_labels(&self, pull: &str, names: &[String]) -> Result<(), LabelError> {
+        let mut labels = self.0.labels.lock().unwrap();
+        labels.push((pull.to_owned(), false, names.to_vec()));
         Ok(())
     }
 
-    fn change_github(&self, _: &GitHubAct) -> Result<GitHubDone, GhError> {
-        Err(GhError::NotInstalled)
+    fn change_github(&self, act: &GitHubAct) -> Result<GitHubDone, GhError> {
+        self.0.on_github.lock().unwrap().push(act.clone());
+        Ok(GitHubDone::Sent)
     }
 
     fn create_project(&self, _: &ProjectDraft) -> Result<NewProject, LinearError> {

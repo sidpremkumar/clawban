@@ -216,8 +216,8 @@ fn choice(theme: &Theme, item: &PrItem) -> El {
         .on_press(move |app: &mut AppState, tx: &mut Tx| {
             app.review_pulls(std::slice::from_ref(&url), tx);
         })
-        .on_secondary_press(move |_: &mut AppState, at, tx: &mut Tx| {
-            menu::open(number, &menu_url, at, tx);
+        .on_secondary_press(move |app: &mut AppState, at, tx: &mut Tx| {
+            menu::open(app, number, &menu_url, at, tx);
         })
         .w_full()
         .shrink_by(0.0)

@@ -179,4 +179,9 @@ impl Reading {
         let open = self.repos.iter().flat_map(|repo| &repo.pulls);
         open.chain(&self.linked)
     }
+
+    pub fn details_mut(&mut self) -> impl Iterator<Item = &mut PrDetails> {
+        let open = self.repos.iter_mut().flat_map(|repo| &mut repo.pulls);
+        open.chain(&mut self.linked)
+    }
 }
