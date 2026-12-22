@@ -9,6 +9,7 @@ use clawban_domain::card::Card;
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{BoardId, BuddyId, CardId, MissionId, ThreadId};
+use clawban_domain::mission::Mission;
 use clawban_engine::outbound::{Answer, Outbound, OutboundError};
 use clawban_engine::query::View;
 use clawban_store::settings::ui_state::{CaptainPanel, PanelTab};
@@ -120,7 +121,7 @@ impl Subject {
             Who::Minion => board.minion.as_ref().map(|m| coordinator(&m.thread)),
             Who::MissionMate(id) => {
                 let (_, mission) = view.mission(*id)?;
-                mission.mate.as_ref().map(|m| coordinator(&m.thread))
+                mission.live_mate().map(|m| coordinator(&m.thread))
             }
             Who::Agent(id) => {
                 let agent = view.card(*id)?.agent.as_ref()?;
@@ -195,11 +196,15 @@ pub fn on_panel(view: &View, board: &Board, panel: &CaptainPanel) -> Who {
     if tab(panel, board) == PanelTab::Minion && !panel.shipping_yard {
         return Who::Minion;
     }
-    let mission = panel.mission.filter(|id| {
-        let mission = view.mission(*id);
-        mission.is_some_and(|(_, m)| m.mate.is_some())
-    });
-    mission.map_or(Who::Captain, Who::MissionMate)
+    mission(view, board, panel)
+        .filter(|mission| mission.live_mate().is_some())
+        .map_or(Who::Captain, |mission| Who::MissionMate(mission.id))
+}
+
+/// The mission whose tab is picked, while it is under way.
+pub fn mission<'v>(view: &'v View, board: &Board, panel: &CaptainPanel) -> Option<&'v Mission> {
+    let (on, mission) = view.mission(panel.mission?)?;
+    (on.id == board.id && mission.phase.is_started()).then_some(mission)
 }
 
 /// The board on show and whose chat its panel has.

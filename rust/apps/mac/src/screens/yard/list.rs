@@ -451,7 +451,7 @@ fn board_row(theme: &Theme, board: &Board, selection: &Selection) -> El {
     let id = board.id;
     let mut row = Row::new("yard-chat".to_owned(), "Board chat", theme.p.text_faint);
     row.is_selected = selection.is_board();
-    row.build(theme, move |app, tx| app.show_chat(id, None, tx))
+    row.build(theme, move |app, tx| app.switch_mission(id, None, tx))
 }
 
 fn crew_row(theme: &Theme, board: &Board, selection: &Selection) -> El {
@@ -492,7 +492,9 @@ fn mission_row(
     row.badge = badge.map(|badge| (badge, Tone::Waits));
     row.is_selected = selection.is_mission(mission);
     row.mention = Some(DeepLink::Mission(id));
-    row.build(theme, move |app, tx| app.show_chat(board, Some(id), tx))
+    row.build(theme, move |app, tx| {
+        app.switch_mission(board, Some(id), tx)
+    })
 }
 
 const fn color(theme: &Theme, group: AgentGroup) -> ThemeColor {

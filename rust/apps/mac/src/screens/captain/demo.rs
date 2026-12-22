@@ -6,6 +6,7 @@ use clawban_domain::card::Card;
 use clawban_domain::card::agent::{AgentStatus, RequestKind};
 use clawban_domain::chat::transcript::{Item, ItemKind, ItemStatus, Tool, ToolKind};
 use clawban_domain::ids::{BoardId, ThreadId, TranscriptItemId};
+use clawban_domain::mission::Mission;
 use clawban_engine::query::View;
 use clawban_integrations::t3::command::RequestId;
 use clawban_integrations::t3::db::queue::Queue;
@@ -111,6 +112,14 @@ pub fn asking(view: &View, thread: &ThreadId, kind: RequestKind) -> Read {
     if let Some(board) = board {
         return captain(board.id);
     }
+    let missions = boards.iter().flat_map(|board| view.missions_on(board.id));
+    let mate = missions.filter_map(|mission| Some((mission, mission.mate.as_ref()?)));
+    if let Some((mission, _)) = mate
+        .into_iter()
+        .find(|(_, mate)| mate.thread.thread_id == *thread)
+    {
+        return mission_mate(mission);
+    }
     let card = view.card_with_thread(thread);
     card.map_or(Read::Missing, |card| agent(card, kind))
 }
@@ -165,6 +174,27 @@ fn captain(board: BoardId) -> Read {
          agent went past the brief and added a rule to the root AGENTS.md. Details are in \
          https://linear.app/demo/issue/TRL-4/trail-page-with-an-elevation-chart and \
          https://github.com/demo/trailhead/pull/31.\n\n{open}"
+    ));
+    chat.read(Facts {
+        run: RunState::Done,
+        ..Facts::default()
+    })
+}
+
+/// The mate of a mission that is being built.
+fn mission_mate(mission: &Mission) -> Read {
+    let mut chat = Script::default();
+    let title = &mission.title;
+    chat.note(&format!(
+        "[Clawban] The user approved the plan of \"{title}\". Start its first wave."
+    ));
+    let done = ItemStatus::Completed;
+    let started = ("{\"card\":\"S1\"}", "The agent is at work.");
+    chat.tool(ToolKind::Mcp, "Called clawban_start_agent", started, done);
+    let first = mission.stages.first().map_or("", |stage| &stage.title);
+    chat.agent(&format!(
+        "**S1, {first},** is up for review as #61 and its proof is recorded. S2 and S3 build on it: press Continue and I \
+         start both once it is merged."
     ));
     chat.read(Facts {
         run: RunState::Done,

@@ -1,14 +1,62 @@
-//! Missions. A stub: S19 builds it, in this folder.
+//! Missions: their tabs over the captain's chat, and the mission on show with its plan, decisions, build and checks.
+//!
+//! The captain's screen draws the chat; this draws what stands over it ([`over_chat`]). Both routes show the same panel.
 
-use rune::{Cx, El};
+mod act;
+mod amendments;
+mod approve;
+mod asks;
+mod build;
+mod checks;
+mod header;
+mod overview;
+mod parts;
+mod plan_facts;
+mod proposal;
+mod review;
+pub mod scenes;
+mod stages;
+mod state;
+mod tabs;
+mod tray;
 
-use super::Screen;
-use super::stub::stub;
+#[cfg(test)]
+mod goldens;
+#[cfg(test)]
+mod tests;
+
+use clawban_domain::board::Board;
+use clawban_domain::mission::Mission;
+use clawban_engine::query::View;
+use clawban_kit::theme::Theme;
+use rune::El;
+
+use self::state::Missions;
+use super::{Screen, captain};
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
-pub const SCREEN: Screen = Screen::new(Route::Missions, ("missions", "Missions"), view);
+pub const SCREEN: Screen = Screen {
+    init: |states| states.insert(Missions::default()),
+    on_change: act::hear,
+    draws_own_bar: true,
+    scenes: scenes::ALL,
+    ..Screen::new(Route::Missions, ("missions", "Missions"), captain::view)
+};
 
-fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
-    stub(app, Route::Missions, "S19")
+/// The tabs, and what the mission or the board has to say, over a chat in a panel `height` tall. The Shipping Yard lists
+/// the missions itself, so there are no tabs in it.
+pub fn over_chat(
+    app: &AppState,
+    theme: &Theme,
+    (view, board): (&View, &Board),
+    mission: Option<&Mission>,
+    height: f32,
+    layer: &mut Vec<El>,
+) -> Vec<El> {
+    let in_yard = captain::subject::panel(app, board.id).shipping_yard;
+    let tabs = (!in_yard).then(|| tabs::view(app, theme, (view, board), mission));
+    let tray = tray::view(app, theme, (view, board), mission, height, layer);
+    layer.extend(asks::view(app, theme));
+    tabs.flatten().into_iter().chain(tray).collect()
 }

@@ -1,12 +1,10 @@
 //! What a press in the yard does.
 
 use clawban_domain::board::link::DeepLink;
-use clawban_domain::ids::{BoardId, CardId, MissionId};
-use clawban_domain::mission::mates::MateStart;
+use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::mission::strings::planning::board_canvas_request;
 use clawban_domain::yard::{Section, Step};
-use clawban_engine::command::{MissionCommand, PanelEdit, UiCommand};
-use clawban_engine::engine::Engine;
+use clawban_engine::command::{PanelEdit, UiCommand};
 use rune::Tx;
 
 use super::Yard;
@@ -60,25 +58,6 @@ impl AppState {
         }
     }
 
-    /// Shows a mission's chat, or the board's own. The mission becomes the live one.
-    pub(super) fn show_chat(&mut self, board: BoardId, mission: Option<MissionId>, tx: &mut Tx) {
-        // One that couldn't start is left alone for a while, and one on its way isn't started twice.
-        let desk = self.engine().and_then(Engine::services);
-        let mate = desk
-            .zip(mission)
-            .map_or(MateStart::NotTried, |(desk, mission)| {
-                desk.errands.mate_start(mission)
-            });
-        self.apply(
-            MissionCommand::Switch {
-                board,
-                mission,
-                mate,
-            },
-            tx,
-        );
-    }
-
     pub(super) fn show_agent(&mut self, card: CardId, tx: &mut Tx) {
         self.apply(UiCommand::OpenAgentChat(card), tx);
     }
@@ -95,7 +74,7 @@ impl AppState {
     pub(super) fn take_step(&mut self, board: BoardId, step: &Step, tx: &mut Tx) {
         match step {
             Step::Answer { mission_id, .. } | Step::Approve { mission_id, .. } => {
-                self.show_chat(board, Some(*mission_id), tx);
+                self.switch_mission(board, Some(*mission_id), tx);
             }
             Step::Card { card_id, .. } => self.show_agent(*card_id, tx),
             Step::Inbox { .. } => {

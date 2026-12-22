@@ -13,7 +13,7 @@ use clawban_domain::ids::{BoardId, CardId, MissionId, QuestionId};
 use clawban_domain::inbox::InboxItem;
 use clawban_domain::inbox::messages::{self, Responder};
 use clawban_domain::mission::MissionEvent;
-use clawban_engine::command::{CardCommand, InboxCommand, MissionCommand};
+use clawban_engine::command::{CardCommand, InboxCommand};
 use clawban_engine::engine::Engine;
 use clawban_engine::outbound::Answer;
 use clawban_engine::services::Desk;
@@ -194,48 +194,16 @@ impl AppState {
         tx: &mut Tx,
     ) {
         let event = MissionEvent::DecisionAnswered { question, answer };
-        self.step_mission(
-            board,
-            mission,
-            event,
-            "tell the mission's captain what you decided",
-            tx,
-        );
+        if self.step_a_mission((board, mission), event, tx) {
+            self.focus_queue(tx);
+        }
     }
 
     /// "Continue to Wave 2".
     pub(super) fn go_on(&mut self, board: BoardId, mission: MissionId, tx: &mut Tx) {
         let event = MissionEvent::ContinuePressed { target: None };
-        self.step_mission(
-            board,
-            mission,
-            event,
-            "tell the mission's captain to go on",
-            tx,
-        );
-    }
-
-    fn step_mission(
-        &mut self,
-        board: BoardId,
-        mission: MissionId,
-        event: MissionEvent,
-        would_have: &str,
-        tx: &mut Tx,
-    ) {
-        let command = MissionCommand::Step {
-            board,
-            mission,
-            event: Box::new(event),
-            seen: Box::default(),
-        };
-        if self.apply(command, tx).is_some() {
-            self.settle_bridge();
+        if self.step_a_mission((board, mission), event, tx) {
             self.focus_queue(tx);
-            // A live engine runs the errand that tells the mission's captain by itself.
-            if !self.is_live() {
-                self.say_withheld(would_have, tx);
-            }
         }
     }
 

@@ -10,6 +10,7 @@ use clawban_store::settings::ui_state::CaptainPanel;
 use rune::{Cx, El, col, el, row};
 
 use crate::screens::at;
+use crate::screens::captain::subject;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -37,8 +38,8 @@ pub fn view(
         // An agent's chat has a header of its own.
         return chat(app, cx, Route::Captain, None);
     }
-    let mission = panel.mission.and_then(|id| view?.mission(id));
-    let mission = mission.filter(|_| !panel.crew_open).map(|(_, m)| m);
+    let mission = view.and_then(|view| subject::mission(view, board, panel));
+    let mission = mission.filter(|_| !panel.crew_open);
     let is_board = mission.is_none() && !panel.crew_open;
     let has_canvas = is_board && !panel.board_canvas_hidden;
     let title = match mission {
@@ -48,9 +49,7 @@ pub fn view(
     };
     let about = match mission {
         _ if panel.crew_open => Some("the message board"),
-        Some(mission) if mission.mate.as_ref().is_some_and(|mate| !mate.settled) => {
-            Some("mission mate")
-        }
+        Some(mission) if mission.live_mate().is_some() => Some("mission mate"),
         _ => None,
     };
     let route = if mission.is_some() {
