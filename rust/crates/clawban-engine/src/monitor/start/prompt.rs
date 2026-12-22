@@ -53,6 +53,13 @@ impl<'a> Draft<'a> {
     }
 }
 
+/// The fence for what others wrote, when the card or its board runs in Rex.
+fn fence_for<'a>(card: &Card, board: &Board, fence: &'a Fence) -> Option<&'a Fence> {
+    let rex = Some(RuntimeKind::Rex);
+    let is_rex = card.effective_runtime() == rex || Some(board.effective_runtime()) == rex;
+    is_rex.then_some(fence)
+}
+
 /// The prompt for a card. One that is a slash command goes as the user typed it.
 pub fn for_card(card: &Card, board: &Board, extra: &str, fence: &Fence) -> String {
     let notes = card.notes.trim();
@@ -62,9 +69,7 @@ pub fn for_card(card: &Card, board: &Board, extra: &str, fence: &Fence) -> Strin
             more => format!("{notes}\n\n{more}"),
         };
     }
-    let rex = Some(RuntimeKind::Rex);
-    let is_rex = card.effective_runtime() == rex || Some(board.effective_runtime()) == rex;
-    let mut draft = Draft::new(is_rex.then_some(fence));
+    let mut draft = Draft::new(fence_for(card, board, fence));
     let issue = card.linear_issue();
     draft.add(&format!("# {}", draft.mark_outside(&card.title)));
     if let Some(issue) = issue {
@@ -84,10 +89,15 @@ pub fn for_card(card: &Card, board: &Board, extra: &str, fence: &Fence) -> Strin
     draft.end(board, issue.map(|issue| issue.identifier.as_str()))
 }
 
-/// The prompt for an issue as it stands in Linear now, with its latest comments.
-pub fn for_issue(issue: &IssueDetail, board: &Board, extra: &str, fence: &Fence) -> String {
-    let is_rex = board.effective_runtime() == RuntimeKind::Rex;
-    let mut draft = Draft::new(is_rex.then_some(fence));
+/// The prompt for the card's issue as it stands in Linear now, with its latest comments.
+pub fn for_issue(
+    issue: &IssueDetail,
+    card: &Card,
+    board: &Board,
+    extra: &str,
+    fence: &Fence,
+) -> String {
+    let mut draft = Draft::new(fence_for(card, board, fence));
     let title = draft.mark_outside(&issue.title);
     draft.add(&format!("# {} {title}", issue.identifier));
     draft.add(&issue.url);
