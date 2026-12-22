@@ -34,6 +34,10 @@ pub enum Change {
     PullsChanged(BoardId),
     /// Whether T3, Rex or GitHub answers: [`Monitor::health`](crate::monitor::Monitor::health).
     HealthChanged,
+    /// T3 Code's theme: [`Follower::theme`](crate::theme::Follower::theme).
+    ThemeChanged,
+    /// Linear is being synced, or no longer: [`Syncer::is_syncing`](crate::sync::Syncer::is_syncing).
+    SyncChanged,
     /// Which of this board's agents are being started: [`Monitor::starting`](crate::monitor::Monitor::starting).
     StartingChanged(BoardId),
 }

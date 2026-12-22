@@ -6,11 +6,13 @@ use clawban_integrations::poller::CancelToken;
 use clawban_integrations::rex::audit::AuditLog;
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
+use clawban_integrations::theme_sync;
 
 use crate::engine::Engine;
 use crate::monitor::eyes::Eyes;
 use crate::outbound::Hands;
 use crate::outbound::live::ShippedApp;
+use crate::sync::LinearReader;
 
 /// The world outside Clawban: T3 Code, Rex, GitHub and Linear.
 pub trait Outside: Send + Sync {
@@ -24,6 +26,14 @@ pub trait Outside: Send + Sync {
     fn redactor(&self) -> Arc<Redactor>;
     /// The log Rex's side writes to. Whoever else writes to it shares this one, so it is rotated by one hand.
     fn audit(&self) -> Arc<AuditLog>;
+    /// The user's Linear, to read. `None` while it isn't connected.
+    fn linear(&self) -> Option<LinearReader> {
+        None
+    }
+    /// Where T3 Code keeps its theme. `None` where nothing is to be followed.
+    fn theme_paths(&self) -> Option<theme_sync::Paths> {
+        None
+    }
     /// The app's build. Coordinators started by another one are given its tools.
     fn build(&self) -> String;
     /// Tells `on_event` what happens to panes until `cancel`. Blocks.

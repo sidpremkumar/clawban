@@ -3,7 +3,7 @@
 mod desk;
 mod runner;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -67,7 +67,7 @@ pub fn start(engine: &Engine, config: Config) -> Result<Services, StartServicesE
     let outside = match engine.ports().outside.clone() {
         Some(outside) => {
             let out = gate(engine, &*outside, config)?;
-            let desk = Arc::new(Desk::new(engine, &*outside, out));
+            let desk = Arc::new(Desk::new(engine, &outside, out));
             let runner = Runner::start(&desk, outside)?;
             engine.offer(&desk);
             Some((desk, runner))
@@ -156,6 +156,7 @@ impl Services {
             drop(runner);
             desk.errands.leave();
             desk.dispatcher.save();
+            desk.moves.write();
         }
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(Signal::Stop);

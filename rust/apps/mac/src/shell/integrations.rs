@@ -4,6 +4,7 @@
 use clawban_domain::agent_runtime::{RuntimeKind, RuntimeRegistry};
 use clawban_domain::secrets::SecretKey;
 use clawban_domain::time::Span;
+use clawban_engine::ports::{PortError, Secrets};
 use clawban_integrations::http::status::{Level, Service, ServiceStatus, summary};
 use clawban_integrations::{grafana, linear};
 use clawban_kit::theme::{Theme, ThemeColor};
@@ -12,7 +13,6 @@ use clawban_kit::ui::icons;
 use clawban_kit::ui::status_dot;
 use clawban_kit::ui::{Button, Tier};
 use clawban_kit::ui::{PopoverTrigger, popover};
-use clawban_store::secrets::{SecretError, SecretFile};
 use rune::{El, col, el, row};
 
 use super::command::Command;
@@ -37,9 +37,9 @@ impl Facts {
     /// Looks at the disk, so not on the UI thread.
     fn gather(
         runtimes: &RuntimeRegistry,
-        secrets: &SecretFile,
+        secrets: &dyn Secrets,
         needs_linear: bool,
-    ) -> Result<Self, SecretError> {
+    ) -> Result<Self, PortError> {
         let is_installed = |kind| {
             runtimes
                 .registered(kind)
@@ -144,10 +144,10 @@ impl AppState {
         let Some(handle) = self.handle.clone() else {
             return;
         };
-        let secrets = SecretFile::new(&self.place.root);
+        let secrets = engine.ports().secrets.clone();
         let looked = rune::task::spawn("clawban-integrations", move || {
             let needs_linear = engine.view().has_linear_boards();
-            let facts = Facts::gather(&engine.runtimes(), &secrets, needs_linear);
+            let facts = Facts::gather(&engine.runtimes(), &*secrets, needs_linear);
             handle.update(move |app, tx| {
                 match facts {
                     Ok(facts) => app.integrations = facts.statuses(),
@@ -295,6 +295,8 @@ fn service_row(theme: &Theme, status: &ServiceStatus) -> El {
 
 #[cfg(test)]
 mod tests {
+    use clawban_engine::ports::fakes::FakeSecrets;
+
     use super::*;
 
     fn services(facts: Facts) -> Vec<(Service, Level)> {
@@ -333,5 +335,19 @@ mod tests {
                 (Service::Grafana, Level::Off),
             ]
         );
+    }
+
+    #[test]
+    fn the_keys_come_from_the_ports() {
+        let secrets = FakeSecrets::default();
+        let has = |secrets: &FakeSecrets| {
+            let facts = Facts::gather(&RuntimeRegistry::default(), secrets, true).unwrap();
+            (facts.has_linear, facts.has_grafana)
+        };
+        assert_eq!(has(&secrets), (false, false));
+        secrets.set(SecretKey::LinearOAuthTokens, "tokens");
+        assert_eq!(has(&secrets), (true, false));
+        secrets.set(SecretKey::GrafanaToken, "token");
+        assert_eq!(has(&secrets), (true, true));
     }
 }

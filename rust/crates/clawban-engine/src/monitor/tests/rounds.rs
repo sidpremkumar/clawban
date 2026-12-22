@@ -167,3 +167,78 @@ fn an_agents_fields_stand_for_one_state() {
     let opened = of(done, |a| a.pull_requests = vec![open_pr()]);
     assert_eq!(opened, AgentState::Idle);
 }
+
+// Rounds while T3 writes nothing.
+
+/// A board with this many finished agents, all looked at.
+fn quiet_board(count: usize) -> Watch {
+    let watch = Watch::new();
+    let board = watch.t3_board();
+    for n in 0..count {
+        watch.add_agent(board, ColumnRole::Review, completed(&format!("t-{n}")));
+    }
+    watch.monitor.poll(true);
+    watch.eyes.t3_is_quiet(true);
+    watch.eyes.queries();
+    watch
+}
+
+#[test]
+fn two_hundred_unchanged_threads_cost_one_question_a_round() {
+    let watch = quiet_board(200);
+    assert_eq!(watch.eyes.looks(), 200);
+    for _ in 0..24 {
+        watch.wait(Span::seconds(5));
+        watch.monitor.poll(true);
+        assert_eq!(watch.eyes.queries(), ["news"]);
+    }
+    assert_eq!(watch.eyes.looks(), 200);
+}
+
+#[test]
+fn news_from_t3_a_new_card_and_a_long_time_are_each_a_reason_to_look() {
+    let watch = quiet_board(3);
+    let looks = |after| {
+        let before = watch.eyes.looks();
+        watch.wait(after);
+        watch.monitor.poll(true);
+        watch.eyes.looks() - before
+    };
+    assert_eq!(looks(Span::seconds(61)), 0);
+    watch.eyes.t3_is_quiet(false);
+    assert_eq!(looks(Span::seconds(1)), 3);
+    watch.eyes.t3_is_quiet(true);
+    let board = watch.view().workspace().boards.iter().next().unwrap().id;
+    watch.add_agent(board, ColumnRole::Review, completed("t-new"));
+    assert_eq!(looks(Span::seconds(5)), 1);
+    assert_eq!(looks(Span::minutes(10)), 4);
+}
+
+#[test]
+fn an_agent_at_work_is_looked_at_once_a_minute_while_t3_is_quiet() {
+    let watch = Watch::new();
+    watch.with_card(ColumnRole::InProgress, agent("t-1", AgentStatus::Running));
+    watch.eyes.status("t-1", AgentStatus::Running);
+    watch.monitor.poll(true);
+    watch.eyes.t3_is_quiet(true);
+    let before = watch.eyes.looks();
+    for _ in 0..24 {
+        watch.wait(Span::seconds(5));
+        watch.monitor.poll(true);
+    }
+    assert_eq!(watch.eyes.looks() - before, 2);
+}
+
+#[test]
+fn a_look_that_failed_is_made_again_although_t3_is_quiet() {
+    let watch = Watch::new();
+    let card = watch.with_card(ColumnRole::InProgress, agent("t-1", AgentStatus::Running));
+    let locked = RuntimeError::Failed("database is locked".to_owned());
+    watch.eyes.break_down(Some(locked));
+    watch.monitor.poll(true);
+    watch.eyes.t3_is_quiet(true);
+    watch.eyes.break_down(None);
+    watch.wait(Span::seconds(5));
+    watch.monitor.poll(true);
+    assert_eq!(watch.agent(card).status, AgentStatus::Completed);
+}

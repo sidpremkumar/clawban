@@ -8,6 +8,7 @@ use clawban_domain::agent_runtime::{
     AgentRuntime, AgentSnapshot, Capability, ReadRequest, RuntimeError, RuntimeKind, SendRequest,
     SettleRequest, StartIn, StartRequest, Started, ThreadMessage,
 };
+use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
 use clawban_domain::ids::{ProjectId, ThreadId};
 use clawban_domain::time::{Span, Timestamp};
@@ -15,7 +16,7 @@ use clawban_domain::time::{Span, Timestamp};
 use super::cli::{CliError, StartThread};
 use super::db::state::ThreadSnapshot;
 use super::db::{ChangeStamp, Reading};
-use super::models::{self, ModelSelection, OptionValue};
+use super::models::{self, ModelSelection, OptionSelection};
 use super::requests::Waiting;
 use super::server::{Server, ServerError};
 
@@ -106,6 +107,23 @@ impl T3Runtime {
         };
         models::choose(default, last_used)
     }
+
+    /// What a new thread in `project` runs on: `options` go over the model's own.
+    fn selection(
+        &self,
+        project: &ProjectId,
+        model: Option<&ThreadModel>,
+        options: &[OptionSelection],
+    ) -> ModelSelection {
+        let mut selection = match model {
+            Some(model) => model.clone().into(),
+            None => self.automatic_model(project),
+        };
+        for OptionSelection { id, value } in options {
+            selection.set_option(id, value.clone());
+        }
+        selection
+    }
 }
 
 impl From<CliError> for RuntimeError {
@@ -158,13 +176,6 @@ impl AgentRuntime for T3Runtime {
         else {
             return Err(RuntimeError::Failed("Missing T3 project ID.".to_owned()));
         };
-        let mut selection = match model {
-            Some(model) => model.clone().into(),
-            None => self.automatic_model(project),
-        };
-        for (id, value) in options {
-            selection.set_option(id, OptionValue::Choice(value.clone()));
-        }
         let in_worktree =
             |name: &Option<String>| filled(name.as_ref()).filter(|_| request.use_worktree);
         let started = self.server.cli.start(&StartThread {
@@ -173,7 +184,7 @@ impl AgentRuntime for T3Runtime {
             prompt: request.prompt.clone(),
             base_branch: in_worktree(&request.base_branch),
             branch: in_worktree(&request.branch),
-            model: selection,
+            model: self.selection(project, model.as_ref(), options),
         })?;
         Ok(Started {
             thread: started.id,
