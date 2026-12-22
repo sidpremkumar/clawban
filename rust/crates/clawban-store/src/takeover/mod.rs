@@ -83,7 +83,6 @@ pub fn run(
         Err(PrefsError::AlreadyThere) => None,
         Err(why) => return Err(why.into()),
     };
-    bring_t3_token(root)?;
     let report = report(&imported.report, preferences.as_ref());
     atomic::write(&backup.join(REPORT), report.as_bytes())?;
     atomic::write(&backup.join(WAY_BACK), way_back(root, &backup).as_bytes())?;
@@ -110,21 +109,6 @@ fn back_up(
     let file = backup.join(PREFERENCES);
     atomic::write(&file, b"")?;
     preferences.export(&file).map_err(PrefsError::Export)?;
-    Ok(())
-}
-
-/// The Swift app keeps the token for T3's server beside its store. Its file stays for the way back.
-fn bring_t3_token(root: &DataRoot) -> Result<(), TakeoverError> {
-    let to = root.t3_token();
-    if let (Some(token), None) = (
-        atomic::read(&root.path().join("t3-token"))?,
-        atomic::read(&to)?,
-    ) {
-        if let Some(folder) = to.parent() {
-            atomic::create_inner_dir(folder)?;
-        }
-        atomic::write(&to, &token)?;
-    }
     Ok(())
 }
 

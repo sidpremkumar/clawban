@@ -86,9 +86,9 @@ impl DataRoot {
         self.0.join("store.json")
     }
 
-    /// The token for T3's server.
+    /// The token for T3's server, where the Swift app keeps it too.
     pub fn t3_token(&self) -> PathBuf {
-        self.0.join("tokens/t3-server")
+        self.0.join("t3-token")
     }
 
     pub fn settings(&self) -> PathBuf {

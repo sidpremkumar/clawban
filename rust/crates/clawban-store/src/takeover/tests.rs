@@ -165,10 +165,7 @@ fn the_written_way_back_gives_the_swift_app_what_it_had() {
     let own = done.backup.file_name().unwrap();
     let left = after.keys().filter(|path| !before.contains_key(*path));
     let left: Vec<_> = left.filter(|path| !path.starts_with(own)).collect();
-    assert_eq!(
-        left,
-        [Path::new("store.lock"), Path::new("tokens/t3-server")]
-    );
+    assert_eq!(left, [Path::new("store.lock")]);
 
     // A later update imports again, with a backup of its own.
     assert!(is_due(&root));

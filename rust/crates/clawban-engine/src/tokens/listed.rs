@@ -42,26 +42,16 @@ enum Date {
     Text(Timestamp),
 }
 
-const START_OF_2001: f64 = 978_307_200.0;
-
 impl From<Timestamp> for Date {
     fn from(time: Timestamp) -> Self {
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "milliseconds of any real date fit"
-        )]
-        let since_1970 = time.unix_millis() as f64 / 1000.0;
-        Self::Since2001(since_1970 - START_OF_2001)
+        Self::Since2001(time.apple_seconds())
     }
 }
 
 impl From<Date> for Timestamp {
     fn from(date: Date) -> Self {
         match date {
-            #[expect(clippy::cast_possible_truncation, reason = "the cast stays in range")]
-            Date::Since2001(seconds) => {
-                Self::from_unix_millis(((seconds + START_OF_2001) * 1000.0).round() as i64)
-            }
+            Date::Since2001(seconds) => Self::from_apple_seconds(seconds),
             Date::Text(time) => time,
         }
     }

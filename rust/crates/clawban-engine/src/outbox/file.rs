@@ -114,10 +114,7 @@ struct SwiftDate(f64);
 
 impl From<SwiftDate> for Timestamp {
     fn from(date: SwiftDate) -> Self {
-        const START_OF_2001: f64 = 978_307_200.0;
-        #[expect(clippy::cast_possible_truncation, reason = "`as` stops at the ends")]
-        let millis = ((date.0 + START_OF_2001) * 1000.0) as i64;
-        Self::from_unix_millis(millis)
+        Self::from_apple_seconds(date.0)
     }
 }
 

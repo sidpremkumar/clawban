@@ -11,9 +11,6 @@ use crate::report::Reason;
 
 type Object = Map<String, Value>;
 
-/// Seconds from 1970 to 2001, where Apple's dates start.
-const APPLE_EPOCH: f64 = 978_307_200.0;
-
 /// Every key a v1 file keeps a date under.
 const DATES: &[&str] = &[
     "addedAt",
@@ -295,12 +292,7 @@ fn own_dates(object: &mut Object) {
 /// Writes a date of Apple's as ISO 8601.
 pub(super) fn date(value: &mut Value) {
     if let Some(seconds) = value.as_f64() {
-        #[expect(
-            clippy::cast_possible_truncation,
-            reason = "saturates far from any date"
-        )]
-        let millis = ((seconds + APPLE_EPOCH) * 1000.0).round() as i64;
-        *value = Timestamp::from_unix_millis(millis).to_string().into();
+        *value = Timestamp::from_apple_seconds(seconds).to_string().into();
     }
 }
 
