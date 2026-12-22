@@ -162,6 +162,10 @@ impl Button {
                     keys.opacity(0.78).a11y_hidden()
                 })),
         };
+        let least = theme.t.touch_target();
+        if least > 0.0 {
+            button = button.min_w(least);
+        }
         if let Some(key) = self.key {
             button = button.key(key);
         }

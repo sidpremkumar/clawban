@@ -22,6 +22,7 @@ fn the_primitives_match_their_goldens() {
     check("primitives-light", (1040, 840));
     check("primitives-iphone", (1040, 1100));
     check("popover", (1040, 840));
+    check("popover-iphone", (1040, 1100));
 }
 
 #[test]

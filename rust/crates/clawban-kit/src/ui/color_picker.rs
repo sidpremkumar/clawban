@@ -1,9 +1,9 @@
 //! Picking a status's or a column's colour: a few good ones, any colour, a hex value, or back to where it was.
 
 use rune::{El, TextEdit, Tx, col, el, icon, row};
-use rune_kit::{ColorPicker, Hsv};
+use rune_kit::{ColorPicker, Hsv, headless};
 
-use super::{Button, Field, icons, rule, status_dot};
+use super::{Button, Field, icons, rule, status_dot, touch_area};
 use crate::theme::{Theme, ThemeColor};
 use crate::tokens::{TypeRole, radius};
 
@@ -49,6 +49,9 @@ pub struct ColorChoice<'a> {
     pub reset_label: &'a str,
 }
 
+const COLUMNS: usize = 6;
+const PADDING: f32 = 12.0;
+
 /// The picker's own state: the hex value being typed.
 #[derive(Clone, Debug, Default)]
 pub struct ColorPickerState {
@@ -85,6 +88,7 @@ pub fn status_color_picker<S: 'static>(
     on_pick: impl Fn(&mut S, Option<ThemeColor>, &mut Tx) + Clone + 'static,
 ) -> El {
     let p = &theme.p;
+    let side = theme.t.touch_target();
     let reset = choice.custom.map(|_| {
         let (on_pick, fallback) = (on_pick.clone(), choice.fallback);
         theme
@@ -93,6 +97,7 @@ pub fn status_color_picker<S: 'static>(
             .center_y()
             .gap(6.0)
             .py(2.0)
+            .min_h(side)
             .radius(radius::SM)
             .hover_fill(p.ink().faded(0.06))
             .role("button")
@@ -110,8 +115,11 @@ pub fn status_color_picker<S: 'static>(
         access(s).show(color);
         on_pick(s, Some(color), tx);
     };
-    let swatches = PRESETS.chunks(6).map(|line| {
-        row().gap(6.0).children(line.iter().filter_map(|preset| {
+    // A swatch's room for a finger is the gap to the next one.
+    let gap = if side > 0.0 { 0.0 } else { 6.0 };
+    let width = (side * COLUMNS as f32).max(190.0);
+    let swatches = PRESETS.chunks(COLUMNS).map(|line| {
+        row().gap(gap).children(line.iter().filter_map(|preset| {
             let color = ThemeColor::parse(preset.hex)?;
             let on = choice
                 .custom
@@ -134,14 +142,17 @@ pub fn status_color_picker<S: 'static>(
         }
     };
     let ThemeColor { r, g, b, .. } = choice.color;
-    let any = ColorPicker::new(Hsv::from_srgb([r as f32, g as f32, b as f32]))
+    let hsv = Hsv::from_srgb([r as f32, g as f32, b as f32]);
+    let commit = move |s: &mut S, hsv: Hsv, tx: &mut Tx| {
+        let [r, g, b] = hsv.to_srgb().map(f64::from);
+        commit(s, ThemeColor::rgb(r, g, b), tx);
+    };
+    let any = ColorPicker::new(hsv)
         .label("Any color")
-        .size(190.0, 96.0)
-        .on_commit(move |s: &mut S, hsv, tx| {
-            let [r, g, b] = hsv.to_srgb().map(f64::from);
-            commit(s, ThemeColor::rgb(r, g, b), tx);
-        })
+        .size(width, 96.0)
+        .on_commit(commit.clone())
         .build(&theme.kit);
+    let any = hue_touch_area(any, hsv, side, commit);
     let hex = row()
         .w_full()
         .center_y()
@@ -165,9 +176,9 @@ pub fn status_color_picker<S: 'static>(
                 .build(theme),
         );
     col()
-        .w(theme.t.scaled(214.0))
+        .w(theme.t.scaled(214.0).max(width + 2.0 * PADDING))
         .gap(10.0)
-        .padding(12.0)
+        .padding(PADDING)
         .child(
             col()
                 .gap(2.0)
@@ -180,7 +191,7 @@ pub fn status_color_picker<S: 'static>(
         )
         .child(
             col()
-                .gap(6.0)
+                .gap(gap)
                 .role("group")
                 .label("Presets")
                 .children(swatches),
@@ -189,6 +200,29 @@ pub fn status_color_picker<S: 'static>(
         .child(any)
         .child(hex)
         .children(reset.map(|reset| col().w_full().gap(10.0).child(rule(theme)).child(reset)))
+}
+
+/// Rune draws the hue strip 12 points tall, at the foot of its picker. For a finger, a clear strip of `side` lies over
+/// it, from the square above it down. The keyboard and a screen reader use the one that is drawn.
+fn hue_touch_area<S: 'static>(
+    picker: El,
+    hsv: Hsv,
+    side: f32,
+    on_commit: impl Fn(&mut S, Hsv, &mut Tx) + 'static,
+) -> El {
+    /// Under the square: Rune's gap, and the strip with the room for its thumb.
+    const DRAWN: f32 = 10.0 + 14.0;
+    if side <= DRAWN {
+        return picker;
+    }
+    let strip = headless::ColorPicker::new(hsv)
+        .on_commit(on_commit)
+        .wire_hue(el().key("hue-touch"))
+        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .h(side)
+        .focusable(false)
+        .a11y_hidden();
+    col().pb(side - DRAWN).child(picker).child(strip)
 }
 
 fn swatch_button(theme: &Theme, preset: &Swatch, color: ThemeColor, on: bool) -> El {
@@ -203,19 +237,20 @@ fn swatch_button(theme: &Theme, preset: &Swatch, color: ThemeColor, on: bool) ->
             .color(color.contrasting_foreground().color())
             .a11y_hidden()
     });
-    theme
-        .ring(el())
+    let face = el()
         .size(24.0, 24.0)
         .center()
         .radius(radius::MD)
         .fill(color.color())
         .border(width, edge)
         .hover_border(p.focus_ring.color())
+        .children(check);
+    theme
+        .ring(touch_area(theme, face))
         .role("button")
         .label(preset.name)
         .help(format!("{} ({})", preset.name, preset.hex))
         .checked(on)
         .focusable(true)
         .press_on_return()
-        .children(check)
 }

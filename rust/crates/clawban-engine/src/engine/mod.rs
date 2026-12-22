@@ -143,6 +143,11 @@ impl Engine {
         self.inner.hub.publish(&[], &[errand]);
     }
 
+    /// Says that something changed that isn't in the workspace.
+    pub(crate) fn announce(&self, change: Change) {
+        self.inner.hub.publish(&[change], &[]);
+    }
+
     fn apply_in_turn(
         &self,
         seed: &mut Seed,

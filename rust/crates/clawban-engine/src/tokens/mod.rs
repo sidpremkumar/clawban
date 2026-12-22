@@ -28,6 +28,9 @@ pub enum TokenError {
     Write(#[from] WriteError),
     #[error("the list of tokens in {} can't be read: {reason}", path.display())]
     Broken { path: PathBuf, reason: String },
+    /// Its content isn't shown, since it may still be most of a token.
+    #[error("the token in {} isn't text. Delete the file, then connect again.", .0.display())]
+    NotText(PathBuf),
     #[error("\"{0}\" is no agent id")]
     BadAgent(AgentId),
     #[error("no token was made for agent \"{0}\"")]
@@ -123,15 +126,19 @@ fn checked(agent: &AgentId) -> Result<&str, TokenError> {
     }
 }
 
-fn read_text(path: &Path) -> Result<Option<String>, ReadError> {
-    let bytes = atomic::read(path)?;
-    let text = bytes.map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned());
-    Ok(text.filter(|text| !text.is_empty()))
+/// The token in a file, or `None` when there is none.
+fn read_token(path: &Path) -> Result<Option<String>, TokenError> {
+    let Some(bytes) = atomic::read(path)? else {
+        return Ok(None);
+    };
+    let text = std::str::from_utf8(&bytes).map_err(|_| TokenError::NotText(path.to_owned()))?;
+    let text = text.trim();
+    Ok((!text.is_empty()).then(|| text.to_owned()))
 }
 
 impl Tokens {
     /// Reads the tokens that are there. Those whose pane never started are ended. `seed` makes the new ones, so it must
-    /// be random outside of tests.
+    /// be random outside of tests. A single token that can't be read doesn't stop the others: see [`Self::troubles`].
     pub fn open(
         root: &DataRoot,
         seed: Seed,
@@ -160,10 +167,7 @@ impl Tokens {
             tokens.redactor.register(token.expose());
         }
         for agent in tokens.lock().panes.keys() {
-            if let Ok(Some(token)) = tokens
-                .file(agent)
-                .map(|f| read_text(&f).unwrap_or_default())
-            {
+            if let Ok(Some(token)) = tokens.file(agent).and_then(|file| read_token(&file)) {
                 tokens.redactor.register(&token);
             }
         }
@@ -216,11 +220,33 @@ impl Tokens {
     /// Deletes an agent's token file and lets its text be shown again.
     fn forget_file(&self, agent: &AgentId) {
         let Ok(file) = self.file(agent) else { return };
-        if let Ok(Some(token)) = read_text(&file) {
+        if let Ok(Some(token)) = read_token(&file) {
             self.redactor.unregister(&token);
         }
         // The hash is off the list, so a file that stays opens nothing.
         let _ = std::fs::remove_file(file);
+    }
+
+    /// The token for T3's server, or `None` until Clawban has been connected. [`TokenStore::load`] can't say that the file
+    /// is broken and reports no token then; this says why.
+    pub fn t3_token(&self) -> Result<Option<Redacted<String>>, TokenError> {
+        Ok(read_token(&self.t3_file())?.map(Redacted::new))
+    }
+
+    /// Everything that is wrong with the token files now, for the app to show. They are left as they are.
+    pub fn troubles(&self) -> Vec<TokenError> {
+        let agents: Vec<AgentId> = self.lock().panes.keys().cloned().collect();
+        let panes = agents.iter().map(|agent| read_token(&self.file(agent)?));
+        let read = std::iter::once(read_token(&self.t3_file())).chain(panes);
+        read.filter_map(Result::err).collect()
+    }
+
+    /// One that can't be read is never replaced.
+    fn save_t3_token(&self, token: &Redacted<String>) -> Result<(), TokenError> {
+        self.t3_token()?;
+        self.redactor.register(token.expose());
+        atomic::create_private_dir(&self.folder)?;
+        Ok(atomic::write(&self.t3_file(), token.expose().as_bytes())?)
     }
 
     /// Whose `token` it is.
@@ -308,14 +334,11 @@ impl std::fmt::Debug for Tokens {
 
 impl TokenStore for Tokens {
     fn load(&self) -> Option<Redacted<String>> {
-        read_text(&self.t3_file()).ok()?.map(Redacted::new)
+        self.t3_token().ok().flatten()
     }
 
     fn save(&self, token: &Redacted<String>) -> Result<(), String> {
-        self.redactor.register(token.expose());
-        atomic::create_private_dir(&self.folder)
-            .and_then(|()| atomic::write(&self.t3_file(), token.expose().as_bytes()))
-            .map_err(|error| error.to_string())
+        self.save_t3_token(token).map_err(|error| error.to_string())
     }
 }
 

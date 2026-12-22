@@ -66,7 +66,7 @@ impl Monitor {
         self.read_pulls(&to_read(&self.engine.view()), false)
     }
 
-    pub(super) fn read_pulls(&self, urls: &[String], force: bool) -> Vec<Progress> {
+    pub(crate) fn read_pulls(&self, urls: &[String], force: bool) -> Vec<Progress> {
         if urls.is_empty() {
             return Vec::new();
         }
@@ -79,6 +79,7 @@ impl Monitor {
     fn pulls_changed(&self, changes: &[Changed]) -> Vec<Progress> {
         let mut progress = Vec::new();
         for change in changes {
+            self.herald.pull_changed(change);
             let cards: Vec<_> = {
                 let view = self.engine.view();
                 view.cards_with_pr(&change.new.url).map(|c| c.id).collect()
