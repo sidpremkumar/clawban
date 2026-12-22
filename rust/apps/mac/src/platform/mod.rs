@@ -4,6 +4,7 @@
 
 pub mod activate;
 pub mod links;
+pub mod main_thread;
 pub mod menu;
 pub mod notify;
 pub mod opener;

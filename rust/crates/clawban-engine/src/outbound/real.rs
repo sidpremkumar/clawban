@@ -1,16 +1,19 @@
 //! The hands that really act: T3 Code, Rex, GitHub and Linear.
 
+use std::convert::Infallible;
+use std::path::Path;
 use std::sync::Arc;
 
 use clawban_domain::agent_runtime::{
-    RuntimeError, RuntimeKind, RuntimeRegistry, SendRequest, SettleRequest, StartIn, StartRequest,
-    Started,
+    RexCli, RuntimeError, RuntimeKind, RuntimeRegistry, SendRequest, SettleRequest, StartIn,
+    StartRequest, Started,
 };
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{LinearIssueId, LinearStateId, ThreadId};
 use clawban_domain::mission::linear::RemoteMilestone;
 use clawban_domain::time::Clock;
+use clawban_integrations::clove::{self, CloveError};
 use clawban_integrations::github::labels::{self, LabelError};
 use clawban_integrations::github::{Client, GhError, PrId};
 use clawban_integrations::linear::api::IssuePatch;
@@ -20,17 +23,19 @@ use clawban_integrations::linear::sync::{Executed, execute};
 use clawban_integrations::linear::{LinearApi, LinearError};
 use clawban_integrations::process::ProcessRunner;
 use clawban_integrations::rex::RexRuntime;
+use clawban_integrations::rex::hooks::{HookError, HookInstaller};
 use clawban_integrations::rex::runtime::{SettleOptions, StartCoordinator as StartInRex};
 use clawban_integrations::t3::command::Command;
 use clawban_integrations::t3::db::queue::Push;
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response, respond};
 use clawban_integrations::t3::server::Server;
+use clawban_integrations::worktree::{Confirmed, SweepResult, Worktrees};
 
 use super::{
     Asker, GitHubAct, GitHubDone, Hands, MilestoneWrite, Part, ProjectDraft, Settle,
-    StartCoordinator, ThreadAct, ThreadError,
+    StartCoordinator, Sweep, ThreadAct, ThreadError,
 };
-use crate::ports::PortError;
+use crate::ports::{AgentCli, CliRegistration, PortError};
 
 const NO_PROJECT: &str = "Link the board to a T3 Code project in Board Settings first.";
 const NO_LINEAR: &str = "Clawban isn't connected to Linear.";
@@ -60,6 +65,8 @@ pub struct RealHandsParts {
     pub github: Arc<Client>,
     /// Runs the user's own review commands.
     pub programs: Arc<dyn ProcessRunner>,
+    /// Removes what the user sweeps.
+    pub worktrees: Worktrees,
     pub linear: AskLinear,
     pub clock: Arc<dyn Clock>,
 }
@@ -119,6 +126,48 @@ impl Hands for RealHands {
 
     fn connect_to_t3(&self) -> Result<(), RuntimeError> {
         self.parts.t3.connect().map_err(Self::t3_failed)
+    }
+
+    fn set_rex_hook(
+        &self,
+        installer: &HookInstaller,
+        cli: RexCli,
+        install: bool,
+    ) -> Result<(), HookError> {
+        let changed = if install {
+            installer.install(cli)
+        } else {
+            installer.uninstall(cli)
+        };
+        changed.map(drop)
+    }
+
+    fn set_tools(
+        &self,
+        clis: &dyn CliRegistration,
+        cli: AgentCli,
+        add: bool,
+    ) -> Result<(), PortError> {
+        if add {
+            clis.register(cli)
+        } else {
+            clis.unregister(cli)
+        }
+    }
+
+    fn set_clove(&self, root: &Path, on: bool) -> Result<(), CloveError> {
+        clove::set_enabled(on, root)
+    }
+
+    fn sweep(&self, sweep: Sweep<'_>) -> Result<SweepResult, Infallible> {
+        let confirmed = sweep.picked.iter().map(|c| Confirmed::by_user(&c.path));
+        Ok(self.parts.worktrees.sweep(
+            sweep.repo,
+            sweep.picked,
+            confirmed.collect(),
+            sweep.approve_clove_steps,
+            &[],
+        ))
     }
 
     fn let_go(&self, agent: &CardAgent) -> Result<(), RuntimeError> {

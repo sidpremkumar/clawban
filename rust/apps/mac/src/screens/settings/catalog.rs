@@ -157,7 +157,7 @@ mod tests {
 
     #[test]
     fn every_service_has_a_section() {
-        for service in [Service::T3, Service::Rex, Service::Linear, Service::Grafana] {
+        for service in Service::ALL {
             let title = section_of(service).title();
             assert!(title.contains(service.name()), "{title}");
         }

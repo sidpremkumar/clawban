@@ -1,6 +1,6 @@
 //! A card's outline while the claw holds it: its top edge is pushed in under each finger.
 
-use rune::{El, Shape, Spring, el};
+use rune::{Color, El, Shape, Spring, el};
 
 use super::claw::finger_offset;
 use crate::theme::ThemeColor;
@@ -74,13 +74,36 @@ pub(crate) fn surface(
             |from: &f32, to, t| from + (to - from) * t,
             move |_: Option<[[f32; 4]; 0]>, grip, shape: Shape| {
                 let grip = grip.copied().unwrap_or(goal);
-                let mut rim = outline(size, grip, line / 2.0);
-                rim.extend(rim.first().copied());
-                shape
-                    .fill(outline(size, grip, 0.0), fill)
-                    .stroke(rim, line, border)
+                draw(shape, size, grip, fill, (line, border))
             },
         )
+}
+
+/// The same at one moment: `grip` is 0 let go and 1 held.
+pub(crate) fn pressed(
+    size: [f32; 2],
+    grip: f32,
+    fill: ThemeColor,
+    (line, border): (f32, ThemeColor),
+) -> El {
+    let (fill, border) = (fill.color(), border.color());
+    el().absolute(0.0, 0.0)
+        .size(size[0], size[1])
+        .shape_with(move |size, _| draw(Shape::new(), size, grip, fill, (line, border)))
+}
+
+fn draw(
+    shape: Shape,
+    size: [f32; 2],
+    grip: f32,
+    fill: Color,
+    (line, border): (f32, Color),
+) -> Shape {
+    let mut rim = outline(size, grip, line / 2.0);
+    rim.extend(rim.first().copied());
+    shape
+        .fill(outline(size, grip, 0.0), fill)
+        .stroke(rim, line, border)
 }
 
 /// `ClawTests.swift`: the dents.

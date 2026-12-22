@@ -211,7 +211,7 @@ impl Work {
     fn run(self, draft: &Draft) -> Result<Saved, Refused> {
         let mut withheld = None;
         if let Some((on, folder)) = &self.clove {
-            match self.outside.set_clove(*on, folder) {
+            match self.outside.set_clove(&self.engine, *on, folder) {
                 Ok(()) => {}
                 Err(notice @ Refused::DryRun(_)) => withheld = Some(notice),
                 Err(why) => return Err(why),

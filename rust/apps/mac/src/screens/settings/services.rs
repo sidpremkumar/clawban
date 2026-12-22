@@ -4,20 +4,19 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use clawban_domain::agent_runtime::RexCli;
+use clawban_domain::agent_runtime::{RexCli, RuntimeKind};
 use clawban_domain::board::workspace::ByRole;
 use clawban_domain::secrets::{Redacted, SecretKey, SecretSource};
 use clawban_domain::time::{Clock, SystemClock};
 use clawban_engine::engine::Engine;
-use clawban_engine::outbound::Answer;
-use clawban_engine::ports::{Openable, PortError};
+use clawban_engine::outbound::{Act, Acted, Answer, Outbound, OutboundError};
+use clawban_engine::ports::{AgentCli, Openable, PortError};
 use clawban_integrations::clove;
 use clawban_integrations::grafana::GrafanaClient;
 use clawban_integrations::http::UreqClient;
 use clawban_integrations::linear::{self, LinearApi, oauth};
 use clawban_integrations::process::SystemRunner;
-use clawban_integrations::rex::hooks::{ConfigFiles, HookInstaller};
-use clawban_integrations::rex::telemetry::Telemetry;
+use clawban_integrations::rex::hooks::HookInstaller;
 use clawban_integrations::t3::cli::Cli;
 use clawban_integrations::t3::db::Database;
 use clawban_integrations::t3::paths::T3Paths;
@@ -27,6 +26,9 @@ use super::fixtures;
 use super::outside::{Outside, Refused};
 use super::readiness::{Probe, Readiness};
 use super::repos::Workspaces;
+use super::setup::Tools;
+
+const NOT_READY: &str = "Clawban isn't ready yet.";
 
 /// One secret, as it was typed and before it is saved.
 struct Typed {
@@ -223,20 +225,29 @@ impl Outside {
         })
     }
 
-    /// Has T3 give Clawban a token.
-    pub fn connect_t3(&self, engine: &Engine) -> Result<(), Refused> {
+    /// Acts through the gate, which asks for leave at that moment and writes the act down. The demo never gets there.
+    pub(super) fn through<T, E>(
+        &self,
+        engine: &Engine,
+        would_have: impl Into<String>,
+        act: impl FnOnce(&Outbound) -> Acted<T, E>,
+    ) -> Result<T, Refused>
+    where
+        OutboundError<E>: ToString,
+    {
         let desk = engine.services().filter(|_| !matches!(self, Self::Demo));
         let answer = match desk {
-            Some(desk) => desk.tools.out.connect_to_t3().map_err(Refused::because)?,
-            None if self.acts() => return Err(Refused::because("Clawban isn't ready yet.")),
+            Some(desk) => act(&desk.tools.out).map_err(Refused::because)?,
+            None if self.acts() => return Err(Refused::because(NOT_READY)),
             None => Answer::DryRun,
         };
-        match answer {
-            Answer::Done(()) => Ok(()),
-            Answer::DryRun => Err(Refused::dry_run(
-                "have T3 Code make Clawban a token to settle and rename threads with",
-            )),
-        }
+        answer.done().ok_or_else(|| Refused::dry_run(would_have))
+    }
+
+    /// Has T3 give Clawban a token.
+    pub fn connect_t3(&self, engine: &Engine) -> Result<(), Refused> {
+        let would_have = "have T3 Code make Clawban a token to settle and rename threads with";
+        self.through(engine, would_have, Outbound::connect_to_t3)
     }
 
     /// Forgets T3's token. Nothing is sent: T3 honours it until the user revokes it there.
@@ -246,6 +257,25 @@ impl Outside {
         }
         let forgotten = engine.tokens().map(|tokens| tokens.forget_t3());
         forgotten.unwrap_or(Ok(())).map_err(Refused::because)
+    }
+
+    /// Which agent tools are on this Mac. Only looks for their files.
+    pub fn tools(&self, engine: &Engine) -> Tools {
+        if matches!(self, Self::Demo) {
+            return Tools {
+                t3: true,
+                rex: true,
+            };
+        }
+        let runtimes = engine.runtimes();
+        let is_there = |kind| {
+            let runtime = runtimes.registered(kind);
+            runtime.is_some_and(|runtime| runtime.is_installed())
+        };
+        Tools {
+            t3: is_there(RuntimeKind::T3),
+            rex: is_there(RuntimeKind::Rex),
+        }
     }
 
     /// Looks at everything Rex needs. Only for when Rex is on: it runs `rex` and `clove`.
@@ -264,36 +294,36 @@ impl Outside {
     }
 
     fn installer(&self) -> Option<HookInstaller> {
-        let Self::Mac { root, .. } = self else {
+        let Self::Mac { lookups, .. } = self else {
             return None;
         };
-        let runner = SystemRunner::new();
-        let program = std::env::current_exe()
-            .ok()?
-            .with_file_name("clawban-rex-hook");
-        let states: PathBuf = Telemetry::states_dir_in(root.path());
-        states
-            .is_absolute()
-            .then(|| HookInstaller::new(ConfigFiles::in_home(runner.home()), program, states))
+        let app = std::env::current_exe().ok()?;
+        let program = app.with_file_name("clawban-rex-hook");
+        lookups.as_ref()?.rex_hooks(&program)
     }
 
     /// Adds Clawban's hook to a CLI's own settings, or takes it out.
-    pub fn set_hook(&self, cli: RexCli, install: bool) -> Result<(), Refused> {
-        if !self.acts() {
-            let doing = if install { "install" } else { "remove" };
-            let name = cli.display_name();
-            return Err(Refused::dry_run(format!(
-                "{doing} Clawban's hooks in {name}"
-            )));
-        }
-        let missing = || Refused::because("Can't tell where Clawban's hook program is.");
-        let installer = self.installer().ok_or_else(missing)?;
-        let done = if install {
-            installer.install(cli)
-        } else {
-            installer.uninstall(cli)
+    pub fn set_hook(&self, engine: &Engine, cli: RexCli, install: bool) -> Result<(), Refused> {
+        let would_have = Act::SetRexHook { cli, install }.to_string();
+        let Some(installer) = self.installer() else {
+            return Err(if self.acts() {
+                Refused::because("Can't tell where Clawban's hook program is.")
+            } else {
+                Refused::dry_run(would_have)
+            });
         };
-        done.map(|_| ()).map_err(Refused::because)
+        self.through(engine, would_have, |out| {
+            out.set_rex_hook(&installer, cli, install)
+        })
+    }
+
+    /// Adds Clawban's MCP tools to an agent CLI's own settings, or takes them out.
+    pub fn set_tools(&self, engine: &Engine, cli: AgentCli, add: bool) -> Result<(), Refused> {
+        let would_have = Act::SetTools { cli, add }.to_string();
+        let clis = &engine.ports().clis;
+        self.through(engine, would_have, |out| {
+            out.set_tools(clis.as_ref(), cli, add)
+        })
     }
 
     /// The repos Clove manages, by their real paths.

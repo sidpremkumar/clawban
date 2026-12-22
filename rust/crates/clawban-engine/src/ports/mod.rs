@@ -220,6 +220,15 @@ pub enum AgentCli {
 
 impl AgentCli {
     pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Agy];
+
+    /// What the user calls it. T3 Code reads Claude Code's settings.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "T3 Code / Claude Code",
+            Self::Codex => "Codex",
+            Self::Agy => "Antigravity (agy)",
+        }
+    }
 }
 
 /// Whether an agent CLI knows Clawban's MCP server.

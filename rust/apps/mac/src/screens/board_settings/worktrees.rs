@@ -181,6 +181,9 @@ pub(super) fn scan(app: &mut AppState, tx: &mut Tx) {
 }
 
 fn sweep(app: &mut AppState, tx: &mut Tx) {
+    let Some(engine) = app.engine().cloned() else {
+        return;
+    };
     let outside = Outside::of(app);
     let settings = state(app);
     let chosen = settings.trees.chosen();
@@ -197,7 +200,7 @@ fn sweep(app: &mut AppState, tx: &mut Tx) {
     (trees.sweeping, trees.done, trees.warning, trees.refused) = (true, None, None, None);
     let asked = settings.ask();
     app.in_background(
-        move || outside.sweep(&repo, &chosen, approve),
+        move || outside.sweep(&engine, &repo, &chosen, approve),
         move |app, result, _| {
             let state = state(app);
             if !state.is_current(asked) {
