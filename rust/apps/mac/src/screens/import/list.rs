@@ -1,7 +1,9 @@
 //! The list of an import sheet: rows with one highlighted, which Return imports and the arrow keys move.
 
+use clawban_domain::card::agent::CardAgent;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
+use clawban_kit::ui::Chip;
 use rune::{El, Key, KeyEvent, ScrollSpec, col, row};
 
 use crate::shell::views;
@@ -39,6 +41,19 @@ pub fn words(theme: &Theme, words: &str) -> El {
         .wrap()
         .py(8.0)
         .role("status")
+}
+
+/// What a thread is doing, and whether it is settled.
+pub fn status(theme: &Theme, agent: &CardAgent) -> Vec<El> {
+    let state = agent.display_state(false);
+    let mut chip = Chip::new(&state);
+    if agent.needs_input() {
+        chip = chip.tint(theme.p.amber_text);
+    } else if agent.status.is_active() {
+        chip = chip.tint(theme.p.blue);
+    }
+    let settled = agent.settled.then(|| Chip::new("Settled").build(theme));
+    settled.into_iter().chain([chip.build(theme)]).collect()
 }
 
 /// The frame of a row.

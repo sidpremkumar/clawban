@@ -22,9 +22,9 @@ use crate::shell::command::Command;
 use crate::shell::state::AppState;
 
 /// How long typing rests before Linear is searched.
-const PAUSE: Duration = Duration::from_millis(350);
+pub const PAUSE: Duration = Duration::from_millis(350);
 /// The shortest text that is searched for.
-const SHORTEST: usize = 2;
+pub const SHORTEST: usize = 2;
 
 #[derive(Default)]
 pub struct Issues {
@@ -69,6 +69,9 @@ pub fn load(app: &mut AppState, tx: &mut Tx) {
     );
 }
 
+/// How many issues are asked for.
+const ASKED: u32 = 10;
+
 /// Searches once the user stops typing.
 fn search(app: &mut AppState, tx: &mut Tx) {
     let asked = state(app).ask();
@@ -105,7 +108,7 @@ fn search(app: &mut AppState, tx: &mut Tx) {
             issues.error = found.as_ref().err().cloned();
             issues.hits = found.unwrap_or_default();
         };
-        app.in_background(move || outside.search_issues(&term), found, tx);
+        app.in_background(move || outside.search_issues(&term, ASKED), found, tx);
     };
     app.in_background(rest, ask, tx);
 }
@@ -201,7 +204,7 @@ pub fn view(app: &AppState, theme: &Theme, issues: &Issues, board: Option<&Board
         .build(theme, body)
 }
 
-fn settings_button() -> Button {
+pub fn settings_button() -> Button {
     let linear = clawban_integrations::http::status::Service::Linear;
     Button::secondary("Open Settings…")
         .key("open-settings")
@@ -296,8 +299,11 @@ fn hit_row(app: &AppState, theme: &Theme, issues: &Issues, hit: &IssueHit) -> El
     ];
     let reference = hit.identifier.clone();
     list::row_of(theme, format!("hit-{}", hit.identifier), false, parts)
+        .role("button")
         .label(label)
         .help(help)
+        .focusable(true)
+        .press_on_return()
         .disabled(issues.importing.is_some())
         .on_press(move |app: &mut AppState, tx: &mut Tx| import(app, reference.clone(), tx))
 }

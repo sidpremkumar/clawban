@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use clawban_domain::board::workspace::RexWorkspace;
 use serde::{Deserialize, Serialize};
 
 /// A registered repo, known by its real path.
@@ -14,6 +15,18 @@ pub struct LocalRepo {
     /// Clove manages its worktrees.
     #[serde(default)]
     pub uses_clove: bool,
+}
+
+/// A place to work in it, as a board or a card without wishes of its own has.
+impl From<&LocalRepo> for RexWorkspace {
+    fn from(repo: &LocalRepo) -> Self {
+        Self {
+            repo_title: repo.title.clone(),
+            base_branch: repo.default_branch.clone(),
+            use_clove: repo.uses_clove,
+            ..Self::new(repo.path.clone())
+        }
+    }
 }
 
 /// Asks git about a folder.
@@ -102,6 +115,13 @@ mod tests {
         let second = register(&mut repos, &link, &clove, &ByFolder).unwrap();
         assert_eq!(first.path, second.path);
         assert!(!first.uses_clove && second.uses_clove);
+        let place = RexWorkspace::from(&second);
+        assert_eq!(place.repo_path, second.path);
+        assert_eq!(
+            (place.repo_title.as_str(), place.base_branch.as_str()),
+            ("sample-app", "trunk")
+        );
+        assert!(place.use_clove);
 
         let json = serde_json::to_string(&repos).unwrap();
         let loaded: Vec<LocalRepo> = serde_json::from_str(&json).unwrap();

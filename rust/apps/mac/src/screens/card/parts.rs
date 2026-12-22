@@ -69,7 +69,13 @@ pub fn note(theme: &Theme, icon: &'static Icon, words: impl Into<String>, ink: T
 }
 
 /// A button that opens a menu under it: what is picked now, and an arrow.
-pub fn picker(theme: &Theme, key: String, label: &str, value: String, lead: El) -> El {
+pub fn picker(
+    theme: &Theme,
+    key: String,
+    label: &str,
+    value: String,
+    lead: impl Into<Option<El>>,
+) -> El {
     let p = &theme.p;
     let style = theme.t.font_weight(TypeRole::Meta, MEDIUM);
     ring(theme, row())
@@ -90,7 +96,7 @@ pub fn picker(theme: &Theme, key: String, label: &str, value: String, lead: El) 
         .fill(p.ink().faded(0.04))
         .border(1.0, p.hairline.color())
         .hover_fill(p.ink().faded(0.08))
-        .child(lead)
+        .children(lead.into())
         .child(
             theme
                 .styled(value, style, p.text)
