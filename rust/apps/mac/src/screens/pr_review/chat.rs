@@ -3,15 +3,15 @@
 
 use clawban_domain::agent_runtime::{StartIn, StartRequest, Started};
 use clawban_domain::board::review::ReviewBuddy;
-use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::BuddyId;
 use clawban_domain::pr::ids::PrId;
 use clawban_domain::time::Timestamp;
 use clawban_engine::command::{BoardCommand, ReviewEdit};
+use clawban_engine::crew::chosen_model;
 use clawban_engine::outbound::Answer;
 use clawban_engine::services::Desk;
-use clawban_integrations::t3::models::{ThreadRole, configured};
+use clawban_integrations::t3::models::ThreadRole;
 use clawban_kit::chat::ChatState;
 use clawban_store::seed::Seed;
 use rune::{TextEdit, Tx};
@@ -218,21 +218,6 @@ impl AppState {
         is_held
     }
 
-    /// The model the user chose for agents, for a thread on this board.
-    fn review_model(&self, shown: &Shown) -> Option<ThreadModel> {
-        let settings = self.settings();
-        let view = self.view()?;
-        let general = settings.t3.provider.clone().zip(settings.t3.model.clone());
-        let general = general.map(|(provider, model)| ThreadModel { provider, model });
-        configured(
-            ThreadRole::Agent,
-            view.board(shown.board)?.models.as_ref(),
-            &settings.t3.models,
-            general.as_ref(),
-        )
-        .cloned()
-    }
-
     fn thread_request(&self, shown: &Shown, title: String, prompt: String) -> Option<StartRequest> {
         let view = self.view()?;
         let board = view.board(shown.board)?;
@@ -247,7 +232,7 @@ impl AppState {
             use_worktree: false,
             start_in: StartIn::T3 {
                 project: board.t3.as_ref()?.project_id.clone(),
-                model: self.review_model(shown),
+                model: chosen_model(Some(board), &self.settings(), ThreadRole::Agent),
                 options: Vec::new(),
             },
             allow_slash_passthrough: false,
