@@ -1,9 +1,11 @@
 //! What the user does to a pull request from Clawban, and their own review commands.
 
 use std::fmt;
+use std::sync::Arc;
 
 use clawban_domain::pr::action::ShellCommand;
 use clawban_domain::pr::ids::PrId;
+use clawban_integrations::github::pictures::{self, Picture, Placement, Posted};
 use clawban_integrations::github::review::{self, DraftComment, MergeMethod, Verdict, WorkflowRun};
 use clawban_integrations::github::{Client, GhError, action};
 use clawban_integrations::process::ProcessRunner;
@@ -15,6 +17,13 @@ use super::{Act, Acted, Outbound};
 pub enum GitHubAct {
     /// Comments on the conversation.
     Comment { pr: PrId, body: String },
+    /// Puts a picture on it. Refused when the PNG is over [`pictures::SIZE_LIMIT`].
+    PostImage {
+        pr: PrId,
+        /// Its PNG is empty in [`Outbound::entries`].
+        picture: Picture,
+        placement: Placement,
+    },
     /// Comments on a line at once, outside a review.
     LineComment {
         pr: PrId,
@@ -68,6 +77,8 @@ pub enum GitHubDone {
     Sent,
     /// [`GitHubAct::RunAction`] ran. Whether the command worked is in the outcome.
     Ran(action::Outcome),
+    /// [`GitHubAct::PostImage`] put the picture there.
+    Posted(Posted),
 }
 
 impl GitHubAct {
@@ -78,6 +89,14 @@ impl GitHubAct {
     ) -> Result<GitHubDone, GhError> {
         match self {
             Self::Comment { pr, body } => review::comment(github, pr, body)?,
+            Self::PostImage {
+                pr,
+                picture,
+                placement,
+            } => {
+                let posted = pictures::post(github, pr, picture, *placement)?;
+                return Ok(GitHubDone::Posted(posted));
+            }
             Self::LineComment {
                 pr,
                 head_sha,
@@ -108,12 +127,32 @@ impl GitHubAct {
         }
         Ok(GitHubDone::Sent)
     }
+
+    /// The act as it is remembered: without a picture's bytes, which would add up to gigabytes.
+    fn remembered(&self) -> Self {
+        let mut act = self.clone();
+        if let Self::PostImage { picture, .. } = &mut act {
+            picture.png = Arc::default();
+        }
+        act
+    }
 }
 
 impl fmt::Display for GitHubAct {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Comment { pr, body } => write!(f, "comment on {pr}: {body}"),
+            Self::PostImage {
+                pr,
+                picture,
+                placement,
+            } => {
+                write!(f, "put the picture {} on {pr} ({placement})", picture.name)?;
+                match &picture.caption {
+                    Some(caption) => write!(f, ": {caption}"),
+                    None => Ok(()),
+                }
+            }
             Self::LineComment { pr, comment, .. } => {
                 let DraftComment { path, line, .. } = comment;
                 write!(f, "comment on {pr} at {path}:{line}: {}", comment.body)
@@ -170,7 +209,7 @@ impl fmt::Display for GitHubAct {
 impl Outbound {
     /// Does `act` on GitHub, or runs the user's command. It blocks until GitHub answered or the command ended.
     pub fn change_github(&self, act: &GitHubAct) -> Acted<GitHubDone, GhError> {
-        self.act(Act::ChangeGitHub(act.clone()), |hands| {
+        self.act(Act::ChangeGitHub(act.remembered()), |hands| {
             hands.change_github(act)
         })
     }
