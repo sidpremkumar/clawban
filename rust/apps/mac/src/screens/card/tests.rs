@@ -136,8 +136,10 @@ fn a_dry_run_says_what_it_would_have_sent() {
     let mut rig = dry_rig();
     let idle = show(&mut rig, IDLE);
     rig.click(&key("start-options", idle));
+    settle(&mut rig);
     rig.click(&key("extra", idle));
     type_text(&mut rig, "Keep it small");
+    rig.click(&key("ticket-prompt", idle));
     rig.click(&super::primary_key(idle));
     assert!(says_dry_run(&mut rig));
     assert!(card(&rig, idle).agent.is_none(), "nothing was started");
@@ -185,15 +187,21 @@ fn what_is_typed_and_picked_under_start_options_starts_the_agent() {
     let (mut rig, written) = live_rig();
     let id = show(&mut rig, IDLE);
     rig.click(&key("start-options", id));
+    settle(&mut rig);
     rig.click(&key("extra", id));
     type_text(&mut rig, "Keep it small");
     rig.click(&key("worktree", id));
+    rig.click(&key("ticket-prompt", id));
     rig.click(&super::primary_key(id));
     let started = written.started.lock().unwrap();
     let [request] = &started[..] else {
         panic!("one agent starts: {started:?}")
     };
-    assert!(request.prompt.contains("Keep it small"));
+    assert!(
+        request.prompt.contains("Keep it small"),
+        "{}",
+        request.prompt
+    );
     assert!(
         request.branch.is_none(),
         "it works in the repo's own folder"

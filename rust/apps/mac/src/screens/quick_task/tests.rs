@@ -7,6 +7,7 @@ use clawban_engine::command::{BoardCommand, BoardField};
 use clawban_engine::outbound::Act;
 use clawban_engine::ports::fakes::FakeLookups;
 use clawban_integrations::t3::models::OptionValue;
+use clawban_store::settings::local_repos::LocalRepo;
 use rune::Key;
 
 use super::files::message_text;
@@ -17,6 +18,7 @@ use crate::screens::bridge::outside;
 use crate::screens::bridge::tests::{
     CMD, NONE, focus, has, settle, tab_reaches_everything, type_text,
 };
+use crate::screens::settings::outside::Refused;
 use crate::shell::command::Command;
 use crate::testing::Rig;
 
@@ -397,4 +399,28 @@ fn every_control_is_reached_with_tab_and_has_a_name() {
     ] {
         assert!(visited.iter().any(|v| v == key), "{key}: {visited:?}");
     }
+}
+
+/// As in Swift, where a folder chosen here is registered like one added in Settings.
+#[test]
+fn a_chosen_folder_is_remembered_with_what_clove_says_of_it() {
+    let mut rig = open();
+    rig.update(|app, tx| app.pick_runtime(RuntimeKind::Rex, tx));
+    let why = "Selected folder is not a git repository.";
+    rig.update(move |app, tx| app.got_repo(Err(Refused::because(why)), tx));
+    assert_eq!(sheet(&rig).rex_error.as_deref(), Some(why));
+    let kettle = LocalRepo {
+        path: "/demo/kettle".to_owned(),
+        title: "kettle".to_owned(),
+        default_branch: "trunk".to_owned(),
+        uses_clove: true,
+    };
+    let repo = kettle.clone();
+    rig.update(move |app, tx| app.got_repo(Ok(repo), tx));
+    let new = sheet(&rig);
+    let rex = new.rex.as_ref().unwrap();
+    assert_eq!(rex.repo_path, kettle.path);
+    assert_eq!((rex.base_branch.as_str(), rex.use_clove), ("trunk", true));
+    assert_eq!(new.rex_error, None);
+    assert!(rig.app().settings().rex.local_repos.contains(&kettle));
 }
