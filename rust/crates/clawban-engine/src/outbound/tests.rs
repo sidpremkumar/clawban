@@ -6,6 +6,7 @@ use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_integrations::linear::sync::Plan;
 use clawban_integrations::process::{FakeRunner, Output, Tool};
+use clawban_integrations::t3::command::{Command, ProviderSessionId};
 use rustix::fs::{FlockOperation, flock};
 
 use super::fakes::{FakeApp, FakeHands};
@@ -202,4 +203,20 @@ fn it_is_looked_for_by_name() {
     let calls = runner.calls();
     assert_eq!(calls[0].tool, Tool::Lsof);
     assert!(calls[0].args_text().contains(&"Clawban".to_owned()));
+}
+
+// RestartSessionsTests
+
+#[test]
+fn a_sessions_end_is_asked_for_in_t3s_words() {
+    let detach = Command::detach_session("th-1".into(), ProviderSessionId::new("ps-1"));
+    assert_eq!(
+        serde_json::to_value(&detach).unwrap(),
+        serde_json::json!({
+            "type": "provider-session.detach",
+            "threadId": "th-1",
+            "providerSessionId": "ps-1",
+            "reason": "client-requested",
+        })
+    );
 }

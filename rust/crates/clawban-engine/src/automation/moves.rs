@@ -167,6 +167,15 @@ pub fn after(
     walk.done(card, AutomationAction::AutoMove, "agent transition")
 }
 
+/// The card's agent was just started.
+pub fn started(card: &Card, board: &Board) -> Moves {
+    let mut walk = Walk::new(card, board);
+    if Workspace::of(card, Some(board)).auto_moves() {
+        walk.advance(ColumnRole::InProgress, "its agent started");
+    }
+    walk.done(card, AutomationAction::AutoMove, "agent transition")
+}
+
 /// The user unsettled the card's thread from Clawban.
 pub fn reopened(card: &Card, board: &Board, why: &str) -> Moves {
     let mut walk = Walk::new(card, board);

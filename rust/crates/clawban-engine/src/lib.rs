@@ -10,6 +10,7 @@
 pub mod command;
 pub mod engine;
 pub mod events;
+pub mod files;
 pub mod ports;
 pub mod query;
 pub mod services;

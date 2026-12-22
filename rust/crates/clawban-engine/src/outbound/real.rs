@@ -17,6 +17,7 @@ use clawban_integrations::linear::sync::Plan;
 use clawban_integrations::linear::sync::{Executed, execute};
 use clawban_integrations::rex::RexRuntime;
 use clawban_integrations::rex::runtime::{SettleOptions, StartCoordinator as StartInRex};
+use clawban_integrations::t3::command::Command;
 use clawban_integrations::t3::server::Server;
 
 use super::{Hands, Part, Settle, StartCoordinator};
@@ -155,6 +156,11 @@ impl Hands for RealHands {
     fn rename(&self, thread: &ThreadId, title: &str) -> Result<(), RuntimeError> {
         let renamed = self.parts.t3.set_title(thread, title);
         renamed.map_err(Self::t3_failed)
+    }
+
+    fn regenerate_title(&self, thread: &ThreadId) -> Result<(), RuntimeError> {
+        let asked = Command::regenerate_title(thread.clone());
+        self.parts.t3.dispatch(&asked).map_err(Self::t3_failed)
     }
 
     fn restart_session(&self, thread: &ThreadId) -> Result<usize, RuntimeError> {
