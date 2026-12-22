@@ -9,14 +9,16 @@ use clawban_domain::agent_runtime::{
 use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::CoordinatorThread;
-use clawban_domain::ids::ThreadId;
+use clawban_domain::ids::{LinearIssueId, LinearStateId, ThreadId};
+use clawban_domain::mission::linear::RemoteMilestone;
 use clawban_integrations::github::labels::LabelError;
-use clawban_integrations::linear::sync::Executed;
-use clawban_integrations::linear::sync::Plan;
+use clawban_integrations::linear::sync::{Executed, Plan, execute};
+use clawban_integrations::linear::{LinearApi, LinearError};
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 
 use super::live::{Origin, Permit, ShippedApp};
-use super::{Hands, Outbound, Settle, StartCoordinator, ThreadAct, ThreadError};
+use super::real::move_issue;
+use super::{Hands, MilestoneWrite, Outbound, Settle, StartCoordinator, ThreadAct, ThreadError};
 use crate::ports::PortError;
 use crate::testing::T0;
 
@@ -52,6 +54,8 @@ pub(crate) struct FakeHands {
     /// Branches that are there already.
     pub taken_branches: Mutex<Vec<String>>,
     is_rex: Mutex<bool>,
+    /// The Linear that is written to, in tests of that.
+    pub linear: Mutex<Option<Arc<dyn LinearApi>>>,
     pub failures: Mutex<VecDeque<RuntimeError>>,
     /// Runs while a session is being started.
     pub on_start: Mutex<Option<OnStart>>,
@@ -231,6 +235,20 @@ impl Hands for FakeHands {
 
     fn write_linear(&self, plan: &Plan) -> Result<Executed, PortError> {
         let _ = self.call(format!("linear {}", plan.ops.len()));
-        Err(PortError("no Linear in tests".to_owned()))
+        let linear = self.linear.lock().unwrap().clone();
+        let linear = linear.ok_or_else(|| PortError("no Linear in this test".to_owned()))?;
+        Ok(execute(plan, &*linear))
+    }
+
+    fn save_milestone(&self, write: &MilestoneWrite) -> Result<RemoteMilestone, LinearError> {
+        let _ = self.call(format!("milestone {}", write.name));
+        let linear = self.linear.lock().unwrap().clone();
+        write.run(&*linear.ok_or(LinearError::NotConnected)?)
+    }
+
+    fn move_issue(&self, issue: &LinearIssueId, to: &LinearStateId) -> Result<(), LinearError> {
+        let _ = self.call(format!("move {issue} to {to}"));
+        let linear = self.linear.lock().unwrap().clone();
+        move_issue(&*linear.ok_or(LinearError::NotConnected)?, issue, to)
     }
 }

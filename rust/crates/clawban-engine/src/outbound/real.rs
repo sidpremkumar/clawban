@@ -8,13 +8,15 @@ use clawban_domain::agent_runtime::{
 };
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
 use clawban_domain::coordinator::CoordinatorThread;
-use clawban_domain::ids::ThreadId;
+use clawban_domain::ids::{LinearIssueId, LinearStateId, ThreadId};
+use clawban_domain::mission::linear::RemoteMilestone;
 use clawban_domain::time::Clock;
 use clawban_integrations::github::labels::{self, LabelError};
 use clawban_integrations::github::{Client, GhError, PrId};
-use clawban_integrations::linear::LinearApi;
+use clawban_integrations::linear::api::IssuePatch;
 use clawban_integrations::linear::sync::Plan;
 use clawban_integrations::linear::sync::{Executed, execute};
+use clawban_integrations::linear::{LinearApi, LinearError};
 use clawban_integrations::rex::RexRuntime;
 use clawban_integrations::rex::runtime::{SettleOptions, StartCoordinator as StartInRex};
 use clawban_integrations::t3::command::Command;
@@ -22,7 +24,7 @@ use clawban_integrations::t3::db::queue::Push;
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response, respond};
 use clawban_integrations::t3::server::Server;
 
-use super::{Hands, Part, Settle, StartCoordinator, ThreadAct, ThreadError};
+use super::{Hands, MilestoneWrite, Part, Settle, StartCoordinator, ThreadAct, ThreadError};
 use crate::ports::PortError;
 
 const NO_PROJECT: &str = "Link the board to a T3 Code project in Board Settings first.";
@@ -30,6 +32,19 @@ const NO_LINEAR: &str = "Clawban isn't connected to Linear.";
 
 /// Asks for the Linear connection, which comes and goes with the user's key.
 pub type AskLinear = Arc<dyn Fn() -> Option<Arc<dyn LinearApi>> + Send + Sync>;
+
+/// Changes only the issue's state.
+pub(super) fn move_issue(
+    linear: &dyn LinearApi,
+    issue: &LinearIssueId,
+    to: &LinearStateId,
+) -> Result<(), LinearError> {
+    let patch = IssuePatch {
+        state: Some(to.clone()),
+        ..IssuePatch::default()
+    };
+    linear.update_issue(issue, &patch).map(drop)
+}
 
 pub struct RealHandsParts {
     /// Asked each time: the user turns Rex on and off.
@@ -214,6 +229,15 @@ impl Hands for RealHands {
     fn write_linear(&self, plan: &Plan) -> Result<Executed, PortError> {
         let linear = (self.parts.linear)().ok_or_else(|| PortError(NO_LINEAR.to_owned()))?;
         Ok(execute(plan, &*linear))
+    }
+
+    fn save_milestone(&self, write: &MilestoneWrite) -> Result<RemoteMilestone, LinearError> {
+        write.run(&*(self.parts.linear)().ok_or(LinearError::NotConnected)?)
+    }
+
+    fn move_issue(&self, issue: &LinearIssueId, to: &LinearStateId) -> Result<(), LinearError> {
+        let linear = (self.parts.linear)().ok_or(LinearError::NotConnected)?;
+        move_issue(&*linear, issue, to)
     }
 }
 

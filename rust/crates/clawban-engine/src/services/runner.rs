@@ -20,6 +20,9 @@ const MAIL: Duration = pace(1000);
 /// Between two looks for errands: a mission's messages, and mates and agents to start.
 const ERRANDS: Duration = pace(250);
 
+/// Between two looks at the files with T3 Code's theme.
+const THEME: Duration = pace(2000);
+
 /// Tests don't wait for real rounds.
 const fn pace(millis: u64) -> Duration {
     Duration::from_millis(if cfg!(test) { millis / 100 } else { millis })
@@ -106,7 +109,18 @@ impl Runner {
         let at = desk.clone();
         runner.spawn("clawban-errands", ERRANDS, move || {
             at.errands.send(&at.monitor, &at.dispatcher);
+            at.moves.write();
         })?;
+
+        let at = desk.clone();
+        runner.spawn("clawban-linear", ERRANDS, move || at.syncer.tick())?;
+
+        // Apart from the sync, as it can start a captain.
+        let at = desk.clone();
+        runner.spawn("clawban-due-today", MAIL, move || at.due_today.tick())?;
+
+        let at = desk.clone();
+        runner.spawn("clawban-theme", THEME, move || at.theme.look())?;
 
         // On a thread of their own, as a start can take a minute and nobody should wait for it to be told something.
         let at = desk.clone();

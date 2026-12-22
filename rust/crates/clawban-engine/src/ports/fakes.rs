@@ -22,18 +22,22 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 #[derive(Debug)]
 pub struct FakeClock {
     now: Mutex<Timestamp>,
+    moved: Mutex<Span>,
 }
 
 impl FakeClock {
     pub const fn at(now: Timestamp) -> Self {
         Self {
             now: Mutex::new(now),
+            moved: Mutex::new(Span::seconds(0)),
         }
     }
 
     pub fn advance(&self, by: Span) {
         let mut now = lock(&self.now);
         *now = *now + by;
+        let mut moved = lock(&self.moved);
+        *moved = Span::seconds(moved.as_seconds() + by.as_seconds());
     }
 }
 
@@ -43,9 +47,10 @@ impl Clock for FakeClock {
         SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(millis)
     }
 
-    /// Only good for telling how long something took.
+    /// Goes on by itself too, so it is only good for telling how long something took.
     fn instant(&self) -> Instant {
-        SystemClock.instant()
+        let moved = u64::try_from(lock(&self.moved).as_seconds()).unwrap_or_default();
+        SystemClock.instant() + std::time::Duration::from_secs(moved)
     }
 }
 
