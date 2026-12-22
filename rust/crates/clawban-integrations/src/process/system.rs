@@ -1,7 +1,7 @@
 //! The runner that starts real processes, and the environment they get.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{Invocation, Output, ProcessError, ProcessRunner, spawn};
@@ -49,6 +49,11 @@ impl SystemRunner {
             kill_grace: KILL_GRACE,
             env,
         }
+    }
+
+    /// The user's home folder.
+    pub fn home(&self) -> &Path {
+        &self.home
     }
 }
 
