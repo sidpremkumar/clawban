@@ -2,7 +2,7 @@
 //! CSS, and the `window.clawban` runtime. The text under `assets/` is the Swift app's (`CanvasHTML.swift` and
 //! `CanvasFlow.swift`), copied as it is; `{{name}}` marks where Swift interpolates a value.
 
-use super::palette::Palette;
+use crate::theme::Palette;
 
 /// Nothing may load from the network. Scripts and styles must be in the page itself; pictures may be `data:` URLs.
 pub const CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
@@ -207,6 +207,7 @@ fn doctype(text: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::theme::{Appearance, DEFAULT_ID, ThemeDefinition};
 
     #[test]
     fn the_head_goes_first_in_the_pages_own_head() {
@@ -275,6 +276,54 @@ mod tests {
         assert!(runtime(dark).contains(&dark.blue.css()));
         assert!(runtime(light).contains(&light.blue.css()));
         assert_ne!(dark.chart(), light.chart());
+    }
+
+    fn themed(id: &str, appearance: Appearance) -> Palette {
+        ThemeDefinition::find(id).unwrap().palette(appearance)
+    }
+
+    #[test]
+    fn a_page_has_the_design_tokens_and_the_themes_charts() {
+        let dark = themed(DEFAULT_ID, Appearance::Dark);
+        let light = themed(DEFAULT_ID, Appearance::Light);
+        let sheet = css(&dark);
+        for rule in [
+            ".card{background:var(--panel);border:1px solid var(--line);border-radius:8px;",
+            ".kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;",
+            "font-variant-numeric:tabular-nums",
+            ".badge{display:inline-block;font-size:11px;font-weight:600;padding:1px 7px;border-radius:4px;",
+        ] {
+            assert!(sheet.contains(rule), "{rule}");
+        }
+        assert_eq!(dark.chart()[0], dark.blue.css());
+        assert_eq!(dark.chart()[2], dark.amber.css());
+        assert_ne!(dark.chart(), light.chart());
+        let page = document("<div class=\"card\">hi</div>", &dark);
+        assert!(page.contains(&format!("var PAL=['{}'", dark.chart()[0])));
+    }
+
+    #[test]
+    fn a_page_is_drawn_in_the_active_theme() {
+        for (appearance, scheme, accent) in [
+            (Appearance::Dark, "color-scheme:dark", "--accent:#9D7DF2"),
+            (Appearance::Light, "color-scheme:light", "--accent:#7253B9"),
+        ] {
+            let sheet = css(&themed("iris", appearance));
+            assert!(sheet.contains(scheme) && sheet.contains(accent));
+        }
+    }
+
+    #[test]
+    fn a_theme_cannot_put_its_own_css_or_script_into_a_page() {
+        let hostile = |role: &str| match role {
+            "canvas" => Some("#111;}</style><script>alert(1)</script>"),
+            "accent" => Some("'];alert(1);//"),
+            "warning" => Some("orange);evil("),
+            _ => None,
+        };
+        let palette = Palette::from_t3_colors("hostile", "Hostile", Appearance::Dark, hostile);
+        let page = document("<p>safe</p>", &palette);
+        assert!(!page.contains("alert(1)") && !page.contains("evil("));
     }
 
     #[test]

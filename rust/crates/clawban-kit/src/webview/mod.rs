@@ -13,7 +13,6 @@ mod gate;
 mod json;
 mod message;
 mod page;
-mod palette;
 pub mod picker;
 mod snapshot;
 #[cfg(test)]
@@ -27,9 +26,9 @@ use rune::{AppHandle, El, NativeView, Tx, el};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+pub use crate::theme::Palette;
+use crate::theme::ThemeColor;
 pub use message::{MessageError, PageEvent, PageMessage, Pick};
-pub use palette::Palette;
-use palette::ThemeColor;
 pub use snapshot::{Picture, SnapshotError, SnapshotSize};
 
 use page::{Backdrop, Page};
