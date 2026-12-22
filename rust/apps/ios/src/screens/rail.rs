@@ -161,7 +161,7 @@ fn card(ui: &Ui<'_>, item: &WorkItem) -> Vec<El> {
     if let Some(mission) = ui.app.store.mission_of(&item.id) {
         let thread = Thread::Mission(mission.id.clone());
         items.push(
-            Item::new(&icons::FLAG, "Mission")
+            Item::new(&icons::MISSION, "Mission")
                 .button(ui, move |app, _| app.open_thread(thread.clone())),
         );
     }

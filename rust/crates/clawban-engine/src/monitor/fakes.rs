@@ -7,18 +7,22 @@ use std::sync::{Arc, Condvar, Mutex};
 use clawban_domain::agent_runtime::{AgentSnapshot, RuntimeError, RuntimeKind};
 use clawban_domain::board::column::ColumnRole;
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
-use clawban_domain::ids::{BoardId, CardId, ThreadId};
+use clawban_domain::coordinator::CoordinatorThread;
+use clawban_domain::ids::{BoardId, CardId, ThreadId, TranscriptItemId};
+use clawban_domain::inbox::review::LatestRun;
 use clawban_domain::pr::{PrDetails, PullRequestRef};
 use clawban_domain::time::Span;
 use clawban_integrations::github::cache::{Changed, Refreshed};
+use clawban_integrations::t3::db::messages::UserMessage;
 use clawban_integrations::t3::db::runs::RunSignature;
 
 use super::Monitor;
 use super::agent::{FailureSeen, Sighting};
 use super::eyes::Eyes;
 use crate::command::Visit;
+use crate::notify::Tools;
 use crate::outbound::fakes::FakeHands;
-use crate::outbox::Mail;
+use crate::outbox::{Mail, Outbox};
 use crate::testing::{Rig, T0, agent, pane};
 
 /// Holds looks up until it's opened.
@@ -53,6 +57,9 @@ struct Sights {
     unsettled: HashSet<ThreadId>,
     visits: Vec<Visit>,
     runs: HashMap<ThreadId, RunSignature>,
+    said: HashMap<ThreadId, UserMessage>,
+    /// How the coordinators' runs stand. Those that aren't here never ran.
+    coordinators: HashMap<ThreadId, Option<LatestRun>>,
     is_connected: bool,
     pulls: HashMap<String, PrDetails>,
     /// What GitHub says once it's asked.
@@ -150,6 +157,25 @@ impl FakeEyes {
         self.sights().runs.insert(thread.into(), run);
     }
 
+    /// The user typed this into a thread in T3.
+    pub(crate) fn says(&self, thread: &str, id: &str, text: &str) {
+        let message = UserMessage {
+            id: TranscriptItemId::new(id),
+            text: text.to_owned(),
+        };
+        self.sights().said.insert(thread.into(), message);
+    }
+
+    /// How a coordinator's latest run stands; `None` for one that can't be read.
+    pub(crate) fn runs(&self, coordinator: &str, run: Option<LatestRun>) {
+        self.sights().coordinators.insert(coordinator.into(), run);
+    }
+
+    /// GitHub said this a while ago, so it is no news.
+    pub(crate) fn knows(&self, details: PrDetails) {
+        self.sights().pulls.insert(details.url.clone(), details);
+    }
+
     pub(crate) fn connected(&self, on: bool) {
         self.sights().is_connected = on;
     }
@@ -235,6 +261,22 @@ impl Eyes for FakeEyes {
         self.sights().visits.clone()
     }
 
+    fn user_messages(&self, threads: &[ThreadId]) -> HashMap<ThreadId, UserMessage> {
+        let mut said = self.sights().said.clone();
+        said.retain(|thread, _| threads.contains(thread));
+        said
+    }
+
+    fn latest_run(&self, coordinator: &CoordinatorThread) -> Option<LatestRun> {
+        let never = LatestRun::Ended {
+            at: None,
+            cleanly: false,
+        };
+        let sights = self.sights();
+        let run = sights.coordinators.get(&coordinator.thread_id);
+        run.copied().unwrap_or(Some(never))
+    }
+
     fn is_connected_to_t3(&self) -> bool {
         self.sights().is_connected
     }
@@ -271,6 +313,7 @@ pub(crate) struct Watch {
     pub rig: Rig,
     pub hands: Arc<FakeHands>,
     pub eyes: Arc<FakeEyes>,
+    pub tools: Tools,
     pub monitor: Arc<Monitor>,
 }
 
@@ -291,20 +334,27 @@ impl Watch {
         let eyes = Arc::<FakeEyes>::default();
         let out = hands.live(rig.engine.ports().clock.clone());
         let engine = rig.engine.clone();
-        let monitor = Monitor::new(engine, out, Arc::new(Mail::default()), eyes.clone());
-        let monitor = Arc::new(monitor);
+        let mail = Arc::new(Mail::new(Outbox::default(), T0));
+        let tools = Tools::new(engine, out, mail, eyes.clone());
+        let monitor = Arc::new(Monitor::new(tools.clone()));
         Self {
             rig,
             hands,
             eyes,
+            tools,
             monitor,
         }
     }
 
     /// Quits and starts again on the same files.
     pub(crate) fn reopened(self) -> Self {
-        let Self { rig, monitor, .. } = self;
-        drop(monitor);
+        let Self {
+            rig,
+            monitor,
+            tools,
+            ..
+        } = self;
+        drop((monitor, tools));
         Self::over(rig.reopened())
     }
 

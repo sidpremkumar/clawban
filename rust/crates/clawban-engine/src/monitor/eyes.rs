@@ -5,9 +5,12 @@ use std::collections::{HashMap, HashSet};
 
 use clawban_domain::agent_runtime::RuntimeError;
 use clawban_domain::card::agent::CardAgent;
+use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::ThreadId;
+use clawban_domain::inbox::review::LatestRun;
 use clawban_domain::pr::{PrDetails, PullRequestRef};
 use clawban_integrations::github::cache::Refreshed;
+use clawban_integrations::t3::db::messages::UserMessage;
 use clawban_integrations::t3::db::runs::RunSignature;
 
 use super::agent::Sighting;
@@ -51,6 +54,12 @@ pub trait Eyes: Send + Sync {
 
     /// When threads last finished and were last looked at, for the ones where that is recent.
     fn visits(&self) -> Vec<Visit>;
+
+    /// The last message the user typed into each of `threads` in T3 that has one.
+    fn user_messages(&self, threads: &[ThreadId]) -> HashMap<ThreadId, UserMessage>;
+
+    /// How a coordinator's latest run stands. `None` when that can't be told.
+    fn latest_run(&self, coordinator: &CoordinatorThread) -> Option<LatestRun>;
 
     /// Clawban has what it takes to change threads in T3.
     fn is_connected_to_t3(&self) -> bool;

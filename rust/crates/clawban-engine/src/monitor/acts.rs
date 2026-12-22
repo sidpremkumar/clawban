@@ -90,7 +90,11 @@ impl Monitor {
         };
         let answer = self.out.send(&agent, &request)?;
         let progress = match answer {
-            Answer::Done(()) => self.user_wrote(card),
+            Answer::Done(()) => {
+                let progress = self.user_wrote(card);
+                self.herald.user_wrote(card, message, "Clawban");
+                progress
+            }
             Answer::DryRun => vec![],
         };
         Ok((answer, progress))
@@ -204,6 +208,7 @@ impl Monitor {
     pub fn detach(&self, card: CardId) -> Result<(), ActError> {
         let agent = self.agent_of(card)?;
         self.flights.forget(card);
+        self.herald.forget(card);
         if agent.effective_runtime() == RuntimeKind::Rex {
             self.out.let_go(&agent)?;
         }
@@ -246,7 +251,7 @@ impl Monitor {
         {
             let mut mail = self.mail.lock();
             for thread in &threads {
-                mail.outbox.drop_thread(thread);
+                mail.drop_thread(thread);
             }
         }
         let agents = plan.cards.iter();

@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use clawban_domain::agent_runtime::{RexAgentRef, RuntimeError, RuntimeKind, RuntimeRegistry};
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
+use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::ThreadId;
+use clawban_domain::inbox::review::LatestRun;
 use clawban_domain::pr::ids::RepoId;
 use clawban_domain::pr::{PrDetails, PullRequestRef};
 use clawban_domain::time::{Clock, Span, Timestamp};
@@ -17,6 +19,7 @@ use clawban_integrations::process::ProcessRunner;
 use clawban_integrations::rex::RexRuntime;
 use clawban_integrations::rex::telemetry::Telemetry;
 use clawban_integrations::t3::db::Database;
+use clawban_integrations::t3::db::messages::UserMessage;
 use clawban_integrations::t3::db::runs::RunSignature;
 use clawban_integrations::t3::server::TokenStore;
 
@@ -139,6 +142,21 @@ impl Eyes for RealEyes {
             visited_at: visit.visited_at,
         });
         visits.collect()
+    }
+
+    fn user_messages(&self, threads: &[ThreadId]) -> HashMap<ThreadId, UserMessage> {
+        let messages = self.parts.database.latest_user_messages(threads);
+        messages.unwrap_or_default()
+    }
+
+    fn latest_run(&self, coordinator: &CoordinatorThread) -> Option<LatestRun> {
+        match coordinator.effective_runtime() {
+            RuntimeKind::T3 => self.parts.database.latest_run(&coordinator.thread_id).ok(),
+            RuntimeKind::Rex => {
+                (self.parts.rex)()?;
+                self.parts.telemetry.latest_run(coordinator.rex.as_ref()?)
+            }
+        }
     }
 
     fn is_connected_to_t3(&self) -> bool {
