@@ -112,6 +112,7 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
 
     enum RuntimeError: LocalizedError {
         case missingWorkspace
+        case missingCard
         case cliNotInstalled(RexCLIProvider)
         case missingRexRef
         case unsettleUnsupported
@@ -122,6 +123,8 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
             switch self {
             case .missingWorkspace:
                 return "This board or card has no Rex workspace configured."
+            case .missingCard:
+                return "A Rex card agent needs a card to work on."
             case .cliNotInstalled(let cli):
                 return "\(cli.rawValue) CLI was not found in a trusted directory."
             case .missingRexRef:
@@ -305,6 +308,8 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
 
     func start(_ request: AgentStartRequest) async throws -> AgentStartResult {
         guard let workspace = request.rexWorkspace else { throw RuntimeError.missingWorkspace }
+        // Its token must name the card. Checked first, so nothing (worktree, window) has to be rolled back.
+        guard let cardID = request.cardID else { throw RuntimeError.missingCard }
         let cli = request.rexCLI ?? workspace.models?.agent?.cli ?? CLIModelCatalog.defaultCLI(for: .card, defaults: defaults)
         guard let cliPath = cliBinaryResolver(cli) else { throw RuntimeError.cliNotInstalled(cli) }
 
@@ -333,7 +338,7 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
             tokenURL = try tokenStore.issuePendingToken(
                 role: .card,
                 boardID: request.boardID,
-                cardID: request.cardID,
+                cardID: cardID,
                 agentID: agentID
             )
         } catch {
@@ -444,7 +449,7 @@ final class RexRuntime: AgentRuntime, @unchecked Sendable {
             event: "spawn",
             role: MCPCallerRole.card.rawValue,
             boardID: request.boardID,
-            cardID: request.cardID,
+            cardID: cardID,
             agentID: agentID,
             sessionID: created.sessionID,
             blockID: created.blockID,

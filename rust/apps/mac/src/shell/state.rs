@@ -376,6 +376,9 @@ impl AppState {
         if let Some(tray) = &self.tray {
             crate::platform::tray::say(tray, waiting);
         }
+        if let Some(desk) = self.engine().and_then(Engine::services) {
+            desk.show_badge();
+        }
         self.refresh_menu();
         self.toasts.arm(tx);
         screens::diagnostics::timings::settled(self, tx);

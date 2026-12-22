@@ -51,6 +51,7 @@ final class ScopedTokenStore: @unchecked Sendable {
         case invalidAgentID(String)
         case invalidBlockID(String)
         case unknownAgent(String)
+        case missingCard
         case persistenceFailed(String)
 
         var errorDescription: String? {
@@ -58,6 +59,7 @@ final class ScopedTokenStore: @unchecked Sendable {
             case .invalidAgentID(let id): "Invalid agentID \"\(id)\"."
             case .invalidBlockID(let id): "Invalid blockID \"\(id)\"."
             case .unknownAgent(let id): "No scoped token registered for agent \"\(id)\"."
+            case .missingCard: "A card agent's token must name its card."
             case .persistenceFailed(let msg): "Couldn't persist scoped token registry: \(msg)"
             }
         }
@@ -149,6 +151,7 @@ final class ScopedTokenStore: @unchecked Sendable {
     ) throws -> URL {
         guard CLIModelCatalog.isValidAgentID(agentID) else { throw StoreError.invalidAgentID(agentID) }
         guard role != .interactive else { throw StoreError.persistenceFailed("Scoped tokens cannot have role interactive.") }
+        guard role != .card || cardID != nil else { throw StoreError.missingCard }
         let rawToken = SecureFileIO.randomHex(byteCount: 16)
         let hash = Self.sha256Hex(rawToken)
         let tokenURL = tokenFileURL(for: agentID)
