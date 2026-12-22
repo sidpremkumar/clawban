@@ -12,7 +12,7 @@ use clawban_domain::agent_runtime::{
     RexCli, RuntimeError, RuntimeKind, StartIn, StartRequest, Started,
 };
 use clawban_domain::board::Board;
-use clawban_domain::board::workspace::{RexCliChoice, ThreadModel};
+use clawban_domain::board::workspace::{OptionSelection, RexCliChoice, ThreadModel};
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
 use clawban_domain::card::session::{Workspace as WorksIn, uses_worktree};
 use clawban_domain::card::{Card, title};
@@ -49,8 +49,8 @@ pub struct StartOptions {
     /// Takes the place of the prompt made from the card.
     pub prompt: Option<String>,
     pub model: Option<ThreadModel>,
-    /// Set on the model of a thread in T3, by id: `("effort", "high")`.
-    pub options: Vec<(String, String)>,
+    /// Set on the model of a thread in T3, such as how hard it thinks.
+    pub options: Vec<OptionSelection>,
     pub rex: Option<RexCliChoice>,
     /// Start even though the card's agent is still at work.
     pub replaces_running: bool,

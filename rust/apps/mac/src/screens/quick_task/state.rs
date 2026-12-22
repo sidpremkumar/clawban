@@ -4,10 +4,11 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use clawban_domain::agent_runtime::{RexCli, RuntimeKind};
-use clawban_domain::board::workspace::{RexWorkspace, T3Project, T3Workspace, ThreadModel};
+use clawban_domain::board::workspace::{RexWorkspace, T3Project, T3Workspace};
 use clawban_domain::card::session::title_from;
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::search::agents::PastedReference;
+use clawban_engine::monitor::start::StartOptions;
 use clawban_integrations::rex::models::is_valid_model;
 use clawban_integrations::t3::models::{ModelSelection, Provider};
 use clawban_integrations::t3::skills::Skill;
@@ -157,23 +158,22 @@ impl NewSession {
         self.model.as_ref().or(self.default_model.as_ref())
     }
 
-    /// The model picked for this session, for the start; T3's own default otherwise.
-    pub fn picked_model(&self) -> Option<ThreadModel> {
+    /// The model picked for this session with its options, for the start; T3's own default otherwise.
+    pub fn picked_model(&self) -> Option<&ModelSelection> {
         let is_t3 = self.runtime == RuntimeKind::T3;
-        self.model
-            .as_ref()
-            .filter(|_| is_t3)
-            .map(|m| m.model.clone())
+        self.model.as_ref().filter(|_| is_t3)
     }
 
-    /// What is set on that model, such as its reasoning level.
-    pub fn picked_options(&self) -> Vec<(String, String)> {
-        let is_t3 = self.runtime == RuntimeKind::T3;
-        let picked = self.model.iter().filter(|_| is_t3);
-        let options = picked.flat_map(|model| &model.options);
-        options
-            .map(|option| (option.id.clone(), option.value.cli_value().to_owned()))
-            .collect()
+    /// How its agent starts.
+    pub fn start_options(&self) -> StartOptions {
+        let picked = self.picked_model().cloned();
+        let (model, options) = picked.map(|m| (m.model, m.options)).unzip();
+        StartOptions {
+            worktree: Some(self.worktree),
+            model,
+            options: options.unwrap_or_default(),
+            ..StartOptions::default()
+        }
     }
 
     pub fn folder(&self) -> Option<&str> {

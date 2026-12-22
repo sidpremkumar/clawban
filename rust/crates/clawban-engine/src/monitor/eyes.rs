@@ -57,6 +57,11 @@ pub trait Eyes: Send + Sync {
         together(agents, |agent| self.look(agent))
     }
 
+    /// Whether T3 may have written anything since the last call. In doubt it did. One cheap question for all threads.
+    fn has_t3_news(&self) -> bool {
+        true
+    }
+
     /// The latest run of each thread that has one: a cheap way to tell that something changed.
     fn latest_runs(&self, threads: &[ThreadId]) -> HashMap<ThreadId, RunSignature>;
 

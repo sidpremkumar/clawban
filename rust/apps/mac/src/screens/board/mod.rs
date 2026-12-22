@@ -7,7 +7,7 @@ mod columns;
 #[cfg(test)]
 mod desk_tests;
 mod events;
-mod face;
+pub mod face;
 #[cfg(test)]
 mod goldens;
 mod header_drag;

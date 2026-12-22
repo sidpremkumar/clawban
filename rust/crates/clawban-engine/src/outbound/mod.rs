@@ -13,14 +13,19 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use clawban_domain::agent_runtime::{RuntimeError, SendRequest, StartRequest, Started};
 use clawban_domain::board::Board;
+use clawban_domain::board::column::LinearState;
 use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::CoordinatorThread;
-use clawban_domain::ids::{BoardId, CardId, ThreadId, TranscriptItemId};
+use clawban_domain::ids::{
+    BoardId, CardId, LinearIssueId, LinearMilestoneId, LinearProjectId, LinearStateId, ThreadId,
+    TranscriptItemId,
+};
+use clawban_domain::mission::linear::RemoteMilestone;
 use clawban_domain::time::{Span, Timestamp};
 use clawban_integrations::github::labels::LabelError;
-use clawban_integrations::linear::sync::Executed;
-use clawban_integrations::linear::sync::Plan;
+use clawban_integrations::linear::sync::{Executed, Plan};
+use clawban_integrations::linear::{LinearApi, LinearError};
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::runtime::RemoveWorktree;
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
@@ -109,6 +114,37 @@ pub trait Hands: Send + Sync {
     fn add_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError>;
     /// Makes a sync's changes in Linear.
     fn write_linear(&self, plan: &Plan) -> Result<Executed, PortError>;
+    fn save_milestone(&self, write: &MilestoneWrite) -> Result<RemoteMilestone, LinearError>;
+    fn move_issue(&self, issue: &LinearIssueId, to: &LinearStateId) -> Result<(), LinearError>;
+}
+
+/// A mission's milestone as Linear should have it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MilestoneWrite {
+    pub to: MilestonePlace,
+    pub name: String,
+    pub goal: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MilestonePlace {
+    /// There is none yet.
+    NewIn(LinearProjectId),
+    There(LinearMilestoneId),
+}
+
+impl MilestoneWrite {
+    pub(crate) fn run(&self, linear: &dyn LinearApi) -> Result<RemoteMilestone, LinearError> {
+        let goal = self.goal.as_str();
+        match &self.to {
+            MilestonePlace::NewIn(project) => {
+                let goal = Some(goal).filter(|goal| !goal.is_empty());
+                linear.create_milestone(project, &self.name, goal)
+            }
+            // An empty goal clears the description.
+            MilestonePlace::There(id) => linear.update_milestone(id, &self.name, Some(goal)),
+        }
+    }
 }
 
 /// Something done, or not done, to the outside world.
@@ -155,6 +191,12 @@ pub enum Act {
     },
     /// How many changes a sync has for Linear.
     WriteLinear(usize),
+    /// Makes the milestone, or changes the one there is.
+    SaveMilestone(String),
+    MoveIssue {
+        issue: String,
+        state: String,
+    },
 }
 
 impl fmt::Display for Act {
@@ -179,6 +221,8 @@ impl fmt::Display for Act {
                 write!(f, "label {pull} with {}", labels.join(", "))
             }
             Self::WriteLinear(count) => write!(f, "make {count} changes in Linear"),
+            Self::SaveMilestone(name) => write!(f, "save the Linear milestone {name}"),
+            Self::MoveIssue { issue, state } => write!(f, "move {issue} to {state} in Linear"),
         }
     }
 }
@@ -488,6 +532,20 @@ impl Outbound {
     pub fn write_linear(&self, plan: &Plan) -> Acted<Executed, PortError> {
         let pushes = plan.ops.iter().filter(|op| op.is_push()).count();
         self.act(Act::WriteLinear(pushes), |hands| hands.write_linear(plan))
+    }
+
+    pub fn save_milestone(&self, write: &MilestoneWrite) -> Acted<RemoteMilestone, LinearError> {
+        self.act(Act::SaveMilestone(write.name.clone()), |hands| {
+            hands.save_milestone(write)
+        })
+    }
+
+    pub fn move_issue(&self, issue: &LinearIssueId, to: &LinearState) -> Acted<(), LinearError> {
+        let act = Act::MoveIssue {
+            issue: issue.to_string(),
+            state: to.name.clone(),
+        };
+        self.act(act, |hands| hands.move_issue(issue, &to.id))
     }
 }
 

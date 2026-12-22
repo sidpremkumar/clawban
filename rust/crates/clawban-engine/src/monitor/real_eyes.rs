@@ -23,6 +23,7 @@ use clawban_integrations::t3::db::Database;
 use clawban_integrations::t3::db::messages::UserMessage;
 use clawban_integrations::t3::db::runs::RunSignature;
 use clawban_integrations::t3::db::turn_items::TurnItemReader;
+use clawban_integrations::t3::db::{ChangeStamp, Reading};
 use clawban_integrations::t3::server::TokenStore;
 use clawban_integrations::t3::transcript::ThreadItem;
 
@@ -53,6 +54,8 @@ pub struct RealEyesParts {
 pub struct RealEyes {
     parts: RealEyesParts,
     repos: Mutex<HashMap<String, (Option<RepoId>, Timestamp)>>,
+    /// T3's database as it was the last time anybody asked for news.
+    stamp: Mutex<Option<ChangeStamp>>,
 }
 
 impl RealEyes {
@@ -60,6 +63,7 @@ impl RealEyes {
         Self {
             parts,
             repos: Mutex::default(),
+            stamp: Mutex::default(),
         }
     }
 
@@ -129,6 +133,17 @@ impl Eyes for RealEyes {
             })
         };
         together(agents, look)
+    }
+
+    fn has_t3_news(&self) -> bool {
+        let mut stamp = self.stamp.lock().unwrap_or_else(PoisonError::into_inner);
+        match self.parts.database.changed_since(*stamp) {
+            Reading::Unchanged => false,
+            Reading::Changed(now) => {
+                *stamp = now;
+                true
+            }
+        }
     }
 
     fn latest_runs(&self, threads: &[ThreadId]) -> HashMap<ThreadId, RunSignature> {

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use clawban_domain::board::workspace::ThreadModel;
+use clawban_domain::board::workspace::{OptionSelection, OptionValue, ThreadModel};
 use clawban_domain::card::agent::RequestKind;
 use clawban_domain::ids::BoardId;
 use clawban_domain::secrets::Redacted;
@@ -231,21 +231,25 @@ fn a_new_thread_without_a_model_gets_the_projects() {
 }
 
 #[test]
-fn a_chosen_reasoning_level_reaches_t3() {
+fn a_chosen_reasoning_level_or_switch_reaches_t3() {
     let home = SampleHome::build(Layout::Current).unwrap();
     let t3 = setup(home.paths(), |_| json!({"threadId": "new"}));
-    let args = |model: Option<ThreadModel>, level: &str| {
+    let args = |model: Option<ThreadModel>, id: &str, value: OptionValue| {
         let mut request = start(false, model);
         if let StartIn::T3 { options, .. } = &mut request.start_in {
-            options.push(("effort".to_owned(), level.to_owned()));
+            options.push(OptionSelection {
+                id: id.to_owned(),
+                value,
+            });
         }
         t3.runtime.start(&request).unwrap();
         let args = t3.runner.calls().pop().unwrap().args;
         let args: Vec<_> = args.iter().map(|arg| arg.to_string_lossy()).collect();
         args.join(" ")
     };
+    let level = |level: &str| OptionValue::Choice(level.to_owned());
     assert_eq!(
-        args(None, "low"),
+        args(None, "effort", level("low")),
         "thread start --json --provider claudeAgent --model claude-opus-5-5 --option effort=low project-trailhead -",
         "in place of the project's own level"
     );
@@ -254,9 +258,29 @@ fn a_chosen_reasoning_level_reaches_t3() {
         model: "gpt-x".to_owned(),
     };
     assert_eq!(
-        args(Some(codex), "high"),
+        args(Some(codex), "effort", level("high")),
         "thread start --json --provider codex --model gpt-x --option effort=high project-trailhead -"
     );
+    let haiku = ThreadModel {
+        provider: "claudeAgent".to_owned(),
+        model: "claude-haiku-4-5".to_owned(),
+    };
+    for (on, says) in [(true, "true"), (false, "false")] {
+        let thinking = [OptionSelection {
+            id: "thinking".to_owned(),
+            value: OptionValue::Switch(on),
+        }];
+        let project = ProjectId::from("project-trailhead");
+        let selection = t3.runtime.selection(&project, Some(&haiku), &thinking);
+        assert_eq!(selection.options, thinking, "still a switch, not a choice");
+        assert_eq!(
+            args(Some(haiku.clone()), "thinking", OptionValue::Switch(on)),
+            format!(
+                "thread start --json --provider claudeAgent --model claude-haiku-4-5 --option thinking={says} \
+                 project-trailhead -"
+            )
+        );
+    }
 }
 
 #[test]

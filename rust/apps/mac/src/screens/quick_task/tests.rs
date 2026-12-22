@@ -169,7 +169,7 @@ fn the_model_and_how_hard_it_thinks_are_picked_from_menus() {
     rig.click("pick-model-1");
     settle(&mut rig);
     let picked = sheet(&rig).picked_model().unwrap();
-    assert_eq!(picked.model, "claude-sonnet-5-5");
+    assert_eq!(picked.model.model, "claude-sonnet-5-5");
     assert!(sheet(&rig).open.is_none());
 
     rig.click("pick-reasoning-button");
@@ -180,15 +180,16 @@ fn the_model_and_how_hard_it_thinks_are_picked_from_menus() {
     assert_eq!(options.len(), 1);
     assert_eq!(options[0].id, "effort");
     assert_eq!(options[0].value, OptionValue::Choice("low".to_owned()));
-    let told = [("effort".to_owned(), "low".to_owned())];
-    assert_eq!(sheet(&rig).picked_options(), told, "the start is told");
+    let start = sheet(&rig).start_options();
+    assert_eq!(start.model.unwrap().model, "claude-sonnet-5-5");
+    assert_eq!(&start.options, options, "the agent starts with them");
 
     // Its first line goes back to the default.
     rig.click("pick-model-button");
     settle(&mut rig);
     rig.click("pick-model-0");
     assert!(sheet(&rig).picked_model().is_none());
-    assert!(sheet(&rig).picked_options().is_empty());
+    assert!(sheet(&rig).start_options().options.is_empty());
 }
 
 #[test]

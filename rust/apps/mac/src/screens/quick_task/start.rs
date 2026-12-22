@@ -8,7 +8,6 @@ use clawban_engine::command::{
     BoardCommand, BoardField, CardCommand, CardField, Made, QuickTask, SessionCommand,
     SessionOptions, WorksIn,
 };
-use clawban_engine::monitor::start::StartOptions;
 use clawban_engine::services::Desk;
 use rune::Tx;
 
@@ -64,12 +63,7 @@ impl AppState {
             RuntimeKind::T3 => "T3 Code",
             RuntimeKind::Rex => "Rex",
         };
-        let options = StartOptions {
-            worktree: Some(new.worktree),
-            model: new.picked_model(),
-            options: new.picked_options(),
-            ..StartOptions::default()
-        };
+        let options = new.start_options();
         let task = QuickTask {
             board,
             prompt: new.prompt(),
