@@ -2,17 +2,17 @@
 
 use clawban_domain::board::column::ColumnRole;
 use clawban_domain::color::HexColor;
-use clawban_kit::theme::{Palette, ThemeColor};
+use clawban_kit::theme::ThemeColor;
 use clawban_kit::tokens::radius;
 use clawban_kit::ui::{
     Button, ColorChoice, ColorPickerState, Field, PopoverTrigger, icons, popover,
     status_color_picker, status_dot,
 };
-use clawban_store::settings::{Appearance, RoleKey};
 use rune::{El, Tx, el, row};
 
 use super::draft::{ColumnDraft, Kind};
-use super::{Sheet, drawn, state};
+use super::{Sheet, state};
+use crate::screens::board::columns::Colors;
 use crate::screens::settings::form;
 use crate::shell::state::AppState;
 use crate::shell::views;
@@ -22,51 +22,6 @@ use crate::shell::views;
 pub(super) struct OpenColor {
     column: Option<usize>,
     picker: ColorPickerState,
-}
-
-/// The theme's own colour for a kind of column. Never amber, orange or red: those mean "you're needed".
-pub fn role_color(p: &Palette, role: ColumnRole) -> ThemeColor {
-    match role {
-        ColumnRole::Triage => p.cyan,
-        ColumnRole::Backlog => p.ink().with_alpha(0.35),
-        ColumnRole::Todo => p.ink().with_alpha(0.55),
-        ColumnRole::InProgress => p.purple,
-        ColumnRole::Review => p.blue,
-        ColumnRole::Done => p.green,
-        ColumnRole::Canceled => p.ink().with_alpha(0.3),
-    }
-}
-
-/// A column's colour, the one it has without its own, and where that comes from.
-struct Colors {
-    shown: ThemeColor,
-    fallback: ThemeColor,
-    subtitle: String,
-    reset: &'static str,
-}
-
-impl Colors {
-    fn of(p: &Palette, look: &Appearance, column: &ColumnDraft) -> Self {
-        let synced = column.synced().filter(|_| look.sync_linear_status_colors);
-        let own = look.role_colors.get(&RoleKey(column.role)).copied();
-        let fallback = synced.or(own).map_or(role_color(p, column.role), drawn);
-        let subtitle = match (column.custom, synced) {
-            (Some(_), Some(linear)) => format!("Custom (Linear: {linear})"),
-            (Some(_), None) => "Custom color".to_owned(),
-            (None, Some(linear)) => format!("Synced from Linear ({linear})"),
-            (None, None) => format!("Default {} color", column.role.label()),
-        };
-        Self {
-            shown: column.custom.map_or(fallback, drawn),
-            fallback,
-            subtitle,
-            reset: if synced.is_some() {
-                "Reset to Linear color"
-            } else {
-                "Reset to default"
-            },
-        }
-    }
 }
 
 pub(super) fn card(sheet: &Sheet<'_>, layer: &mut Vec<El>) -> Option<El> {
@@ -198,7 +153,7 @@ fn dot(sheet: &Sheet<'_>, column: &ColumnDraft, called: &str, layer: &mut Vec<El
     let theme = sheet.theme;
     let key = column.key;
     let look = &sheet.app.settings().appearance;
-    let colors = Colors::of(&theme.p, look, column);
+    let colors = Colors::of(column.role, (column.custom, column.synced()), look, theme);
     let open = &sheet.state.color;
     let shown = colors.shown;
     let face = el()
@@ -232,7 +187,7 @@ fn dot(sheet: &Sheet<'_>, column: &ColumnDraft, called: &str, layer: &mut Vec<El
             title: called,
             subtitle: Some(&colors.subtitle),
             color: colors.shown,
-            custom: column.custom.map(drawn),
+            custom: colors.custom,
             fallback: colors.fallback,
             reset_label: colors.reset,
         };

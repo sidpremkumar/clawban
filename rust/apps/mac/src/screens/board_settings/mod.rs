@@ -16,7 +16,7 @@ mod worktrees;
 use clawban_domain::board::{Board, LinearLink};
 use clawban_domain::ids::BoardId;
 use clawban_integrations::linear::model::{Project, Team};
-use clawban_kit::theme::{Theme, ThemeColor};
+use clawban_kit::theme::Theme;
 use clawban_kit::ui::{Button, SheetChrome, icons};
 use rune::{Cx, El, Image, ImageCache, Tx, col};
 
@@ -381,10 +381,4 @@ fn open_settings(key: &str) -> Button {
 /// Ends a group within a card.
 fn divider(theme: &Theme) -> El {
     clawban_kit::ui::rule(theme)
-}
-
-/// A colour of the domain's as the kit draws it.
-fn drawn(color: clawban_domain::color::HexColor) -> ThemeColor {
-    let [r, g, b] = color.rgb.map(|part| f64::from(part) / 255.0);
-    ThemeColor::rgb(r, g, b)
 }

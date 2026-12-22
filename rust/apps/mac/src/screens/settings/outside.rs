@@ -25,7 +25,7 @@ use clawban_store::paths::DataRoot;
 use clawban_store::secrets::SecretFile;
 
 use super::fixtures;
-use crate::shell::state::{AppState, Phase};
+use crate::shell::state::AppState;
 
 /// Why there is no answer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,14 +65,6 @@ pub enum Outside {
     },
 }
 
-/// Whether the app acts on the world, going by the services as they run.
-pub fn is_live(app: &AppState) -> bool {
-    match &app.phase {
-        Phase::Ready(session) => session.services.as_ref().is_some_and(|s| s.is_live()),
-        _ => false,
-    }
-}
-
 impl Outside {
     pub fn of(app: &AppState) -> Self {
         if app.place.is_demo() {
@@ -80,7 +72,7 @@ impl Outside {
         }
         Self::Mac {
             root: app.place.root.clone(),
-            live: is_live(app),
+            live: app.is_live(),
             clock: Arc::clone(&app.place.clock),
         }
     }

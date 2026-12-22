@@ -13,9 +13,10 @@ use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::{Button, Field, PopoverTrigger, icons, popover, status_dot};
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, icon, row};
 
-use super::{Settings, Sheet, drawn, saved, state};
+use super::{Settings, Sheet, saved, state};
+use crate::screens::board::columns::drawn;
 use crate::screens::settings::form;
-use crate::screens::settings::outside::{Outside, Refused, is_live};
+use crate::screens::settings::outside::{Outside, Refused};
 use crate::screens::settings::repos::NoLabels;
 use crate::shell::state::AppState;
 use crate::shell::views;
@@ -279,7 +280,7 @@ fn label_existing(app: &mut AppState, tx: &mut Tx) {
     let labels = &mut state(app).labels;
     labels.report = None;
     labels.refused = None;
-    let Some(desk) = desk.filter(|_| is_live(app)) else {
+    let Some(desk) = desk.filter(|_| app.is_live()) else {
         let names = names.join(", ");
         let would_have = format!("add {names} to the board's open pull requests");
         state(app).labels.refused = Some(Refused::dry_run(would_have));

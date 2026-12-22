@@ -8,7 +8,7 @@ use clawban_domain::ids::{AgentId, RexBlockId, RexSessionId};
 use clawban_engine::command::{RexSession, SessionCommand, SessionOptions, SettingsCommand};
 use clawban_engine::query::View;
 use clawban_integrations::rex::cli_name;
-use clawban_integrations::rex::import::Pane;
+use clawban_integrations::rex::import::{Pane, board_with};
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::{
@@ -91,22 +91,16 @@ impl Panes {
     }
 }
 
-/// The panes that are on a board already, as a card's agent or a coordinator, with the board's name.
-fn taken(view: &View) -> BTreeMap<PaneId, String> {
-    let of = |rex: &RexAgentRef| (rex.session_id.clone(), rex.block_id.clone());
-    let coordinators = view.boards().into_iter().flat_map(|board| {
-        let captain = board.captain.as_ref().map(|c| &c.thread);
-        let minion = board.minion.as_ref().map(|m| &m.thread);
-        let threads = captain.into_iter().chain(minion);
-        threads.filter_map(move |t| Some((of(t.rex.as_ref()?), board.name.clone())))
+/// Those of the panes that are on a board already, as a card's agent or a coordinator, with the board's name.
+fn taken(view: &View, panes: &[&Pane]) -> BTreeMap<PaneId, String> {
+    let boards = view.boards();
+    let cards: Vec<_> = view.all_cards().iter().collect();
+    let on_a_board = panes.iter().filter_map(|pane| {
+        let (boards, cards) = (boards.iter().copied(), cards.iter().copied());
+        let board = board_with(&pane.session, &pane.block, boards, cards)?;
+        Some((id(pane), board.name.clone()))
     });
-    let on_cards = view.all_cards().iter().filter_map(|card| {
-        let rex = card.agent.as_ref()?.rex.as_ref()?;
-        let board = view.board(card.board_id)?;
-        Some((of(rex), board.name.clone()))
-    });
-    // A card's board is the one to name.
-    coordinators.chain(on_cards).collect()
+    on_a_board.collect()
 }
 
 fn step(app: &mut AppState, step: isize, tx: &mut Tx) {
@@ -141,7 +135,7 @@ fn enable(app: &mut AppState, tx: &mut Tx) {
 fn import(app: &mut AppState, pane: Pane, tx: &mut Tx) {
     if app
         .view()
-        .is_none_or(|view| taken(&view).contains_key(&id(&pane)))
+        .is_none_or(|view| !taken(&view, &[&pane]).is_empty())
     {
         return;
     }
@@ -188,7 +182,9 @@ fn row_key((session, block): &PaneId) -> String {
 pub fn view(app: &AppState, theme: &Theme, panes: &Panes, board: Option<&Board>) -> El {
     let shown = panes.shown();
     let current = panes.current(&shown);
-    let taken = app.view().map_or_else(BTreeMap::new, |view| taken(&view));
+    let taken = app
+        .view()
+        .map_or_else(BTreeMap::new, |view| taken(&view, &shown));
     let is_free = current.is_some_and(|at| !taken.contains_key(&id(shown[at])));
     let primary = Button::primary("Import Pane")
         .key("import")

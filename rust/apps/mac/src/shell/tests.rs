@@ -9,7 +9,7 @@ use clawban_domain::agent_runtime::{RuntimeKind, SettleRequest};
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
 use clawban_domain::ids::{CardId, MissionId, ThreadId};
-use clawban_engine::command::{BoardCommand, PanelEdit, UiCommand};
+use clawban_engine::command::{BoardCommand, PanelEdit, SettingsCommand, UiCommand};
 use clawban_engine::outbound::live::ShippedApp;
 use clawban_engine::ports::Openable;
 use clawban_store::lock::LockError;
@@ -244,6 +244,29 @@ fn menu_items_open_their_screens() {
     assert_eq!(rig.app().main_route(), Some(Route::Diagnostics));
     choose(&mut rig, "Toggle Sidebar");
     assert!(!rig.app().sidebar_shown);
+}
+
+#[test]
+fn a_session_is_imported_from_where_the_board_runs_its_agents() {
+    let mut rig = Rig::new();
+    let mut rex = rig.app().settings().rex.clone();
+    rex.enabled = true;
+    rig.update(move |app, tx| {
+        app.apply(SettingsCommand::Rex(Box::new(rex)), tx);
+    });
+    // Trailhead has a T3 project; Chores has nothing yet, so its first session runs in Rex.
+    let sources = [
+        ("Trailhead", ImportSource::T3),
+        ("Chores", ImportSource::Rex),
+    ];
+    for (board, source) in sources {
+        rig.run(Command::OpenBoard(rig.board(board)));
+        choose(&mut rig, "Import Agent Session…");
+        let sheet = rig.app().sheet.clone().unwrap();
+        let column = None;
+        assert_eq!(sheet.about, About::Import { source, column }, "{board}");
+        rig.click("close-sheet");
+    }
 }
 
 #[test]

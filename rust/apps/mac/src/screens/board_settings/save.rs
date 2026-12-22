@@ -1,6 +1,8 @@
 //! Saving the sheet: a board changed as one step, or a new one made and then filled in. Off the UI thread, as a picture
 //! is a file and a new board may ask Linear first.
 
+use std::convert::Infallible;
+
 use clawban_domain::ids::BoardId;
 use clawban_engine::command::{
     BoardCommand, BoardDraft, BoardField, ColumnsDraft, Command, DueTodayPlan, Made, PanelEdit,
@@ -8,14 +10,17 @@ use clawban_engine::command::{
 };
 use clawban_engine::crew::{CrewError, start_captain, start_captain_with_minion};
 use clawban_engine::engine::Engine;
+use clawban_engine::outbound::Answer;
+use clawban_engine::services::Desk;
 use clawban_integrations::linear::due_today;
-use clawban_kit::ui::{DryRunNotice, Toast, ToastTone};
+use clawban_kit::ui::{Toast, ToastTone};
 use clawban_store::settings::ui_state::PanelTab;
 use rune::Tx;
 
 use super::draft::{Draft, Kind};
 use super::state;
-use crate::screens::settings::outside::{Outside, Refused, is_live};
+use crate::screens::bridge::act::Sent;
+use crate::screens::settings::outside::{Outside, Refused};
 use crate::shell::route::Over;
 use crate::shell::state::AppState;
 
@@ -145,37 +150,47 @@ fn finish(
     app.settle(tx);
 }
 
+/// Why the captain and why the minion didn't start.
+type Failures = (Option<CrewError>, Option<CrewError>);
+
 /// Starts the new board's crew, after the sheet is gone.
 fn start_crew(app: &mut AppState, crew: Crew, board: BoardId, tx: &mut Tx) {
     let Some(engine) = app.engine().cloned() else {
         return;
     };
-    let Some(desk) = engine.services().filter(|_| is_live(app)) else {
-        let would_have = match crew {
-            Crew::CaptainAndMinion => "start a captain and a minion on the new board",
-            _ => "start a captain on the new board",
-        };
-        app.show_toast(DryRunNotice::new(would_have).toast(), tx);
-        return;
+    let has_minion = crew == Crew::CaptainAndMinion;
+    let would_have = if has_minion {
+        "start a captain and a minion on the new board"
+    } else {
+        "start a captain on the new board"
     };
-    if crew == Crew::CaptainAndMinion {
+    if has_minion && app.is_live() {
         let edit = PanelEdit::OpenOn(PanelTab::Chat);
         app.apply(UiCommand::Panel { board, edit }, tx);
     }
-    app.in_background(
-        move || match crew {
-            Crew::CaptainAndMinion => start_captain_with_minion(&engine, &desk.tools.out, board),
-            _ => (start_captain(&engine, &desk.tools.out, board), None),
-        },
-        |app, (captain, minion), tx| {
-            let trouble = captain_trouble(captain.err().as_ref(), minion.as_ref());
-            if let Some((title, why)) = trouble {
-                app.show_toast(Toast::new(ToastTone::Warning, title).detail(why), tx);
-            }
-            app.settle(tx);
-        },
-        tx,
-    );
+    let start = move |desk: &Desk| {
+        let out = &desk.tools.out;
+        let (captain, minion) = if has_minion {
+            start_captain_with_minion(&engine, out, board)
+        } else {
+            (start_captain(&engine, out, board), None)
+        };
+        Ok::<_, Infallible>(match captain {
+            Ok(Answer::DryRun) => Answer::DryRun,
+            // Who didn't start is told apart below.
+            Ok(Answer::Done(_)) => Answer::Done((None, minion)),
+            Err(why) => Answer::Done((Some(why), minion)),
+        })
+    };
+    let done = |app: &mut AppState, started: Sent<Failures>, tx: &mut Tx| {
+        if let Sent::Done((captain, minion)) = started
+            && let Some((title, why)) = captain_trouble(captain.as_ref(), minion.as_ref())
+        {
+            app.show_toast(Toast::new(ToastTone::Warning, title).detail(why), tx);
+        }
+        app.settle(tx);
+    };
+    app.act_outside(would_have, start, done, tx);
 }
 
 pub(super) fn captain_trouble(

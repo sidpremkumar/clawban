@@ -1,5 +1,6 @@
 //! What each command does. The shell answers what is about the window and the sidebar; the rest goes to the screens.
 
+use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::board::review::ReviewPreset;
 use clawban_domain::ids::{BoardId, CardId, SectionId};
@@ -61,7 +62,7 @@ impl AppState {
             }
             Command::NewTask if self.selected.is_none() => self.act(Command::NewBoard, tx),
             Command::NewTask => self.on_board(Route::QuickTask),
-            Command::ImportSession => self.import(ImportSource::T3, tx),
+            Command::ImportSession => self.import(self.session_source(), tx),
             Command::ImportLinearIssue => self.import(ImportSource::Linear, tx),
             Command::Back => self.step(true, tx),
             Command::Forward => self.step(false, tx),
@@ -130,6 +131,16 @@ impl AppState {
 
     fn open_sheet(&mut self, route: Route, about: About) {
         self.sheet = Some(Sheet { route, about });
+    }
+
+    /// Where the sessions of the board on show run, which is where one to import is looked for.
+    fn session_source(&self) -> ImportSource {
+        let view = self.view();
+        let board = view.as_ref().and_then(|view| self.board(view));
+        match self.engine().map(|e| e.runtimes().interactive(board)) {
+            Some(RuntimeKind::Rex) => ImportSource::Rex,
+            Some(RuntimeKind::T3) | None => ImportSource::T3,
+        }
     }
 
     fn import(&mut self, source: ImportSource, tx: &mut Tx) {
