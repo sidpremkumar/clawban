@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use clawban_domain::chat::transcript::ItemKind;
-use clawban_domain::ids::{CanvasId, TranscriptItemId};
+use clawban_domain::ids::{BoardId, CanvasId, TranscriptItemId};
 use clawban_integrations::t3::command::RunId;
 use clawban_integrations::t3::models::ModelSelection;
 use clawban_integrations::t3::transcript::RunState;
@@ -15,6 +15,7 @@ use clawban_kit::ui::DryRunNotice;
 
 use super::recovery::Notice;
 use super::source::{Batch, Facts, Lines, Read};
+use super::subject::Who;
 use super::thread::{Rows, Thread};
 use super::window::{Following, Sample, Window, pin};
 use crate::screens::bridge::requests;
@@ -101,6 +102,8 @@ pub enum Scrolled {
 
 #[derive(Default)]
 pub struct Chat {
+    /// Whose it is, once it was on show or was handed a message.
+    pub of: Option<(BoardId, Who)>,
     pub status: Status,
     pub thread: Thread,
     rows: Rows,

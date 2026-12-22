@@ -3,7 +3,7 @@
 mod config;
 mod lab;
 mod leaving_beta;
-mod waiting;
+pub mod waiting;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

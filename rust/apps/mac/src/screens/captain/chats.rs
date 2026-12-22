@@ -14,6 +14,7 @@ use clawban_engine::engine::Engine;
 use clawban_engine::events::Change;
 use clawban_engine::outbound::{Asker, ThreadAct};
 use clawban_engine::ports::Lookups;
+use clawban_engine::query::View;
 use clawban_engine::services::Desk;
 use clawban_integrations::t3::db::queue::Push;
 use clawban_integrations::t3::models::Provider;
@@ -158,9 +159,18 @@ impl Default for Chats {
 }
 
 impl Chats {
-    /// Whether a message waits in any of them, on show or not.
-    pub fn has_draft(&self) -> bool {
-        self.chats.values().any(Chat::can_send)
+    /// Whether a message waits in any of them, on show or not. One that is known to be to someone who isn't there any more
+    /// doesn't count, as nobody can go back to it.
+    pub fn has_draft(&self, view: &View) -> bool {
+        // A new session has the seat a little before it is handed the message.
+        let is_replaced = |of: &(BoardId, Who)| {
+            let swap = self.pressure.swaps.get(of);
+            self.starts.is_starting(of.0, &of.1) || swap.is_some_and(|swap| swap.is_running)
+        };
+        self.chats.iter().any(|(thread, chat)| {
+            let is_there = |of| is_replaced(of) || subject::is_thread_of(view, of, thread);
+            chat.can_send() && chat.of.as_ref().is_none_or(is_there)
+        })
     }
 
     pub fn get(&self, thread: &ThreadId) -> Option<&Chat> {
@@ -180,11 +190,13 @@ impl Chats {
         }
         let (text, files) = (from.draft.markdown(), std::mem::take(&mut from.files));
         let attachments = std::mem::take(&mut from.attachments);
+        let of = from.of.clone();
         from.draft.set("");
         let to = self.chat(new);
         if !to.can_send() {
             to.draft.set(&text);
             (to.files, to.attachments) = (files, attachments);
+            to.of = to.of.take().or(of);
         }
     }
 
@@ -333,6 +345,7 @@ impl AppState {
         chats.open.push((subject.clone(), follower));
         chats.shown = Some(subject.clone());
         let chat = chats.chat(&thread);
+        chat.of = Some((board, subject.who.clone()));
         chat.enter();
         if let Some((index, canvases)) = around {
             chat.relink(index, canvases);
