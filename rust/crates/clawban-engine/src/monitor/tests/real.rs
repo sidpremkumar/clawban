@@ -36,7 +36,7 @@ use crate::monitor::real_eyes::{RealEyes, RealEyesParts};
 use crate::monitor::{Monitor, Reach};
 use crate::notify::Tools;
 use crate::outbound::Outbound;
-use crate::outbox::{Mail, Outbox};
+use crate::outbox::Mail;
 use crate::testing::{Rig, T0, agent, pane};
 use crate::tokens::Tokens;
 
@@ -167,6 +167,7 @@ impl World {
         let eyes = RealEyes::new(RealEyesParts {
             runtimes: Arc::new(move || runtimes.clone()),
             database,
+            attachments: rig.root().path().join("attachments"),
             tokens,
             telemetry: telemetry.clone(),
             rex: Arc::new(move || rex_is_on.then(|| rex.clone())),
@@ -176,7 +177,7 @@ impl World {
             clock: clock.clone(),
         });
         let out = Outbound::dry_run(clock);
-        let mail = Arc::new(Mail::new(Outbox::default(), T0));
+        let mail = Arc::new(Mail::new(T0));
         let monitor = Monitor::new(Tools::new(rig.engine.clone(), out, mail, Arc::new(eyes)));
         Self {
             rig,

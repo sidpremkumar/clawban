@@ -92,10 +92,11 @@ impl MailState {
 pub struct Mail(Mutex<MailState>);
 
 impl Mail {
-    /// `now` is when the log of events begins.
-    pub fn new(outbox: Outbox, now: Timestamp) -> Self {
+    /// Nothing waits yet: what an earlier run left is read by the [`Dispatcher`](super::Dispatcher). `now` is when the
+    /// log of events begins.
+    pub fn new(now: Timestamp) -> Self {
         Self(Mutex::new(MailState {
-            outbox,
+            outbox: Outbox::default(),
             replies: Replies::default(),
             log: EventLog::new(now),
         }))

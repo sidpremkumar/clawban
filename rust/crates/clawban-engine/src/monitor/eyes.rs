@@ -5,10 +5,12 @@ use std::collections::{HashMap, HashSet};
 
 use clawban_domain::agent_runtime::RuntimeError;
 use clawban_domain::card::agent::CardAgent;
+use clawban_domain::chat::transcript::Item;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::ThreadId;
 use clawban_domain::inbox::review::LatestRun;
 use clawban_domain::pr::{PrDetails, PullRequestRef};
+use clawban_domain::time::Timestamp;
 use clawban_integrations::github::cache::Refreshed;
 use clawban_integrations::t3::db::messages::UserMessage;
 use clawban_integrations::t3::db::runs::RunSignature;
@@ -36,6 +38,14 @@ pub(super) fn together(
     })
 }
 
+/// One of the last things in a thread.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recent {
+    pub item: Item,
+    /// When it last changed.
+    pub at: Option<Timestamp>,
+}
+
 /// Every call blocks.
 pub trait Eyes: Send + Sync {
     /// How an agent is doing.
@@ -61,8 +71,17 @@ pub trait Eyes: Send + Sync {
     /// How a coordinator's latest run stands. `None` when that can't be told.
     fn latest_run(&self, coordinator: &CoordinatorThread) -> Option<LatestRun>;
 
+    /// The titles of those of `threads` T3 knows.
+    fn titles(&self, threads: &[ThreadId]) -> HashMap<ThreadId, String>;
+
+    /// The newest items of a thread in T3, oldest first. None when it can't be read.
+    fn recent(&self, thread: &ThreadId) -> Vec<Recent>;
+
     /// Clawban has what it takes to change threads in T3.
     fn is_connected_to_t3(&self) -> bool;
+
+    /// Whether a folder is in a git repo. One that can't be asked about isn't.
+    fn is_repo(&self, folder: &str) -> bool;
 
     /// Reads the pull requests whose time has come, or with `force` all of them.
     fn refresh_pulls(&self, urls: &[String], working: &HashSet<String>, force: bool) -> Refreshed;

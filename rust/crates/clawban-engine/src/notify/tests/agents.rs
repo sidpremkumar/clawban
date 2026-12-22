@@ -16,7 +16,6 @@ use crate::events::Errand;
 use crate::monitor::fakes::{PANE, Watch};
 use crate::notify::Sent;
 use crate::notify::nudges::Nudges;
-use crate::outbound::OutboundError;
 use crate::outbox::{Dispatcher, file};
 use crate::ports::Target;
 use crate::testing::{T0, agent, errands, pr};
@@ -477,13 +476,15 @@ fn a_secret_in_a_question_stays_out_of_the_notification() {
 
 #[test]
 fn rex_holding_a_message_back_is_not_a_failure() {
-    let of = |text: &str| {
-        let why = RuntimeError::Failed(text.to_owned());
-        Sent::of(Err(OutboundError::Failed(why)))
+    let crew = Crew::new(AgentStatus::Running);
+    let captain = crew.watch.board(crew.board).captain.unwrap().thread;
+    let send = |answer: &str| {
+        crew.hands.fail(RuntimeError::Failed(answer.to_owned()));
+        crew.tools.send(&captain, "hello".to_owned())
     };
-    let busy = RexError::NotReady("the pane is working".to_owned());
-    assert!(matches!(of(&busy.to_string()), Sent::NotNow(_)));
-    assert!(matches!(of("no such pane"), Sent::Failed(_)));
+    let busy = RexError::NotReady("the pane is working".to_owned()).to_string();
+    assert_eq!(send(&busy), Sent::NotNow(busy.clone()));
+    assert!(matches!(send("no such pane"), Sent::Failed(_)));
 }
 
 #[test]

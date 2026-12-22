@@ -403,6 +403,25 @@ impl Outbox {
         }
     }
 
+    /// Puts what an earlier run left ahead of what is here.
+    fn take_in_older(&mut self, mut older: Self) {
+        for (thread, lines) in std::mem::take(&mut self.pending) {
+            older.pending.entry(thread).or_default().extend(lines);
+        }
+        for mut batch in std::mem::take(&mut self.batches) {
+            let is_waiting = |b: &Batch| matches!(b.stage, Stage::Waiting(_));
+            let waits_too =
+                |b: &mut Batch| is_waiting(b) && is_waiting(&batch) && b.thread == batch.thread;
+            let waiting = older.batches.extract_if(.., waits_too).next();
+            if let Some(waiting) = waiting {
+                batch.take_in_older(waiting);
+            }
+            older.batches.push(batch);
+        }
+        *self = older;
+        self.trim_dead();
+    }
+
     fn trim_dead(&mut self) {
         let mut extra = self.dead().count().saturating_sub(MAX_DEAD_LETTERS);
         self.batches.retain(|b| {
