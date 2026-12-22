@@ -264,25 +264,34 @@ fn look_around(app: &mut AppState, tx: &mut Tx) {
     let outside = Outside::of(app);
     let asked = state(app).ask();
     let work = move || (outside.workspaces(), outside.has_linear());
-    app.in_background(
-        work,
-        move |app, (workspaces, connected), tx| {
-            if !state(app).is_current(asked) {
-                return;
-            }
-            let state = state(app);
-            if state.prefill().is_some() {
-                state.draft.agents.keep_to(&workspaces.projects);
-            }
-            state.workspaces = Some(workspaces);
-            state.linear.connected = Some(connected);
-            labels::load(app, false, tx);
-        },
-        tx,
-    );
+    let done = move |app: &mut AppState, found, tx: &mut Tx| looked_around(app, asked, found, tx);
+    app.in_background(work, done, tx);
     general::load_picture(app, tx);
     agents::look_at_repo(app, false, tx);
     worktrees::scan(app, tx);
+}
+
+/// Takes over what was found, which may be long after the sheet came on show.
+fn looked_around(
+    app: &mut AppState,
+    asked: u64,
+    (workspaces, connected): (Workspaces, Result<bool, Refused>),
+    tx: &mut Tx,
+) {
+    let state = state(app);
+    if !state.is_current(asked) {
+        return;
+    }
+    if state.prefill().is_some() {
+        state.draft.agents.keep_to(&workspaces.projects);
+    }
+    state.workspaces = Some(workspaces);
+    state.linear.connected = Some(connected);
+    // The Linear part asked for its teams when it came on show, but nobody knew then whether there is a key.
+    if state.draft.is_new() && state.draft.kind == Kind::Linear {
+        general::load_teams(app, tx);
+    }
+    labels::load(app, false, tx);
 }
 
 /// The board as it is saved now; `None` for a new one.
