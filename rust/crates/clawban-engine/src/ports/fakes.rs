@@ -95,11 +95,19 @@ impl Clock for FakeClock {
 
 /// Secrets that were put in by hand.
 #[derive(Default)]
-pub struct FakeSecrets(Mutex<Vec<(SecretKey, String)>>);
+pub struct FakeSecrets {
+    all: Mutex<Vec<(SecretKey, String)>>,
+    broken: Mutex<Option<PortError>>,
+}
 
 impl FakeSecrets {
+    /// From now on they can't be read, and this is why.
+    pub fn fail(&self, why: &str) {
+        *lock(&self.broken) = Some(PortError(why.to_owned()));
+    }
+
     pub fn set(&self, key: SecretKey, value: &str) {
-        let mut all = lock(&self.0);
+        let mut all = lock(&self.all);
         all.retain(|(k, _)| *k != key);
         all.push((key, value.to_owned()));
     }
@@ -107,7 +115,10 @@ impl FakeSecrets {
 
 impl SecretSource for FakeSecrets {
     fn get(&self, key: SecretKey) -> Option<Redacted<String>> {
-        let all = lock(&self.0);
+        if lock(&self.broken).is_some() {
+            return None;
+        }
+        let all = lock(&self.all);
         let found = all.iter().find(|(k, _)| *k == key);
         found.map(|(_, value)| Redacted::new(value.clone()))
     }
@@ -115,11 +126,13 @@ impl SecretSource for FakeSecrets {
 
 impl Secrets for FakeSecrets {
     fn read(&self, key: SecretKey) -> Result<Option<Redacted<String>>, PortError> {
-        Ok(self.get(key))
+        let broken = lock(&self.broken).clone();
+        broken.map_or_else(|| Ok(self.get(key)), Err)
     }
 
     fn save(&self, key: SecretKey, value: Option<&Redacted<String>>) -> Result<(), PortError> {
-        lock(&self.0).retain(|(k, _)| *k != key);
+        self.read(key)?;
+        lock(&self.all).retain(|(k, _)| *k != key);
         if let Some(value) = value {
             self.set(key, value.expose());
         }

@@ -1,6 +1,6 @@
 //! The window's state. Handlers change it through the methods here and in `dispatch.rs`; views only read it.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -30,6 +30,7 @@ use super::command::Command;
 use super::dialogs::Dialog;
 use super::history::{CaptainSpot, NavStack, Place};
 use super::integrations::Looked;
+use super::kept::{Kept, Made};
 use super::origin::{Landing, Spotlight};
 use super::popover::QuickAdd;
 use super::route::{Over, Route, Sheet};
@@ -127,7 +128,7 @@ pub struct AppState {
     /// Agents that are being opened in their own app, which can take a moment.
     pub(super) opening: HashSet<CardId>,
     pub(super) sending: HashSet<Sending>,
-    look: RefCell<Option<(Look, Rc<Theme>)>>,
+    look: Kept<Look, Theme>,
     /// As the last frame found the Mac.
     system_dark: Cell<bool>,
 }
@@ -168,7 +169,7 @@ impl AppState {
             menu: Vec::new(),
             opening: HashSet::new(),
             sending: HashSet::new(),
-            look: RefCell::new(None),
+            look: Kept::default(),
             system_dark: Cell::new(false),
         };
         state.enter(phase);
@@ -462,24 +463,35 @@ impl AppState {
 
     /// The colours and sizes everything is drawn with.
     pub fn theme(&self) -> Rc<Theme> {
+        self.look().share()
+    }
+
+    /// The same with its revision, for what is kept as it was drawn.
+    pub fn look(&self) -> Made<Theme> {
         let settings = self.settings();
         let look = Look {
-            theme: settings.appearance.theme.clone(),
+            theme: self.theme_id(&settings.appearance.theme).to_owned(),
             mode: settings.appearance.mode,
             zoom: self.ui().effective_zoom(),
             system_dark: self.system_dark.get(),
             t3: self.t3_theme(),
         };
-        let mut kept = self.look.borrow_mut();
-        if let Some((from, theme)) = &*kept
-            && *from == look
-        {
-            return theme.clone();
+        self.look.get(look, |look| {
+            let theme = theme_of(look);
+            note_palette(&theme.p);
+            theme
+        })
+    }
+
+    /// The theme that is shown for `picked`: Classic when it follows T3 Code and there is no T3 Code.
+    pub fn theme_id<'a>(&self, picked: &'a str) -> &'a str {
+        let services = self.engine().and_then(Engine::services);
+        let is_missing = services.is_some_and(|desk| desk.theme.is_missing());
+        if picked == SYNC_THEME && is_missing {
+            CLASSIC_ID
+        } else {
+            picked
         }
-        let theme = Rc::new(theme_of(&look));
-        note_palette(&theme.p);
-        *kept = Some((look, theme.clone()));
-        theme
     }
 
     /// T3 Code's theme, as the engine follows it.
@@ -493,6 +505,7 @@ impl AppState {
 
     /// Whether a theme has colours for light and dark. Classic is dark only.
     pub fn has_both_appearances(&self, id: &str) -> bool {
+        let id = self.theme_id(id);
         let theme = definition(id, self.t3_theme().as_deref());
         id != CLASSIC_ID && theme.supports(Appearance::Light) && theme.supports(Appearance::Dark)
     }

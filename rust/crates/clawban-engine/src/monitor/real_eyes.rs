@@ -200,6 +200,13 @@ impl Eyes for RealEyes {
         }
     }
 
+    fn hook_spoke_at(&self, coordinator: &CoordinatorThread) -> Option<Timestamp> {
+        let pane = coordinator.rex.as_ref()?;
+        let telemetry = &self.parts.telemetry;
+        let said = telemetry.snapshot(&pane.agent_id, &pane.block_id)?;
+        Some(said.updated_at)
+    }
+
     fn titles(&self, threads: &[ThreadId]) -> HashMap<ThreadId, String> {
         self.parts.database.titles(threads).unwrap_or_default()
     }

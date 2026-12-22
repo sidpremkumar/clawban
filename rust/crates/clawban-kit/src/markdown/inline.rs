@@ -1,10 +1,11 @@
 //! Markdown inside a line: bold, italics, code, struck text and links. The text keeps its own line breaks.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use super::auto_link::bare_url;
 use super::media::{decode_entities, destination};
-use super::scan::{close_bracket, close_paren, code_span};
+use super::scan::{Ahead, Links, code_span};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -28,6 +29,51 @@ pub struct Inline {
     pub links: Vec<InlineLink>,
 }
 
+/// What a reader of one text knows of what is ahead of it.
+struct Reader<'t> {
+    source: &'t str,
+    /// Whether links are read. Not in a link's own label.
+    links: bool,
+    /// What may end an address in `<>`: its `>` or a space.
+    angle: Ahead,
+    found: Links<'t>,
+}
+
+impl<'t> Reader<'t> {
+    fn new(source: &'t str, links: bool) -> Self {
+        Self {
+            source,
+            links,
+            angle: Ahead::default(),
+            found: Links::of(source),
+        }
+    }
+
+    /// `[label](dest)` from its `[`.
+    fn link(&mut self, from: usize) -> Option<(&'t str, &'t str, usize)> {
+        let (label, raw, end) = self.found.at(from)?;
+        Some((label, destination(raw)?, end))
+    }
+
+    /// The address in the `<…>` at `at`.
+    fn angle(&mut self, at: usize) -> Option<&'t str> {
+        let rest = &self.source[at + 1..];
+        let scheme = scheme(rest).filter(|scheme| *scheme > 1)?;
+        let is_end = |c: char| c == '>' || c.is_whitespace();
+        let end = self.angle.next(self.source, at + 1 + scheme, is_end);
+        let inside = &self.source[at + 1..end];
+        self.source[end..].starts_with('>').then_some(inside)
+    }
+}
+
+/// How long the scheme is that `text` starts with, before its `:`.
+pub(super) fn scheme(text: &str) -> Option<usize> {
+    let is_in = |b: u8| b.is_ascii_alphanumeric() || b"+.-".contains(&b);
+    let length = text.bytes().take_while(|b| is_in(*b)).count();
+    let is_one = text.starts_with(|c: char| c.is_ascii_alphabetic());
+    (is_one && text[length..].starts_with(':')).then_some(length)
+}
+
 impl Inline {
     pub fn parse(markdown: &str) -> Self {
         let mut out = Self::default();
@@ -39,11 +85,12 @@ impl Inline {
     /// Reads `source` onto the end of the text. Runs of `*`, `_` and `~` stay in it until `finish` pairs them.
     fn read(&mut self, source: &str, links: bool, marks: &mut Vec<Mark>) {
         let first = marks.len();
+        let mut reader = Reader::new(source, links);
         let (mut i, mut before) = (0, None);
         while let Some(c) = source[i..].chars().next() {
             let start = i;
             i += self
-                .special(source, i, before, links, marks)
+                .special(&mut reader, i, before, marks)
                 .unwrap_or_else(|| {
                     self.text.push(c);
                     c.len_utf8()
@@ -56,12 +103,12 @@ impl Inline {
     /// Reads a mark at `i`, if there is one, and says how long it was.
     fn special(
         &mut self,
-        source: &str,
+        reader: &mut Reader<'_>,
         i: usize,
         before: Option<char>,
-        links: bool,
         marks: &mut Vec<Mark>,
     ) -> Option<usize> {
+        let (source, links) = (reader.source, reader.links);
         let rest = &source[i..];
         let first = rest.chars().next()?;
         match first {
@@ -97,34 +144,25 @@ impl Inline {
                 Some(run)
             }
             '&' => {
-                let end = rest.find(';').filter(|end| *end < 7)? + 1;
+                let end = rest.bytes().take(7).position(|b| b == b';')? + 1;
                 let decoded = decode_entities(&rest[..end]);
                 (decoded.len() < end).then(|| self.text.push_str(&decoded))?;
                 Some(end)
             }
             '!' if rest[1..].starts_with('[') => {
-                let (label, _, end) = link(source, i + 1)?;
+                let (label, _, end) = reader.link(i + 1)?;
                 self.text.push_str(label);
                 Some(end - i)
             }
             '[' if links => {
-                let (label, dest, end) = link(source, i)?;
+                let (label, dest, end) = reader.link(i)?;
                 let from = self.text.len();
                 self.read(label, false, marks);
                 self.link(from, dest);
                 Some(end - i)
             }
             '<' if links => {
-                let inside = &rest[1..rest.find('>')?];
-                let (scheme, _) = inside.split_once(':')?;
-                let is_scheme = scheme.len() > 1
-                    && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-                    && scheme
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b));
-                if !is_scheme || inside.contains(char::is_whitespace) {
-                    return None;
-                }
+                let inside = reader.angle(i)?;
                 let from = self.text.len();
                 self.text.push_str(inside);
                 self.link(from, inside);
@@ -154,9 +192,16 @@ impl Inline {
     fn finish(mut self, marks: Vec<Mark>) -> Self {
         let mut cuts: Vec<Range<usize>> = marks.into_iter().flat_map(|mark| mark.cuts).collect();
         cuts.sort_by_key(|cut| cut.start);
+        // How much is gone before each cut.
+        let gone = cuts.iter().scan(0, |gone, cut| {
+            let before = *gone;
+            *gone += cut.len();
+            Some(before)
+        });
+        let gone: Vec<usize> = gone.collect();
         let moved = |at: usize| {
-            let before = cuts.iter().take_while(|cut| cut.start < at);
-            at - before.map(|cut| cut.end.min(at) - cut.start).sum::<usize>()
+            let last = cuts.partition_point(|cut| cut.start < at).checked_sub(1);
+            at - last.map_or(0, |i| gone[i] + cuts[i].end.min(at) - cuts[i].start)
         };
         let shift = |range: &Range<usize>| moved(range.start)..moved(range.end);
         for (range, _) in &mut self.styles {
@@ -168,22 +213,45 @@ impl Inline {
         for link in &mut self.links {
             link.range = shift(&link.range);
         }
-        for cut in cuts.into_iter().rev() {
-            self.text.replace_range(cut, "");
+        let mut text = String::with_capacity(self.text.len());
+        let mut from = 0;
+        for cut in cuts {
+            text.push_str(&self.text[from..cut.start]);
+            from = cut.end;
         }
+        text.push_str(&self.text[from..]);
+        self.text = text;
         self
     }
 
-    /// Puts other words in place of a link's own.
-    pub fn relabel(&mut self, link: usize, label: &str) {
-        let Some(old) = self.links.get(link).map(|link| link.range.clone()) else {
+    /// Puts other words in place of those of some links: which links, in their order, and the words.
+    pub fn relabel(&mut self, labels: &[(usize, String)]) {
+        let mut text = String::with_capacity(self.text.len());
+        // Where each of them was, and where its words are now.
+        let mut moves: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+        let mut from = 0;
+        for (link, label) in labels {
+            let Some(old) = self.links.get(*link).map(|link| link.range.clone()) else {
+                continue;
+            };
+            text.push_str(&self.text[from..old.start]);
+            let start = text.len();
+            text.push_str(label);
+            from = old.end;
+            moves.push((old, start..text.len()));
+        }
+        if moves.is_empty() {
             return;
-        };
-        self.text.replace_range(old.clone(), label);
-        let moved = |at: usize| match at {
-            at if at <= old.start => at,
-            at if at >= old.end => at - old.len() + label.len(),
-            _ => old.start,
+        }
+        text.push_str(&self.text[from..]);
+        self.text = text;
+        let moved = |at: usize| {
+            let before = moves.partition_point(|(old, _)| old.start < at);
+            match before.checked_sub(1).map(|last| &moves[last]) {
+                Some((old, new)) if at >= old.end => at - old.end + new.end,
+                Some((_, new)) => new.start,
+                None => at,
+            }
         };
         let shift = |range: &mut Range<usize>| *range = moved(range.start)..moved(range.end);
         self.styles.iter_mut().for_each(|(range, _)| shift(range));
@@ -197,17 +265,6 @@ impl Inline {
     pub fn plain(markdown: &str) -> String {
         Self::parse(markdown).text
     }
-}
-
-/// `[label](dest)` from its `[`.
-fn link(source: &str, from: usize) -> Option<(&str, &str, usize)> {
-    let close = close_bracket(source, from)?;
-    if !source[close + 1..].starts_with('(') {
-        return None;
-    }
-    let end = close_paren(source, close + 1)?;
-    let dest = destination(&source[close + 2..end])?;
-    Some((&source[from + 1..close], dest, end + 1))
 }
 
 /// A run of `*`, `_` or `~` that may open or close a style.
@@ -260,36 +317,60 @@ impl Mark {
             && (self.run + close.run).is_multiple_of(3)
             && !(self.run.is_multiple_of(3) && close.run.is_multiple_of(3)))
     }
+
+    /// All that [`Mark::pairs_with`] asks of a closing run: where one finds nothing, neither does another like it.
+    const fn like(&self) -> (char, bool, usize) {
+        let run = if self.mark == '~' {
+            self.run
+        } else {
+            self.run % 3
+        };
+        (self.mark, self.opens, run)
+    }
 }
 
 /// Pairs each closing run with the nearest one that opens it, inside out.
 fn pair(marks: &mut [Mark], styles: &mut Vec<(Range<usize>, Style)>) {
+    // The runs so far that can still open something.
+    let mut open: Vec<usize> = Vec::new();
+    // How many of those, from the first, nothing like a closing run pairs with.
+    let mut searched: HashMap<(char, bool, usize), usize> = HashMap::new();
     for close in 0..marks.len() {
         while marks[close].closes && !marks[close].left.is_empty() {
-            let found = (0..close)
-                .rev()
-                .find(|open| marks[*open].pairs_with(&marks[close]));
-            let Some(open) = found else {
+            let bottom = searched.entry(marks[close].like()).or_default();
+            let mut above = open.iter().enumerate().skip(*bottom).rev();
+            let found = above.find(|(_, open)| marks[**open].pairs_with(&marks[close]));
+            let Some((place, opener)) = found.map(|(place, opener)| (place, *opener)) else {
+                *bottom = open.len();
                 break;
             };
             let (style, count) = match marks[close].mark {
                 '~' => (Style::Strike, marks[close].run),
-                _ if marks[open].left.len() >= 2 && marks[close].left.len() >= 2 => {
+                _ if marks[opener].left.len() >= 2 && marks[close].left.len() >= 2 => {
                     (Style::Bold, 2)
                 }
                 _ => (Style::Italic, 1),
             };
-            let from = marks[open].left.end;
+            let from = marks[opener].left.end;
             let to = marks[close].left.start;
             styles.push((from..to, style));
-            marks[open].left.end -= count;
-            marks[open].cuts.push(from - count..from);
+            marks[opener].left.end -= count;
+            marks[opener].cuts.push(from - count..from);
             marks[close].left.start += count;
             marks[close].cuts.push(to..to + count);
             // What is between them can't open anything outside any more.
-            for between in &mut marks[open + 1..close] {
-                between.opens = false;
+            for between in open.drain(place + 1..) {
+                marks[between].opens = false;
             }
+            if marks[opener].left.is_empty() {
+                open.pop();
+            }
+            for bottom in searched.values_mut() {
+                *bottom = open.len().min(*bottom);
+            }
+        }
+        if marks[close].opens && !marks[close].left.is_empty() {
+            open.push(close);
         }
     }
 }

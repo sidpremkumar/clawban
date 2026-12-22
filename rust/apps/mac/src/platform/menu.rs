@@ -201,7 +201,8 @@ fn themes(app: &AppState) -> Vec<Entry> {
     ];
     let built_in = ThemeDefinition::built_in();
     entries.extend(built_in.iter().map(|t| theme(&t.id, &t.name)));
-    if app.has_both_appearances(chosen) {
+    // Followed, T3 Code says which side shows.
+    if chosen != SYNC_THEME && app.has_both_appearances(chosen) {
         entries.push(Entry::separator(VIEW));
         let modes = [
             (AppearanceMode::System, "System"),

@@ -9,12 +9,13 @@ use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{MEDIUM, REGULAR, TypeRole, radius};
 use clawban_kit::ui::Button;
 use clawban_kit::ui::icons::{self, glyph};
-use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, row};
+use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, memo, row};
 use std::time::Duration;
 
 use super::menu;
-use super::parts::{self, known_title, label_chip, state_mark};
-use super::state::{LIST, NO_CARD, STEP, Section};
+use super::parts::{self, Row, known_title, label_chip, state_mark};
+use super::state::{LIST, Listing, NO_CARD, Prs, ROW, STEP, Section};
+use crate::shell::kept::Made;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -24,40 +25,46 @@ const HOVER: (Duration, Duration) = (Duration::from_millis(450), Duration::from_
 const LABELS: usize = 3;
 
 pub fn row_key(url: &str) -> String {
-    format!("pr-row-{url}")
+    format!("{ROW}-{url}")
 }
 
-/// The repos and their rows, `limit` of them.
-pub fn list(app: &AppState, theme: &Theme, sections: &[Section], limit: usize) -> El {
+/// The repos and their rows, as many as the user asked for.
+pub fn list(app: &AppState, look: &Made<Theme>, prs: &Prs, listing: &Made<Listing>) -> El {
+    let theme: &Theme = look;
     let p = &theme.p;
     let view = app.view();
-    let picked = app.prs().map_or(0, |prs| prs.at);
-    let filter = app.prs().map_or(PrFilter::All, |prs| prs.filter);
-    let total: usize = sections.iter().map(|section| section.items.len()).sum();
+    let (sections, limit) = (&listing.sections, prs.limit.max(STEP));
+    let total: usize = sections.iter().map(|section| section.rows.len()).sum();
     let mut rows = col().w_full().gap(2.0).px(16.0).pt(4.0).pb(24.0);
     let (mut index, mut current) = (0, String::new());
     for section in sections {
-        if index >= limit && !section.items.is_empty() {
+        if index >= limit && !section.rows.is_empty() {
             break;
         }
         rows = rows.child(heading(theme, section));
-        if section.items.is_empty() {
+        if section.rows.is_empty() {
             rows = rows.child(
                 theme
-                    .text(nothing(filter), TypeRole::Meta, p.text_faint)
+                    .text(nothing(prs.filter), TypeRole::Meta, p.text_faint)
                     .px(8.0)
                     .py(6.0),
             );
         }
-        for item in &section.items {
+        for Row { key, item } in &section.rows {
             if index >= limit {
                 break;
             }
-            let is_picked = index == picked;
+            let is_picked = index == prs.at;
             if is_picked {
-                current = row_key(&item.pr.url);
+                current = key.to_string();
             }
-            rows = rows.child(entry(theme, view.as_deref(), item, (index, is_picked)));
+            // A row also reads its card's title, and the listing is another one when the cards are.
+            let version = (listing.revision, look.revision, index, is_picked);
+            rows = rows.child(memo(key, version, || {
+                #[cfg(test)]
+                prs.lists.built.set(prs.lists.built.get() + 1);
+                entry(theme, view.as_deref(), item, (index, is_picked))
+            }));
             index += 1;
         }
         if section.is_cut && index < limit {
@@ -128,7 +135,7 @@ fn keys(app: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
 
 fn heading(theme: &Theme, section: &Section) -> El {
     let p = &theme.p;
-    let count = section.items.len();
+    let count = section.rows.len();
     row()
         .w_full()
         .center_y()
@@ -231,7 +238,6 @@ fn entry(
         .on_press(move |_: &mut AppState, tx| tx.copy(copied.clone()));
     let (opened, menu_url, rested) = (url.clone(), url.clone(), url.clone());
     let face = ring(theme, row())
-        .key(row_key(url))
         .role("option")
         .label(spoken(item, state))
         .checked(is_picked)

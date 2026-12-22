@@ -16,7 +16,7 @@ use clawban_integrations::grafana::GrafanaClient;
 use clawban_integrations::http::UreqClient;
 use clawban_integrations::linear::{self, LinearApi, oauth};
 use clawban_integrations::process::SystemRunner;
-use clawban_integrations::rex::hooks::HookInstaller;
+use clawban_integrations::rex::hooks::{HookError, HookInstaller, HookStatus};
 use clawban_integrations::t3::cli::Cli;
 use clawban_integrations::t3::db::Database;
 use clawban_integrations::t3::paths::T3Paths;
@@ -324,6 +324,11 @@ impl Outside {
         let app = std::env::current_exe().ok()?;
         let program = app.with_file_name("clawban-rex-hook");
         lookups.as_ref()?.rex_hooks(&program)
+    }
+
+    /// Whether a CLI tells Clawban how its agents are doing. Reads its settings files.
+    pub fn hook_status(&self, cli: RexCli) -> Option<Result<HookStatus, HookError>> {
+        Some(self.installer()?.status(cli))
     }
 
     /// Adds Clawban's hook to a CLI's own settings, or takes it out.
