@@ -98,7 +98,7 @@ pub fn view(app: &AppState, theme: &Theme, subject: &Subject, chat: &Chat, panel
         .children(chat.notice.as_ref().map(|notice| {
             let chats = app.chats();
             let is_starting =
-                chats.is_some_and(|chats| chats.starts.is_starting(subject.board, subject.who));
+                chats.is_some_and(|chats| chats.starts.is_starting(subject.board, &subject.who));
             recovery(theme, subject, notice, is_starting)
         }))
         .children(list)

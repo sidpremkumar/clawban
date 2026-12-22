@@ -3,16 +3,30 @@
 
 use std::collections::HashSet;
 
+use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_engine::automation::guard;
+use clawban_engine::command::Seat;
+use clawban_engine::crew;
+use clawban_engine::monitor::start::StartOptions;
+use clawban_engine::outbound::Answer;
+use clawban_engine::recycle::swap::{self, Recycled};
+use clawban_engine::services::Desk;
 use clawban_kit::board::ObligationsPress;
-use clawban_kit::ui::{DryRunNotice, Toast, ToastTone};
+use clawban_kit::ui::{Toast, ToastTone};
 use rune::Tx;
 
 use super::chat::body;
-use super::gate::{Gate, Outcome};
 use super::subject::{Subject, Who};
+use crate::screens::bridge::act::Sent;
 use crate::shell::state::AppState;
+
+/// Starts a session, off the UI thread. The board has the new thread when this is done.
+pub type Opening = Box<dyn FnOnce(&Desk) -> Result<Answer<()>, String> + Send>;
+
+/// What starts a review board's chat again, for its screen knows what the new thread must hear first. A pull request's
+/// chat gets the message that couldn't be sent, or nothing; a buddy's is sent by itself once the buddy is there.
+pub type Reopen = fn(&AppState, &Subject, String) -> Result<Opening, String>;
 
 /// What is being started, and what was wrong the last time.
 #[derive(Default)]
@@ -27,8 +41,8 @@ pub struct Starts {
 }
 
 impl Starts {
-    pub fn is_starting(&self, board: BoardId, who: Who) -> bool {
-        self.under_way.contains(&(board, who))
+    pub fn is_starting(&self, board: BoardId, who: &Who) -> bool {
+        self.under_way.contains(&(board, who.clone()))
     }
 
     pub fn error(&self, on: BoardId) -> Option<&str> {
@@ -38,7 +52,7 @@ impl Starts {
 }
 
 /// "Started new captain & sent your message".
-fn started(who: Who, sent: bool) -> &'static str {
+fn started(who: &Who, sent: bool) -> &'static str {
     match (who, sent) {
         (Who::Captain, true) => "Started new captain & sent your message",
         (Who::Captain, false) => "Started new captain session",
@@ -48,19 +62,54 @@ fn started(who: Who, sent: bool) -> &'static str {
         (Who::MissionMate(_), false) => "Started new mission mate",
         (Who::Agent(_), true) => "Started new agent with your message",
         (Who::Agent(_), false) => "Started new agent session",
+        (Who::PrChat(_), true) => "Started new PR chat & sent your message",
+        (Who::PrChat(_), false) => "Started new PR chat",
+        (Who::ReviewBuddy(_), true) => "Started new buddy session & sent your message",
+        (Who::ReviewBuddy(_), false) => "Started new buddy session",
     }
 }
 
-fn would_start(who: Who) -> DryRunNotice {
-    DryRunNotice::new(format!("Start a new {} session", who.name()))
+fn would_start(who: &Who) -> String {
+    format!("Start a new {} session", who.role().name())
+}
+
+/// Puts a new session in the seat of one that is lost, with its watches and its mail.
+fn replace(board: BoardId, seat: Seat) -> Opening {
+    Box::new(move |desk| {
+        let tools = &desk.tools;
+        let replaced = swap::recover(&tools.engine, &tools.out, &tools.mail, (board, seat));
+        // Whoever took the seat meanwhile is just as new to the user.
+        replaced
+            .map(|what| match what {
+                Recycled::DryRun => Answer::DryRun,
+                _ => Answer::Done(()),
+            })
+            .map_err(|why| why.to_string())
+    })
+}
+
+/// Starts a card's agent again. It gets `message` with its card's brief.
+fn restart(card: CardId, message: String) -> Opening {
+    Box::new(move |desk| {
+        let options = StartOptions {
+            extra: message,
+            replaces_running: true,
+            ..StartOptions::default()
+        };
+        let started = desk.monitor.start_agent(card, &options);
+        started
+            .map(|(did, _)| match did {
+                Answer::Done(_) => Answer::Done(()),
+                Answer::DryRun => Answer::DryRun,
+            })
+            .map_err(|why| why.to_string())
+    })
 }
 
 impl AppState {
-    /// Marks a start as under way. `None` when it is already.
-    fn begin(&mut self, board: BoardId, who: Who) -> Option<Gate> {
-        let gate = self.gate()?;
-        let is_new = self.chats_mut().starts.under_way.insert((board, who));
-        is_new.then_some(gate)
+    /// Marks a start as under way. `false` when it is already.
+    fn begin(&mut self, board: BoardId, who: Who) -> bool {
+        self.chats_mut().starts.under_way.insert((board, who))
     }
 
     fn end(&mut self, board: BoardId, who: Who) {
@@ -69,97 +118,123 @@ impl AppState {
 
     /// Starts the board's captain, and its minion unless it has one.
     pub fn start_crew(&mut self, board: BoardId, tx: &mut Tx) {
-        let Some(gate) = self.begin(board, Who::Captain) else {
+        if !self.begin(board, Who::Captain) {
             return;
-        };
+        }
         self.chats_mut().starts.error = None;
-        let start = move || gate.start_crew(board);
-        let done = move |app: &mut Self, (captain, minion), tx: &mut Tx| {
+        let start = move |desk: &Desk| {
+            let tools = &desk.tools;
+            let (captain, minion) =
+                crew::start_captain_with_minion(&tools.engine, &tools.out, board);
+            captain.map(|did| match did {
+                Answer::Done(_) => Answer::Done(minion),
+                Answer::DryRun => Answer::DryRun,
+            })
+        };
+        let done = move |app: &mut Self, captain, tx: &mut Tx| {
             app.end(board, Who::Captain);
             match captain {
-                Outcome::Sent => {}
-                Outcome::NotSent => app.show_toast(would_start(Who::Captain).toast(), tx),
-                Outcome::Failed(why) => {
-                    app.chats_mut().starts.error = Some((board, why));
-                    return;
+                Sent::Done(None) => {}
+                Sent::Done(Some(minion)) => {
+                    let what = "Started the captain without a minion. Couldn't start the minion: ";
+                    app.warn(format!("{what}{minion}"), tx);
                 }
-            }
-            if let Some(why) = minion {
-                let what = "Started the captain without a minion. Couldn't start the minion: ";
-                app.warn(format!("{what}{why}"), tx);
+                Sent::DryRun => app.say_withheld(would_start(&Who::Captain), tx),
+                Sent::Failed(why) => app.chats_mut().starts.error = Some((board, why)),
             }
         };
-        self.in_background(start, done, tx);
+        self.reach_outside(start, done, tx);
     }
 
     pub fn start_minion(&mut self, board: BoardId, tx: &mut Tx) {
-        let Some(gate) = self.begin(board, Who::Minion) else {
+        if !self.begin(board, Who::Minion) {
             return;
+        }
+        let start = move |desk: &Desk| {
+            let tools = &desk.tools;
+            crew::start_minion(&tools.engine, &tools.out, board)
         };
-        let start = move || gate.start_again(board, Who::Minion, String::new());
-        let done = move |app: &mut Self, minion, tx: &mut Tx| {
+        let done = move |app: &mut Self, minion: Sent<CoordinatorThread>, tx: &mut Tx| {
             app.end(board, Who::Minion);
             match minion {
-                Outcome::Sent => {}
-                Outcome::NotSent => app.show_toast(would_start(Who::Minion).toast(), tx),
-                Outcome::Failed(why) => app.warn(format!("Couldn't start the minion: {why}"), tx),
+                Sent::Done(_) => {}
+                Sent::DryRun => app.say_withheld(would_start(&Who::Minion), tx),
+                Sent::Failed(why) => app.warn(format!("Couldn't start the minion: {why}"), tx),
             }
         };
-        self.in_background(start, done, tx);
+        self.reach_outside(start, done, tx);
     }
 
     /// Starts afresh for a chat whose thread is lost, and sends the new one what couldn't be sent.
     pub fn recover(&mut self, lost: &Subject, tx: &mut Tx) {
-        let (board, who) = (lost.board, lost.who);
-        let Some(gate) = self.begin(board, who) else {
-            return;
-        };
+        let (board, who) = (lost.board, lost.who.clone());
         let chat = self.chats_mut().chat(lost.thread());
         let has_message = chat.can_send();
-        // An agent gets the message with its card's brief.
-        let message = match who {
-            Who::Agent(_) if has_message => body(chat.draft.markdown().trim(), &chat.files),
-            _ => String::new(),
+        let message = if has_message && who.hears_with_opening() {
+            body(chat.draft.markdown().trim(), &chat.files)
+        } else {
+            String::new()
         };
-        let start = move || gate.start_again(board, who, message);
+        let opening = match &who {
+            Who::Captain => Ok(replace(board, Seat::Captain)),
+            Who::Minion => Ok(replace(board, Seat::Minion)),
+            Who::MissionMate(mission) => Ok(replace(board, Seat::MissionMate(*mission))),
+            Who::Agent(card) => Ok(restart(*card, message)),
+            Who::PrChat(_) | Who::ReviewBuddy(_) => {
+                let Some(reopen) = self.chats_mut().reopen else {
+                    return;
+                };
+                reopen(self, lost, message)
+            }
+        };
+        let start = match opening {
+            Ok(start) => start,
+            Err(why) => {
+                self.recovered(lost, Sent::Failed(why), has_message, tx);
+                return;
+            }
+        };
+        if !self.begin(board, who.clone()) {
+            return;
+        }
         let lost = lost.clone();
         let done = move |app: &mut Self, outcome, tx: &mut Tx| {
             app.end(board, who);
             app.recovered(&lost, outcome, has_message, tx);
         };
-        self.in_background(start, done, tx);
+        self.reach_outside(start, done, tx);
     }
 
     pub(super) fn recovered(
         &mut self,
         lost: &Subject,
-        outcome: Outcome,
+        outcome: Sent<()>,
         has_message: bool,
         tx: &mut Tx,
     ) {
-        let who = lost.who;
+        let who = &lost.who;
         match outcome {
-            Outcome::NotSent => {
-                self.show_toast(would_start(who).toast(), tx);
+            Sent::DryRun => {
+                self.say_withheld(would_start(who), tx);
                 return;
             }
-            Outcome::Failed(why) => {
-                let title = format!("Couldn't start new {}", who.name());
+            Sent::Failed(why) => {
+                let title = format!("Couldn't start new {}", who.role().name());
                 let toast = Toast::new(ToastTone::Error, title)
                     .detail(why)
                     .dedup(format!("chat-recovery-failed:{}", lost.thread()));
                 self.show_toast(toast, tx);
                 return;
             }
-            Outcome::Sent => {}
+            Sent::Done(()) => {}
         }
         let view = self.view();
         let new = view.as_ref().and_then(|view| {
             let board = view.board(lost.board)?;
-            Subject::of(view, board, who)
+            Subject::of(view, board, who.clone())
         });
         let chats = self.chats_mut();
-        if matches!(who, Who::Agent(_)) {
+        if who.hears_with_opening() {
             let old = chats.chat(lost.thread());
             old.notice = None;
             old.drop_draft();
@@ -189,30 +264,34 @@ impl AppState {
         if std::mem::replace(&mut starts.resending, true) {
             return;
         }
-        let Some(gate) = self.gate() else { return };
-        let send = move || {
+        let send = move |desk: &Desk| {
             if is_digest {
-                gate.resend_inbox(board)
-            } else {
-                gate.retry_outbox(board)
+                return desk.triage.resend(board);
             }
+            desk.dispatcher.retry_dead(board);
+            // What it sends meets the gate later, so this says what will come of it.
+            Ok(if desk.tools.out.is_live() {
+                Answer::Done(())
+            } else {
+                Answer::DryRun
+            })
         };
         let sent = move |app: &mut Self, outcome, tx: &mut Tx| {
             app.chats_mut().starts.resending = false;
             match outcome {
-                Outcome::Sent => {}
-                Outcome::NotSent => {
+                Sent::Done(()) => {}
+                Sent::DryRun => {
                     let would = if is_digest {
                         "Send the captain its inbox again"
                     } else {
                         "Send the undelivered events again"
                     };
-                    app.show_toast(DryRunNotice::new(would).toast(), tx);
+                    app.say_withheld(would, tx);
                 }
-                Outcome::Failed(why) => app.chats_mut().starts.owed_error = Some(why),
+                Sent::Failed(why) => app.chats_mut().starts.owed_error = Some(why),
             }
         };
-        self.in_background(send, sent, tx);
+        self.reach_outside(send, sent, tx);
     }
 
     /// The user looked at an agent that went round in circles, and lets it go on. Nothing leaves the app for this.

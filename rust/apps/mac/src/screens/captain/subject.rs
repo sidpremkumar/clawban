@@ -2,40 +2,82 @@
 
 use std::path::PathBuf;
 
-use clawban_domain::agent_runtime::RuntimeKind;
+use clawban_domain::agent_runtime::{RuntimeError, RuntimeKind, SendRequest};
 use clawban_domain::board::Board;
+use clawban_domain::board::review::PrName;
 use clawban_domain::card::Card;
+use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::CoordinatorThread;
-use clawban_domain::ids::{BoardId, CardId, MissionId, ThreadId};
+use clawban_domain::ids::{BoardId, BuddyId, CardId, MissionId, ThreadId};
+use clawban_engine::outbound::{Answer, Outbound, OutboundError};
 use clawban_engine::query::View;
 use clawban_store::settings::ui_state::{CaptainPanel, PanelTab};
 
-use super::gate::To;
 use super::recovery::Role;
 use super::source::Key;
 use crate::shell::state::AppState;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(not(test), expect(dead_code, reason = "PR Review opens the last two"))]
 pub enum Who {
     Captain,
     Minion,
     MissionMate(MissionId),
     Agent(CardId),
+    /// The thread about one pull request of a review board.
+    PrChat(PrName),
+    /// A review board's named reviewer, kept across pull requests.
+    ReviewBuddy(BuddyId),
 }
 
 impl Who {
-    pub const fn role(self) -> Role {
+    pub const fn role(&self) -> Role {
         match self {
             Self::Captain => Role::Captain,
             Self::Minion => Role::Minion,
             Self::MissionMate(_) => Role::MissionMate,
             Self::Agent(_) => Role::Agent,
+            Self::PrChat(_) => Role::PrChat,
+            Self::ReviewBuddy(_) => Role::ReviewBuddy,
         }
     }
 
-    /// "captain", "mission mate".
-    pub const fn name(self) -> &'static str {
-        self.role().name()
+    /// "captain", "mission mate": what the chat calls whom it is with.
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::PrChat(_) | Self::ReviewBuddy(_) => Role::Agent.name(),
+            _ => self.role().name(),
+        }
+    }
+
+    /// Whether a new session is told what couldn't be sent with its opening, rather than after it.
+    pub const fn hears_with_opening(&self) -> bool {
+        matches!(self, Self::Agent(_) | Self::PrChat(_))
+    }
+}
+
+/// Whom a message goes to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum To {
+    Agent(Box<CardAgent>),
+    Coordinator(CoordinatorThread),
+}
+
+impl To {
+    /// Sends what the user wrote. Blocks.
+    pub fn send(
+        &self,
+        out: &Outbound,
+        message: String,
+    ) -> Result<Answer<()>, OutboundError<RuntimeError>> {
+        let request = SendRequest {
+            message,
+            automated: false,
+        };
+        match self {
+            Self::Agent(agent) => out.send(agent, &request),
+            Self::Coordinator(thread) => out.send_to_coordinator(thread, &request),
+        }
     }
 }
 
@@ -59,7 +101,7 @@ impl Subject {
                 .clone()
                 .filter(|_| is_rex(thread.effective_runtime()));
             Self {
-                who,
+                who: who.clone(),
                 board: board.id,
                 runtime: thread.effective_runtime(),
                 key: Key {
@@ -69,15 +111,15 @@ impl Subject {
                 to: To::Coordinator(thread.clone()),
             }
         };
-        match who {
+        match &who {
             Who::Captain => board.captain.as_ref().map(|c| coordinator(&c.thread)),
             Who::Minion => board.minion.as_ref().map(|m| coordinator(&m.thread)),
             Who::MissionMate(id) => {
-                let (_, mission) = view.mission(id)?;
+                let (_, mission) = view.mission(*id)?;
                 mission.mate.as_ref().map(|m| coordinator(&m.thread))
             }
             Who::Agent(id) => {
-                let agent = view.card(id)?.agent.as_ref()?;
+                let agent = view.card(*id)?.agent.as_ref()?;
                 let runtime = agent.effective_runtime();
                 let folder = agent.worktree_path.clone();
                 let folder = folder.or_else(|| board.rex.as_ref().map(|rex| rex.repo_path.clone()));
@@ -92,6 +134,13 @@ impl Subject {
                     },
                     to: To::Agent(Box::new(agent.clone())),
                 })
+            }
+            Who::PrChat(pr) => board.review.as_ref()?.threads.get(pr).map(coordinator),
+            Who::ReviewBuddy(id) => {
+                let mut buddies = board.review.as_ref()?.buddies.iter();
+                buddies
+                    .find(|buddy| buddy.id == *id)
+                    .map(|buddy| coordinator(&buddy.thread))
             }
         }
     }
