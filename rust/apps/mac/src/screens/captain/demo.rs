@@ -5,11 +5,11 @@ use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::card::Card;
 use clawban_domain::card::agent::{AgentStatus, RequestKind};
 use clawban_domain::chat::transcript::{Item, ItemKind, ItemStatus, Tool, ToolKind};
-use clawban_domain::ids::{BoardId, ProjectId, ThreadId, TranscriptItemId};
+use clawban_domain::ids::{BoardId, ThreadId, TranscriptItemId};
 use clawban_engine::query::View;
 use clawban_integrations::t3::command::RequestId;
 use clawban_integrations::t3::db::queue::Queue;
-use clawban_integrations::t3::db::threads::{ThreadModelState, ThreadRow};
+use clawban_integrations::t3::db::threads::ThreadModelState;
 use clawban_integrations::t3::models::{
     Choice, Model, ModelOption, ModelSelection, OptionKind, OptionValue, Provider,
 };
@@ -17,7 +17,6 @@ use clawban_integrations::t3::requests::{
     Approval, ApprovalOption, Form, PendingRequest, Question, QuestionOption, Questions,
     SecretPrompt,
 };
-use clawban_integrations::t3::skills::{Skill, SkillKind, SkillSource};
 use clawban_integrations::t3::transcript::RunState;
 
 use super::source::{Batch, Facts, Lines, Read};
@@ -350,61 +349,6 @@ pub fn model() -> ThreadModelState {
         selection,
         reported: None,
     }
-}
-
-/// What a "/" offers.
-pub fn skills() -> Vec<Skill> {
-    let skill = |name: &str, description: &str, kind, source| Skill {
-        name: name.to_owned(),
-        description: description.to_owned(),
-        kind,
-        source,
-    };
-    vec![
-        skill(
-            "review",
-            "Reviews the changes on this branch",
-            SkillKind::Skill,
-            SkillSource::User,
-        ),
-        skill(
-            "release-notes",
-            "Writes what changed since the last release",
-            SkillKind::Skill,
-            SkillSource::Project,
-        ),
-        skill(
-            "compact",
-            "Shortens the conversation so far",
-            SkillKind::Command,
-            SkillSource::User,
-        ),
-    ]
-}
-
-/// What "Use Another Thread…" lists.
-pub fn threads() -> Vec<ThreadRow> {
-    let thread = |id: &str, title: &str, status| ThreadRow {
-        id: ThreadId::new(id),
-        project: ProjectId::new("demo-project"),
-        title: title.to_owned(),
-        status,
-        branch: None,
-        settled: false,
-        updated_at: None,
-    };
-    vec![
-        thread(
-            "demo-thread-plan",
-            "Plan the trail map release",
-            AgentStatus::Running,
-        ),
-        thread(
-            "demo-thread-notes",
-            "Notes on offline tiles",
-            AgentStatus::Completed,
-        ),
-    ]
 }
 
 /// A chat as long as they get, for measuring.

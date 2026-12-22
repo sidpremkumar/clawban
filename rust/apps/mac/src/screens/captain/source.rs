@@ -2,32 +2,25 @@
 //! tells the window only when something changed.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
-use clawban_domain::agent_runtime::{RexAgentRef, RuntimeKind};
-use clawban_domain::ids::{CanvasId, ProjectId, ThreadId, TranscriptItemId};
+use clawban_domain::agent_runtime::RexAgentRef;
+use clawban_domain::ids::{CanvasId, ThreadId, TranscriptItemId};
 use clawban_domain::inbox::review::LatestRun;
-use clawban_domain::time::{Clock, SystemClock};
+use clawban_engine::ports::{Lookups, T3Transcripts};
 use clawban_integrations::process::SystemRunner;
-use clawban_integrations::rex::RexClient;
-use clawban_integrations::rex::import::Pane;
-use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::Telemetry;
-use clawban_integrations::rex::transcript::{self as rex, TranscriptSources, Update};
+use clawban_integrations::rex::transcript::{self as rex, Update};
+use clawban_integrations::t3::db::Reading;
 use clawban_integrations::t3::db::queue::Queue;
-use clawban_integrations::t3::db::threads::{ThreadModelState, ThreadRow};
-use clawban_integrations::t3::db::{Database, Reading};
-use clawban_integrations::t3::models::{self, Provider};
-use clawban_integrations::t3::paths::T3Paths;
+use clawban_integrations::t3::db::threads::ThreadModelState;
 use clawban_integrations::t3::requests::{Form, PendingRequest};
-use clawban_integrations::t3::skills::{Skill, SkillFolders, config_dir};
 use clawban_integrations::t3::transcript::{
     self as t3, RunState, ThreadItem, inline_canvases, pending_request, run_state,
 };
-use clawban_store::paths::DataRoot;
 use rune::AppHandle;
 
 use super::thread::{Ask, Line};
@@ -102,73 +95,25 @@ pub struct Key {
 
 /// Opens transcripts.
 pub trait Library: Send + Sync {
-    fn open(&self, key: &Key) -> Box<dyn Transcript>;
-
-    /// A T3 project's threads, last active first. Blocks.
-    fn threads(&self, project: &ProjectId) -> Result<Vec<ThreadRow>, String>;
-
-    /// The panes in Rex. Blocks.
-    fn panes(&self) -> Result<Vec<Pane>, String>;
+    /// `None` when there is none.
+    fn open(&self, key: &Key) -> Option<Box<dyn Transcript>>;
 }
 
-/// T3 Code and Rex as they are on this Mac. Reading them changes nothing there.
-pub struct ThisMac {
-    database: Arc<Database>,
-    attachments: PathBuf,
-    rex: TranscriptSources,
-}
-
-impl ThisMac {
-    /// `redactor` is the engine's, which knows the user's keys.
-    pub fn new(root: &DataRoot, redactor: Arc<Redactor>) -> Self {
-        let runner = Arc::new(SystemRunner::new());
-        let home = runner.home().to_owned();
-        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
-        let paths = T3Paths::of_user(&home);
-        let states = root.path().join("rex/states");
-        Self {
-            database: Arc::new(Database::new(paths.database(), clock.clone())),
-            attachments: paths.attachments(),
-            rex: TranscriptSources {
-                projects: home.join(".claude/projects"),
-                client: RexClient::new(runner, &home, || {}),
-                telemetry: Arc::new(Telemetry::new(states, redactor.clone(), clock.clone())),
-                redactor,
-                clock,
-            },
-        }
-    }
-}
-
-impl Library for ThisMac {
-    fn open(&self, key: &Key) -> Box<dyn Transcript> {
-        match &key.rex {
-            Some((agent, workspace)) => Box::new(InRex {
-                telemetry: self.rex.telemetry.clone(),
-                agent: agent.clone(),
-                reader: rex::TranscriptReader::new(
-                    agent.clone(),
-                    workspace.clone(),
-                    self.rex.clone(),
-                ),
-                read: 0,
-                run: None,
-            }),
-            None => Box::new(InT3::new(
-                self.database.clone(),
-                self.attachments.clone(),
-                key.thread.clone(),
-            )),
-        }
-    }
-
-    fn threads(&self, project: &ProjectId) -> Result<Vec<ThreadRow>, String> {
-        let threads = self.database.threads().map_err(|why| why.to_string())?;
-        Ok(super::picker::of_project(threads, project))
-    }
-
-    fn panes(&self) -> Result<Vec<Pane>, String> {
-        clawban_integrations::rex::import::panes(&self.rex.client).map_err(|why| why.to_string())
+impl Library for Arc<dyn Lookups> {
+    fn open(&self, key: &Key) -> Option<Box<dyn Transcript>> {
+        Some(match &key.rex {
+            Some((agent, workspace)) => {
+                let sources = self.rex_transcripts()?;
+                Box::new(InRex {
+                    telemetry: sources.telemetry.clone(),
+                    agent: agent.clone(),
+                    reader: rex::TranscriptReader::new(agent.clone(), workspace.clone(), sources),
+                    read: 0,
+                    run: None,
+                })
+            }
+            None => Box::new(InT3::new(self.t3_transcripts()?, key.thread.clone())),
+        })
     }
 }
 
@@ -177,27 +122,8 @@ pub fn home() -> PathBuf {
     SystemRunner::new().home().to_owned()
 }
 
-/// What T3 Code can run a thread with. Reads files.
-pub fn providers() -> Vec<Provider> {
-    models::load(&T3Paths::of_user(&home()))
-}
-
-/// The skills and commands an agent of `runtime` can run in `workspace`. Reads many files.
-pub fn skills(runtime: RuntimeKind, workspace: Option<&Path>) -> Vec<Skill> {
-    let runner = SystemRunner::new();
-    let home = runner.home();
-    let claude = config_dir(&T3Paths::of_user(home), None, home);
-    let folders = SkillFolders {
-        claude: &claude,
-        home,
-        workspace,
-    };
-    folders.discover(runtime)
-}
-
 pub struct InT3 {
-    database: Arc<Database>,
-    attachments: PathBuf,
+    from: T3Transcripts,
     thread: ThreadId,
     reader: t3::TranscriptReader,
     items: Vec<ThreadItem>,
@@ -206,11 +132,10 @@ pub struct InT3 {
 }
 
 impl InT3 {
-    pub fn new(database: Arc<Database>, attachments: PathBuf, thread: ThreadId) -> Self {
+    pub fn new(from: T3Transcripts, thread: ThreadId) -> Self {
         Self {
             reader: t3::TranscriptReader::new(thread.clone()),
-            database,
-            attachments,
+            from,
             thread,
             items: Vec::new(),
             facts: Facts::default(),
@@ -244,13 +169,17 @@ impl InT3 {
 
 impl Transcript for InT3 {
     fn read(&mut self) -> Option<Read> {
-        let read = self
-            .reader
-            .read_changes(&self.database, &self.attachments)
-            .and_then(|read| {
-                let model = self.database.model_selection(&self.thread)?;
-                Ok((read, self.database.queue(&self.thread)?, model))
-            });
+        let T3Transcripts {
+            database,
+            attachments,
+        } = &self.from;
+        // The items last: the reader has moved past them then, so nothing after it may fail.
+        let model = database.model_selection(&self.thread);
+        let read = model.and_then(|model| {
+            let queue = database.queue(&self.thread)?;
+            let read = self.reader.read_changes(database, attachments)?;
+            Ok((read, queue, model))
+        });
         let (read, queue, model) = match read {
             Ok(read) => read,
             Err(why) => return self.once(Read::Failed(why.to_string())),
@@ -272,7 +201,10 @@ impl Transcript for InT3 {
         self.facts.queue = queue;
         self.facts.model = model;
         if self.items.is_empty() && self.facts.queue == Queue::default() {
-            let named = self.database.titles(std::slice::from_ref(&self.thread));
+            let named = self
+                .from
+                .database
+                .titles(std::slice::from_ref(&self.thread));
             if named.is_ok_and(|titles| titles.is_empty()) {
                 return self.once(Read::Missing);
             }
@@ -386,8 +318,13 @@ fn follow(library: &dyn Library, orders: &Receiver<Order>, mut say: impl FnMut(&
         match orders.recv_timeout(wait) {
             Ok(Order::Follow(key)) => {
                 if open.as_ref().is_none_or(|(now, _)| *now != key) {
-                    let transcript = library.open(&key);
-                    open = Some((key, transcript));
+                    open = match library.open(&key) {
+                        Some(transcript) => Some((key, transcript)),
+                        None => {
+                            say(&key.thread, Read::Missing);
+                            None
+                        }
+                    };
                 }
             }
             Ok(Order::Look) | Err(RecvTimeoutError::Timeout) => {}
@@ -411,22 +348,19 @@ fn follow(library: &dyn Library, orders: &Receiver<Order>, mut say: impl FnMut(&
 mod tests {
     use std::sync::Mutex;
 
+    use clawban_domain::time::{Clock, SystemClock};
+    use clawban_integrations::t3::db::Database;
+    use clawban_integrations::t3::db::sample::{Layout, SampleHome};
+
     use super::*;
 
     /// Says what it is given, one thing at a time.
     struct Script(Mutex<Vec<Option<Read>>>);
 
     impl Library for Script {
-        fn threads(&self, _: &ProjectId) -> Result<Vec<ThreadRow>, String> {
-            Ok(Vec::new())
-        }
-
-        fn panes(&self) -> Result<Vec<Pane>, String> {
-            Ok(Vec::new())
-        }
-
-        fn open(&self, _: &Key) -> Box<dyn Transcript> {
-            Box::new(Steps(std::mem::take(&mut *self.0.lock().unwrap())))
+        fn open(&self, _: &Key) -> Option<Box<dyn Transcript>> {
+            let steps = std::mem::take(&mut *self.0.lock().unwrap());
+            Some(Box::new(Steps(steps)))
         }
     }
 
@@ -454,13 +388,40 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let database = Database::new(folder.path().join("state.sqlite"), clock);
-        let mut chat = InT3::new(
-            Arc::new(database),
-            folder.path().to_owned(),
-            ThreadId::new("t"),
-        );
+        let from = T3Transcripts {
+            database: Arc::new(database),
+            attachments: folder.path().to_owned(),
+        };
+        let mut chat = InT3::new(from, ThreadId::new("t"));
         assert!(matches!(chat.read(), Some(Read::Failed(why)) if why.contains("no database")));
         assert_eq!(chat.read(), None);
+    }
+
+    #[test]
+    fn what_was_said_is_still_there_after_a_read_that_failed_halfway() {
+        const TABLE: &[u8] = b"orchestration_v2_projection_provider_threads";
+        let sample = SampleHome::build(Layout::Current).unwrap();
+        // The same database without what a thread's model is read from.
+        let mut bytes = std::fs::read(sample.database()).unwrap();
+        let names = bytes.windows(TABLE.len()).enumerate();
+        let ends = names.filter(|(_, name)| *name == TABLE);
+        let ends: Vec<_> = ends.map(|(at, _)| at + TABLE.len() - 1).collect();
+        for end in ends {
+            bytes[end] = b'z';
+        }
+        let broken = sample.database().with_file_name("broken.sqlite");
+        std::fs::write(&broken, bytes).unwrap();
+        let from = |file| T3Transcripts {
+            database: Arc::new(Database::new(file, Arc::new(SystemClock))),
+            attachments: sample.paths().attachments(),
+        };
+        let mut chat = InT3::new(from(broken), ThreadId::new("thread-maps"));
+        assert!(matches!(chat.read(), Some(Read::Failed(_))));
+        chat.from = from(sample.database());
+        let Some(Read::Changed(batch)) = chat.read() else {
+            panic!("it can be read again");
+        };
+        assert!(matches!(&batch.lines, Lines::Merge(lines) if !lines.is_empty()));
     }
 
     #[test]

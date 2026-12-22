@@ -12,8 +12,7 @@ use clawban_domain::pr::PrDetails;
 use clawban_engine::command::{Digest, InboxCommand, InboxMark};
 use clawban_engine::events::Change;
 use clawban_engine::outbound::ThreadAct;
-use clawban_engine::ports::ThisMac;
-use clawban_integrations::rex::redact::Redactor;
+use clawban_engine::ports::Lookups;
 use clawban_integrations::t3::db::queue::Push;
 use clawban_integrations::t3::models::Provider;
 use clawban_integrations::t3::skills::Skill;
@@ -27,7 +26,7 @@ use super::note::{Note, note};
 use super::picker::ThreadPicker;
 use super::pictures::{Picture, Pictures};
 use super::recovery::{Problem, notice};
-use super::source::{self, Follower, Key, Library, Read};
+use super::source::{Follower, Key, Read};
 use super::starts::Starts;
 use super::subject::{self, Subject, Who};
 use super::{demo, links};
@@ -50,7 +49,6 @@ pub struct Chats {
     /// The one on show.
     pub shown: Option<Subject>,
     follower: Option<Follower>,
-    library: Option<Arc<dyn Library>>,
     /// What is unfolded and what was copied, in any chat.
     pub state: ChatState,
     pub actions: Rc<ChatActions<AppState>>,
@@ -86,7 +84,6 @@ impl Default for Chats {
             recent: Vec::new(),
             shown: None,
             follower: None,
-            library: None,
             state: ChatState::default(),
             actions: Rc::new(actions),
             pictures: Pictures::default(),
@@ -227,8 +224,10 @@ impl AppState {
             return;
         };
         if self.chats_mut().follower.is_none() {
-            let library = self.library();
-            match Follower::start(library, handle, Self::hear_chat) {
+            let Some(lookups) = self.lookups() else {
+                return;
+            };
+            match Follower::start(Arc::new(lookups), handle, Self::hear_chat) {
                 Ok(follower) => self.chats_mut().follower = Some(follower),
                 Err(why) => {
                     self.warn(format!("Can't start a thread: {why}"), tx);
@@ -241,25 +240,9 @@ impl AppState {
         }
     }
 
-    /// What takes the user's keys out of a transcript.
-    pub fn redactor(&self) -> Arc<Redactor> {
-        let Some(engine) = self.engine() else {
-            return Arc::default();
-        };
-        match engine.services() {
-            Some(desk) => desk.tools.redactor.clone(),
-            None => ThisMac::redactor_for(engine.ports().secrets.clone()),
-        }
-    }
-
-    pub fn library(&mut self) -> Arc<dyn Library> {
-        if let Some(library) = &self.chats_mut().library {
-            return library.clone();
-        }
-        let library: Arc<dyn Library> =
-            Arc::new(source::ThisMac::new(&self.place.root, self.redactor()));
-        self.chats_mut().library = Some(library.clone());
-        library
+    /// What reads T3 Code, Rex and the user's repos. Only off the UI thread.
+    pub fn lookups(&self) -> Option<Arc<dyn Lookups>> {
+        Some(self.engine()?.ports().lookups.clone())
     }
 
     /// The chat went off show. Another may have come on before.
@@ -317,14 +300,17 @@ impl AppState {
         if subject.runtime != RuntimeKind::T3 {
             return;
         }
-        if self.place.is_demo() || self.handle.is_none() {
+        if self.place.is_demo() {
             self.chats_mut().providers = Some(demo::providers().into());
             return;
         }
+        let Some(lookups) = self.lookups() else {
+            return;
+        };
         let found = |app: &mut Self, providers: Vec<Provider>, _: &mut Tx| {
             app.chats_mut().providers = Some(providers.into());
         };
-        self.in_background(super::source::providers, found, tx);
+        self.in_background(move || lookups.t3_models(), found, tx);
     }
 
     /// Looks for what a "/" offers where the chat's agent works.
@@ -341,17 +327,15 @@ impl AppState {
             subject.runtime,
             subject::workspace(board, card, subject.runtime),
         );
-        if self.place.is_demo() || self.handle.is_none() {
-            let skills = demo::skills().into();
-            self.chats_mut().skills = Some((place, skills));
-            return;
-        }
         let known = self.chats().and_then(|chats| chats.skills.as_ref());
         if known.is_some_and(|(of, _)| *of == place) {
             return;
         }
+        let Some(lookups) = self.lookups() else {
+            return;
+        };
         let of = place.clone();
-        let find = move || super::source::skills(of.0, of.1.as_deref());
+        let find = move || lookups.skills(of.0, of.1.as_deref());
         let found = move |app: &mut Self, skills: Vec<Skill>, _: &mut Tx| {
             app.chats_mut().skills = Some((place, skills.into()));
         };

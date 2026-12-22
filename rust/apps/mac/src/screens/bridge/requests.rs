@@ -7,10 +7,8 @@ use clawban_domain::card::agent::RequestKind;
 use clawban_domain::ids::{ThreadId, TranscriptItemId};
 use clawban_domain::secrets::Redacted;
 use clawban_engine::services::Desk;
-use clawban_integrations::process::SystemRunner;
 use clawban_integrations::t3::command::Answer;
-use clawban_integrations::t3::db::{Database, DbError};
-use clawban_integrations::t3::paths::T3Paths;
+use clawban_integrations::t3::db::DbError;
 use clawban_integrations::t3::requests::{Form, PendingRequest, Response};
 use clawban_kit::chat::{
     Approval, ApprovalOption, FormActions, FormReply, Question, QuestionOption, Request,
@@ -29,7 +27,6 @@ use super::state::Bridge;
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
-use crate::startup::PortsFor;
 
 const NOT_SENT: &str = "Your answer was not sent.";
 const TALLEST: f32 = 480.0;
@@ -171,16 +168,11 @@ impl AppState {
     }
 
     fn read_requests(&mut self, thread: ThreadId, tx: &mut Tx) {
-        let clock = self.place.clock.clone();
-        let is_demo = matches!(self.place.ports, PortsFor::Demo(_));
-        let asked = thread.clone();
-        let read = move || {
-            if is_demo {
-                return Ok(Vec::new());
-            }
-            let paths = T3Paths::of_user(SystemRunner::new().home());
-            Database::new(paths.database(), clock).waiting_requests(&asked)
+        let Some(lookups) = self.lookups() else {
+            return;
         };
+        let asked = thread.clone();
+        let read = move || lookups.requests(&asked);
         let done = move |app: &mut Self, read: Result<Vec<PendingRequest>, DbError>, _: &mut Tx| {
             app.got_requests(&thread, read.map_err(|why| why.to_string()));
         };

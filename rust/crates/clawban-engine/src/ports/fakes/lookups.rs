@@ -14,6 +14,7 @@ use clawban_integrations::http::images::{Image, MAX_ICON_BYTES};
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::{Block, Inspection, Session, Window};
 use clawban_integrations::rex::import::Pane;
+use clawban_integrations::rex::transcript::TranscriptSources;
 use clawban_integrations::t3::cli::{ThreadListing, ThreadSummary};
 use clawban_integrations::t3::command::RequestId;
 use clawban_integrations::t3::db::DbError;
@@ -25,7 +26,7 @@ use clawban_integrations::t3::requests::{
 use clawban_integrations::t3::skills::{Skill, SkillKind, SkillSource};
 
 use super::SampleLinear;
-use crate::ports::{Lookups, PictureError};
+use crate::ports::{Lookups, PictureError, T3Transcripts};
 use crate::sync::LinearReader;
 
 /// Answers from what is in it. [`Default`] has nothing in it.
@@ -277,6 +278,14 @@ impl Lookups for FakeLookups {
             return Err(PictureError::DryRun);
         }
         Ok(Image::check(self.picture.clone(), MAX_ICON_BYTES)?)
+    }
+
+    fn t3_transcripts(&self) -> Option<T3Transcripts> {
+        None
+    }
+
+    fn rex_transcripts(&self) -> Option<TranscriptSources> {
+        None
     }
 }
 

@@ -224,3 +224,20 @@ fn a_picture_is_only_asked_for_by_a_live_app_and_never_on_this_machine_or_its_ne
         assert!(refused, "{address}");
     }
 }
+
+#[test]
+fn transcripts_are_read_with_the_one_set_of_clients_and_without_the_users_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = launch(&dir, 1).mac;
+    let t3 = mac.t3_transcripts().unwrap();
+    assert!(Arc::ptr_eq(&t3.database, &mac.t3.database));
+    let rex = mac.rex_transcripts().unwrap();
+    assert!(Arc::ptr_eq(&rex.telemetry, &mac.telemetry));
+
+    let key = "lin_api_not_a_real_key";
+    let value = Redacted::new(key.to_owned());
+    let secrets = &mac.parts.secrets;
+    secrets.save(SecretKey::LinearApiKey, Some(&value)).unwrap();
+    let read = rex.redactor.redact(&format!("export KEY={key}"));
+    assert!(!read.contains(key), "{read}");
+}
