@@ -423,7 +423,8 @@ fn named(link: &str, target: LinearTarget) -> Openable {
     rig.update(|app, tx| {
         let mut links = app.settings().links.clone();
         links.linear = Some(target);
-        app.apply(SettingsCommand::Links(Box::new(links)), tx).unwrap();
+        app.apply(SettingsCommand::Links(Box::new(links)), tx)
+            .unwrap();
         app.open_named_link(link, tx);
     });
     let mut opened = rig.fakes().opener.opened();
