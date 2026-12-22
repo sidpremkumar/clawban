@@ -25,6 +25,7 @@ pub use lab::LabArgs;
 
 use crate::identity::Identity;
 use crate::platform;
+use crate::repeat::repeat;
 use leaving_beta::Build;
 
 /// The helper binaries beside the app. An update must not end them: agents talk through the bridge, which is there under
@@ -241,15 +242,12 @@ impl waiting::Waiting for Updates {
 
 /// Runs `idle` in the app now and then while nobody is at the Mac.
 fn watch_idle<S: 'static>(handle: AppHandle<S>, idle: fn(&mut S, &mut Tx)) {
-    let watch = move || {
-        loop {
-            std::thread::sleep(waiting::LOOK_EVERY);
-            if rune::system_idle_time().is_some_and(|idle| idle >= waiting::IDLE_LIMIT) {
-                handle.update(idle);
-            }
+    let look = move || {
+        if rune::system_idle_time().is_some_and(|idle| idle >= waiting::IDLE_LIMIT) {
+            handle.update(idle);
         }
     };
-    if let Err(why) = rune::task::spawn("clawban-idle-update", watch) {
+    if let Err(why) = repeat(waiting::LOOK_EVERY, look) {
         eprintln!("can't watch for an idle Mac: {why}");
     }
 }
