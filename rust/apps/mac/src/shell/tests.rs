@@ -787,16 +787,7 @@ fn a_broken_secrets_file_is_said_and_left_as_it_is() {
     assert!(!why.to_string().contains("lin_api_1"), "{why}");
     assert_eq!(std::fs::read(&secrets).unwrap(), BROKEN);
 
-    // The same for the tokens Clawban keeps itself.
-    let tokens = secrets.with_file_name("tokens").join("registry.json");
-    std::fs::create_dir_all(tokens.parent().unwrap()).unwrap();
-    std::fs::write(&tokens, "[").unwrap();
     std::fs::write(&secrets, "{}").unwrap();
-    rig.click("try-again");
-    assert!(rig.says("Your saved keys couldn't be read"));
-    assert_eq!(std::fs::read(&tokens).unwrap(), b"[");
-
-    std::fs::remove_file(&tokens).unwrap();
     rig.click("try-again");
     assert!(matches!(rig.app().phase, Phase::Ready(_)));
 }

@@ -10,11 +10,9 @@ use clawban_engine::outbound::live::Permit;
 use clawban_engine::ports::{
     AgentCli, CanvasPicture, CanvasRenderer, CliRegistration, CliStatus, PortError, Ports,
 };
-use clawban_engine::tokens::TokenError;
 use clawban_integrations::process::SystemRunner;
 use clawban_store::paths::DataRoot;
 use clawban_store::secrets::SecretFile;
-use clawban_store::seed::Seed;
 
 use crate::platform::notify::MacNotifier;
 use crate::platform::opener::MacOpener;
@@ -25,17 +23,12 @@ use crate::platform::zone::SystemZone;
 pub const DEMO_NOW: Timestamp = Timestamp::from_unix(1_796_904_000);
 
 /// The real ones. Agents are started and written to only with a `permit`.
-pub fn real(
-    root: &DataRoot,
-    notifier: Arc<MacNotifier>,
-    seed: Seed,
-    permit: Option<&Permit>,
-) -> Result<Ports, TokenError> {
+pub fn real(root: &DataRoot, notifier: Arc<MacNotifier>, permit: Option<&Permit>) -> Ports {
     let clock = Arc::new(SystemClock);
     let secrets = Arc::new(SecretFile::new(root));
     let runner = Arc::new(SystemRunner::new());
-    let runtimes = runtimes::all(root, &runner, &clock, &secrets, seed, permit)?;
-    Ok(Ports {
+    let runtimes = runtimes::all(root, &runner, &clock, &secrets, permit);
+    Ports {
         clock,
         zone: Arc::new(SystemZone),
         secrets,
@@ -45,7 +38,7 @@ pub fn real(
         runtimes,
         canvases: Arc::new(LaterStage),
         clis: Arc::new(LaterStage),
-    })
+    }
 }
 
 /// What no stage has built yet, saying so.
