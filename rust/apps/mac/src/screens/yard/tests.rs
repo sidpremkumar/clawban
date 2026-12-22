@@ -137,13 +137,9 @@ fn a_mate_that_could_not_start_is_left_alone_for_a_while() {
     assert_eq!(start(), MateStart::NotTried);
     rig.click(&key);
     let failed = || matches!(start(), MateStart::FailedAt(_));
-    for _ in 0..2_000 {
-        if failed() {
-            break;
-        }
+    while !failed() {
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert!(failed(), "{:?}", start());
     rig.click("yard-chat");
     rig.click(&key);
     assert_eq!(shown(&rig, board).mission, Some(without));

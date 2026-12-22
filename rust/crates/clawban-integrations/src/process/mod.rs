@@ -26,6 +26,10 @@ pub use tool::Tool;
 
 /// How long a process gets when its caller doesn't say.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// For a test with a real program in it: longer than any machine takes, since how fast it goes isn't what is tested.
+#[cfg(test)]
+pub(crate) const PATIENT: Duration = Duration::from_secs(60 * 60);
 /// Most bytes kept of each of stdout and stderr when the caller doesn't say.
 pub const DEFAULT_OUTPUT_LIMIT: usize = 64 * 1024 * 1024;
 

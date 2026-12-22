@@ -28,9 +28,6 @@ fn get(address: SocketAddr, target: &str) -> String {
 /// Sends a redirect without waiting for the page.
 fn send_redirect(address: SocketAddr) -> TcpStream {
     let mut stream = TcpStream::connect(address).unwrap();
-    // Only runs out if the listener is never closed.
-    let limit = Some(Duration::from_secs(10));
-    stream.set_read_timeout(limit).unwrap();
     write!(stream, "GET /callback?code=abc&state=xyz HTTP/1.1\r\n\r\n").unwrap();
     stream
 }

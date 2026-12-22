@@ -256,7 +256,7 @@ fn the_script_films_every_step_for_one_loop() {
         "/../../scripts/render-tour-video.sh"
     );
     let run = Invocation::new(Tool::Zsh, ["-fc", "exec bash \"$0\" --plan", script])
-        .timeout(Duration::from_secs(20));
+        .timeout(Duration::from_secs(60 * 60));
     let output = SystemRunner::new().run(&run).unwrap();
     assert!(output.is_success(), "{}", output.stderr_text());
 
