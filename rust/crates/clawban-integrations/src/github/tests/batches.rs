@@ -8,7 +8,7 @@ use clawban_domain::pr::PrChecks;
 use serde_json::{Map, Value, json};
 
 use super::*;
-use crate::github::cache::PrCache;
+use crate::github::cache::{FORGET_AFTER, MOST_KNOWN, PrCache};
 use crate::github::pr::{Batch, FIELDS};
 use crate::github::schedule::{self, Entry};
 use crate::github::{GhError, RateLimit};
@@ -405,4 +405,69 @@ fn cache_keeps_the_proof_section_of_the_body() {
         Some("a1b2c3d4e5f60718293a4b5c6d7e8f9012345678")
     );
     assert_eq!(pr.title, "T1");
+}
+
+#[test]
+fn cache_never_holds_more_than_its_cap() {
+    let fake = Fake::new(|run| Ok(plenty(run)));
+    let cache = PrCache::new(fake.client.clone());
+    let all = urls(1..=10_000);
+    cache.refresh(&all[..1], &idle(), false);
+    for some in all.chunks(500) {
+        cache.refresh(some, &idle(), false);
+        assert!(cache.len() <= MOST_KNOWN, "{}", cache.len());
+        assert_eq!(
+            cache.details(&url(1)).unwrap().title,
+            "T1",
+            "asked for lately"
+        );
+    }
+    println!("{} pull requests kept of 10000", cache.len());
+    assert_eq!(cache.len(), MOST_KNOWN);
+    assert!(cache.details(&url(10_000)).is_some());
+    assert_eq!(cache.details(&url(2)), None, "the oldest went first");
+}
+
+#[test]
+fn cache_forgets_what_nobody_asks_about() {
+    let fake = Fake::new(|run| Ok(plenty(run)));
+    let cache = PrCache::new(fake.client.clone());
+    cache.refresh(&urls([1, 2, 3]), &idle(), false);
+    fake.clock.advance(Span::hours(20));
+    cache.details(&url(2));
+    fake.clock.advance(Span::hours(4));
+    let changed = cache.refresh(&urls([1]), &idle(), false).changed;
+    assert_eq!(changed, [], "still wanted, so it kept what it was");
+    assert_eq!(cache.len(), 2);
+    assert!(cache.details(&url(2)).is_some());
+    assert_eq!(cache.details(&url(3)), None);
+}
+
+/// While one is read, more than the cache holds come in, and a day passes.
+#[test]
+fn cache_keeps_what_is_being_read() {
+    let (started, reading) = mpsc::channel();
+    let (go_on, may_go_on) = mpsc::channel();
+    let may_go_on = Mutex::new(may_go_on);
+    let fake = Fake::new(move |run| {
+        if asks_for(&run.args_text(), 1) {
+            started.send(()).unwrap();
+            may_go_on.lock().unwrap().recv().unwrap();
+        }
+        Ok(plenty(run))
+    });
+    let cache = PrCache::new(fake.client.clone());
+    thread::scope(|scope| {
+        let read = scope.spawn(|| cache.refresh(&urls([1]), &idle(), false));
+        reading.recv().unwrap();
+        cache.seed((2..=MOST_KNOWN as u64 + 100).map(details));
+        assert_eq!(cache.len(), MOST_KNOWN);
+        fake.clock.advance(FORGET_AFTER);
+        cache.refresh(&urls([1]), &idle(), false);
+        assert_eq!(cache.len(), 1, "only the one in flight");
+        assert_eq!(fake.calls().len(), 1, "and nobody else reads it");
+        go_on.send(()).unwrap();
+        assert_eq!(read.join().unwrap().changed.len(), 1);
+    });
+    assert_eq!(cache.details(&url(1)).unwrap().title, "T1");
 }

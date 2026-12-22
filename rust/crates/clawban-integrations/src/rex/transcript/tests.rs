@@ -223,3 +223,140 @@ fn the_text_of_a_pane_is_asked_for_every_two_seconds() {
     reader.read();
     assert_eq!(home.runner.calls().len(), 2);
 }
+
+fn append(file: &Path, text: &str) {
+    let mut open = fs::File::options().append(true).open(file).unwrap();
+    open.write_all(text.as_bytes()).unwrap();
+}
+
+/// How the items came, and what they say.
+fn update(reader: &mut TranscriptReader) -> (&'static str, Vec<String>) {
+    let (how, items) = match reader.read_changes() {
+        Update::Unchanged => ("unchanged", vec![]),
+        Update::Added(items) => ("added", items),
+        Update::Replaced(items) => ("replaced", items),
+    };
+    let texts = texts(&items).into_iter().map(|(_, text)| text.to_owned());
+    (how, texts.collect())
+}
+
+fn said(how: &'static str, texts: &[&str]) -> (&'static str, Vec<String>) {
+    (how, texts.iter().map(|&text| text.to_owned()).collect())
+}
+
+#[test]
+fn an_unchanged_transcript_is_not_read_again() {
+    let home = Home::new();
+    let file = home.own_file("session.jsonl");
+    fs::write(&file, line("u1", "user", r#""One""#)).unwrap();
+    let mut reader = home.reader(RexCli::Claude, &file);
+    assert_eq!(update(&mut reader), said("replaced", &["One"]));
+    let read = CHUNKS_READ.get();
+    assert_eq!(update(&mut reader), said("unchanged", &[]));
+    assert_eq!(update(&mut reader), said("unchanged", &[]));
+    assert_eq!(CHUNKS_READ.get(), read);
+
+    append(&file, &line("u2", "user", r#""Two""#));
+    assert_eq!(update(&mut reader), said("added", &["Two"]));
+    // A line that hasn't ended yet is no item.
+    let next = line("u3", "user", r#""Three""#);
+    let (start, end) = next.split_at(30);
+    append(&file, start);
+    assert_eq!(update(&mut reader), said("unchanged", &[]));
+    append(&file, end);
+    assert_eq!(update(&mut reader), said("added", &["Three"]));
+    assert_eq!(texts(&reader.read()).len(), 3, "read still has them all");
+    assert_eq!(update(&mut reader), said("unchanged", &[]));
+}
+
+#[test]
+fn a_transcript_written_anew_replaces_the_old_one() {
+    let home = Home::new();
+    let file = home.own_file("session.jsonl");
+    let one = |text: &str| line("u1", "user", &format!("{text:?}"));
+    fs::write(&file, one("One") + &one("Two")).unwrap();
+    let mut reader = home.reader(RexCli::Claude, &file);
+    update(&mut reader);
+
+    fs::write(&file, one("Cut")).unwrap();
+    assert_eq!(update(&mut reader), said("replaced", &["Cut"]));
+    // As long as before, with another time.
+    fs::write(&file, one("New")).unwrap();
+    let open = fs::File::options().write(true).open(&file).unwrap();
+    open.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(update(&mut reader), said("replaced", &["New"]));
+    // Longer than before.
+    fs::write(&file, one("Longer") + &one("than before")).unwrap();
+    assert_eq!(
+        update(&mut reader),
+        said("replaced", &["Longer", "than before"])
+    );
+    // Another file in its place, with the same start.
+    let other = home.own_file("other.jsonl");
+    fs::write(&other, one("Longer") + &one("than before") + &one("More")).unwrap();
+    fs::rename(&other, &file).unwrap();
+    assert_eq!(
+        update(&mut reader),
+        said("replaced", &["Longer", "than before", "More"])
+    );
+    assert_eq!(update(&mut reader), said("unchanged", &[]));
+}
+
+#[test]
+fn a_long_addition_is_read_to_its_end() {
+    let home = Home::new();
+    let file = home.own_file("session.jsonl");
+    fs::write(&file, line("u0", "user", r#""Start""#)).unwrap();
+    let mut reader = home.reader(RexCli::Claude, &file);
+    update(&mut reader);
+    // More than a chunk without an item, then one: the file doesn't change between the reads.
+    let filler = "{}\n".repeat(CHUNK as usize / 3 + 1000);
+    append(&file, &(filler + &line("u1", "user", r#""End""#)));
+    assert_eq!(update(&mut reader), said("unchanged", &[]));
+    assert_eq!(update(&mut reader), said("added", &["End"]));
+}
+
+#[test]
+fn a_pane_is_replaced_only_when_its_text_changed() {
+    let home = Home::new();
+    let mut reader = home.reader(RexCli::Codex, Path::new("/none"));
+    assert_eq!(update(&mut reader).0, "replaced");
+    home.clock.go_on(Duration::from_secs(3));
+    assert_eq!(update(&mut reader), said("unchanged", &[]));
+    assert_eq!(home.runner.calls().len(), 2, "it was asked for again");
+}
+
+/// The numbers in the pull request: `cargo test --release -p clawban-integrations polling_200 -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn polling_200_unchanged_transcripts() {
+    const ROUNDS: u32 = 20;
+    let home = Home::new();
+    let file = home.own_file("session.jsonl");
+    let text = format!("{:?}", "word ".repeat(200));
+    let lines: String = (0..300)
+        .map(|n| line(&n.to_string(), "user", &text))
+        .collect();
+    fs::write(&file, lines).unwrap();
+    let mut readers: Vec<_> = (0..200)
+        .map(|_| home.reader(RexCli::Claude, &file))
+        .collect();
+    for reader in &mut readers {
+        reader.read_changes();
+    }
+    let mut measure = |what: &str, poll: &dyn Fn(&mut TranscriptReader)| {
+        let read = CHUNKS_READ.get();
+        let start = home.clock.instant();
+        (0..ROUNDS).for_each(|_| readers.iter_mut().for_each(poll));
+        let each = start.elapsed() / ROUNDS;
+        let reads = (CHUNKS_READ.get() - read) / ROUNDS as usize;
+        println!("{what}: {each:?} and {reads} file reads for 200 transcripts");
+    };
+    measure("before, read", &|reader| {
+        assert_eq!(reader.read().len(), 300)
+    });
+    measure("after, read_changes", &|reader| {
+        assert_eq!(reader.read_changes(), Update::Unchanged);
+    });
+}

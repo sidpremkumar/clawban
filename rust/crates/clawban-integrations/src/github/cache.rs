@@ -4,11 +4,18 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use clawban_domain::pr::PrDetails;
-use clawban_domain::time::Timestamp;
+use clawban_domain::time::{Span, Timestamp};
 
 use super::client::{Client, GhError};
 use super::pr::{BATCH_SIZE, Batch};
 use super::schedule::{self, Entry};
+
+/// How long a pull request nobody asks about is kept. A forgotten one is read anew, and what changed meanwhile isn't
+/// noticed, so this is longer than a night with the Mac asleep.
+pub const FORGET_AFTER: Span = Span::days(1);
+/// How many are kept at most, whoever asks. Far more than a user's boards hold: a refresh of more than this can't keep
+/// what it read, and would read it all again the next time.
+pub const MOST_KNOWN: usize = 2000;
 
 /// A pull request that isn't what it was.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,25 +41,70 @@ struct Known {
     /// When it last changed between two reads, which keeps it on the fast schedule for a while.
     changed_at: Option<Timestamp>,
     is_in_flight: bool,
+    asked_at: Option<Timestamp>,
+    /// Its place in the order of asking. Times can be equal, and a clock can be set back.
+    asked: u64,
+}
+
+/// Everything known, within [`FORGET_AFTER`] and [`MOST_KNOWN`]. What is being read right now is always kept.
+#[derive(Default)]
+struct Table {
+    known: HashMap<String, Known>,
+    /// How often anything was asked about.
+    asks: u64,
+}
+
+impl Table {
+    /// What is known about one that somebody asks about.
+    fn ask(&mut self, url: &str, now: Timestamp) -> Option<&mut Known> {
+        let known = self.known.get_mut(url)?;
+        self.asks += 1;
+        known.asked = self.asks;
+        known.asked_at = Some(now);
+        Some(known)
+    }
+
+    /// The same, making room for it when it's new.
+    fn ask_or_add(&mut self, url: &str, now: Timestamp) -> &mut Known {
+        if !self.known.contains_key(url) && self.known.len() >= MOST_KNOWN {
+            let idle = self.known.iter().filter(|(_, k)| !k.is_in_flight);
+            let oldest = idle.min_by_key(|(_, k)| k.asked);
+            if let Some(oldest) = oldest.map(|(url, _)| url.clone()) {
+                self.known.remove(&oldest);
+            }
+        }
+        self.asks += 1;
+        let known = self.known.entry(url.to_owned()).or_default();
+        known.asked = self.asks;
+        known.asked_at = Some(now);
+        known
+    }
+
+    fn forget_old(&mut self, now: Timestamp) {
+        self.known.retain(|_, k| {
+            k.is_in_flight || k.asked_at.is_some_and(|at| now.since(at) < FORGET_AFTER)
+        });
+    }
 }
 
 /// Pull requests by link. Share one between threads: the lock is never held while `gh` runs.
 pub struct PrCache {
     client: Arc<Client>,
-    known: Mutex<HashMap<String, Known>>,
+    table: Mutex<Table>,
 }
 
 impl PrCache {
     pub fn new(client: Arc<Client>) -> Self {
         Self {
             client,
-            known: Mutex::default(),
+            table: Mutex::default(),
         }
     }
 
     /// What is known about a pull request. Asks nobody.
     pub fn details(&self, url: &str) -> Option<PrDetails> {
-        self.known().get(url).and_then(|k| k.details.clone())
+        let now = self.client.now();
+        self.table().ask(url, now)?.details.clone()
     }
 
     /// Puts details in without reading them, for demo data and tests.
@@ -87,7 +139,13 @@ impl PrCache {
     }
 
     fn entries(&self, urls: &[String], working: &HashSet<String>, now: Timestamp) -> Vec<Entry> {
-        let known = self.known();
+        let mut table = self.table();
+        for url in urls {
+            table.ask(url, now);
+        }
+        // After that, so what is still wanted stays however long the Mac slept.
+        table.forget_old(now);
+        let known = &table.known;
         let mut seen = HashSet::new();
         let nothing = Known::default();
         urls.iter()
@@ -110,9 +168,10 @@ impl PrCache {
 
     /// The next batch, without what another call is reading or has read since this one started.
     fn claim(&self, due: &mut impl Iterator<Item = String>, started: Timestamp) -> Vec<String> {
-        let mut known = self.known();
+        let now = self.client.now();
+        let mut table = self.table();
         due.filter(|url| {
-            let k = known.entry(url.clone()).or_default();
+            let k = table.ask_or_add(url, now);
             let is_free = !k.is_in_flight && k.fetched_at.is_none_or(|at| at < started);
             k.is_in_flight |= is_free;
             is_free
@@ -122,9 +181,11 @@ impl PrCache {
     }
 
     fn release(&self, urls: &[String]) {
-        let mut known = self.known();
+        let mut table = self.table();
         for url in urls {
-            known.entry(url.clone()).or_default().is_in_flight = false;
+            if let Some(k) = table.known.get_mut(url) {
+                k.is_in_flight = false;
+            }
         }
     }
 
@@ -154,16 +215,19 @@ impl PrCache {
 
     fn failed<'a>(&self, urls: impl IntoIterator<Item = &'a String>) {
         let now = self.client.now();
-        let mut known = self.known();
+        let mut table = self.table();
         for url in urls {
-            known.entry(url.clone()).or_default().failed_at = Some(now);
+            // It is in flight, so it is there.
+            if let Some(k) = table.known.get_mut(url) {
+                k.failed_at = Some(now);
+            }
         }
     }
 
     fn store(&self, url: String, new: PrDetails) -> Option<Changed> {
         let now = self.client.now();
-        let mut known = self.known();
-        let k = known.entry(url).or_default();
+        let mut table = self.table();
+        let k = table.ask_or_add(&url, now);
         k.fetched_at = Some(now);
         k.failed_at = None;
         if k.details.as_ref() == Some(&new) {
@@ -176,7 +240,13 @@ impl PrCache {
         Some(Changed { old, new })
     }
 
-    fn known(&self) -> MutexGuard<'_, HashMap<String, Known>> {
-        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    fn table(&self) -> MutexGuard<'_, Table> {
+        self.table.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many pull requests are kept.
+    #[cfg(test)]
+    pub(super) fn len(&self) -> usize {
+        self.table().known.len()
     }
 }

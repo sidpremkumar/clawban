@@ -14,6 +14,7 @@ use clawban_domain::time::{Span, Timestamp};
 
 use super::cli::{CliError, StartThread};
 use super::db::state::ThreadSnapshot;
+use super::db::{ChangeStamp, Reading};
 use super::models::{self, ModelSelection};
 use super::requests::Waiting;
 use super::server::{Server, ServerError};
@@ -55,6 +56,12 @@ impl T3Runtime {
 
     pub fn read_counts(&self) -> ReadCounts {
         self.reads().counts
+    }
+
+    /// Whether T3 may have written anything since `last`: [`super::db::Database::changed_since`]. While it hasn't, no
+    /// thread's status needs asking for, except now and then for what only the CLI or the clock can change.
+    pub fn changed_since(&self, last: Option<ChangeStamp>) -> Reading<Option<ChangeStamp>> {
+        self.server.database.changed_since(last)
     }
 
     fn reads(&self) -> std::sync::MutexGuard<'_, Reads> {

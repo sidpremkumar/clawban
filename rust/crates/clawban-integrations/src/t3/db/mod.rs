@@ -5,6 +5,7 @@
 //! ([`SchemaDrift`]).
 
 pub mod background;
+pub mod changes;
 pub mod failures;
 pub mod messages;
 pub mod projects;
@@ -31,6 +32,7 @@ use clawban_domain::time::{Clock, Span, Timestamp};
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags, Params, Row};
 
+pub use changes::{ChangeStamp, Reading};
 pub use schema::{Missing, SchemaDrift};
 
 /// How long to wait for T3 to finish writing.
@@ -54,6 +56,8 @@ struct Open {
     connection: Connection,
     /// Device and inode, to notice when T3 replaced the file.
     file: (u64, u64),
+    /// Unlike that of any other connection.
+    serial: u64,
 }
 
 /// T3's state database. It opens on first use and stays open until [`Self::close`]. Reads block and take turns, so make
@@ -110,11 +114,14 @@ impl Database {
                 Open {
                     connection: connect(&self.path)?,
                     file,
+                    serial: changes::next_connection(),
                 }
             }
         };
+        let open = slot.insert(open);
         work(&Reader {
-            connection: &slot.insert(open).connection,
+            connection: &open.connection,
+            serial: open.serial,
             now: self.clock.now().into(),
         })
     }
@@ -144,6 +151,7 @@ fn unreadable(error: &rusqlite::Error) -> DbError {
 /// The open database, for as long as one read has it.
 struct Reader<'a> {
     connection: &'a Connection,
+    serial: u64,
     now: Timestamp,
 }
 
@@ -155,6 +163,8 @@ impl Reader<'_> {
         params: impl Params,
         mut row: impl FnMut(&Row<'_>) -> Option<T>,
     ) -> Result<Vec<T>, DbError> {
+        #[cfg(test)]
+        QUERIES.with_borrow_mut(|queries| queries.push(sql));
         let mut statement = self
             .connection
             .prepare_cached(sql)
@@ -235,6 +245,18 @@ fn thread(row: &Row<'_>, column: usize) -> Option<ThreadId> {
 /// Ids as the JSON list the queries take.
 fn id_list(threads: &[ThreadId]) -> String {
     serde_json::to_string(threads).unwrap_or_else(|_| "[]".to_owned())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The queries this test has run.
+    static QUERIES: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The queries this test has run since the last call.
+#[cfg(test)]
+pub(in crate::t3) fn take_queries() -> Vec<&'static str> {
+    QUERIES.take()
 }
 
 #[cfg(test)]
