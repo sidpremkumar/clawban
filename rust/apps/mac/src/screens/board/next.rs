@@ -110,8 +110,11 @@ fn linear(board: &Board, now: Now) -> Option<LinearNote> {
 #[cfg(test)]
 mod tests {
     use clawban_domain::board::LinearLink;
+    use clawban_domain::board::column::ColumnRole;
     use clawban_domain::time::Span;
-    use clawban_engine::command::{BoardCommand, BoardField, LinearCommand};
+    use clawban_engine::command::{
+        BoardCommand, BoardField, CardCommand, CardField, LinearCommand,
+    };
 
     use super::*;
     use crate::ports::DEMO_NOW;
@@ -168,21 +171,28 @@ mod tests {
     #[test]
     fn a_picked_mission_says_how_far_it_is() {
         let demo = demo_engine();
-        let view = demo.engine.view();
         let board = demo.board("Trailhead");
-        let missions = view.missions_on(board).iter();
-        let has_cards = |id| view.cards_on(board).any(|c| c.mission_id == Some(id));
-        let mission = missions.into_iter().find(|m| has_cards(m.id)).unwrap();
+        let view = demo.engine.view();
+        let mission = view.missions_on(board).iter().next().unwrap().clone();
+        let columns = &view.board(board).unwrap().columns;
+        let done = columns
+            .iter()
+            .find(|c| c.role == ColumnRole::Done)
+            .unwrap()
+            .id;
+        let finished = view.cards_on(board).find(|c| c.column_id == done).unwrap();
+        let open = view.cards_on(board).find(|c| c.column_id != done).unwrap();
+        for card in [finished.id, open.id] {
+            let fields = vec![CardField::Mission(Some(mission.id))];
+            demo.engine.apply(CardCommand::Edit(card, fields)).unwrap();
+        }
         let shown = Shown {
             mission: Some(mission.id),
             ..Shown::default()
         };
-        let bar = draw(&demo, "Trailhead", shown, &[]);
-        let said = bar.mission.unwrap();
+        let said = draw(&demo, "Trailhead", shown, &[]).mission.unwrap();
         assert_eq!(*said.title, *mission.title);
-        let of = |c: &&Card| c.mission_id == Some(mission.id);
-        assert_eq!(said.cards, view.cards_on(board).filter(of).count());
-        assert!(said.done < said.cards);
+        assert_eq!((said.done, said.cards), (1, 2));
     }
 
     #[test]
