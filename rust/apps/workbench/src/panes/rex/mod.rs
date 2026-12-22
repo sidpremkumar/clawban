@@ -27,7 +27,9 @@ pub const PANE: Pane = Pane {
         about: "rex <repo folder>: its worktrees and why each stays, without changing any",
         run: print_worktrees,
     }],
-    ..Pane::stub("rex", "Rex", SCENES)
+    id: "rex",
+    title: "Rex",
+    scenes: SCENES,
 };
 
 const SCENES: &[Scene] = &[
