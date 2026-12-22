@@ -10,6 +10,7 @@ use clawban_engine::engine::{Engine, StartError};
 use clawban_engine::outbound::live::{self, InstalledApp, LiveRefused, Permit, ShippedApp};
 use clawban_engine::ports::fakes::Fakes;
 use clawban_engine::services::{Config, StartServicesError};
+use clawban_engine::tokens::TokenError;
 use clawban_integrations::process::SystemRunner;
 use clawban_store::import_v1::{self, ImportError};
 use clawban_store::lock::{LockError, LockedRoot};
@@ -35,6 +36,8 @@ pub enum StartupError {
     /// Going on would look like the user had no keys.
     #[error(transparent)]
     Secrets(#[from] SecretError),
+    #[error(transparent)]
+    Tokens(#[from] TokenError),
     #[error(transparent)]
     Engine(#[from] StartError),
     #[error(transparent)]
@@ -173,8 +176,9 @@ impl Place {
             (PortsFor::ThisMac, notifier) => ports::real(
                 &self.root,
                 notifier.clone().unwrap_or_default(),
+                Seed::random().map_err(StartError::from)?,
                 permit.as_ref(),
-            ),
+            )?,
         };
         let engine = if self.is_demo() {
             Engine::with_seed(store, ports, Seed::fixed([7; 16]))?

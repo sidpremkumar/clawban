@@ -84,7 +84,7 @@ fn failed(theme: &Theme, why: &StartupError) -> El {
         .key("try-again")
         .on_press(AppState::open_again);
     let title = match why {
-        StartupError::Secrets(_) => "Your saved keys couldn't be read",
+        StartupError::Secrets(_) | StartupError::Tokens(_) => "Your saved keys couldn't be read",
         _ => "Your boards couldn't be opened",
     };
     ErrorState::new(title)
