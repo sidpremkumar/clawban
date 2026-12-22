@@ -13,10 +13,8 @@ Four things to know before porting screens:
 3. **Rune's kit is sized for the desktop.** Its body text is smaller than iOS's, and it ignores the user's text size
    unless the app passes it in. The port needs its own iPhone type scale.
 
-4. **`clawban-kit` doesn't build for the iPhone.** Since S3, its `webview` uses `WKWebView` through AppKit. The spike
-   doesn't need the kit, so `apps/ios/Cargo.toml` leaves it out. Before a real screen uses the kit, `webview` and its
-   AppKit dependencies have to be limited to `cfg(target_os = "macos")`. Once they are, `rust-ios.yml` should also watch
-   `rust/crates/clawban-kit/**`: today nothing would notice the kit breaking the iPhone build.
+4. **`clawban-kit`'s web view is macOS only.** It uses `WKWebView` through AppKit, so the kit leaves it out on the iPhone.
+   Its board and test helpers build there. An iPhone screen that shows a canvas needs a UIKit version of the web view.
 
 ## What was built
 
