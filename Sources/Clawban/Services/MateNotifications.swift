@@ -134,7 +134,7 @@ struct MateNotifications {
 
         // Only a real request is a question for the user: T3's "waiting" alone (on CI, subagents, background work) is
         // a status update, and pinging the captain with it as "agent needs your input" had it relay every one.
-        if new.awaitsUser && !old.awaitsUser {
+        if new.awaitsUserAnswer && !old.awaitsUserAnswer {
             let dedupDetail: String
             if new.effectiveRuntime == .rex {
                 dedupDetail = "\(msg)|\(new.waitingRequest ?? "")|\(new.updatedAt?.timeIntervalSince1970 ?? 0)"
@@ -143,7 +143,7 @@ struct MateNotifications {
             }
             candidates.append((.needsInput(lastMessage: new.lastMessage), key("input", dedupDetail)))
         }
-        if old.awaitsUser && !new.awaitsUser && new.status != .failed && new.status != .missing {
+        if old.awaitsUserAnswer && !new.awaitsUserAnswer && new.status != .failed && new.status != .missing {
             candidates.append((.answered(nil), key("answered", String(old.lastMessage?.hashValue ?? 0))))
         }
         let holding = new.isBackgroundWorking
@@ -167,7 +167,7 @@ struct MateNotifications {
         if new.status.isFinishedBadly && !old.status.isFinishedBadly && new.status != .failed {
             // Including e.g. running → missing between polls without passing through an inactive state we saw.
             candidates.append((.stopped(new.status), key("stopped-\(new.status.rawValue)", String(msg.hashValue))))
-        } else if (old.status.isActive || old.isWaitingOnWork) && !new.status.isActive && !new.awaitsUser
+        } else if (old.status.isActive || old.isIdleWatching) && !new.status.isActive && !new.awaitsUserAnswer
                     && (new.status == .completed || new.status == .idle) {
             // The run ended (T3 may still hold the thread for background work; that ending isn't news). A run that
             // paused "waiting" on CI or subagents was still live, so its ending is told too.
@@ -386,7 +386,7 @@ struct MateNotifications {
             } else {
                 // A run status of "waiting" alone isn't enough (T3 uses it for e.g. waiting on subagents or background
                 // work): there must be an actual open request addressed to the user.
-                if case .needsInput = event, agent.pendingRequestCount > 0 || agent.waitingRequest != nil {
+                if case .needsInput = event, agent.awaitsUserAnswer {
                     out.append((inputTitle(agent.waitingKind), "input", agent.waitingRequest.map { oneLine($0, limit: 120) }))
                 }
             }

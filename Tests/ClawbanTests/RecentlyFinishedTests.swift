@@ -88,7 +88,7 @@ final class RecentlyFinishedTests: XCTestCase {
         let board = store.addBoard(Board(name: "Work", columns: Board.projectColumns()))
         let c = try XCTUnwrap(store.addCard(title: "Asking", boardID: board.id,
                                             columnID: XCTUnwrap(board.column(for: .inProgress)).id))
-        var a = CardAgent(threadID: "t-1", status: .waiting)
+        var a = CardAgent(threadID: "t-1", status: .waiting, pendingRequestCount: 1)
         a.lastFinishedAt = Date().addingTimeInterval(-60)
         store.setAgent(a, for: c.id)
         XCTAssertEqual(store.agentGroup(store.card(c.id)!), .needsInput)
