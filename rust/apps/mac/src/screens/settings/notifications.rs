@@ -6,7 +6,7 @@ use std::time::Duration;
 use clawban_engine::ports::Notification;
 use clawban_kit::tokens::{SEMIBOLD, TypeRole};
 use clawban_kit::ui::{Button, counted, icons, rule};
-use clawban_store::settings::Reminders;
+use clawban_store::settings::{AppSettings, Reminders};
 use rune::{El, Tx, el, row};
 use rune_notify::Permission;
 
@@ -155,6 +155,15 @@ pub(super) fn section(shown: &Shown<'_>, layer: &mut Vec<El>) -> El {
     rows.extend(alerts.refused.as_ref().map(|why| form::refusal(theme, why)));
     rows.extend([
         rule(theme),
+        form::toggle(
+            theme,
+            "dock-badge",
+            "Show Bridge count on Dock icon",
+            shown.settings.app.dock_badge,
+            |app, tx| {
+                change(app, tx, |g: &mut AppSettings| g.dock_badge = !g.dock_badge);
+            },
+        ),
         form::toggle(
             theme,
             "remind-waiting",

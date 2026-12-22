@@ -6,7 +6,6 @@ use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::time::Span;
 
 use super::Crew;
-use crate::notify::Badge;
 use crate::notify::origin::{Origin, Pointer, Speaker};
 use crate::ports::Target;
 use crate::testing::{Rig, T0, agent};
@@ -115,18 +114,4 @@ fn the_newer_of_a_landing_and_a_spotlight_is_pointed_at() {
     );
     let later = at(1, 300);
     assert_eq!(Pointer::newest(Some(later), Some(spotlight)), Some(later));
-}
-
-#[test]
-fn the_badge_counts_what_waits_on_the_user() {
-    let rig = Rig::new();
-    let board = rig.project("Work");
-    let badge = Badge::default();
-    badge.update(&rig.engine);
-    assert_eq!(rig.fakes.notifier.badge(), 0);
-    let mut done = agent("t-1", AgentStatus::Completed);
-    done.last_finished_at = Some(T0);
-    rig.add_agent(board, ColumnRole::InProgress, done);
-    badge.update(&rig.engine);
-    assert_eq!(rig.fakes.notifier.badge(), 1);
 }

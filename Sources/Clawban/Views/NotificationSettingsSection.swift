@@ -9,6 +9,7 @@ struct NotificationSettingsSection: View {
     @State private var sentTest = false
     @AppStorage(YourTurnFocus.enabledKey) private var remindWaiting = true
     @AppStorage(YourTurnFocus.hoursKey) private var remindHours = YourTurnFocus.defaultHours
+    @AppStorage(DockBadge.enabledKey) private var showDockBadge = true
 
     static let systemSettingsURL = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!
 
@@ -56,6 +57,9 @@ struct NotificationSettingsSection: View {
             }
 
             SettingsCardDivider()
+
+            Toggle("Show Bridge count on Dock icon", isOn: $showDockBadge)
+                .dsFont(.body)
 
             Toggle("Remind me about threads waiting on me", isOn: $remindWaiting)
                 .dsFont(.body)

@@ -482,7 +482,7 @@ fn settings_are_found_by_words_and_by_claudes_answer() {
 
 #[test]
 fn a_search_wants_every_word_and_puts_titles_first() {
-    use SettingsSection::{Appearance, Grafana, Linear, Missions, Reviews};
+    use SettingsSection::{Appearance, Grafana, Linear, Missions, Notifications, Reviews};
     let first = |words: &str| SettingsSection::search(words).first().copied();
     assert_eq!(first("grafana"), Some(Grafana));
     assert_eq!(first("theme"), Some(Appearance));
@@ -490,6 +490,8 @@ fn a_search_wants_every_word_and_puts_titles_first() {
     assert_eq!(first("api key"), Some(Linear));
     assert_eq!(first("stages in parallel"), Some(Missions));
     assert_eq!(first("squash"), Some(Reviews));
+    assert_eq!(first("dock badge"), Some(Notifications));
+    assert!(SettingsSection::search("bridge dock").contains(&Notifications));
     assert_eq!(first("zeppelin"), None);
     assert_eq!(first("theme zeppelin"), None);
     for section in SettingsSection::ALL {

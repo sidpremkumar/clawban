@@ -116,7 +116,7 @@ fn a_v0_1_147_store_imports_as_t3_with_nothing_lost() {
     assert_eq!(agent.status, AgentStatus::Running);
     assert_eq!(agent.pull_requests[0].number, 26510);
     let root = &board.t3.as_ref().unwrap().workspace_root;
-    assert_eq!(root, "/Users/sid/vitalize/web-app");
+    assert_eq!(root, "/Users/sample/code/web-app");
 
     // None of the retired names, and no Rex keys, in what was written.
     let written = std::fs::read_to_string(locked.root().workspace()).unwrap();

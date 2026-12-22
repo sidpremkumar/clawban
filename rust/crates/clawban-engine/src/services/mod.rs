@@ -16,7 +16,7 @@ use crate::events::{Change, Event};
 use crate::outbound::Outbound;
 use crate::outbound::live::{LiveRefused, Permit};
 
-use care::{Care, Patient, Round};
+pub use care::{Care, Patient, Round};
 pub use desk::Desk;
 use runner::Runner;
 
@@ -87,13 +87,11 @@ pub enum StartServicesError {
 /// Starts everything the engine does by itself. The app calls it once, at launch.
 pub fn start(engine: &Engine, config: Config) -> Result<Services, StartServicesError> {
     let claim = Claim::on(engine).ok_or(StartServicesError::Running)?;
-    let outside = engine.ports().outside.as_ref();
-    let redactor = outside.map(|outside| outside.redactor());
-    let care = Arc::new(Care::new(engine, redactor.unwrap_or_default()));
+    let care = engine.care();
     let outside = match engine.ports().outside.clone() {
         Some(outside) => {
             let out = gate(engine, &*outside, config)?;
-            let desk = Arc::new(Desk::new(engine, &outside, out, care.clone()));
+            let desk = Arc::new(Desk::new(engine, &outside, out));
             let runner = Runner::start(&desk, outside, &care)?;
             engine.offer(&desk);
             Some((desk, runner))

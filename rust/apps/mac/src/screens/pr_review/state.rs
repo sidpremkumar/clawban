@@ -250,6 +250,12 @@ impl Pull {
             .chain(reply);
         !self.drafts.is_empty() || texts.any(is_typed)
     }
+
+    /// Something of the user's that isn't on GitHub, or something under way.
+    fn is_needed(&self) -> bool {
+        let is_at_work = self.is_reading || self.is_reading_files || self.is_busy;
+        is_at_work || !self.running.is_empty() || self.has_draft()
+    }
 }
 
 impl Reviews {
@@ -434,18 +440,23 @@ impl AppState {
         self.in_background(read, done, tx);
     }
 
-    fn hear_queue(&mut self, board: BoardId, read: Result<Queue, GhError>, tx: &mut Tx) {
+    pub(super) fn hear_queue(&mut self, board: BoardId, read: Result<Queue, GhError>, tx: &mut Tx) {
         let view = self.view();
         let config = view.as_ref().and_then(|v| v.board(board)?.review.clone());
+        // Its board is gone.
+        let Some(config) = config else { return };
         let queue = self.reviews_mut().queues.entry(board).or_default();
         queue.is_reading = false;
         queue.is_read = true;
-        let Some(config) = config else { return };
         match read {
             Ok(read) => {
                 let prs = rules::without_own(read.prs, &read.viewer, &config);
                 queue.prs = rules::open_only(prs);
                 queue.error = read.error.map(Trouble::from);
+                // With an error some may be missing that are still there.
+                if queue.error.is_none() {
+                    self.forget_pulls();
+                }
             }
             Err(why) => queue.error = Some(why.into()),
         }
@@ -460,6 +471,32 @@ impl AppState {
             self.edit_review(ReviewEdit::Selected(Some(pr.clone().into())), tx);
             self.open_pull(&pr, tx);
         }
+    }
+
+    /// Lets go of what was read for boards that are gone.
+    pub fn forget_review_boards(&mut self) {
+        let Some(view) = self.view() else { return };
+        let is_gone = |id: &BoardId| view.board(*id).is_none_or(|b| b.review.is_none());
+        let is_any_gone = |reviews: &Reviews| reviews.queues.keys().any(is_gone);
+        if self.reviews().is_some_and(is_any_gone) {
+            self.forget_pulls();
+        }
+    }
+
+    /// Lets go of the pull requests that left the queues, unless one is on show or needed.
+    fn forget_pulls(&mut self) {
+        let Some(view) = self.view() else { return };
+        let boards = view.boards();
+        let configs = boards.iter().filter_map(|board| board.review.as_ref());
+        let picked = configs.filter_map(|config| config.selected.as_ref());
+        let mut kept: HashSet<PrId> = picked.filter_map(rules::id_of).collect();
+        let reviews = self.reviews_mut();
+        let is_there = |id: &BoardId| view.board(*id).is_some_and(|b| b.review.is_some());
+        reviews.queues.retain(|board, _| is_there(board));
+        let queued = reviews.queues.values().flat_map(|queue| &queue.prs);
+        kept.extend(queued.map(|pr| pr.id.clone()));
+        let pulls = &mut reviews.pulls;
+        pulls.retain(|id, pull| kept.contains(id) || pull.is_needed());
     }
 
     /// The first read counts everything as seen, so nothing starts out flagged. After that the one on show stays seen.

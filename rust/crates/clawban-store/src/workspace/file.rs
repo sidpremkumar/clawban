@@ -48,6 +48,9 @@ pub enum SaveError {
     Encode(#[from] serde_json::Error),
     #[error(transparent)]
     Write(#[from] WriteError),
+    /// What it said may quote the boards, so it isn't in here: [`Store::on_panic`](crate::store::Store::on_panic) gets it.
+    #[error("saving the boards panicked")]
+    Panicked,
 }
 
 /// A workspace read from disk.

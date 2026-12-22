@@ -56,7 +56,7 @@ pub struct Assignee {
 }
 
 impl Assignee {
-    /// "TS" for "Tanner Scadden".
+    /// "AL" for "Ada Lovelace".
     pub(crate) fn initials(&self) -> String {
         let firsts = self.name.split_whitespace().take(2);
         firsts

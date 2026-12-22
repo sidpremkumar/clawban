@@ -24,7 +24,7 @@ use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
 use clawban_integrations::t3::server::TokenStore;
 use clawban_integrations::theme_sync::Paths;
-use clawban_kit::theme::CLASSIC_ID;
+use clawban_kit::theme::{CLASSIC_ID, Palette};
 use clawban_store::lock::LockedRoot;
 use clawban_store::paths::DataRoot;
 use clawban_store::seed::Seed;
@@ -131,6 +131,7 @@ fn place_of(key: &str) -> Option<At> {
         "rexCustomArgs.agy" | "rexCustomArgs.claude" | "rexCustomArgs.codex" => {
             Page(Rex, "arguments-cli")
         }
+        "clawban.dockBadgeEnabled" => Page(Notifications, "dock-badge"),
         "clawban.remindWaitingThreads" => Page(Notifications, "remind-waiting"),
         "clawban.remindAfterHours" => Page(Notifications, "remind-after"),
         "ClawbanBetaUpdates" => Page(System, "beta-updates"),
@@ -184,7 +185,7 @@ fn every_preference_is_changed_here_or_known_to_be_changed_elsewhere() {
     let rows: Vec<Vec<&str>> = rows
         .map(|row| row.split('|').map(str::trim).collect())
         .collect();
-    assert_eq!(rows.len(), 56, "one row for each key");
+    assert_eq!(rows.len(), 57, "one row for each key");
     let pages = all_pages();
     let mut missing = Vec::new();
     let keys = rows
@@ -468,7 +469,7 @@ fn connecting_t3_and_rexs_hooks_go_through_the_gate_and_are_written_down_there()
             hooks: Some(hooks),
             ..FakeLookups::default()
         })),
-        root: DataRoot::new(home.path().join("data")).unwrap(),
+        secrets: engine.ports().secrets.clone(),
         live: false,
         clock: Arc::new(SystemClock),
     };
@@ -492,7 +493,7 @@ fn what_settings_write_outside_waits_for_the_gate_even_if_the_window_thinks_it_i
     let folder = repo.to_str().unwrap();
     let mac = Outside::Mac {
         lookups: None,
-        root: DataRoot::new(home.path().join("data")).unwrap(),
+        secrets: engine.ports().secrets.clone(),
         live: true,
         clock: Arc::new(SystemClock),
     };
@@ -526,6 +527,11 @@ fn a_theme_picked_in_t3_recolours_clawban_while_it_follows() {
     let (mut rig, paths, _home) = beside_t3(|_| {});
     apply(&mut rig, |s| s.appearance.theme = SYNC_THEME.to_owned());
     open_window(&mut rig);
+    let desk = rig.app().engine().and_then(Engine::services).unwrap();
+    desk.theme.look();
+    assert_eq!(rig.app().theme().p, Palette::CLASSIC, "no T3 Code");
+    assert_eq!(views::color_scheme(rig.app()), ColorScheme::Dark);
+    assert!(!rig.app().has_both_appearances(SYNC_THEME));
 
     let mut pick = |id: &str| {
         let json = format!(r#"{{"defaultTheme":"{id}"}}"#);
@@ -541,7 +547,7 @@ fn a_theme_picked_in_t3_recolours_clawban_while_it_follows() {
 }
 
 /// A theme's own colours, for the way the Mac is now.
-fn shell_palette(rig: &Rig, id: &str) -> clawban_kit::theme::Palette {
+fn shell_palette(rig: &Rig, id: &str) -> Palette {
     use crate::shell::state::{appearance, palette};
     let dark = rig.app().is_system_dark();
     palette(id, None, appearance(AppearanceMode::System, dark), dark)
@@ -883,7 +889,7 @@ fn disconnecting_forgets_t3s_token_and_offers_to_connect_again() {
     let engine = &with_tokens(folder.path());
     let mac = Outside::Mac {
         lookups: None,
-        root: DataRoot::new(folder.path().to_owned()).unwrap(),
+        secrets: engine.ports().secrets.clone(),
         live: false,
         clock: Arc::new(SystemClock),
     };
@@ -903,15 +909,14 @@ fn disconnecting_forgets_t3s_token_and_offers_to_connect_again() {
 
 #[test]
 fn on_this_mac_hooks_and_tokens_are_only_touched_by_a_live_app() {
-    let folder = tempfile::tempdir().unwrap();
     let demo = Rig::new();
+    let engine = demo.app().engine().unwrap();
     let mac = Outside::Mac {
         lookups: None,
-        root: DataRoot::new(folder.path().join("data")).unwrap(),
+        secrets: engine.ports().secrets.clone(),
         live: false,
         clock: demo.app().place.clock.clone(),
     };
-    let engine = demo.app().engine().unwrap();
     let held = [
         mac.set_hook(engine, RexCli::Claude, true),
         mac.connect_t3(engine),

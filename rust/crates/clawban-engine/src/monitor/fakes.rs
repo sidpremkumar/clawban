@@ -11,7 +11,7 @@ use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{BoardId, CardId, ThreadId, TranscriptItemId};
 use clawban_domain::inbox::review::LatestRun;
 use clawban_domain::pr::{PrDetails, PullRequestRef};
-use clawban_domain::time::Span;
+use clawban_domain::time::{Span, Timestamp};
 use clawban_integrations::github::GhError;
 use clawban_integrations::github::cache::{Changed, Refreshed};
 use clawban_integrations::t3::db::messages::UserMessage;
@@ -130,12 +130,7 @@ impl FakeEyes {
         self.show(thread, |seen| seen.settled = settled);
     }
 
-    pub(crate) fn fails(
-        &self,
-        thread: &str,
-        text: &str,
-        at: Option<clawban_domain::time::Timestamp>,
-    ) {
+    pub(crate) fn fails(&self, thread: &str, text: &str, at: Option<Timestamp>) {
         self.status(thread, AgentStatus::Failed);
         let text = text.to_owned();
         let failure = FailureSeen { text, at };
@@ -154,7 +149,7 @@ impl FakeEyes {
         self.sights().unsettled.insert(thread.into());
     }
 
-    pub(crate) fn finished(&self, thread: &str, at: clawban_domain::time::Timestamp) {
+    pub(crate) fn finished(&self, thread: &str, at: Timestamp) {
         self.sights().visits = vec![Visit {
             thread: thread.into(),
             finished_at: Some(at),
@@ -325,6 +320,10 @@ impl Eyes for FakeEyes {
         let sights = self.sights();
         let run = sights.coordinators.get(&coordinator.thread_id);
         run.copied().unwrap_or(Some(never))
+    }
+
+    fn hook_spoke_at(&self, _: &CoordinatorThread) -> Option<Timestamp> {
+        None
     }
 
     fn titles(&self, threads: &[ThreadId]) -> HashMap<ThreadId, String> {

@@ -35,6 +35,7 @@ use crate::process::{SystemRunner, Tool};
 use crate::worktree::{self, Confirmed, NewWorktree, Policy, RemoveOptions, Target, Worktrees};
 
 const NO_WORKSPACE: &str = "This board or card has no Rex workspace configured.";
+const NO_CARD: &str = "A Rex card agent needs a card to work on.";
 const NO_PANE: &str = "Missing Rex session/block coordinates on this agent.";
 
 /// Who runs in a pane, which decides what it may do in Clawban.
@@ -535,7 +536,10 @@ impl AgentRuntime for RexRuntime {
         else {
             return Err(RuntimeError::Failed(NO_WORKSPACE.to_owned()));
         };
-        // Before a worktree is made for nothing.
+        // Before a worktree is made for nothing. Its token has to name the card.
+        let card = request
+            .card
+            .ok_or_else(|| RuntimeError::Failed(NO_CARD.to_owned()))?;
         self.program_of(*cli)?;
         let repo = Path::new(&workspace.repo_path);
         let worktree = match &request.branch {
@@ -564,7 +568,7 @@ impl AgentRuntime for RexRuntime {
             owner: TokenOwner {
                 role: PaneRole::Card,
                 board: request.board,
-                card: request.card,
+                card: Some(card),
                 agent: agent_id,
             },
             cli: *cli,

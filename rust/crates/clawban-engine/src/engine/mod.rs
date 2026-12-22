@@ -26,7 +26,7 @@ use crate::command::{Command, CommandError, Made, Outcome};
 use crate::events::{Change, Errand, Event, Hub};
 use crate::ports::Ports;
 use crate::query::{Loadable, Pages, View};
-use crate::services::Desk;
+use crate::services::{Care, Desk};
 use crate::tokens::Tokens;
 
 pub(crate) use draft::Draft;
@@ -81,6 +81,8 @@ struct Inner {
     view: Mutex<Option<Arc<View>>>,
     /// Kept by the running [`Services`](crate::services::Services), which hold the engine.
     services: Mutex<Weak<Desk>>,
+    /// Outlives a set of services, for the workers the app has besides.
+    care: Arc<Care>,
     /// Services run, or are about to.
     is_served: AtomicBool,
 }
@@ -114,6 +116,12 @@ impl Engine {
             let hub = Arc::clone(&hub);
             tokens.on_t3_change(move || hub.publish(&[Change::T3ConnectionChanged], &[]));
         }
+        let outside = ports.outside.as_ref();
+        let redactor = outside.map(|outside| outside.redactor());
+        let care = Care::new(&root, ports.clock.clone(), redactor.unwrap_or_default());
+        let care = Arc::new(care);
+        let hears = Arc::clone(&care);
+        store.on_panic(move |panic| hears.note("store", "goes on", panic));
         Ok(Self {
             inner: Arc::new(Inner {
                 settings: Kept::load(&root, now)?,
@@ -124,6 +132,7 @@ impl Engine {
                 turn: Mutex::new(seed),
                 view: Mutex::new(None),
                 services: Mutex::default(),
+                care,
                 is_served: AtomicBool::new(false),
                 store,
                 ports,
@@ -297,6 +306,11 @@ impl Engine {
         locked(&self.inner.services).upgrade()
     }
 
+    /// Looks after whatever runs by itself, so that a panic doesn't end it.
+    pub fn care(&self) -> Arc<Care> {
+        Arc::clone(&self.inner.care)
+    }
+
     /// Whether the caller, and nobody else, may start the services now.
     pub(crate) fn claim_services(&self) -> bool {
         !self.inner.is_served.swap(true, Ordering::AcqRel)
@@ -372,5 +386,14 @@ impl Engine {
     /// Why the boards couldn't be saved last time, until they are.
     pub fn last_save_error(&self) -> Option<String> {
         self.inner.store.last_error()
+    }
+
+    /// Says so while the boards aren't saved because saving them panicked.
+    pub(crate) fn save_trouble(&self) -> Option<String> {
+        self.inner.store.has_panicked().then(|| {
+            "Clawban's \"store\" service failed, so your last changes to the boards aren't saved. It tries again with the \
+             next change and when you quit. What went wrong is in logs/services.log."
+                .to_owned()
+        })
     }
 }

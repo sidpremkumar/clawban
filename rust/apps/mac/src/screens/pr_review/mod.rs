@@ -52,10 +52,10 @@ const PULL_LEAST: f32 = 360.0;
 
 pub const SCREEN: Screen = Screen {
     init: |states| states.insert(Reviews::default()),
-    on_change: |app, change, tx| {
-        if matches!(change, Change::BoardChanged(_)) {
-            app.reviews_changed(tx);
-        }
+    on_change: |app, change, tx| match change {
+        Change::BoardChanged(_) => app.reviews_changed(tx),
+        Change::BoardsChanged => app.forget_review_boards(),
+        _ => {}
     },
     poll: AppState::poll_reviews,
     has_draft: |app| {

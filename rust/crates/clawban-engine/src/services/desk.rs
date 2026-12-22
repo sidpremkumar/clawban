@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use clawban_domain::secrets::SecretKey;
 
-use super::care::Care;
 use crate::automation::log::MovesLog;
 use crate::crew::errands::Errands;
 use crate::crew::finished::Farewell;
@@ -48,19 +47,13 @@ pub struct Desk {
     pub theme: Follower,
     /// `moves.log`.
     pub(super) moves: MovesLog,
-    care: Arc<Care>,
     linear: AskLinear,
     farewell: Farewell,
     badge: Badge,
 }
 
 impl Desk {
-    pub(super) fn new(
-        engine: &Engine,
-        outside: &Arc<dyn Outside>,
-        out: Outbound,
-        care: Arc<Care>,
-    ) -> Self {
+    pub(super) fn new(engine: &Engine, outside: &Arc<dyn Outside>, out: Outbound) -> Self {
         let mail = Arc::new(Mail::new(engine.now()));
         let mut tools = Tools::new(engine.clone(), out, mail, outside.eyes(engine));
         tools.redactor = outside.redactor();
@@ -80,7 +73,6 @@ impl Desk {
             gauge: Gauge::new(engine.clone(), outside.measure()),
             theme: Follower::new(engine.clone(), outside.theme_paths()),
             moves: MovesLog::new(engine),
-            care,
             linear,
             farewell: Farewell::new(tools.clone()),
             badge: Badge::default(),
@@ -93,6 +85,11 @@ impl Desk {
         (self.linear)()
     }
 
+    /// Brings the number on the app's icon up to date.
+    pub fn show_badge(&self) {
+        self.badge.update(&self.tools.engine);
+    }
+
     /// Looks at the agents, and tells coordinators and the user what is due.
     pub(super) fn round(&self) -> Vec<Progress> {
         let progress = self.monitor.poll(self.tools.is_in_front());
@@ -102,12 +99,12 @@ impl Desk {
         self.triage.refresh_owed();
         self.nudges.check();
         self.farewell.check();
-        self.badge.update(&self.tools.engine);
+        self.show_badge();
         progress
     }
 
-    /// What is wrong with Clawban's own files, each of which is left as it is until the user corrects it, and which
-    /// services have stopped. For the app to show.
+    /// What is wrong with Clawban's own files, each of which is left as it is until the user corrects it, whether
+    /// saving the boards panicked, and which services have stopped. For the app to show.
     pub fn troubles(&self) -> Vec<String> {
         let engine = &self.tools.engine;
         let files = [self.dispatcher.trouble(), self.upkeep.trouble()];
@@ -119,7 +116,8 @@ impl Desk {
         files
             .chain(secrets.err().map(|why| why.to_string()))
             .chain(tokens.map(|why| why.to_string()))
-            .chain(self.care.troubles())
+            .chain(engine.save_trouble())
+            .chain(engine.care().troubles())
             .collect()
     }
 }
