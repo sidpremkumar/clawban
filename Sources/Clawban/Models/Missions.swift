@@ -843,8 +843,24 @@ enum Missions {
     static let maxOptions = 4
     /// Most stages in one plan. A bigger job is two missions.
     static let maxStages = 12
-    /// Maximum number of mission stages allowed to run concurrently in isolated worktrees.
-    static let maxParallelStages = 2
+    /// Settings key for how many mission stages may run at once (Settings → Captain & Daily → Missions).
+    static let maxParallelStagesKey = "missionMaxParallelStages"
+    /// How many stages run at once when the user hasn't chosen.
+    static let defaultMaxParallelStages = 2
+    /// Maximum number of mission stages allowed to run concurrently in isolated worktrees: the user's setting,
+    /// else `defaultMaxParallelStages`. Stages still only run together when their write scopes don't overlap.
+    static var maxParallelStages: Int { maxParallelStages(.standard) }
+
+    static func maxParallelStages(_ defaults: UserDefaults) -> Int {
+        maxParallelStages(chosen: defaults.integer(forKey: maxParallelStagesKey))
+    }
+
+    /// The limit for a stored value. Views that show the limit pass their `@AppStorage(maxParallelStagesKey)` value,
+    /// so they redraw when the setting changes and still show what the start gate enforces.
+    static func maxParallelStages(chosen: Int) -> Int {
+        guard chosen > 0 else { return defaultMaxParallelStages }
+        return min(chosen, maxStages)
+    }
     /// Maximum number of cross-lens disagreements recorded per mission plan review.
     static let maxReviewDisagreements = 10
     /// Maximum number of acceptance criteria accepted on a mission plan.
@@ -1248,7 +1264,7 @@ enum Missions {
     /// 1. `isReplanning == false`
     /// 2. Frozen stage brief-drift guard (`card.notes` matches the stage's approved frozen brief)
     /// 3. All DAG/linear `prerequisites` confirmed merged
-    /// 4. Active + `startingCardIDs` mission stages `< maxParallelStages` (2)
+    /// 4. Active + `startingCardIDs` mission stages `< maxParallelStages`
     /// 5. When launching a parallel sibling (`activeOthers >= 1`): isolated worktrees enabled (`worktree != false`),
     ///    non-empty `writeScopes` on both stages (unknown scopes serialize), and non-overlapping `writeScopes`.
     static func startGateRefusal(
@@ -1306,7 +1322,7 @@ enum Missions {
             }
         }
 
-        // 2. Parallel concurrency cap (active + startingCardIDs < 2).
+        // 2. Parallel concurrency cap (active + startingCardIDs < maxParallelStages).
         let activeOthers = activeMissionStageIndices(in: mission, cardsByID: byID, startingCardIDs: startingCardIDs)
             .filter { $0 != stageIndex }
         guard !activeOthers.isEmpty else { return nil }
@@ -1649,7 +1665,7 @@ enum Missions {
     }
 
     /// The user pressed Continue for a Wave (authorizing every `.notStarted` stage in that Wave): start ready stages
-    /// (up to concurrency cap 2 in isolated worktrees) and wait for prerequisite merges on any remaining ones.
+    /// (up to `maxParallelStages` in isolated worktrees) and wait for prerequisite merges on any remaining ones.
     static func continueMessage(
         _ m: Mission,
         wave cw: ContinuableWave,
@@ -1861,6 +1877,62 @@ enum Missions {
 
     static func declinedMessage(_ m: Mission) -> String {
         "[Clawban] The user said not now to mission \"\(m.title)\". Drop it; don't propose it again unless they ask."
+    }
+
+    /// The user pressed Cancel mission… on an open mission past Proposed. Running agents and open PRs were left alone;
+    /// `keptCards` names the kept cards whose agent is still running, so the mate can tell the user.
+    static func cancelledMessage(_ m: Mission, deletedCards: Int, keptCards: [String]) -> String {
+        var s = "[Clawban] The user cancelled mission \"\(m.title)\" (it was in \(m.shownPhase.label)). Stop work on it: "
+            + "start no more agents for it, add no cards, and don't propose it again unless they ask. Its cards are no "
+            + "longer part of any mission."
+        if deletedCards > 0 {
+            s += " \(deletedCards) unstarted card\(deletedCards == 1 ? " was" : "s were") deleted."
+        }
+        if !keptCards.isEmpty {
+            s += " These cards still have a running agent, which Clawban did not stop: "
+                + keptCards.map { "\"\($0)\"" }.joined(separator: ", ")
+                + ". Tell the user, and leave stopping them to them."
+        }
+        return s + " Confirm to the user in one line that the mission is cancelled."
+    }
+
+    /// A mission card that cancelling the mission may delete: nothing was ever started on it. No agent was ever
+    /// attached (no agent thread now or before, so no branch or worktree), it has no PR, the user hasn't taken it
+    /// hands-off, and it isn't in a Done column. Everything else stays on the board when a mission is cancelled.
+    static func isUnstarted(_ card: Card, board: Board) -> Bool {
+        guard card.agent == nil, (card.pastThreadIDs ?? []).isEmpty, (card.labelledPRs ?? []).isEmpty,
+              !card.isHandsOff, !card.pendingArchive else { return false }
+        return board.columns.first(where: { $0.id == card.columnID })?.role != .done
+    }
+
+    /// What cancelling `m` would touch, for the confirmation: its cards, the ones it may delete, and the agents and
+    /// PRs it leaves alone.
+    struct CancelPreview: Equatable {
+        var cardIDs: [UUID] = []
+        var unstartedIDs: [UUID] = []
+        /// Titles of the mission's cards whose agent is still working (also in the background) or needs input.
+        var runningTitles: [String] = []
+        var openPRs = 0
+        /// Unstarted cards synced with Linear: deleting them archives their issues there.
+        var unstartedLinear = 0
+
+        var runningAgents: Int { runningTitles.count }
+    }
+
+    static func cancelPreview(_ m: Mission, cards: [Card], board: Board) -> CancelPreview {
+        var p = CancelPreview()
+        for c in cards where c.missionID == m.id && !c.pendingArchive {
+            p.cardIDs.append(c.id)
+            if isUnstarted(c, board: board) {
+                p.unstartedIDs.append(c.id)
+                if c.linear != nil && !c.isLocalOnly { p.unstartedLinear += 1 }
+            }
+            if let a = c.agent {
+                if !a.isSettled && (a.isWorking || a.needsInput) { p.runningTitles.append(c.title) }
+                p.openPRs += a.pullRequests.filter { PRLogic.state($0, nil).isLive }.count
+            }
+        }
+        return p
     }
 
     static func answerMessage(_ m: Mission, _ d: MissionDecision) -> String {
@@ -2457,6 +2529,43 @@ extension AppStore {
             if finished { list[i].phase = .done }
             list[i].updatedAt = .now
             out = (list[i], finished)
+        }
+        return out
+    }
+
+    /// The user pressed Cancel mission… (any open phase; Proposed has "Not now"). The mission is Cancelled, its
+    /// questions are dropped and pending amendments rejected, so nothing waits on the user. Every card leaves it,
+    /// frozen stage cards too: this is the user's own act, so the MCP rule against detaching a frozen stage card
+    /// doesn't apply. With `deleteUnstartedCards`, the cards `Missions.isUnstarted` allows are deleted; the rest stay
+    /// on the board. Agents and PRs are left alone. Returns nil when the mission isn't open.
+    @discardableResult
+    func cancelMission(_ missionID: UUID, boardID: UUID, deleteUnstartedCards: Bool) -> Mission? {
+        guard let b = board(boardID), let m = b.allMissions.first(where: { $0.id == missionID }), m.isOpen else { return nil }
+        let preview = Missions.cancelPreview(m, cards: cards(in: boardID), board: b)
+        var out: Mission?
+        batch {
+            updateMissions(boardID: boardID) { list in
+                guard let i = list.firstIndex(where: { $0.id == missionID }), list[i].isOpen else { return }
+                list[i].phase = .cancelled
+                list[i].questions = []
+                if var amendments = list[i].amendments {
+                    for k in amendments.indices where amendments[k].status == .pending { amendments[k].status = .rejected }
+                    list[i].amendments = amendments
+                }
+                for k in list[i].stages.indices { list[i].stages[k].cardID = nil }
+                list[i].updatedAt = .now
+                out = list[i]
+            }
+            guard out != nil else { return }
+            let deleting = deleteUnstartedCards ? Set(preview.unstartedIDs) : []
+            for id in preview.cardIDs {
+                // Detached first, so a Linear card's tombstone (kept until its issue is archived) is mission-free too.
+                if var c = card(id) {
+                    c.missionID = nil
+                    updateCard(c)
+                }
+                if deleting.contains(id) { deleteCard(id) }
+            }
         }
         return out
     }

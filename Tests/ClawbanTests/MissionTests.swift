@@ -1660,6 +1660,33 @@ final class MissionTests: XCTestCase {
         XCTAssertNotEqual(askW3.id, askW2.id, "Wave 3 ContinueAsk.id must differ from Wave 2")
     }
 
+    func testParallelStageLimitIsASettingWithADefaultAndACeiling() throws {
+        let name = "mission-parallel-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        XCTAssertEqual(Missions.maxParallelStages(defaults), Missions.defaultMaxParallelStages, "Unset means the default")
+        defaults.set(5, forKey: Missions.maxParallelStagesKey)
+        XCTAssertEqual(Missions.maxParallelStages(defaults), 5)
+        defaults.set(99, forKey: Missions.maxParallelStagesKey)
+        XCTAssertEqual(Missions.maxParallelStages(defaults), Missions.maxStages, "Never more than a plan can hold")
+        defaults.set(-3, forKey: Missions.maxParallelStagesKey)
+        XCTAssertEqual(Missions.maxParallelStages(defaults), Missions.defaultMaxParallelStages, "Nonsense falls back to the default")
+    }
+
+    func testMatePromptStatesTheChosenParallelStageLimitEverywhere() {
+        let key = Missions.maxParallelStagesKey
+        let saved = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(saved, forKey: key) }
+        UserDefaults.standard.set(7, forKey: key)
+
+        let prompt = MateSession.missions
+        for phrase in ["can run up to 7 in parallel", "dispatching up to 7 ready", "start up to 7 ready stages", "(up to cap 7)"] {
+            XCTAssertTrue(prompt.contains(phrase), "Missing: \(phrase)")
+        }
+        XCTAssertFalse(prompt.contains("up to 2"))
+    }
+
     func testParallelLaunchSafetyCapStartingCardIDsWorktreeAndUnknownScopes() async throws {
         let t = try await buildingDAG(.runToEnd)
         let board = { t.store.board(t.board)! }

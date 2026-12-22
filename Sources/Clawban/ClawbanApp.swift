@@ -172,7 +172,7 @@ struct ClawbanApp: App {
             ThemeCommands(themes: themes)
             CommandGroup(after: .appInfo) {
                 Button("Check for Updates…") { UpdateController.shared.checkForUpdates() }
-                    .disabled(!UpdateController.shared.enabled)
+                    .disabled(!UpdateController.shared.enabled || !UpdateController.shared.canCheck)
                 if let version = UpdateController.shared.waitingVersion {
                     Button("Restart to Update to \(version)") { UpdateController.shared.installWaitingUpdate() }
                 }

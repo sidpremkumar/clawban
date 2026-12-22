@@ -37,7 +37,8 @@ struct ShippingYardView: View {
                 let showsWorkbench = selectedMission != nil && !matesOpen && agentCard == nil
 
                 if sidebarVisible || !showsWorkbench {
-                    MateThreadList(board: board, selected: selectedMission?.id, close: close, openMates: openMates) {
+                    MateThreadList(board: board, selected: selectedMission?.id, close: close, openMates: openMates,
+                                   boardSend: { text in Task { _ = await chat.send(text, images: []) } }) {
                         store.switchMission($0, board: board, chat: chat)
                     }
                     .frame(width: 240)
@@ -151,6 +152,8 @@ private struct MateThreadList: View {
     var selected: UUID?
     var close: () -> Void
     var openMates: () -> Void
+    /// Sends to the board's captain: where Cancel mission's note goes for a mission without a mate of its own.
+    var boardSend: (String) -> Void
     var select: (UUID?) -> Void
     /// Sections the person flipped from their default (folded ones opened, open ones folded), by title.
     @State private var toggled: Set<String> = []
@@ -213,6 +216,7 @@ private struct MateThreadList: View {
                             badge: asks ? "asks" : m.phase == .approve ? "approve" : waiting > 0 ? "\(waiting) waiting" : nil,
                             isSelected: selected == m.id && agentCard == nil && !matesOpen,
                             mention: { Navigator.mention(missionID: m.id, boardID: board.id, store: store) }) { select(m.id) }
+                        .modifier(CancelMissionContextMenu(board: board, mission: m, boardSend: boardSend))
                     }
                     ForEach(store.agentChats(for: board.id), id: \.group) { entry in
                         let yourTurn = entry.group == .yourTurn

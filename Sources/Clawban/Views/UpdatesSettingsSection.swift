@@ -25,7 +25,7 @@ struct UpdatesSettingsSection: View {
                 HStack(spacing: 8) {
                     Button("Check for Updates…") { updates.checkForUpdates() }
                         .buttonStyle(ActionButtonStyle(tier: .secondary))
-                        .disabled(!updates.enabled)
+                        .disabled(!updates.enabled || !updates.canCheck)
                     if let version = updates.waitingVersion {
                         Spacer()
                         Text("Clawban \(version) ready")
@@ -39,9 +39,8 @@ struct UpdatesSettingsSection: View {
                     Text("It installs by itself after 10 minutes without keyboard or mouse input, or when you quit.")
                         .dsFont(.meta)
                         .foregroundStyle(Theme.textDim)
-                }
-                if !updates.canCheck {
-                    Text("An update check is in progress. If it gets stuck, Clawban resets it after 15 minutes.")
+                } else if !updates.canCheck {
+                    Text("Checking for updates…")
                         .dsFont(.meta)
                         .foregroundStyle(Theme.textDim)
                 }
