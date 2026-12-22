@@ -1,0 +1,626 @@
+//! What the screen keeps: each review board's queue, and the pull requests that were opened.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+use clawban_domain::board::Board;
+use clawban_domain::board::review::{ReviewConfig, ReviewPr};
+use clawban_domain::ids::BoardId;
+use clawban_domain::pr::PrState;
+use clawban_domain::pr::ids::{PrId, RepoId};
+use clawban_domain::time::{Span, Timestamp};
+use clawban_engine::command::{BoardCommand, ReviewEdit};
+use clawban_integrations::github::diff::{Row, parse};
+use clawban_integrations::github::pr::Listed;
+use clawban_integrations::github::review::queue::Queue;
+use clawban_integrations::github::review::{
+    ChangedFile, DraftComment, Person, PrDetail, PrSummary, Side, Verdict,
+};
+use clawban_integrations::github::{Client, GhError};
+use clawban_integrations::process::SystemRunner;
+use clawban_kit::chat::{MessageText, Speaker};
+use clawban_kit::markdown::LinkIndex;
+use rune::{TextEdit, Tx};
+
+use super::act::Hands;
+use super::chat::ChatPane;
+use super::demo::Demo;
+use super::github::{FromGitHub, Reads};
+use super::rules;
+use super::sheets::Sheet;
+use crate::screens::prs::github::Trouble;
+use crate::shell::route::Route;
+use crate::shell::state::AppState;
+
+/// The queue is read again this often, and the open pull request.
+const QUEUE_EVERY: f64 = 45.0;
+const PULL_EVERY: f64 = 20.0;
+/// Files are trusted for this long.
+const FILES_FRESH: Span = Span::minutes(2);
+/// A press on "Merge" waits this long for the second one.
+pub const ARMED_FOR: f64 = 4.0;
+
+/// How many comments are kept ready to draw.
+const TEXTS: usize = 400;
+
+/// A line of text about what was done.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub text: String,
+    pub is_error: bool,
+}
+
+impl Note {
+    pub fn ok(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            is_error: false,
+        }
+    }
+
+    pub fn error(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            is_error: true,
+        }
+    }
+}
+
+/// How one of the user's own commands went.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outcome {
+    /// The button's.
+    pub id: String,
+    pub note: Note,
+    pub output: String,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Conversation,
+    Files,
+}
+
+/// The lines a comment is for, both ends of them in the same file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lines {
+    pub path: String,
+    pub side: Side,
+    pub from: u32,
+    pub to: u32,
+}
+
+impl Lines {
+    pub fn first(&self) -> u32 {
+        self.from.min(self.to)
+    }
+
+    pub fn last(&self) -> u32 {
+        self.from.max(self.to)
+    }
+
+    /// "Comment on line 12", "Comment on lines 12–14".
+    pub fn title(&self) -> String {
+        if self.from == self.to {
+            format!("Comment on line {}", self.to)
+        } else {
+            format!("Comment on lines {}–{}", self.first(), self.last())
+        }
+    }
+
+    pub fn comment(&self, body: &str) -> DraftComment {
+        DraftComment {
+            path: self.path.clone(),
+            line: self.last(),
+            start_line: (self.from != self.to).then(|| self.first()),
+            side: self.side,
+            body: body.trim().to_owned(),
+        }
+    }
+}
+
+/// Where the arrow keys are in a file's diff. Shift moves `at` away from `from`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cursor {
+    pub path: String,
+    pub from: usize,
+    pub at: usize,
+}
+
+/// The form that ends a review.
+#[derive(Debug)]
+pub struct Form {
+    pub is_open: bool,
+    pub verdict: Verdict,
+    pub summary: TextEdit,
+}
+
+impl Default for Form {
+    fn default() -> Self {
+        Self {
+            is_open: false,
+            verdict: Verdict::Comment,
+            summary: TextEdit::default(),
+        }
+    }
+}
+
+/// A pull request that was opened.
+#[derive(Default)]
+pub struct Pull {
+    pub detail: Option<PrDetail>,
+    pub error: Option<Trouble>,
+    pub is_reading: bool,
+    pub files: Vec<ChangedFile>,
+    /// GitHub lists no more than that.
+    pub is_cut: bool,
+    pub files_error: Option<Trouble>,
+    pub is_reading_files: bool,
+    pub files_at: Option<Timestamp>,
+
+    pub tab: Tab,
+    pub strip_is_open: bool,
+    pub comment: TextEdit,
+    pub form: Form,
+    /// Comments kept for the next review.
+    pub drafts: Vec<DraftComment>,
+    pub is_busy: bool,
+    pub note: Option<Note>,
+    /// The user's own commands that run now, and how the last ones went.
+    pub running: HashSet<String>,
+    pub outcomes: Vec<Outcome>,
+    /// Until when the merge button takes the second press, on the window's clock.
+    pub armed_until: Option<f64>,
+
+    /// The file the tree is on.
+    pub file: Option<String>,
+    /// Where the arrow keys are in the tree, once they left the file on show.
+    pub tree_at: Option<String>,
+    pub filter: TextEdit,
+    pub folded_folders: HashSet<String>,
+    /// The files whose diff is unfolded.
+    pub open: HashSet<String>,
+    /// Each file's diff, by its path.
+    pub diffs: HashMap<String, Arc<[Row]>>,
+    /// How many rows of a long diff are drawn.
+    pub limits: HashMap<String, usize>,
+    /// The row the arrow keys are on.
+    pub cursor: Option<Cursor>,
+    /// The comment being written on a line.
+    pub writing: Option<(Lines, TextEdit)>,
+    /// Resolved threads that are unfolded.
+    pub open_threads: HashSet<String>,
+    /// The reply being written, and to which thread.
+    pub reply: Option<(String, TextEdit)>,
+    /// "Ask for a review": what is typed to find someone.
+    pub asking: Option<TextEdit>,
+}
+
+/// A board's queue as it was last read.
+#[derive(Default)]
+pub struct BoardQueue {
+    pub prs: Vec<PrSummary>,
+    pub error: Option<Trouble>,
+    pub is_reading: bool,
+    pub is_read: bool,
+    read_with: Option<(Vec<String>, Vec<ReviewPr>, bool)>,
+}
+
+#[derive(Default)]
+pub struct Reviews {
+    pub source: Option<Arc<dyn Reads>>,
+    /// A test's own.
+    pub hands: Option<Arc<dyn Hands>>,
+    pub queues: HashMap<BoardId, BoardQueue>,
+    pulls: HashMap<PrId, Pull>,
+    /// Who can review in a repo, once it was asked.
+    pub people: HashMap<RepoId, Option<Vec<Person>>>,
+    pub search: TextEdit,
+    pub shows_retired: bool,
+    /// The repo a dragged one would land above.
+    pub drop_on: Option<String>,
+    pub sheet: Option<Sheet>,
+    pub chat: ChatPane,
+    texts: RefCell<HashMap<String, Rc<MessageText>>>,
+    /// The link was just copied: until when it says so.
+    pub copied_until: Option<f64>,
+    /// The chat's width while its edge is dragged.
+    pub dragging: Option<f32>,
+    next_queue: f64,
+    next_pull: f64,
+    /// A scene's own: made once the screen is up, after what it does as it opens.
+    pub scene: Option<fn(&mut AppState)>,
+}
+
+/// The files, and the rows of each one's diff.
+type Changes = (Listed<ChangedFile>, HashMap<String, Arc<[Row]>>);
+
+/// The board on show, when it is one for reviews.
+pub struct Shown {
+    pub board: BoardId,
+    pub config: ReviewConfig,
+}
+
+impl Reviews {
+    /// `markdown` ready to draw. It is read once.
+    pub fn text(&self, markdown: &str) -> Rc<MessageText> {
+        let mut texts = self.texts.borrow_mut();
+        if let Some(text) = texts.get(markdown) {
+            return text.clone();
+        }
+        if texts.len() >= TEXTS {
+            texts.clear();
+        }
+        let text = MessageText::new(Speaker::Agent, markdown, &LinkIndex::default());
+        let text = Rc::new(text);
+        texts.insert(markdown.to_owned(), text.clone());
+        text
+    }
+}
+
+impl AppState {
+    pub(super) fn reviews(&self) -> Option<&Reviews> {
+        self.screens.get::<Reviews>()
+    }
+
+    pub(super) fn reviews_mut(&mut self) -> &mut Reviews {
+        let Some(reviews) = self.screens.get_mut() else {
+            unreachable!("the screen's `init` put it there");
+        };
+        reviews
+    }
+
+    pub(super) fn review_board(&self) -> Option<Shown> {
+        let view = self.view()?;
+        let board: &Board = self.board(&view)?;
+        Some(Shown {
+            board: board.id,
+            config: board.review.clone()?,
+        })
+    }
+
+    /// The files of a pull request that are marked viewed on this board.
+    pub(super) fn viewed_files(&self, pr: &PrId) -> HashSet<String> {
+        let shown = self.review_board();
+        let viewed = shown.and_then(|shown| shown.config.viewed.get(&pr.to_string()).cloned());
+        viewed.unwrap_or_default().into_iter().collect()
+    }
+
+    pub(super) fn pull(&self, pr: &PrId) -> Option<&Pull> {
+        self.reviews()?.pulls.get(pr)
+    }
+
+    pub(super) fn pull_mut(&mut self, pr: &PrId) -> &mut Pull {
+        self.reviews_mut().pulls.entry(pr.clone()).or_default()
+    }
+
+    /// The queue without what the user hid.
+    pub(super) fn review_queue(&self, shown: &Shown) -> Vec<&PrSummary> {
+        let queue = self.reviews().and_then(|r| r.queues.get(&shown.board));
+        queue.map_or_else(Vec::new, |queue| rules::visible(&queue.prs, &shown.config))
+    }
+
+    /// The pull request on show: the one picked, else the first of the queue.
+    pub(super) fn review_pull(&self, shown: &Shown) -> Option<PrId> {
+        let picked = shown.config.selected.as_ref().and_then(rules::id_of);
+        picked.or_else(|| Some(self.review_queue(shown).first()?.id.clone()))
+    }
+
+    pub(super) fn edit_review(&mut self, edit: ReviewEdit, tx: &mut Tx) {
+        if let Some(shown) = self.review_board() {
+            self.apply(BoardCommand::EditReview(shown.board, Box::new(edit)), tx);
+        }
+    }
+
+    fn review_source(&mut self) -> Arc<dyn Reads> {
+        if let Some(source) = &self.reviews_mut().source {
+            return source.clone();
+        }
+        let source: Arc<dyn Reads> = if self.place.is_demo() {
+            Arc::new(Demo)
+        } else {
+            let runner = Arc::new(SystemRunner::new());
+            Arc::new(FromGitHub(Arc::new(Client::new(
+                runner,
+                self.place.clock.clone(),
+            ))))
+        };
+        self.reviews_mut().source = Some(source.clone());
+        source
+    }
+
+    /// The screen came up, or shows another board.
+    pub(super) fn open_reviews(&mut self, tx: &mut Tx) {
+        self.look_for_t3(tx);
+        self.read_queue(false, tx);
+        if let Some(pr) = self.review_board().and_then(|s| self.review_pull(&s)) {
+            self.open_pull(&pr, tx);
+        }
+        if let Some(change) = self.reviews_mut().scene.take() {
+            change(self);
+        }
+    }
+
+    /// Reads the queue. Unless the user asked, not while there is no use.
+    pub(super) fn read_queue(&mut self, is_asked: bool, tx: &mut Tx) {
+        let Some(shown) = self.review_board() else {
+            return;
+        };
+        let clock = tx.clock();
+        self.reviews_mut().next_queue = clock + QUEUE_EVERY;
+        tx.wake_at(clock + QUEUE_EVERY);
+        let source = self.review_source();
+        let queue = self.reviews_mut().queues.entry(shown.board).or_default();
+        if queue.is_reading {
+            return;
+        }
+        if let Some(why) = source.paused().filter(|_| !is_asked) {
+            queue.error = Some(why.into());
+            queue.is_read = true;
+            return;
+        }
+        let config = shown.config;
+        let with = (
+            config.queries.clone(),
+            config.pinned.clone(),
+            config.shows_own,
+        );
+        queue.is_reading = true;
+        queue.read_with = Some(with);
+        let pinned: Vec<PrId> = config.pinned.iter().filter_map(rules::id_of).collect();
+        let board = shown.board;
+        let searches = config.queries.clone();
+        let read = move || source.queue(&searches, &pinned);
+        let done = move |app: &mut Self, read: Result<Queue, GhError>, tx: &mut Tx| {
+            app.hear_queue(board, read, tx);
+        };
+        self.in_background(read, done, tx);
+    }
+
+    fn hear_queue(&mut self, board: BoardId, read: Result<Queue, GhError>, tx: &mut Tx) {
+        let view = self.view();
+        let config = view.as_ref().and_then(|v| v.board(board)?.review.clone());
+        let queue = self.reviews_mut().queues.entry(board).or_default();
+        queue.is_reading = false;
+        queue.is_read = true;
+        let Some(config) = config else { return };
+        match read {
+            Ok(read) => {
+                let prs = rules::without_own(read.prs, &read.viewer, &config);
+                queue.prs = rules::open_only(prs);
+                queue.error = read.error.map(Trouble::from);
+            }
+            Err(why) => queue.error = Some(why.into()),
+        }
+        if self.review_board().is_none_or(|shown| shown.board != board) {
+            return;
+        }
+        self.keep_seen(tx);
+        // The one on show stays when the queue changes order, so the first is picked once.
+        if config.selected.is_none()
+            && let Some(pr) = self.review_board().and_then(|s| self.review_pull(&s))
+        {
+            self.edit_review(ReviewEdit::Selected(Some(pr.clone().into())), tx);
+            self.open_pull(&pr, tx);
+        }
+    }
+
+    /// The first read counts everything as seen, so nothing starts out flagged. After that the one on show stays seen.
+    fn keep_seen(&mut self, tx: &mut Tx) {
+        let Some(shown) = self.review_board() else {
+            return;
+        };
+        let now = self.now();
+        let queue = self.review_queue(&shown);
+        if queue.is_empty() {
+            return;
+        }
+        let at = |pr: &PrSummary| (pr.id.to_string(), pr.updated_at.unwrap_or(now));
+        let seen = match shown.config.seen.clone() {
+            None => queue.into_iter().map(at).collect(),
+            Some(mut seen) => {
+                let picked = shown.config.selected.as_ref().map(ReviewPr::name);
+                let on_show = queue
+                    .into_iter()
+                    .map(at)
+                    .find(|(name, _)| Some(name) == picked.as_ref());
+                seen.extend(on_show);
+                seen
+            }
+        };
+        if shown.config.seen.as_ref() != Some(&seen) {
+            self.edit_review(ReviewEdit::Seen(seen), tx);
+        }
+    }
+
+    /// Shows a pull request, and counts it as seen.
+    pub(super) fn show_pull(&mut self, pr: &PrId, tx: &mut Tx) {
+        self.edit_review(ReviewEdit::Selected(Some(pr.clone().into())), tx);
+        self.keep_seen(tx);
+        self.open_pull(pr, tx);
+    }
+
+    fn open_pull(&mut self, pr: &PrId, tx: &mut Tx) {
+        self.read_pull(pr, tx);
+        self.read_files(pr, false, tx);
+        self.read_review_chat(tx);
+    }
+
+    /// Reads what GitHub says about a pull request now.
+    pub(super) fn read_pull(&mut self, pr: &PrId, tx: &mut Tx) {
+        let clock = tx.clock();
+        self.reviews_mut().next_pull = clock + PULL_EVERY;
+        tx.wake_at(clock + PULL_EVERY);
+        let source = self.review_source();
+        let state = self.pull_mut(pr);
+        if state.is_reading {
+            return;
+        }
+        state.is_reading = true;
+        let (asked, pr) = (pr.clone(), pr.clone());
+        let read = move || source.detail(&asked);
+        let done = move |app: &mut Self, read: Result<PrDetail, GhError>, _: &mut Tx| {
+            let state = app.pull_mut(&pr);
+            state.is_reading = false;
+            match read {
+                Ok(detail) => {
+                    let summary = detail.summary.clone();
+                    state.detail = Some(detail);
+                    state.error = None;
+                    // Its row follows it.
+                    let queues = app.reviews_mut().queues.values_mut();
+                    for row in queues.flat_map(|queue| &mut queue.prs) {
+                        if row.id == summary.id {
+                            *row = summary.clone();
+                        }
+                    }
+                }
+                Err(why) => state.error = Some(why.into()),
+            }
+        };
+        self.in_background(read, done, tx);
+    }
+
+    /// Reads the files it changes, unless they were read a moment ago.
+    pub(super) fn read_files(&mut self, pr: &PrId, is_asked: bool, tx: &mut Tx) {
+        let now = self.now();
+        let source = self.review_source();
+        let state = self.pull_mut(pr);
+        let is_fresh = state.files_at.is_some_and(|at| now.since(at) < FILES_FRESH);
+        if state.is_reading_files || (is_fresh && !is_asked) {
+            return;
+        }
+        state.is_reading_files = true;
+        let (asked, pr) = (pr.clone(), pr.clone());
+        // A big patch takes a while to read, so that is done here too.
+        let read = move || {
+            let listed = source.files(&asked)?;
+            let rows = |file: &ChangedFile| Arc::from(parse(file.patch.as_deref().unwrap_or("")));
+            let diffs = listed
+                .items
+                .iter()
+                .map(|f| (f.path.clone(), rows(f)))
+                .collect();
+            Ok((listed, diffs))
+        };
+        let done = move |app: &mut Self, read: Result<Changes, GhError>, _: &mut Tx| {
+            let now = app.now();
+            let viewed = app.viewed_files(&pr);
+            let state = app.pull_mut(&pr);
+            state.is_reading_files = false;
+            match read {
+                Ok((listed, diffs)) => {
+                    state.files = listed.items;
+                    state.diffs = diffs;
+                    if state.files_at.is_none() {
+                        state.open = rules::open_at_first(&state.files, &viewed);
+                    }
+                    state.is_cut = listed.is_cut;
+                    state.files_at = Some(now);
+                    state.files_error = None;
+                    let is_there = |path: &String| state.files.iter().any(|f| f.path == *path);
+                    if !state.file.as_ref().is_some_and(is_there) {
+                        state.file = state.files.first().map(|file| file.path.clone());
+                    }
+                    state.cursor = None;
+                }
+                Err(why) => state.files_error = Some(why.into()),
+            }
+        };
+        self.in_background(read, done, tx);
+    }
+
+    /// Who can review in a repo. Asked once, and again only after it failed.
+    pub(super) fn read_people(&mut self, repo: &RepoId, tx: &mut Tx) {
+        if self.reviews_mut().people.contains_key(repo) {
+            return;
+        }
+        let source = self.review_source();
+        self.reviews_mut().people.insert(repo.clone(), None);
+        let (asked, repo) = (repo.clone(), repo.clone());
+        let read = move || source.people(&asked);
+        let done = move |app: &mut Self, read: Result<Vec<Person>, GhError>, _: &mut Tx| {
+            let people = &mut app.reviews_mut().people;
+            match read {
+                Ok(found) => people.insert(repo, Some(found)),
+                Err(_) => people.remove(&repo),
+            };
+        };
+        self.in_background(read, done, tx);
+    }
+
+    /// The pull request a Linear review link stands for.
+    pub(super) fn find_linear_pull(
+        &mut self,
+        link: clawban_integrations::github::review::linear::LinearReview,
+        done: impl FnOnce(&mut Self, Result<PrId, GhError>, &mut Tx) + Send + 'static,
+        tx: &mut Tx,
+    ) {
+        let source = self.review_source();
+        self.in_background(move || source.from_linear(&link), done, tx);
+    }
+
+    /// The board changed: other searches need another read, and another board has its own queue.
+    pub(super) fn reviews_changed(&mut self, tx: &mut Tx) {
+        if self.main_route() != Some(Route::PrReview) {
+            return;
+        }
+        let Some(shown) = self.review_board() else {
+            return;
+        };
+        let config = &shown.config;
+        let now = (
+            config.queries.clone(),
+            config.pinned.clone(),
+            config.shows_own,
+        );
+        let queue = self.reviews_mut().queues.get(&shown.board);
+        let is_stale = queue
+            .and_then(|q| q.read_with.as_ref())
+            .is_some_and(|with| *with != now);
+        if is_stale {
+            self.read_queue(true, tx);
+        }
+    }
+
+    /// What moves on by itself while the screen is up.
+    pub(super) fn poll_reviews(&mut self, clock: f64, tx: &mut Tx) -> bool {
+        let reviews = self.reviews_mut();
+        let mut has_changed = false;
+        if reviews.copied_until.is_some_and(|until| until <= clock) {
+            reviews.copied_until = None;
+            has_changed = true;
+        }
+        for pull in reviews.pulls.values_mut() {
+            if pull.armed_until.is_some_and(|until| until <= clock) {
+                pull.armed_until = None;
+                has_changed = true;
+            }
+        }
+        if self.main_route() != Some(Route::PrReview) {
+            return has_changed;
+        }
+        let (queue_at, pull_at) = {
+            let reviews = self.reviews_mut();
+            (reviews.next_queue, reviews.next_pull)
+        };
+        if queue_at <= clock {
+            self.read_queue(false, tx);
+            has_changed = true;
+        }
+        if pull_at <= clock
+            && let Some(pr) = self.review_board().and_then(|s| self.review_pull(&s))
+        {
+            let detail = self.pull(&pr).and_then(|pull| pull.detail.as_ref());
+            // A merged one doesn't move any more.
+            if detail.is_none_or(|detail| detail.summary.state == PrState::Open) {
+                self.read_pull(&pr, tx);
+                has_changed = true;
+            }
+        }
+        has_changed | self.poll_review_chat(clock, tx)
+    }
+}

@@ -228,7 +228,7 @@ fn clock(at: Timestamp, offset: Span) -> String {
 }
 
 /// What to do about it, in one line.
-fn advice(app: &AppState, why: &Trouble) -> String {
+pub fn advice(app: &AppState, why: &Trouble) -> String {
     match why {
         Trouble::NoGh => {
             "Install the GitHub CLI (gh) to see titles, checks and reviews.".to_owned()
