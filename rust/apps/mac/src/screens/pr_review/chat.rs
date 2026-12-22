@@ -301,20 +301,28 @@ impl AppState {
         let pane = self.chat_pane();
         pane.is_starting = true;
         pane.start_error = None;
+        let (board, asked) = (shown.board, question.to_owned());
         let would_have = format!("start a chat about {pr} in T3 Code");
         let start = move |desk: &Desk| desk.tools.out.start(&request);
         let done = move |app: &mut Self, sent: Sent<Started>, tx: &mut Tx| {
             let now = app.now();
+            // The user may be on another board or pull request by now, and write a question there.
+            let on_show = app.reviewing();
+            let is_on_show =
+                on_show.is_some_and(|(shown, on)| shown.board == board && on.as_ref() == Some(&pr));
             let pane = app.chat_pane();
             pane.is_starting = false;
             match sent {
                 Sent::Done(started) => {
-                    pane.question = TextEdit::default();
+                    if pane.question.text.trim() == asked {
+                        pane.question = TextEdit::default();
+                    }
                     let thread = started_thread(&started, now);
-                    app.edit_review(ReviewEdit::Thread(pr.to_string(), Some(thread)), tx);
+                    let edit = ReviewEdit::Thread(pr.to_string(), Some(thread));
+                    app.edit_review_on(board, edit, tx);
                 }
                 Sent::DryRun => {}
-                Sent::Failed(why) => pane.start_error = Some(why),
+                Sent::Failed(why) => pane.start_error = is_on_show.then_some(why),
             }
         };
         self.act_outside(would_have, start, done, tx);
@@ -338,6 +346,7 @@ impl AppState {
             return;
         };
         self.chat_pane().is_starting = true;
+        let board = shown.board;
         let would_have = format!("start the review buddy {name} in T3 Code");
         let start = move |desk: &Desk| desk.tools.out.start(&request);
         let done = move |app: &mut Self, sent: Sent<Started>, tx: &mut Tx| {
@@ -355,20 +364,37 @@ impl AppState {
                         created_at: now,
                         retired_at: None,
                     };
-                    app.reviews_mut().sheet = None;
-                    app.add_buddy(buddy, tx);
+                    if app.new_buddy_on(board).is_some() {
+                        app.reviews_mut().sheets.remove(&Some(board));
+                    }
+                    app.add_buddy(board, buddy, tx);
                 }
                 Sent::DryRun => {}
-                Sent::Failed(why) => app.fail_new_buddy(why),
+                Sent::Failed(why) => {
+                    if let Some(new) = app.new_buddy_on(board) {
+                        new.error = Some(why);
+                    }
+                }
             }
         };
         self.act_outside(would_have, start, done, tx);
     }
 
-    pub(super) fn add_buddy(&mut self, buddy: ReviewBuddy, tx: &mut Tx) {
+    /// Gives a board a buddy and shows its chat there, whichever board is on show.
+    pub(super) fn add_buddy(&mut self, board: BoardId, buddy: ReviewBuddy, tx: &mut Tx) {
+        let Some(config) = self.review_config(board) else {
+            return;
+        };
         let id = buddy.id;
-        self.edit_buddies(|all| all.push(buddy), tx);
-        self.talk_to_buddy(Some(id), tx);
+        let mut buddies = config.buddies;
+        buddies.push(buddy);
+        for edit in [
+            ReviewEdit::Buddies(buddies),
+            ReviewEdit::ActiveBuddy(Some(id)),
+            ReviewEdit::ChatHidden(false),
+        ] {
+            self.edit_review_on(board, edit, tx);
+        }
     }
 
     pub(super) fn edit_buddies(&mut self, change: impl FnOnce(&mut Vec<ReviewBuddy>), tx: &mut Tx) {

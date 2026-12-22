@@ -49,6 +49,8 @@ pub struct Written {
     /// Whether a coordinator hears what it is told. Until then sending fails.
     pub is_heard: AtomicBool,
     pub started: Mutex<Vec<StartRequest>>,
+    /// What the next start answers. Without one it fails.
+    pub starts: Mutex<Option<Started>>,
     pub settled: Mutex<Vec<Settle>>,
     /// Each change of labels: the pull request, whether they were added, and which.
     pub labels: Mutex<Vec<(String, bool, Vec<String>)>>,
@@ -191,7 +193,12 @@ impl Hands for Live {
 
     fn start(&self, request: &StartRequest) -> Result<Started, RuntimeError> {
         self.0.started.lock().unwrap().push(request.clone());
-        unasked()
+        self.0
+            .starts
+            .lock()
+            .unwrap()
+            .take()
+            .map_or_else(unasked, Ok)
     }
 
     fn start_coordinator(

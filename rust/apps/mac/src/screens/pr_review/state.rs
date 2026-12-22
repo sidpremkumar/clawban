@@ -222,7 +222,9 @@ pub struct Reviews {
     pub shows_retired: bool,
     /// The repo a dragged one would land above.
     pub drop_on: Option<String>,
-    pub sheet: Option<Sheet>,
+    /// The sheet that is open on each board. A link can put another board on show while one is open, and its draft stays
+    /// with the board it is for.
+    pub sheets: HashMap<Option<BoardId>, Sheet>,
     pub chat: ChatPane,
     texts: RefCell<HashMap<String, Rc<MessageText>>>,
     /// The link was just copied: until when it says so.
@@ -251,8 +253,10 @@ impl Pull {
 }
 
 impl Reviews {
-    pub fn has_draft(&self) -> bool {
-        self.sheet.as_ref().is_some_and(Sheet::has_draft)
+    /// A sheet that is open on another board counts too, while that one `is_there` to go back to.
+    pub fn has_draft(&self, is_there: impl Fn(BoardId) -> bool) -> bool {
+        let mut sheets = self.sheets.iter();
+        sheets.any(|(board, sheet)| board.is_some_and(&is_there) && sheet.has_draft())
             || is_typed(&self.chat.question)
             || self.pulls.values().any(Pull::has_draft)
     }
@@ -332,10 +336,20 @@ impl AppState {
         picked.or_else(|| Some(self.review_queue(shown).first()?.id.clone()))
     }
 
+    /// The board on show. What was asked for on it and is answered later goes with [`Self::edit_review_on`].
     pub(super) fn edit_review(&mut self, edit: ReviewEdit, tx: &mut Tx) {
         if let Some(shown) = self.review_board() {
-            self.apply(BoardCommand::EditReview(shown.board, Box::new(edit)), tx);
+            self.edit_review_on(shown.board, edit, tx);
         }
+    }
+
+    pub(super) fn edit_review_on(&mut self, board: BoardId, edit: ReviewEdit, tx: &mut Tx) {
+        self.apply(BoardCommand::EditReview(board, Box::new(edit)), tx);
+    }
+
+    /// How a board reviews, whichever is on show; `None` when it doesn't any more.
+    pub(super) fn review_config(&self, board: BoardId) -> Option<ReviewConfig> {
+        self.view()?.board(board)?.review.clone()
     }
 
     fn review_source(&mut self) -> Arc<dyn Reads> {

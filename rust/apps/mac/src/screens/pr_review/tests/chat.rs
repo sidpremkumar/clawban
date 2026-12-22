@@ -1,18 +1,21 @@
 //! The chat beside a pull request: starting one, writing in it, and starting it again.
 
+use clawban_domain::agent_runtime::{RuntimeKind, Started};
 use clawban_domain::board::Board;
 use clawban_domain::board::link::DeepLink;
-use clawban_domain::board::review::ReviewBuddy;
+use clawban_domain::board::review::{ReviewBuddy, ReviewConfig, ReviewPreset};
 use clawban_domain::coordinator::{Captain, CoordinatorThread};
-use clawban_domain::ids::{BuddyId, ThreadId};
+use clawban_domain::ids::{BoardId, BuddyId, ThreadId};
 use clawban_domain::search::mentions;
-use clawban_engine::command::{CoordinatorCommand, PanelEdit, UiCommand};
+use clawban_engine::command::{CoordinatorCommand, Made, PanelEdit, UiCommand};
 use clawban_engine::outbound::ThreadAct;
 use clawban_store::settings::ui_state::PanelTab;
 use rune::PhysicalInput;
 
 use super::*;
 use crate::screens::captain::subject::{self, Subject, Who};
+use crate::screens::pr_review::sheets::Sheet;
+use crate::shell::command::Command;
 use crate::shell::route::Over;
 
 /// With the services up: a chat about a pull request goes through the gate, which holds it back.
@@ -37,6 +40,139 @@ fn starts(rig: &Rig) -> Vec<String> {
         _ => None,
     })
     .collect()
+}
+
+/// Where the user goes while T3 Code is starting something: a board with reviews of its own, and one without any.
+fn elsewhere(rig: &mut Rig, is_review: bool) -> BoardId {
+    if !is_review {
+        return rig.board("Chores");
+    }
+    let mut made = None;
+    rig.update(|app, tx| {
+        let add = BoardCommand::AddReviewBoard(ReviewPreset::Mine);
+        made = app.apply(add, tx).map(|outcome| outcome.made);
+    });
+    let Some(Made::Board(board)) = made else {
+        panic!("no board was made");
+    };
+    board
+}
+
+fn started(thread: &str) -> Started {
+    Started {
+        thread: ThreadId::new(thread),
+        link: None,
+        runtime: RuntimeKind::T3,
+        rex: None,
+        branch: None,
+        worktree_path: None,
+    }
+}
+
+fn config_of(rig: &Rig, board: BoardId) -> Option<ReviewConfig> {
+    let view = rig.app().view().unwrap();
+    view.board(board).unwrap().review.clone()
+}
+
+#[test]
+fn a_chat_that_starts_late_stays_on_the_board_it_was_asked_on() {
+    for is_review in [false, true] {
+        let (rig, written) = live_rig();
+        let mut rig = scene_on(rig, "pr_review/open");
+        link_project(&mut rig);
+        let other = elsewhere(&mut rig, is_review);
+        let board = rig.app().selected.unwrap();
+        let before = config_of(&rig, other);
+        *written.starts.lock().unwrap() = Some(started("thread-late"));
+        let held = rig.hold_back();
+        rig.update(|app, tx| app.start_review_chat("What are the risks?", tx));
+        rig.run(Command::OpenBoard(other));
+        assert_eq!(rig.app().selected, Some(other));
+        rig.update(|app, _| app.reviews_mut().chat.question = TextEdit::new("Another one"));
+        held.catch_up();
+        rig.frames();
+
+        let threads = config_of(&rig, board).unwrap().threads;
+        let thread = &threads[&pr(37).to_string()];
+        assert_eq!(thread.thread_id.as_str(), "thread-late");
+        let threads = |config: Option<ReviewConfig>| config.map(|config| config.threads);
+        assert_eq!(threads(config_of(&rig, other)), threads(before));
+        let pane = &rig.app().reviews().unwrap().chat;
+        assert_eq!(pane.question.text, "Another one");
+        assert!(!pane.is_starting);
+    }
+}
+
+#[test]
+fn a_buddy_that_starts_late_stays_on_the_board_it_was_asked_on() {
+    for is_review in [false, true] {
+        let (rig, written) = live_rig();
+        let mut rig = scene_on(rig, "pr_review/open");
+        link_project(&mut rig);
+        let other = elsewhere(&mut rig, is_review);
+        let board = rig.app().selected.unwrap();
+        rig.update(|app, tx| app.open_review_sheet(Sheet::buddy(), tx));
+        rig.update(|app, _| app.new_buddy_mut().name = TextEdit::new("Owl"));
+
+        // It fails first: that is said on its own sheet, and no sheet opens on the other board.
+        let held = rig.hold_back();
+        rig.update(AppState::start_buddy);
+        rig.run(Command::OpenBoard(other));
+        held.catch_up();
+        rig.frames();
+        let sheets = &rig.app().reviews().unwrap().sheets;
+        assert_eq!(sheets.keys().collect::<Vec<_>>(), [&Some(board)]);
+        rig.run(Command::OpenBoard(board));
+        assert!(rig.app().new_buddy().unwrap().error.is_some());
+
+        *written.starts.lock().unwrap() = Some(started("thread-owl"));
+        rig.update(AppState::start_buddy);
+        rig.run(Command::OpenBoard(other));
+        held.catch_up();
+        rig.frames();
+        let config = config_of(&rig, board).unwrap();
+        assert_eq!(config.buddies.len(), 1);
+        assert_eq!(config.buddies[0].name, "Owl");
+        assert_eq!(config.active_buddy, Some(config.buddies[0].id));
+        let there = config_of(&rig, other);
+        assert_eq!(there.is_some(), is_review);
+        assert!(there.is_none_or(|config| config.buddies.is_empty()));
+        assert!(rig.app().reviews().unwrap().sheets.is_empty());
+    }
+}
+
+/// A link can put another review board on show while a sheet is open. What is typed stays with its own board.
+#[test]
+fn a_review_sheet_stays_with_its_board() {
+    let mut rig = scene_on(outside::rig(), "pr_review/open");
+    let other = elsewhere(&mut rig, true);
+    let board = rig.app().selected.unwrap();
+    rig.update(|app, tx| app.open_review_settings(tx));
+    let field = rig.app().reviews().unwrap().sheets[&Some(board)].field();
+    rig.update(|app, _| app.board_form().searches = TextEdit::new("repo:demo/trailhead"));
+    rig.run(Command::OpenLink(DeepLink::Board(other)));
+    settle(&mut rig);
+    assert!(!has(&rig, "Review Board Settings"));
+    assert!(rig.app().has_open_draft(), "it is kept for its board");
+    rig.run(Command::OpenLink(DeepLink::Board(board)));
+    settle(&mut rig);
+    assert!(has(&rig, "Review Board Settings"));
+    let elements = rig.rt.elements();
+    let focused = elements.iter().find(|e| e.focused).unwrap();
+    assert_eq!(focused.key.as_deref(), Some(field), "typing goes on in it");
+    rig.update(AppState::save_review_settings);
+    let queries = |rig: &Rig, id| config_of(rig, id).unwrap().queries;
+    assert_eq!(queries(&rig, board), ["repo:demo/trailhead"]);
+    assert_ne!(queries(&rig, other), ["repo:demo/trailhead"]);
+
+    // Once its board is gone nobody can go back to it, so an update doesn't wait for it.
+    rig.update(|app, tx| app.open_review_settings(tx));
+    rig.update(|app, _| app.board_form().searches = TextEdit::new("Half a thought"));
+    assert!(rig.app().has_open_draft());
+    rig.update(|app, tx| {
+        app.apply(BoardCommand::Delete(board), tx);
+    });
+    assert!(!rig.app().has_open_draft());
 }
 
 /// Gives the review board the project another board has.
@@ -69,7 +205,10 @@ fn talking(buddy: bool) -> Rig {
     link_project(&mut rig);
     if buddy {
         let owl = owl(&rig);
-        rig.update(|app, tx| app.add_buddy(owl, tx));
+        rig.update(|app, tx| {
+            let board = app.review_board().unwrap().board;
+            app.add_buddy(board, owl, tx);
+        });
         settle(&mut rig);
     }
     rig

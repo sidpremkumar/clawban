@@ -2,7 +2,7 @@
 
 use crate::screens::quick_task::controls::toggle;
 use clawban_domain::board::review::{ReviewConfig, ReviewPr};
-use clawban_domain::ids::BuddyId;
+use clawban_domain::ids::{BoardId, BuddyId};
 use clawban_domain::pr::ids::PrId;
 use clawban_engine::command::{BoardCommand, ReviewEdit, SettingsCommand};
 use clawban_integrations::github::GhError;
@@ -16,6 +16,7 @@ use clawban_store::settings::{ReviewAction, ReviewSettings};
 use rune::{El, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx, col, el, row};
 
 use super::bar::symbol;
+use super::board_form::{ActionRow, BoardForm};
 use super::chat::NewBuddy;
 use super::parts::{lit, long_field, semibold};
 use super::queue::LIST;
@@ -46,62 +47,6 @@ pub struct AddPr {
     pub error: Option<String>,
 }
 
-/// A button of the review bar as it is edited.
-pub struct ActionRow {
-    id: String,
-    pub symbol: Option<String>,
-    pub title: TextEdit,
-    pub command: TextEdit,
-}
-
-pub struct BoardForm {
-    pub searches: TextEdit,
-    pub shows_own: bool,
-    pub actions: Vec<ActionRow>,
-    /// "Stop Using as a Review Board…" was pressed.
-    pub asks_to_stop: bool,
-    /// What it had when it opened.
-    first: Filled,
-}
-
-/// What the user can change in the form.
-#[derive(PartialEq, Eq, Default)]
-struct Filled {
-    searches: String,
-    shows_own: bool,
-    actions: Vec<(String, Option<String>, String, String)>,
-}
-
-impl BoardForm {
-    fn new(searches: String, shows_own: bool, actions: Vec<ActionRow>) -> Self {
-        let mut form = Self {
-            searches: TextEdit::new(searches),
-            shows_own,
-            actions,
-            asks_to_stop: false,
-            first: Filled::default(),
-        };
-        form.first = form.filled();
-        form
-    }
-
-    fn filled(&self) -> Filled {
-        let actions = self.actions.iter().map(|row| {
-            (
-                row.id.clone(),
-                row.symbol.clone(),
-                row.title.text.to_string(),
-                row.command.text.to_string(),
-            )
-        });
-        Filled {
-            searches: self.searches.text.to_string(),
-            shows_own: self.shows_own,
-            actions: actions.collect(),
-        }
-    }
-}
-
 pub enum Sheet {
     Add(AddPr),
     Settings(BoardForm),
@@ -121,12 +66,12 @@ impl Sheet {
     pub fn has_draft(&self) -> bool {
         match self {
             Self::Add(add) => !add.link.text.trim().is_empty(),
-            Self::Settings(form) => form.filled() != form.first,
+            Self::Settings(form) => form.is_changed(),
             Self::Buddy(new) => !new.name.text.trim().is_empty(),
         }
     }
 
-    const fn field(&self) -> &'static str {
+    pub(super) const fn field(&self) -> &'static str {
         match self {
             Self::Add(_) => LINK,
             Self::Settings(_) => SEARCHES,
@@ -151,7 +96,7 @@ impl AddPr {
 
 /// The sheet that is open, in a window this `tall`.
 pub fn view(app: &AppState, theme: &Theme, shown: &Shown, tall: f32) -> Option<El> {
-    let sheet = app.reviews()?.sheet.as_ref()?;
+    let sheet = app.reviews()?.sheets.get(&Some(shown.board))?;
     let (title, chrome, (width, height)) = match sheet {
         Sheet::Add(add) => (
             "Add a Pull Request",
@@ -184,7 +129,7 @@ pub fn view(app: &AppState, theme: &Theme, shown: &Shown, tall: f32) -> Option<E
         .clip_rounded(radius::LG)
         .fill(theme.p.canvas.color())
         .border(1.0, theme.p.hairline_strong.color())
-        .modal(false, |app: &mut AppState| app.reviews_mut().sheet = None)
+        .modal(false, AppState::drop_review_sheet)
         .child(chrome);
     Some(over(panel))
 }
@@ -563,11 +508,22 @@ fn buddy(app: &AppState, theme: &Theme, shown: &Shown, new: &NewBuddy) -> El {
 impl AppState {
     pub(super) fn open_review_sheet(&mut self, sheet: Sheet, tx: &mut Tx) {
         tx.focus_when_shown(sheet.field(), true);
-        self.reviews_mut().sheet = Some(sheet);
+        self.set_review_sheet(sheet);
+    }
+
+    /// Opens a sheet over the board on show.
+    pub(super) fn set_review_sheet(&mut self, sheet: Sheet) {
+        let board = self.selected;
+        self.reviews_mut().sheets.insert(board, sheet);
+    }
+
+    fn drop_review_sheet(&mut self) {
+        let board = self.selected;
+        self.reviews_mut().sheets.remove(&board);
     }
 
     fn close_review_sheet(&mut self, tx: &mut Tx) {
-        self.reviews_mut().sheet = None;
+        self.drop_review_sheet();
         tx.focus(LIST, false);
     }
 
@@ -595,52 +551,58 @@ impl AppState {
     }
 
     /// The sheet on show, made into the kind the caller edits when it is another one.
-    pub(super) fn adding(&mut self) -> &mut AddPr {
-        let sheet = &mut self.reviews_mut().sheet;
-        if !matches!(sheet, Some(Sheet::Add(_))) {
-            *sheet = Some(Sheet::add());
+    fn sheet_of(&mut self, is_it: fn(&Sheet) -> bool, make: fn() -> Sheet) -> &mut Sheet {
+        let board = self.selected;
+        let sheet = self.reviews_mut().sheets.entry(board).or_insert_with(make);
+        if !is_it(sheet) {
+            *sheet = make();
         }
-        match sheet {
-            Some(Sheet::Add(add)) => add,
+        sheet
+    }
+
+    pub(super) fn adding(&mut self) -> &mut AddPr {
+        match self.sheet_of(|sheet| matches!(sheet, Sheet::Add(_)), Sheet::add) {
+            Sheet::Add(add) => add,
             _ => unreachable!("it was just made one"),
         }
     }
 
-    pub(super) fn board_form(&mut self) -> &mut BoardForm {
-        let sheet = &mut self.reviews_mut().sheet;
-        if !matches!(sheet, Some(Sheet::Settings(_))) {
-            *sheet = Some(Sheet::Settings(BoardForm::new(
-                String::new(),
-                false,
-                Vec::new(),
-            )));
+    /// The sheet that adds a pull request to this board, while it is open.
+    fn adding_on(&mut self, board: BoardId) -> Option<&mut AddPr> {
+        match self.reviews_mut().sheets.get_mut(&Some(board)) {
+            Some(Sheet::Add(add)) => Some(add),
+            _ => None,
         }
-        match sheet {
-            Some(Sheet::Settings(form)) => form,
+    }
+
+    pub(super) fn board_form(&mut self) -> &mut BoardForm {
+        let blank = || Sheet::Settings(BoardForm::new(String::new(), false, Vec::new()));
+        match self.sheet_of(|sheet| matches!(sheet, Sheet::Settings(_)), blank) {
+            Sheet::Settings(form) => form,
             _ => unreachable!("it was just made one"),
         }
     }
 
     pub(super) fn new_buddy(&self) -> Option<&NewBuddy> {
-        match &self.reviews()?.sheet {
+        match self.reviews()?.sheets.get(&self.selected) {
             Some(Sheet::Buddy(new)) => Some(new),
             _ => None,
         }
     }
 
     pub(super) fn new_buddy_mut(&mut self) -> &mut NewBuddy {
-        let sheet = &mut self.reviews_mut().sheet;
-        if !matches!(sheet, Some(Sheet::Buddy(_))) {
-            *sheet = Some(Sheet::buddy());
-        }
-        match sheet {
-            Some(Sheet::Buddy(new)) => new,
+        match self.sheet_of(|sheet| matches!(sheet, Sheet::Buddy(_)), Sheet::buddy) {
+            Sheet::Buddy(new) => new,
             _ => unreachable!("it was just made one"),
         }
     }
 
-    pub(super) fn fail_new_buddy(&mut self, why: String) {
-        self.new_buddy_mut().error = Some(why);
+    /// The sheet for a new buddy of this board, while it is open.
+    pub(super) fn new_buddy_on(&mut self, board: BoardId) -> Option<&mut NewBuddy> {
+        match self.reviews_mut().sheets.get_mut(&Some(board)) {
+            Some(Sheet::Buddy(new)) => Some(new),
+            _ => None,
+        }
     }
 
     fn action_row(&mut self, at: usize) -> &mut ActionRow {
@@ -670,6 +632,7 @@ impl AppState {
 
     /// Adds what is typed. A Linear link is looked up on GitHub first.
     pub(super) fn add_typed_pull(&mut self, tx: &mut Tx) {
+        let Some(board) = self.selected else { return };
         let add = self.adding();
         if add.is_finding {
             return;
@@ -681,16 +644,15 @@ impl AppState {
         };
         add.is_finding = true;
         add.error = None;
-        let done = |app: &mut Self, found: Result<PrId, GhError>, tx: &mut Tx| {
-            // The sheet can be gone by now.
-            let is_open = matches!(app.reviews_mut().sheet, Some(Sheet::Add(_)));
-            if !is_open {
+        let done = move |app: &mut Self, found: Result<PrId, GhError>, tx: &mut Tx| {
+            // The sheet can be gone by now, or another board on show.
+            let Some(add) = app.adding_on(board) else {
                 return;
-            }
-            app.adding().is_finding = false;
+            };
+            add.is_finding = false;
             match found {
-                Ok(pr) => app.pin_pulls(vec![pr.into()], tx),
-                Err(why) => app.adding().error = Some(why.to_string()),
+                Ok(pr) => app.pin_pulls_on(board, vec![pr.into()], tx),
+                Err(why) => add.error = Some(why.to_string()),
             }
         };
         self.find_linear_pull(link, done, tx);
@@ -698,14 +660,20 @@ impl AppState {
 
     /// Adds pull requests to the queue by hand, and shows it when it is one.
     pub(crate) fn pin_pulls(&mut self, prs: Vec<ReviewPr>, tx: &mut Tx) {
-        let Some(shown) = self.review_board() else {
+        if let Some(shown) = self.review_board() {
+            self.pin_pulls_on(shown.board, prs, tx);
+        }
+    }
+
+    fn pin_pulls_on(&mut self, board: BoardId, prs: Vec<ReviewPr>, tx: &mut Tx) {
+        let Some(config) = self.review_config(board) else {
             return;
         };
         let ReviewConfig {
             mut pinned,
             mut hidden,
             ..
-        } = shown.config;
+        } = config;
         hidden.retain(|pr| !prs.contains(pr));
         let new: Vec<ReviewPr> = prs
             .iter()
@@ -713,13 +681,22 @@ impl AppState {
             .cloned()
             .collect();
         pinned.extend(new);
-        self.edit_review(ReviewEdit::Pinned(pinned), tx);
-        self.edit_review(ReviewEdit::Hidden(hidden), tx);
-        self.close_review_sheet(tx);
+        self.edit_review_on(board, ReviewEdit::Pinned(pinned), tx);
+        self.edit_review_on(board, ReviewEdit::Hidden(hidden), tx);
+        let is_on_show = self.selected == Some(board);
+        if is_on_show {
+            self.close_review_sheet(tx);
+        } else {
+            self.reviews_mut().sheets.remove(&Some(board));
+        }
         if let [only] = prs.as_slice()
             && let Some(pr) = rules::id_of(only)
         {
-            self.show_pull(&pr, tx);
+            if is_on_show {
+                self.show_pull(&pr, tx);
+            } else {
+                self.edit_review_on(board, ReviewEdit::Selected(Some(pr.into())), tx);
+            }
         }
     }
 
@@ -752,7 +729,7 @@ impl AppState {
 
     fn stop_reviewing(&mut self, tx: &mut Tx) {
         if let Some(shown) = self.review_board() {
-            self.reviews_mut().sheet = None;
+            self.drop_review_sheet();
             self.apply(BoardCommand::SetReviewBoard(shown.board, false), tx);
         }
     }

@@ -306,7 +306,7 @@ fn hiding_one_takes_it_out_and_adding_it_brings_it_back() {
     type_text(&mut rig, "demo/trailhead#36");
     rig.key(Key::Enter, NONE);
     settle(&mut rig);
-    assert!(rig.app().reviews().unwrap().sheet.is_none());
+    assert!(rig.app().reviews().unwrap().sheets.is_empty());
     assert_eq!(on_show(&rig), gone);
     let config = shown(&rig).config;
     assert!(config.hidden.is_empty());
@@ -954,7 +954,7 @@ fn escape_closes_a_sheet() {
         let mut rig = scene(&format!("pr_review/{name}"));
         rig.key(Key::Escape, NONE);
         settle(&mut rig);
-        assert!(rig.app().reviews().unwrap().sheet.is_none(), "{name}");
+        assert!(rig.app().reviews().unwrap().sheets.is_empty(), "{name}");
     }
 }
 
