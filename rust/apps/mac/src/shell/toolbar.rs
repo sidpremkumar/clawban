@@ -1,5 +1,6 @@
 //! The strip along the top of the window. It is also the title bar: dragging it moves the window.
 
+use clawban_domain::board::completion::sidebar_icon;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::Button;
@@ -121,7 +122,8 @@ fn title(app: &AppState, theme: &Theme) -> Option<El> {
     }
     let view = app.view()?;
     let board = app.board(&view)?;
-    let icon = plain_icon(board);
+    let icon = sidebar_icon(board);
+    let icon = plain_icon(icon.as_ref(), &board.symbol);
     let icon = board_icon(theme, icon, theme.t.scaled(16.0), theme.p.text_dim);
     let name = theme.text(&board.name, TypeRole::Title, color);
     Some(
@@ -144,6 +146,12 @@ pub(super) fn emoji(board: &clawban_domain::board::Board) -> Option<&str> {
 }
 
 /// What a board shows before its name. Pictures are the board's own to load; here they are its symbol.
-pub(super) fn plain_icon(board: &clawban_domain::board::Board) -> BoardIcon<'_> {
-    emoji(board).map_or(BoardIcon::Symbol(&board.symbol), BoardIcon::Emoji)
+pub(super) fn plain_icon<'a>(
+    icon: Option<&'a clawban_domain::board::BoardIcon>,
+    symbol: &'a str,
+) -> BoardIcon<'a> {
+    match icon {
+        Some(clawban_domain::board::BoardIcon::Emoji(emoji)) => BoardIcon::Emoji(emoji),
+        _ => BoardIcon::Symbol(symbol),
+    }
 }

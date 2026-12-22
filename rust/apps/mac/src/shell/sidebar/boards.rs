@@ -3,7 +3,7 @@
 use clawban_domain::board::Board;
 use clawban_domain::ids::{BoardId, SectionId};
 use clawban_engine::command::BoardCommand;
-use clawban_engine::query::View;
+use clawban_engine::query::{BoardSummary, View};
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{REGULAR, SEMIBOLD, TypeRole};
 use clawban_kit::ui::Button;
@@ -30,9 +30,10 @@ pub fn row_of(
     id: BoardId,
     section: Option<SectionId>,
 ) -> El {
-    let Some(board) = view.board(id) else {
+    let Some(summary) = view.board_summary(id, app.seen()) else {
         return el();
     };
+    let board = summary.board;
     let is_selected = app.over == Over::Nothing && app.selected == Some(id);
     let is_renaming = app.sidebar.renaming == Some(id) && app.sidebar.name.is_editing();
     let p = &theme.p;
@@ -43,7 +44,7 @@ pub fn row_of(
     };
     let picture = el().w(16.0).center().child(board_icon(
         theme,
-        plain_icon(board),
+        plain_icon(summary.icon.as_ref(), &board.symbol),
         theme.t.scaled(15.0),
         color,
     ));
@@ -84,7 +85,7 @@ pub fn row_of(
         } else {
             1.0
         });
-    let badges = Badges::of(app, view, board);
+    let badges = Badges::of(&summary);
     let rename = Button::icon(&icons::PENCIL, "Rename board")
         .key(format!("rename-{id}"))
         .on_press(move |app: &mut AppState, tx| app.rename_board(id, tx));
@@ -165,15 +166,12 @@ struct Badges {
 }
 
 impl Badges {
-    fn of(app: &AppState, view: &View, board: &Board) -> Self {
-        let summary = view.board_summary(board.id, app.seen());
-        let linear = board.linear.as_ref();
+    fn of(summary: &BoardSummary<'_>) -> Self {
+        let linear = summary.board.linear.as_ref();
         Self {
             problem: linear.and_then(|l| l.last_sync_error.clone()),
-            waiting: summary
-                .as_ref()
-                .map_or(0, |s| s.inbox_needing_user + s.needing_user.len()),
-            open: summary.map_or(0, |s| s.open),
+            waiting: summary.inbox_needing_user + summary.needing_user.len(),
+            open: summary.open,
         }
     }
 

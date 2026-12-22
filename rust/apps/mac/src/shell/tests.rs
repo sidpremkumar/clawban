@@ -9,7 +9,7 @@ use clawban_domain::agent_runtime::{RuntimeKind, SettleRequest};
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
 use clawban_domain::ids::{CardId, MissionId, ThreadId};
-use clawban_engine::command::{PanelEdit, UiCommand};
+use clawban_engine::command::{BoardCommand, PanelEdit, UiCommand};
 use clawban_engine::outbound::live::ShippedApp;
 use clawban_engine::ports::Openable;
 use clawban_store::lock::LockError;
@@ -387,6 +387,33 @@ fn a_click_on_a_board_shows_it() {
     let board = rig.board("Trailhead");
     rig.click(&format!("board-{board}"));
     assert_eq!(rig.app().selected, Some(board));
+}
+
+#[test]
+fn a_completed_board_has_a_check_in_its_row() {
+    let mut rig = Rig::new();
+    let board = rig.board("Trailhead");
+    let other = rig
+        .app()
+        .view()
+        .unwrap()
+        .boards()
+        .iter()
+        .map(|b| b.id)
+        .find(|id| *id != board);
+    // The title of the window has the board's icon too.
+    rig.update(|app, tx| app.select(other.unwrap(), tx));
+    let mut collapsed = rig.app().ui().collapsed;
+    collapsed.completed_boards = false;
+    rig.update(|app, tx| {
+        app.apply(UiCommand::Collapsed(collapsed), tx);
+    });
+    for is_completed in [true, false] {
+        rig.update(|app, tx| {
+            app.change(BoardCommand::SetCompleted(board, is_completed), tx);
+        });
+        assert_eq!(rig.says("✅"), is_completed);
+    }
 }
 
 #[test]
