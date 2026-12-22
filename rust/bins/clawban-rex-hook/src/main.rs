@@ -1,5 +1,6 @@
 //! The hook agents in a Rex pane run on their events, to report their state to the app:
-//! `clawban-rex-hook --provider <claude|codex|agy> [--state-dir <folder>] < payload.json`.
+//! `clawban-rex-hook --provider <claude|codex|agy> --state-dir <folder> < payload.json`.
+//! It has no folder of its own to fall back on: without `--state-dir` it writes nothing.
 //!
 //! May import `clawban-rex-protocol` only. It runs on every agent event, so it must start and exit in a few
 //! milliseconds. It must never fail the agent that called it, so it always succeeds and says nothing about a problem;
@@ -21,7 +22,6 @@ fn main() {
     hook::run(
         &args,
         pane(),
-        home.as_deref(),
         std::io::stdin(),
         std::io::stdout(),
         seconds_since_1970,
