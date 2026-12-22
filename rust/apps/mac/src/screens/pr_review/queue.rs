@@ -128,6 +128,7 @@ fn view_switch(theme: &Theme) -> El {
         |app: &mut AppState, index, tx| {
             if index == 1 {
                 app.edit_review(ReviewEdit::ShowsKanban(true), tx);
+                tx.focus_when_shown("board", false);
             }
         },
     )

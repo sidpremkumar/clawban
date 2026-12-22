@@ -142,8 +142,10 @@ fn the_switch_goes_to_the_cards_and_back() {
     };
     press(&mut rig, "Cards");
     assert_eq!(rig.app().main_route(), Some(Route::Board));
+    assert_eq!(focus(&rig), "board");
     press(&mut rig, "Review");
     assert_eq!(rig.app().main_route(), Some(Route::PrReview));
+    assert_eq!(focus(&rig), LIST);
     assert_eq!(on_show(&rig), pr(37));
 }
 
