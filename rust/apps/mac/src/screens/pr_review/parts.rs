@@ -172,7 +172,7 @@ pub fn markdown(page: &Page<'_>, id: &str, body: &str, html: &str, width: f32) -
                     .key(format!("picture-{id}"))
                     .leading(&icons::PHOTO)
                     .help("Open the picture in the browser")
-                    .on_press(move |app: &mut AppState, tx| app.open_text_link(&url, tx));
+                    .on_press(move |app: &mut AppState, tx| app.open_link_outside(&url, tx));
                 row().child(open.build(theme))
             }
         }

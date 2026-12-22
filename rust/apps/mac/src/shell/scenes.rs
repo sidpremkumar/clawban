@@ -7,6 +7,7 @@ use clawban_engine::command::{BoardCommand, PanelEdit, UiCommand};
 use clawban_store::settings::ui_state::PanelTab;
 use clawban_store::workspace::file::LoadError;
 
+use super::integrations;
 use super::route::{About, Area, Over, Route, Sheet};
 use super::state::{AppState, Phase};
 use crate::screens::Scene;
@@ -26,6 +27,8 @@ macro_rules! scenes {
             ("sidebar/suggested", |app| {
                 app.sidebar.sample_projects = fixtures::my_projects();
             }),
+            ("sidebar/integrations", integrations::scenes::all),
+            ("sidebar/rex-offer", integrations::scenes::rex_offer),
             $(($name, |app| app.show_route(Route::$route))),+
         ];
     };

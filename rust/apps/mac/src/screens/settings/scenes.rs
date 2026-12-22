@@ -181,6 +181,7 @@ pub const ALL: &[Scene] = &[
         fill(app, Category::System, |w| {
             w.system.updater = Some(Updater {
                 is_automatic: true,
+                installs_by_itself: true,
                 is_beta: true,
                 line: "Update ready: 1.42.0".to_owned(),
             });

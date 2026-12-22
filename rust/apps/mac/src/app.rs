@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use clawban_integrations::linear::donzo;
 use clawban_store::lock::LockError;
 use rune::{
     App, AppSpec, Key, KeyEvent, PointerButton, QuitReason, QuitResponse, Titlebar, Tx, WindowEvent,
@@ -78,12 +79,13 @@ fn build(exe: PathBuf, lab: LabArgs, place: Place, phase: Phase) -> App<AppState
     app.init(move || {
         let updates = match &identity {
             Ok(identity) if !rune::is_headless() => {
-                Updates::start(exe, identity, &lab, &handle, poll_updates)
+                Updates::start(exe, identity, &lab, &handle, poll_updates, install_if_idle)
             }
             _ => Err(NoUpdates::NotConfigured),
         };
         let outside = Outside {
             has_handler: opener::has_handler,
+            donzo_task: |ticket| donzo::task(&donzo::database(&std::env::home_dir()?), ticket),
         };
         let mut app = AppState::new(
             place,
@@ -215,6 +217,12 @@ fn poll_updates(app: &mut AppState, tx: &mut Tx) {
     }
 }
 
+fn install_if_idle(app: &mut AppState, _: &mut Tx) {
+    if let Ok(updates) = &mut app.build.updates {
+        updates.look_if_idle();
+    }
+}
+
 /// Nothing here can be lost: every change is saved as it is made. Screens with unsaved work answer `Defer` for
 /// `QuitReason::Update`.
 fn may_quit(_: &mut AppState, _: QuitReason, _: &mut Tx) -> QuitResponse {
@@ -227,5 +235,8 @@ fn quit(app: &mut AppState, _: &mut Tx) {
     }
     if let Phase::Ready(session) = &mut app.phase {
         session.stop();
+    }
+    if let Ok(updates) = &mut app.build.updates {
+        updates.finish_quit();
     }
 }

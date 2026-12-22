@@ -15,7 +15,6 @@ use rune::Tx;
 
 use super::chats::{FIELD, region};
 use super::{pictures, source, subject};
-use crate::shell::command::Command;
 use crate::shell::state::AppState;
 
 fn linked(card: &Card) -> LinkedCard {
@@ -36,10 +35,11 @@ fn linked(card: &Card) -> LinkedCard {
     }
 }
 
-/// What a chat on `board` can link to.
-pub fn index(view: &View, board: BoardId) -> LinkIndex {
+/// What a chat on `board` can link to. `teams` are the keys of Linear's teams, for a ticket that no card has.
+pub fn index(view: &View, board: BoardId, teams: &[String]) -> LinkIndex {
     let cards: Vec<_> = view.cards_on(board).map(linked).collect();
-    LinkIndex::new(&cards, view.linear_workspaces(&[])).on_board(board.to_string())
+    let teams: Vec<_> = teams.iter().map(String::as_str).collect();
+    LinkIndex::new(&cards, view.linear_workspaces(&teams)).on_board(board.to_string())
 }
 
 impl AppState {
@@ -54,12 +54,7 @@ impl AppState {
             self.mention_in_chat(&reference, tx);
             return;
         }
-        if let Some(link) = DeepLink::parse(url) {
-            self.run(Command::OpenLink(link), tx);
-        } else {
-            // Anything that isn't a pull request is opened as it is.
-            self.open_pull_request_by_settings(url, tx);
-        }
+        self.open_named_link(url, tx);
     }
 
     /// Opens a picture or a video in a message: a file in the app that takes it, one on the web in the browser.

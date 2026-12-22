@@ -15,7 +15,7 @@ use clawban_domain::chat::transcript::{Item, ItemKind, ItemStatus};
 use clawban_domain::coordinator::Minion;
 use clawban_domain::ids::{ThreadId, TranscriptItemId};
 use clawban_domain::time::{Clock, SystemClock};
-use clawban_engine::command::{CoordinatorCommand, PanelEdit, UiCommand};
+use clawban_engine::command::{CoordinatorCommand, PanelEdit, SettingsCommand, UiCommand};
 use clawban_store::settings::ui_state::PanelTab;
 use rune::{Key, Mods};
 
@@ -24,7 +24,7 @@ use super::chats::{Chats, FIELD, TRANSCRIPT};
 use super::source::{Batch, Facts, Lines, Read};
 use super::subject::{self, Who};
 use super::thread::Line;
-use super::{demo, scenes};
+use super::{demo, links, scenes};
 use crate::screens::bridge::outside;
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
@@ -720,6 +720,25 @@ fn a_card_named_from_elsewhere_goes_in_at_the_caret() {
     let stray = "https://github.com/o/other/pull/9";
     assert_eq!(app.reference_to(stray).as_deref(), Some(stray));
     assert_eq!(app.reference_to("https://example.com"), None);
+}
+
+/// Linear's own list of teams is saved with the settings, so a ticket of a team without a board is known too.
+#[test]
+fn a_ticket_no_card_has_is_linked_when_linear_lists_its_team() {
+    let mut rig = scene("captain/chat");
+    let board = rig.app().selected.unwrap();
+    let said = |rig: &Rig| {
+        let teams = rig.app().settings().linear.team_keys.clone();
+        let index = links::index(&rig.app().view().unwrap(), board, &teams);
+        clawban_kit::markdown::auto_link("see OPS-42", &index)
+    };
+    assert_eq!(said(&rig), "see OPS-42");
+    rig.update(|app, tx| {
+        let mut linear = app.settings().linear.clone();
+        linear.team_keys.push("OPS".to_owned());
+        app.apply(SettingsCommand::Linear(Box::new(linear)), tx);
+    });
+    assert!(said(&rig).starts_with("see [OPS-42](https://linear.app/"));
 }
 
 #[test]

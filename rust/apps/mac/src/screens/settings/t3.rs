@@ -107,7 +107,7 @@ fn rows(shown: &Shown<'_>, facts: Option<&T3Facts>) -> Vec<El> {
     let (words, color) = match control {
         None => ("Checking…", p.text_dim),
         Some(Control::Unavailable) => ("Unavailable", p.text_dim),
-        Some(Control::NotAsked) => ("Connected (not checked in this build)", p.text_dim),
+        Some(Control::NotAsked) => (Control::NOT_ASKED, p.text_dim),
         Some(Control::Known(Connection::Connected)) => ("Connected", p.green),
         Some(Control::Known(other)) => (other.label(), p.text_dim),
     };
@@ -173,7 +173,6 @@ fn ask(app: &mut AppState, tx: &mut Tx, act: fn(&Outside, &Engine) -> Result<(),
         let t3 = &mut state(app).t3;
         t3.is_connecting = false;
         t3.refused = asked.err();
-        app.refresh_integrations();
         load(app, tx);
     };
     look_up(app, tx, move || act(&outside, &engine), done);

@@ -26,7 +26,7 @@ use super::state::Bridge;
 use crate::screens::canvases::cards;
 use crate::screens::canvases::state::Place;
 use crate::screens::captain::subject;
-use crate::shell::command::{Command, PrSite};
+use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
@@ -637,7 +637,7 @@ fn message(app: &AppState, theme: &Theme, inbox: &InboxItem, width: f32) -> El {
             };
             &mut bridge.chat
         },
-        |app: &mut AppState, link: &str, tx| app.open_text_link(link, tx),
+        |app: &mut AppState, link: &str, tx| app.open_named_link(link, tx),
     );
     let cx = ChatCx {
         theme,
@@ -652,20 +652,4 @@ fn message(app: &AppState, theme: &Theme, inbox: &InboxItem, width: f32) -> El {
         .fill(p.canvas.color())
         .border(1.0, p.hairline.color())
         .child(chat_block(&cx, &block))
-}
-
-impl AppState {
-    /// Opens a link in a message: here when it is one of Clawban's own.
-    pub fn open_text_link(&mut self, link: &str, tx: &mut Tx) {
-        match DeepLink::parse(link) {
-            Some(link) => self.run(Command::OpenLink(link), tx),
-            None => self.run(
-                Command::OpenPullRequest {
-                    url: link.to_owned(),
-                    on: PrSite::GitHub,
-                },
-                tx,
-            ),
-        }
-    }
 }

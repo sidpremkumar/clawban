@@ -21,8 +21,8 @@ mod tests;
 mod ui;
 
 pub use board::{
-    BoardCommand, BoardDraft, BoardField, ColumnField, ColumnsDraft, DueTodayPlan, ReviewEdit,
-    WatchEdit,
+    BoardCommand, BoardDraft, BoardField, ColumnField, ColumnsDraft, DueTodayPlan, FIRST_BOARD,
+    ReviewEdit, WatchEdit,
 };
 pub use canvas::{CanvasCommand, CanvasDraft, HTML_LIMIT};
 pub use card::{CardCommand, CardDraft, CardField, Visit};

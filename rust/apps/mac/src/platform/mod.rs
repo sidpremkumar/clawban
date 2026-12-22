@@ -33,6 +33,17 @@ pub fn automatic_updates() -> bool {
     defaults.objectForKey(key).is_none() || defaults.boolForKey(key)
 }
 
+/// Whether an update that is ready installs by itself. Sparkle's own key again, which its window set. Off until the user
+/// turns it on.
+pub fn installs_updates() -> bool {
+    NSUserDefaults::standardUserDefaults().boolForKey(ns_string!("SUAutomaticallyUpdate"))
+}
+
+pub fn set_installs_updates(on: bool) {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    defaults.setBool_forKey(on, ns_string!("SUAutomaticallyUpdate"));
+}
+
 pub fn set_automatic_updates(on: bool) {
     let defaults = NSUserDefaults::standardUserDefaults();
     defaults.setBool_forKey(on, ns_string!("SUEnableAutomaticChecks"));
