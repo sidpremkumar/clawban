@@ -1,16 +1,18 @@
 //! What happens to a service that panics: it is written down and starts again, and the others don't notice. One that
-//! panics again and again is left alone, and the app says so.
+//! panics again and again is left alone, and the app says so. A worker that answers requests is never left alone: the
+//! next request may be fine.
 
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use clawban_domain::time::Clock;
 use clawban_integrations::rex::redact::Redactor;
+use clawban_store::paths::DataRoot;
 
 use super::pace;
 use crate::automation::log::Log;
-use crate::engine::Engine;
 
 /// After this many panics in a row a service stays stopped.
 const MOST_IN_A_ROW: u32 = 3;
@@ -18,8 +20,8 @@ const MOST_IN_A_ROW: u32 = 3;
 const SHORTEST_PAUSE: Duration = pace(1000);
 const LONGEST_PAUSE: Duration = pace(60_000);
 
-/// Looks after all services.
-pub(super) struct Care {
+/// Looks after all services, and the workers of the app around the engine: [`Engine::care`](crate::engine::Engine::care).
+pub struct Care {
     /// `services.log`.
     log: Log,
     redactor: Arc<Redactor>,
@@ -27,16 +29,18 @@ pub(super) struct Care {
 }
 
 impl Care {
-    pub(super) fn new(engine: &Engine, redactor: Arc<Redactor>) -> Self {
+    /// One that writes in `root`'s logs. An engine has its own, so this is for what runs without one.
+    pub fn new(root: &DataRoot, clock: Arc<dyn Clock>, redactor: Arc<Redactor>) -> Self {
         Self {
-            log: Log::new(engine, "services.log"),
+            log: Log::at(root, clock, "services.log"),
             redactor,
             stopped: Mutex::default(),
         }
     }
 
-    /// Looks after the service `name`, which does something `every` so often.
-    pub(super) fn of(self: &Arc<Self>, name: &'static str, every: Duration) -> Patient {
+    /// Looks after the service `name`, which starts now and does something `every` so often.
+    pub fn of(self: &Arc<Self>, name: &'static str, every: Duration) -> Patient {
+        self.stopped().retain(|stopped| *stopped != name);
         Patient {
             care: self.clone(),
             name,
@@ -45,9 +49,19 @@ impl Care {
         }
     }
 
+    fn stopped(&self) -> MutexGuard<'_, Vec<&'static str>> {
+        self.stopped.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes down that `name` panicked, and what it does `next`.
+    pub(crate) fn note(&self, name: &str, next: &str, panic: &(dyn Any + Send)) {
+        let why = self.redactor.redact(words(panic));
+        self.log.note(&format!("{name} panicked and {next}: {why}"));
+    }
+
     /// The services that stay stopped, for the app to show.
-    pub(super) fn troubles(&self) -> Vec<String> {
-        let stopped = self.stopped.lock().unwrap_or_else(PoisonError::into_inner);
+    pub fn troubles(&self) -> Vec<String> {
+        let stopped = self.stopped();
         let say = |name| {
             format!(
                 "Clawban's \"{name}\" service failed {MOST_IN_A_ROW} times in a row and has stopped. Quit Clawban and \
@@ -59,7 +73,7 @@ impl Care {
 }
 
 /// One service, and how often it has panicked since it last did its work.
-pub(super) struct Patient {
+pub struct Patient {
     care: Arc<Care>,
     name: &'static str,
     every: Duration,
@@ -67,7 +81,7 @@ pub(super) struct Patient {
 }
 
 /// How a round went.
-pub(super) enum Round<T> {
+pub enum Round<T> {
     Done(T),
     /// It panicked, and goes on after this pause.
     Again(Duration),
@@ -76,35 +90,50 @@ pub(super) enum Round<T> {
 }
 
 impl Patient {
-    /// Does the work once.
-    pub(super) fn round<T>(&mut self, work: impl FnOnce() -> T) -> Round<T> {
+    fn attempt<T>(&mut self, work: impl FnOnce() -> T) -> std::thread::Result<T> {
         // What services share is behind locks that don't mind a panic, and changes to the boards are made on a copy.
-        let panic = match catch_unwind(AssertUnwindSafe(work)) {
-            Ok(done) => {
-                self.in_a_row = 0;
-                return Round::Done(done);
-            }
+        let done = catch_unwind(AssertUnwindSafe(work));
+        self.in_a_row = match done {
+            Ok(_) => 0,
+            Err(_) => self.in_a_row.saturating_add(1),
+        };
+        done
+    }
+
+    /// Longer after each panic in a row.
+    fn pause(&self) -> Duration {
+        let longer = 2u32.saturating_pow(self.in_a_row);
+        let pause = self.every.max(SHORTEST_PAUSE).saturating_mul(longer);
+        pause.min(LONGEST_PAUSE)
+    }
+
+    /// Answers one request, for a worker that goes on whatever happens. One that panics is written down, and what it was
+    /// about may be tried again after this pause.
+    pub fn serve<T>(&mut self, work: impl FnOnce() -> T) -> Result<T, Duration> {
+        self.attempt(work).map_err(|panic| {
+            self.care.note(self.name, "goes on", &*panic);
+            self.pause()
+        })
+    }
+
+    /// Does the work once.
+    pub fn round<T>(&mut self, work: impl FnOnce() -> T) -> Round<T> {
+        let panic = match self.attempt(work) {
+            Ok(done) => return Round::Done(done),
             Err(panic) => panic,
         };
-        self.in_a_row += 1;
         let is_over = self.in_a_row >= MOST_IN_A_ROW;
         let next = if is_over {
             "has stopped"
         } else {
             "starts again"
         };
-        let (name, why) = (self.name, self.care.redactor.redact(words(&*panic)));
-        self.care
-            .log
-            .note(&format!("{name} panicked and {next}: {why}"));
+        self.care.note(self.name, next, &*panic);
         if is_over {
-            let stopped = &self.care.stopped;
-            let mut stopped = stopped.lock().unwrap_or_else(PoisonError::into_inner);
-            stopped.push(name);
+            self.care.stopped().push(self.name);
             return Round::Over;
         }
-        let pause = self.every.max(SHORTEST_PAUSE) * 2u32.pow(self.in_a_row);
-        Round::Again(pause.min(LONGEST_PAUSE))
+        Round::Again(self.pause())
     }
 
     /// Does the work at once and then again and again. `wait` waits that long and says whether to go on.
@@ -139,7 +168,7 @@ mod tests {
     const EVERY: Duration = Duration::from_millis(100);
 
     fn care(rig: &Rig) -> Arc<Care> {
-        Arc::new(Care::new(&rig.engine, Arc::default()))
+        rig.engine.care()
     }
 
     fn log(rig: &Rig) -> Vec<String> {
@@ -202,6 +231,33 @@ mod tests {
     }
 
     #[test]
+    fn a_service_that_starts_again_is_no_trouble_any_more() {
+        let rig = Rig::new();
+        let care = care(&rig);
+        rounds(&care, usize::MAX, |_| panic!("again"));
+        assert_eq!(care.troubles().len(), 1);
+        rounds(&care, 1, |_| {});
+        assert!(care.troubles().is_empty());
+    }
+
+    #[test]
+    fn a_worker_that_answers_requests_never_stops_and_pauses_longer_each_time() {
+        let rig = Rig::new();
+        let care = care(&rig);
+        let mut worker = care.of("worker", EVERY);
+        let pauses: Vec<_> = (0..40)
+            .map(|_| worker.serve(|| -> u8 { panic!("a bad request") }))
+            .collect();
+        let first = [200, 400, 600].map(|millis| Err(Duration::from_millis(millis)));
+        assert_eq!(pauses[..3], first);
+        assert_eq!(pauses[39], Err(LONGEST_PAUSE));
+        assert_eq!(worker.serve(|| 7), Ok(7));
+        assert_eq!(worker.serve(|| -> u8 { panic!("another") }), first[0]);
+        assert!(log(&rig)[0].ends_with("worker panicked and goes on: a bad request"));
+        assert!(care.troubles().is_empty());
+    }
+
+    #[test]
     fn only_panics_in_a_row_count() {
         let rig = Rig::new();
         let care = care(&rig);
@@ -215,7 +271,8 @@ mod tests {
         let rig = Rig::new();
         let redactor = Arc::<Redactor>::default();
         redactor.register("sample-secret-value");
-        let care = Arc::new(Care::new(&rig.engine, redactor));
+        let clock = rig.fakes.clock.clone();
+        let care = Arc::new(Care::new(&rig.root(), clock, redactor));
         let mut slow = care.of("slow", LONGEST_PAUSE);
         let round = slow.round(|| panic!("no entry with sample-secret-value"));
         assert!(matches!(round, Round::<()>::Again(LONGEST_PAUSE)));

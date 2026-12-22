@@ -6,7 +6,8 @@ use std::sync::Arc;
 use clawban_domain::ids::BoardId;
 use clawban_engine::engine::Engine;
 use clawban_engine::ports::Later;
-use clawban_engine::ports::fakes::{Fakes, HeldBack};
+use clawban_engine::ports::fakes::{FakeClock, Fakes, HeldBack};
+use clawban_engine::services::Care;
 use clawban_kit::testing::use_golden_fonts;
 use clawban_store::paths::DataRoot;
 use rune::{AppHandle, Env, Key, KeyEvent, Mods, Runtime, Tx};
@@ -61,6 +62,21 @@ pub fn demo_engine() -> Demo {
         root,
         _folder: folder,
     }
+}
+
+/// Looks after a worker under test, and the folder it writes in.
+pub fn care_in_a_folder() -> (TempDir, Arc<Care>) {
+    let folder = tempfile::tempdir().unwrap();
+    let root = DataRoot::new(folder.path().canonicalize().unwrap()).unwrap();
+    let clock = Arc::new(FakeClock::at(clawban_engine::demo::NOW));
+    (folder, Arc::new(Care::new(&root, clock, Arc::default())))
+}
+
+/// The panics that were written down.
+pub fn services_log(folder: &TempDir) -> Vec<String> {
+    let file = folder.path().join("logs/services.log");
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    text.lines().map(str::to_owned).collect()
 }
 
 /// The app at `place`, which updates nothing. An app takes every link, as on a Mac with all of them installed.

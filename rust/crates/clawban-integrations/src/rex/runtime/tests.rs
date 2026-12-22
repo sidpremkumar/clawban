@@ -177,7 +177,7 @@ impl World {
 
     fn request(&self) -> StartRequest {
         StartRequest {
-            card: None,
+            card: Some(CardId::from_bytes([1; 16])),
             board: BOARD.parse().unwrap(),
             board_name: "Web App".to_owned(),
             title: Some("Fix login".to_owned()),
@@ -553,6 +553,17 @@ fn a_missing_cli_is_found_out_before_anything_is_made() {
         "codex CLI was not found in a trusted directory."
     );
     assert!(world.runner.calls().is_empty());
+}
+
+#[test]
+fn a_card_agent_without_a_card_is_refused_before_anything_is_made() {
+    let world = World::new();
+    let mut request = world.request();
+    request.card = None;
+    let error = world.runtime.start(&request).unwrap_err();
+    assert_eq!(error.to_string(), NO_CARD);
+    assert!(world.runner.calls().is_empty());
+    assert_eq!(world.take_log(), [""; 0]);
 }
 
 #[test]

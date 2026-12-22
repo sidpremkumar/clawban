@@ -600,7 +600,7 @@ fn a_row_shows_what_changed_behind_it() {
     assert!(drawn(&rig).iter().any(|row| row.contains("Export to GPX")));
 
     let zoom = |rig: &mut Rig| rig.run(Command::Zoom(ZoomStep::Bigger));
-    assert_eq!(redone(&mut rig, zoom), ([0, 1, 0], 8), "how rows are drawn");
+    assert_eq!(redone(&mut rig, zoom), ([0, 0, 0], 8), "how rows are drawn");
 }
 
 /// Counts how often it is asked, and is out of requests from then on.

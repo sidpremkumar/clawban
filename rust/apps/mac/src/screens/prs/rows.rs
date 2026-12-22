@@ -12,10 +12,10 @@ use clawban_kit::ui::icons::{self, glyph};
 use rune::{El, Key, KeyEvent, ScrollSpec, Tx, col, memo, row};
 use std::time::Duration;
 
-use super::kept::Made;
 use super::menu;
 use super::parts::{self, Row, known_title, label_chip, state_mark};
 use super::state::{LIST, Listing, NO_CARD, Prs, ROW, STEP, Section};
+use crate::shell::kept::Made;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -29,7 +29,8 @@ pub fn row_key(url: &str) -> String {
 }
 
 /// The repos and their rows, as many as the user asked for.
-pub fn list(app: &AppState, theme: &Theme, prs: &Prs, listing: &Made<Listing>) -> El {
+pub fn list(app: &AppState, look: &Made<Theme>, prs: &Prs, listing: &Made<Listing>) -> El {
+    let theme: &Theme = look;
     let p = &theme.p;
     let view = app.view();
     let (sections, limit) = (&listing.sections, prs.limit.max(STEP));
@@ -57,8 +58,8 @@ pub fn list(app: &AppState, theme: &Theme, prs: &Prs, listing: &Made<Listing>) -
             if is_picked {
                 current = key.to_string();
             }
-            // The listing is another one when the cards or the theme are, which are all else that a row reads.
-            let version = (listing.revision, index, is_picked);
+            // A row also reads its card's title, and the listing is another one when the cards are.
+            let version = (listing.revision, look.revision, index, is_picked);
             rows = rows.child(memo(key, version, || {
                 #[cfg(test)]
                 prs.lists.built.set(prs.lists.built.get() + 1);

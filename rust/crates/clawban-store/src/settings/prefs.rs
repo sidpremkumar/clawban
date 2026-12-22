@@ -64,6 +64,7 @@ pub const KEYS: &[(&str, Home)] = &[
         "clawban.bridgeGroupByBoard",
         Home::UiState("bridge.groupByBoard"),
     ),
+    ("clawban.dockBadgeEnabled", Home::Settings("app.dockBadge")),
     (
         "clawban.remindAfterHours",
         Home::Settings("reminders.afterHours"),
@@ -315,6 +316,7 @@ impl Reader {
             optional(parsed),
         );
         self.set("perfTimingsEnabled", &mut s.app.perf_timings, bool_of);
+        self.set("clawban.dockBadgeEnabled", &mut s.app.dock_badge, bool_of);
 
         let look = &mut s.appearance;
         self.set("clawbanThemeSelection", &mut look.theme, string);

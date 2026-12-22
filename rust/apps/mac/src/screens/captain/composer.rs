@@ -62,7 +62,7 @@ pub fn view(app: &AppState, theme: &Theme, subject: &Subject, chat: &Chat, panel
         let form = request_form(theme, form, &form_actions(subject), form_height(panel));
         return col().key("request").w_full().child(hairline).child(form);
     }
-    let list = mentions::list(app, theme, subject, chat);
+    let list = mentions::list(app, subject, chat);
     let button = match is_active(chat, subject) && !chat.can_send() {
         true if chat.is_stopping => SendButton::Stopping,
         true => SendButton::Stop,

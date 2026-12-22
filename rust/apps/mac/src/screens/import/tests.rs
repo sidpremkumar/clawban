@@ -23,6 +23,7 @@ use crate::screens::settings::outside::{Outside, Refused};
 use crate::screens::settings::testing::{NONE, check_keyboard, golden, rig_at, scenes_of, type_in};
 use crate::shell::command::Command;
 use crate::shell::route::Sheet;
+use crate::startup::PortsFor;
 use crate::testing::Rig;
 use clawban_engine::demo::NOW as DEMO_NOW;
 
@@ -129,7 +130,7 @@ fn an_issue_that_isnt_there_says_so_and_leaves_the_sheet_open() {
 fn mac(root: &DataRoot, lookups: FakeLookups) -> Outside {
     Outside::Mac {
         lookups: Some(Arc::new(lookups)),
-        root: root.clone(),
+        secrets: Arc::new(SecretFile::new(root)),
         live: false,
         clock: Rig::new().app().place.clock.clone(),
     }
@@ -162,6 +163,24 @@ fn linear_is_read_without_live_but_not_without_a_key() {
     let due = mac.due(day, true, true).unwrap();
     let teams: BTreeSet<_> = due.issues.iter().map(|issue| &issue.team.id).collect();
     assert!(due.states.keys().eq(teams));
+}
+
+/// They keep what they read, so asking again doesn't read the file again.
+#[test]
+fn the_sheets_ask_the_engines_secrets() {
+    let mut rig = Rig::new();
+    rig.update(|app, _| {
+        let demo = std::mem::replace(&mut app.place.ports, PortsFor::ThisMac);
+        let outside = Outside::of(app);
+        app.place.ports = demo;
+        let Outside::Mac { secrets, .. } = outside else {
+            panic!("this Mac isn't the demo");
+        };
+        assert!(Arc::ptr_eq(
+            &secrets,
+            &app.engine().unwrap().ports().secrets
+        ));
+    });
 }
 
 #[test]

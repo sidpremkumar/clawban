@@ -10,7 +10,6 @@ mod scenes;
 #[cfg(test)]
 mod tests;
 
-use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
 
@@ -23,6 +22,7 @@ use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row};
 
 use super::Screen;
 use crate::shell::command::Command;
+use crate::shell::kept::Kept;
 use crate::shell::route::{About, Route};
 use crate::shell::state::AppState;
 use find::Found;
@@ -36,18 +36,24 @@ pub struct Search {
     /// The result the arrows are on; the first when it is gone.
     picked: Option<Found>,
     limit: usize,
-    last: RefCell<Option<Searched>>,
+    last: Kept<Asked, Vec<Found>>,
 }
 
-/// The last search and what it was made from. The order of the agents is as old as that: it settles while the window is
-/// open.
-struct Searched {
+/// What a search is made from. The order of the agents is as old as that: it settles while the window is open.
+struct Asked {
     query: String,
     /// The boards and cards as they were. Kept alive by the engine only, for as long as they are the newest.
     view: Weak<View>,
     /// The board on show, which comes first.
     board: Option<BoardId>,
-    found: Rc<[Found]>,
+}
+
+impl PartialEq for Asked {
+    fn eq(&self, other: &Self) -> bool {
+        self.query == other.query
+            && self.board == other.board
+            && Weak::ptr_eq(&self.view, &other.view)
+    }
 }
 
 impl Default for Search {
@@ -56,7 +62,7 @@ impl Default for Search {
             query: TextEdit::default(),
             picked: None,
             limit: STEP,
-            last: RefCell::default(),
+            last: Kept::default(),
         }
     }
 }
@@ -204,28 +210,17 @@ impl AppState {
     }
 
     /// What the query finds. It is only searched for again when the query or the boards changed.
-    fn found(&self) -> Rc<[Found]> {
+    fn found(&self) -> Rc<Vec<Found>> {
         let (Some(search), Some(view)) = (self.search(), self.view()) else {
             return Rc::default();
         };
-        let mut last = search.last.borrow_mut();
-        let is_same = |last: &&Searched| {
-            search.query.text == last.query
-                && last.board == self.selected
-                && std::ptr::eq(last.view.as_ptr(), Arc::as_ptr(&view))
-        };
-        if let Some(last) = last.as_ref().filter(is_same) {
-            return Rc::clone(&last.found);
-        }
-        let query = search.query.text.to_string();
-        let found: Rc<[Found]> = find::find(self, &view, &query).into();
-        *last = Some(Searched {
-            query,
+        let asked = Asked {
+            query: search.query.text.to_string(),
             view: Arc::downgrade(&view),
             board: self.selected,
-            found: Rc::clone(&found),
-        });
-        found
+        };
+        let find = |asked: &Asked| find::find(self, &view, &asked.query);
+        search.last.get(asked, find).share()
     }
 
     fn pick_found(&mut self, found: Found) {

@@ -4,6 +4,7 @@ use clawban_engine::command::{CardCommand, CardField};
 use rune::Key;
 
 use super::{NONE, chats, scene, write};
+use crate::shell::command::{Command, ZoomStep};
 use crate::testing::Rig;
 
 /// What the list says, top to bottom.
@@ -88,6 +89,9 @@ fn a_redraw_looks_for_no_card_again() {
     assert_eq!(redone(&mut rig, |_| {}), (0, 0), "drawn again");
     let down = |rig: &mut Rig| rig.key(Key::Down, NONE);
     assert_eq!(redone(&mut rig, down), (0, 2), "the row left and the next");
+
+    let zoom = |rig: &mut Rig| rig.run(Command::Zoom(ZoomStep::Bigger));
+    assert_eq!(redone(&mut rig, zoom), (0, rows), "another look");
 
     // One change, and it is looked for once.
     assert_eq!(redone(&mut rig, rename), (1, rows), "a card");

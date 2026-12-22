@@ -6,6 +6,7 @@ mod dispatch;
 pub mod drafts;
 pub mod history;
 pub mod integrations;
+pub mod kept;
 pub mod open;
 pub mod origin;
 pub mod paste;
@@ -14,6 +15,7 @@ pub mod route;
 pub mod scenes;
 #[allow(dead_code, reason = "S18's board keeps its place with these")]
 pub mod scroll;
+pub mod sending;
 pub mod sidebar;
 pub mod state;
 pub mod states;

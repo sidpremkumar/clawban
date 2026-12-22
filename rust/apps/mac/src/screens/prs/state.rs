@@ -14,16 +14,15 @@ use clawban_domain::time::{Span, Timestamp};
 use clawban_engine::query::View;
 use clawban_integrations::github::Client;
 use clawban_integrations::process::SystemRunner;
-use clawban_kit::theme::Theme;
 use rune::{TextEdit, Tx};
 
 use super::fixtures::Demo;
 use super::github::{Ask, FromGitHub, Pulls, Reading, RepoPulls};
-use super::kept::{Kept, Made};
 use super::labels::Labels;
 use super::parts::Row;
 use super::review::reviewable;
 use crate::shell::command::Command;
+use crate::shell::kept::{Kept, Made};
 use crate::shell::state::AppState;
 
 /// How many rows are drawn, and how many more each press of "Show more" adds.
@@ -76,30 +75,12 @@ impl PartialEq for Sources {
     }
 }
 
-/// What the listing is made from.
-struct Narrowed {
-    /// Of all pull requests.
-    revision: u64,
-    filter: PrFilter,
-    query: String,
-    /// Not what is listed, but how it is drawn: a row is only built again for another listing.
-    theme: Rc<Theme>,
-}
-
-impl PartialEq for Narrowed {
-    fn eq(&self, other: &Self) -> bool {
-        self.revision == other.revision
-            && self.filter == other.filter
-            && self.query == other.query
-            && Rc::ptr_eq(&self.theme, &other.theme)
-    }
-}
-
 /// What was made of the pull requests last.
 #[derive(Default)]
 pub(super) struct Lists {
     all: Kept<Sources, Vec<PrItem>>,
-    listing: Kept<Narrowed, Listing>,
+    /// By the revision of all, the filter and the search.
+    listing: Kept<(u64, PrFilter, String), Listing>,
     /// Those the search in "Review which PR?" keeps, by the listing's revision and that search.
     picks: Kept<(u64, String), Vec<Row>>,
     /// How many rows were built.
@@ -256,7 +237,7 @@ impl AppState {
         out
     }
 
-    /// What there is to draw. It is only made again when GitHub, the cards, the filter, the search or the theme changed.
+    /// What there is to draw. It is only made again when GitHub, the cards, the filter or the search changed.
     pub(super) fn listed_pulls(&self, prs: &Prs) -> Made<Listing> {
         let view = self.view();
         let sources = Sources {
@@ -265,15 +246,10 @@ impl AppState {
             known: Rc::clone(&prs.known),
             ignores_cards: prs.ignores_cards,
         };
-        let all = prs.lists.all.get(sources, || self.all_pulls(prs));
+        let all = prs.lists.all.get(sources, |_| self.all_pulls(prs));
         let query = prs.query.text.trim();
-        let narrowed = Narrowed {
-            revision: all.revision,
-            filter: prs.filter,
-            query: query.to_owned(),
-            theme: self.theme(),
-        };
-        prs.lists.listing.get(narrowed, || Listing {
+        let narrowed = (all.revision, prs.filter, query.to_owned());
+        prs.lists.listing.get(narrowed, |_| Listing {
             counts: Counts::of(&all),
             sections: prs.sections(&all, query),
             to_review: reviewable(&visible(&all, PrFilter::All, query)),
@@ -298,7 +274,7 @@ impl Prs {
     pub(super) fn picks(&self, listing: &Made<Listing>) -> Made<Vec<Row>> {
         let query = &self.pick_query.text;
         let from = (listing.revision, query.to_string());
-        let find = || {
+        let find = |_: &_| {
             Row::all(
                 "prs-pick",
                 visible(&listing.to_review, PrFilter::All, query),

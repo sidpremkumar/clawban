@@ -20,7 +20,7 @@ use rune::{El, ScrollSpec, Tx, col, el, icon, memo, row};
 use super::chat::Chat;
 use super::chats::{Chats, FIELD, region};
 use super::subject::Subject;
-use crate::screens::prs::kept::{Kept, Made};
+use crate::shell::kept::{Kept, Made};
 use crate::shell::state::AppState;
 
 /// Cards an "@" lists, and how many of anything else.
@@ -74,11 +74,10 @@ impl Found {
 }
 
 /// What the choices are made from.
+#[derive(PartialEq)]
 struct Asked {
     query: String,
     of: Source,
-    /// Not what is found, but how it is drawn: a row is only built again for other choices.
-    theme: Rc<Theme>,
 }
 
 enum Source {
@@ -90,12 +89,6 @@ enum Source {
         board: BoardId,
         pulls: Option<Rc<[PrDetails]>>,
     },
-}
-
-impl PartialEq for Asked {
-    fn eq(&self, other: &Self) -> bool {
-        self.query == other.query && self.of == other.of && Rc::ptr_eq(&self.theme, &other.theme)
-    }
 }
 
 impl PartialEq for Source {
@@ -134,9 +127,8 @@ pub fn matches(app: &AppState, chats: &Chats, board: BoardId, chat: &Chat) -> Op
         let from = Asked {
             query: query.to_owned(),
             of,
-            theme: app.theme(),
         };
-        chats.found.last.get(from, || {
+        chats.found.last.get(from, |_| {
             let rows = find().into_iter().enumerate();
             rows.map(|(at, choice)| (format!("choice-{at}").into(), choice))
                 .collect()
@@ -275,11 +267,12 @@ pub fn choose(app: &mut AppState, thread: &ThreadId, typed: usize, text: &str, t
 }
 
 /// The list over the box of `subject`'s chat, if there is something to list.
-pub fn list(app: &AppState, theme: &Theme, subject: &Subject, chat: &Chat) -> Option<El> {
+pub fn list(app: &AppState, subject: &Subject, chat: &Chat) -> Option<El> {
     let chats = app.chats()?;
     let found = matches(app, chats, subject.board, chat)?;
     let (thread, highlight) = (subject.thread(), chat.picker.highlight);
-    let p = &theme.p;
+    let look = app.look();
+    let (theme, p) = (&*look, &look.p);
     let typed = found.range.len();
     let is_skills = found
         .choices
@@ -287,8 +280,8 @@ pub fn list(app: &AppState, theme: &Theme, subject: &Subject, chat: &Chat) -> Op
         .any(|(_, choice)| choice.skill.is_some());
     let rows = found.choices.iter().enumerate().map(|(at, (key, choice))| {
         let is_on = at == highlight;
-        // The choices are others when the theme is, so this is all a row reads.
-        memo(key, (found.choices.revision, is_on, typed, thread), || {
+        let version = (found.choices.revision, look.revision, is_on, typed, thread);
+        memo(key, version, || {
             #[cfg(test)]
             chats.found.built.set(chats.found.built.get() + 1);
             let (text, thread, hovered) = (choice.text.clone(), thread.clone(), thread.clone());

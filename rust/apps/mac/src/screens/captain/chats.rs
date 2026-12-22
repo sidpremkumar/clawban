@@ -10,6 +10,7 @@ use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::ids::{BoardId, CanvasId, ThreadId};
 use clawban_domain::pr::PrDetails;
 use clawban_engine::command::{Digest, InboxCommand, InboxMark};
+use clawban_engine::engine::Engine;
 use clawban_engine::events::Change;
 use clawban_engine::outbound::{Asker, ThreadAct};
 use clawban_engine::ports::Lookups;
@@ -343,9 +344,9 @@ impl AppState {
             }
             return;
         }
-        if let Some(handle) = self.handle.clone() {
+        if let (Some(handle), Some(care)) = (self.handle.clone(), self.engine().map(Engine::care)) {
             let pictures = &mut self.chats_mut().pictures;
-            pictures.start(handle, super::source::home());
+            pictures.start(handle, super::source::home(), &care);
             pictures.look_again(&thread);
         }
         self.follow(subject.key, tx);
@@ -361,15 +362,17 @@ impl AppState {
         let Some(handle) = self.handle.clone() else {
             return;
         };
-        let lookups = self.lookups();
+        let reads = self.lookups().zip(self.engine().map(Engine::care));
         let is_visible = self.is_visible;
         let open = &mut self.chats_mut().open;
         let Some((_, follower)) = open.iter_mut().find(|(on, _)| on.key == key) else {
             return;
         };
         if follower.is_none() {
-            let Some(lookups) = lookups else { return };
-            match Follower::start(Arc::new(lookups), handle, Self::hear_chat) {
+            let Some((lookups, care)) = reads else {
+                return;
+            };
+            match Follower::start(Arc::new(lookups), handle, Self::hear_chat, &care) {
                 Ok(started) => {
                     started.show(is_visible);
                     *follower = Some(started);

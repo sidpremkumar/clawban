@@ -1,4 +1,5 @@
 mod agents;
+mod badge;
 mod digests;
 mod mail;
 mod origins;

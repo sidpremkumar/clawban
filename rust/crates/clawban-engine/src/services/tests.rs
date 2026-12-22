@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
+use clawban_domain::board::Board;
 use clawban_domain::board::column::ColumnRole;
 use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::ids::{BoardId, CardId};
@@ -20,7 +21,8 @@ use clawban_store::seed::Seed;
 use clawban_store::settings::Saved;
 use clawban_store::settings::ui_state::UiState;
 use clawban_store::store::Store;
-use clawban_store::workspace::Origin;
+use clawban_store::workspace::file::{self, SaveError};
+use clawban_store::workspace::{Origin, Workspace};
 
 use super::*;
 use crate::command::{PanelEdit, SettingsCommand, UiCommand};
@@ -287,6 +289,49 @@ fn a_broken_outbox_is_among_the_troubles() {
     );
     services.stop();
     assert_eq!(std::fs::read(&file).unwrap(), b"{");
+}
+
+#[test]
+fn boards_whose_saving_panics_are_among_the_troubles_until_they_are_saved() {
+    fn save(root: &DataRoot, workspace: &Workspace) -> Result<(), SaveError> {
+        assert!(workspace.boards.len() != 1, "one board");
+        file::save(root, workspace)
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = DataRoot::new(dir.path().to_owned()).unwrap();
+    let mut fakes = Fakes::at(T0);
+    fakes.outside = Some(Arc::new(World::default()));
+    let locked = LockedRoot::acquire(root.clone()).unwrap();
+    let (store, _) = Store::open_with(locked, &*fakes.clock, Duration::ZERO, save).unwrap();
+    let engine = Engine::with_seed(store, fakes.ports(), Seed::fixed([9; 16])).unwrap();
+    let services = start(&engine, Config::default()).unwrap();
+    let desk = engine.services().unwrap();
+    assert!(desk.troubles().is_empty());
+    let add = |id: u8, name: &str| {
+        let mut work = Workspace::clone(engine.view().workspace());
+        let id = BoardId::from_bytes([id; 16]);
+        work.boards.push(Board::new(id, name, vec![], T0));
+        engine.put_workspace(work);
+    };
+
+    add(1, "Work");
+    wait_until(|| !desk.troubles().is_empty());
+    let troubles = desk.troubles();
+    assert!(
+        troubles.len() == 1 && troubles[0].contains("\"store\" service failed"),
+        "{troubles:?}"
+    );
+    let log = std::fs::read_to_string(root.path().join("logs/services.log")).unwrap();
+    assert!(
+        log.contains("store panicked and goes on: one board"),
+        "{log}"
+    );
+    assert!(engine.save_now().is_err());
+
+    add(2, "Garden");
+    wait_until(|| desk.troubles().is_empty());
+    assert!(root.workspace().exists());
+    services.stop();
 }
 
 #[test]

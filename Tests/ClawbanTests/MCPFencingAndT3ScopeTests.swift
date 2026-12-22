@@ -170,6 +170,144 @@ final class MCPFencingAndT3ScopeTests: XCTestCase {
         XCTAssertEqual(try router.resolveCard("SEC-42", board: board).id, card.id)
     }
 
+    func testListBoardsUsesTheSameFormatterAsGetBoard() async throws {
+        let store = AppStore(fileURL: tempDir.appendingPathComponent("store.json"))
+        var link = LinearLink(teamID: "t1", teamKey: "ENG", teamName: "Engineering")
+        link.lastSyncError = "Linear answered 500"
+        let board = store.addBoard(Board(name: "Synced", columns: Board.projectColumns(), linear: link))
+        let router = ToolRouter(store: store, linear: nil, agents: nil)
+
+        for tool in ["clawban_list_boards", "clawban_get_board"] {
+            let res = await router.call(name: tool, arguments: ["board": board.id.uuidString])
+            XCTAssertFalse(res.isError, res.text)
+            let n = try nonce(in: res.text)
+            assertOutsideUntrustedTags(PromptFraming.instruction(nonce: n), in: res.text)
+
+            let json = try extractJSON(from: res.text)
+            let listed = (json["boards"] as? [[String: Any]])?.first { $0["id"] as? String == board.id.uuidString }
+            let info = tool == "clawban_list_boards" ? try XCTUnwrap(listed) : json
+            XCTAssertEqual(info["name"] as? String, "Synced", tool)
+            let linear = try XCTUnwrap(info["linear"] as? [String: Any], tool)
+            XCTAssertEqual(linear["team_key"] as? String, "ENG", tool)
+            XCTAssertEqual(linear["sync_error"] as? String, MCPFencing.wrap("Linear answered 500", nonce: n), tool)
+        }
+
+        // The structured copy keeps the plain value.
+        let list = await router.call(name: "clawban_list_boards", arguments: [:])
+        assertOutsideUntrustedTags("\(store.boards.count) board(s).", in: list.text)
+        let boards = try XCTUnwrap((list.data as? [String: Any])?["boards"] as? [[String: Any]])
+        let plain = try XCTUnwrap(boards.first { $0["id"] as? String == board.id.uuidString }?["linear"] as? [String: Any])
+        XCTAssertEqual(plain["sync_error"] as? String, "Linear answered 500")
+    }
+
+    func testHeldAndWithdrawnInboxItemsAreFormattedLikeTheInbox() async throws {
+        let store = AppStore(fileURL: tempDir.appendingPathComponent("store.json"))
+        let board = store.addBoard(Board(name: "Ops", columns: Board.projectColumns()))
+        store.setMinion(MateLink(threadID: "t3-minion-1"), for: board.id)
+        let router = ToolRouter(store: store, linear: nil, agents: nil)
+        let calls: [([String: Any], ToolContext)] = [
+            (["hold": true], ToolContext()),
+            (["answer": "no longer needed"], ToolContext(t3ThreadID: "t3-minion-1")),
+        ]
+        for (args, context) in calls {
+            let item = InboxItem(kind: .decision, summary: "Pick a region", detail: "East or west?")
+            store.addInboxItem(item, to: board.id)
+            let res = await router.call(name: "clawban_inbox_resolve",
+                                        arguments: args.merging(["item": item.id]) { $1 }, context: context)
+            XCTAssertFalse(res.isError, res.text)
+            let n = try nonce(in: res.text)
+            let json = try extractJSON(from: res.text)
+            XCTAssertEqual(json["summary"] as? String, MCPFencing.wrap("Pick a region", nonce: n))
+            XCTAssertEqual(json["detail"] as? String, MCPFencing.wrap("East or west?", nonce: n))
+        }
+    }
+
+    func testAnswerAgentFormatsTheAgentsWordsInItsAnswerAndErrors() async throws {
+        let store = AppStore(fileURL: tempDir.appendingPathComponent("store.json"))
+        let board = store.addBoard(Board(name: "Ops", columns: Board.projectColumns()))
+        let card = try XCTUnwrap(store.addCard(title: "Region", boardID: board.id, columnID: board.columns[0].id))
+        store.setAgent(CardAgent(threadID: "t-1", status: .waiting), for: card.id)
+        let router = ToolRouter(store: store, linear: nil, agents: nil)
+        var requests = [try XCTUnwrap(T3PendingRequest(
+            turnItemType: "user_input_request", turnItemID: "item-1", threadID: "t-1",
+            payload: ["requestId": "req-1", "questions": [["id": "region", "question": "East or west?"],
+                                                          ["id": "size", "question": "How big?"]]]))]
+        router.t3Requests = { _ in requests }
+        router.t3Answer = { _, _, _ in }
+
+        func answer(_ answers: [String: Any]) async -> ToolResult {
+            await router.call(name: "clawban_answer_agent", arguments: ["card": card.id.uuidString, "answers": answers])
+        }
+
+        let sent = await answer(["region": "East", "size": "Small"])
+        XCTAssertFalse(sent.isError, sent.text)
+        var n = try nonce(in: sent.text)
+        assertOutsideUntrustedTags(PromptFraming.instruction(nonce: n), in: sent.text)
+        assertOutsideUntrustedTags("Sent the user's answer to the agent on \"Region\": ", in: sent.text)
+        assertOutsideUntrustedTags("It carries on from here.", in: sent.text)
+        XCTAssertTrue(sent.text.contains(MCPFencing.wrapInline("East or west? → East; How big? → Small", nonce: n)), sent.text)
+        XCTAssertFalse(stripUntrustedSpans(sent.text).contains("East or west?"), sent.text)
+        let data = try XCTUnwrap(sent.data as? [String: Any])
+        XCTAssertEqual(data["answers"] as? [String: String], ["region": "East", "size": "Small"])
+
+        let partial = await answer(["region": "East"])
+        XCTAssertTrue(partial.isError)
+        n = try nonce(in: partial.text)
+        assertOutsideUntrustedTags("Ask the user every question of the request", in: partial.text)
+        XCTAssertTrue(partial.text.contains(MCPFencing.wrapInline("How big?", nonce: n)), partial.text)
+        XCTAssertFalse(stripUntrustedSpans(partial.text).contains("How big?"), partial.text)
+
+        requests = [try XCTUnwrap(T3PendingRequest(turnItemType: "secret_request", turnItemID: "s-1", threadID: "t-1",
+                                                   payload: ["label": "DB_PASSWORD", "secretStatus": "pending"]))]
+        let title = requests[0].title
+        let other = await answer(["region": "East"])
+        XCTAssertTrue(other.isError)
+        n = try nonce(in: other.text)
+        assertOutsideUntrustedTags("Only the user can answer that", in: other.text)
+        XCTAssertTrue(other.text.contains(MCPFencing.wrapInline(title, nonce: n)), other.text)
+        XCTAssertFalse(stripUntrustedSpans(other.text).contains(title), other.text)
+    }
+
+    func testReadAgentOnRexIsFormattedLikeT3() async throws {
+        let store = AppStore(fileURL: tempDir.appendingPathComponent("store.json"))
+        let board = store.addBoard(Board(name: "Ops", columns: Board.projectColumns()))
+        let card = try XCTUnwrap(store.addCard(title: "Pane", boardID: board.id, columnID: board.columns[0].id))
+        store.setAgent(CardAgent(threadID: "rex:1", status: .running, runtime: .rex), for: card.id)
+        let router = ToolRouter(store: store, linear: nil, agents: nil)
+        router.rexRead = { _, _ in (.running, false, ["Build finished"]) }
+
+        let read = await router.call(name: "clawban_read_agent", arguments: ["card": card.id.uuidString])
+        XCTAssertFalse(read.isError, read.text)
+        XCTAssertEqual(MCPFencing.extractNonces(in: [read.text]).count, 1, read.text)
+        let n = try nonce(in: read.text)
+        XCTAssertTrue(read.text.hasPrefix(MCPFencing.instruction(nonce: n) + "\nRex agent on \"Pane\": running, 1 message(s)."), read.text)
+        let messages = try XCTUnwrap(try extractJSON(from: read.text)["messages"] as? [[String: Any]])
+        XCTAssertEqual(messages.first?["text"] as? String, MCPFencing.wrap("Build finished", nonce: n))
+        // The structured copy keeps the plain value, as on T3.
+        let raw = try XCTUnwrap((read.data as? [String: Any])?["messages"] as? [[String: String]])
+        XCTAssertEqual(raw, [["role": "assistant", "text": "Build finished"]])
+    }
+
+    func testResolvingAResolvedInboxItemFormatsItsResolution() async throws {
+        let store = AppStore(fileURL: tempDir.appendingPathComponent("store.json"))
+        let board = store.addBoard(Board(name: "Ops", columns: Board.projectColumns()))
+        store.setMinion(MateLink(threadID: "t3-minion-1"), for: board.id)
+        let router = ToolRouter(store: store, linear: nil, agents: nil)
+        let item = InboxItem(kind: .decision, summary: "Pick a region", detail: "East or west?")
+        store.addInboxItem(item, to: board.id)
+        let withdrawn = await router.call(name: "clawban_inbox_resolve",
+                                          arguments: ["item": item.id, "answer": "no longer needed"],
+                                          context: ToolContext(t3ThreadID: "t3-minion-1"))
+        XCTAssertFalse(withdrawn.isError, withdrawn.text)
+
+        let again = await router.call(name: "clawban_inbox_resolve", arguments: ["item": item.id, "answer": "East"])
+        XCTAssertTrue(again.isError)
+        let n = try nonce(in: again.text)
+        assertOutsideUntrustedTags("\(item.id) is already resolved (", in: again.text)
+        XCTAssertTrue(again.text.contains(MCPFencing.wrapInline("Withdrawn: no longer needed", nonce: n)), again.text)
+        XCTAssertFalse(stripUntrustedSpans(again.text).contains("no longer needed"), again.text)
+    }
+
     func testBoardStatusReadAgentAndInboxFenceOnlyProseAndKeepDirectivesOutsideTags() async throws {
         let store = AppStore(fileURL: tempDir.appendingPathComponent("store.json"))
         var b = Board(name: "Ops", columns: Board.projectColumns())
