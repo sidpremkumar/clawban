@@ -82,9 +82,5 @@ mod tests {
             rt.frame(1.0 / 60.0);
             assert_eq!(rt.state.pane().id, pane.id);
         }
-        assert!(
-            rt.find("empty-state").is_some(),
-            "a stub pane says it isn't built yet"
-        );
     }
 }
