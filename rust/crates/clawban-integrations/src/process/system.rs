@@ -61,7 +61,7 @@ impl SystemRunner {
         tool.locate(&self.home, self.user)
     }
 
-    /// The home folder tools and their files are looked up in.
+    /// The user's home folder.
     pub fn home(&self) -> &Path {
         &self.home
     }

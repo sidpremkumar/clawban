@@ -7,7 +7,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use rune_update::MacTeamPolicy;
 use rune_update::config::UpdaterConfig;
-use rune_update::feed::{ChannelSwitch, Feed, StaticJsonFeed, VersionPolicy};
+use rune_update::feed::{ChannelSwitch, Feed, StaticJsonFeed};
 use rune_update::model::BuildChannel;
 use rune_update::trust::{SignatureMode, TrustPolicy};
 
@@ -42,14 +42,6 @@ impl Track {
 
     pub fn other(self) -> Self {
         Self::from_beta(self == Self::Stable)
-    }
-
-    /// Stable follows its feed even to an older version: that is how a copy leaves beta, and how a bad release is
-    /// withdrawn. Beta only moves forward.
-    pub fn switch(self) -> ChannelSwitch {
-        ChannelSwitch {
-            allow_downgrade: self == Self::Stable,
-        }
     }
 
     /// One archive serves both tracks, so the build can't say which it is: the copy's own setting does.
@@ -113,15 +105,15 @@ impl Settings {
         })
     }
 
-    pub fn feed(&self, track: Track) -> Arc<dyn Feed> {
+    /// `switch` says whether an older version may be installed: see [`super::leaving_beta`].
+    pub fn feed(&self, track: Track, switch: ChannelSwitch) -> Arc<dyn Feed> {
         let url = match track {
             Track::Stable => &self.stable_feed,
             Track::Beta => &self.beta_feed,
         };
-        let policy: VersionPolicy = track.switch().version_policy();
         Arc::new(
             StaticJsonFeed::new(url)
-                .with_version_policy(policy)
+                .with_version_policy(switch.version_policy())
                 .with_expected_identity(APP, ARTIFACT, track.as_str()),
         )
     }
@@ -139,9 +131,77 @@ impl Settings {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
+    use std::sync::Mutex;
+
+    use rune_update::feed::{CheckCtx, FeedOutcome};
+    use rune_update::model::{InstallKind, TargetArch, TargetOs, TargetPlatform};
+    use rune_update::transport::{HttpRequest, HttpResponse, Transport, TransportError};
+
     use super::*;
     use crate::identity::tests::lab;
+
+    /// Answers every request with one manifest, and keeps the address that was asked for.
+    struct Served {
+        manifest: String,
+        asked: Mutex<Vec<String>>,
+    }
+
+    impl Transport for Served {
+        fn get(&self, request: &HttpRequest) -> Result<HttpResponse, TransportError> {
+            self.asked.lock().unwrap().push(request.url.clone());
+            Ok(HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: Box::new(std::io::Cursor::new(self.manifest.clone().into_bytes())),
+            })
+        }
+    }
+
+    /// Runs the real feed of `track` against a manifest that offers `version`: whether it is an update for this copy,
+    /// and the address the feed read.
+    pub fn offer(
+        identity: &Identity,
+        track: Track,
+        switch: ChannelSwitch,
+        version: &str,
+    ) -> (bool, String) {
+        let channel = track.as_str();
+        let served = Served {
+            manifest: format!(
+                r#"{{"schema":1,"app":"clawban","artifact":"mac","channel":"{channel}","sequence":1,"release":{{
+                "version":"{version}","targets":{{"darwin-aarch64":{{"url":"https://example.com/a.zip","size":1,
+                "sha256":"{}"}}}}}}}}"#,
+                "0".repeat(64)
+            ),
+            asked: Mutex::default(),
+        };
+        let feed = Settings::of(identity).unwrap().feed(track, switch);
+        let outcome = feed
+            .check(&CheckCtx {
+                transport: &served,
+                platform: TargetPlatform {
+                    os: TargetOs::Macos,
+                    arch: TargetArch::Aarch64,
+                    install: InstallKind::MacosApp,
+                },
+                current_version: &identity.version,
+                installed_sha256: None,
+                build_channel: track.build_channel(),
+                feed_channel: channel,
+                rollout_bucket: 0,
+                preferred_targets: &[],
+                cache: None,
+            })
+            .unwrap();
+        let update = match outcome {
+            FeedOutcome::Available(_) => true,
+            FeedOutcome::UpToDate => false,
+            other => panic!("unexpected answer: {other:?}"),
+        };
+        let asked = served.asked.lock().unwrap().join(" ");
+        (update, asked)
+    }
 
     #[test]
     fn a_configured_build_requires_a_signature_a_rising_sequence_and_the_team() {
@@ -183,9 +243,19 @@ mod tests {
     }
 
     #[test]
-    fn only_stable_may_go_back_to_an_older_build() {
-        assert!(Track::Stable.switch().allow_downgrade);
-        assert!(!Track::Beta.switch().allow_downgrade);
+    fn stable_copies_read_the_stable_feed() {
+        let (_, asked) = offer(&lab(), Track::Stable, ChannelSwitch::default(), "0.1.1");
+        assert_eq!(asked, "https://example.com/stable.json");
+    }
+
+    #[test]
+    fn beta_copies_read_the_beta_feed() {
+        let (_, asked) = offer(&lab(), Track::Beta, ChannelSwitch::default(), "0.1.1");
+        assert_eq!(asked, "https://example.com/beta.json");
+    }
+
+    #[test]
+    fn the_other_track() {
         assert_eq!(Track::Beta.other(), Track::Stable);
         assert_eq!(Track::Stable.other(), Track::Beta);
     }

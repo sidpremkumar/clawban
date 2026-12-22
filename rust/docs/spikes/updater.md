@@ -4,6 +4,9 @@
 that same copy on to the next version. There is one hard condition: the Rune bundle must keep the Swift app's
 `SUPublicEDKey`, or Sparkle refuses it.
 
+This is what the spike found. What ships, and how: [`../releasing-rune.md`](../releasing-rune.md). Two things changed since:
+leaving beta no longer moves a copy back, and `update-lab.sh` now runs the handover too.
+
 **Not proven here:** an update between two builds signed by the real Apple Development identity. The Mac this ran on has
 no Apple certificate. Run the lab once on the build Mac before cutover:
 
