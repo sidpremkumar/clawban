@@ -21,6 +21,13 @@ pub fn is_web(link: &str) -> bool {
     clawban_integrations::t3::requests::web_page(link).is_some()
 }
 
+/// Whether a link leads to T3 Code's web app, whose pages its desktop app shows too.
+pub fn is_t3(link: &str) -> bool {
+    let host = Url::parse(link).ok().filter(|_| is_web(link));
+    let host = host.as_ref().and_then(Url::host_str).unwrap_or_default();
+    host == "t3.codes" || host.ends_with(".t3.codes")
+}
+
 /// Whether an app takes a link of this scheme.
 pub type HasHandler<'a> = &'a dyn Fn(&str) -> bool;
 
@@ -181,7 +188,8 @@ pub fn coordinator(
     }
 }
 
-fn t3_link(link: &str, opener: &dyn Opener) -> Option<String> {
+/// Opens a page of T3 in its app, or in the browser when that isn't here.
+pub fn t3_link(link: &str, opener: &dyn Opener) -> Option<String> {
     if link.is_empty() {
         return None;
     }

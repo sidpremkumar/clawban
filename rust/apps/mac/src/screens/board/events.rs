@@ -316,13 +316,22 @@ impl AppState {
         self.open_in_linear(Some(&issue.identifier), &issue.url, tx);
     }
 
-    /// Opens a page of Linear where the user has its links open; `identifier` is the issue's it is about.
+    /// Opens a page of Linear where the user has its links open; `identifier` is the issue's it is about, if its address
+    /// doesn't say.
     pub fn open_in_linear(&mut self, identifier: Option<&str>, url: &str, tx: &mut Tx) {
+        let ticket = identifier
+            .map(str::to_owned)
+            .or_else(|| urls::identifier(url));
         let leads = |app: &Self| {
             let has_app = app.outside.has_handler;
             let target = open::linear_target(&app.settings().links, &has_app);
-            // Donzo knows a ticket by its own id, which nothing here can look up yet.
-            urls::destination(identifier, url, target, |_| None, has_app)
+            urls::destination(
+                ticket.as_deref(),
+                url,
+                target,
+                app.outside.donzo_task,
+                has_app,
+            )
         };
         self.open_web_link(url, leads, tx);
     }

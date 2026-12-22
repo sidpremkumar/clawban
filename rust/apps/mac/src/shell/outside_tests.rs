@@ -16,11 +16,12 @@ use clawban_domain::ids::{
 use clawban_domain::pr::{PrState, PullRequestRef};
 use clawban_domain::search::agents::{PastedReference, results};
 use clawban_domain::time::Timestamp;
+use clawban_engine::command::SettingsCommand;
 use clawban_engine::ports::Openable;
 use clawban_engine::ports::fakes::FakeOpener;
 use clawban_integrations::linear::urls::Target;
 use clawban_kit::ui::ToastCenter;
-use clawban_store::settings::{PrTarget, SessionTarget};
+use clawban_store::settings::{LinearTarget, PrTarget, SessionTarget};
 use rune::Tx;
 
 use super::command::{Command, PrSite};
@@ -416,10 +417,67 @@ fn a_search_for_a_linear_link_finds_its_card() {
 
 // Links from outside text
 
+/// What `link` opens when a message says it, with the links kept in `target`.
+fn named(link: &str, target: LinearTarget) -> Openable {
+    let mut rig = Rig::new();
+    rig.update(|app, tx| {
+        let mut links = app.settings().links.clone();
+        links.linear = Some(target);
+        app.apply(SettingsCommand::Links(Box::new(links)), tx).unwrap();
+        app.open_named_link(link, tx);
+    });
+    let mut opened = rig.fakes().opener.opened();
+    assert_eq!(opened.len(), 1, "{link}");
+    opened.remove(0)
+}
+
+#[test]
+fn a_ticket_in_a_message_opens_where_the_user_has_them_open() {
+    let ticket = |number: u8| format!("https://linear.app/acme/issue/TRL-{number}/a-title");
+    for (number, target, to) in [
+        (7, LinearTarget::Donzo, "donzo://task/tsk:7"),
+        (
+            8,
+            LinearTarget::Donzo,
+            "linear://linear.app/acme/issue/TRL-8/a-title",
+        ),
+        (
+            7,
+            LinearTarget::LinearApp,
+            "linear://linear.app/acme/issue/TRL-7/a-title",
+        ),
+        (
+            7,
+            LinearTarget::Browser,
+            "https://linear.app/acme/issue/TRL-7/a-title",
+        ),
+    ] {
+        let opened = named(&ticket(number), target);
+        assert_eq!(opened, Openable::Url(to.to_owned()), "{target:?}");
+    }
+}
+
+#[test]
+fn a_page_of_t3_in_a_message_is_told_from_others() {
+    assert!(open::is_t3(THREAD) && open::is_t3("https://t3.codes/x"));
+    for other in [
+        "https://github.com/x/y/pull/1",
+        "https://evilt3.codes/x",
+        "https://t3.codes.example.com/x",
+        "clawban://card/1",
+    ] {
+        assert!(!open::is_t3(other), "{other}");
+    }
+    // Without T3's app it is a page like any other.
+    let opened = named(THREAD, LinearTarget::Browser);
+    assert_eq!(opened, Openable::Url(THREAD.to_owned()));
+}
+
 /// Each way a link in what an agent, a ticket or a pull request says is opened.
 type Way = (&'static str, fn(&mut AppState, &str, &mut Tx));
 
-const WAYS: [Way; 7] = [
+const WAYS: [Way; 8] = [
+    ("a message", |app, link, tx| app.open_named_link(link, tx)),
     ("a chat", |app, link, tx| app.open_chat_link(link, tx)),
     ("PR Review's chat", |app, link, tx| {
         app.open_review_link(link, tx);

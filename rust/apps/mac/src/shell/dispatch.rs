@@ -9,6 +9,7 @@ use clawban_engine::command::{
 };
 use clawban_engine::ports::{Openable, Sound};
 use clawban_integrations::http::status::Service;
+use clawban_integrations::linear::urls;
 use clawban_kit::tokens::Zoom;
 use clawban_kit::ui::{Toast, ToastTone};
 use clawban_store::settings::ui_state::PanelTab;
@@ -332,6 +333,23 @@ impl AppState {
             open::pull_request_for(url, &app.settings().links, &app.outside.has_handler)
         };
         self.open_web_link(url, leads, tx);
+    }
+
+    /// Opens a link in what an agent or a ticket says: Clawban's own here, a pull request and a page of Linear where the
+    /// user has them open, a thread in T3's app, and the rest in the browser.
+    pub fn open_named_link(&mut self, link: &str, tx: &mut Tx) {
+        if let Some(link) = DeepLink::parse(link) {
+            self.run(Command::OpenLink(link), tx);
+        } else if urls::app_url(link).is_some() {
+            self.open_in_linear(None, link, tx);
+        } else if open::is_t3(link) {
+            let opener = self.engine().map(|engine| engine.ports().opener.clone());
+            if let Some(why) = opener.and_then(|opener| open::t3_link(link, opener.as_ref())) {
+                self.warn(why, tx);
+            }
+        } else {
+            self.open_pull_request_by_settings(link, tx);
+        }
     }
 
     /// Opens a link from outside Clawban, if it is a web address. `leads` says where the user has such links open, which

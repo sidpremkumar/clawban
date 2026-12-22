@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use clawban_integrations::linear::donzo;
 use clawban_store::lock::LockError;
 use rune::{
     App, AppSpec, Key, KeyEvent, PointerButton, QuitReason, QuitResponse, Titlebar, Tx, WindowEvent,
@@ -84,6 +85,7 @@ fn build(exe: PathBuf, lab: LabArgs, place: Place, phase: Phase) -> App<AppState
         };
         let outside = Outside {
             has_handler: opener::has_handler,
+            donzo_task: |ticket| donzo::task(&donzo::database(&std::env::home_dir()?), ticket),
         };
         let mut app = AppState::new(
             place,

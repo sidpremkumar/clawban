@@ -637,7 +637,7 @@ fn message(app: &AppState, theme: &Theme, inbox: &InboxItem, width: f32) -> El {
             };
             &mut bridge.chat
         },
-        |app: &mut AppState, link: &str, tx| app.open_text_link(link, tx),
+        |app: &mut AppState, link: &str, tx| app.open_named_link(link, tx),
     );
     let cx = ChatCx {
         theme,
