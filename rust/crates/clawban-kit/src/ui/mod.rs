@@ -23,6 +23,7 @@ pub use board_icon::{BoardIcon, board_icon};
 pub use button::{Button, Tier};
 pub use color_picker::{ColorChoice, ColorPickerState, PRESETS, Swatch, status_color_picker};
 pub use field::Field;
+pub(crate) use inline_name::name_field;
 pub use inline_name::{InlineName, inline_name};
 pub use overlay::{PopoverTrigger, help_card, popover, segmented};
 pub use sheet::{SheetChrome, panel_row, panel_section, rule, workspace_header};

@@ -18,6 +18,7 @@ pub fn app() -> App<Workbench> {
     let mut spec = AppSpec::without_init("Clawban Workbench", SIZE, view);
     // Rune wants the scenes for the life of the process, and this runs once in one.
     spec.scenes = scenes.leak();
+    spec.poll = Some(panes::poll);
     let app = App::new(spec);
     let handle = app.handle();
     app.init(move || Workbench::new(Some(handle)))

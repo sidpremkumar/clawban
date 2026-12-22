@@ -8,27 +8,64 @@
 //! - `frames`: where the board and its columns are on screen.
 //! - `drag`: the drag as a state machine.
 //! - `swing`: how far a carried card leans.
-//! - `state`: ties those together for the view's handlers.
-//! - `view`: the elements.
+//! - `state`: ties those together for the view's handlers; `editing`: what is being typed; `updates`: new data.
+//! - `view`, `column`, `floating`: the elements.
+//! - `face`, `pr`: what a card says, as plain values; `height`: how tall that makes it; `card_view`: drawing it.
+//! - `next_bar`, `health_pills`: what stands over the board, as plain values and elements.
+//! - `claw`, `dent`: the claw that holds a carried card.
+//! - `flight`: a card carried by the app instead of a hand, as a state machine; `flights` runs them.
 //!
 //! rust/docs/spikes/board-drag.md says why this isn't Rune's `SortableList`; `sortable_probe` holds the evidence.
 
+mod card_view;
+mod claw;
+mod column;
+mod dent;
 mod drag;
+mod editing;
+mod face;
+mod flight;
+mod flights;
+mod floating;
 mod frames;
+mod health_pills;
+mod height;
 mod model;
+mod next_bar;
+mod pr;
 mod stack;
 mod state;
 mod swing;
+mod updates;
 mod view;
 
+#[cfg(test)]
+mod card_tests;
+#[cfg(test)]
+mod column_tests;
 #[cfg(test)]
 mod sortable_probe;
 #[cfg(test)]
 mod view_tests;
 
+pub use card_view::CardView;
+pub use claw::agent_claw;
 pub use drag::{Announcement, DragEffect, DragEvent, DragState, Held, step};
+pub use face::{
+    AgentActions, AgentApp, Assignee, CardAction, CardFace, CardMeta, CardPress, CardStatus, Due,
+    Issue, ParentLink, Priority, StuckLoop, Subtasks, Sync,
+};
 pub use frames::{BoardFrames, Rect};
-pub use model::{BoardCard, BoardColumn, CardMove, Id, Slot, apply_move};
+pub use health_pills::{
+    ContextPressure, Digest, Obligation, ObligationKind, Obligations, ObligationsPress,
+    PressureLevel, PressurePress, Recycling,
+};
+pub use height::{card_height, card_width, column_width};
+pub use model::{
+    BoardCard, BoardColumn, BoardEvent, CardMove, ColumnLook, ColumnPress, Id, Slot, apply_move,
+};
+pub use next_bar::{LinearNote, MissionFilter, NextBar, NextBarTier, NextPress, WaitingCard};
+pub use pr::{CardPr, PrSignal, PrState, pr_label};
 pub use state::BoardState;
 pub use view::Board;
 

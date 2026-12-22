@@ -4,6 +4,9 @@ use std::rc::Rc;
 
 use rune::Color;
 
+use super::face::CardPress;
+use crate::theme::ThemeColor;
+
 /// A card's or column's id. Any string; unique on the board.
 pub type Id = Rc<str>;
 
@@ -49,6 +52,57 @@ pub struct CardMove {
     pub card: Id,
     pub from: Slot,
     pub to: Slot,
+}
+
+/// How a column looks, besides its name and colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ColumnLook {
+    /// Cards that arrive here are done: its dot throws a spark for each.
+    pub done: bool,
+    /// Washes the column and its cards in this colour ("Color by status").
+    pub tint: Option<ThemeColor>,
+    /// Its name is the user's to change. A Linear board's names come from Linear.
+    pub renames: bool,
+    /// Offers to import cards from Linear.
+    pub imports: bool,
+}
+
+/// A control in a column's header or foot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColumnPress {
+    /// The dot: its colour. The button's key is `"{column}-color"`, for a popover to stand under.
+    Color,
+    /// The plus: what to put in the column. The button's key is `"{column}-add"`.
+    Add,
+    Import,
+    /// The board shows it already.
+    Collapse(bool),
+}
+
+/// What someone did on a board besides moving a card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BoardEvent {
+    Card {
+        card: Id,
+        press: CardPress,
+    },
+    CardNamed {
+        card: Id,
+        title: String,
+    },
+    Column {
+        column: Id,
+        press: ColumnPress,
+    },
+    ColumnNamed {
+        column: Id,
+        name: String,
+    },
+    /// A new card's title, typed at the end of the column.
+    CardAdded {
+        column: Id,
+        title: String,
+    },
 }
 
 /// Moves the card. Returns `false`, changing nothing, when the card isn't at `from` or the target column is gone.

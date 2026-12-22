@@ -4,6 +4,7 @@ use rune::{El, TextEdit, Tx};
 
 use super::Field;
 use crate::theme::Theme;
+use crate::tokens::SEMIBOLD;
 
 /// A name's editor. Return, a click elsewhere or losing focus saves; Escape cancels.
 #[derive(Clone, Debug, Default)]
@@ -57,29 +58,50 @@ pub fn inline_name<S: 'static>(
     access: fn(&mut S) -> &mut InlineName,
     on_name: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
 ) -> El {
+    name_field(
+        theme,
+        state,
+        (label, lines),
+        move |s| Some(access(s)),
+        on_name,
+    )
+    .unwrap_or_else(shown)
+}
+
+/// The field alone, `None` when nothing is edited. `access` may find nothing, once the name's owner is gone.
+pub(crate) fn name_field<S: 'static>(
+    theme: &Theme,
+    state: &InlineName,
+    (label, lines): (&str, usize),
+    access: impl for<'s> Fn(&'s mut S) -> Option<&'s mut InlineName> + Clone + 'static,
+    on_name: impl Fn(&mut S, String, &mut Tx) + Clone + 'static,
+) -> Option<El> {
     let InlineName::Editing { edit, .. } = state else {
-        return shown();
+        return None;
     };
-    let end = move |save: bool| {
-        let on_name = on_name.clone();
+    let end = |save: bool| {
+        let (access, on_name) = (access.clone(), on_name.clone());
         move |s: &mut S, tx: &mut Tx| {
-            if let Some(name) = access(s).end(save) {
+            if let Some(name) = access(s).and_then(|state| state.end(save)) {
                 on_name(s, name, tx);
             }
         }
     };
-    Field::new(label, edit)
+    let (save, cancel, leave) = (end(true), end(false), end(true));
+    let field = Field::new(label, edit)
         .placeholder(label)
         .key(KEY)
         .lines(1, lines)
+        .weight(SEMIBOLD)
         .padding(5.0, 3.0)
         .fill(theme.p.ink().with_alpha(0.06))
-        .on_optional_edit(move |s: &mut S| match access(s) {
+        .on_optional_edit(move |s: &mut S| match access(s)? {
             InlineName::Editing { edit, .. } => Some(edit),
             InlineName::Idle => None,
         })
-        .on_submit(end(true))
-        .on_escape(end(false))
-        .on_focus_lost(end(true))
-        .build(theme)
+        .on_submit(save)
+        .on_escape(cancel)
+        .on_focus_lost(leave)
+        .build(theme);
+    Some(field)
 }

@@ -219,7 +219,7 @@ mod tests {
             ("default", "board_spike/default"),
             ("dragging", "board_spike/dragging"),
         ] {
-            let size = (1400, 700);
+            let size = (1200, 640);
             let golden = Golden {
                 area: "board",
                 name,
@@ -227,7 +227,7 @@ mod tests {
                 size,
                 tolerance: Tolerance::default(),
             };
-            assert_golden(crate::window::app(), &golden);
+            assert_golden(crate::pane::alone("board_spike"), &golden);
         }
     }
 }
