@@ -3,7 +3,7 @@
 //! card moves to the board that syncs it.
 
 mod preview;
-mod scenes;
+pub(in crate::screens) mod scenes;
 #[cfg(test)]
 mod tests;
 

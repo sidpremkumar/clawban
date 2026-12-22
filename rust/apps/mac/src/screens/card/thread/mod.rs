@@ -186,7 +186,7 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
     } else {
         let row = |(place, thread)| thread_row(app, &theme, thread, at == Some(place));
         let on = at.map(|at| title::stripped(&rows[at].title).to_owned());
-        list::list(rows.iter().enumerate().map(row))
+        list::choices(rows.iter().enumerate().map(row))
             .label("Threads")
             .description(on.unwrap_or_default())
     };
@@ -283,7 +283,7 @@ fn thread_row(app: &AppState, theme: &Theme, thread: &ThreadSummary, is_lit: boo
     let says = [name, facts, state_name].join(", ");
     let own = thread.clone();
     let parts = [words, el().grow(1.0).min_w(4.0), chips];
-    list::row_of(theme, row_key(&thread.id), is_lit, parts)
+    list::choice_of(theme, row_key(&thread.id), is_lit, parts)
         .label(says)
         .help("Double-click or press Return to switch the card to this thread")
         .on_press(move |app: &mut AppState, tx: &mut Tx| {

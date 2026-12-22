@@ -2,9 +2,12 @@
 //!
 //! The kit reads no files: a path stays as it was written, `~` included, and the app loads it.
 
+use std::collections::HashMap;
+use std::ops::Range;
+
 use url::Url;
 
-use super::scan::{after_code_span, close_bracket, close_paren};
+use super::scan::{Links, after_code_span};
 use super::urls::percent_decoded;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -81,6 +84,10 @@ const IMAGES: [&str; 20] = [
     "svg", "ico", "icns", "jp2", "jxl", "psd", "tga", "dng",
 ];
 
+/// In bytes, for what may turn out to be no destination once it is read: links in each other's destinations would each
+/// read all of it. No path is longer.
+const LONGEST: usize = 8192;
+
 /// Skips the search in text that can hold neither.
 pub fn may_contain_media(text: &str) -> bool {
     let has = |tag: &str| {
@@ -104,6 +111,7 @@ pub fn split_media(text: &str) -> Vec<Piece> {
         return whole();
     }
     let bytes = text.as_bytes();
+    let mut reader = Reader::new(text);
     let mut pieces = Vec::new();
     let mut linked: Vec<Media> = Vec::new();
     let mut text_from = 0;
@@ -125,9 +133,9 @@ pub fn split_media(text: &str) -> Vec<Piece> {
                 continue;
             }
             b'[' => {
-                let picture = linked_image(text, i);
+                let picture = reader.linked_image(i);
                 if picture.is_none()
-                    && let Some((video, end)) = video_link(text, i)
+                    && let Some((video, end)) = reader.video_link(i)
                 {
                     if !linked.iter().any(|each| each.source == video.source) {
                         linked.push(video);
@@ -137,8 +145,8 @@ pub fn split_media(text: &str) -> Vec<Piece> {
                 }
                 picture
             }
-            b'!' => markdown_media(text, i),
-            b'<' => html_media(text, i),
+            b'!' => reader.markdown_media(i),
+            b'<' => reader.html_media(i),
             _ => None,
         };
         if let Some((media, end)) = found {
@@ -162,10 +170,11 @@ pub fn split_media(text: &str) -> Vec<Piece> {
     pieces
 }
 
-/// The destination of a link: without `<…>` around it or a title after it.
+/// The destination of a link: without `<…>` around it or a title after it. One without `<…>` may have any length.
 pub(super) fn destination(raw: &str) -> Option<&str> {
-    let raw = raw.trim();
+    let raw = raw.trim_start();
     let dest = if let Some(rest) = raw.strip_prefix('<') {
+        let rest = Some(rest).filter(|rest| rest.len() <= LONGEST)?;
         let (dest, tail) = rest.split_once('>')?;
         let tail = tail.trim();
         if !tail.is_empty() && !is_quoted(tail) {
@@ -173,9 +182,15 @@ pub(super) fn destination(raw: &str) -> Option<&str> {
         }
         dest.trim()
     } else {
-        without_title(raw)
+        without_title(raw.trim_end())
     };
     (!dest.is_empty()).then_some(dest)
+}
+
+/// The destination of a link that may be a picture's or a video's.
+fn media_destination(raw: &str) -> Option<&str> {
+    let raw = Some(raw).filter(|raw| raw.len() <= LONGEST)?;
+    destination(raw)
 }
 
 fn is_quoted(text: &str) -> bool {
@@ -233,7 +248,7 @@ fn local_path(dest: &str) -> Option<String> {
 
 /// The picture a link's destination names, if it names one.
 pub fn image_source(raw: &str) -> Option<Source> {
-    let dest = destination(raw)?;
+    let dest = media_destination(raw)?;
     if let Some(url) = web_url(dest) {
         let extension = extension(url.path());
         let other = VIDEOS.iter().chain(&SOUNDS_AND_DOCUMENTS);
@@ -248,7 +263,7 @@ pub fn image_source(raw: &str) -> Option<Source> {
 
 /// The video a link's destination names. The file needn't exist: the player says when it can't be opened.
 pub fn video_source(raw: &str) -> Option<Source> {
-    let dest = destination(raw)?;
+    let dest = media_destination(raw)?;
     if let Some(url) = web_url(dest) {
         return VIDEOS
             .contains(&extension(url.path()).as_str())
@@ -280,101 +295,176 @@ fn media(alt: &str, dest: &str) -> Option<Media> {
         .or_else(|| video_source(dest).map(|source| video(alt, source)))
 }
 
-/// `[label](dest)` from its `[`: the label, the destination and where it ends.
-fn link(text: &str, from: usize) -> Option<(&str, &str, usize)> {
-    let close = close_bracket(text, from)?;
-    let open = close + 1;
-    if text.as_bytes().get(open) != Some(&b'(') {
-        return None;
-    }
-    let end = close_paren(text, open)?;
-    Some((&text[from + 1..close], &text[open + 1..end], end + 1))
+/// What a reader of one text knows of what is ahead of it.
+struct Reader<'t> {
+    text: &'t str,
+    links: Links<'t>,
+    /// Where the `<img …>` or `<video …>` from each `<` ends.
+    tags: Option<HashMap<usize, usize>>,
+    source: Option<Sourced>,
 }
 
-/// `![alt](dest)`.
-fn markdown_media(text: &str, from: usize) -> Option<(Media, usize)> {
-    if text.as_bytes().get(from + 1) != Some(&b'[') {
-        return None;
-    }
-    let (alt, dest, end) = link(text, from + 1)?;
-    media(alt, dest).map(|media| (media, end))
+/// The next `src="…"` from a place on. One in a text that has no more is at its end.
+struct Sourced {
+    from: usize,
+    at: usize,
+    end: usize,
+    value: String,
 }
 
-/// `[![alt](image)](link)`.
-fn linked_image(text: &str, from: usize) -> Option<(Media, usize)> {
-    if text.as_bytes().get(from + 1) != Some(&b'!') {
-        return None;
-    }
-    let (image, end) = markdown_media(text, from + 1)?;
-    if image.kind != MediaKind::Image || !text[end..].starts_with("](") {
-        return None;
-    }
-    Some((image, close_paren(text, end + 1)? + 1))
-}
-
-/// `[label](video)`.
-fn video_link(text: &str, from: usize) -> Option<(Media, usize)> {
-    let (label, dest, end) = link(text, from)?;
-    video_source(dest).map(|source| (video(label, source), end))
-}
-
-/// `<img src="…">` or `<video src="…">`.
-fn html_media(text: &str, from: usize) -> Option<(Media, usize)> {
-    let rest = &text[from..];
-    let is = |tag: &str| {
-        rest.get(..tag.len())
-            .is_some_and(|start| start.eq_ignore_ascii_case(tag))
-    };
-    let (is_image, is_video) = (is("<img"), is("<video"));
-    let name = if is_image { 4 } else { 6 };
-    let after = rest.get(name..)?.chars().next()?;
-    if !(is_image || is_video)
-        || !(after.is_whitespace() || after == '/' || is_video && after == '>')
-    {
-        return None;
-    }
-    let mut quote = None;
-    let close = rest.char_indices().skip(name).find(|(_, c)| {
-        match quote {
-            Some(open) if open == *c => quote = None,
-            Some(_) => return false,
-            None if matches!(c, '"' | '\'') => quote = Some(*c),
-            None => return *c == '>',
+impl<'t> Reader<'t> {
+    const fn new(text: &'t str) -> Self {
+        Self {
+            text,
+            links: Links::of(text),
+            tags: None,
+            source: None,
         }
-        false
-    })?;
-    let tag = &rest[..=close.0];
-    let source = attribute("src", tag)?;
-    let alt = attribute("alt", tag)
-        .or_else(|| attribute("title", tag))
-        .unwrap_or_default();
-    let end = from + tag.len();
-    if is_image {
-        let source = image_source(&source)?;
-        let kind = MediaKind::Image;
-        return Some((Media { kind, alt, source }, end));
     }
-    let closing = "</video>";
-    let closed = text[end..]
-        .get(..closing.len())
-        .is_some_and(|tag| tag.eq_ignore_ascii_case(closing));
-    let source = video_source(&source)?;
-    Some((
-        video(&alt, source),
-        if closed { end + closing.len() } else { end },
-    ))
+
+    /// `![alt](dest)`.
+    fn markdown_media(&mut self, from: usize) -> Option<(Media, usize)> {
+        if self.text.as_bytes().get(from + 1) != Some(&b'[') {
+            return None;
+        }
+        let (alt, dest, end) = self.links.at(from + 1)?;
+        media(alt, dest).map(|media| (media, end))
+    }
+
+    /// `[![alt](image)](link)`.
+    fn linked_image(&mut self, from: usize) -> Option<(Media, usize)> {
+        if self.text.as_bytes().get(from + 1) != Some(&b'!') {
+            return None;
+        }
+        let (image, end) = self.markdown_media(from + 1)?;
+        if image.kind != MediaKind::Image || !self.text[end..].starts_with("](") {
+            return None;
+        }
+        Some((image, self.links.close_paren(end + 1)? + 1))
+    }
+
+    /// `[label](video)`.
+    fn video_link(&mut self, from: usize) -> Option<(Media, usize)> {
+        let (label, dest, end) = self.links.at(from)?;
+        video_source(dest).map(|source| (video(label, source), end))
+    }
+
+    /// `<img src="…">` or `<video src="…">`.
+    fn html_media(&mut self, from: usize) -> Option<(Media, usize)> {
+        let text = self.text;
+        let (name, is_image) = tag_name(&text[from..])?;
+        let tags = self.tags.get_or_insert_with(|| tags(text));
+        let end = *tags.get(&from)?;
+        let source = self.source(from + name, end)?;
+        let source = if is_image {
+            image_source(source)?
+        } else {
+            video_source(source)?
+        };
+        let tag = &text[from..end];
+        let alt = attribute("alt", tag)
+            .or_else(|| attribute("title", tag))
+            .unwrap_or_default();
+        if is_image {
+            let kind = MediaKind::Image;
+            return Some((Media { kind, alt, source }, end));
+        }
+        let closing = "</video>";
+        let closed = text[end..]
+            .get(..closing.len())
+            .is_some_and(|tag| tag.eq_ignore_ascii_case(closing));
+        let end = if closed { end + closing.len() } else { end };
+        Some((video(&alt, source), end))
+    }
+
+    /// The `src` of the tag that ends at `end`, from `from` on. Tags in tags have the same one, so it's kept.
+    fn source(&mut self, from: usize, end: usize) -> Option<&str> {
+        let is_known = |known: &Sourced| known.from <= from && from <= known.at;
+        if !self.source.as_ref().is_some_and(is_known) {
+            let text = self.text;
+            let found = attribute_at("src", text, from).map(|(at, value)| Sourced {
+                from,
+                at,
+                end: value.end,
+                value: decode_entities(&text[value]),
+            });
+            self.source = Some(found.unwrap_or(Sourced {
+                from,
+                at: text.len(),
+                end: text.len(),
+                value: String::new(),
+            }));
+        }
+        let known = self.source.as_ref()?;
+        (known.end < end).then_some(known.value.as_str())
+    }
 }
 
-/// The value of an attribute, in either kind of quotes.
-fn attribute(name: &str, tag: &str) -> Option<String> {
-    let lower = tag.to_ascii_lowercase();
-    lower.match_indices(name).find_map(|(at, _)| {
-        let starts_word = !lower[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_');
-        let rest = tag[at + name.len()..].trim_start().strip_prefix('=')?;
+/// How long the `<img` or `<video` is that `text` starts with, and whether it is a picture's.
+fn tag_name(text: &str) -> Option<(usize, bool)> {
+    let is = |tag: &str| {
+        let start = text.get(..tag.len());
+        start.is_some_and(|start| start.eq_ignore_ascii_case(tag))
+    };
+    let is_image = is("<img");
+    let name = match (is_image, is("<video")) {
+        (true, _) => 4,
+        (_, true) => 6,
+        _ => return None,
+    };
+    let after = text[name..].chars().next()?;
+    (after.is_whitespace() || after == '/' || !is_image && after == '>').then_some((name, is_image))
+}
+
+/// Where each tag of a picture or a video ends, by its `<`: after the next `>` that isn't in quotes. Read from the end,
+/// so that one look at the whole is enough.
+fn tags(text: &str) -> HashMap<usize, usize> {
+    let mut found = HashMap::new();
+    let bytes = text.as_bytes();
+    // What ends a tag from here on: outside of quotes, in double and in single ones. The last few of the first.
+    let (mut outside, mut double, mut single) = (None, None, None);
+    let mut ahead = [None; 6];
+    for (i, byte) in bytes.iter().enumerate().rev() {
+        if *byte == b'<'
+            && let Some((name, _)) = tag_name(&text[i..])
+            && let Some(end) = ahead[name - 1]
+        {
+            found.insert(i, end);
+        }
+        match byte {
+            b'>' => outside = Some(i + 1),
+            b'"' => (outside, double) = (double, outside),
+            b'\'' => (outside, single) = (single, outside),
+            _ => {}
+        }
+        ahead.rotate_right(1);
+        ahead[0] = outside;
+    }
+    found
+}
+
+/// The first attribute from `from` on with a value in either kind of quotes: where it is, and where its value is.
+fn attribute_at(name: &str, text: &str, from: usize) -> Option<(usize, Range<usize>)> {
+    let bytes = text.as_bytes();
+    (from..bytes.len()).find_map(|at| {
+        let word = bytes.get(at..at + name.len())?;
+        if !word.eq_ignore_ascii_case(name.as_bytes())
+            || text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_')
+        {
+            return None;
+        }
+        let rest = text[at + name.len()..].trim_start().strip_prefix('=')?;
         let rest = rest.trim_start().strip_prefix(['"', '\''])?;
-        let (value, _) = rest.split_once(['"', '\''])?;
-        starts_word.then(|| decode_entities(value))
+        let start = text.len() - rest.len();
+        let length = rest.find(['"', '\''])?;
+        Some((at, start..start + length))
     })
+}
+
+/// The value of an attribute of `tag`.
+fn attribute(name: &str, tag: &str) -> Option<String> {
+    let (_, value) = attribute_at(name, tag, 0)?;
+    Some(decode_entities(&tag[value]))
 }
 
 /// The five characters HTML must escape.

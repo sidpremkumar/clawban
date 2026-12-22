@@ -2,7 +2,7 @@
 
 use clawban_domain::color::HexColor;
 use clawban_domain::pr::labels::Label;
-use clawban_domain::pr::list::PrFilter;
+use clawban_domain::pr::list::{PrFilter, PrItem};
 use clawban_domain::pr::status::ShownState;
 use clawban_domain::pr::{PrChecks, PrDetails, PrReview};
 use clawban_kit::board::PrState;
@@ -11,6 +11,26 @@ use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Chip, status_dot};
 use rune::{El, el, row};
+use std::rc::Rc;
+
+/// A pull request in a list, and the key of its row there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub key: Rc<str>,
+    pub item: PrItem,
+}
+
+impl Row {
+    pub fn new(list: &str, item: PrItem) -> Self {
+        let key = format!("{list}-{}", item.pr.url).into();
+        Self { key, item }
+    }
+
+    pub fn all(list: &str, items: Vec<PrItem>) -> Vec<Self> {
+        let rows = items.into_iter().map(|item| Self::new(list, item));
+        rows.collect()
+    }
+}
 
 /// The kit's name for a state, which knows its icon and colour.
 pub const fn drawn(state: ShownState) -> PrState {

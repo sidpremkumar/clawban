@@ -34,6 +34,11 @@ pub fn list(rows: impl IntoIterator<Item = El>) -> El {
         .child(col().w_full().gap(2.0).children(rows))
 }
 
+/// The same for rows that are [`choice_of`].
+pub fn choices(rows: impl IntoIterator<Item = El>) -> El {
+    list(rows).role("listbox")
+}
+
 /// A line where the rows would be.
 pub fn words(theme: &Theme, words: &str) -> El {
     theme
@@ -87,4 +92,16 @@ pub fn row_of(
         framed.hover_fill(p.ink().with_alpha(0.06).color())
     };
     views::ring(theme, framed)
+}
+
+/// A row the arrow keys go to while the field above keeps the keyboard, which VoiceOver hears of as the one picked.
+pub fn choice_of(
+    theme: &Theme,
+    key: String,
+    highlighted: bool,
+    parts: impl IntoIterator<Item = El>,
+) -> El {
+    row_of(theme, key, highlighted, parts)
+        .role("option")
+        .a11y_selected(highlighted)
 }

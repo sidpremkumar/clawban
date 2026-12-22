@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use clawban_domain::board::column::ColumnRole::{Done, InProgress, Todo};
-use clawban_domain::board::workspace::{ByRole, RexCliChoice};
+use clawban_domain::board::workspace::{ByRole, RexCliChoice, RexWorkspace};
 use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::ids::{BoardId, CardId, MissionId};
 use clawban_domain::mission::phase::MissionPhase;
@@ -11,7 +11,10 @@ use clawban_integrations::linear::LinearError;
 use super::due_today::{Ask, DueToday, DueTodayFailed};
 use super::fakes::{FakeLinear, issue};
 use super::*;
-use crate::command::{BoardCommand, BoardField, By, CardCommand, CardField, MoveTo};
+use crate::command::{
+    BoardCommand, BoardField, By, CardCommand, CardField, MoveTo, QuickTask, SessionCommand,
+    SessionOptions, WorksIn,
+};
 use crate::events::Event as Heard;
 use crate::outbound::Fate;
 use crate::outbound::fakes::FakeHands;
@@ -485,4 +488,52 @@ fn deleted_tickets_are_offered_again_and_no_linear_is_said() {
     let refused = nowhere.run(Ask::default()).unwrap_err();
     assert!(matches!(refused, DueTodayFailed::NotConnected));
     assert!(!nowhere.is_building());
+}
+
+/// What New Session does for a prompt that names ENG-7.
+#[test]
+fn a_session_linked_to_a_ticket_never_makes_a_second_one() {
+    let pair = Pair::live(vec![]);
+    pair.pass();
+    let session = |ticket| {
+        let task = QuickTask {
+            board: pair.board,
+            prompt: "Fix ENG-7".to_owned(),
+            works_in: WorksIn::Rex(RexWorkspace::new("/tmp/trailhead")),
+            options: SessionOptions {
+                create_ticket: Some(ticket),
+                ..SessionOptions::default()
+            },
+            hands_off: true,
+        };
+        let task = SessionCommand::QuickTask(Box::new(task));
+        pair.rig.run(task).made.card().unwrap()
+    };
+    let card = session(false);
+    // The agent takes its time to start, and the card is linked after that.
+    pair.linear.take();
+    pair.pass();
+    assert!(!has(&pair.linear.take(), "create Fix ENG-7"));
+    pair.linear
+        .remote()
+        .issues
+        .push(issue(7, "Offline", "s-prog"));
+    let mut ticket = detail(7, "Offline");
+    ticket.project = Some("p".into());
+    pair.rig.run(CardCommand::LinkIssue {
+        card,
+        issue: Box::new(ticket),
+        use_ticket_title: true,
+        board: None,
+    });
+    assert_eq!(pair.pass(), None);
+    assert_eq!(pair.pass(), None);
+    assert_eq!(pair.linear.remote().issues.len(), 1);
+    assert_eq!(pair.card(7), card);
+    assert_eq!(pair.rig.view().cards_on(pair.board).count(), 1);
+
+    // Without the link a session of the kind that makes one does.
+    session(true);
+    pair.pass();
+    assert!(has(&pair.linear.take(), "create Fix ENG-7"));
 }

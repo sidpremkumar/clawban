@@ -230,3 +230,36 @@ fn a_picture_in_a_table_cell_is_only_that() {
         [Piece::Media(picture)]
     );
 }
+
+#[test]
+fn two_hundred_thousand_marks_that_show_nothing_stay_text() {
+    for (mark, end) in [
+        ("![", ""),
+        ("<img ", ""),
+        ("<video ", ">"),
+        ("<img src=\"", ""),
+        ("[a](", "\n) ![b"),
+        ("![a](/", ""),
+    ] {
+        let text = mark.repeat(200_000 / mark.len()) + end;
+        let is_text = split_media(&text) == [Piece::Text(text)];
+        assert!(is_text, "{mark} is left as it is");
+    }
+}
+
+#[test]
+fn links_in_each_others_destinations_show_the_innermost() {
+    let depth = 10_000;
+    let text = "![a](/".repeat(depth) + "![b](/tmp/b.png)" + &")".repeat(depth);
+    let pieces = split_media(&text);
+    let before = Piece::Text("![a](/".repeat(depth));
+    let shown = Piece::Media(media(MediaKind::Image, "b", "/tmp/b.png"));
+    assert!(pieces == [before, shown, Piece::Text(")".repeat(depth))]);
+}
+
+#[test]
+fn a_path_longer_than_any_is_not_one() {
+    let path = |length: usize| format!("/{}.png", "a".repeat(length - 5));
+    assert!(image_source(&path(8192)).is_some());
+    assert_eq!(image_source(&path(8193)), None);
+}

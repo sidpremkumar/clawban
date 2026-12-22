@@ -78,6 +78,10 @@ pub struct NewSession {
     pub hands_off: bool,
     /// "Create Linear ticket" as changed here; `None` is what the board remembers.
     pub ticket: Option<bool>,
+    /// Whether the user connected Linear, once that is known.
+    pub has_linear: bool,
+    /// The card is linked to the ticket the prompt names, if it names one.
+    pub links_ticket: bool,
     /// The card's PR labels; `None` follows the board.
     pub labels: Option<Vec<String>>,
     pub label_name: TextEdit,
@@ -115,6 +119,8 @@ impl Default for NewSession {
             worktree: true,
             hands_off: true,
             ticket: None,
+            has_linear: false,
+            links_ticket: true,
             labels: None,
             label_name: TextEdit::default(),
             shows_labels: false,

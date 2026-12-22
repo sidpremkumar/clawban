@@ -5,6 +5,7 @@ use clawban_domain::pr::list::{PrFilter, PrItem};
 use clawban_domain::pr::status::ShownState;
 use clawban_domain::pr::{PrChecks, PrDetails, PrMergeable, PrReview, PrState, PullRequestRef};
 use clawban_domain::time::{Clock, Span, Timestamp};
+use clawban_engine::command::{CardCommand, CardField};
 use clawban_engine::outbound::Act;
 use clawban_engine::ports::Openable;
 use clawban_integrations::github::Client;
@@ -25,7 +26,7 @@ use super::{clock, hover, review};
 use crate::screens::bridge::outside;
 use crate::screens::bridge::tests::{NONE, focus, has, settle, tab_reaches_everything, type_text};
 use crate::screens::card::hands::live_rig;
-use crate::shell::command::{Command, PrSite};
+use crate::shell::command::{Command, PrSite, ZoomStep};
 use crate::shell::route::Route;
 use crate::testing::Rig;
 
@@ -473,6 +474,133 @@ fn hundreds_are_shown_a_few_at_a_time() {
     settle(&mut rig);
     rig.click("prs-more");
     assert_eq!(rows(&rig), 2 * STEP);
+}
+
+/// What is drawn of the list, top to bottom: what a screen reader says of each row and of the card in it.
+fn drawn(rig: &Rig) -> Vec<String> {
+    let elements = rig.rt.elements();
+    let of = elements.iter().filter(|e| {
+        let key = e.key.as_deref().unwrap_or_default();
+        e.role == "option" || key.starts_with("pr-card-")
+    });
+    of.filter_map(|e| e.label.clone()).collect()
+}
+
+#[test]
+fn the_rows_are_these_in_this_order() {
+    let mut rig = open();
+    rig.click("prs-tab-All");
+    settle(&mut rig);
+    assert_eq!(
+        drawn(&rig),
+        [
+            "Pull request #36, Save a search and run it again, Open, Checks failing",
+            "Show the card Trail search with filters and saved queries",
+            "Pull request #42, Add an Export button to the trail page, Open, Checks pending",
+            "Show the card Export button on the trail page",
+            "Pull request #31, Draw the elevation chart on the trail page, Open, Checks passing",
+            "Show the card Trail page with an elevation chart",
+            "Pull request #37, Undo deleting a trip, Open, Checks passing",
+            "Show the card Ask before deleting a trip",
+            "Pull request #38, Ask before deleting a trip, Open, Checks passing",
+            "Show the card Ask before deleting a trip",
+            "Pull request #35, Filter trails by length and grade, Open, Checks passing",
+            "Show the card Trail search with filters and saved queries",
+            "Pull request #34, Index trail names for search, Open, Checks pending",
+            "Show the card Trail search with filters and saved queries",
+            "Pull request #43, Update the map tiles library, Draft, Checks pending",
+            "Pull request #41, Write a trail as GPX, Merged",
+            "Show the card GPX writer for a trail",
+            "Pull request #32, Search trails by name, Merged",
+            "Show the card Trail search with filters and saved queries",
+            "Pull request #27, Stop the map tiles flickering on zoom, Merged",
+            "Show the card Fix map tiles flickering on zoom",
+            "Pull request #25, Sign in with an email link, Merged",
+            "Show the card Sign in with email links",
+        ]
+    );
+}
+
+/// What was made again while `act` ran and in the redraws after it: all pull requests, the listing and the picks, and how
+/// many rows.
+fn redone(rig: &mut Rig, act: impl FnOnce(&mut Rig)) -> ([u64; 3], usize) {
+    let so_far = |rig: &Rig| {
+        let lists = &rig.app().prs().unwrap().lists;
+        (lists.counts(), lists.built.get())
+    };
+    let (lists, built) = so_far(rig);
+    act(rig);
+    for _ in 0..10 {
+        rig.rt.invalidate();
+        rig.rt.frame(1.0 / 60.0);
+    }
+    let now = so_far(rig);
+    let made = std::array::from_fn(|at| now.0[at] - lists[at]);
+    (made, now.1 - built)
+}
+
+#[test]
+fn a_redraw_lists_nothing_again() {
+    let mut rig = open();
+    let lists = &rig.app().prs().unwrap().lists;
+    assert!(
+        lists.counts()[1] > 0 && lists.built.get() >= 8,
+        "it is drawn from them"
+    );
+    assert_eq!(redone(&mut rig, |_| {}), ([0; 3], 0), "drawn again");
+    let down = |rig: &mut Rig| rig.key(Key::Down, NONE);
+    assert_eq!(
+        redone(&mut rig, down),
+        ([0; 3], 2),
+        "the row left and the next"
+    );
+    let same = |rig: &mut Rig| rig.click("prs-refresh");
+    assert_eq!(redone(&mut rig, same), ([0; 3], 0), "GitHub says the same");
+
+    // One change, and all it changes is made once.
+    let merged = |rig: &mut Rig| rig.click("prs-tab-Merged");
+    assert_eq!(redone(&mut rig, merged), ([0, 1, 0], 4), "a filter");
+    rig.click("prs-tab-Open");
+    let pick = |rig: &mut Rig| rig.click(review::BUTTON);
+    assert_eq!(redone(&mut rig, pick), ([0, 0, 1], 8), "the picker opens");
+    let typed = |rig: &mut Rig| type_text(rig, "trip");
+    assert_eq!(redone(&mut rig, typed), ([0, 0, 1], 2), "a search in it");
+    rig.key(Key::Escape, NONE);
+    rig.click(super::state::FIELD);
+    let typed = |rig: &mut Rig| type_text(rig, "trip");
+    assert_eq!(redone(&mut rig, typed), ([0, 1, 0], 2), "a search");
+}
+
+#[test]
+fn a_row_shows_what_changed_behind_it() {
+    let mut rig = open();
+    let view = rig.app().view().unwrap();
+    let cards = view.cards_on(rig.board("Trailhead"));
+    let mut cards = cards.filter(|card| card.title.starts_with("Export"));
+    let id = cards.next().unwrap().id;
+    let rename = |rig: &mut Rig| {
+        let title = CardField::Title("Zeppelin".to_owned());
+        rig.update(|app, tx| {
+            app.apply(CardCommand::Edit(id, vec![title]), tx).unwrap();
+        });
+    };
+    let (lists, _) = redone(&mut rig, rename);
+    assert_eq!(lists, [1, 1, 0], "the cards");
+    assert!(drawn(&rig).contains(&"Show the card Zeppelin".to_owned()));
+
+    let relabel = |rig: &mut Rig| {
+        rig.update(|app, _| {
+            for details in app.prs_mut().details_mut(&url(42)) {
+                "Export to GPX".clone_into(&mut details.title);
+            }
+        });
+    };
+    let (lists, _) = redone(&mut rig, relabel);
+    assert_eq!(lists, [1, 1, 0], "what is known of one");
+    assert!(drawn(&rig).iter().any(|row| row.contains("Export to GPX")));
+
+    let zoom = |rig: &mut Rig| rig.run(Command::Zoom(ZoomStep::Bigger));
+    assert_eq!(redone(&mut rig, zoom), ([0, 0, 0], 8), "how rows are drawn");
 }
 
 /// Counts how often it is asked, and is out of requests from then on.

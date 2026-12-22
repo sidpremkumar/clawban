@@ -1,7 +1,11 @@
 //! The card's pull requests. A few are plain rows; many get a filter, a search and a list that scrolls and is built a
 //! piece at a time.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::{Arc, Weak};
 
 use clawban_domain::ids::CardId;
 use clawban_domain::pr::link::repository;
@@ -9,24 +13,94 @@ use clawban_domain::pr::list::{
     Counts, PrFilter, PrItem, deduplicated, has_multiple_repos, sort, visible,
 };
 use clawban_domain::pr::status::{ShownState, shown_state};
-use clawban_domain::pr::{PrChecks, PrDetails};
+use clawban_domain::pr::{PrChecks, PrDetails, PullRequestRef};
+use clawban_engine::query::View;
 use clawban_kit::effects::spinner;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{MEDIUM, TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, Chip, Field, mono_badge};
-use rune::{El, PointerPress, ScrollSpec, TextEdit, Tx, col, el, row};
+use rune::{El, PointerPress, ScrollSpec, TextEdit, Tx, col, el, memo, row};
 
 use super::Shown;
 use super::parts::{key, link, note, well};
 use super::state::{Pulls, WINDOW};
+use crate::screens::ScreenStates;
 use crate::screens::board::agents::Agents;
+use crate::screens::prs::parts::Row;
 use crate::screens::prs::{advice, menu, parts};
+use crate::shell::kept::{Kept, Made};
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
 /// More than this many get a search and filters.
 const FEW: usize = 5;
+
+/// What was made of the pull requests of the card on show last.
+#[derive(Default)]
+pub struct Lists {
+    all: Kept<Sources, Listed>,
+    /// By the revision of all, the filter and the search.
+    found: Kept<(u64, PrFilter, String), Vec<Row>>,
+    /// How many rows were built.
+    #[cfg(test)]
+    pub built: Cell<usize>,
+}
+
+/// What a card's list is put together from.
+struct Sources {
+    /// The boards and cards as they were. Kept alive by the engine only, for as long as they are the newest.
+    view: Weak<View>,
+    card: CardId,
+    /// As GitHub last told of them.
+    read: Option<Rc<[PrDetails]>>,
+}
+
+impl PartialEq for Sources {
+    fn eq(&self, other: &Self) -> bool {
+        Weak::ptr_eq(&self.view, &other.view) && self.card == other.card && self.read == other.read
+    }
+}
+
+/// All of a card's pull requests, most urgent first.
+struct Listed {
+    items: Vec<PrItem>,
+    counts: Counts,
+    has_repos: bool,
+}
+
+impl Lists {
+    /// How often each was made: the card's list, and what the filter and the search keep of it.
+    #[cfg(test)]
+    pub fn counts(&self) -> [u64; 2] {
+        [self.all.count(), self.found.count()]
+    }
+}
+
+pub fn init(states: &mut ScreenStates) {
+    states.insert(Lists::default());
+}
+
+/// The card's pull requests with what GitHub says about them.
+fn listed(card: CardId, pulls: &[PullRequestRef], read: &[PrDetails]) -> Listed {
+    let all = deduplicated(pulls.to_vec());
+    let has_repos = has_multiple_repos(&all);
+    let read: HashMap<&str, &PrDetails> = read.iter().map(|d| (d.url.as_str(), d)).collect();
+    let mut items: Vec<_> = all
+        .into_iter()
+        .map(|pr| PrItem {
+            card,
+            details: read.get(pr.url.as_str()).map(|d| (*d).clone()),
+            pr,
+        })
+        .collect();
+    sort(&mut items);
+    Listed {
+        counts: Counts::of(&items),
+        items,
+        has_repos,
+    }
+}
 
 /// How tall the list is, in points before the text size: the same for ten pull requests as for five hundred.
 #[expect(clippy::cast_precision_loss, reason = "a few hundred rows")]
@@ -47,47 +121,49 @@ pub fn window<T>(rows: &[T], limit: usize) -> (&[T], usize) {
 
 pub fn view(shown: &Shown<'_>) -> Option<El> {
     let (app, theme) = (shown.app, shown.theme);
-    let card = shown.detail.card;
-    let id = card.id;
-    let all = deduplicated(card.agent.as_ref()?.pull_requests.clone());
-    if all.is_empty() {
+    let id = shown.detail.card.id;
+    // The engine may have newer boards than the panel is drawn from. The list and what it is kept by are of the same ones.
+    let data = app.view()?;
+    let pulls = &data.card(id)?.agent.as_ref()?.pull_requests;
+    if pulls.is_empty() {
         return None;
     }
-    let read = app.seen_here().pulls;
-    let read: HashMap<&str, &PrDetails> = read.iter().map(|d| (d.url.as_str(), d)).collect();
-    let has_repos = has_multiple_repos(&all);
-    let mut items: Vec<_> = all
-        .into_iter()
-        .map(|pr| PrItem {
-            card: id,
-            details: read.get(pr.url.as_str()).map(|d| (*d).clone()),
-            pr,
-        })
-        .collect();
-    sort(&mut items);
+    let lists = app.screens.get::<Lists>()?;
+    let read = app.agents().map(|agents| Rc::clone(&agents.pulls));
+    let sources = Sources {
+        view: Arc::downgrade(&data),
+        card: id,
+        read: read.clone(),
+    };
+    let all = lists.all.get(sources, |_| {
+        listed(id, pulls, read.as_deref().unwrap_or(&[]))
+    });
+    let (items, counts) = (&all.items, &all.counts);
     let own = Pulls::default();
     let state = app.card_panel(id).map_or(&own, |panel| &panel.pulls);
-    let counts = Counts::of(&items);
     let filter = if counts.get(state.filter) > 0 {
         state.filter
     } else {
         PrFilter::All
     };
     let query = state.query.text.trim();
-    let found = visible(&items, filter, query);
+    let narrowed = (all.revision, filter, query.to_owned());
+    let found = lists.found.get(narrowed, |_| {
+        Row::all("card-pr-row", visible(items, filter, query))
+    });
     let is_large = items.len() > FEW;
     let mut section = col()
         .w_full()
         .gap(6.0)
         .child(reads(id))
-        .child(head(shown, &counts, state.wide, is_large));
+        .child(head(shown, counts, state.wide, is_large));
     if is_large {
         section = section
             .child(search(theme, id, &state.query))
-            .child(filters(theme, id, &counts, filter));
+            .child(filters(theme, id, counts, filter));
     }
     let is_narrowed = filter != PrFilter::All || !query.is_empty();
-    section = section.child(list(theme, id, &found, state, has_repos, is_narrowed));
+    section = section.child(list(shown, &found, state, all.has_repos, is_narrowed));
     if is_large && is_narrowed && !found.is_empty() {
         let says = format!("Showing {} of {}", found.len(), items.len());
         section = section.child(
@@ -249,13 +325,15 @@ fn resets(theme: &Theme, id: CardId, label: &str) -> El {
 }
 
 fn list(
-    theme: &Theme,
-    id: CardId,
-    found: &[PrItem],
+    shown: &Shown<'_>,
+    found: &Made<Vec<Row>>,
     state: &Pulls,
     has_repos: bool,
     is_narrowed: bool,
 ) -> El {
+    // The rows and the revision they are kept by are of the same theme.
+    let look = shown.app.look();
+    let (theme, id): (&Theme, _) = (&look, shown.detail.card.id);
     let p = &theme.p;
     let frame = well(theme);
     if found.is_empty() {
@@ -269,9 +347,17 @@ fn list(
             .children(clear);
     }
     let (rows, hidden) = window(found, state.limit);
-    let lines = rows.iter().enumerate().flat_map(|(at, item)| {
+    let lines = rows.iter().enumerate().flat_map(|(at, Row { key, item })| {
         let between = (at > 0).then(|| line(theme));
-        [between, Some(entry(theme, item, state.wide, has_repos))]
+        // Whether there are several repos goes with the list.
+        let entry = memo(key, (found.revision, look.revision, state.wide), || {
+            #[cfg(test)]
+            if let Some(lists) = shown.app.screens.get::<Lists>() {
+                lists.built.set(lists.built.get() + 1);
+            }
+            entry(theme, item, state.wide, has_repos)
+        });
+        [between, Some(entry)]
     });
     let rows = col()
         .w_full()
