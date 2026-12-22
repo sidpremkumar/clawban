@@ -1,0 +1,149 @@
+//! The chat beside a pull request: starting one, writing in it, and starting it again.
+
+use clawban_domain::board::review::ReviewBuddy;
+use clawban_domain::coordinator::CoordinatorThread;
+use clawban_domain::ids::{BuddyId, ThreadId};
+use clawban_engine::outbound::ThreadAct;
+
+use super::*;
+use crate::screens::captain::subject::Who;
+
+/// With the services up: a chat about a pull request goes through the gate, which holds it back.
+#[test]
+fn starting_a_chat_goes_through_the_gate() {
+    let mut rig = scene_on(outside::rig(), "pr_review/open");
+    link_project(&mut rig);
+    rig.update(|app, tx| app.start_review_chat("What are the risks?", tx));
+    assert!(has(&rig, DryRunNotice::TITLE));
+    assert_eq!(
+        starts(&rig),
+        ["[🔍 review] Undo deleting a trip (trailhead#37)"]
+    );
+    assert!(shown(&rig).config.threads.is_empty());
+}
+
+/// The titles of the threads that would have been started.
+fn starts(rig: &Rig) -> Vec<String> {
+    let acts = outside::withheld(rig).into_iter();
+    acts.filter_map(|act| match act {
+        Act::Start { title, .. } => Some(title),
+        _ => None,
+    })
+    .collect()
+}
+
+/// Gives the review board the project another board has.
+pub fn link_project(rig: &mut Rig) {
+    let trailhead = rig.board("Trailhead");
+    rig.update(|app, tx| {
+        let board = app.review_board().unwrap().board;
+        let t3 = app.view().unwrap().board(trailhead).unwrap().t3.clone();
+        let field = clawban_engine::command::BoardField::T3(t3);
+        app.apply(BoardCommand::Edit(board, field), tx).unwrap();
+    });
+}
+
+fn owl(rig: &Rig) -> ReviewBuddy {
+    let now = rig.app().now();
+    ReviewBuddy {
+        id: BuddyId::from_bytes([7; 16]),
+        name: "Owl".to_owned(),
+        emoji: "🦉".to_owned(),
+        thread: CoordinatorThread::new(ThreadId::new("mcp:owl"), now),
+        prs: Vec::new(),
+        created_at: now,
+        retired_at: None,
+    }
+}
+
+/// The pull request's chat, and with `buddy` one with a buddy in its place.
+fn talking(buddy: bool) -> Rig {
+    let mut rig = scene_on(outside::rig(), "pr_review/chat");
+    link_project(&mut rig);
+    if buddy {
+        let owl = owl(&rig);
+        rig.update(|app, tx| app.add_buddy(owl, tx));
+        settle(&mut rig);
+    }
+    rig
+}
+
+#[test]
+fn a_message_goes_to_the_chat_on_show() {
+    for buddy in [false, true] {
+        let mut rig = talking(buddy);
+        let on = rig.app().review_subject().unwrap();
+        assert_eq!(matches!(on.who, Who::ReviewBuddy(_)), buddy);
+        rig.click("composer");
+        type_text(&mut rig, "And the photos?");
+        rig.key(Key::Enter, NONE);
+        let acts = outside::withheld(&rig);
+        let sent = acts.iter().filter_map(|act| match act {
+            Act::Send { thread, message } if thread == on.thread() => Some(message.as_str()),
+            _ => None,
+        });
+        assert_eq!(sent.collect::<Vec<_>>(), ["And the photos?"]);
+        let is_other = |act: &Act| {
+            matches!(
+                act,
+                Act::ChangeThread {
+                    act: ThreadAct::SendNow { .. },
+                    ..
+                }
+            )
+        };
+        assert!(!acts.iter().any(is_other));
+    }
+}
+
+#[test]
+fn a_command_press_writes_in_the_chat_on_show() {
+    let mut rig = talking(false);
+    let other = pr(38);
+    command_click(&mut rig, &row_key(&other));
+    let on = rig.app().review_subject().unwrap();
+    let written = |app: &mut AppState| app.chats_mut().chat(on.thread()).draft.markdown();
+    rig.update(|app, _| assert!(written(app).contains(&other.url()), "{}", written(app)));
+    assert_eq!(focus(&rig), "composer");
+}
+
+#[test]
+fn a_chat_that_is_lost_starts_again_through_the_gate() {
+    let titles = [
+        "[🔍 review] Undo deleting a trip (trailhead#37)",
+        "[🦉 Owl] review buddy",
+    ];
+    for (buddy, title) in [false, true].into_iter().zip(titles) {
+        let mut rig = talking(buddy);
+        let lost = rig.app().review_subject().unwrap();
+        rig.update(|app, tx| {
+            app.chats_mut().chat(lost.thread()).draft.set("Is it safe?");
+            app.recover(&lost, tx);
+        });
+        assert_eq!(starts(&rig), [title]);
+        assert_eq!(rig.app().review_subject(), Some(lost.clone()), "a dry run");
+        rig.update(|app, _| {
+            let kept = app.chats_mut().chat(lost.thread()).draft.markdown();
+            assert_eq!(kept, "Is it safe?");
+        });
+    }
+}
+
+#[test]
+fn a_chat_does_not_start_again_without_its_project_or_pull_request() {
+    let mut rig = scene_on(outside::rig(), "pr_review/chat");
+    let lost = rig.app().review_subject().unwrap();
+    let why = |rig: &Rig| {
+        let opening = super::super::chat::reopen(rig.app(), &lost, String::new());
+        opening.err().unwrap()
+    };
+    assert!(
+        why(&rig).contains("Link a T3 Code project"),
+        "{}",
+        why(&rig)
+    );
+    link_project(&mut rig);
+    let other = pr(38);
+    rig.update(|app, tx| app.show_pull(&other, tx));
+    assert!(why(&rig).contains("still being read"), "{}", why(&rig));
+}

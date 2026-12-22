@@ -1,5 +1,6 @@
 //! The workspace in the whole app, on the demo's pull requests.
 
+mod chat;
 mod rules;
 
 use std::sync::{Arc, Mutex};
@@ -14,6 +15,7 @@ use clawban_kit::ui::DryRunNotice;
 use clawban_store::settings::ReviewAction;
 use rune::{Key, Mods, TextEdit, Tx};
 
+use self::chat::link_project;
 use super::act::{ActError, Asked, Hands, OwnButton};
 use super::demo::{self, Demo};
 use super::queue::{LIST, SEARCH, row_key};
@@ -777,45 +779,6 @@ fn this_screen_sends_and_runs_nothing_itself() {
         assert_eq!(previews, text.matches(".help(preview(").count(), "{name}");
     }
     assert!(read > 15);
-}
-
-/// With the services up: a chat about a pull request goes through the gate, which holds it back.
-#[test]
-fn starting_a_chat_goes_through_the_gate() {
-    let mut rig = scene_on(outside::rig(), "pr_review/open");
-    link_project(&mut rig);
-    rig.update(|app, tx| app.start_review_chat("What are the risks?", tx));
-    assert!(has(&rig, DryRunNotice::TITLE));
-    let titles: Vec<String> = outside::withheld(&rig)
-        .into_iter()
-        .filter_map(|act| match act {
-            Act::Start { title, .. } => Some(title),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(titles, ["[🔍 review] Undo deleting a trip (trailhead#37)"]);
-    assert!(shown(&rig).config.threads.is_empty());
-}
-
-/// Gives the review board the project another board has.
-fn link_project(rig: &mut Rig) {
-    let trailhead = rig.board("Trailhead");
-    rig.update(|app, tx| {
-        let board = app.review_board().unwrap().board;
-        let t3 = app.view().unwrap().board(trailhead).unwrap().t3.clone();
-        let field = clawban_engine::command::BoardField::T3(t3);
-        app.apply(BoardCommand::Edit(board, field), tx).unwrap();
-    });
-}
-
-#[test]
-fn a_message_to_the_review_agent_is_a_dry_run() {
-    let mut rig = scene("pr_review/chat");
-    rig.click(super::chat::FIELD);
-    type_text(&mut rig, "And the photos?");
-    rig.key(Key::Enter, NONE);
-    assert!(has(&rig, DryRunNotice::TITLE));
-    rig.update(|app, _| assert_eq!(app.review_draft().markdown(), "And the photos?"));
 }
 
 /// Not a picture: its emoji are drawn by the Mac's own font.

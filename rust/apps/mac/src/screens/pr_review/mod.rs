@@ -96,7 +96,7 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(el().w(1.0).h_full().fill(theme.p.hairline.color()))
         .child(el().grow(1.0).min_w(0.0).h_full().child(middle))
         .children(chat.map(|_| edge(&theme, room)))
-        .children(chat.map(|width| chat_view::view(app, &theme, &shown, pr.as_ref(), width)))
+        .children(chat.map(|width| chat_view::view(app, cx, &theme, &shown, pr.as_ref(), width)))
         .children(sheets::view(app, &theme, &shown, cx.window_height()))
 }
 
