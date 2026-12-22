@@ -14,6 +14,7 @@ pub mod poller;
 pub mod process;
 pub mod rex;
 pub mod t3;
+pub mod theme_sync;
 pub mod worktree;
 
 #[cfg(test)]

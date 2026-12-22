@@ -1,0 +1,370 @@
+//! The one way out: everything Clawban does by itself to an agent, GitHub or Linear goes through [`Outbound`].
+//!
+//! It owns the [`Hands`] that can act, and nobody else gets them. Without a [`Permit`] it is a dry run: it writes down
+//! what it would have done, and does nothing.
+
+pub mod live;
+mod real;
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use clawban_domain::agent_runtime::{
+    RuntimeError, SendRequest, SettleRequest, StartRequest, Started,
+};
+use clawban_domain::board::Board;
+use clawban_domain::board::workspace::ThreadModel;
+use clawban_domain::card::agent::CardAgent;
+use clawban_domain::coordinator::CoordinatorThread;
+use clawban_domain::ids::{BoardId, CardId, ThreadId};
+use clawban_domain::time::Timestamp;
+use clawban_integrations::github::labels::LabelError;
+use clawban_integrations::linear::sync::Executed;
+use clawban_integrations::linear::sync::Plan;
+
+use crate::ports::PortError;
+use live::{LiveRefused, Permit};
+
+pub use real::{RealHands, RealHandsParts};
+
+/// How many acts are remembered to show.
+const REMEMBERED: usize = 500;
+
+/// Which part a coordinator session is started for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Captain,
+    Minion,
+    MissionMate,
+}
+
+/// A coordinator session to start.
+#[derive(Clone, Copy, Debug)]
+pub struct StartCoordinator<'a> {
+    pub part: Part,
+    pub board: &'a Board,
+    pub title: &'a str,
+    pub prompt: &'a str,
+    /// The T3 model; `None` is T3's own choice. Rex boards name theirs in their workspace.
+    pub model: Option<&'a ThreadModel>,
+    /// The name of its Rex window; `None` is the part's own.
+    pub window: Option<&'a str>,
+}
+
+/// What can act on the outside world. Every call blocks.
+pub trait Hands: Send + Sync {
+    fn send(&self, agent: &CardAgent, request: &SendRequest) -> Result<(), RuntimeError>;
+    fn send_to_coordinator(
+        &self,
+        to: &CoordinatorThread,
+        request: &SendRequest,
+    ) -> Result<(), RuntimeError>;
+    fn settle(&self, agent: &CardAgent, request: SettleRequest) -> Result<(), RuntimeError>;
+    /// Ends a coordinator's session: settles its T3 thread, or lets go of its Rex pane.
+    fn retire(&self, coordinator: &CoordinatorThread) -> Result<(), RuntimeError>;
+    fn start(&self, request: &StartRequest) -> Result<Started, RuntimeError>;
+    fn start_coordinator(
+        &self,
+        request: &StartCoordinator<'_>,
+    ) -> Result<CoordinatorThread, RuntimeError>;
+    fn rename(&self, thread: &ThreadId, title: &str) -> Result<(), RuntimeError>;
+    /// Makes the thread's next message start a fresh agent session. Returns how many were ended.
+    fn restart_session(&self, thread: &ThreadId) -> Result<usize, RuntimeError>;
+    fn add_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError>;
+    /// Makes a sync's changes in Linear.
+    fn write_linear(&self, plan: &Plan) -> Result<Executed, PortError>;
+}
+
+/// Something done, or not done, to the outside world.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Act {
+    Send {
+        thread: ThreadId,
+        message: String,
+    },
+    Settle {
+        thread: ThreadId,
+        settled: bool,
+    },
+    Retire(ThreadId),
+    Start {
+        card: Option<CardId>,
+        title: String,
+    },
+    StartCoordinator {
+        part: Part,
+        board: BoardId,
+        title: String,
+    },
+    Rename {
+        thread: ThreadId,
+        title: String,
+    },
+    RestartSession(ThreadId),
+    AddLabels {
+        pull: String,
+        labels: Vec<String>,
+    },
+    /// How many changes a sync has for Linear.
+    WriteLinear(usize),
+}
+
+impl fmt::Display for Act {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Send { thread, message } => write!(f, "send to {thread}: {message}"),
+            Self::Settle { thread, settled } => {
+                let what = if *settled { "settle" } else { "unsettle" };
+                write!(f, "{what} {thread}")
+            }
+            Self::Retire(thread) => write!(f, "end the session of {thread}"),
+            Self::Start { title, .. } => write!(f, "start an agent: {title}"),
+            Self::StartCoordinator { title, .. } => write!(f, "start {title}"),
+            Self::Rename { thread, title } => write!(f, "rename {thread} to {title}"),
+            Self::RestartSession(thread) => write!(f, "restart the session of {thread}"),
+            Self::AddLabels { pull, labels } => {
+                write!(f, "label {pull} with {}", labels.join(", "))
+            }
+            Self::WriteLinear(count) => write!(f, "make {count} changes in Linear"),
+        }
+    }
+}
+
+/// What became of an act.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fate {
+    /// It was handed over. Whether it worked is the caller's to tell.
+    Done,
+    /// Nothing happened: this is a dry run.
+    DryRun,
+    /// Nothing happened: the shipped app got in the way.
+    Held(LiveRefused),
+}
+
+/// An act as it is remembered.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub at: Timestamp,
+    pub act: Act,
+    pub fate: Fate,
+}
+
+/// The answer to an act that was allowed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer<T> {
+    /// It was done, and this came of it.
+    Done(T),
+    /// It would have been. See [`Outbound::entries`].
+    DryRun,
+}
+
+impl<T> Answer<T> {
+    pub fn done(self) -> Option<T> {
+        match self {
+            Self::Done(value) => Some(value),
+            Self::DryRun => None,
+        }
+    }
+}
+
+/// Why an act wasn't done, when it wasn't for a dry run.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum OutboundError<E> {
+    #[error(transparent)]
+    Held(#[from] LiveRefused),
+    #[error("{0}")]
+    Failed(E),
+}
+
+pub type Acted<T, E = RuntimeError> = Result<Answer<T>, OutboundError<E>>;
+
+enum Mode {
+    DryRun,
+    Live {
+        hands: Arc<dyn Hands>,
+        permit: Permit,
+    },
+}
+
+/// Counts of what went through the gate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub sent: usize,
+    /// Written down instead of done.
+    pub withheld: usize,
+}
+
+#[derive(Default)]
+struct Log {
+    entries: VecDeque<Entry>,
+    tally: Tally,
+}
+
+/// The gate. Clones share it.
+#[derive(Clone)]
+pub struct Outbound {
+    mode: Arc<Mode>,
+    log: Arc<Mutex<Log>>,
+    clock: Arc<dyn clawban_domain::time::Clock>,
+}
+
+impl fmt::Debug for Outbound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut out = f.debug_struct("Outbound");
+        out.field("live", &self.is_live()).finish_non_exhaustive()
+    }
+}
+
+impl Outbound {
+    /// Does nothing but write down. It isn't even given anything to act with.
+    pub fn dry_run(clock: Arc<dyn clawban_domain::time::Clock>) -> Self {
+        Self::new(Mode::DryRun, clock)
+    }
+
+    /// Acts through `hands` for as long as `permit` holds.
+    pub fn live(
+        hands: Arc<dyn Hands>,
+        permit: Permit,
+        clock: Arc<dyn clawban_domain::time::Clock>,
+    ) -> Self {
+        Self::new(Mode::Live { hands, permit }, clock)
+    }
+
+    fn new(mode: Mode, clock: Arc<dyn clawban_domain::time::Clock>) -> Self {
+        Self {
+            mode: Arc::new(mode),
+            log: Arc::default(),
+            clock,
+        }
+    }
+
+    pub fn is_live(&self) -> bool {
+        matches!(&*self.mode, Mode::Live { .. })
+    }
+
+    fn log(&self) -> MutexGuard<'_, Log> {
+        self.log.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The last acts, oldest first.
+    pub fn entries(&self) -> Vec<Entry> {
+        self.log().entries.iter().cloned().collect()
+    }
+
+    pub fn tally(&self) -> Tally {
+        self.log().tally
+    }
+
+    /// Such as `dry-run, 0 sent`.
+    pub fn summary(&self) -> String {
+        let mode = if self.is_live() { "live" } else { "dry-run" };
+        format!("{mode}, {} sent", self.tally().sent)
+    }
+
+    fn act<T, E>(&self, act: Act, run: impl FnOnce(&dyn Hands) -> Result<T, E>) -> Acted<T, E> {
+        let allowed = match &*self.mode {
+            Mode::DryRun => Err(Fate::DryRun),
+            Mode::Live { hands, permit } => permit.check().map(|()| hands).map_err(Fate::Held),
+        };
+        let at = self.clock.now().into();
+        let fate = allowed.as_ref().err().copied().unwrap_or(Fate::Done);
+        {
+            let mut log = self.log();
+            match fate {
+                Fate::Done => log.tally.sent += 1,
+                Fate::DryRun | Fate::Held(_) => log.tally.withheld += 1,
+            }
+            log.entries.push_back(Entry { at, act, fate });
+            if log.entries.len() > REMEMBERED {
+                log.entries.pop_front();
+            }
+        }
+        match allowed {
+            Ok(hands) => run(&**hands)
+                .map(Answer::Done)
+                .map_err(OutboundError::Failed),
+            Err(Fate::Held(why)) => Err(why.into()),
+            Err(_) => Ok(Answer::DryRun),
+        }
+    }
+
+    pub fn send(&self, agent: &CardAgent, request: &SendRequest) -> Acted<()> {
+        let act = Act::Send {
+            thread: agent.thread_id.clone(),
+            message: request.message.clone(),
+        };
+        self.act(act, |hands| hands.send(agent, request))
+    }
+
+    pub fn send_to_coordinator(&self, to: &CoordinatorThread, request: &SendRequest) -> Acted<()> {
+        let act = Act::Send {
+            thread: to.thread_id.clone(),
+            message: request.message.clone(),
+        };
+        self.act(act, |hands| hands.send_to_coordinator(to, request))
+    }
+
+    pub fn settle(&self, agent: &CardAgent, request: SettleRequest) -> Acted<()> {
+        let act = Act::Settle {
+            thread: agent.thread_id.clone(),
+            settled: request.settled,
+        };
+        self.act(act, |hands| hands.settle(agent, request))
+    }
+
+    pub fn retire(&self, coordinator: &CoordinatorThread) -> Acted<()> {
+        let act = Act::Retire(coordinator.thread_id.clone());
+        self.act(act, |hands| hands.retire(coordinator))
+    }
+
+    pub fn start(&self, request: &StartRequest) -> Acted<Started> {
+        let act = Act::Start {
+            card: request.card,
+            title: request.title.clone().unwrap_or_default(),
+        };
+        self.act(act, |hands| hands.start(request))
+    }
+
+    pub fn start_coordinator(&self, request: &StartCoordinator<'_>) -> Acted<CoordinatorThread> {
+        let act = Act::StartCoordinator {
+            part: request.part,
+            board: request.board.id,
+            title: request.title.to_owned(),
+        };
+        self.act(act, |hands| hands.start_coordinator(request))
+    }
+
+    pub fn rename(&self, thread: &ThreadId, title: &str) -> Acted<()> {
+        let act = Act::Rename {
+            thread: thread.clone(),
+            title: title.to_owned(),
+        };
+        self.act(act, |hands| hands.rename(thread, title))
+    }
+
+    pub fn restart_session(&self, thread: &ThreadId) -> Acted<usize> {
+        self.act(Act::RestartSession(thread.clone()), |hands| {
+            hands.restart_session(thread)
+        })
+    }
+
+    pub fn add_labels(&self, pull: &str, labels: &[String]) -> Acted<(), LabelError> {
+        let act = Act::AddLabels {
+            pull: pull.to_owned(),
+            labels: labels.to_vec(),
+        };
+        self.act(act, |hands| hands.add_labels(pull, labels))
+    }
+
+    /// Makes a sync's changes in Linear. A plan without any needs no leave and leaves no trace.
+    pub fn write_linear(&self, plan: &Plan) -> Acted<Executed, PortError> {
+        let pushes = plan.ops.iter().filter(|op| op.is_push()).count();
+        self.act(Act::WriteLinear(pushes), |hands| hands.write_linear(plan))
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod fakes;
+#[cfg(test)]
+mod tests;

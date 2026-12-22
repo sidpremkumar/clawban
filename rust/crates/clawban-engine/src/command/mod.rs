@@ -205,6 +205,8 @@ pub enum CommandError {
     NoColumnLeft,
     #[error("Only a local card on a Linear board can become a ticket.")]
     NotATicketToBe,
+    #[error("Another thread has taken over in the meantime.")]
+    SeatTaken,
     #[error("This board has no captain to talk it through with.")]
     NoCaptain,
     #[error("This board isn't a review board.")]

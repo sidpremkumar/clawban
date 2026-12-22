@@ -13,6 +13,7 @@ use clawban_domain::agent_runtime::RuntimeRegistry;
 use clawban_domain::ids::{BoardId, CanvasId};
 use clawban_domain::time::Timestamp;
 use clawban_store::files::Files;
+use clawban_store::paths::DataRoot;
 use clawban_store::seed::{NoRandomness, Seed};
 use clawban_store::settings::ui_state::UiState;
 use clawban_store::settings::{Settings, SettingsError};
@@ -202,6 +203,22 @@ impl Engine {
 
     pub fn now(&self) -> Timestamp {
         Timestamp::from(self.inner.ports.clock.now())
+    }
+
+    /// Swaps the workspace without a command, for tests of states that take many commands to get to.
+    #[cfg(test)]
+    pub(crate) fn put_workspace(&self, workspace: clawban_store::workspace::Workspace) {
+        self.inner.store.replace(workspace.into());
+    }
+
+    /// Bytes nobody has seen, to make an id from.
+    pub(crate) fn unique(&self) -> [u8; 16] {
+        locked(&self.inner.turn).bytes()
+    }
+
+    /// Where its files are.
+    pub(crate) fn root(&self) -> &DataRoot {
+        self.inner.store.root()
     }
 
     pub fn ports(&self) -> &Ports {

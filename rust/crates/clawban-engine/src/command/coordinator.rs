@@ -5,6 +5,7 @@ use clawban_domain::coordinator::{
 };
 use clawban_domain::ids::{BoardId, MissionId, ThreadId};
 
+use super::board::{WatchEdit, watch};
 use super::{CommandError, Made};
 use crate::engine::Draft;
 
@@ -24,6 +25,14 @@ pub enum CoordinatorCommand {
         board: BoardId,
         mission: MissionId,
         mate: Option<Box<MissionMate>>,
+    },
+    /// Puts `new` in place of the thread `old`, which the pull requests it watched go to as well. Refused when somebody
+    /// else has the seat by now.
+    Replace {
+        board: BoardId,
+        seat: Seat,
+        old: ThreadId,
+        new: Box<CoordinatorThread>,
     },
     /// The thread knows the instructions up to `version`. Does nothing when it coordinates nothing any more.
     SetInstructionsVersion {
@@ -78,6 +87,31 @@ impl CoordinatorCommand {
                     keep_version(&mut new.thread, mission.mate.as_ref().map(|m| &m.thread));
                 }
                 mission.mate = mate;
+            }
+            Self::Replace {
+                board: id,
+                seat,
+                old,
+                new,
+            } => {
+                let to = new.thread_id.clone();
+                let held = match seat {
+                    Seat::Captain => {
+                        let captain = draft.board_mut(id)?.captain.as_mut();
+                        captain.map(|c| &mut c.thread)
+                    }
+                    Seat::Minion => {
+                        let minion = draft.board_mut(id)?.minion.as_mut();
+                        minion.map(|m| &mut m.thread)
+                    }
+                    Seat::MissionMate(mission) => {
+                        let mate = draft.mission_mut(id, mission)?.mate.as_mut();
+                        mate.map(|m| &mut m.thread)
+                    }
+                };
+                let held = held.filter(|thread| thread.thread_id == old);
+                *held.ok_or(CommandError::SeatTaken)? = *new;
+                watch(draft.board_mut(id)?, WatchEdit::Rekey { from: old, to });
             }
             Self::SetInstructionsVersion {
                 board: id,

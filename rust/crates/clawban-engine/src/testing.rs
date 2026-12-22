@@ -2,6 +2,7 @@
 
 use std::sync::mpsc::Receiver;
 
+use clawban_domain::agent_runtime::RexAgentRef;
 use clawban_domain::board::column::{ColumnRole, LinearState, LinearStateKind};
 use clawban_domain::board::{Board, LinearLink};
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
@@ -177,6 +178,26 @@ impl Rig {
 
     pub(crate) fn project(&self, name: &str) -> BoardId {
         self.add_board(name, ColumnsDraft::Project, vec![])
+    }
+
+    /// Points a board at a T3 project, or at a repo for Rex.
+    pub(crate) fn use_t3(&self, board: BoardId) {
+        let link = r#"{"projectID":"p-1","projectTitle":"repo","workspaceRoot":"/nowhere/repo"}"#;
+        let link = Some(serde_json::from_str(link).unwrap());
+        self.run(BoardCommand::Edit(board, BoardField::T3(link)));
+    }
+
+    pub(crate) fn use_rex(&self, board: BoardId) {
+        let link = r#"{"repoPath":"/nowhere/repo","repoTitle":"repo"}"#;
+        let link = Some(serde_json::from_str(link).unwrap());
+        self.run(BoardCommand::Edit(board, BoardField::Rex(link)));
+    }
+
+    /// Changes the workspace without a command, for states that take many commands to get to.
+    pub(crate) fn put(&self, change: impl FnOnce(&mut Workspace)) {
+        let mut work = Workspace::clone(self.view().workspace());
+        change(&mut work);
+        self.engine.put_workspace(work);
     }
 
     /// A board of team "ENG" with Todo, In Progress and Done, and a project when named.
@@ -369,6 +390,15 @@ pub(crate) fn issue(number: u32, title: &str) -> IssueDetail {
 
 pub(crate) fn agent(thread: &str, status: AgentStatus) -> CardAgent {
     CardAgent::new(thread, status, T0)
+}
+
+/// A Claude pane.
+pub(crate) fn pane(block: &str) -> RexAgentRef {
+    let text = format!(
+        r#"{{"agentID":"cb_{block}","sessionID":"session:1","windowID":"window:1","blockID":"{block}",
+            "cli":"claude","model":"claude-opus-4-6","worktreeKind":"none"}}"#
+    );
+    serde_json::from_str(&text).unwrap()
 }
 
 pub(crate) fn pr(number: u64, state: PrState) -> PullRequestRef {

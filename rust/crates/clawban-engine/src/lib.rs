@@ -15,12 +15,15 @@ pub mod query;
 pub mod services;
 
 pub mod automation;
+pub mod crew;
 pub mod monitor;
 pub mod notify;
+pub mod outbound;
 pub mod outbox;
 pub mod recycle;
 pub mod sync;
 pub mod theme;
+pub mod tokens;
 
 #[cfg(test)]
 mod testing;
