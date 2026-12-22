@@ -14,9 +14,11 @@ use clawban_domain::time::Clock;
 use clawban_integrations::github::labels::{self, LabelError};
 use clawban_integrations::github::{Client, GhError, PrId};
 use clawban_integrations::linear::api::IssuePatch;
+use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::Plan;
 use clawban_integrations::linear::sync::{Executed, execute};
 use clawban_integrations::linear::{LinearApi, LinearError};
+use clawban_integrations::process::ProcessRunner;
 use clawban_integrations::rex::RexRuntime;
 use clawban_integrations::rex::runtime::{SettleOptions, StartCoordinator as StartInRex};
 use clawban_integrations::t3::command::Command;
@@ -24,7 +26,10 @@ use clawban_integrations::t3::db::queue::Push;
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response, respond};
 use clawban_integrations::t3::server::Server;
 
-use super::{Hands, MilestoneWrite, Part, Settle, StartCoordinator, ThreadAct, ThreadError};
+use super::{
+    GitHubAct, GitHubDone, Hands, MilestoneWrite, Part, ProjectDraft, Settle, StartCoordinator,
+    ThreadAct, ThreadError,
+};
 use crate::ports::PortError;
 
 const NO_PROJECT: &str = "Link the board to a T3 Code project in Board Settings first.";
@@ -53,6 +58,8 @@ pub struct RealHandsParts {
     /// `None` while Rex is turned off.
     pub rex: Arc<dyn Fn() -> Option<Arc<RexRuntime>> + Send + Sync>,
     pub github: Arc<Client>,
+    /// Runs the user's own review commands.
+    pub programs: Arc<dyn ProcessRunner>,
     pub linear: AskLinear,
     pub clock: Arc<dyn Clock>,
 }
@@ -227,6 +234,15 @@ impl Hands for RealHands {
         labels::add(&self.parts.github, &pull, labels)
     }
 
+    fn remove_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError> {
+        let pull = PrId::parse(pull).ok_or(LabelError::Gh(GhError::NotFound))?;
+        labels::remove(&self.parts.github, &pull, labels)
+    }
+
+    fn change_github(&self, act: &GitHubAct) -> Result<GitHubDone, GhError> {
+        act.run(&self.parts.github, &*self.parts.programs)
+    }
+
     fn write_linear(&self, plan: &Plan) -> Result<Executed, PortError> {
         let linear = (self.parts.linear)().ok_or_else(|| PortError(NO_LINEAR.to_owned()))?;
         Ok(execute(plan, &*linear))
@@ -234,6 +250,10 @@ impl Hands for RealHands {
 
     fn save_milestone(&self, write: &MilestoneWrite) -> Result<RemoteMilestone, LinearError> {
         write.run(&*(self.parts.linear)().ok_or(LinearError::NotConnected)?)
+    }
+
+    fn create_project(&self, draft: &ProjectDraft) -> Result<NewProject, LinearError> {
+        draft.run(&*(self.parts.linear)().ok_or(LinearError::NotConnected)?)
     }
 
     fn move_issue(&self, issue: &LinearIssueId, to: &LinearStateId) -> Result<(), LinearError> {

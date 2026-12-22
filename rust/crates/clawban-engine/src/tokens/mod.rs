@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use clawban_domain::ids::{AgentId, BoardId, CardId, RexBlockId};
 use clawban_domain::secrets::Redacted;
@@ -26,6 +26,11 @@ pub enum TokenError {
     Read(#[from] ReadError),
     #[error("couldn't save the token: {0}")]
     Write(#[from] WriteError),
+    #[error("couldn't delete the token in {}: {source}", path.display())]
+    Delete {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     #[error("the list of tokens in {} can't be read: {reason}", path.display())]
     Broken { path: PathBuf, reason: String },
     /// Its content isn't shown, since it may still be most of a token.
@@ -101,6 +106,9 @@ struct Kept {
     seed: Seed,
 }
 
+/// Hears that Clawban got leave to ask T3's server for things, or gave it up.
+type OnT3Change = Box<dyn Fn() + Send + Sync>;
+
 /// The tokens of one data folder. It backs both [`TokenStore`] and [`PaneTokens`].
 pub struct Tokens {
     folder: PathBuf,
@@ -108,6 +116,7 @@ pub struct Tokens {
     /// Told every token, so none is ever shown.
     redactor: Arc<Redactor>,
     clock: Arc<dyn Clock>,
+    on_t3_change: OnceLock<OnT3Change>,
 }
 
 fn hash(token: &str) -> String {
@@ -162,6 +171,7 @@ impl Tokens {
             kept: Mutex::new(Kept { panes, seed }),
             redactor,
             clock,
+            on_t3_change: OnceLock::new(),
         };
         if let Some(token) = tokens.load() {
             tokens.redactor.register(token.expose());
@@ -246,7 +256,34 @@ impl Tokens {
         self.t3_token()?;
         self.redactor.register(token.expose());
         atomic::create_private_dir(&self.folder)?;
-        Ok(atomic::write(&self.t3_file(), token.expose().as_bytes())?)
+        atomic::write(&self.t3_file(), token.expose().as_bytes())?;
+        self.t3_changed();
+        Ok(())
+    }
+
+    /// Forgets the token for T3's server: Settings' "Disconnect". T3 still honours it until the user revokes it there, so
+    /// it stays hidden for as long as the app runs. One that can't be read is an error, and stays as it is.
+    ///
+    /// Subscribers hear [`Change::T3ConnectionChanged`](crate::events::Change::T3ConnectionChanged).
+    pub fn forget_t3(&self) -> Result<(), TokenError> {
+        if self.t3_token()?.is_none() {
+            return Ok(());
+        }
+        let file = self.t3_file();
+        std::fs::remove_file(&file).map_err(|source| TokenError::Delete { path: file, source })?;
+        self.t3_changed();
+        Ok(())
+    }
+
+    /// Has `told` hear of each new or forgotten token for T3's server. The first engine that asks is told.
+    pub(crate) fn on_t3_change(&self, told: impl Fn() + Send + Sync + 'static) {
+        let _ = self.on_t3_change.set(Box::new(told));
+    }
+
+    fn t3_changed(&self) {
+        if let Some(told) = self.on_t3_change.get() {
+            told();
+        }
     }
 
     /// Whose `token` it is.

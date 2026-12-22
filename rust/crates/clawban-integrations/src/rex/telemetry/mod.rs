@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::os::fd::OwnedFd;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use clawban_domain::agent_runtime::RexAgentRef;
@@ -84,6 +84,12 @@ impl Telemetry {
             exits: Mutex::default(),
             cache: Mutex::default(),
         }
+    }
+
+    /// Where the hook writes in the app's data folder, the path of a `DataRoot`. The hook's installer and everything that
+    /// reads what it wrote take the folder from here.
+    pub fn states_dir_in(data_root: &Path) -> PathBuf {
+        data_root.join("rex/states")
     }
 
     /// The file the hook writes about an agent.

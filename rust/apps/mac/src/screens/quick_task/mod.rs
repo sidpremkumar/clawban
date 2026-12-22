@@ -2,7 +2,7 @@
 //! whole board it can be a new board instead.
 
 mod controls;
-mod files;
+pub mod files;
 
 #[cfg(test)]
 mod goldens;

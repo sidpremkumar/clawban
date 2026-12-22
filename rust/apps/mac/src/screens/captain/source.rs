@@ -119,12 +119,12 @@ pub struct ThisMac {
 }
 
 impl ThisMac {
-    pub fn new(root: &DataRoot) -> Self {
+    /// `redactor` is the engine's, which knows the user's keys.
+    pub fn new(root: &DataRoot, redactor: Arc<Redactor>) -> Self {
         let runner = Arc::new(SystemRunner::new());
         let home = runner.home().to_owned();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let paths = T3Paths::of_user(&home);
-        let redactor = Arc::new(Redactor::default());
         let states = root.path().join("rex/states");
         Self {
             database: Arc::new(Database::new(paths.database(), clock.clone())),

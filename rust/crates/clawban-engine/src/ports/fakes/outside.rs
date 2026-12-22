@@ -11,9 +11,10 @@ use clawban_domain::ids::ThreadId;
 use clawban_domain::inbox::review::LatestRun;
 use clawban_domain::pr::{PrDetails, PullRequestRef};
 use clawban_domain::time::SystemClock;
-use clawban_integrations::github::GhError;
 use clawban_integrations::github::cache::Refreshed;
+use clawban_integrations::github::{Client, GhError};
 use clawban_integrations::poller::CancelToken;
+use clawban_integrations::process::{FakeRunner, ProcessError, Tool};
 use clawban_integrations::rex::audit::AuditLog;
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
@@ -73,6 +74,12 @@ impl Outside for Quiet {
         while !cancel.is_cancelled() {
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// As where `gh` isn't installed.
+    fn github(&self) -> Arc<Client> {
+        let nothing = FakeRunner::always(Err(ProcessError::NotInstalled(Tool::Gh)));
+        Arc::new(Client::new(Arc::new(nothing), Arc::new(SystemClock)))
     }
 }
 

@@ -78,7 +78,7 @@ fn is_word(c: char) -> bool {
 }
 
 /// The length of the start of `text` whose characters all pass.
-fn span(text: &str, passes: impl Fn(char) -> bool) -> usize {
+fn span(text: &str, mut passes: impl FnMut(char) -> bool) -> usize {
     text.find(|c| !passes(c)).unwrap_or(text.len())
 }
 
@@ -192,8 +192,16 @@ pub(super) fn bare_url(rest: &str) -> Option<(usize, bool)> {
         .into_iter()
         .find_map(|scheme| {
             let start = rest.get(..scheme.len())?;
+            // A bracket the address opens belongs to it; one that closes the text around it doesn't.
+            let mut open = 0_usize;
             let body = span(&rest[scheme.len()..], |c| {
-                !(c.is_whitespace() || "<>)]".contains(c))
+                match c {
+                    '(' => open += 1,
+                    ')' if open == 0 => return false,
+                    ')' => open -= 1,
+                    _ => {}
+                }
+                !(c.is_whitespace() || "<>]".contains(c))
             });
             (start.eq_ignore_ascii_case(scheme) && body > 0)
                 .then_some((scheme.len() + body, scheme == "clawban://"))

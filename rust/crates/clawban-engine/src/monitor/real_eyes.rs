@@ -23,7 +23,7 @@ use clawban_integrations::t3::db::Database;
 use clawban_integrations::t3::db::messages::UserMessage;
 use clawban_integrations::t3::db::runs::RunSignature;
 use clawban_integrations::t3::db::turn_items::TurnItemReader;
-use clawban_integrations::t3::db::{ChangeStamp, Reading};
+use clawban_integrations::t3::db::{ChangeStamp, DbError, Reading};
 use clawban_integrations::t3::server::TokenStore;
 use clawban_integrations::t3::transcript::ThreadItem;
 
@@ -70,6 +70,14 @@ impl RealEyes {
     fn has_exited(&self, agent: &CardAgent) -> bool {
         let exit = |rex: &RexAgentRef| self.parts.telemetry.exit_of(&rex.block_id);
         agent.rex.as_ref().and_then(exit).is_some()
+    }
+
+    /// What was read from T3. A read that failed counts as news, so the next round reads again.
+    fn or_again<T: Default>(&self, read: Result<T, DbError>) -> T {
+        read.unwrap_or_else(|_| {
+            *self.stamp.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            T::default()
+        })
     }
 
     fn repo(&self, folder: &str) -> Option<RepoId> {
@@ -147,17 +155,15 @@ impl Eyes for RealEyes {
     }
 
     fn latest_runs(&self, threads: &[ThreadId]) -> HashMap<ThreadId, RunSignature> {
-        let runs = self.parts.database.latest_runs_of(threads);
-        runs.unwrap_or_default()
+        self.or_again(self.parts.database.latest_runs_of(threads))
     }
 
     fn unsettled(&self, threads: &[ThreadId]) -> HashSet<ThreadId> {
-        let threads = self.parts.database.unsettled_of(threads);
-        threads.unwrap_or_default()
+        self.or_again(self.parts.database.unsettled_of(threads))
     }
 
     fn visits(&self) -> Vec<Visit> {
-        let visits = self.parts.database.recent_visits().unwrap_or_default();
+        let visits = self.or_again(self.parts.database.recent_visits());
         let visits = visits.into_iter().map(|(thread, visit)| Visit {
             thread,
             finished_at: visit.finished_at,
@@ -167,8 +173,7 @@ impl Eyes for RealEyes {
     }
 
     fn user_messages(&self, threads: &[ThreadId]) -> HashMap<ThreadId, UserMessage> {
-        let messages = self.parts.database.latest_user_messages(threads);
-        messages.unwrap_or_default()
+        self.or_again(self.parts.database.latest_user_messages(threads))
     }
 
     fn latest_run(&self, coordinator: &CoordinatorThread) -> Option<LatestRun> {

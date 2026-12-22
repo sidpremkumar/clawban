@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use clawban_integrations::github::Client;
 use clawban_integrations::poller::CancelToken;
 use clawban_integrations::rex::audit::AuditLog;
 use clawban_integrations::rex::redact::Redactor;
@@ -12,6 +13,7 @@ use crate::engine::Engine;
 use crate::monitor::eyes::Eyes;
 use crate::outbound::Hands;
 use crate::outbound::live::ShippedApp;
+use crate::recycle::gauge::Measure;
 use crate::sync::LinearReader;
 
 /// The world outside Clawban: T3 Code, Rex, GitHub and Linear.
@@ -30,6 +32,10 @@ pub trait Outside: Send + Sync {
     fn linear(&self) -> Option<LinearReader> {
         None
     }
+    /// Reads how full the coordinators' sessions are. `None` where there are none to read.
+    fn measure(&self) -> Option<Arc<dyn Measure>> {
+        None
+    }
     /// Where T3 Code keeps its theme. `None` where nothing is to be followed.
     fn theme_paths(&self) -> Option<theme_sync::Paths> {
         None
@@ -38,4 +44,6 @@ pub trait Outside: Send + Sync {
     fn build(&self) -> String;
     /// Tells `on_event` what happens to panes until `cancel`. Blocks.
     fn listen_to_rex(&self, cancel: &CancelToken, on_event: &mut dyn FnMut(&RexEvent));
+    /// The one that reads GitHub. Whoever else reads it shares this one, so a rate limit found by any holds back all.
+    fn github(&self) -> Arc<Client>;
 }

@@ -147,3 +147,18 @@ fn no_text_breaks_it() {
         }
     }
 }
+
+#[test]
+fn a_bare_address_keeps_the_brackets_it_opens() {
+    let urls = |text: &str| -> Vec<String> {
+        let links = Inline::parse(text).links;
+        links.into_iter().map(|link| link.url).collect()
+    };
+    let page = "https://x.example/a_(b)";
+    assert_eq!(urls(page), [page]);
+    assert_eq!(urls(&format!("(see {page}), or")), [page]);
+    assert_eq!(urls(&format!("({page}).")), [page]);
+    assert_eq!(urls("(https://x.example/a)."), ["https://x.example/a"]);
+    assert_eq!(urls("Ends: https://x.example/a."), ["https://x.example/a"]);
+    assert_eq!(urls(&format!("{page}: {page}?")), [page, page]);
+}

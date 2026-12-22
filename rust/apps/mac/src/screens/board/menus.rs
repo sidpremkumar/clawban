@@ -6,7 +6,6 @@ use clawban_domain::card::agent::CardAgent;
 use clawban_domain::card::session::Workspace;
 use clawban_domain::card::{Card, Priority};
 use clawban_domain::ids::{BoardId, CardId, ColumnId};
-use clawban_domain::pr::link::PrLink;
 use clawban_domain::pr::list::{PrItem, deduplicated, sort};
 use clawban_engine::command::{
     BoardCommand, By, CardCommand, CardField, ColumnField, MoveTo, PanelEdit, UiCommand,
@@ -155,24 +154,6 @@ pub fn open_reference(app: &AppState, id: CardId, anchor: impl Into<PopupAnchor>
         Pick::Copy(card_refs::copied_reference(card)),
     );
     menu.open(Some(id), anchor, tx);
-}
-
-/// The menu of a pull request's row.
-pub fn open_pull_request(number: u64, url: &str, anchor: impl Into<PopupAnchor>, tx: &mut Tx) {
-    let on = |on| {
-        let url = url.to_owned();
-        Pick::Run(Command::OpenPullRequest { url, on })
-    };
-    let mut menu = Menu::default();
-    menu.add("Open", Pick::OpenPr(url.to_owned()));
-    menu.add("Open on GitHub", on(PrSite::GitHub));
-    if PrLink::parse(url).is_some() {
-        menu.add("Open in Linear", on(PrSite::Linear));
-    }
-    menu.separator();
-    menu.add("Copy Link", Pick::Copy(url.to_owned()));
-    menu.add(format!("Copy #{number}"), Pick::Copy(format!("#{number}")));
-    menu.open(None, anchor, tx);
 }
 
 /// A card's menu, in the Swift app's order and words.
