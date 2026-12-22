@@ -131,13 +131,12 @@ fn replaced(old: &ThreadId, new: &ThreadId, is_old_retired: bool) -> String {
     )
 }
 
-/// Recycles, and tells a dry run from a digest that was really asked for.
+/// Recycles the session in a seat. Blocks.
 fn recycle(desk: &Desk, at: (BoardId, Seat)) -> Result<Answer<Recycled>, String> {
     let tools = &desk.tools;
     let done = swap::recycle(&tools.engine, &tools.out, &tools.mail, at);
     Ok(match done.map_err(|why| why.to_string())? {
         Recycled::DryRun => Answer::DryRun,
-        Recycled::Asked(_) if !tools.out.is_live() => Answer::DryRun,
         done => Answer::Done(done),
     })
 }

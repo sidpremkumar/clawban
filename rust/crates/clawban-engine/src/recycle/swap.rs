@@ -32,7 +32,7 @@ pub enum Recycled {
     },
     /// Somebody else got the seat while the new session was starting. It keeps it.
     Overtaken { by: Option<ThreadId> },
-    /// Nothing is sent now, so there is no new session.
+    /// Nothing is sent now, so nobody was asked for a digest and there is no new session.
     DryRun,
 }
 
@@ -56,8 +56,10 @@ pub fn recycle(
             message: digests.request(&place, &old.thread_id),
             automated: true,
         };
-        out.send_to_coordinator(old, &request)?;
-        return Ok(Recycled::Asked(status));
+        return Ok(match out.send_to_coordinator(old, &request)? {
+            Answer::Done(()) => Recycled::Asked(status),
+            Answer::DryRun => Recycled::DryRun,
+        });
     };
     if place.handoff() != Some(&digest) {
         engine.apply(CoordinatorCommand::SetHandoffDigest {
