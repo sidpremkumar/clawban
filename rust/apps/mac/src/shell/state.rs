@@ -289,6 +289,11 @@ impl AppState {
         command: impl Into<EngineCommand>,
         tx: &mut Tx,
     ) -> Option<Outcome> {
+        let command = command.into();
+        debug_assert!(
+            self.handle.is_none() || !command.touches_files(),
+            "give this from the background, with `apply_in_background`: {command:?}"
+        );
         match self.engine()?.apply(command) {
             Ok(outcome) => Some(outcome),
             Err(why) => {

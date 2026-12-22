@@ -175,6 +175,15 @@ fn a_change_that_is_refused_in_the_background_is_said() {
     assert_eq!(rig.app().toasts.ids().len(), 1);
 }
 
+#[test]
+#[should_panic(expected = "apply_in_background")]
+fn a_running_app_refuses_to_touch_files_on_the_ui_thread() {
+    let mut rig = Rig::new();
+    let board = rig.board("Chores");
+    let _held = rig.hold_back();
+    rig.update(|app, tx| drop(app.apply(BoardCommand::Delete(board), tx)));
+}
+
 fn entries(folder: &Path) -> Vec<std::ffi::OsString> {
     let entries = std::fs::read_dir(folder).unwrap();
     entries.map(|entry| entry.unwrap().file_name()).collect()
