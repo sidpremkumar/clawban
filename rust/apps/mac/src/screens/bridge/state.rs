@@ -46,7 +46,7 @@ impl AppState {
         display_order(items.unwrap_or_default(), self.ui().bridge.group_by_board)
     }
 
-    pub(super) fn bridge(&self) -> Option<&Bridge> {
+    pub fn bridge(&self) -> Option<&Bridge> {
         self.screens.get()
     }
 

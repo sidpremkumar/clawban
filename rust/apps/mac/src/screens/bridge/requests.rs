@@ -151,7 +151,7 @@ fn response(request: &PendingRequest, reply: FormReply) -> Option<Response> {
 
 impl AppState {
     /// Opens an agent's form, or closes it.
-    fn toggle_requests(&mut self, thread: &ThreadId, tx: &mut Tx) {
+    pub fn toggle_requests(&mut self, thread: &ThreadId, tx: &mut Tx) {
         let Some(bridge) = self.bridge_mut() else {
             return;
         };
@@ -170,7 +170,7 @@ impl AppState {
         }
     }
 
-    fn read_requests(&mut self, thread: ThreadId, tx: &mut Tx) {
+    pub fn read_requests(&mut self, thread: ThreadId, tx: &mut Tx) {
         let clock = self.place.clock.clone();
         let is_demo = matches!(self.place.ports, PortsFor::Demo(_));
         let asked = thread.clone();
@@ -323,7 +323,7 @@ pub fn view(app: &AppState, theme: &Theme, item: &Item, waiting: &WaitingAgent) 
     .children(forms.map(|requests| shown_requests(theme, waiting, requests)))
 }
 
-fn shown_requests(theme: &Theme, waiting: &WaitingAgent, requests: &Requests) -> El {
+pub fn shown_requests(theme: &Theme, waiting: &WaitingAgent, requests: &Requests) -> El {
     let p = &theme.p;
     let thread = &waiting.thread_id;
     match requests {
