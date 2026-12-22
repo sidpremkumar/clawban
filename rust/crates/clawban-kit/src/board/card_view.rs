@@ -208,7 +208,7 @@ impl<'a, S: 'static> CardView<'a, S> {
                 base
             }
         };
-        let faint = |color: ThemeColor, alpha: f64| color.with_alpha(color.a * alpha);
+        let faint = |color: ThemeColor, alpha: f64| color.thinned(alpha);
         let (border, hover_border) = if let Some(alert) = alert {
             (faint(alert, 0.8), faint(alert, 0.8))
         } else if self.selected || self.ringed {
