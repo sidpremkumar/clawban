@@ -24,7 +24,7 @@ use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
 use clawban_integrations::t3::server::TokenStore;
 use clawban_integrations::theme_sync::Paths;
-use clawban_kit::theme::CLASSIC_ID;
+use clawban_kit::theme::{CLASSIC_ID, Palette};
 use clawban_store::lock::LockedRoot;
 use clawban_store::paths::DataRoot;
 use clawban_store::seed::Seed;
@@ -527,6 +527,11 @@ fn a_theme_picked_in_t3_recolours_clawban_while_it_follows() {
     let (mut rig, paths, _home) = beside_t3(|_| {});
     apply(&mut rig, |s| s.appearance.theme = SYNC_THEME.to_owned());
     open_window(&mut rig);
+    let desk = rig.app().engine().and_then(Engine::services).unwrap();
+    desk.theme.look();
+    assert_eq!(rig.app().theme().p, Palette::CLASSIC, "no T3 Code");
+    assert_eq!(views::color_scheme(rig.app()), ColorScheme::Dark);
+    assert!(!rig.app().has_both_appearances(SYNC_THEME));
 
     let mut pick = |id: &str| {
         let json = format!(r#"{{"defaultTheme":"{id}"}}"#);
@@ -542,7 +547,7 @@ fn a_theme_picked_in_t3_recolours_clawban_while_it_follows() {
 }
 
 /// A theme's own colours, for the way the Mac is now.
-fn shell_palette(rig: &Rig, id: &str) -> clawban_kit::theme::Palette {
+fn shell_palette(rig: &Rig, id: &str) -> Palette {
     use crate::shell::state::{appearance, palette};
     let dark = rig.app().is_system_dark();
     palette(id, None, appearance(AppearanceMode::System, dark), dark)
