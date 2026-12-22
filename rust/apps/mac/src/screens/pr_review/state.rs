@@ -473,11 +473,16 @@ impl AppState {
         }
     }
 
-    /// Lets go of what was read for boards that are gone.
+    /// Lets go of what was read and written for boards that are gone, or are no longer for reviews.
     pub fn forget_review_boards(&mut self) {
         let Some(view) = self.view() else { return };
         let is_gone = |id: &BoardId| view.board(*id).is_none_or(|b| b.review.is_none());
         let is_any_gone = |reviews: &Reviews| reviews.queues.keys().any(is_gone);
+        if let Some(reviews) = self.screens.get_mut::<Reviews>() {
+            let sheets = &mut reviews.sheets;
+            sheets.retain(|board, _| board.as_ref().is_none_or(|board| !is_gone(board)));
+            reviews.chat.keep(|board| !is_gone(&board));
+        }
         if self.reviews().is_some_and(is_any_gone) {
             self.forget_pulls();
         }

@@ -59,6 +59,11 @@ impl ChatPane {
         self.asking.entry((board, pr.clone())).or_default()
     }
 
+    /// Forgets the questions of the boards that aren't there.
+    pub fn keep(&mut self, is_there: impl Fn(BoardId) -> bool) {
+        self.asking.retain(|(board, _), _| is_there(*board));
+    }
+
     /// Whether a question is written that wasn't asked, on a board that `is_there`.
     pub fn has_draft(&self, is_there: impl Fn(BoardId) -> bool) -> bool {
         let mut asking = self.asking.iter();
@@ -345,7 +350,11 @@ impl AppState {
                     app.edit_review_on(board, edit, tx);
                 }
                 Sent::DryRun => {}
-                Sent::Failed(why) => app.chat_pane().asking_mut(board, &pr).error = Some(why),
+                Sent::Failed(why) => {
+                    if app.review_config(board).is_some() {
+                        app.chat_pane().asking_mut(board, &pr).error = Some(why);
+                    }
+                }
             }
         };
         self.act_once(what, would_have, start, done, tx);

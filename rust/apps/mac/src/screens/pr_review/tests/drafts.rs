@@ -50,6 +50,53 @@ fn a_question_is_a_draft_while_its_board_is_there() {
     assert!(!rig.app().has_open_draft());
 }
 
+/// Turned on again, or brought back, a board starts without the sheet and the question it had.
+#[test]
+fn a_board_that_stops_being_for_reviews_forgets_its_sheet_and_questions() {
+    let (rig, _) = live_rig();
+    let mut rig = scene_on(rig, "pr_review/open");
+    link_project(&mut rig);
+    let board = rig.app().selected.unwrap();
+    let other = elsewhere(&mut rig, true);
+    let about = pr(37);
+    // One sheet and one question on each board.
+    let fill = |rig: &mut Rig, on| {
+        rig.run(Command::OpenBoard(on));
+        rig.update(AppState::open_review_settings);
+        rig.update(|app, _| {
+            let chat = &mut app.reviews_mut().chat;
+            chat.asking_mut(on, &about).question = TextEdit::new("Is it safe?");
+        });
+    };
+    fill(&mut rig, other);
+    fill(&mut rig, board);
+    let kept = |rig: &Rig, on| {
+        let reviews = rig.app().reviews().unwrap();
+        let question = reviews.chat.asking(on, &pr(37)).is_some();
+        [reviews.sheets.contains_key(&Some(on)), question]
+    };
+    assert_eq!(kept(&rig, board), [true; 2]);
+
+    // A start that fails after that leaves nothing behind either.
+    let held = rig.hold_back();
+    rig.update(|app, tx| app.start_review_chat("What are the risks?", tx));
+    rig.update(AppState::stop_reviewing);
+    rig.update(|app, tx| app.changed(&Change::BoardChanged(board), tx));
+    assert_eq!(kept(&rig, board), [false; 2]);
+    held.catch_up();
+    rig.frames();
+    assert_eq!(kept(&rig, board), [false; 2]);
+    assert_eq!(kept(&rig, other), [true; 2]);
+
+    rig.update(|app, tx| {
+        app.apply_in_background(BoardCommand::Delete(other), tx);
+    });
+    held.catch_up();
+    rig.frames();
+    rig.update(|app, tx| app.changed(&Change::BoardsChanged, tx));
+    assert_eq!(kept(&rig, other), [false; 2]);
+}
+
 /// Opens these one after the other, so that what was read of each is kept.
 fn opened(numbers: &[u64]) -> Rig {
     let mut rig = open();

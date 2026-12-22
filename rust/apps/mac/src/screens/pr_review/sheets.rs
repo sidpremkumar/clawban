@@ -726,7 +726,7 @@ impl AppState {
         self.close_review_sheet(tx);
     }
 
-    fn stop_reviewing(&mut self, tx: &mut Tx) {
+    pub(super) fn stop_reviewing(&mut self, tx: &mut Tx) {
         if let Some(shown) = self.review_board() {
             self.drop_review_sheet();
             self.apply(BoardCommand::SetReviewBoard(shown.board, false), tx);
