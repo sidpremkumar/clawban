@@ -4,7 +4,7 @@ use clawban_domain::inbox::InboxItem;
 use clawban_engine::command::CoordinatorCommand;
 use clawban_engine::outbound::Act;
 use clawban_kit::ui::DryRunNotice;
-use rune::{Env, Key, KeyEvent, Mods};
+use rune::{Env, Key, KeyEvent, Mods, PhysicalInput};
 
 use super::act::Reply;
 use super::forms::{ParsedOption, field_key, main_key, parse_option};
@@ -60,6 +60,13 @@ pub fn tab_reaches_everything(rig: &mut Rig) -> Vec<String> {
         );
     }
     visited
+}
+
+/// A press with ⌘ held.
+pub fn command_click(rig: &mut Rig, key: &str) {
+    rig.rt.physical_input(PhysicalInput::Modifiers(CMD));
+    rig.click(key);
+    rig.rt.physical_input(PhysicalInput::Modifiers(NONE));
 }
 
 /// Waits until what left the window has faded.
@@ -330,6 +337,24 @@ fn an_answer_for_the_minion_goes_through_the_gate() {
     assert!(sent, "{:?}", outside::withheld(&rig));
     assert!(has(&rig, DryRunNotice::TITLE));
     assert_eq!(raised(&rig), item, "it still waits");
+}
+
+/// The captain hears what the minion asked, and until it did the item isn't the captain's.
+#[test]
+fn discussing_goes_through_the_gate() {
+    let mut rig = outside::rig();
+    rig.run(Command::ToggleBridge);
+    seat_a_crew(&mut rig);
+    let (board, item) = (rig.board("Trailhead"), raised(&rig));
+    rig.update(|app, tx| app.reply_to(board, &item, Reply::Discuss, tx));
+    let start = format!("[Inbox] {}", item.summary);
+    let sent = outside::withheld(&rig).into_iter().any(|act| {
+        matches!(act, Act::Send { thread, message }
+            if thread.as_str() == "captain-thread" && message.starts_with(&start))
+    });
+    assert!(sent, "{:?}", outside::withheld(&rig));
+    assert!(has(&rig, DryRunNotice::TITLE));
+    assert_eq!(raised(&rig), item);
 }
 
 /// With nobody to tell, the answer is only written down.

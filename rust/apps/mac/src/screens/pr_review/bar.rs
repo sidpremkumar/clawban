@@ -536,11 +536,12 @@ impl AppState {
             summary: pull.form.summary.text.trim().to_owned(),
             comments: pull.drafts.clone(),
         };
-        let of = pr.clone();
+        let (of, went) = (pr.clone(), pull.drafts.clone());
         let sent = move |app: &mut Self, _: &mut Tx| {
             let pull = app.pull_mut(&of);
             pull.form = Form::default();
-            pull.drafts.clear();
+            // One written in the meantime waits for the next review.
+            pull.drafts.retain(|draft| !went.contains(draft));
         };
         self.act_on_pull(pr, what, sent, tx);
     }

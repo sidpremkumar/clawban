@@ -5,15 +5,14 @@ use std::path::{Path, PathBuf};
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::workspace::{RexWorkspace, T3Project, T3Workspace, ThreadModel};
 use clawban_domain::card::session::default_project;
+use clawban_engine::ports::Lookups;
 use clawban_integrations::git::Git;
 use clawban_integrations::process::SystemRunner;
-use clawban_integrations::t3::db::Database;
 use clawban_integrations::t3::models::{
     self, Choice, Model, ModelOption, ModelSelection, OptionKind, OptionSelection, OptionValue,
     Provider, ThreadRole,
 };
-use clawban_integrations::t3::paths::T3Paths;
-use clawban_integrations::t3::skills::{Skill, SkillFolders, SkillKind, SkillSource, config_dir};
+use clawban_integrations::t3::skills::{Skill, SkillKind, SkillSource};
 use clawban_store::settings::local_repos::NotARepo;
 use rune::{FileDialogOptions, TextEdit, Tx};
 
@@ -27,21 +26,20 @@ pub struct FromT3 {
     pub providers: Vec<Provider>,
 }
 
-fn read_t3(home: &Path, clock: std::sync::Arc<dyn clawban_domain::time::Clock>) -> FromT3 {
-    let paths = T3Paths::of_user(home);
-    if !paths.launcher().exists() {
+fn read_t3(from: &dyn Lookups) -> FromT3 {
+    if !from.t3_installed() {
         return FromT3 {
             projects: Projects::NoT3,
             providers: Vec::new(),
         };
     }
-    let projects = match Database::new(paths.database(), clock).projects() {
+    let projects = match from.t3_projects() {
         Ok(projects) => Projects::Found(projects),
         Err(why) => Projects::Failed(why.to_string()),
     };
     FromT3 {
         projects,
-        providers: models::load(&paths),
+        providers: from.t3_models(),
     }
 }
 
@@ -212,13 +210,15 @@ impl AppState {
         new.scene = self.new_session_mut().scene.take();
         *self.new_session_mut() = new;
         self.read_skills(tx);
+        let Some(engine) = self.engine().cloned() else {
+            return;
+        };
         let is_demo = self.is_demo();
-        let clock = self.place.clock.clone();
         let read = move || {
             if is_demo {
                 demo()
             } else {
-                read_t3(SystemRunner::new().home(), clock)
+                read_t3(&*engine.ports().lookups)
             }
         };
         let board = self.session_board();
@@ -293,14 +293,13 @@ impl AppState {
         else {
             return;
         };
-        let clock = self.place.clock.clone();
+        let Some(engine) = self.engine().cloned() else {
+            return;
+        };
         let asked = project.clone();
         let read = move || {
-            let paths = T3Paths::of_user(SystemRunner::new().home());
-            Database::new(paths.database(), clock)
-                .project_default_model(&asked)
-                .ok()
-                .flatten()
+            let model = engine.ports().lookups.t3_default_model(&asked);
+            model.ok().flatten()
         };
         let done = move |app: &mut Self, found: Option<ModelSelection>, _: &mut Tx| {
             let new = app.new_session_mut();
@@ -316,21 +315,14 @@ impl AppState {
             self.new_session_mut().skills = demo_skills();
             return;
         }
-        let Some(new) = self.new_session() else {
+        let Some((new, engine)) = self.new_session().zip(self.engine().cloned()) else {
             return;
         };
         let (runtime, folder) = (new.runtime, new.folder().map(PathBuf::from));
         let asked = folder.clone();
         let read = move || {
-            let runner = SystemRunner::new();
-            let home = runner.home();
-            let claude = config_dir(&T3Paths::of_user(home), None, home);
-            let folders = SkillFolders {
-                claude: &claude,
-                home,
-                workspace: folder.as_deref(),
-            };
-            folders.discover(runtime)
+            let lookups = &engine.ports().lookups;
+            lookups.skills(runtime, folder.as_deref())
         };
         let done = move |app: &mut Self, skills: Vec<Skill>, _: &mut Tx| {
             let new = app.new_session_mut();

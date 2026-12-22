@@ -23,9 +23,9 @@ use super::state::Shown;
 use crate::shell::state::AppState;
 use crate::shell::views::{over, ring};
 
-const LINK: &str = "review-link";
+pub const LINK: &str = "review-link";
 const SEARCHES: &str = "review-searches";
-const NAME: &str = "review-buddy-name";
+pub const NAME: &str = "review-buddy-name";
 
 const FACES: [&str; 10] = ["🧐", "🔍", "🦉", "🛡️", "🧪", "🐛", "🤖", "🦊", "🐙", "⚡️"];
 /// The icons a button can have, as SF Symbols.

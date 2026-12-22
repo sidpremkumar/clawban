@@ -223,13 +223,8 @@ impl AppState {
         if self.apply(command, tx).is_some() {
             self.settle_bridge();
             self.focus_queue(tx);
-            // The errand that tells the mission's captain has no one to run it yet.
-            if self.is_live() {
-                self.warn(
-                    "This build can't tell the mission's captain yet: open its chat.",
-                    tx,
-                );
-            } else {
+            // A live engine runs the errand that tells the mission's captain by itself.
+            if !self.is_live() {
                 self.say_withheld(would_have, tx);
             }
         }
@@ -255,8 +250,8 @@ impl AppState {
                 format!("tell the minion that “{about}” is dismissed"),
             ),
             Reply::Discuss => {
-                let captain = on.captain.is_some();
-                self.discuss(captain, about, tx);
+                let captain = on.captain.as_ref().map(|captain| &captain.thread);
+                self.discuss(board, item, captain, tx);
                 return;
             }
         };
@@ -289,16 +284,43 @@ impl AppState {
         }
     }
 
-    /// Brings an item to the captain. The message quotes the minion between marks that nobody may guess, which only the
-    /// engine can make, and it can't be asked for them yet.
-    fn discuss(&mut self, has_captain: bool, about: &str, tx: &mut Tx) {
-        if !has_captain {
+    /// Brings an item to the captain, who then holds it. What the minion wrote stands between marks that nobody may
+    /// guess, which the engine makes as it is sent.
+    fn discuss(
+        &mut self,
+        board: BoardId,
+        item: &InboxItem,
+        captain: Option<&CoordinatorThread>,
+        tx: &mut Tx,
+    ) {
+        let Some(captain) = captain.cloned() else {
             self.warn("This board has no captain yet.", tx);
-        } else if self.is_live() {
-            self.warn("This build can't bring an item to the captain yet.", tx);
-        } else {
-            self.say_withheld(format!("bring “{about}” to the captain"), tx);
-        }
+            return;
+        };
+        let would_have = format!("bring “{}” to the captain", item.display_summary());
+        let id = item.linked_card_id();
+        let card = id.and_then(|id| self.view()?.card(id).cloned());
+        let about = item.clone();
+        let send = move |desk: &Desk| {
+            let message = messages::discuss(&about, card.as_ref(), &desk.tools.fence());
+            let request = SendRequest {
+                message,
+                automated: false,
+            };
+            desk.tools.out.send_to_coordinator(&captain, &request)
+        };
+        let hold = InboxCommand::Hold {
+            board,
+            item: item.id.clone(),
+            held: true,
+        };
+        let sent = move |app: &mut Self, outcome: Sent<()>, tx: &mut Tx| {
+            if matches!(outcome, Sent::Done(())) && app.apply(hold, tx).is_some() {
+                app.settle_bridge();
+                app.focus_queue(tx);
+            }
+        };
+        self.act_outside(would_have, send, sent, tx);
     }
 
     /// Hides "Your Turn" for a card until its agent runs again.

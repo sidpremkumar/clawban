@@ -37,7 +37,7 @@ pub fn row_key(path: &str, at: usize) -> String {
 }
 
 impl Pull {
-    fn limit(&self, path: &str) -> usize {
+    pub fn limit(&self, path: &str) -> usize {
         self.limits.get(path).copied().unwrap_or(FIRST)
     }
 

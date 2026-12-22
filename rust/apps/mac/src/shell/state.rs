@@ -328,7 +328,7 @@ impl AppState {
         let board = view.board(self.selected?)?;
         Some(if shows_shipping_yard(&self.ui(), board) {
             Route::Yard
-        } else if board.review.is_some() {
+        } else if board.review.as_ref().is_some_and(|r| !r.shows_kanban) {
             Route::PrReview
         } else {
             Route::Board
