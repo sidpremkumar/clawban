@@ -1,0 +1,221 @@
+//! The app around the shell: the window, the menus, the menu bar item, and what macOS tells the app.
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clawban_store::lock::LockError;
+use rune::{
+    App, AppSpec, Key, KeyEvent, PointerButton, QuitReason, QuitResponse, Titlebar, Tx, WindowEvent,
+};
+
+use crate::args::Args;
+use crate::identity::Identity;
+use crate::platform::{activate, links, notify, opener, tray};
+use crate::screens;
+use crate::shell::command::Command;
+use crate::shell::state::{AppState, Build, Outside, Phase};
+use crate::shell::{popover, toolbar, views};
+use crate::startup::{Place, StartupError};
+use crate::update::{LabArgs, NoUpdates, Updates};
+
+const SIZE: (f32, f32) = (1280.0, 800.0);
+const MIN_SIZE: (f32, f32) = (900.0, 560.0);
+
+/// Starts the app, or hands over to the copy that already has the data folder.
+pub fn run(exe: PathBuf, args: Args, lab: LabArgs, home_override: Option<PathBuf>) -> ExitCode {
+    // Kept until the end: dropping it deletes the demo's boards.
+    let demo = args.demo.then(tempfile::tempdir);
+    let place = match &demo {
+        Some(Ok(folder)) => Place::demo(folder.path()),
+        Some(Err(why)) => {
+            eprintln!("can't make a folder for the demo: {why}");
+            return ExitCode::FAILURE;
+        }
+        None => match std::env::home_dir() {
+            Some(home) => Place::real(home_override, &home, args.live),
+            None => {
+                eprintln!("this user has no home folder");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
+    let place = match place {
+        Ok(place) => place,
+        Err(why) => {
+            eprintln!("{why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let found = place.open();
+    if let Err(StartupError::Lock(LockError::Held { pid, .. })) = &found
+        && let Some(pid) = pid
+        && activate::bring_forward(*pid)
+    {
+        eprintln!("Clawban already runs on this data folder (process {pid}); brought it forward");
+        return ExitCode::SUCCESS;
+    }
+    build(exe, lab, place, Phase::of(found)).run();
+    ExitCode::SUCCESS
+}
+
+fn build(exe: PathBuf, lab: LabArgs, place: Place, phase: Phase) -> App<AppState> {
+    let identity = Identity::of(&exe);
+    let title = match &identity {
+        Ok(identity) => identity.name.clone(),
+        Err(_) => "Clawban".to_owned(),
+    };
+    let app = shell(spec(title));
+    let handle = app.handle();
+    let ready = handle.clone();
+    let is_real = !place.is_demo() && !rune::is_headless();
+    if is_real {
+        let handle = handle.clone();
+        notify::on_click(move |tap| {
+            handle.open();
+            handle.update(move |app, tx| app.land(&tap, tx));
+        });
+    }
+    app.init(move || {
+        let updates = match &identity {
+            Ok(identity) if !rune::is_headless() => {
+                Updates::start(exe, identity, &lab, &handle, poll_updates)
+            }
+            _ => Err(NoUpdates::NotConfigured),
+        };
+        let outside = Outside {
+            has_handler: opener::has_handler,
+        };
+        let mut app = AppState::new(
+            place,
+            Phase::Importing,
+            Build { identity, updates },
+            outside,
+        );
+        if !rune::is_headless() {
+            app.handle = Some(handle);
+        }
+        app.enter(phase);
+        app
+    })
+    .on_ready(move |_| {
+        rune::handoff::signal_ready();
+        ready.update(started);
+        if is_real {
+            notify::ask_permission();
+        }
+    })
+}
+
+/// The window.
+pub fn spec(title: String) -> AppSpec<AppState> {
+    let mut spec = AppSpec::without_init(title, SIZE, views::window);
+    spec.min_size = Some(MIN_SIZE);
+    spec.scenes = screens::scenes().leak();
+    spec.on_key = Some(key);
+    spec.poll = Some(|app, now, tx| {
+        let is_changed = app.toasts.poll(now);
+        app.toasts.arm(tx);
+        is_changed
+    });
+    spec
+}
+
+/// The window and what it answers to, without what only a running app has: for tests too.
+pub fn shell(spec: AppSpec<AppState>) -> App<AppState> {
+    let (lights_x, lights_y) = toolbar::TRAFFIC_LIGHTS;
+    App::new(spec)
+        .titlebar(Titlebar::new(toolbar::HEIGHT).traffic_lights(lights_x, lights_y))
+        .tab_visits_controls(true)
+        .keep_running()
+        .on_reopen(|app, _, _| {
+            if let Some(handle) = &app.handle {
+                handle.open();
+            }
+            true
+        })
+        .on_open_url(open_url)
+        .on_window_event(mouse_buttons)
+        .on_quit_request_with_reason(may_quit)
+        .on_quit(quit)
+}
+
+/// The window is up: the menu bar item, the menus, and the link that started the app.
+fn started(app: &mut AppState, tx: &mut Tx) {
+    if let Some(handle) = &app.handle {
+        match tray::show(handle, popover::toggle) {
+            Ok(tray) => app.tray = Some(tray),
+            Err(why) => eprintln!("no menu bar item: {why}"),
+        }
+    }
+    tx.set_color_scheme(views::color_scheme(app));
+    app.settle(tx);
+    app.open_pending(tx);
+}
+
+fn open_url(app: &mut AppState, url: &str, tx: &mut Tx) {
+    if let Some(handle) = &app.handle {
+        handle.open();
+    }
+    match links::parse(url) {
+        Some(link) => app.run(Command::OpenLink(link), tx),
+        None => app.warn("Clawban doesn't know that link", tx),
+    }
+}
+
+/// Keys no control took.
+fn key(app: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    match ev.key {
+        Key::Command('v') if !ev.mods.shift && !ev.mods.alt => {
+            tx.read_clipboard(|app: &mut AppState, content, tx| {
+                app.paste(content.text(), tx);
+            });
+            true
+        }
+        // The menu has ⌘=, which is the same key without shift.
+        Key::Command('+') => {
+            app.run(Command::Zoom(crate::shell::command::ZoomStep::Bigger), tx);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// The mouse's own back and forward buttons.
+fn mouse_buttons(app: &mut AppState, event: &WindowEvent, tx: &mut Tx) -> bool {
+    let WindowEvent::PointerButton {
+        button,
+        pressed: true,
+        ..
+    } = event
+    else {
+        return false;
+    };
+    let command = match button {
+        PointerButton::Back => Command::Back,
+        PointerButton::Forward => Command::Forward,
+        _ => return false,
+    };
+    app.run(command, tx);
+    true
+}
+
+fn poll_updates(app: &mut AppState, tx: &mut Tx) {
+    if let Ok(updates) = &mut app.build.updates {
+        updates.poll(tx);
+    }
+}
+
+/// Nothing here can be lost: every change is saved as it is made. Screens with unsaved work answer `Defer` for
+/// `QuitReason::Update`.
+fn may_quit(_: &mut AppState, _: QuitReason, _: &mut Tx) -> QuitResponse {
+    QuitResponse::Quit
+}
+
+fn quit(app: &mut AppState, _: &mut Tx) {
+    if let Ok(updates) = &mut app.build.updates {
+        updates.quitting();
+    }
+    if let Phase::Ready(session) = &mut app.phase {
+        session.stop();
+    }
+}

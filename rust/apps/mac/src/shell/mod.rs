@@ -1,0 +1,27 @@
+//! The window around the screens: what is on show, the sidebar, the toolbar, history, dialogs and toasts.
+
+pub mod command;
+pub mod dialogs;
+mod dispatch;
+pub mod history;
+pub mod integrations;
+pub mod open;
+pub mod origin;
+pub mod paste;
+pub mod popover;
+pub mod route;
+pub mod scenes;
+#[allow(dead_code, reason = "S18's board keeps its place with these")]
+pub mod scroll;
+pub mod sidebar;
+pub mod state;
+pub mod states;
+pub mod toolbar;
+pub mod views;
+
+#[cfg(test)]
+mod goldens;
+#[cfg(test)]
+mod outside_tests;
+#[cfg(test)]
+mod tests;

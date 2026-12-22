@@ -1,6 +1,15 @@
-//! AppKit and Foundation calls Rune doesn't cover. One of the three modules where `unsafe` is allowed; every block needs a
-//! `// SAFETY:` comment.
+//! What macOS does for the app: AppKit and Foundation calls Rune doesn't cover, and the menu bar, the menu bar item, links
+//! and notifications. One of the three modules where `unsafe` is allowed; every block needs a `// SAFETY:` comment.
 #![allow(unsafe_code)]
+
+pub mod activate;
+pub mod links;
+pub mod menu;
+pub mod notify;
+pub mod opener;
+pub mod sounds;
+pub mod tray;
+pub mod zone;
 
 use objc2_foundation::{NSUserDefaults, ns_string};
 

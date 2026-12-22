@@ -1,0 +1,428 @@
+//! The window's state. Handlers change it through the methods here and in `dispatch.rs`; views only read it.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use clawban_domain::board::Board;
+use clawban_domain::board::link::DeepLink;
+use clawban_domain::ids::{BoardId, CardId};
+use clawban_domain::time::Timestamp;
+use clawban_engine::command::Command as EngineCommand;
+use clawban_engine::command::Outcome;
+use clawban_engine::engine::Engine;
+use clawban_engine::events::{Change, Event};
+use clawban_engine::query::{Seen, View, shows_shipping_yard};
+use clawban_integrations::http::status::ServiceStatus;
+use clawban_kit::theme::{
+    self, Appearance, AppearanceMode, CLASSIC_ID, Palette, Theme, ThemeDefinition,
+};
+use clawban_kit::tokens::{Tokens, Zoom};
+use clawban_kit::ui::{Toast, ToastCenter, ToastTone};
+use clawban_store::settings::ui_state::{PanelTab, UiState};
+use clawban_store::settings::{self, SYNC_THEME, Settings};
+use rune::{AppHandle, TextEdit, Tray, Tx};
+
+use super::dialogs::Dialog;
+use super::history::{CaptainSpot, NavStack, Place};
+use super::origin::{Landing, Spotlight};
+use super::popover::QuickAdd;
+use super::route::{Over, Route, Sheet};
+use super::sidebar::SidebarState;
+use crate::identity::{Identity, IdentityError};
+use crate::platform::menu;
+use crate::screens::{self, ScreenStates};
+use crate::startup::{self, Session, StartupError};
+use crate::update::{NoUpdates, Updates};
+
+/// How far the app has come.
+pub enum Phase {
+    /// There are no boards yet, and nothing was made. Holds the folder until there are.
+    FirstLaunch {
+        locked: Option<clawban_store::lock::LockedRoot>,
+        /// Why the last import didn't work.
+        refused: Option<String>,
+    },
+    Importing,
+    Failed(StartupError),
+    Ready(Box<Session>),
+}
+
+/// Which build this is and what keeps it up to date.
+pub struct Build {
+    pub identity: Result<Identity, IdentityError>,
+    pub updates: Result<Updates, NoUpdates>,
+}
+
+/// What the shell asks of the Mac itself, beside the engine's ports.
+#[derive(Clone, Copy)]
+pub struct Outside {
+    /// Whether an app takes a link like this one.
+    pub has_handler: fn(&str) -> bool,
+}
+
+/// What the theme was made from.
+#[derive(PartialEq)]
+struct Look {
+    theme: String,
+    mode: settings::AppearanceMode,
+    zoom: f64,
+    system_dark: bool,
+}
+
+pub struct AppState {
+    pub phase: Phase,
+    pub place: startup::Place,
+    pub outside: Outside,
+    pub build: Build,
+
+    pub selected: Option<BoardId>,
+    pub card: Option<CardId>,
+    pub over: Over,
+    pub sheet: Option<Sheet>,
+    pub sidebar_shown: bool,
+    pub sidebar: SidebarState,
+    pub quick_add: QuickAdd,
+    pub dialog: Option<Dialog>,
+    /// What is typed into the dialog that names a section.
+    pub section_name: TextEdit,
+    pub toasts: ToastCenter,
+    pub history: NavStack,
+    pub landing: Option<Landing>,
+    pub spotlight: Option<Spotlight>,
+    #[allow(dead_code, reason = "the first screen with state of its own reads it")]
+    pub screens: ScreenStates,
+    pub integrations: Vec<ServiceStatus>,
+
+    /// A link that came before there were boards.
+    pub pending: Option<DeepLink>,
+    /// `None` in tests that have no app.
+    pub handle: Option<AppHandle<Self>>,
+    pub tray: Option<Tray>,
+    menu: Vec<menu::Entry>,
+    /// Agents that are being opened in their own app, which can take a moment.
+    pub(super) opening: HashSet<CardId>,
+    look: RefCell<Option<(Look, Rc<Theme>)>>,
+    /// As the last frame found the Mac.
+    system_dark: Cell<bool>,
+}
+
+impl AppState {
+    pub fn new(place: startup::Place, phase: Phase, build: Build, outside: Outside) -> Self {
+        let mut state = Self {
+            phase: Phase::Importing,
+            place,
+            outside,
+            build,
+            selected: None,
+            card: None,
+            over: Over::default(),
+            sheet: None,
+            sidebar_shown: true,
+            sidebar: SidebarState::default(),
+            quick_add: QuickAdd::default(),
+            dialog: None,
+            section_name: TextEdit::new(""),
+            toasts: ToastCenter::default(),
+            history: NavStack::default(),
+            landing: None,
+            spotlight: None,
+            screens: ScreenStates::new(),
+            integrations: Vec::new(),
+            pending: None,
+            handle: None,
+            tray: None,
+            menu: Vec::new(),
+            opening: HashSet::new(),
+            look: RefCell::new(None),
+            system_dark: Cell::new(false),
+        };
+        state.enter(phase);
+        state
+    }
+
+    /// Shows what the app has come to. With boards, the first one.
+    pub fn enter(&mut self, phase: Phase) {
+        self.phase = phase;
+        let Phase::Ready(session) = &mut self.phase else {
+            return;
+        };
+        if let Some(why) = session.not_live.take() {
+            self.dialog = Some(Dialog::NotLive(why));
+        }
+        self.selected = session.engine.view().boards().first().map(|b| b.id);
+        let shown = self.selected;
+        self.quietly(clawban_engine::command::UiCommand::CloseOtherYards { shown });
+        self.refresh_integrations();
+        self.history.visit(self.here());
+        self.listen();
+    }
+
+    /// Hears the engine's changes from here on.
+    fn listen(&self) {
+        let (Some(engine), Some(handle)) = (self.engine(), self.handle.clone()) else {
+            return;
+        };
+        let events = engine.subscribe();
+        // The thread ends with the engine. Without it nothing on show would move, so it has to start.
+        let started = std::thread::Builder::new()
+            .name("clawban-changes".to_owned())
+            .spawn(move || {
+                for event in events {
+                    if let Event::Change(change) = event {
+                        handle.update(move |app, tx| app.changed(&change, tx));
+                    }
+                }
+            });
+        if let Err(why) = started {
+            eprintln!("can't follow the boards' changes: {why}");
+        }
+    }
+
+    pub fn engine(&self) -> Option<&Engine> {
+        match &self.phase {
+            Phase::Ready(session) => Some(&session.engine),
+            _ => None,
+        }
+    }
+
+    pub fn view(&self) -> Option<Arc<View>> {
+        self.engine().map(Engine::view)
+    }
+
+    pub fn settings(&self) -> Arc<Settings> {
+        self.engine().map(Engine::settings).unwrap_or_default()
+    }
+
+    pub fn ui(&self) -> Arc<UiState> {
+        self.engine().map(Engine::ui_state).unwrap_or_default()
+    }
+
+    pub fn now(&self) -> Timestamp {
+        Timestamp::from(self.place.clock.now())
+    }
+
+    pub fn seen(&self) -> Seen<'static> {
+        Seen::at(self.now())
+    }
+
+    /// How many cards wait on the user, on every board.
+    pub fn waiting(&self) -> usize {
+        let view = self.view();
+        view.map_or(0, |view| view.waiting_count(self.seen()).total())
+    }
+
+    /// Changes something and settles what follows from it. A refusal is told to the user.
+    pub fn apply(&mut self, command: impl Into<EngineCommand>, tx: &mut Tx) -> Option<Outcome> {
+        let outcome = self.change(command, tx);
+        self.settle(tx);
+        outcome
+    }
+
+    /// One step of several: [`Self::settle`] comes after the last.
+    pub(super) fn change(
+        &mut self,
+        command: impl Into<EngineCommand>,
+        tx: &mut Tx,
+    ) -> Option<Outcome> {
+        match self.engine()?.apply(command) {
+            Ok(outcome) => Some(outcome),
+            Err(why) => {
+                self.warn(why.to_string(), tx);
+                None
+            }
+        }
+    }
+
+    /// Changes view state that nothing is lost with when it is refused.
+    pub(super) fn quietly(&self, command: impl Into<EngineCommand>) {
+        if let Some(engine) = self.engine() {
+            let _ = engine.apply(command);
+        }
+    }
+
+    pub fn warn(&mut self, what: impl Into<String>, tx: &mut Tx) {
+        let toast = Toast::new(ToastTone::Warning, what);
+        self.show_toast(toast, tx);
+    }
+
+    pub fn show_toast(&mut self, toast: Toast, tx: &mut Tx) {
+        self.toasts.show(toast, tx.clock());
+        self.toasts.arm(tx);
+    }
+
+    /// The engine's data changed.
+    pub fn changed(&mut self, change: &Change, tx: &mut Tx) {
+        for screen in &screens::ALL {
+            (screen.on_change)(self, change, tx);
+        }
+        if *change == Change::SettingsChanged {
+            self.refresh_integrations();
+        }
+        self.settle(tx);
+    }
+
+    /// Lets go of what is gone, remembers the place, and brings the menus and the menu bar item up to date.
+    pub fn settle(&mut self, tx: &mut Tx) {
+        let Some(view) = self.view() else {
+            self.refresh_menu();
+            return;
+        };
+        if self.selected.is_none_or(|id| view.board(id).is_none()) {
+            self.selected = view.boards().first().map(|b| b.id);
+            self.card = None;
+        }
+        if self.card.is_some_and(|id| view.card(id).is_none()) {
+            self.card = None;
+        }
+        let board = self.selected;
+        if self.over != Over::Nothing || self.landing.as_ref().map(|l| l.origin.board_id) != board {
+            self.landing = None;
+        }
+        self.spotlight = self.spotlight.filter(|s| Some(s.board) == board);
+        self.history.visit(self.here());
+        let waiting = self.waiting();
+        if let Some(tray) = &self.tray {
+            crate::platform::tray::say(tray, waiting);
+        }
+        self.refresh_menu();
+        self.toasts.arm(tx);
+    }
+
+    fn refresh_menu(&mut self) {
+        let menu = menu::entries(self);
+        if menu == self.menu {
+            return;
+        }
+        if let Some(handle) = &self.handle
+            && let Err(why) = handle.set_menu(menu::items(&menu))
+        {
+            eprintln!("can't change the menus: {why}");
+        }
+        self.menu = menu;
+    }
+
+    /// Where the user is.
+    pub fn here(&self) -> Place {
+        let ui = self.ui();
+        Place {
+            board: self.selected,
+            card: self.card,
+            captain: self.selected.map(|board| CaptainSpot::on(&ui, board)),
+            bridge: self.over == Over::Bridge,
+        }
+    }
+
+    /// The screen beside the sidebar; `None` without a board to show.
+    pub fn main_route(&self) -> Option<Route> {
+        match self.over {
+            Over::Bridge => return Some(Route::Bridge),
+            Over::PullRequests => return Some(Route::Prs),
+            Over::Diagnostics => return Some(Route::Diagnostics),
+            Over::Nothing => {}
+        }
+        let view = self.view()?;
+        let board = view.board(self.selected?)?;
+        Some(if shows_shipping_yard(&self.ui(), board) {
+            Route::Yard
+        } else if board.review.is_some() {
+            Route::PrReview
+        } else {
+            Route::Board
+        })
+    }
+
+    /// The panel at the board's edge, if one is open. A card covers the captain's.
+    pub fn panel_route(&self) -> Option<Route> {
+        if !matches!(self.main_route()?, Route::Board | Route::PrReview) {
+            return None;
+        }
+        if self.card.is_some() {
+            return Some(Route::Card);
+        }
+        let ui = self.ui();
+        let panel = ui.boards.captain_panels.get(&self.selected?)?;
+        // An agent's own chat stands in the captain's place, whichever mission is picked.
+        let is_mission = panel.mission.is_some() && panel.agent_card.is_none();
+        panel.open.then_some(match panel.tab {
+            PanelTab::Chat | PanelTab::Minion if is_mission => Route::Missions,
+            PanelTab::Chat | PanelTab::Minion => Route::Captain,
+            PanelTab::Inbox => Route::Inbox,
+            PanelTab::Canvas => Route::Canvases,
+        })
+    }
+
+    /// The board on show, by itself.
+    pub fn board<'v>(&self, view: &'v View) -> Option<&'v Board> {
+        view.board(self.selected?)
+    }
+
+    /// The colours and sizes everything is drawn with.
+    pub fn theme(&self) -> Rc<Theme> {
+        let settings = self.settings();
+        let look = Look {
+            theme: settings.appearance.theme.clone(),
+            mode: settings.appearance.mode,
+            zoom: self.ui().effective_zoom(),
+            system_dark: self.system_dark.get(),
+        };
+        let mut kept = self.look.borrow_mut();
+        if let Some((from, theme)) = &*kept
+            && *from == look
+        {
+            return theme.clone();
+        }
+        let theme = Rc::new(theme_of(&look));
+        *kept = Some((look, theme.clone()));
+        theme
+    }
+
+    /// Told by the window's view, which is the first to know.
+    pub fn note_system_dark(&self, dark: bool) {
+        self.system_dark.set(dark);
+    }
+}
+
+/// The theme the user chose. One that follows T3 Code, or is gone, is T3 Code's own.
+pub fn definition(id: &str) -> ThemeDefinition {
+    let id = if id == SYNC_THEME {
+        theme::DEFAULT_ID
+    } else {
+        id
+    };
+    ThemeDefinition::find(id)
+        .or_else(|| ThemeDefinition::find(theme::DEFAULT_ID))
+        .unwrap_or_else(|| {
+            let mut all = ThemeDefinition::built_in();
+            all.swap_remove(0)
+        })
+}
+
+/// Whether a theme has colours for light and dark. Classic is dark only.
+pub fn has_both_appearances(id: &str) -> bool {
+    let theme = definition(id);
+    id != CLASSIC_ID && theme.supports(Appearance::Light) && theme.supports(Appearance::Dark)
+}
+
+/// Light or dark, going by the user's choice and the Mac's.
+pub fn appearance(mode: settings::AppearanceMode, system_dark: bool) -> Appearance {
+    let mode = match mode {
+        settings::AppearanceMode::Light => AppearanceMode::Light,
+        settings::AppearanceMode::Dark => AppearanceMode::Dark,
+        settings::AppearanceMode::System => AppearanceMode::System,
+    };
+    mode.resolve(system_dark)
+}
+
+fn theme_of(look: &Look) -> Theme {
+    let preferred = appearance(look.mode, look.system_dark);
+    #[expect(clippy::cast_possible_truncation, reason = "between 0.7 and 1.8")]
+    let zoom = Zoom::new(look.zoom as f32);
+    let palette = if look.theme == CLASSIC_ID {
+        Palette::CLASSIC
+    } else {
+        definition(&look.theme).palette(preferred)
+    };
+    Theme::new(palette, Tokens::MAC.zoomed(zoom))
+}

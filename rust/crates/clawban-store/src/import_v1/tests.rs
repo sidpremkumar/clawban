@@ -85,7 +85,8 @@ fn sha(path: &Path) -> String {
 fn a_v0_1_147_store_imports_as_t3_with_nothing_lost() {
     let setup = setup(&fixture("v0.1.147-store.json"));
     let locked = setup.locked();
-    let Imported { workspace, report } = import(&locked, &setup.source(), NOW, SEED).unwrap();
+    let Imported { workspace, report } =
+        import(&locked, &setup.source(), NOW, SEED, Origin::Own).unwrap();
     assert_eq!(report.dropped(), 0, "{report}");
     assert!(report.notes.filled.is_empty() && report.unknown_kept.is_empty());
 
@@ -139,7 +140,8 @@ fn an_edited_t3_store_stays_free_of_rex_and_the_old_file_stays_as_it_was() {
     let old = fixture("v0.1.147-store.json");
     let setup = setup(&old);
     let locked = setup.locked();
-    let Imported { mut workspace, .. } = import(&locked, &setup.source(), NOW, SEED).unwrap();
+    let Imported { mut workspace, .. } =
+        import(&locked, &setup.source(), NOW, SEED, Origin::Own).unwrap();
     let id = workspace.cards.iter().next().unwrap().id;
     workspace
         .cards
@@ -179,7 +181,8 @@ fn an_edited_t3_store_stays_free_of_rex_and_the_old_file_stays_as_it_was() {
 fn rex_fields_survive_import_save_and_load() {
     let setup = setup(&fixture("migrate/1-before.json"));
     let locked = setup.locked();
-    let Imported { workspace, report } = import(&locked, &setup.source(), NOW, SEED).unwrap();
+    let Imported { workspace, report } =
+        import(&locked, &setup.source(), NOW, SEED, Origin::Own).unwrap();
     assert_eq!(report.dropped(), 0, "{report}");
     let context = Context::new(NOW, SEED);
     let loaded = file::load(locked.root(), context).unwrap().unwrap();
@@ -357,7 +360,7 @@ fn an_import_writes_nothing_into_the_shipped_apps_folder() {
     assert_eq!(listing(&setup.shipped()), before);
 
     let locked = setup.locked();
-    let imported = import(&locked, &setup.source(), NOW, SEED).unwrap();
+    let imported = import(&locked, &setup.source(), NOW, SEED, Origin::Own).unwrap();
     assert_eq!(imported.report, planned.report);
     assert_eq!(imported.workspace, planned.workspace);
     assert_eq!(listing(&setup.shipped()), before);
@@ -401,9 +404,9 @@ fn an_import_writes_nothing_into_the_shipped_apps_folder() {
 fn an_import_runs_once() {
     let setup = setup(&fixture("v0.1.147-store.json"));
     let locked = setup.locked();
-    import(&locked, &setup.source(), NOW, SEED).unwrap();
+    import(&locked, &setup.source(), NOW, SEED, Origin::Own).unwrap();
     let first = std::fs::read(locked.root().workspace()).unwrap();
-    let again = import(&locked, &setup.source(), NOW, SEED).unwrap_err();
+    let again = import(&locked, &setup.source(), NOW, SEED, Origin::Own).unwrap_err();
     assert!(matches!(again, ImportError::AlreadyThere));
     assert_eq!(std::fs::read(locked.root().workspace()).unwrap(), first);
 }
@@ -420,9 +423,16 @@ fn a_file_that_is_no_v1_store_says_why() {
 
     let setup = setup(b"{ cut off");
     let locked = setup.locked();
-    let broken = import(&locked, &setup.source(), NOW, SEED).unwrap_err();
+    let broken = import(&locked, &setup.source(), NOW, SEED, Origin::Own).unwrap_err();
     assert!(matches!(broken, ImportError::Unreadable(_)));
-    let missing = import(&locked, &setup.shipped().join("no.json"), NOW, SEED).unwrap_err();
+    let missing = import(
+        &locked,
+        &setup.shipped().join("no.json"),
+        NOW,
+        SEED,
+        Origin::Own,
+    )
+    .unwrap_err();
     assert!(matches!(missing, ImportError::NoSource));
     assert!(!locked.root().workspace().exists());
 }
@@ -435,7 +445,7 @@ fn a_link_in_the_new_folder_does_not_lead_the_copy_elsewhere() {
     let elsewhere = setup.shipped().join("canvases");
     std::os::unix::fs::symlink(&elsewhere, locked.root().path().join("canvases")).unwrap();
     let before = listing(&setup.shipped());
-    let error = import(&locked, &setup.source(), NOW, SEED).unwrap_err();
+    let error = import(&locked, &setup.source(), NOW, SEED, Origin::Own).unwrap_err();
     assert!(matches!(error, ImportError::Write(_)), "{error}");
     assert_eq!(listing(&setup.shipped()), before);
 }
@@ -454,10 +464,23 @@ fn ids_are_matched_in_either_case() {
 fn the_demo_boards_import_with_nothing_dropped() {
     let setup = setup(&fixture("demo-store.json"));
     let locked = setup.locked();
-    let Imported { workspace, report } = import(&locked, &setup.source(), NOW, SEED).unwrap();
+    let Imported { workspace, report } =
+        import(&locked, &setup.source(), NOW, SEED, Origin::Own).unwrap();
     assert!(report.notes == Notes::default(), "{report}");
     for (_, Count { found, imported }) in report.counts() {
         assert_eq!(found, imported, "{report}");
     }
     assert!(!workspace.boards.is_empty() && !workspace.cards.is_empty());
+}
+
+#[test]
+fn an_import_records_whether_the_boards_are_real() {
+    for origin in [Origin::Own, Origin::ImportedFromReal] {
+        let setup = setup(&fixture("demo-store.json"));
+        let locked = setup.locked();
+        let imported = import(&locked, &setup.source(), NOW, SEED, origin).unwrap();
+        assert_eq!(imported.workspace.origin, origin);
+        let saved = file::load(locked.root(), Context::new(NOW, SEED)).unwrap();
+        assert_eq!(saved.unwrap().workspace.origin, origin);
+    }
 }

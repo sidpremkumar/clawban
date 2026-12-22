@@ -25,6 +25,26 @@ fn get(address: SocketAddr, target: &str) -> String {
     page
 }
 
+/// Sends a redirect without waiting for the page.
+fn send_redirect(address: SocketAddr) -> TcpStream {
+    let mut stream = TcpStream::connect(address).unwrap();
+    // Only runs out if the listener is never closed.
+    let limit = Some(Duration::from_secs(10));
+    stream.set_read_timeout(limit).unwrap();
+    write!(stream, "GET /callback?code=abc&state=xyz HTTP/1.1\r\n\r\n").unwrap();
+    stream
+}
+
+/// Asserts that the listener `queued` was waiting at has closed, without a word to it. Connecting again can't tell: the
+/// system may have given the port to another test by then.
+fn assert_hung_up(mut queued: TcpStream) {
+    let mut page = Vec::new();
+    if let Err(error) = queued.read_to_end(&mut page) {
+        assert_eq!(error.kind(), ErrorKind::ConnectionReset);
+    }
+    assert!(page.is_empty(), "{}", String::from_utf8_lossy(&page));
+}
+
 // testLoopbackReceiverReadsTheRedirect
 #[test]
 fn it_reads_the_redirect_on_a_port_of_this_machine_only() {
@@ -63,24 +83,30 @@ fn a_wrong_state_is_rejected() {
 
 #[test]
 fn a_second_request_is_refused() {
-    let (address, waiting) = listen();
-    get(address, "/callback?code=abc&state=xyz");
-    assert!(waiting.join().unwrap().is_ok());
-    assert!(TcpStream::connect(address).is_err());
+    let listener = Loopback::bind().unwrap();
+    let address = listener.address();
+    let _first = send_redirect(address);
+    // These fill the places there are, so the second request is still queued at the listener when the first decides.
+    let _idle: Vec<_> = (1..MAX_CONNECTIONS)
+        .map(|_| TcpStream::connect(address).unwrap())
+        .collect();
+    let second = send_redirect(address);
+    let state = Redacted::new("xyz".to_owned());
+    let code = listener.wait(&state, &*TestClock::still(), PATIENCE);
+    assert_eq!(code.unwrap().expose(), "abc");
+    assert_hung_up(second);
 }
 
 #[test]
 fn a_redirect_after_the_timeout_is_refused() {
     let listener = Loopback::bind().unwrap();
-    let address = listener.address();
     // Already there when time runs out, and still too late.
-    let mut early = TcpStream::connect(address).unwrap();
-    write!(early, "GET /callback?code=abc&state=xyz HTTP/1.1\r\n\r\n").unwrap();
+    let early = send_redirect(listener.address());
     let state = Redacted::new("xyz".to_owned());
     let clock = TestClock::stepping(PATIENCE);
     let late = listener.wait(&state, &*clock, PATIENCE);
     assert_eq!(late, Err(OAuthError::TimedOut));
-    assert!(TcpStream::connect(address).is_err());
+    assert_hung_up(early);
 }
 
 #[test]

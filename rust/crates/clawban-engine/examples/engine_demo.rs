@@ -218,7 +218,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     let demo_store = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../clawban-store/tests/fixtures/demo-store.json");
     let locked = LockedRoot::acquire(root.clone())?;
-    import_v1::import(&locked, &demo_store, NOW, Seed::fixed([1; 16]))?;
+    import_v1::import(
+        &locked,
+        &demo_store,
+        NOW,
+        Seed::fixed([1; 16]),
+        clawban_store::workspace::Origin::Own,
+    )?;
     drop(locked);
 
     let fakes = Fakes::at(NOW);
