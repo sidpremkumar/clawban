@@ -28,7 +28,7 @@ impl Ask<'_> {
             }
         };
         if let Some(why) = minion {
-            said += &format!(" Minion didn't start: {why}");
+            said += &format!(" Minion didn't start: {}.", self.why(&why));
         }
         Ok(said)
     }
@@ -89,7 +89,7 @@ fn clear(board: &Board, ask: &Ask<'_>) -> Result<Answer<BoardInfo>, ToolError> {
         Some(Ok(outbound::Answer::DryRun)) => {
             said += " This is a dry run, so its pane wasn't let go of.";
         }
-        Some(Err(why)) => said += &format!(" Its pane couldn't be let go of: {why}."),
+        Some(Err(why)) => said += &format!(" Its pane couldn't be let go of: {}.", ask.why(&why)),
         Some(Ok(outbound::Answer::Done(()))) | None => {}
     }
     let link = DeepLink::Board(board.id).markdown();

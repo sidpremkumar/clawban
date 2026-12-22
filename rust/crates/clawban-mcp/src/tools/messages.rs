@@ -54,6 +54,7 @@ type Sent = outbound::Answer<()>;
 
 /// Sends it to a thread in T3, and says when the agent gets it.
 fn send_in_t3(
+    ask: &Ask<'_>,
     desk: &Desk,
     agent: &CardAgent,
     message: &str,
@@ -73,7 +74,7 @@ fn send_in_t3(
     };
     let queue = || {
         let sent = desk.tools.out.send(agent, &automated(message));
-        sent.map_err(|why| unsent(reason(&why)))
+        sent.map_err(|why| unsent(ask.why(&why)))
     };
     match deliver {
         Deliver::Queue => Ok((queue()?, String::new())),
@@ -85,7 +86,8 @@ fn send_in_t3(
             Err(OutboundError::Held(why)) => Err(unsent(reason(&why))),
             Err(why) => {
                 let how = format!(
-                    " Couldn't send it right away ({why}), so it is queued behind the agent's current turn."
+                    " Couldn't send it right away ({}), so it is queued behind the agent's current turn.",
+                    ask.why(&why)
                 );
                 Ok((queue()?, how))
             }
@@ -99,11 +101,12 @@ fn send_in_t3(
                 if !matches!(why, ServerError::NotSent(_)) =>
             {
                 let how = format!(
-                    " Sent, but couldn't stop the agent's current turn ({why}), so it is queued behind it."
+                    " Sent, but couldn't stop the agent's current turn ({}), so it is queued behind it.",
+                    ask.why(&why)
                 );
                 Ok((outbound::Answer::Done(()), how))
             }
-            Err(why) => Err(unsent(reason(&why))),
+            Err(why) => Err(unsent(ask.why(&why))),
         },
     }
 }
@@ -179,7 +182,7 @@ impl Tool for SendToAgent {
                 return Err(Refusal::WaitsInRex(title.clone(), link).into());
             }
             let sent = desk.tools.out.send(agent, &automated(message));
-            let sent = sent.map_err(|why| Refusal::NotSentToPane(thread.clone(), reason(&why)));
+            let sent = sent.map_err(|why| Refusal::NotSentToPane(thread.clone(), ask.why(&why)));
             (
                 sent?,
                 format!("Sent to the Rex agent on \"{title}\" ({thread})."),
@@ -195,7 +198,7 @@ impl Tool for SendToAgent {
                 // It may have tripped while T3 was asked.
                 ask.refuse_paused(card)?;
             }
-            let (sent, how) = send_in_t3(&desk, agent, message, deliver)?;
+            let (sent, how) = send_in_t3(ask, &desk, agent, message, deliver)?;
             (
                 sent,
                 format!("Sent to the agent on \"{title}\" (thread {thread}).{how}"),
@@ -320,7 +323,7 @@ impl Ask<'_> {
         let read = lookups.t3_conversation(&agent.thread_id, count);
         let (now, messages) = read.map_err(|why| Refusal::Unread {
             thread: agent.thread_id.clone(),
-            why: reason(&why),
+            why: self.why(&why),
         })?;
         let requests = lookups.requests(&agent.thread_id).unwrap_or_default();
         // T3's "waiting" alone is an agent that watches its pull request or a background task, and takes messages.
@@ -383,12 +386,12 @@ impl Ask<'_> {
         let seen = self.desk()?.tools.eyes.look(agent);
         let seen = seen.map_err(|why| Refusal::UnreadPane {
             thread: agent.thread_id.clone(),
-            why: reason(&why),
+            why: self.why(&why),
         })?;
         let lookups = &self.engine.ports().lookups;
         let pane = agent.rex.as_ref();
         let text = pane.map(|pane| lookups.rex_text(&pane.session_id, &pane.block_id));
-        let text = text.transpose().map_err(|why| reason(&why));
+        let text = text.transpose().map_err(|why| self.why(&why));
         Ok(says_in_rex(card, agent, &seen.snapshot, text))
     }
 }
@@ -586,7 +589,7 @@ impl Tool for AnswerAgent {
         let desk = ask.desk()?;
         let response = Response::Answers(answers.clone());
         let sent = desk.tools.out.answer(thread, request, &response);
-        let sent = sent.map_err(|why| Refusal::NotAnswered(reason(&why)))?;
+        let sent = sent.map_err(|why| Refusal::NotAnswered(ask.why(&why)))?;
         let summary: Vec<_> = asked
             .questions
             .iter()

@@ -2,6 +2,7 @@ mod agents;
 mod canvases;
 mod cards;
 mod config;
+mod failures;
 mod grafana;
 mod icon;
 mod import;

@@ -27,6 +27,7 @@ mod status;
 mod talk;
 mod watch;
 mod window;
+mod words;
 
 use std::sync::Arc;
 

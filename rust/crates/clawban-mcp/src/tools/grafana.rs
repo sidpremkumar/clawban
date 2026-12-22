@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::lookup::given;
 use super::outside::Nothing;
 use super::refusal::Refusal;
-use super::{Answer, Ask, Tool, ToolError, reason};
+use super::{Answer, Ask, Tool, ToolError};
 
 /// How many rows of an answer are shown.
 const ROWS: usize = 5;
@@ -135,7 +135,7 @@ impl Ask<'_> {
                             .to_owned(),
                     ];
                 }
-                Err(why) => warnings.push(format!("Query \"{name}\" failed: {}.", reason(&why))),
+                Err(why) => warnings.push(format!("Query \"{name}\" failed: {}.", self.why(&why))),
             }
         }
         warnings

@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::lookup::given;
 use super::messages::{automated, cut};
 use super::refusal::Refusal;
-use super::{Answer, Ask, Tool, ToolError, dry_run, needed, reason};
+use super::{Answer, Ask, Tool, ToolError, dry_run, needed};
 use crate::auth;
 use crate::authz::Who;
 
@@ -44,7 +44,7 @@ impl Ask<'_> {
     ) -> Result<outbound::Answer<()>, String> {
         let desk = self.desk().map_err(|why| why.to_string())?;
         let sent = desk.tools.out.send_to_coordinator(to, &automated(message));
-        sent.map_err(|why| reason(&why))
+        sent.map_err(|why| self.why(&why))
     }
 
     fn post(
@@ -453,7 +453,7 @@ impl Tool for AskBoardMate {
             // Without it an old message could pass for the answer.
             let lookups = &ask.engine.ports().lookups;
             let read = lookups.t3_conversation(thread, LOOKED_AT);
-            let (_, messages) = read.map_err(|why| unreached(reason(&why)))?;
+            let (_, messages) = read.map_err(|why| unreached(ask.why(&why)))?;
             let theirs = messages.iter().filter(|m| m.by_agent);
             theirs.map(key).collect()
         } else {

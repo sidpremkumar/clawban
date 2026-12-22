@@ -201,10 +201,12 @@ impl Router {
             Err(why) => Err((*why).into()),
         };
         let is_error = result.is_err();
-        let text = result.unwrap_or_else(|why| why.to_string());
         let text = match &fence {
-            Ok(fence) => fencing::explained(text, fence),
-            Err(_) => text,
+            Ok(fence) => {
+                let said = result.unwrap_or_else(|why| why.said(fence));
+                fencing::explained(said, fence)
+            }
+            Err(_) => result.unwrap_or_else(|why| why.to_string()),
         };
         Reply { text, is_error }
     }

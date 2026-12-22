@@ -135,6 +135,10 @@ A new field that holds text is named in `src/fencing.rs`. `tools::tests::outside
 outside in all it can answer with, and fails for a tool it has no row for and for a field that is neither marked nor in
 its list of those that needn't be.
 
+An error's words are marked when a server or another program said them, and not when Clawban did, since those say what to
+do. `src/tools/words.rs` knows which is which, and `ask.why(&error)` puts one into a sentence. `tools::tests::failures`
+has what is outside fail for each of them.
+
 ## Without `--live`
 
 A tool that would start or message somebody goes through the engine's gate. In a dry run nobody is started or messaged,

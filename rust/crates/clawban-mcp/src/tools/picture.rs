@@ -151,7 +151,7 @@ impl Tool for DrawCanvas {
         let file = ask.picture_file(args.path.as_deref(), canvas)?;
 
         let drawn = ask.engine.ports().canvases.png(&picture);
-        let drawn = drawn.map_err(|why| Refusal::CanvasNotDrawn(reason(&why)))?;
+        let drawn = drawn.map_err(|why| Refusal::CanvasNotDrawn(ask.quote(&reason(&why))))?;
         let written = if given(args.path.as_deref()).is_some() {
             private_files::write_in_shared_folder(&file, &drawn.png)
         } else {

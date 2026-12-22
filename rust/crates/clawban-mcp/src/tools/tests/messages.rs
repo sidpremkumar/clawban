@@ -10,6 +10,7 @@ use clawban_engine::for_mcp::{
 use clawban_engine::outbound::ThreadError;
 use clawban_engine::ports::fakes::{FakeLookups, Quiet};
 
+use super::outside::split;
 use super::*;
 use crate::testing::{in_rex, thread};
 use crate::tools::messages::says_in_rex;
@@ -232,10 +233,10 @@ fn an_agents_thread_is_read_from_its_end() {
         "clawban_read_agent",
         json!({"card": "build it"}),
     );
-    assert_eq!(
-        said,
-        "Couldn't read thread t3-card: T3 Code isn't running. Is T3 Code running?"
-    );
+    let (own, theirs) = split(&said);
+    let expected = "\nCouldn't read thread t3-card: . Is T3 Code running?";
+    assert_eq!(own, expected);
+    assert_eq!(theirs, ["T3 Code isn't running"]);
 }
 
 #[test]

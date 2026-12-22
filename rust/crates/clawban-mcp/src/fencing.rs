@@ -65,8 +65,6 @@ fn is_prose(key: &str, parent: Option<&str>, text: &str) -> bool {
         "summary" => parent.is_some_and(|p| PROSE_SUMMARIES.contains(&p)),
         "label" => parent == Some("options"),
         "title" => matches!(parent, Some("other_requests" | "pull")),
-        // Under the question's id.
-        _ if parent == Some("answers") => true,
         _ => PROSE.contains(&key),
     }
 }
@@ -80,7 +78,8 @@ fn fence_in(value: &mut Value, parent: Option<&str>, fence: &Fence) {
                     Value::String(text) if is_prose(key, parent, text) => {
                         *text = fence.block(text);
                     }
-                    child if PROSE_LISTS.contains(&key.as_str()) => {
+                    // An answer stands under its question's id, as one text or as several.
+                    child if PROSE_LISTS.contains(&key.as_str()) || parent == Some("answers") => {
                         fence_all(child, key, fence);
                     }
                     child => fence_in(child, Some(key), fence),
@@ -172,6 +171,7 @@ mod tests {
             "stages": [{"proof": "missing"}, {"proof": "p"}],
             "review": {"findings": ["", "x", {"text": "y"}]},
             "rows": [["cell", ""], [1, null]],
+            "answers": {"one": "a", "several": ["a", "b"]},
         });
         let expected = json!({
             "id": "1", "title": "Keep", "url": "u", "status": "failed", "notes": block("n"), "description": "",
@@ -184,6 +184,7 @@ mod tests {
             "stages": [{"proof": "missing"}, {"proof": block("p")}],
             "review": {"findings": ["", block("x"), {"text": block("y")}]},
             "rows": [[block("cell"), ""], [1, null]],
+            "answers": {"one": block("a"), "several": [block("a"), block("b")]},
         });
         assert_eq!(fenced(data, None), expected);
     }

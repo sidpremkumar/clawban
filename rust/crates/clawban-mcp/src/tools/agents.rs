@@ -115,7 +115,7 @@ fn not_started(why: StartError, card: &Card, runtime: RuntimeKind, ask: &Ask<'_>
         },
         StartError::Refused(why) => Refusal::Start(why),
         StartError::NowhereToWork => Refusal::CardWithoutProject(title),
-        StartError::Outbound(why) => Refusal::NotStarted(reason(&why), up(runtime)),
+        StartError::Outbound(why) => Refusal::NotStarted(ask.why(&why), up(runtime)),
         StartError::Command(why) => Refusal::NotStarted(reason(&why), ""),
     }
 }
@@ -260,7 +260,7 @@ impl Tool for DetachAgent {
     fn run(args: CardArgs, ask: &Ask<'_>) -> Result<Answer<Detached>, ToolError> {
         let (card, agent) = ask.card_agent(args.card.as_deref(), args.board.as_deref())?;
         let detached = ask.desk()?.monitor.detach(card.id);
-        let detached = detached.map_err(|why| Refusal::NotDetached(reason(&why)))?;
+        let detached = detached.map_err(|why| Refusal::NotDetached(ask.why(&why)))?;
         let place = match agent.effective_runtime() {
             RuntimeKind::T3 => "T3 Code",
             RuntimeKind::Rex => "Rex",
@@ -325,7 +325,7 @@ impl Tool for SettleThread {
         let (answer, _) = done.map_err(|why| Refusal::NotSettled {
             what: if settled { "settle" } else { "unsettle" },
             thread: agent.thread_id.clone(),
-            why: reason(&why),
+            why: ask.why(&why),
         })?;
         let what = if settled { "Settled" } else { "Unsettled" };
         let place = if is_rex { "Rex pane" } else { "T3 thread" };
