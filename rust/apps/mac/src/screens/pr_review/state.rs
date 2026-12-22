@@ -230,7 +230,7 @@ pub struct Reviews {
     pub dragging: Option<f32>,
     next_queue: f64,
     next_pull: f64,
-    /// A scene's own: made once the screen is up, after what it does as it opens.
+    /// A scene's own: made once the pull request on show was read.
     pub scene: Option<fn(&mut AppState)>,
 }
 
@@ -334,7 +334,14 @@ impl AppState {
         if let Some(pr) = self.review_board().and_then(|s| self.review_pull(&s)) {
             self.open_pull(&pr, tx);
         }
-        if let Some(change) = self.reviews_mut().scene.take() {
+        self.play_scene();
+    }
+
+    /// Makes a scene's own change, once the pull request on show was read.
+    fn play_scene(&mut self) {
+        let on_show = self.pull_on_show().and_then(|pr| self.pull(&pr));
+        let is_read = on_show.is_some_and(|pull| !pull.is_reading && !pull.is_reading_files);
+        if is_read && let Some(change) = self.reviews_mut().scene.take() {
             change(self);
         }
     }
@@ -475,6 +482,7 @@ impl AppState {
                 }
                 Err(why) => state.error = Some(why.into()),
             }
+            app.play_scene();
         };
         self.in_background(read, done, tx);
     }
@@ -524,6 +532,7 @@ impl AppState {
                 }
                 Err(why) => state.files_error = Some(why.into()),
             }
+            app.play_scene();
         };
         self.in_background(read, done, tx);
     }
