@@ -1,16 +1,8 @@
-//! Clawban for iPhone, linked into an Xcode target as a static library. Not built yet.
+//! Clawban for iPhone, linked into an Xcode target as a static library. A spike: one demo screen.
 //!
-//! May import any workspace crate. The C functions Xcode calls are in `ffi`; everything else stays safe Rust.
-
-use std::time::Instant;
+//! May import any workspace crate. The C function Xcode calls is in `ffi`; everything else stays safe Rust.
 
 mod ffi;
+mod screen;
 
-/// The app's `main`: what the exported entry point runs. Returns when the app launched.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "launch time is measured from main"
-)]
-pub fn main() -> Instant {
-    Instant::now()
-}
+pub use screen::app;

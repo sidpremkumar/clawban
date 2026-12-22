@@ -1,0 +1,68 @@
+# The Rune iPhone shell (rust/apps/ios, target ClawbanIOSRuneSpike). Runs on Sid's Mac (the self-hosted runners
+# ci.yml uses), never on GitHub-hosted runners. It builds, unsigned, and that is all: nothing here signs or ships.
+# PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac.
+# See rust/docs/spikes/ios.md.
+name: Rust iOS
+
+on:
+  pull_request:
+    branches: [feat/rune-port]
+    paths:
+      # What the job builds from. The manifest, lock and toolchain are here so that a new Rune pin runs the check that
+      # rust/apps/ios/RuneView still matches it.
+      - 'rust/apps/ios/**'
+      - 'rust/crates/clawban-domain/**'
+      - 'rust/Cargo.toml'
+      - 'rust/Cargo.lock'
+      - 'rust/rust-toolchain.toml'
+      - 'project.yml'
+      - 'rust/scripts/build-ios-xcframework.sh'
+      - '.github/workflows/rust-ios.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ios-rune:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, clawban-build-mac]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Keep rust/target between runs (incremental builds).
+          clean: false
+
+      # The runner is a LaunchAgent, so it doesn't read the shell profile that puts Cargo on PATH.
+      - name: Find rustup and XcodeGen
+        run: |
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          PATH="$HOME/.cargo/bin:$PATH"
+          command -v rustup >/dev/null || { echo "::error::Install rustup on this Mac once: https://rustup.rs"; exit 1; }
+          command -v xcodegen >/dev/null || brew install xcodegen
+
+      - name: Install the pinned toolchain and the iPhone targets
+        working-directory: rust
+        run: |
+          rustup toolchain install
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+
+      - name: Build the XCFramework
+        run: rust/scripts/build-ios-xcframework.sh
+
+      - name: Generate the Xcode project
+        run: xcodegen generate
+
+      - name: Build for a device, unsigned
+        run: |
+          mkdir -p build
+          status=0
+          xcodebuild -project Clawban.xcodeproj -scheme ClawbanIOSRuneSpike -destination 'generic/platform=iOS' \
+            -derivedDataPath build/iOSRuneDD build CODE_SIGNING_ALLOWED=NO > build/ios-rune-build.log 2>&1 || status=$?
+          grep -E "error:" build/ios-rune-build.log | head -n 60 || true
+          tail -n 5 build/ios-rune-build.log
+          exit $status
