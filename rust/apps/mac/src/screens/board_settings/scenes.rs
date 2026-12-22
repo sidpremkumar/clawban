@@ -1,6 +1,8 @@
 //! The board settings in each of their states, over the demo's boards.
 
 use clawban_domain::agent_runtime::{RexCli, RuntimeKind};
+use clawban_domain::board::workspace::T3Workspace;
+use clawban_engine::sync::suggest::Prefill;
 use clawban_integrations::clove::Layout;
 use rune::TextEdit;
 
@@ -21,6 +23,21 @@ pub const ALL: &[Scene] = &[
             state.linear.teams = fixtures::teams();
             state.linear.projects = fixtures::projects();
             state.draft.team = Some("team-trl".into());
+        });
+    }),
+    ("board_settings/new-suggested", |app| {
+        let project = fixtures::my_projects().remove(1);
+        let t3 = fixtures::t3_projects().remove(0);
+        let prefill = Prefill {
+            name: project.name,
+            team: project.teams[0].id.clone(),
+            project: project.id,
+            t3: Some(T3Workspace::for_project(&t3, None, None)),
+            rex: None,
+        };
+        fill_for(app, About::NewBoardFor(Box::new(prefill)), |state| {
+            state.linear.teams = fixtures::teams();
+            state.starts_at = "start-captain";
         });
     }),
     ("board_settings/new-linear-not-connected", |app| {
@@ -143,7 +160,10 @@ fn fill(app: &mut AppState, board: Option<&str>, more: impl FnOnce(&mut Settings
         let board = view.boards().into_iter().find(|b| b.name == name)?;
         Some(board.id)
     });
-    let about = id.map_or(About::NewBoard, About::Board);
+    fill_for(app, id.map_or(About::NewBoard, About::Board), more);
+}
+
+fn fill_for(app: &mut AppState, about: About, more: impl FnOnce(&mut Settings)) {
     let route = Route::BoardSettings;
     app.sheet = Some(Sheet {
         route,

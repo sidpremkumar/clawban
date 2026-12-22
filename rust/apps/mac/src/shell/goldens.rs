@@ -38,6 +38,11 @@ fn the_demo_boards() {
 }
 
 #[test]
+fn projects_to_make_a_board_for() {
+    check("suggested", "sidebar/suggested");
+}
+
+#[test]
 fn no_boards() {
     check("no-boards", "first-launch");
 }

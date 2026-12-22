@@ -11,6 +11,7 @@ use clawban_domain::color::HexColor;
 use clawban_domain::ids::{BoardId, ColumnId, LinearProjectId, LinearTeamId};
 use clawban_domain::pr::labels;
 use clawban_engine::command::{BoardCommand, BoardField, ColumnField, Command};
+use clawban_engine::sync::suggest::Prefill;
 use clawban_integrations::linear::dates::Day;
 use clawban_integrations::linear::due_today;
 use clawban_integrations::rex::models::is_valid_model;
@@ -166,36 +167,52 @@ impl Agents {
         let mut agents = Self::new(runtime);
         agents.settles = board.auto_settle_on_done;
         agents.models = board.models.clone().unwrap_or_default();
+        agents.work_in(board.t3.as_ref(), board.rex.as_ref());
         if let Some(rex) = &board.rex {
-            agents.on = true;
-            agents.runtime = RuntimeKind::Rex;
-            agents.repo = Some(rex.repo_path.clone());
-            agents.base = TextEdit::new(&rex.base_branch);
-            agents.moves_cards = rex.auto_move_cards;
-            agents.moves_to_review = rex.move_to_review_on_finish;
-            agents.worktrees = !rex.project_folder;
-            agents.rex_clove = rex.use_clove;
-            agents.approves_steps = rex.approve_clove_steps;
-            agents.removes_clean = rex.auto_remove_clean_worktree;
             agents.session_name.clone_from(&rex.session_name);
+        }
+        agents
+    }
+
+    /// Takes over where a board's agents work, and how.
+    fn work_in(&mut self, t3: Option<&T3Workspace>, rex: Option<&RexWorkspace>) {
+        if let Some(rex) = rex {
+            self.on = true;
+            self.runtime = RuntimeKind::Rex;
+            self.repo = Some(rex.repo_path.clone());
+            self.base = TextEdit::new(&rex.base_branch);
+            self.moves_cards = rex.auto_move_cards;
+            self.moves_to_review = rex.move_to_review_on_finish;
+            self.worktrees = !rex.project_folder;
+            self.rex_clove = rex.use_clove;
+            self.approves_steps = rex.approve_clove_steps;
+            self.removes_clean = rex.auto_remove_clean_worktree;
             let models = rex.models.as_ref();
-            agents.captain = RoleDraft::of(models.and_then(|m| m.captain.as_ref()));
-            agents.minion = RoleDraft::of(models.and_then(|m| m.minion.as_ref()));
-            agents.card = RoleDraft::of(models.and_then(|m| m.agent.as_ref()));
-        } else if let Some(t3) = &board.t3 {
-            agents.on = true;
-            agents.runtime = RuntimeKind::T3;
-            agents.project = Some(T3Project {
+            self.captain = RoleDraft::of(models.and_then(|m| m.captain.as_ref()));
+            self.minion = RoleDraft::of(models.and_then(|m| m.minion.as_ref()));
+            self.card = RoleDraft::of(models.and_then(|m| m.agent.as_ref()));
+        } else if let Some(t3) = t3 {
+            self.on = true;
+            self.runtime = RuntimeKind::T3;
+            self.project = Some(T3Project {
                 id: t3.project_id.clone(),
                 title: t3.project_title.clone(),
                 workspace_root: t3.workspace_root.clone(),
             });
-            agents.base = TextEdit::new(&t3.base_branch);
-            agents.moves_cards = t3.auto_move_cards;
-            agents.moves_to_review = t3.move_to_review_on_finish;
-            agents.worktrees = !t3.project_folder;
+            self.base = TextEdit::new(&t3.base_branch);
+            self.moves_cards = t3.auto_move_cards;
+            self.moves_to_review = t3.move_to_review_on_finish;
+            self.worktrees = !t3.project_folder;
         }
-        agents
+    }
+
+    /// Lets go of a project that T3 doesn't have, so the user picks another.
+    pub fn keep_to(&mut self, projects: &[T3Project]) {
+        let is_known = |own: &T3Project| projects.iter().any(|project| project.id == own.id);
+        if self.runtime == RuntimeKind::T3 && self.project.as_ref().is_some_and(|p| !is_known(p)) {
+            self.project = None;
+            self.on = false;
+        }
     }
 
     /// The folder its agents work in or beside.
@@ -348,6 +365,17 @@ impl Draft {
                 .collect(),
             next_key: PERSONAL_COLUMNS.len(),
         }
+    }
+
+    /// A new board for a suggested project, whose captain starts once it is made.
+    pub fn filled(prefill: &Prefill, settings: &Settings, today: Day) -> Self {
+        let mut new = Self::new(settings, today);
+        new.kind = Kind::Linear;
+        new.name = TextEdit::new(&prefill.name);
+        new.starts_captain = true;
+        let (t3, rex) = (prefill.t3.as_ref(), prefill.rex.as_ref());
+        new.agents.work_in(t3, rex);
+        new
     }
 
     /// The board as it is.
