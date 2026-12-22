@@ -439,6 +439,7 @@ private struct MissionBlueprintPane: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     @Environment(\.uiTextScale) private var textScale
+    @AppStorage(Missions.maxParallelStagesKey) private var parallelStages = Missions.defaultMaxParallelStages
     var board: Board
     var mission: Mission
     var mateLink: MateLink
@@ -588,7 +589,7 @@ private struct MissionBlueprintPane: View {
                             .foregroundStyle(Theme.textDim)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.cardHover))
-                            .help("Stages are grouped into \(waveCount) Waves (up to \(Missions.maxParallelStages) non-overlapping stages in parallel)")
+                            .help("Stages are grouped into \(waveCount) Waves (up to \(Missions.maxParallelStages(chosen: parallelStages)) non-overlapping stages in parallel)")
                     }
                     if !mission.agentDefaults.isEmpty {
                         Button { showAssumptions.toggle() } label: {

@@ -801,6 +801,7 @@ private struct DecisionOptionButton: View {
 /// Keep planning sends it back to the mate.
 struct ApproveCard: View {
     @Environment(AppStore.self) private var store
+    @AppStorage(Missions.maxParallelStagesKey) private var parallelStages = Missions.defaultMaxParallelStages
     var board: Board
     var mission: Mission
     /// Hide the "Open plan" link when the Workbench already shows the canvas beside this card.
@@ -862,7 +863,7 @@ struct ApproveCard: View {
             let showDAG = Missions.hasDAGMetadata(mission)
             let showParallel = Missions.hasParallelWaves(mission)
             Text(showParallel
-                 ? "STAGES · \(groups.count) WAVES · UP TO \(Missions.maxParallelStages) IN PARALLEL"
+                 ? "STAGES · \(groups.count) WAVES · UP TO \(Missions.maxParallelStages(chosen: parallelStages)) IN PARALLEL"
                  : "STAGES · ONE CARD AND ONE PR EACH")
                 .dsFont(.micro).tracking(0.5).foregroundStyle(Theme.textFaint)
             VStack(alignment: .leading, spacing: showParallel ? 8 : 4) {
@@ -1103,6 +1104,7 @@ struct StageProofBadge: View {
 struct BuildCard: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
+    @AppStorage(Missions.maxParallelStagesKey) private var parallelStages = Missions.defaultMaxParallelStages
     var board: Board
     var mission: Mission
     var send: (String) -> Void
@@ -1248,7 +1250,7 @@ struct BuildCard: View {
         if !cw.needsContinue {
             if cw.isMultiStage {
                 let statusText: String = if unmergedPrereqs.isEmpty {
-                    "Authorized Wave \(cw.wave) (\(cw.stageTagsLabel)) — up to \(Missions.maxParallelStages) run in parallel; remaining slots refill as siblings merge."
+                    "Authorized Wave \(cw.wave) (\(cw.stageTagsLabel)) — up to \(Missions.maxParallelStages(chosen: parallelStages)) run in parallel; remaining slots refill as siblings merge."
                 } else if !readyNow.isEmpty {
                     "Authorized Wave \(cw.wave) (\(cw.stageTagsLabel)) — \(readyNow.map { Mission.stageTag($0) }.joined(separator: ", ")) can start now; remaining stages wait on \(unmergedTags) to merge."
                 } else {
