@@ -79,6 +79,14 @@ enum DemoData {
                          a.waitingKind = .secret
                          return a
                      }()),
+                card("Show trail difficulty badges", .inProgress, id: 16, labels: ["feature", "small"],
+                     agent: { () -> CardAgent in
+                         // Its turn ended and T3 holds it "waiting" on a PR watch: idle, nothing for the user.
+                         var a = agent(.waiting, ago: 600, prs: [pr(39, "open")])
+                         a.backgroundWork = "Watching PR #39"
+                         a.lastMessage = "All checks passed on #39. It's waiting for review; I'm still watching the PR."
+                         return a
+                     }()),
                 card("Trail page with an elevation chart", .review, id: 4, priority: .medium, labels: ["feature"],
                      agent: agent(.completed, ago: 900, prs: [pr(31, "open")])),
                 trl15Card,

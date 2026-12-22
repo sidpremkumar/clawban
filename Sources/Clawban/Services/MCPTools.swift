@@ -1445,6 +1445,7 @@ final class ToolRouter {
             d["auto_move"] = c.movesWithAgent
             var ad: [String: Any] = ["thread_id": a.threadID, "status": a.status.rawValue, "state": a.displayState,
                                      "needs_input": a.needsInput]
+            if let idle = a.idleReason { ad["idle_reason"] = idle }
             if let link = a.link { ad["t3_link"] = link }
             if a.effectiveRuntime == .rex {
                 ad["runtime"] = AgentRuntimeKind.rex.rawValue
@@ -2534,7 +2535,8 @@ final class ToolRouter {
             }
             if let a = c.agent {
                 if a.needsInput { waiting.append(c) }
-                else if a.status.isActive { running.append(c) }
+                // An agent idle watching its PR (or a background task) is still on the job, not waiting on the user.
+                else if a.status.isActive || a.isIdleWatching { running.append(c) }
                 if a.status.isFinishedBadly { failed.append(c) }
                 for pr in a.pullRequests {
                     if pr.state == "open" { openPRs.append((c, pr)) }
@@ -2730,7 +2732,7 @@ final class ToolRouter {
             throw ToolError("\"\(b.name)\" is a Linear board. Clawban won't delete it over MCP; the user can remove it in the app.")
         }
         let cards = store.cards(in: b.id)
-        if let busy = cards.first(where: { $0.agent?.status.isActive == true || $0.agent?.needsInput == true }) {
+        if let busy = cards.first(where: { $0.agent?.isLive == true }) {
             throw ToolError("An agent is still working on \"\(busy.title)\". Stop it before deleting the board.")
         }
         // Revoke scoped tokens and delete prompt files for any Rex agents/coordinators on this board in one registry write.
@@ -3333,9 +3335,11 @@ final class ToolRouter {
                           board.map { cardInfo(now, board: $0, includeNotes: false) } ?? ["id": now.id.uuidString])
         }
         // A question T3 put to the user is theirs to answer. Check T3 now (the stored state can lag a few seconds).
-        var waitingOnUser = agent.needsInput
+        // Only an open request counts: T3 also reports a thread "waiting" when its turn ended while it watches its PR
+        // or holds a background wait, and that agent takes messages (this one starts its next turn).
+        var waitingOnUser = agent.awaitsUserAnswer
         if let snap = try? await t3Conversation(agent.threadID, 1).snapshot {
-            waitingOnUser = waitingOnUser || snap.status == .waiting || snap.pendingRequestCount > 0
+            waitingOnUser = waitingOnUser || snap.pendingRequestCount > 0
         }
         if waitingOnUser {
             throw ToolError("The agent on \"\(card.title)\" is waiting for the user's answer to its question, so it can't "
@@ -5302,23 +5306,31 @@ final class ToolRouter {
         let snap = convo.snapshot
         let cut = { (t: String) in t.count > Self.agentMessageLimit ? String(t.prefix(Self.agentMessageLimit)) + "…" : t }
         let messages = convo.messages.suffix(count).map { ["role": $0.role, "text": cut($0.text)] }
-        let needsInput = snap.status == .waiting || snap.pendingRequestCount > 0
+        let requests = await t3Requests(agent.threadID) ?? []
+        // Needs input only when something is open for the user to answer. T3's "waiting" alone is an agent whose turn
+        // ended while it watches its PR or a background task: `idle_reason` says so, and it takes messages.
+        let needsInput = snap.pendingRequestCount > 0 || !requests.isEmpty
         var data: [String: Any] = [
             "card": card.title, "card_link": DeepLink.card(card.id).string, "thread_id": agent.threadID,
             "status": snap.status.rawValue, "needs_input": needsInput,
             "pull_requests": snap.pullRequests.map { ["number": $0.number, "url": $0.url, "state": $0.state ?? "unknown"] },
             "messages": messages,
         ]
+        if let idle = CardAgent.idleReason(status: snap.status, runtime: .t3, awaitsUserAnswer: needsInput,
+                                           backgroundWork: agent.backgroundWork) {
+            data["idle_reason"] = idle
+        }
         if let branch = snap.branch ?? agent.branch { data["branch"] = branch }
         if let link = snap.link ?? agent.link { data["t3_link"] = link }
-        let requests = await t3Requests(agent.threadID) ?? []
         data.merge(Self.requestInfo(requests)) { _, new in new }
         var asks = ""
         if requests.contains(where: { if case .question = $0.form { return true }; return false }) {
             asks = " It asked the user a question (pending_questions): ask them it with your question tool, then pass on "
                 + "their answer with clawban_answer_agent."
         }
-        return fencedResult("Agent on \"\(card.title)\": \(snap.status.rawValue)\(needsInput ? ", needs input" : ""), "
+        let idleNote = (data["idle_reason"] as? String).map { $0 == "watching_pr"
+            ? ", idle watching its PR (takes messages)" : ", idle waiting on background work (takes messages)" } ?? ""
+        return fencedResult("Agent on \"\(card.title)\": \(snap.status.rawValue)\(needsInput ? ", needs input" : idleNote), "
                             + "\(messages.count) message(s).\(asks) \(DeepLink.card(card.id).markdown)", data)
     }
 

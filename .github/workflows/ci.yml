@@ -1,6 +1,9 @@
 # Everything runs on Sid's Mac (self-hosted runner clawban-build-mac, ~/actions-runner-clawban, a LaunchAgent so it
 # can use the login keychain's Apple Development identity), never on GitHub-hosted runners.
-# Every PR from a branch of this repo and every push to main: build and test.
+# Every PR from a branch of this repo and every push to main: build and test. Exception: a PR whose every changed file
+# is part of the Rust port (rust/, docs/proof/rune/, rust.yml, rust-ios.yml) skips the Swift build: build-and-test
+# still runs and passes in seconds, so the one build Mac is free for the port's own checks. The rule is
+# .github/scripts/ci-needs-swift.sh (anything else, or an unreadable file list, builds Swift).
 # Push to main (after the tests pass): publish a Sparkle beta (copies opted in to beta updates get it within 30 min),
 # and if a PR labelled "release" was merged, promote the newest beta to a release that every copy gets.
 # PRs from forks get no CI: this repo is public, and their code would run on Sid's Mac.
@@ -42,20 +45,52 @@ jobs:
           # that failed to link.
           clean: false
 
+      # PRs that change only the Rust port skip the steps below that build Swift; pushes and manual runs always build.
+      # The PR's changes are the merge commit (HEAD) against its first parent, the base branch it was merged onto.
+      - name: Decide whether to build Swift
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "swift=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files="$RUNNER_TEMP/pr-files.txt"
+          : > "$files"
+          base=$(git cat-file -p HEAD | awk '/^parent /{print $2}')
+          if [ "$(printf '%s\n' "$base" | grep -c .)" -eq 2 ]; then
+            base=$(printf '%s\n' "$base" | head -n 1)
+            git fetch --no-tags --depth=1 origin "$base" \
+              && git diff --name-only --no-renames "$base" HEAD > "$files" \
+              || { echo "::warning::Could not list the PR's changed files; building Swift."; : > "$files"; }
+          else
+            echo "::warning::HEAD is not a PR merge commit; building Swift."
+          fi
+          swift=$(.github/scripts/ci-needs-swift.sh -v < "$files") || swift=true
+          echo "swift=$swift" >> "$GITHUB_OUTPUT"
+          if [ "$swift" = "false" ]; then
+            echo "Skipping the Swift build: every file this PR changes ($(wc -l < "$files" | tr -d ' ')) is part of the Rust port."
+            echo "Swift build skipped: this PR changes only the Rust port (see .github/scripts/ci-needs-swift.sh)." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       # The single shared folder used before per-base folders; nothing builds into it any more.
       - name: Remove the old shared build folder
         run: rm -rf build/DerivedData
 
       - name: Install XcodeGen
+        if: steps.scope.outputs.swift != 'false'
         run: command -v xcodegen >/dev/null || brew install xcodegen
 
       - name: Generate the Xcode project
+        if: steps.scope.outputs.swift != 'false'
         run: xcodegen generate
 
       # Signed ad hoc: test builds don't need the Apple Development identity.
       # If the link fails on stale objects (undefined symbols), wipe this base branch's folder and build once more
       # from clean. Any other failure (compile errors, failing tests) is not retried.
       - name: Build and test
+        if: steps.scope.outputs.swift != 'false'
         env:
           BASE_BRANCH: ${{ github.base_ref || github.ref_name }}
         run: |

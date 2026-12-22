@@ -170,7 +170,7 @@ final class AgentSearchTests: XCTestCase {
         try card("Older", agent: older)
         try card("Running", agent: CardAgent(threadID: "t-run", status: .running))
         try card("Newer", agent: newer)
-        try card("Asking", agent: CardAgent(threadID: "t-ask", status: .waiting))
+        try card("Asking", agent: CardAgent(threadID: "t-ask", status: .waiting, pendingRequestCount: 1))
         try card("Plain card", agent: nil)
         let all = titles("")
         XCTAssertEqual(Array(all.prefix(2)), ["Asking", "Running"], "Sidebar order: needs input, then running")

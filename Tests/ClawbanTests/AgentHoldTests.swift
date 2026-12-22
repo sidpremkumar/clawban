@@ -39,9 +39,17 @@ final class AgentHoldTests: XCTestCase {
                        + "Ready for you when it finishes.")
     }
 
+    /// T3 holds a finished turn "waiting" with no request for the user: that's background work, not a question.
+    func testIdleWaitingT3TurnIsHeldNotAQuestion() {
+        let a = agent(.waiting, prs: [(1, "open")])
+        XCTAssertFalse(a.needsInput)
+        XCTAssertNotNil(AgentHold.reason(a, column: "Doing", nextColumn: nil))
+    }
+
     func testNoHoldWhenDoneOrNeedsInput() {
         XCTAssertNil(AgentHold.reason(agent(.completed, prs: [(1, "open")]), column: "Doing", nextColumn: nil))
-        XCTAssertNil(AgentHold.reason(agent(.waiting, prs: [(1, "open")]), column: "Doing", nextColumn: nil))
+        XCTAssertNil(AgentHold.reason(agent(.waiting, prs: [(1, "open")]) { $0.pendingRequestCount = 1 },
+                                      column: "Doing", nextColumn: nil))
         XCTAssertNil(AgentHold.reason(agent(.completed, background: "Watching PR #1") { $0.pendingRequestCount = 1 },
                                       column: "Doing", nextColumn: nil))
     }
