@@ -60,6 +60,9 @@ pub const SCREEN: Screen = Screen {
     ..Screen::new(Route::Captain, ("captain", "The captain's chat"), view)
 };
 
+/// The whole panel, wherever it stands.
+const PANEL: &str = "captain-panel";
+
 /// How wide the panel is inside its edge.
 fn panel_width(app: &AppState) -> f32 {
     let width = app.selected.map_or(0.0, |board| {
@@ -89,7 +92,7 @@ pub fn tab(app: &AppState, body: impl FnOnce(&mut Vec<El>) -> El) -> El {
     let picker = app.chats().and_then(|chats| chats.picker.as_ref());
     let picker = picker.filter(|picker| picker.board == board.id);
     col()
-        .key("captain-panel")
+        .key(PANEL)
         .w_full()
         .h_full()
         .child(on_show::teller(app))
@@ -102,6 +105,11 @@ pub fn tab(app: &AppState, body: impl FnOnce(&mut Vec<El>) -> El) -> El {
 fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     let theme = app.theme();
     let room = Room::docked(panel_width(app), cx);
+    let room = if app.main_route() == Some(Route::Yard) {
+        room.standing_in(cx.layout_with(PANEL, |rect| [rect[2].round(), rect[3].round()]))
+    } else {
+        room
+    };
     tab(app, |_| {
         if let Some(subject) = subject::on_show(app) {
             return conversation::view(app, &theme, &subject, room, None);

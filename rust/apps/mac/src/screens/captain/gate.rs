@@ -140,7 +140,9 @@ impl Gate {
                     replaces_running: true,
                     ..StartOptions::default()
                 };
-                return self.at_desk(|desk| Outcome::of(desk.monitor.start_agent(card, &options).map(|(did, _)| did)));
+                return self.at_desk(|desk| {
+                    Outcome::of(desk.monitor.start_agent(card, &options).map(|(did, _)| did))
+                });
             }
         };
         self.through(|out| {

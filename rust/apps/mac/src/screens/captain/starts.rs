@@ -130,7 +130,13 @@ impl AppState {
         self.in_background(start, done, tx);
     }
 
-    pub(super) fn recovered(&mut self, lost: &Subject, outcome: Outcome, has_message: bool, tx: &mut Tx) {
+    pub(super) fn recovered(
+        &mut self,
+        lost: &Subject,
+        outcome: Outcome,
+        has_message: bool,
+        tx: &mut Tx,
+    ) {
         let who = lost.who;
         match outcome {
             Outcome::NotSent => {

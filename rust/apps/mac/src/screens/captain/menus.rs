@@ -146,7 +146,8 @@ impl AppState {
     pub fn open_agent_pulls(&mut self, card: CardId, tx: &mut Tx) {
         let Some(view) = self.view() else { return };
         let agent = view.card(card).and_then(|card| card.agent.as_ref());
-        let pulls = agent.map(|agent| clawban_domain::pr::list::deduplicated(agent.pull_requests.clone()));
+        let pulls =
+            agent.map(|agent| clawban_domain::pr::list::deduplicated(agent.pull_requests.clone()));
         match pulls.as_deref() {
             None | Some([]) => {}
             Some([one]) => self.open_pull_request_by_settings(&one.url, tx),

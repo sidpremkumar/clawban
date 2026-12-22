@@ -39,7 +39,9 @@ pub fn note(view: &View, board: BoardId, thread: &ThreadId, seen: Seen<'_>) -> N
         let waiting = missions
             .iter()
             .filter(|m| only.is_none_or(|only| only.id == m.id));
-        let states: Vec<_> = waiting.filter_map(|m| view.mission_state(m.id, seen)).collect();
+        let states: Vec<_> = waiting
+            .filter_map(|m| view.mission_state(m.id, seen))
+            .collect();
         let asks: Vec<_> = states
             .iter()
             .filter_map(|state| {
@@ -54,8 +56,10 @@ pub fn note(view: &View, board: BoardId, thread: &ThreadId, seen: Seen<'_>) -> N
     let is_captain = |c: &clawban_domain::coordinator::Captain| c.thread.thread_id == *thread;
     if on.captain.as_ref().is_some_and(is_captain) {
         if on.minion.is_some() {
-            let (told, fresh): (Vec<_>, Vec<_>) =
-                open.iter().copied().partition(|item| item.digested_at.is_some());
+            let (told, fresh): (Vec<_>, Vec<_>) = open
+                .iter()
+                .copied()
+                .partition(|item| item.digested_at.is_some());
             note.text = busy_note(&fresh, &cards) + &still_open_note(&told, &cards, &[]);
             note.first_told = ids(fresh);
         }
@@ -73,7 +77,10 @@ pub fn note(view: &View, board: BoardId, thread: &ThreadId, seen: Seen<'_>) -> N
         note.text = still_open_note(&open, &cards, &own) + &notes::questions(mission);
         note.text += &continues(Some(mission));
         note.spoke_about = ids(open.iter().copied().filter(|item| {
-            item.is_open_ask() && item.linked_card_id().is_some_and(|card| own.contains(&card))
+            item.is_open_ask()
+                && item
+                    .linked_card_id()
+                    .is_some_and(|card| own.contains(&card))
         }));
     }
     note

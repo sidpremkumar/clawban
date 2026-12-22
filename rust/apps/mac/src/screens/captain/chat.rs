@@ -20,7 +20,7 @@ use clawban_kit::ui::DryRunNotice;
 use super::recovery::Notice;
 use super::source::{Batch, Facts, Lines, Read};
 use super::thread::{Rows, Thread};
-use super::window::{Pin, Sample, Window, pin};
+use super::window::{Following, Sample, Window, pin};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Status {
@@ -170,7 +170,11 @@ impl Chat {
 
     /// What a message says, as it was written.
     pub fn words_of(&self, id: &str) -> Option<&str> {
-        let item = self.thread.items().iter().find(|item| item.id.as_str() == id)?;
+        let item = self
+            .thread
+            .items()
+            .iter()
+            .find(|item| item.id.as_str() == id)?;
         match &item.kind {
             ItemKind::Message { text, .. } => Some(text),
             _ => None,
@@ -223,7 +227,7 @@ impl Chat {
                 return;
             }
         };
-        let Batch { lines, facts } = batch;
+        let Batch { lines, facts } = *batch;
         self.status = Status::Ready;
         let changed = match lines {
             Lines::Merge(lines) => self.thread.merge(lines),
@@ -285,7 +289,12 @@ impl Chat {
 
     /// The user's answer was taken.
     pub fn request_answered(&mut self, id: TranscriptItemId) {
-        if self.facts.request.as_ref().is_some_and(|request| request.id == id) {
+        if self
+            .facts
+            .request
+            .as_ref()
+            .is_some_and(|request| request.id == id)
+        {
             self.facts.request = None;
             self.form = None;
         }
@@ -324,7 +333,10 @@ impl Chat {
         self.attachments.clear();
         let files = std::mem::take(&mut self.files);
         self.last_post += 1;
-        let ahead = self.posts.iter().filter(|post| matches!(post.fate, Fate::Sending | Fate::Sent));
+        let ahead = self
+            .posts
+            .iter()
+            .filter(|post| matches!(post.fate, Fate::Sending | Fate::Sent));
         let settles_at = self.thread.sent() + ahead.count() + 1;
         let message = body(&text, &files);
         self.posts.push(Post {
@@ -377,19 +389,21 @@ impl Chat {
         let old = std::mem::replace(&mut self.sample, new);
         let turn = pin(!self.unpinned, old, new);
         match turn {
-            Pin::Pin => self.follow_end(),
-            Pin::Unpin => {
+            Following::Start => self.follow_end(),
+            Following::Stop => {
                 self.unpinned = true;
                 self.window.hold(self.thread.items());
             }
-            Pin::Keep => {}
+            Following::Keep => {}
         }
-        if new.near_top && !old.near_top && self.unpinned {
-            if let Some(first) = self.show_earlier() {
-                return Scrolled::ShowsMore(first);
-            }
+        if new.near_top
+            && !old.near_top
+            && self.unpinned
+            && let Some(first) = self.show_earlier()
+        {
+            return Scrolled::ShowsMore(first);
         }
-        if turn == Pin::Keep {
+        if turn == Following::Keep {
             Scrolled::Same
         } else {
             Scrolled::Turned
@@ -445,14 +459,18 @@ pub fn body(text: &str, files: &[File]) -> String {
 pub fn response(request: &PendingRequest, reply: &FormReply) -> Option<Response> {
     Some(match (&request.form, reply) {
         (Form::Questions(asked), FormReply::Answers(answers)) => {
-            let answers = asked.questions.iter().zip(answers).filter_map(|(question, said)| {
-                let answer = if question.multi_select {
-                    (!said.is_empty()).then(|| Answer::Many(said.clone()))?
-                } else {
-                    Answer::One(said.first()?.clone())
-                };
-                Some((question.id.clone(), answer))
-            });
+            let answers = asked
+                .questions
+                .iter()
+                .zip(answers)
+                .filter_map(|(question, said)| {
+                    let answer = if question.multi_select {
+                        (!said.is_empty()).then(|| Answer::Many(said.clone()))?
+                    } else {
+                        Answer::One(said.first()?.clone())
+                    };
+                    Some((question.id.clone(), answer))
+                });
             Response::Answers(answers.collect())
         }
         (Form::Approval(approval), FormReply::Decision { option, note }) => Response::Decision {

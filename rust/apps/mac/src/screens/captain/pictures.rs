@@ -8,8 +8,8 @@ use std::thread;
 use std::time::SystemTime;
 
 use clawban_domain::ids::BoardId;
-use clawban_domain::pr::ids::PrId;
 use clawban_domain::pr::PrDetails;
+use clawban_domain::pr::ids::PrId;
 use clawban_domain::pr::status::{ShownState, shown_state};
 use clawban_engine::query::View;
 use clawban_kit::chat::{Lookup, MediaState, PullRequestMark};
@@ -33,7 +33,9 @@ pub struct Picture {
 /// Reads and decodes a picture. Blocks.
 pub fn read(path: &Path) -> Result<Picture, String> {
     let bytes = std::fs::read(path).map_err(|_| "file not found".to_owned())?;
-    let is_svg = path.extension().is_some_and(|kind| kind.eq_ignore_ascii_case("svg"));
+    let is_svg = path
+        .extension()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("svg"));
     let decoded = if is_svg {
         svg_rgba(&bytes, SIDE / 2)
     } else {
@@ -53,7 +55,9 @@ struct Files(HashMap<PathBuf, Option<SystemTime>>);
 impl Files {
     /// The picture, unless it is the same file as the last time.
     fn read(&mut self, path: &Path) -> Option<Result<Picture, String>> {
-        let written = std::fs::metadata(path).and_then(|file| file.modified()).ok();
+        let written = std::fs::metadata(path)
+            .and_then(|file| file.modified())
+            .ok();
         if self.0.get(path) == Some(&written) {
             return None;
         }
@@ -119,7 +123,9 @@ impl Pictures {
                 }
             }
         };
-        let started = thread::Builder::new().name("chat-pictures".to_owned()).spawn(read);
+        let started = thread::Builder::new()
+            .name("chat-pictures".to_owned())
+            .spawn(read);
         self.reader = started.is_ok().then_some(send);
     }
 

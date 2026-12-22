@@ -31,6 +31,11 @@ impl Room {
             height: (cx.window_height() - bar).max(0.0),
         }
     }
+
+    /// The room another screen gives a chat. It is known once the chat was laid out there.
+    pub fn standing_in(self, laid_out: Option<[f32; 2]>) -> Self {
+        laid_out.map_or(self, |[width, height]| Self { width, height })
+    }
 }
 
 /// `tray` stands between the transcript and the box: the captain's inbox.

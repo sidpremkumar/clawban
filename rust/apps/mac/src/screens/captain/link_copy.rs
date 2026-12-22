@@ -57,7 +57,9 @@ fn in_line(markdown: &str, found: &mut Vec<Link>) {
         (link.range.start, label, link.url.as_str())
     });
     let is_named = |at: usize| links().any(|link| link.range.contains(&at));
-    let bare = bare(&line.text).into_iter().filter(|(at, _)| !is_named(*at));
+    let bare = bare(&line.text)
+        .into_iter()
+        .filter(|(at, _)| !is_named(*at));
     let mut all: Vec<_> = named.chain(bare.map(|(at, url)| (at, url, url))).collect();
     all.sort_by_key(|(at, ..)| *at);
     for (_, label, url) in all {
@@ -169,8 +171,14 @@ mod tests {
 
     #[test]
     fn a_bare_address_is_found() {
-        assert_eq!(urls("Docs at https://example.com/a?b=1 for you"), ["https://example.com/a?b=1"]);
-        assert_eq!(urls("(see https://x.test/a_(b)), or http://"), ["https://x.test/a_(b)"]);
+        assert_eq!(
+            urls("Docs at https://example.com/a?b=1 for you"),
+            ["https://example.com/a?b=1"]
+        );
+        assert_eq!(
+            urls("(see https://x.test/a_(b)), or http://"),
+            ["https://x.test/a_(b)"]
+        );
         assert_eq!(urls("Ends here: https://x.test/a."), ["https://x.test/a"]);
     }
 
@@ -183,7 +191,8 @@ mod tests {
 
     #[test]
     fn code_is_left_out_but_lists_and_quotes_are_not() {
-        let text = "```\nhttps://in.code/1\n```\n- [item](https://x.test/item)\n> https://x.test/quote";
+        let text =
+            "```\nhttps://in.code/1\n```\n- [item](https://x.test/item)\n> https://x.test/quote";
         assert_eq!(urls(text), ["https://x.test/item", "https://x.test/quote"]);
     }
 

@@ -187,7 +187,10 @@ mod tests {
 
     #[test]
     fn a_missing_thread_is_told_from_the_rest() {
-        assert_eq!(Problem::of("Thread mcp:abc not found"), Problem::MissingThread);
+        assert_eq!(
+            Problem::of("Thread mcp:abc not found"),
+            Problem::MissingThread
+        );
         let gone = "That thread is no longer available.";
         assert_eq!(Problem::of(gone), Problem::MissingThread);
         assert_eq!(Problem::of("T3 isn't running."), Problem::Other);
@@ -209,7 +212,10 @@ mod tests {
         assert!(captain.can_switch);
 
         let mate = notice(raw, Role::MissionMate, false, true);
-        assert_eq!((mate.start, mate.can_switch), (Some("Start New Mate"), false));
+        assert_eq!(
+            (mate.start, mate.can_switch),
+            (Some("Start New Mate"), false)
+        );
 
         let model = "Couldn't change model: Unknown model slug";
         let other = notice(model, Role::Captain, false, true);

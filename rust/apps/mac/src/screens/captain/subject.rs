@@ -54,7 +54,10 @@ impl Subject {
     pub fn of(view: &View, board: &Board, who: Who) -> Option<Self> {
         let coordinator = |thread: &CoordinatorThread| {
             let folder = board.rex.as_ref().map(|rex| rex.repo_path.clone());
-            let rex = thread.rex.clone().filter(|_| is_rex(thread.effective_runtime()));
+            let rex = thread
+                .rex
+                .clone()
+                .filter(|_| is_rex(thread.effective_runtime()));
             Self {
                 who,
                 board: board.id,
@@ -77,8 +80,7 @@ impl Subject {
                 let agent = view.card(id)?.agent.as_ref()?;
                 let runtime = agent.effective_runtime();
                 let folder = agent.worktree_path.clone();
-                let folder =
-                    folder.or_else(|| board.rex.as_ref().map(|rex| rex.repo_path.clone()));
+                let folder = folder.or_else(|| board.rex.as_ref().map(|rex| rex.repo_path.clone()));
                 let rex = agent.rex.clone().filter(|_| is_rex(runtime));
                 Some(Self {
                     who,
@@ -116,7 +118,11 @@ fn is_rex(runtime: RuntimeKind) -> bool {
 /// The panel as it was left on `board`.
 pub fn panel(app: &AppState, board: BoardId) -> CaptainPanel {
     let ui = app.ui();
-    ui.boards.captain_panels.get(&board).cloned().unwrap_or_default()
+    ui.boards
+        .captain_panels
+        .get(&board)
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// The tab on show. The minion's goes to the captain's once the minion is gone.
@@ -132,7 +138,8 @@ pub fn on_panel(view: &View, board: &Board, panel: &CaptainPanel) -> Who {
     if let Some(card) = view.agent_chat_card(board.id, panel) {
         return Who::Agent(card.id);
     }
-    if tab(panel, board) == PanelTab::Minion {
+    // The Shipping Yard has no tabs: beside the agents it shows the board's chat and the missions'.
+    if tab(panel, board) == PanelTab::Minion && !panel.shipping_yard {
         return Who::Minion;
     }
     let mission = panel.mission.filter(|id| {

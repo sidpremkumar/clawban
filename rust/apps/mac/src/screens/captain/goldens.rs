@@ -11,7 +11,11 @@ use crate::testing::app_at;
 
 fn panel(app: &AppState, cx: &mut Cx<AppState>) -> El {
     let fill = app.theme().p.column.color();
-    col().w_full().h_full().fill(fill).child((super::SCREEN.view)(app, cx))
+    col()
+        .w_full()
+        .h_full()
+        .fill(fill)
+        .child((super::SCREEN.view)(app, cx))
 }
 
 fn check(name: &str, scene: &str) {

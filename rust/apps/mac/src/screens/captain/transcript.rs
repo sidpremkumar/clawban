@@ -7,7 +7,9 @@ use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_engine::outbound::ThreadAct;
 use clawban_integrations::t3::db::queue::{Push, QueuedRun};
 use clawban_integrations::t3::transcript::RunState;
-use clawban_kit::chat::{self, ChatBlock, ChatCx, ChatItem, ChatState, ItemKind, MessageText, Speaker, chat_block};
+use clawban_kit::chat::{
+    self, ChatBlock, ChatCx, ChatItem, ChatState, ItemKind, MessageText, Speaker, chat_block,
+};
 use clawban_kit::effects::{pulse_dot, shimmer, spinner};
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{TypeRole, radius};
@@ -126,7 +128,9 @@ fn failed(draw: &Draw<'_>, why: &str) -> El {
     let retry = Button::secondary("Try Again")
         .key("chat-retry")
         .on_press(move |app: &mut AppState, tx| app.retry_chat(&subject, tx));
-    let state = ErrorState::new("Couldn't load this chat").reason(why).retry(retry);
+    let state = ErrorState::new("Couldn't load this chat")
+        .reason(why)
+        .retry(retry);
     el().w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -156,7 +160,10 @@ fn rows(draw: &Draw<'_>, chat: &Chat) -> El {
                     tx.keep_on_screen(format!("row-{first}"));
                 }
             });
-        row().w_full().justify_center().child(button.build(draw.theme))
+        row()
+            .w_full()
+            .justify_center()
+            .child(button.build(draw.theme))
     });
     let around = surroundings(draw);
     let state = &draw.chats.state;
@@ -203,14 +210,18 @@ fn folds(state: &ChatState, copied: &str, block: &ChatBlock) -> u64 {
 /// The kit keeps what was copied to itself; only that it changed matters here.
 fn copied(state: &ChatState) -> String {
     let text = format!("{state:?}");
-    text.split_once("copied").map(|(_, rest)| rest.to_owned()).unwrap_or_default()
+    text.split_once("copied")
+        .map(|(_, rest)| rest.to_owned())
+        .unwrap_or_default()
 }
 
 /// T3's queue, then what was sent that T3 doesn't show yet.
 fn waiting(draw: &Draw<'_>, chat: &Chat) -> Vec<El> {
     let queue = chat.facts.queue.queued.iter();
     let queued = queue.map(|run| queued(draw, chat, run));
-    queued.chain(chat.posts.iter().map(|post| posted(draw, post))).collect()
+    queued
+        .chain(chat.posts.iter().map(|post| posted(draw, post)))
+        .collect()
 }
 
 fn bubble(draw: &Draw<'_>, id: &str, text: &str, pictures: &[String]) -> El {
@@ -279,7 +290,11 @@ fn queued(draw: &Draw<'_>, chat: &Chat, run: &QueuedRun) -> El {
     let theme = draw.theme;
     let who = draw.subject.who.name();
     let text = run.text.as_deref().unwrap_or_default();
-    let words = if text.trim().is_empty() { "(message)" } else { text };
+    let words = if text.trim().is_empty() {
+        "(message)"
+    } else {
+        text
+    };
     let label = if run.is_clawban_event() {
         "Queued from Clawban".to_owned()
     } else if chat.is_waiting() {
@@ -323,7 +338,12 @@ fn queued(draw: &Draw<'_>, chat: &Chat, run: &QueuedRun) -> El {
             let help = format!(
                 "Send it into the {who}'s current turn now, without stopping it (T3's Send now)"
             );
-            acts.push(act("Steer", &icons::ARROW_TURN_DOWN_RIGHT, help, push(Push::Steer)));
+            acts.push(act(
+                "Steer",
+                &icons::ARROW_TURN_DOWN_RIGHT,
+                help,
+                push(Push::Steer),
+            ));
         }
         let help = if is_active {
             format!(
@@ -335,11 +355,21 @@ fn queued(draw: &Draw<'_>, chat: &Chat, run: &QueuedRun) -> El {
         acts.push(act("Send now", &icons::BOLT, help, push(Push::Interrupt)));
     }
     let help = format!("Take this message back before the {who} gets to it");
-    acts.push(act("Remove", &icons::XMARK_CIRCLE, help, ThreadAct::CancelQueued(run.id.clone())));
+    acts.push(act(
+        "Remove",
+        &icons::XMARK_CIRCLE,
+        help,
+        ThreadAct::CancelQueued(run.id.clone()),
+    ));
     let line = row()
         .center_y()
         .gap(4.0)
-        .child(glyph(theme, &icons::CLOCK, TypeRole::Micro, theme.p.text_faint))
+        .child(glyph(
+            theme,
+            &icons::CLOCK,
+            TypeRole::Micro,
+            theme.p.text_faint,
+        ))
         .child(theme.text(label, TypeRole::Micro, theme.p.text_faint));
     col()
         .key(format!("queued-{}", run.id))
@@ -405,33 +435,46 @@ pub fn run_bar(draw: &Draw<'_>, chat: &Chat) -> Option<El> {
     if chat.is_sending() {
         return Some(line(busy(), "Sending…".to_owned(), p.blue, p.blue));
     }
-    Some(match &chat.facts.run {
-        RunState::Running => {
-            let queued = chat.facts.queue.queued.len();
-            let text = if queued > 0 {
-                format!("Working… · {queued} queued")
-            } else {
-                "Working…".to_owned()
-            };
-            line(busy(), text, p.blue, p.blue)
+    Some(
+        match &chat.facts.run {
+            RunState::Running => {
+                let queued = chat.facts.queue.queued.len();
+                let text = if queued > 0 {
+                    format!("Working… · {queued} queued")
+                } else {
+                    "Working…".to_owned()
+                };
+                line(busy(), text, p.blue, p.blue)
+            }
+            RunState::WaitingForInput => {
+                let answer = answer(draw, chat);
+                let text = "Waiting for your answer".to_owned();
+                line(pulse_dot(p.amber, 6.0), text, p.amber_text, p.amber)
+                    .child(answer.build(theme))
+            }
+            RunState::Failed(why) => {
+                let why = why.as_ref().map(|why| format!(": {why}"));
+                let text = format!("Run failed{}", why.unwrap_or_default());
+                line(
+                    mark(&icons::XMARK_OCTAGON_FILL, p.red_text),
+                    text,
+                    p.red_text,
+                    p.red,
+                )
+            }
+            RunState::Interrupted => {
+                let text = "Interrupted".to_owned();
+                line(
+                    mark(&icons::STOP_CIRCLE, p.text_dim),
+                    text,
+                    p.text_dim,
+                    p.ink(),
+                )
+            }
+            RunState::Done | RunState::Idle => return None,
         }
-        RunState::WaitingForInput => {
-            let answer = answer(draw, chat);
-            let text = "Waiting for your answer".to_owned();
-            line(pulse_dot(p.amber, 6.0), text, p.amber_text, p.amber).child(answer.build(theme))
-        }
-        RunState::Failed(why) => {
-            let why = why.as_ref().map(|why| format!(": {why}"));
-            let text = format!("Run failed{}", why.unwrap_or_default());
-            line(mark(&icons::XMARK_OCTAGON_FILL, p.red_text), text, p.red_text, p.red)
-        }
-        RunState::Interrupted => {
-            let text = "Interrupted".to_owned();
-            line(mark(&icons::STOP_CIRCLE, p.text_dim), text, p.text_dim, p.ink())
-        }
-        RunState::Done | RunState::Idle => return None,
-    }
-    .help(format!("The {who}'s last turn")))
+        .help(format!("The {who}'s last turn")),
+    )
 }
 
 /// Brings the form back that was set aside, or opens the thread where it can be answered.

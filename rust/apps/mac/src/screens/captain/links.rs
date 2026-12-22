@@ -97,7 +97,9 @@ impl AppState {
 
     /// Names a card in the open chat's message.
     pub fn mention_card(&mut self, card: CardId, tx: &mut Tx) {
-        let reference = self.view().and_then(|view| view.card(card).map(mentions::card_reference));
+        let reference = self
+            .view()
+            .and_then(|view| view.card(card).map(mentions::card_reference));
         if let Some(reference) = reference {
             self.mention_in_chat(&reference, tx);
         }

@@ -7,15 +7,15 @@ use clawban_kit::chat::{FormActions, FormReply, request_form};
 use clawban_kit::composer::{Composer, ComposerActions, ComposerKey, SendButton};
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::TypeRole;
-use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::Button;
+use clawban_kit::ui::icons::{self, glyph};
 use rune::{El, Tx, col, el, row};
 
 use super::chat::Chat;
 use super::chats::{Chats, FIELD};
-use super::{mentions, model};
 use super::recovery::Notice;
 use super::subject::{Subject, Who};
+use super::{mentions, model};
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
 
@@ -23,6 +23,10 @@ use crate::shell::state::AppState;
 const CHROME: f32 = 130.0;
 
 /// How tall the inbox over the box may get in a panel this tall, so that all of it fits.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the inbox tray docks here in S19's next part")
+)]
 pub fn tray_height(panel: f32, has_form: bool) -> f32 {
     if has_form {
         (panel - CHROME).max(0.0) * 0.3
@@ -64,11 +68,18 @@ pub fn view(app: &AppState, theme: &Theme, subject: &Subject, chat: &Chat, panel
     }
     let found = app.view().and_then(|view| {
         let skills = app.chats()?.skills();
-        mentions::matches(&view, subject.board, chat, skills, app.known_pulls(), app.seen())
+        mentions::matches(
+            &view,
+            subject.board,
+            chat,
+            skills,
+            app.known_pulls(),
+            app.seen(),
+        )
     });
-    let list = found.as_ref().map(|found| {
-        mentions::list(theme, subject.thread(), found, chat.picker.highlight)
-    });
+    let list = found
+        .as_ref()
+        .map(|found| mentions::list(theme, subject.thread(), found, chat.picker.highlight));
     let button = match is_active(chat, subject) && !chat.can_send() {
         true if chat.is_stopping => SendButton::Stopping,
         true => SendButton::Stop,
@@ -207,7 +218,11 @@ fn recovery(theme: &Theme, subject: &Subject, notice: &Notice, is_starting: bool
         .min_w(0.0)
         .shrink()
         .child(theme.strong(&notice.title, TypeRole::Body, p.red_text))
-        .child(theme.text(&notice.detail, TypeRole::Meta, p.text_dim).wrap());
+        .child(
+            theme
+                .text(&notice.detail, TypeRole::Meta, p.text_dim)
+                .wrap(),
+        );
     let top = row()
         .w_full()
         .gap(8.0)
@@ -234,13 +249,22 @@ impl AppState {
     /// Keys the list over the box takes. Without a list, Escape goes back to the board.
     pub fn composer_key(&mut self, subject: &Subject, key: ComposerKey, tx: &mut Tx) -> bool {
         let seen = self.seen();
-        let Some(view) = self.view() else { return false };
+        let Some(view) = self.view() else {
+            return false;
+        };
         let thread = subject.thread();
         let token = mentions::token(self.chats_mut().chat(thread));
         self.chats_mut().chat(thread).picker.follow(token);
         let found = self.chats().and_then(|chats| {
             let chat = chats.get(thread)?;
-            mentions::matches(&view, subject.board, chat, chats.skills(), self.known_pulls(), seen)
+            mentions::matches(
+                &view,
+                subject.board,
+                chat,
+                chats.skills(),
+                self.known_pulls(),
+                seen,
+            )
         });
         let picker = &mut self.chats_mut().chat(thread).picker;
         let Some(found) = found else {

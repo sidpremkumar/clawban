@@ -298,7 +298,10 @@ fn known(desk: &Desk, on: BoardContext<'_>, now: Timestamp) -> Known {
     };
     let run = |thread: Option<&CoordinatorThread>| desk.tools.eyes.latest_run(thread?);
     let roles = on.coordinator_roles();
-    let roles = roles.iter().map(|(thread, role)| ((*thread).clone(), role.as_str())).collect();
+    let roles = roles
+        .iter()
+        .map(|(thread, role)| ((*thread).clone(), role.as_str()))
+        .collect();
     let mail = desk.tools.mail.lock();
     let (dead_letters, pr_events) = (
         mail.outbox.dead_letters(),
@@ -344,7 +347,6 @@ impl AppState {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashMap;
@@ -363,15 +365,30 @@ mod tests {
     }
 
     fn board() -> Board {
-        let mut board = Board::new(BoardId::from_bytes([1; 16]), "Infra", Vec::new(), before(9000));
+        let mut board = Board::new(
+            BoardId::from_bytes([1; 16]),
+            "Infra",
+            Vec::new(),
+            before(9000),
+        );
         let thread = |id: &str| CoordinatorThread::new(ThreadId::new(id), before(9000));
-        board.captain = Some(Captain { thread: thread("m-1") });
-        board.minion = Some(Minion { thread: thread("n-1") });
+        board.captain = Some(Captain {
+            thread: thread("m-1"),
+        });
+        board.minion = Some(Minion {
+            thread: thread("n-1"),
+        });
         board
     }
 
     fn item(kind: InboxKind, summary: &str, created: i64) -> InboxItem {
-        InboxItem::new(InboxItemId::new("ib-1"), kind, summary, "x", before(created))
+        InboxItem::new(
+            InboxItemId::new("ib-1"),
+            kind,
+            summary,
+            "x",
+            before(created),
+        )
     }
 
     fn written(board: &Board, known: &Known) -> String {
@@ -383,11 +400,19 @@ mod tests {
         let mut board = board();
         board.inbox = vec![item(InboxKind::Action, "Apply it", 60)];
         let known = Known {
-            captain_run: Some(LatestRun::Ended { at: Some(before(600)), cleanly: true }),
+            captain_run: Some(LatestRun::Ended {
+                at: Some(before(600)),
+                cleanly: true,
+            }),
             ..Known::default()
         };
         let text = written(&board, &known);
-        for words in ["\"Infra\"", "NOT digested to captain", "captain quiet now: yes", "m-1"] {
+        for words in [
+            "\"Infra\"",
+            "NOT digested to captain",
+            "captain quiet now: yes",
+            "m-1",
+        ] {
             assert!(text.contains(words), "{words} isn't in {text}");
         }
     }
@@ -410,7 +435,10 @@ mod tests {
         let text = written(&board(), &known);
         let first = "PR events sent (newest first):\n- #8 merged → minion · 5m ago";
         assert!(text.contains(first), "{text}");
-        assert!(text.contains("· watch · failed\n- #7 merged → minion · 10m ago"), "{text}");
+        assert!(
+            text.contains("· watch · failed\n- #7 merged → minion · 10m ago"),
+            "{text}"
+        );
         assert!(!text.contains("#9"), "{text}");
 
         let known = Known {
@@ -418,7 +446,10 @@ mod tests {
             ..Known::default()
         };
         let text = written(&board(), &known);
-        assert!(text.contains("- none since Clawban started 2h ago"), "{text}");
+        assert!(
+            text.contains("- none since Clawban started 2h ago"),
+            "{text}"
+        );
     }
 
     #[test]

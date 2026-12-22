@@ -62,8 +62,14 @@ fn the_captain_comes_back_whatever_ends_the_agents_chat() {
     let ways: [(&str, clawban_engine::command::Command); 4] = [
         ("a captain link", panel(PanelEdit::OpenOn(PanelTab::Chat))),
         ("a tab", panel(PanelEdit::OpenOn(PanelTab::Canvas))),
-        ("a mission", panel(PanelEdit::Select(Some(MissionId::from_bytes([7; 16]))))),
-        ("the agent is gone", CardCommand::SetAgent(card, None).into()),
+        (
+            "a mission",
+            panel(PanelEdit::Select(Some(MissionId::from_bytes([7; 16])))),
+        ),
+        (
+            "the agent is gone",
+            CardCommand::SetAgent(card, None).into(),
+        ),
     ];
     for (name, way) in ways {
         assert!(open(&mut rig, card), "{name}");
@@ -90,9 +96,15 @@ fn a_panel_is_open_for_each_board_by_itself() {
     let chores = rig.board("Chores");
     assert!(rig.rt.find(FIELD).is_some());
     rig.run(Command::OpenBoard(chores));
-    assert!(rig.rt.find(FIELD).is_none(), "another board's captain stays closed");
+    assert!(
+        rig.rt.find(FIELD).is_none(),
+        "another board's captain stays closed"
+    );
     rig.run(Command::OpenBoard(trailhead));
-    assert!(rig.rt.find(FIELD).is_some(), "and is still open on the way back");
+    assert!(
+        rig.rt.find(FIELD).is_some(),
+        "and is still open on the way back"
+    );
     rig.run(Command::ClosePanel);
     assert!(rig.rt.find(FIELD).is_none());
 }
@@ -103,7 +115,8 @@ fn an_at_sign_finds_a_card_by_whatever_it_is_known_by() {
     let view = rig.app().view().unwrap();
     let home = rig.app().selected.unwrap();
     let cards: Vec<Card> = view.all_cards().iter().cloned().collect();
-    let boards: Vec<clawban_domain::board::Board> = view.boards().iter().map(|board| (*board).clone()).collect();
+    let boards: Vec<clawban_domain::board::Board> =
+        view.boards().iter().map(|board| (*board).clone()).collect();
     let found = |query: &str| -> Vec<CardId> {
         let hits = mentions::cards(&cards, &boards, query, Some(home), |_| None, 100);
         hits.iter().map(|hit| hit.card.id).collect()
@@ -126,7 +139,11 @@ fn an_at_sign_finds_a_card_by_whatever_it_is_known_by() {
         format!("pull/{number}"),
         agent.branch.clone().unwrap(),
     ] {
-        assert!(found(&query).contains(&card.id), "{query}: {:?}", found(&query));
+        assert!(
+            found(&query).contains(&card.id),
+            "{query}: {:?}",
+            found(&query)
+        );
     }
     assert!(found("nothing like it").is_empty());
 
@@ -135,7 +152,11 @@ fn an_at_sign_finds_a_card_by_whatever_it_is_known_by() {
     let columns = found("").into_iter().map(|id| {
         let card = view.card(id).unwrap();
         assert_eq!(card.board_id, home);
-        board.columns.iter().position(|column| column.id == card.column_id).unwrap()
+        board
+            .columns
+            .iter()
+            .position(|column| column.id == card.column_id)
+            .unwrap()
     });
     let columns: Vec<_> = columns.collect();
     assert!(columns.is_sorted() && columns.len() > 3, "{columns:?}");
@@ -146,7 +167,11 @@ fn an_at_sign_finds_a_card_by_its_pull_requests_title() {
     let rig = scene("captain/chat");
     let view = rig.app().view().unwrap();
     let home = rig.app().selected.unwrap();
-    let has_pr = |card: &&Card| card.agent.as_ref().is_some_and(|a| !a.pull_requests.is_empty());
+    let has_pr = |card: &&Card| {
+        card.agent
+            .as_ref()
+            .is_some_and(|a| !a.pull_requests.is_empty())
+    };
     let card = view.cards_on(home).find(has_pr).unwrap();
     let pr = &card.agent.as_ref().unwrap().pull_requests[0];
     let known = PrDetails::open(pr.number, &pr.url, "Speed up the importer");
@@ -175,14 +200,17 @@ fn a_picture_and_files_are_attached_and_words_are_not() {
         took.push(app.paste_files(&thread, &words, tx));
     });
     assert_eq!(took, [true, false]);
-    let names: Vec<_> = chat(&rig).files.iter().map(|file| {
-        crate::screens::captain::attachments::display_name(&file.path)
-    }).collect();
+    let names: Vec<_> = chat(&rig)
+        .files
+        .iter()
+        .map(|file| crate::screens::captain::attachments::display_name(&file.path))
+        .collect();
     assert_eq!(names, ["image.png", "demo.mp4"], "a folder is left out");
     assert!(chat(&rig).can_send(), "files alone can be sent");
 }
 
-const LOST: &str = "Couldn't recreate the missing workspace of thread demo-mate, so the message was not sent.";
+const LOST: &str =
+    "Couldn't recreate the missing workspace of thread demo-mate, so the message was not sent.";
 
 #[test]
 fn a_message_that_failed_comes_back_each_time_and_says_why() {
@@ -194,7 +222,13 @@ fn a_message_that_failed_comes_back_each_time_and_says_why() {
             chat.draft.set("Check PR #42");
             chat.notice = None;
             let (post, _) = chat.post();
-            app.sent(&on, post, &Outcome::Failed(LOST.to_owned()), &Note::default(), tx);
+            app.sent(
+                &on,
+                post,
+                &Outcome::Failed(LOST.to_owned()),
+                &Note::default(),
+                tx,
+            );
         });
         assert_eq!(chat(&rig).draft.markdown(), "Check PR #42");
         assert!(chat(&rig).posts.is_empty());
@@ -210,8 +244,14 @@ fn a_new_captain_gets_what_the_lost_one_did_not() {
     let mut captain = view.board(lost.board).unwrap().captain.clone().unwrap();
     captain.thread.thread_id = ThreadId::new("mcp:new-captain");
     rig.update(|app, tx| {
-        app.chats_mut().chat(lost.thread()).draft.set("Please check PR #10");
-        app.apply(CoordinatorCommand::SetCaptain(lost.board, Some(Box::new(captain.clone()))), tx);
+        app.chats_mut()
+            .chat(lost.thread())
+            .draft
+            .set("Please check PR #10");
+        app.apply(
+            CoordinatorCommand::SetCaptain(lost.board, Some(Box::new(captain.clone()))),
+            tx,
+        );
         app.recovered(&lost, Outcome::Sent, true, tx);
     });
     assert_eq!(shown(&rig), ThreadId::new("mcp:new-captain"));
@@ -229,7 +269,10 @@ fn a_pull_request_in_a_message_says_its_state() {
     let view = rig.app().view().unwrap();
     let board = rig.app().selected.unwrap();
     let agents = view.cards_on(board).filter_map(|card| card.agent.as_ref());
-    let pr = agents.flat_map(|agent| &agent.pull_requests).find(|pr| pr.number == 36).unwrap();
+    let pr = agents
+        .flat_map(|agent| &agent.pull_requests)
+        .find(|pr| pr.number == 36)
+        .unwrap();
     let details = PrDetails {
         state: clawban_domain::pr::PrState::Merged,
         ..PrDetails::open(36, &pr.url, "Save a search")
@@ -238,4 +281,23 @@ fn a_pull_request_in_a_message_says_its_state() {
     let mark = &marks[&pr.url];
     assert_eq!(mark.title.as_deref(), Some("Save a search"));
     assert_eq!(mark.state, clawban_kit::board::PrState::Merged);
+}
+
+#[test]
+fn in_the_shipping_yard_the_chat_leaves_its_bar_to_the_yard() {
+    let mut rig = scene("captain/chat");
+    let board = rig.app().selected.unwrap();
+    rig.update(|app, tx| {
+        for edit in [
+            PanelEdit::Tab(PanelTab::Minion),
+            PanelEdit::ShippingYard(true),
+        ] {
+            app.apply(UiCommand::Panel { board, edit }, tx);
+        }
+    });
+    let on_show = subject::on_show(rig.app()).unwrap();
+    assert_eq!(on_show.who, Who::Captain, "the yard has no tabs");
+    rig.update(|app, tx| app.leave_panel(board, tx));
+    assert!(!subject::panel(rig.app(), board).shipping_yard);
+    assert!(rig.rt.find("captain-panel").is_some(), "docked again");
 }

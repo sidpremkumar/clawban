@@ -11,10 +11,10 @@ use clawban_integrations::t3::transcript::RunState;
 use clawban_store::settings::ui_state::PanelTab;
 
 use super::chat::{Chat, Fate, Status};
-use super::recovery::{Role, notice};
-use super::source::Read;
 use super::demo;
 use super::gate::message_notice;
+use super::recovery::{Role, notice};
+use super::source::Read;
 use crate::screens::Scene;
 use crate::shell::state::AppState;
 
@@ -43,7 +43,8 @@ pub const ALL: &[Scene] = &[
     ("captain/load-error", |app| {
         with(app, |chat| {
             *chat = Chat::default();
-            let why = "T3 Code has no database at ~/.t3/userdata/state.sqlite. Is T3 Code installed?";
+            let why =
+                "T3 Code has no database at ~/.t3/userdata/state.sqlite. Is T3 Code installed?";
             chat.heard(Read::Failed(why.to_owned()), "captain");
         });
     }),
@@ -57,12 +58,18 @@ pub const ALL: &[Scene] = &[
             chat.notice = Some(notice(why, Role::Captain, true, true));
         });
     }),
-    ("captain/question", |app| request(app, RequestKind::Question)),
-    ("captain/approval", |app| request(app, RequestKind::Approval)),
+    ("captain/question", |app| {
+        request(app, RequestKind::Question)
+    }),
+    ("captain/approval", |app| {
+        request(app, RequestKind::Approval)
+    }),
     ("captain/secret", |app| request(app, RequestKind::Secret)),
     ("captain/set-aside", |app| {
         request(app, RequestKind::Question);
-        let thread = agent_thread(app, |card| card.agent.as_ref().is_some_and(|a| a.needs_input()));
+        let thread = agent_thread(app, |card| {
+            card.agent.as_ref().is_some_and(|a| a.needs_input())
+        });
         if let Some(thread) = thread {
             let chat = app.chats_mut().chat(&thread);
             chat.aside = chat.form.as_ref().map(|(id, _)| id.clone());

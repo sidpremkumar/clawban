@@ -76,7 +76,10 @@ impl Thread {
 
     /// How many messages the user has in it.
     pub fn sent(&self) -> usize {
-        self.items.iter().filter(|item| said(item).is_some()).count()
+        self.items
+            .iter()
+            .filter(|item| said(item).is_some())
+            .count()
     }
 }
 
@@ -147,9 +150,7 @@ impl Rows {
         };
         for block in group(items, &standalone) {
             let (block, canvas) = match block {
-                Block::Item(item) => {
-                    (ChatBlock::Item(read(item)), canvases.get(&item.id).cloned())
-                }
+                Block::Item(item) => (ChatBlock::Item(read(item)), canvases.get(&item.id).cloned()),
                 Block::Activity(work) => {
                     let summary = summary(&ActivitySummary::of(&work));
                     let items = work.into_iter().map(&mut read).collect();
@@ -257,7 +258,11 @@ fn chat_item(item: &Item, ask: Option<Ask>, index: &LinkIndex) -> ChatItem {
                     body: text(Speaker::Agent, &note.body),
                 }
             } else {
-                let speaker = if *is_user { Speaker::User } else { Speaker::Agent };
+                let speaker = if *is_user {
+                    Speaker::User
+                } else {
+                    Speaker::Agent
+                };
                 chat::ItemKind::Message {
                     speaker,
                     text: text(speaker, words),
@@ -283,7 +288,11 @@ fn chat_item(item: &Item, ask: Option<Ask>, index: &LinkIndex) -> ChatItem {
         },
     };
     let made = ChatItem::new(item.id.to_string(), kind).status(status(item.status));
-    if item.streaming { made.streaming() } else { made }
+    if item.streaming {
+        made.streaming()
+    } else {
+        made
+    }
 }
 
 #[cfg(test)]
@@ -340,7 +349,11 @@ mod tests {
         let (none, index) = (HashMap::new(), LinkIndex::default());
         thread.merge((0..20).map(|i| says(i, "**Hello**")).collect());
         rows.show(&thread, 0, &none, &index);
-        let before: Vec<_> = rows.rows().iter().map(|r| (r.version, body(r).clone())).collect();
+        let before: Vec<_> = rows
+            .rows()
+            .iter()
+            .map(|r| (r.version, body(r).clone()))
+            .collect();
 
         thread.merge(vec![says(20, "New")]);
         rows.show(&thread, 0, &none, &index);
@@ -360,7 +373,12 @@ mod tests {
     fn work_between_messages_is_one_row_and_a_canvas_stands_alone() {
         let (mut thread, mut rows) = (Thread::default(), Rows::default());
         let think = || ItemKind::Reasoning("Hm".to_owned());
-        thread.merge(vec![says(1, "a"), line(2, think()), line(3, think()), line(4, think())]);
+        thread.merge(vec![
+            says(1, "a"),
+            line(2, think()),
+            line(3, think()),
+            line(4, think()),
+        ]);
         rows.show(&thread, 0, &HashMap::new(), &LinkIndex::default());
         assert_eq!(rows.rows().len(), 2);
         let canvas = HashMap::from([(TranscriptItemId::new("i3"), CanvasId::new("cv-1"))]);

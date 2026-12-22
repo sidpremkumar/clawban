@@ -109,7 +109,10 @@ impl ThreadPicker {
         let (title, subtitle, use_it) = if self.in_rex {
             (
                 "Choose a Rex Captain Pane",
-                format!("Attach one of your live Rex panes{} as this board's captain.", self.place),
+                format!(
+                    "Attach one of your live Rex panes{} as this board's captain.",
+                    self.place
+                ),
                 "Attach Pane",
             )
         } else {
@@ -187,8 +190,17 @@ fn list(theme: &Theme, lines: &[Line], selected: usize) -> El {
             .gap(2.0)
             .min_w(0.0)
             .shrink()
-            .child(theme.strong(&line.title, TypeRole::Body, p.text).max_lines(1).truncate())
-            .child(theme.text(&line.detail, TypeRole::Meta, p.text_faint).max_lines(1));
+            .child(
+                theme
+                    .strong(&line.title, TypeRole::Body, p.text)
+                    .max_lines(1)
+                    .truncate(),
+            )
+            .child(
+                theme
+                    .text(&line.detail, TypeRole::Meta, p.text_faint)
+                    .max_lines(1),
+            );
         let face = views::ring(theme, row())
             .key(format!("thread-{at}"))
             .role("option")
@@ -201,18 +213,28 @@ fn list(theme: &Theme, lines: &[Line], selected: usize) -> El {
             .py(7.0)
             .radius(radius::MD)
             .fill(if is_on { p.selection_fill } else { p.card }.color())
-            .border(1.0, if is_on { p.selection_border } else { p.hairline }.color())
+            .border(
+                1.0,
+                if is_on {
+                    p.selection_border
+                } else {
+                    p.hairline
+                }
+                .color(),
+            )
             .child(words)
             .child(el().grow(1.0).min_w(6.0))
             .child(badge.shrink_by(0.0));
         if line.taken.is_some() {
             return face.disabled(true).opacity(0.55);
         }
-        face.focusable(true).press_on_return().on_press(move |app: &mut AppState, _: &mut Tx| {
-            if let Some(picker) = &mut app.chats_mut().picker {
-                picker.selected = at;
-            }
-        })
+        face.focusable(true)
+            .press_on_return()
+            .on_press(move |app: &mut AppState, _: &mut Tx| {
+                if let Some(picker) = &mut app.chats_mut().picker {
+                    picker.selected = at;
+                }
+            })
     });
     let rows = col()
         .role("listbox")
@@ -233,7 +255,10 @@ impl AppState {
     pub fn open_thread_picker(&mut self, board: BoardId, tx: &mut Tx) {
         let Some(view) = self.view() else { return };
         let Some(on) = view.board(board) else { return };
-        let captain = on.captain.as_ref().map(|captain| captain.thread.effective_runtime());
+        let captain = on
+            .captain
+            .as_ref()
+            .map(|captain| captain.thread.effective_runtime());
         let in_rex = on.rex.is_some() || captain == Some(RuntimeKind::Rex);
         let project = on.t3.as_ref().map(|t3| t3.project_id.clone());
         let place = if in_rex {
@@ -279,7 +304,10 @@ impl AppState {
         let Some(picker) = self.chats().and_then(|chats| chats.picker.clone()) else {
             return;
         };
-        let free = picker.lines(self).iter().position(|line| line.taken.is_none());
+        let free = picker
+            .lines(self)
+            .iter()
+            .position(|line| line.taken.is_none());
         if let Some(picker) = &mut self.chats_mut().picker {
             picker.selected = free.unwrap_or(0);
         }
@@ -335,6 +363,7 @@ fn in_pane(pane: &Pane) -> Option<RexAgentRef> {
 
 /// A project's threads that aren't filed away, for the list.
 pub fn of_project(threads: Vec<ThreadRow>, project: &ProjectId) -> Vec<ThreadRow> {
-    let is_open = |thread: &ThreadRow| thread.project == *project && thread.status != AgentStatus::Missing;
+    let is_open =
+        |thread: &ThreadRow| thread.project == *project && thread.status != AgentStatus::Missing;
     threads.into_iter().filter(is_open).collect()
 }

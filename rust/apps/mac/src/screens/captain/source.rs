@@ -79,7 +79,7 @@ pub struct Batch {
 /// What reading a thread found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Read {
-    Changed(Batch),
+    Changed(Box<Batch>),
     /// The runtime has no such thread.
     Missing,
     /// Why it couldn't be read.
@@ -278,10 +278,10 @@ impl Transcript for InT3 {
             }
         }
         self.last = None;
-        Some(Read::Changed(Batch {
+        Some(Read::Changed(Box::new(Batch {
             lines: Lines::Merge(changed),
             facts: self.facts.clone(),
-        }))
+        })))
     }
 }
 
@@ -320,7 +320,7 @@ impl Transcript for InRex {
             }
         });
         let lines: Vec<_> = lines.collect();
-        Some(Read::Changed(Batch {
+        Some(Read::Changed(Box::new(Batch {
             lines: if replaces {
                 Lines::All(lines)
             } else {
@@ -330,7 +330,7 @@ impl Transcript for InRex {
                 run,
                 ..Facts::default()
             },
-        }))
+        })))
     }
 }
 
@@ -434,7 +434,11 @@ mod tests {
 
     impl Transcript for Steps {
         fn read(&mut self) -> Option<Read> {
-            if self.0.is_empty() { None } else { self.0.remove(0) }
+            if self.0.is_empty() {
+                None
+            } else {
+                self.0.remove(0)
+            }
         }
     }
 
@@ -462,7 +466,12 @@ mod tests {
     #[test]
     fn a_look_that_finds_nothing_new_tells_the_window_nothing() {
         let (orders, taken) = channel();
-        let script = Script(Mutex::new(vec![Some(Read::Missing), None, None, Some(Read::Missing)]));
+        let script = Script(Mutex::new(vec![
+            Some(Read::Missing),
+            None,
+            None,
+            Some(Read::Missing),
+        ]));
         orders.send(Order::Follow(key())).unwrap();
         for _ in 0..3 {
             orders.send(Order::Look).unwrap();

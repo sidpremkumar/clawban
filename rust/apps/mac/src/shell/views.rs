@@ -164,13 +164,13 @@ fn panel(app: &AppState, route: Route, cx: &mut Cx<AppState>, theme: &Theme) -> 
         .child(el().grow(1.0))
         .child(close.build(theme));
     frame.child(
-            col().grow(1.0).min_w(0.0).h_full().child(bar).child(
-                el().w_full()
-                    .grow(1.0)
-                    .min_h(0.0)
-                    .child((screen.view)(app, cx)),
-            ),
-        )
+        col().grow(1.0).min_w(0.0).h_full().child(bar).child(
+            el().w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .child((screen.view)(app, cx)),
+        ),
+    )
 }
 
 /// Over the panel's edge, a few points wider than it: drag it to make the captain's panel wider.

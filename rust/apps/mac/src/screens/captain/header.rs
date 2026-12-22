@@ -1,8 +1,8 @@
 //! The panel's bar: the tabs and what can be done with the captain, or whose agent's chat is on show.
 
 use clawban_domain::board::{Board, link::DeepLink};
-use clawban_domain::card::agent::CardAgent;
 use clawban_domain::card::Card;
+use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::obligations::{self, ObligationKind as Owed};
 use clawban_domain::ids::{CardId, ThreadId};
 use clawban_domain::yard;
@@ -16,7 +16,7 @@ use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, Pill, rule, segmented, status_dot, workspace_header};
 use clawban_store::settings::ui_state::PanelTab;
-use rune::{El, Tx, HasPopup, col, el, row};
+use rune::{El, HasPopup, Tx, col, el, row};
 
 use super::chats::Chats;
 use super::subject::{self, Subject, Who};
@@ -93,11 +93,19 @@ impl Header<'_> {
         {
             return self.of_agent(card, agent);
         }
+        if self.panel().shipping_yard {
+            return self.in_yard(layer);
+        }
         let Some(captain) = Subject::of(self.view, self.board, Who::Captain) else {
             let name = row()
                 .center_y()
                 .gap(6.0)
-                .child(glyph(self.theme, &icons::SAILBOAT, TypeRole::Body, self.theme.p.text_dim))
+                .child(glyph(
+                    self.theme,
+                    &icons::SAILBOAT,
+                    TypeRole::Body,
+                    self.theme.p.text_dim,
+                ))
                 .child(self.switcher("Captain", TypeRole::Title));
             return workspace_header(self.theme, [name], [self.close()]);
         };
@@ -117,6 +125,37 @@ impl Header<'_> {
             .w_full()
             .child(workspace_header(self.theme, [self.tabs()], [self.close()]))
             .child(self.status_line(&captain, &run, owed))
+    }
+
+    /// The Shipping Yard names the chat over it. This says what else there is to say of the captain.
+    fn in_yard(&self, layer: &mut Vec<El>) -> El {
+        let Some(captain) = Subject::of(self.view, self.board, Who::Captain) else {
+            return col();
+        };
+        let (theme, p) = (self.theme, &self.theme.p);
+        let run = self.run_of(captain.thread());
+        let word = state_word(&run).unwrap_or("ready");
+        let state = row()
+            .role("img")
+            .label(state_help(&run, "Captain"))
+            .help(state_help(&run, "Captain"))
+            .center_y()
+            .gap(5.0)
+            .child(state_dot(theme, &run))
+            .child(theme.text(word, TypeRole::Meta, p.text_dim));
+        // The context gauge goes after the obligations here too.
+        let line = row()
+            .w_full()
+            .center_y()
+            .gap(6.0)
+            .px(12.0)
+            .min_h(theme.t.scaled(STATUS_LINE))
+            .fill(p.toolbar.color())
+            .child(state)
+            .children(self.obligations(layer))
+            .child(el().grow(1.0).min_w(4.0))
+            .child(self.open_in_app(&captain));
+        col().w_full().child(line).child(rule(theme))
     }
 
     fn panel(&self) -> clawban_store::settings::ui_state::CaptainPanel {
@@ -154,7 +193,10 @@ impl Header<'_> {
         let items = self.board.with(&facts).inbox_needs_user_count();
         let agents = self.view.cards_on(self.board.id);
         let agents = agents.filter_map(|card| card.agent.as_ref());
-        items + agents.filter(|agent| agent.needs_input() && !agent.settled).count()
+        items
+            + agents
+                .filter(|agent| agent.needs_input() && !agent.settled)
+                .count()
     }
 
     /// The name of the chat on show. Pressing it lists the captain and the board's agents.
@@ -166,7 +208,11 @@ impl Header<'_> {
             .truncate()
             .min_w(0.0)
             .shrink();
-        if self.view.agent_groups_on(self.board.id, self.app.seen()).is_empty() {
+        if self
+            .view
+            .agent_groups_on(self.board.id, self.app.seen())
+            .is_empty()
+        {
             return name.role("heading");
         }
         let board = self.board.id;
@@ -181,7 +227,12 @@ impl Header<'_> {
             .min_w(0.0)
             .shrink()
             .child(name.a11y_hidden())
-            .child(glyph(theme, &icons::CHEVRON_DOWN, TypeRole::Micro, theme.p.text_faint))
+            .child(glyph(
+                theme,
+                &icons::CHEVRON_DOWN,
+                TypeRole::Micro,
+                theme.p.text_faint,
+            ))
             .focusable(true)
             .press_on_return()
             .on_press(move |app: &mut AppState, tx: &mut Tx| {
@@ -219,9 +270,10 @@ impl Header<'_> {
     }
 
     fn close(&self) -> El {
+        let board = self.board.id;
         Button::icon(&icons::XMARK, "Close")
             .key("close-panel")
-            .on_press(|app: &mut AppState, tx| app.run(Command::ClosePanel, tx))
+            .on_press(move |app: &mut AppState, tx| app.leave_panel(board, tx))
             .build(self.theme)
     }
 
@@ -266,7 +318,10 @@ impl Header<'_> {
 
     fn obligations(&self, layer: &mut Vec<El>) -> Option<El> {
         let starts = self.chats().map(|chats| &chats.starts);
-        let services = self.app.engine().and_then(clawban_engine::engine::Engine::services);
+        let services = self
+            .app
+            .engine()
+            .and_then(clawban_engine::engine::Engine::services);
         let owed = services.map_or_else(
             || {
                 let facts = self.view.facts(self.board, self.app.seen());
@@ -287,10 +342,13 @@ impl Header<'_> {
             summary: obligations::summary(&owed).into(),
             open: starts.is_some_and(|starts| starts.owed_open),
             resending: starts.is_some_and(|starts| starts.resending),
-            error: starts.and_then(|starts| starts.owed_error.as_deref()).map(Into::into),
+            error: starts
+                .and_then(|starts| starts.owed_error.as_deref())
+                .map(Into::into),
         };
         let board = self.board.id;
-        let press = move |app: &mut AppState, press, tx: &mut Tx| app.owed_pressed(board, press, tx);
+        let press =
+            move |app: &mut AppState, press, tx: &mut Tx| app.owed_pressed(board, press, tx);
         pill.build(self.theme, press, layer)
     }
 
@@ -324,7 +382,10 @@ impl Header<'_> {
         trailing.push(self.close());
         let trailing = row().center_y().gap(4.0).shrink_by(0.0).children(trailing);
         let bar = workspace_header(theme, [leading], [trailing]);
-        col().w_full().child(bar).children(self.stuck(card.id, agent))
+        col()
+            .w_full()
+            .child(bar)
+            .children(self.stuck(card.id, agent))
     }
 
     fn agent_pill(&self, card: &Card, agent: &CardAgent) -> El {
@@ -375,7 +436,10 @@ impl Header<'_> {
 
     /// Why Clawban stopped steering the agent, and the button that starts it again.
     fn stuck(&self, card: CardId, agent: &CardAgent) -> Option<El> {
-        let stuck = agent.loop_state.as_ref().filter(|stuck| stuck.shows_badge())?;
+        let stuck = agent
+            .loop_state
+            .as_ref()
+            .filter(|stuck| stuck.shows_badge())?;
         let (theme, p) = (self.theme, &self.theme.p);
         let (tint, ink) = if stuck.is_paused() {
             (p.red, p.red_text)

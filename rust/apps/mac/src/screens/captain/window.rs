@@ -94,20 +94,20 @@ impl Sample {
 
 /// What a scroll or a change of size does to following the bottom.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Pin {
+pub enum Following {
     Keep,
-    Pin,
-    Unpin,
+    Start,
+    Stop,
 }
 
 /// The bottom moving away because something was resized (streamed text, the inbox tray) is not the user scrolling up: a
 /// pinned transcript stays pinned, and Rune follows its end.
-pub fn pin(pinned: bool, old: Sample, new: Sample) -> Pin {
+pub fn pin(pinned: bool, old: Sample, new: Sample) -> Following {
     let resized = old.content != new.content || old.container != new.container;
     match (pinned, new.at_bottom) {
-        (false, true) => Pin::Pin,
-        (true, false) if !resized => Pin::Unpin,
-        _ => Pin::Keep,
+        (false, true) => Following::Start,
+        (true, false) if !resized => Following::Stop,
+        _ => Following::Keep,
     }
 }
 
@@ -192,13 +192,13 @@ mod tests {
         let scrolled_up = Sample::new(2000.0, 4000.0, 800.0);
         let card_added = Sample::new(3200.0, 4400.0, 800.0);
         let tray_opened = Sample::new(3200.0, 4000.0, 600.0);
-        assert_eq!(pin(true, bottom, scrolled_up), Pin::Unpin);
-        assert_eq!(pin(true, bottom, card_added), Pin::Keep);
-        assert_eq!(pin(true, bottom, tray_opened), Pin::Keep);
+        assert_eq!(pin(true, bottom, scrolled_up), Following::Stop);
+        assert_eq!(pin(true, bottom, card_added), Following::Keep);
+        assert_eq!(pin(true, bottom, tray_opened), Following::Keep);
         let followed = Sample::new(3600.0, 4400.0, 800.0);
-        assert_eq!(pin(true, card_added, followed), Pin::Keep);
+        assert_eq!(pin(true, card_added, followed), Following::Keep);
         let grown = Sample::new(2000.0, 4400.0, 800.0);
-        assert_eq!(pin(false, scrolled_up, grown), Pin::Keep);
-        assert_eq!(pin(false, scrolled_up, bottom), Pin::Pin);
+        assert_eq!(pin(false, scrolled_up, grown), Following::Keep);
+        assert_eq!(pin(false, scrolled_up, bottom), Following::Start);
     }
 }

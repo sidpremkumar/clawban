@@ -73,7 +73,9 @@ pub fn matches(
     let text = chat.draft.markdown();
     let caret = chat.draft.caret();
     let (range, choices) = if let Some(token) = skills::slash_token(&text, caret) {
-        let found = skills::filter(offered, token.query).into_iter().take(SKILLS);
+        let found = skills::filter(offered, token.query)
+            .into_iter()
+            .take(SKILLS);
         (token.range, found.map(of_skill).collect())
     } else {
         let token = mentions::token(&text, caret)?;
@@ -201,7 +203,11 @@ pub fn list(theme: &Theme, thread: &ThreadId, found: &Matches, highlight: usize)
         let line = row()
             .key(format!("choice-{at}"))
             .role("option")
-            .label(format!("{} {}", choice.kind, choice.title).trim().to_owned())
+            .label(
+                format!("{} {}", choice.kind, choice.title)
+                    .trim()
+                    .to_owned(),
+            )
             .a11y_selected(is_on)
             .w_full()
             .shrink_by(0.0)
@@ -215,7 +221,9 @@ pub fn list(theme: &Theme, thread: &ThreadId, found: &Matches, highlight: usize)
             .on_hover(move |app: &mut AppState| {
                 app.chats_mut().chat(&hovered).picker.highlight = at;
             })
-            .on_press(move |app: &mut AppState, tx: &mut Tx| choose(app, &thread, typed, &text, tx));
+            .on_press(move |app: &mut AppState, tx: &mut Tx| {
+                choose(app, &thread, typed, &text, tx)
+            });
         line.children(cells(theme, choice, is_on))
     });
     let mut list = col()
@@ -263,16 +271,28 @@ fn cells(theme: &Theme, choice: &Choice, is_on: bool) -> Vec<El> {
                 .a11y_hidden(),
         );
         cells.push(line(&choice.kind, TypeRole::Mono, p.text).shrink_by(0.0));
-        cells.push(line(&choice.title, TypeRole::Meta, p.text_dim).min_w(0.0).shrink());
+        cells.push(
+            line(&choice.title, TypeRole::Meta, p.text_dim)
+                .min_w(0.0)
+                .shrink(),
+        );
         cells.push(el().grow(1.0));
     } else {
-        let color = if choice.is_accented { p.accent } else { p.text_dim };
+        let color = if choice.is_accented {
+            p.accent
+        } else {
+            p.text_dim
+        };
         cells.push(
             line(&choice.kind, TypeRole::Mono, color)
                 .min_w(52.0)
                 .shrink_by(0.0),
         );
-        cells.push(line(&choice.title, TypeRole::Body, p.text).min_w(0.0).shrink());
+        cells.push(
+            line(&choice.title, TypeRole::Body, p.text)
+                .min_w(0.0)
+                .shrink(),
+        );
         cells.push(el().grow(1.0));
     }
     if let Some((label, tint)) = &choice.chip {
@@ -284,7 +304,11 @@ fn cells(theme: &Theme, choice: &Choice, is_on: bool) -> Vec<El> {
         cells.push(chip.build(theme).shrink_by(0.0).a11y_hidden());
     }
     if let Some(detail) = &choice.detail {
-        cells.push(line(detail, TypeRole::Meta, p.text_faint).shrink_by(0.0).max_w(140.0));
+        cells.push(
+            line(detail, TypeRole::Meta, p.text_faint)
+                .shrink_by(0.0)
+                .max_w(140.0),
+        );
     }
     cells
 }

@@ -88,10 +88,10 @@ impl Script {
             model: Some(model()),
             ..facts
         };
-        Read::Changed(Batch {
+        Read::Changed(Box::new(Batch {
             lines: Lines::All(self.lines),
             facts,
-        })
+        }))
     }
 }
 
@@ -126,7 +126,12 @@ fn captain(board: BoardId) -> Read {
     let agent = ("{\"card\":\"TRL-15\"}", "All checks pass on #36.");
     chat.tool(ToolKind::Mcp, "Called clawban_read_agent", agent, done);
     let checks = ("gh pr checks 34", "ios-tests  fail  4m12s");
-    chat.tool(ToolKind::Command, "Ran `gh pr checks 34`", checks, ItemStatus::Failed);
+    chat.tool(
+        ToolKind::Command,
+        "Ran `gh pr checks 34`",
+        checks,
+        ItemStatus::Failed,
+    );
     chat.agent(
         "Two things, both on TRL-15:\n\n\
          - **PR #36** (saved queries) is green and waiting on your review.\n\
@@ -186,7 +191,10 @@ fn agent(card: &Card, asks: RequestKind) -> Read {
     let mut facts = Facts::default();
     if agent.needs_input() {
         let request = request(asks);
-        let line = chat.add(ItemKind::Request(request.title.clone()), ItemStatus::Waiting);
+        let line = chat.add(
+            ItemKind::Request(request.title.clone()),
+            ItemStatus::Waiting,
+        );
         line.item.id = request.id.clone();
         line.ask = Some(Ask {
             kind: request.kind,
@@ -207,7 +215,10 @@ fn agent(card: &Card, asks: RequestKind) -> Read {
         chat.add(notice, done);
         facts.run = RunState::Failed(Some(text.to_owned()));
     } else {
-        let numbers = agent.pull_requests.iter().map(|pr| format!("#{}", pr.number));
+        let numbers = agent
+            .pull_requests
+            .iter()
+            .map(|pr| format!("#{}", pr.number));
         let numbers: Vec<_> = numbers.collect();
         let up = if numbers.is_empty() {
             String::new()
@@ -383,8 +394,16 @@ pub fn threads() -> Vec<ThreadRow> {
         updated_at: None,
     };
     vec![
-        thread("demo-thread-plan", "Plan the trail map release", AgentStatus::Running),
-        thread("demo-thread-notes", "Notes on offline tiles", AgentStatus::Completed),
+        thread(
+            "demo-thread-plan",
+            "Plan the trail map release",
+            AgentStatus::Running,
+        ),
+        thread(
+            "demo-thread-notes",
+            "Notes on offline tiles",
+            AgentStatus::Completed,
+        ),
     ]
 }
 

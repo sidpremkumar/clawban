@@ -150,7 +150,10 @@ impl Chats {
 }
 
 /// The boards' canvases and names, as a chat needs them.
-fn surroundings(app: &mut AppState, board: BoardId) -> Option<(clawban_kit::markdown::LinkIndex, Vec<CanvasId>)> {
+fn surroundings(
+    app: &mut AppState,
+    board: BoardId,
+) -> Option<(clawban_kit::markdown::LinkIndex, Vec<CanvasId>)> {
     let view = app.view()?;
     let pulls = super::pictures::pulls(&view, board, app.known_pulls());
     app.chats_mut().pictures.hear_pulls(pulls);
@@ -273,7 +276,9 @@ impl AppState {
             return;
         };
         if let Some((index, canvases)) = surroundings(self, shown.board) {
-            self.chats_mut().chat(shown.thread()).relink(index, canvases);
+            self.chats_mut()
+                .chat(shown.thread())
+                .relink(index, canvases);
         }
         self.read_finish(&shown, tx);
     }
@@ -418,7 +423,14 @@ impl AppState {
     }
 
     /// Tells how an act on a thread went, when that isn't seen in the chat by itself.
-    pub fn acted(&mut self, on: &Subject, outcome: &Outcome, would: String, failed: &str, tx: &mut Tx) {
+    pub fn acted(
+        &mut self,
+        on: &Subject,
+        outcome: &Outcome,
+        would: String,
+        failed: &str,
+        tx: &mut Tx,
+    ) {
         match outcome {
             Outcome::Sent => {
                 if let Some(follower) = &self.chats_mut().follower {
@@ -430,7 +442,14 @@ impl AppState {
         }
     }
 
-    pub(super) fn sent(&mut self, on: &Subject, post: u64, outcome: &Outcome, rides: &Note, tx: &mut Tx) {
+    pub(super) fn sent(
+        &mut self,
+        on: &Subject,
+        post: u64,
+        outcome: &Outcome,
+        rides: &Note,
+        tx: &mut Tx,
+    ) {
         let who = on.who.name();
         let chat = self.chats_mut().chat(on.thread());
         match outcome {
@@ -546,7 +565,12 @@ impl AppState {
     }
 
     /// A paste into the message box; `true` when it held files or a picture rather than text.
-    pub fn paste_files(&mut self, thread: &ThreadId, content: &ClipboardContent, tx: &mut Tx) -> bool {
+    pub fn paste_files(
+        &mut self,
+        thread: &ThreadId,
+        content: &ClipboardContent,
+        tx: &mut Tx,
+    ) -> bool {
         if !content.files().is_empty() {
             self.attach_files(thread, content.files().to_vec(), tx);
             return true;
@@ -555,7 +579,11 @@ impl AppState {
             return false;
         };
         let (folder, png) = (attachments::folder(&self.place.root), image.png().to_vec());
-        let save = move || attachments::save_picture(&folder, &png).into_iter().collect();
+        let save = move || {
+            attachments::save_picture(&folder, &png)
+                .into_iter()
+                .collect()
+        };
         self.attach(thread, save, tx);
         true
     }
