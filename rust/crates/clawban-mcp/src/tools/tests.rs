@@ -1,9 +1,19 @@
+mod cards;
+mod config;
+mod icon;
+mod import;
+mod status;
+mod watch;
+
 use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::chat::fence::Fence;
 use clawban_domain::inbox::{InboxItem, InboxKind};
 use clawban_domain::pr::{PrState, PullRequestRef};
-use clawban_engine::command::{CardCommand, CardField, InboxCommand, ParentRef, SubtaskCommand};
+use clawban_engine::command::{
+    BoardCommand, CardCommand, CardField, InboxCommand, ParentRef, SubtaskCommand,
+};
 use clawban_engine::demo;
+use clawban_engine::for_mcp::PaneRole;
 use serde_json::{Value, json};
 
 use super::*;
@@ -104,6 +114,25 @@ fn boards_are_listed_in_the_users_order() {
     let answer = rig.ok(From::User, "clawban_list_boards", json!({}));
     assert!(answer.contains(&format!("{} board(s).", names.len())));
     assert_eq!(data(&answer)["boards"][0]["selected_in_app"], true);
+}
+
+#[test]
+fn a_blank_board_means_the_callers_own_as_long_as_it_is_there() {
+    let rig = Rig::new();
+    let board = rig.board("Own");
+    rig.board("Other");
+    rig.captain(board, crate::testing::thread("captain"));
+    let captain = From::T3("captain");
+    for tool in ["clawban_get_board", "clawban_board_status"] {
+        for args in [json!({}), json!({"board": " "})] {
+            assert!(rig.ok(captain, tool, args).contains("Board \"Own\""));
+        }
+        rig.refused(From::User, tool, json!({"board": " "}));
+    }
+    let minion = crate::testing::token(PaneRole::Minion, board, None, "block:1");
+    rig.minion(board, crate::testing::in_rex("block:1"));
+    rig.run(BoardCommand::Delete(board));
+    rig.refused(From::Token(&minion), "clawban_get_board", json!({}));
 }
 
 #[test]
@@ -377,4 +406,30 @@ fn opening_nothing_in_particular_opens_whats_the_callers_own() {
 fn repos_come_from_the_settings() {
     let answer = Rig::new().ok(From::User, "clawban_list_repos", json!({}));
     assert_eq!(answer, "0 local repo(s).\n\n{\n  \"repos\": []\n}");
+}
+
+#[test]
+fn a_link_is_read_as_it_is_written() {
+    use clawban_domain::board::link::DeepLink;
+
+    let rig = Rig::new();
+    let board = rig.board("One");
+    let card = rig.card(board, "Card", "");
+    for link in [
+        DeepLink::Board(board),
+        DeepLink::Captain(board),
+        DeepLink::Card(card),
+    ] {
+        assert_eq!(DeepLink::parse(&link.to_string()), Some(link));
+    }
+    let shouted = format!("CLAWBAN://card/{}", card.to_string().to_lowercase());
+    assert_eq!(DeepLink::parse(&shouted), Some(DeepLink::Card(card)));
+    for wrong in [
+        "clawban://board/not-a-uuid".to_owned(),
+        format!("https://board/{board}"),
+        format!("clawban://elsewhere/{board}"),
+    ] {
+        assert_eq!(DeepLink::parse(&wrong), None, "{wrong}");
+    }
+    assert!(DeepLink::Card(card).markdown().contains("(clawban://card/"));
 }

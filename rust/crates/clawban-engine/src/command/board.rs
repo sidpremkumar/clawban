@@ -462,6 +462,7 @@ fn delete(draft: &mut Draft<'_>, id: BoardId) -> Result<(), CommandError> {
     work.linear_sync.remove(&id);
     draft.ui.boards.captain_panels.remove(&id);
     draft.ui.boards.scroll_x.remove(&id);
+    draft.deleted_boards.push(id);
     Ok(())
 }
 
