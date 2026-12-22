@@ -95,10 +95,10 @@ fn has(card: &Card, pull: &PrId) -> bool {
 }
 
 impl Ask<'_> {
-    /// The thread that hears about the pull request.
-    fn watcher(&self, board: &Board) -> Result<ThreadId, Refusal> {
+    /// The caller's own thread on `board`, by the part it plays there.
+    pub(super) fn own_thread<'b>(&'b self, board: &'b Board) -> Option<&'b ThreadId> {
         let captain = board.captain.as_ref().map(|c| &c.thread.thread_id);
-        let by_role = match self.guard.caller.who {
+        match self.guard.caller.who {
             Who::MissionMate { mission, .. } => {
                 let mission = self.view.mission(mission);
                 let on_board = mission.filter(|(on, _)| on.id == board.id);
@@ -108,8 +108,12 @@ impl Ask<'_> {
             Who::Captain { .. } => captain,
             Who::Minion { .. } => board.minion.as_ref().map(|m| &m.thread.thread_id),
             Who::User | Who::Card { .. } => None,
-        };
-        if let Some(thread) = by_role {
+        }
+    }
+
+    /// The thread that hears about the pull request.
+    fn watcher(&self, board: &Board) -> Result<ThreadId, Refusal> {
+        if let Some(thread) = self.own_thread(board) {
             return Ok(thread.clone());
         }
         if let Some(thread) = self.thread {
@@ -120,8 +124,9 @@ impl Ask<'_> {
                 Err(Refusal::NotACoordinator(board.name.clone()))
             };
         }
+        let captain = board.captain.as_ref();
         captain
-            .cloned()
+            .map(|c| c.thread.thread_id.clone())
             .ok_or_else(|| Refusal::NobodyToTell(board.name.clone()))
     }
 }

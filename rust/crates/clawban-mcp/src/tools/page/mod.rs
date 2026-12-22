@@ -114,7 +114,7 @@ impl Shown<'_> {
         let agent = card.agent.as_ref()?;
         let is_turn = self.on.awaits_user(card, self.now);
         let text = agent.display_state(is_turn);
-        let tone = if agent.needs_input() || is_turn {
+        let tone = if agent.awaits_user() || is_turn {
             "warn"
         } else if self.on.board.has_failed_agent(card) {
             "bad"
@@ -173,7 +173,7 @@ impl Shown<'_> {
     fn header(&self, cards: &[Card]) -> String {
         let runs = |c: &&Card| {
             let agent = c.agent.as_ref();
-            agent.is_some_and(|a| a.is_working() && !a.needs_input())
+            agent.is_some_and(|a| a.is_working() && !a.awaits_user())
         };
         let running = cards.iter().filter(runs).count();
         let s = if running == 1 { "" } else { "s" };
@@ -202,7 +202,7 @@ impl Shown<'_> {
         );
         for card in waiting {
             let why = card.agent.as_ref().and_then(|a| {
-                if a.needs_input() {
+                if a.awaits_user() {
                     a.waiting_request.as_ref()
                 } else {
                     a.failure.as_ref()

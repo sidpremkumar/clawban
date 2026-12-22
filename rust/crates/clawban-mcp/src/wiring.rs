@@ -3,9 +3,11 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::ids::BoardId;
+use clawban_domain::time::Span;
 
 use crate::auth::{NoPanes, PaneKeys};
 use crate::authz::Denial;
@@ -49,6 +51,30 @@ impl Secrets for NoSecrets {
     fn unregister(&self, _: &str) {}
 }
 
+/// How long an agent's answer to a question is waited for.
+#[derive(Clone, Copy, Debug)]
+pub struct Patience {
+    pub pause: Duration,
+    /// How often it is looked for after the first time.
+    pub looks: u32,
+}
+
+impl Default for Patience {
+    fn default() -> Self {
+        Self {
+            pause: Duration::from_secs(2),
+            looks: 45,
+        }
+    }
+}
+
+impl Patience {
+    pub(crate) fn whole(self) -> Span {
+        let seconds = (self.pause * self.looks).as_secs();
+        Span::seconds(i64::try_from(seconds).unwrap_or(i64::MAX))
+    }
+}
+
 /// Passed to [`crate::serve`].
 #[derive(Clone)]
 pub struct Wiring {
@@ -60,6 +86,7 @@ pub struct Wiring {
     pub home: Option<PathBuf>,
     /// Without one, the tools that show something say they can't.
     pub window: Option<Arc<dyn Window>>,
+    pub patience: Patience,
 }
 
 impl Default for Wiring {
@@ -71,6 +98,7 @@ impl Default for Wiring {
             secrets: Arc::new(NoSecrets),
             home: None,
             window: None,
+            patience: Patience::default(),
         }
     }
 }

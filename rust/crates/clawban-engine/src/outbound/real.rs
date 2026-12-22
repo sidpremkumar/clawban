@@ -27,8 +27,8 @@ use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response, 
 use clawban_integrations::t3::server::Server;
 
 use super::{
-    GitHubAct, GitHubDone, Hands, MilestoneWrite, Part, ProjectDraft, Settle, StartCoordinator,
-    ThreadAct, ThreadError,
+    Asker, GitHubAct, GitHubDone, Hands, MilestoneWrite, Part, ProjectDraft, Settle,
+    StartCoordinator, ThreadAct, ThreadError,
 };
 use crate::ports::PortError;
 
@@ -153,8 +153,8 @@ impl Hands for RealHands {
                 is_minion: request.part == Part::Minion,
                 board,
                 prompt: request.prompt,
-                cli: None,
-                model: None,
+                cli: request.rex.map(|choice| choice.cli),
+                model: request.rex.and_then(|choice| choice.model.as_deref()),
                 window_label: request.window,
             });
         }
@@ -197,9 +197,14 @@ impl Hands for RealHands {
         restarted.map_err(Self::t3_failed)
     }
 
-    fn change_thread(&self, thread: &ThreadId, act: &ThreadAct) -> Result<(), ThreadError> {
+    fn change_thread(
+        &self,
+        thread: &ThreadId,
+        act: &ThreadAct,
+        by: Asker,
+    ) -> Result<(), ThreadError> {
         let t3 = &self.parts.t3;
-        if t3.tokens.load().is_none() {
+        if by == Asker::User && t3.tokens.load().is_none() {
             t3.connect()?;
         }
         match act {

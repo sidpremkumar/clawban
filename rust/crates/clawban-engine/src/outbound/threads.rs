@@ -9,7 +9,7 @@ use clawban_integrations::t3::models::ModelSelection;
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 use clawban_integrations::t3::server::ServerError;
 
-use super::{Act, Acted, Outbound, OutboundError};
+use super::{Act, Acted, Asker, Outbound, OutboundError};
 
 /// Something only T3 can do to a thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,8 +67,13 @@ fn is_in_rex(thread: &ThreadId) -> bool {
 }
 
 impl Outbound {
-    /// Does `act` to a thread in T3. One in Rex is refused.
-    pub fn change_thread(&self, thread: &ThreadId, act: &ThreadAct) -> Acted<(), ThreadError> {
+    /// Does `act` to a thread in T3, connecting Clawban first when the user asks. One in Rex is refused.
+    pub fn change_thread(
+        &self,
+        thread: &ThreadId,
+        act: &ThreadAct,
+        by: Asker,
+    ) -> Acted<(), ThreadError> {
         if is_in_rex(thread) {
             return Err(OutboundError::Failed(ThreadError::InRex));
         }
@@ -76,7 +81,7 @@ impl Outbound {
             thread: thread.clone(),
             act: act.clone(),
         };
-        self.act(entry, |hands| hands.change_thread(thread, act))
+        self.act(entry, |hands| hands.change_thread(thread, act, by))
     }
 
     /// Answers a question, an approval or a request for a secret. What the answer is isn't written down.

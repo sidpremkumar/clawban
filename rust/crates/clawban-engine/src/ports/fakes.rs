@@ -18,6 +18,7 @@ use super::{
     Openable, Opener, Outside, PortError, Ports, Secrets, Sound, SoundPlayer,
 };
 
+pub use crate::outbound::fakes::FakeHands;
 pub use linear::SampleLinear;
 pub use lookups::FakeLookups;
 pub use outside::Quiet;
@@ -302,6 +303,7 @@ mod tests {
             title: "Trailhead".to_owned(),
             body: body.to_owned(),
             target: None,
+            card: None,
             sound: false,
         };
         for (id, body) in [("a", "one"), ("b", "two"), ("a", "three")] {

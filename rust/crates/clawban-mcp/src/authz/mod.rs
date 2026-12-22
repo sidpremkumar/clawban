@@ -99,6 +99,7 @@ pub enum Reason {
     OtherCard,
     AutoMove,
     ImagePath,
+    MinionDecides,
 }
 
 impl Reason {
@@ -113,6 +114,7 @@ impl Reason {
             Self::OtherCard => "cross_card",
             Self::AutoMove => "card_cannot_toggle_auto_move",
             Self::ImagePath => "image_path_interactive_only",
+            Self::MinionDecides => "minion_cannot_approve_or_hold",
         }
     }
 }
@@ -145,6 +147,8 @@ pub enum Denied {
     AutoMove,
     #[error("`image_path` is restricted to interactive callers.")]
     ImagePath,
+    #[error("The minion can only withdraw its own inbox items (omit `by` and `hold`).")]
+    MinionDecides,
 }
 
 fn is_in(coordinator: &CoordinatorThread, block: &RexBlockId) -> bool {
@@ -355,6 +359,11 @@ impl Guard<'_> {
             return Err(self.deny(Reason::AutoMove, Denied::AutoMove));
         }
         Ok(())
+    }
+
+    /// The minion wants to answer in the user's or the captain's place.
+    pub(crate) fn minion_decides(&self) -> Denied {
+        self.deny(Reason::MinionDecides, Denied::MinionDecides)
     }
 
     /// Whether the caller may have Clawban read a file on this Mac. No agent of a board may, confined or not.

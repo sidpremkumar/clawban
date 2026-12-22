@@ -17,6 +17,7 @@ use crate::command::{By, MoveTo};
 use crate::monitor::acts::Worktree;
 use crate::monitor::agent::{Event, Step, step};
 use crate::monitor::fakes::{PANE, Watch};
+use crate::outbound::Asker;
 use crate::testing::{T0, agent, pr};
 use clawban_domain::pr::PrState;
 
@@ -174,7 +175,9 @@ fn a_pane_stays_settled_and_one_in_a_shared_window_is_not_settled_by_itself() {
         agent.status = AgentStatus::Completed;
         agent.rex.as_mut().unwrap().pane_count = Some(2);
     });
-    let refused = watch.monitor.set_settled(card, false, Worktree::Keep);
+    let refused = watch
+        .monitor
+        .set_settled(card, false, Worktree::Keep, Asker::User);
     let refused = refused.unwrap_err().to_string();
     assert!(refused.contains("cannot be unsettled"), "{refused}");
 

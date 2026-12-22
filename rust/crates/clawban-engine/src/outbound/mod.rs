@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use clawban_domain::agent_runtime::{RuntimeError, SendRequest, StartRequest, Started};
 use clawban_domain::board::Board;
 use clawban_domain::board::column::LinearState;
-use clawban_domain::board::workspace::ThreadModel;
+use clawban_domain::board::workspace::{RexCliChoice, ThreadModel};
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{
@@ -43,6 +43,14 @@ pub use threads::{ThreadAct, ThreadError};
 /// How many acts are remembered to show.
 const REMEMBERED: usize = 500;
 
+/// Who asks for something to be done in T3.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asker {
+    User,
+    /// An agent, through a tool. It can't have Clawban connect to T3, which is the user's to decide.
+    Tool,
+}
+
 /// Which part a coordinator session is started for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Part {
@@ -60,6 +68,8 @@ pub struct StartCoordinator<'a> {
     pub prompt: &'a str,
     /// The T3 model; `None` is T3's own choice. Rex boards name theirs in their workspace.
     pub model: Option<&'a ThreadModel>,
+    /// What this one runs in on a Rex board, when that isn't the board's usual.
+    pub rex: Option<&'a RexCliChoice>,
     /// The name of its Rex window; `None` is the part's own.
     pub window: Option<&'a str>,
 }
@@ -107,7 +117,12 @@ pub trait Hands: Send + Sync {
     /// Makes the thread's next message start a fresh agent session. Returns how many were ended.
     fn restart_session(&self, thread: &ThreadId) -> Result<usize, RuntimeError>;
     /// Does what only T3 can to one of its threads.
-    fn change_thread(&self, thread: &ThreadId, act: &ThreadAct) -> Result<(), ThreadError>;
+    fn change_thread(
+        &self,
+        thread: &ThreadId,
+        act: &ThreadAct,
+        by: Asker,
+    ) -> Result<(), ThreadError>;
     /// Answers a request that a thread in T3 waits on.
     fn answer(
         &self,
@@ -597,7 +612,6 @@ impl Outbound {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod fakes;
+pub mod fakes;
 #[cfg(test)]
 mod tests;

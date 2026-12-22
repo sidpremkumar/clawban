@@ -389,16 +389,20 @@ struct LoopInfo {
 
 /// A pull request as its runtime reported it. What GitHub says of it comes with the engine's monitor.
 #[derive(Serialize)]
-struct PullInfo {
+pub(super) struct PullInfo {
     number: u64,
     url: String,
     state: &'static str,
 }
 
-fn idle_reason(agent: &CardAgent) -> Option<&'static str> {
-    agent.is_waiting_on_work().then(|| {
-        let work = agent.background_work.as_deref().unwrap_or_default();
-        if work.starts_with("Watching PR") {
+/// What an agent in T3 waits on, when it isn't the user.
+pub(super) fn idle_reason(
+    status: AgentStatus,
+    awaits_user: bool,
+    work: Option<&str>,
+) -> Option<&'static str> {
+    (status == AgentStatus::Waiting && !awaits_user).then(|| {
+        if work.unwrap_or_default().starts_with("Watching PR") {
             "watching_pr"
         } else {
             "background_work"
@@ -419,7 +423,7 @@ fn loop_info(state: &LoopState) -> LoopInfo {
     }
 }
 
-fn pull_info(pr: &PullRequestRef) -> PullInfo {
+pub(super) fn pull_info(pr: &PullRequestRef) -> PullInfo {
     PullInfo {
         number: pr.number,
         url: pr.url.clone(),
@@ -435,8 +439,12 @@ fn agent_info(agent: &CardAgent) -> AgentInfo {
         status: AgentStatus::as_str(agent.status),
         // Whose turn it is depends on the column too, which the reader sees.
         state: agent.display_state(false),
-        needs_input: agent.needs_input(),
-        idle_reason: idle_reason(agent),
+        needs_input: agent.awaits_user(),
+        idle_reason: idle_reason(
+            agent.status,
+            is_rex || agent.awaits_user(),
+            agent.background_work.as_deref(),
+        ),
         t3_link: agent.link.clone(),
         runtime: is_rex.then_some(RuntimeKind::Rex),
         rex: agent.rex.clone().filter(|_| is_rex).map(RexPane),
