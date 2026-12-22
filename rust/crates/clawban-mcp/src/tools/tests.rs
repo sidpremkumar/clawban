@@ -122,6 +122,20 @@ fn boards_are_listed_in_the_users_order() {
 }
 
 #[test]
+fn a_board_is_found_by_its_name_without_the_accents() {
+    let rig = Rig::new();
+    let board = rig.board("Café Über");
+    rig.board("Cafeteria");
+    let shown = |name: &str| rig.call(From::User, "clawban_get_board", json!({"board": name}));
+    for name in ["cafe uber", "CAFÉ ÜBER", "Cafe\u{301} U\u{308}ber"] {
+        assert_eq!(data(&shown(name).text)["id"], board.to_string(), "{name}");
+    }
+    rig.board("Cafe Uber");
+    let said = shown("Café Über");
+    assert!(said.is_error && said.text.starts_with("Several boards are named"));
+}
+
+#[test]
 fn a_blank_board_means_the_callers_own_as_long_as_it_is_there() {
     let rig = Rig::new();
     let board = rig.board("Own");

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use clawban_domain::agent_runtime::RexAgentRef;
-use clawban_domain::ids::{BoardId, CardId};
+use clawban_domain::ids::{AgentId, BoardId, CardId, RexBlockId};
 use clawban_domain::time::{Clock, Timestamp};
 use serde::Serialize;
 
@@ -12,7 +12,7 @@ use super::private_files;
 
 /// The log moves to `rex-audit.log.1` before it would grow over this.
 const MOST_BYTES: u64 = 5 * 1024 * 1024;
-const LONGEST_REASON: usize = 200;
+const LONGEST_TEXT: usize = 200;
 
 /// One line of the log. The fields are in the order of the keys, which is alphabetical.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -58,6 +58,14 @@ impl Entry {
         self
     }
 
+    /// Who called a tool, as far as it is known: the agent, and the pane it is in.
+    #[must_use]
+    pub fn caller(mut self, agent: Option<&AgentId>, block: Option<&RexBlockId>) -> Self {
+        self.agent_id = agent.map(ToString::to_string);
+        self.block_id = block.map(|b| cut(b.as_str()));
+        self
+    }
+
     #[must_use]
     pub const fn role(mut self, role: &'static str) -> Self {
         self.role = Some(role);
@@ -73,16 +81,21 @@ impl Entry {
 
     /// The Clawban tool an agent called.
     #[must_use]
-    pub fn tool(mut self, tool: impl Into<String>) -> Self {
-        self.tool = Some(tool.into());
+    pub fn tool(mut self, tool: &str) -> Self {
+        self.tool = Some(cut(tool));
         self
     }
 
     #[must_use]
     pub fn reason(mut self, reason: &str) -> Self {
-        self.reason = Some(reason.chars().take(LONGEST_REASON).collect());
+        self.reason = Some(cut(reason));
         self
     }
+}
+
+/// As much of somebody else's words as goes into the log.
+fn cut(text: &str) -> String {
+    text.chars().take(LONGEST_TEXT).collect()
 }
 
 /// The log file.
@@ -164,6 +177,38 @@ mod tests {
             line,
             "links aren't followed"
         );
+    }
+
+    #[test]
+    fn what_a_caller_can_put_in_an_entry_is_cut() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = AuditLog::file_in(folder.path());
+        let log = AuditLog::new(&file, Arc::new(TestClock::new()));
+        let long = "é".repeat(100_000);
+        let block = RexBlockId::from(long.as_str());
+        let entry = Entry::new("auth_deny").tool(&long).reason(&long);
+        log.record(entry.caller(None, Some(&block)));
+        let text = fs::read_to_string(&file).unwrap();
+        let line: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for field in ["tool", "reason", "block_id"] {
+            assert_eq!(line[field], "é".repeat(LONGEST_TEXT), "{field}");
+        }
+    }
+
+    #[test]
+    fn a_caller_is_named_as_far_as_it_is_known() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = AuditLog::file_in(folder.path());
+        let log = AuditLog::new(&file, Arc::new(TestClock::new()));
+        let (agent, block) = (AgentId::from("cb_1"), RexBlockId::from("block:1"));
+        log.record(Entry::new("auth_deny").caller(Some(&agent), Some(&block)));
+        log.record(Entry::new("auth_deny").caller(None, None));
+        let text = fs::read_to_string(&file).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert!(lines[0].starts_with(
+            "{\"agent_id\":\"cb_1\",\"block_id\":\"block:1\",\"event\":\"auth_deny\""
+        ));
+        assert!(lines[1].starts_with("{\"event\":\"auth_deny\",\"ts\""));
     }
 
     #[test]

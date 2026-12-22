@@ -29,6 +29,11 @@ impl Running {
         self.mcp.status()
     }
 
+    /// Where agents hear what the window shows, and what opens a link in it.
+    pub fn window(&self) -> &mcp::AppWindow {
+        self.mcp.window()
+    }
+
     /// Stops them and waits until they have, with everything saved.
     pub fn stop(self) {
         self.mcp.stop();

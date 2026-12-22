@@ -79,8 +79,11 @@ has are closed to all of them.
 | `clawban_grafana_datasources` | Grafana | yes | yes | yes | yes | no | yes |
 | `clawban_grafana_query` | Grafana | yes | yes | yes | yes | no | yes |
 
-Two things don't work in every build yet: `clawban_open` needs the app's window, which nothing hands to the server so
-far, and `clawban_canvas_png` says that this build can't draw canvases until the canvas screen can.
+`clawban_open` brings the Mac app to the front on a board or a card, as a link does, and points at the card for a moment.
+A server without an app, such as `mcp_demo`, says that it can't. `clawban_canvas_png` says that this build can't draw
+canvases until the canvas screen can.
+
+A board is found by its name without regard to case or accents, and by part of its name without regard to case.
 
 `clawban_create_board` with `create_linear_project` makes the project last, just before the board. A dry run makes
 neither: without its project the board would mirror the whole team.

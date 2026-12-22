@@ -98,7 +98,7 @@ fn is_word_start(text: &str, at: usize) -> bool {
 }
 
 /// Trimmed, lowercase, and without the accents of Latin letters.
-pub(super) fn normalize(text: &str) -> String {
+pub fn normalize(text: &str) -> String {
     let is_mark = |c: &char| ('\u{300}'..='\u{36F}').contains(c);
     text.trim()
         .chars()
