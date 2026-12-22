@@ -977,7 +977,8 @@ struct MatePanel: View {
                     let c = chat(for: m)
                     MissionTabs(board: board, selected: selectedMission?.id,
                                 matesOpen: store.matePanel(for: board.id).matesOpen,
-                                select: { switchMission($0, chat: c) }, openMates: openMates)
+                                select: { switchMission($0, chat: c) }, openMates: openMates,
+                                boardSend: { text in Task { _ = await c.send(text, images: []) } })
                     MissionChatArea(board: board, mate: m, mission: selectedMission, openCanvas: showCanvas)
                 case .minion:
                     if let minion = board.minion {
