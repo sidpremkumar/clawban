@@ -1,5 +1,6 @@
 //! The engine's background work, started in one place.
 
+mod care;
 mod desk;
 mod runner;
 #[cfg(test)]
@@ -15,12 +16,18 @@ use crate::events::{Change, Event};
 use crate::outbound::Outbound;
 use crate::outbound::live::{LiveRefused, Permit};
 
+use care::{Care, Patient, Round};
 pub use desk::Desk;
 use runner::Runner;
 
 /// How long the settings and the view state stay as they are before they are written: a drag changes them many times a
 /// second.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// Tests don't wait for real rounds.
+const fn pace(millis: u64) -> Duration {
+    Duration::from_millis(if cfg!(test) { millis / 100 } else { millis })
+}
 
 /// What the thread that saves hears.
 enum Signal {
@@ -44,6 +51,24 @@ pub struct Services {
     outside: Option<(Arc<Desk>, Runner)>,
     stop: Option<Sender<Signal>>,
     saver: Option<JoinHandle<()>>,
+    /// Given back last, when the threads have gone.
+    _claim: Claim,
+}
+
+/// The right to run the services, which one set has at a time: from before anything of it starts until all of it has
+/// stopped.
+struct Claim(Engine);
+
+impl Claim {
+    fn on(engine: &Engine) -> Option<Self> {
+        engine.claim_services().then(|| Self(engine.clone()))
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.0.release_services();
+    }
 }
 
 /// Why the services can't start.
@@ -61,14 +86,15 @@ pub enum StartServicesError {
 
 /// Starts everything the engine does by itself. The app calls it once, at launch.
 pub fn start(engine: &Engine, config: Config) -> Result<Services, StartServicesError> {
-    if engine.services().is_some() {
-        return Err(StartServicesError::Running);
-    }
+    let claim = Claim::on(engine).ok_or(StartServicesError::Running)?;
+    let outside = engine.ports().outside.as_ref();
+    let redactor = outside.map(|outside| outside.redactor());
+    let care = Arc::new(Care::new(engine, redactor.unwrap_or_default()));
     let outside = match engine.ports().outside.clone() {
         Some(outside) => {
             let out = gate(engine, &*outside, config)?;
-            let desk = Arc::new(Desk::new(engine, &outside, out));
-            let runner = Runner::start(&desk, outside)?;
+            let desk = Arc::new(Desk::new(engine, &outside, out, care.clone()));
+            let runner = Runner::start(&desk, outside, &care)?;
             engine.offer(&desk);
             Some((desk, runner))
         }
@@ -78,15 +104,17 @@ pub fn start(engine: &Engine, config: Config) -> Result<Services, StartServicesE
     let changed = stop.clone();
     engine.listen(move |event| !is_kept_beside(event) || changed.send(Signal::Changed).is_ok());
     let kept = engine.clone();
+    let patient = care.of("settings", SAVE_DELAY);
     let saver = std::thread::Builder::new()
         .name("clawban-settings".to_owned())
-        .spawn(move || save_settings(&kept, &signals))?;
+        .spawn(move || save_settings(&kept, &signals, patient))?;
     Ok(Services {
         config,
         engine: engine.clone(),
         outside,
         stop: Some(stop),
         saver: Some(saver),
+        _claim: claim,
     })
 }
 
@@ -120,20 +148,25 @@ const fn is_kept_beside(event: &Event) -> bool {
 }
 
 /// Saves the settings and the view state a moment after they changed, until it is told to stop.
-fn save_settings(engine: &Engine, signals: &Receiver<Signal>) {
-    let mut is_due = false;
+fn save_settings(engine: &Engine, signals: &Receiver<Signal>, mut patient: Patient) {
+    let mut due_in = None;
     loop {
-        let signal = if is_due {
-            signals.recv_timeout(SAVE_DELAY)
-        } else {
-            signals.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        let signal = match due_in {
+            Some(pause) => signals.recv_timeout(pause),
+            None => signals.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match signal {
-            Ok(Signal::Changed) => is_due = true,
+            Ok(Signal::Changed) => due_in = due_in.or(Some(SAVE_DELAY)),
             // One that fails is tried again until it works.
-            Err(RecvTimeoutError::Timeout) => is_due = engine.save_settings().is_err(),
+            Err(RecvTimeoutError::Timeout) => {
+                due_in = match patient.round(|| engine.save_settings().is_err()) {
+                    Round::Done(has_failed) => has_failed.then_some(SAVE_DELAY),
+                    Round::Again(pause) => Some(pause),
+                    Round::Over => return,
+                }
+            }
             Ok(Signal::Stop) | Err(RecvTimeoutError::Disconnected) => {
-                let _ = engine.save_settings();
+                patient.round(|| drop(engine.save_settings()));
                 return;
             }
         }

@@ -49,6 +49,8 @@ pub(crate) struct World {
     /// How often somebody asked for the hands.
     handed_out: AtomicUsize,
     is_listening: AtomicBool,
+    /// Listening to Rex panics.
+    is_broken: AtomicBool,
 }
 
 impl Outside for World {
@@ -79,6 +81,7 @@ impl Outside for World {
     }
 
     fn listen_to_rex(&self, cancel: &CancelToken, _: &mut dyn FnMut(&RexEvent)) {
+        assert!(!self.is_broken.load(Ordering::SeqCst), "Rex is broken");
         self.is_listening.store(true, Ordering::SeqCst);
         while !cancel.is_cancelled() {
             std::thread::sleep(Duration::from_millis(5));
@@ -165,6 +168,63 @@ fn everybody_gets_the_one_set_for_as_long_as_it_runs() {
         "even while somebody has it"
     );
     start(&rig.engine, Config::default()).unwrap().stop();
+}
+
+#[test]
+fn many_at_once_start_one_set() {
+    let (rig, world, _) = merged();
+    let everybody = std::sync::Barrier::new(100);
+    let started: Vec<_> = std::thread::scope(|scope| {
+        let start = || {
+            everybody.wait();
+            start(&rig.engine, LIVE)
+        };
+        let threads: Vec<_> = (0..100).map(|_| scope.spawn(start)).collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let is_refused = |one: &&Result<Services, _>| matches!(one, Err(StartServicesError::Running));
+    assert_eq!(started.iter().filter(is_refused).count(), 99);
+    assert_eq!(world.handed_out.load(Ordering::SeqCst), 1);
+    drop(started);
+    start(&rig.engine, LIVE).unwrap().stop();
+}
+
+#[test]
+fn one_set_runs_without_an_outside_too() {
+    let rig = Rig::new();
+    let services = start(&rig.engine, LIVE).unwrap();
+    let second = start(&rig.engine, LIVE).unwrap_err();
+    assert!(matches!(second, StartServicesError::Running));
+    services.stop();
+    start(&rig.engine, LIVE).unwrap().stop();
+}
+
+#[test]
+fn a_service_that_keeps_panicking_is_among_the_troubles_and_the_others_go_on() {
+    let (rig, world, card) = merged();
+    world.is_broken.store(true, Ordering::SeqCst);
+    let mut rex = rig.engine.settings().rex.clone();
+    rex.enabled = true;
+    rig.run(SettingsCommand::Rex(Box::new(rex)));
+    let services = start(&rig.engine, Config::default()).unwrap();
+    let desk = rig.engine.services().unwrap();
+    while desk.troubles().is_empty() {
+        std::thread::yield_now();
+    }
+    let troubles = desk.troubles();
+    assert!(
+        troubles.len() == 1 && troubles[0].contains("\"rex\" service"),
+        "{troubles:?}"
+    );
+    // The others still do what comes up.
+    let agent = with_pulls("t-2", AgentStatus::Completed, &[pr(2, PrState::Open)]);
+    let board = rig.engine.view().card(card).unwrap().board_id;
+    world.eyes.pulls("t-2", &[pr(2, PrState::Merged)]);
+    let later = rig.add_agent(board, ColumnRole::Review, agent);
+    while rig.role(later) != ColumnRole::Done {
+        std::thread::yield_now();
+    }
+    services.stop();
 }
 
 #[test]

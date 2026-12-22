@@ -393,8 +393,7 @@ fn the_arrow_keys_share_the_diff() {
     for key in [Key::Down, Key::Down, Key::Up, Key::End, Key::Home] {
         let before = pull(&rig).cursor.as_ref().map(|cursor| cursor.at);
         rig.key(key, NONE);
-        let after = pull(&rig).cursor.as_ref().map(|cursor| cursor.at);
-        assert_ne!(before, after);
+        assert_ne!(before, pull(&rig).cursor.as_ref().map(|cursor| cursor.at));
         assert!(Arc::ptr_eq(&rows, &pull(&rig).diffs[STORE]));
         assert_eq!(Arc::strong_count(&rows), holders);
     }
