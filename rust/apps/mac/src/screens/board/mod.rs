@@ -19,6 +19,8 @@ mod menu_tests;
 pub mod menus;
 mod next;
 pub mod prs;
+#[cfg(test)]
+mod pull_tests;
 mod refs;
 pub mod scenes;
 #[cfg(test)]
@@ -180,7 +182,7 @@ fn popover(app: &AppState, theme: &Theme, open: Popover, own: &BoardScreen) -> O
             filter,
             mission,
         } => refs::view(app, theme, (anchor, filter, mission), own.picked),
-        Popover::Pulls(filter) => prs::view(app, theme, filter, own.picked),
+        Popover::Pulls(filter) => prs::view(app, filter, own.picked),
         Popover::Color(id) => {
             let view = app.view()?;
             let column = app.board(&view)?.columns.iter().find(|c| c.id == id)?;

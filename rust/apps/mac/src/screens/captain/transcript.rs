@@ -171,7 +171,7 @@ fn rows(draw: &Draw<'_>, chat: &Chat) -> El {
             .justify_center()
             .child(button.build(draw.theme))
     });
-    let around = surroundings(draw);
+    let (thread, around) = (draw.subject.thread(), surroundings(draw));
     let state = &draw.chats.state;
     let blocks = chat.rows().rows().iter().map(|line| {
         // Only what of the state is about this row.
@@ -180,9 +180,9 @@ fn rows(draw: &Draw<'_>, chat: &Chat) -> El {
             #[cfg(test)]
             draw.chats.built.set(draw.chats.built.get() + 1);
             let block = chat_block(&chat_cx(draw, state), &line.block);
-            link_copy::on(block, &line.block, draw.subject.thread())
+            link_copy::on(block, &line.block, thread)
         };
-        let block = memo(format!("chat-{}", line.block.id()), version, build);
+        let block = memo(chats::item_key(thread, line.block.id()), version, build);
         match &line.drew {
             Some(drew) => with_drawing(draw, block, drew),
             None => block,

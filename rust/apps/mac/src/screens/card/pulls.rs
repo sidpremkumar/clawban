@@ -5,7 +5,6 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::{Arc, Weak};
 
 use clawban_domain::ids::CardId;
 use clawban_domain::pr::link::repository;
@@ -29,7 +28,7 @@ use crate::screens::ScreenStates;
 use crate::screens::board::agents::Agents;
 use crate::screens::prs::parts::Row;
 use crate::screens::prs::{advice, menu, parts};
-use crate::shell::kept::{Kept, Made};
+use crate::shell::kept::{Kept, Made, Same};
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -48,18 +47,13 @@ pub struct Lists {
 }
 
 /// What a card's list is put together from.
+#[derive(PartialEq)]
 struct Sources {
-    /// The boards and cards as they were. Kept alive by the engine only, for as long as they are the newest.
-    view: Weak<View>,
+    /// The boards and cards as they were.
+    view: Same<View>,
     card: CardId,
     /// As GitHub last told of them.
     read: Option<Rc<[PrDetails]>>,
-}
-
-impl PartialEq for Sources {
-    fn eq(&self, other: &Self) -> bool {
-        Weak::ptr_eq(&self.view, &other.view) && self.card == other.card && self.read == other.read
-    }
 }
 
 /// All of a card's pull requests, most urgent first.
@@ -131,7 +125,7 @@ pub fn view(shown: &Shown<'_>) -> Option<El> {
     let lists = app.screens.get::<Lists>()?;
     let read = app.agents().map(|agents| Rc::clone(&agents.pulls));
     let sources = Sources {
-        view: Arc::downgrade(&data),
+        view: Same::of(&data),
         card: id,
         read: read.clone(),
     };

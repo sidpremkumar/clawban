@@ -11,7 +11,6 @@ mod scenes;
 mod tests;
 
 use std::rc::Rc;
-use std::sync::{Arc, Weak};
 
 use clawban_domain::ids::BoardId;
 use clawban_engine::query::View;
@@ -22,7 +21,7 @@ use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row};
 
 use super::Screen;
 use crate::shell::command::Command;
-use crate::shell::kept::Kept;
+use crate::shell::kept::{Kept, Same};
 use crate::shell::route::{About, Route};
 use crate::shell::state::AppState;
 use find::Found;
@@ -40,20 +39,13 @@ pub struct Search {
 }
 
 /// What a search is made from. The order of the agents is as old as that: it settles while the window is open.
+#[derive(PartialEq)]
 struct Asked {
     query: String,
-    /// The boards and cards as they were. Kept alive by the engine only, for as long as they are the newest.
-    view: Weak<View>,
+    /// The boards and cards as they were.
+    view: Same<View>,
     /// The board on show, which comes first.
     board: Option<BoardId>,
-}
-
-impl PartialEq for Asked {
-    fn eq(&self, other: &Self) -> bool {
-        self.query == other.query
-            && self.board == other.board
-            && Weak::ptr_eq(&self.view, &other.view)
-    }
 }
 
 impl Default for Search {
@@ -216,7 +208,7 @@ impl AppState {
         };
         let asked = Asked {
             query: search.query.text.to_string(),
-            view: Arc::downgrade(&view),
+            view: Same::of(&view),
             board: self.selected,
         };
         let find = |asked: &Asked| find::find(self, &view, &asked.query);

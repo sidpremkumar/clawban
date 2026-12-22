@@ -2,9 +2,11 @@
 
 use clawban_engine::events::Change;
 
+use super::chat::{elsewhere, write_question};
 use super::*;
 use crate::screens::pr_review::github::Reads;
 use crate::screens::pr_review::state::Pull;
+use crate::shell::command::Command;
 
 /// An update that nobody asked for waits for each of these.
 #[test]
@@ -23,14 +25,76 @@ fn what_is_written_about_a_pull_request_is_a_draft() {
         rig.update(|app, _| write(app.pull_mut(&pr(37)), TextEdit::default()));
         assert!(!rig.app().has_open_draft());
     }
-    rig.update(|app, _| app.reviews_mut().chat.question = typed());
+    write_question(&mut rig, "Half a thought");
     assert!(rig.app().has_open_draft());
-    rig.update(|app, _| app.reviews_mut().chat.question = TextEdit::default());
+    write_question(&mut rig, "");
 
     rig.update(AppState::open_review_settings);
     assert!(!rig.app().has_open_draft(), "nothing is changed in it yet");
     rig.update(|app, _| app.board_form().searches = typed());
     assert!(rig.app().has_open_draft());
+}
+
+/// Once its board is gone nobody can go back to a question, so an update doesn't wait for it.
+#[test]
+fn a_question_is_a_draft_while_its_board_is_there() {
+    let mut rig = open();
+    let board = rig.app().selected.unwrap();
+    write_question(&mut rig, "Half a thought");
+    let other = elsewhere(&mut rig, true);
+    rig.run(Command::OpenBoard(other));
+    assert!(rig.app().has_open_draft(), "it is kept for its board");
+    rig.update(|app, tx| {
+        app.apply(BoardCommand::Delete(board), tx);
+    });
+    assert!(!rig.app().has_open_draft());
+}
+
+/// Turned on again, or brought back, a board starts without the sheet and the question it had.
+#[test]
+fn a_board_that_stops_being_for_reviews_forgets_its_sheet_and_questions() {
+    let (rig, _) = live_rig();
+    let mut rig = scene_on(rig, "pr_review/open");
+    link_project(&mut rig);
+    let board = rig.app().selected.unwrap();
+    let other = elsewhere(&mut rig, true);
+    let about = pr(37);
+    // One sheet and one question on each board.
+    let fill = |rig: &mut Rig, on| {
+        rig.run(Command::OpenBoard(on));
+        rig.update(AppState::open_review_settings);
+        rig.update(|app, _| {
+            let chat = &mut app.reviews_mut().chat;
+            chat.asking_mut(on, &about).question = TextEdit::new("Is it safe?");
+        });
+    };
+    fill(&mut rig, other);
+    fill(&mut rig, board);
+    let kept = |rig: &Rig, on| {
+        let reviews = rig.app().reviews().unwrap();
+        let question = reviews.chat.asking(on, &pr(37)).is_some();
+        [reviews.sheets.contains_key(&Some(on)), question]
+    };
+    assert_eq!(kept(&rig, board), [true; 2]);
+
+    // A start that fails after that leaves nothing behind either.
+    let held = rig.hold_back();
+    rig.update(|app, tx| app.start_review_chat("What are the risks?", tx));
+    rig.update(AppState::stop_reviewing);
+    rig.update(|app, tx| app.changed(&Change::BoardChanged(board), tx));
+    assert_eq!(kept(&rig, board), [false; 2]);
+    held.catch_up();
+    rig.frames();
+    assert_eq!(kept(&rig, board), [false; 2]);
+    assert_eq!(kept(&rig, other), [true; 2]);
+
+    rig.update(|app, tx| {
+        app.apply_in_background(BoardCommand::Delete(other), tx);
+    });
+    held.catch_up();
+    rig.frames();
+    rig.update(|app, tx| app.changed(&Change::BoardsChanged, tx));
+    assert_eq!(kept(&rig, other), [false; 2]);
 }
 
 /// Opens these one after the other, so that what was read of each is kept.

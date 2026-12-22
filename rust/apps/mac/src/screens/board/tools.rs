@@ -49,13 +49,11 @@ pub fn view(app: &AppState, theme: &Theme, width: f32) -> Vec<El> {
         )
         .help("Switch between reviewing pull requests and this board's cards")
     });
-    let has_agents = view
-        .board_summary(board.id, app.seen_here())
-        .is_some_and(|s| s.has_agents);
+    let listed = screen.pulls.listed(app, view, board.id);
     let has_workspace = board.t3.is_some() || board.rex.is_some();
-    let pulls = (has_agents || has_workspace).then(|| {
-        let (open, failing, help) = prs::button_words(&prs::items(app, view, board.id));
-        let mut button = Button::secondary(open.to_string())
+    let pulls = (listed.has_agents || has_workspace).then(|| {
+        let help = &listed.help;
+        let mut button = Button::secondary(listed.open.to_string())
             .leading(&icons::PULL_REQUEST)
             .key(prs::BUTTON)
             .help(help.clone())
@@ -66,7 +64,7 @@ pub fn view(app: &AppState, theme: &Theme, width: f32) -> Vec<El> {
                 }
                 app.refresh_pulls(tx);
             });
-        if failing > 0 {
+        if listed.failing > 0 {
             button = button.tint(theme.p.red_text);
         }
         button.build(theme).label(format!("Pull requests: {help}"))

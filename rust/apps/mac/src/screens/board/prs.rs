@@ -1,8 +1,13 @@
 //! Every pull request on the board, by card, most urgent first.
 
-use clawban_domain::board::Board;
+#[cfg(test)]
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::Arc;
+
 use clawban_domain::card::Card;
-use clawban_domain::ids::BoardId;
+use clawban_domain::ids::{BoardId, CardId};
+use clawban_domain::pr::PrDetails;
 use clawban_domain::pr::link::repository;
 use clawban_domain::pr::list::{Counts, PrFilter, PrItem, groups};
 use clawban_domain::pr::status::{ShownState, is_failing, shown_state};
@@ -13,13 +18,15 @@ use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::Button;
 use clawban_kit::ui::counted;
 use clawban_kit::ui::icons::{self, glyph};
-use rune::{El, PointerPress, Tx, row};
+use rune::{El, PointerPress, Tx, memo, row};
 
 use super::agents::Agents;
 use super::listing::{Heading, Listing, Tab, line, tabs};
 use super::state::Popover;
 use crate::screens::prs::github::Trouble;
+use crate::screens::prs::parts::Row;
 use crate::screens::prs::{advice, menu, parts};
+use crate::shell::kept::{Kept, Made, Same};
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -34,22 +41,139 @@ const FILTERS: [PrFilter; 5] = [
 
 pub const BUTTON: &str = "board-prs";
 
-pub fn items(app: &AppState, view: &View, board: BoardId) -> Vec<PrItem> {
+/// What was made of the pull requests of the board on show last.
+#[derive(Default)]
+pub struct Lists {
+    all: Kept<Sources, Listed>,
+    /// By the revision of all and the filter.
+    grouped: Kept<(u64, PrFilter), Grouped>,
+    /// How many lines of the panel were built.
+    #[cfg(test)]
+    pub built: Cell<usize>,
+}
+
+/// What a board's pull requests are put together from.
+#[derive(PartialEq)]
+struct Sources {
+    /// The boards and cards as they were. The time isn't here: nothing in the list depends on it.
+    view: Same<View>,
+    board: BoardId,
+    /// As GitHub last told of them.
+    read: Option<Rc<[PrDetails]>>,
+}
+
+/// All of a board's pull requests, and what its button says of them.
+#[derive(Default)]
+pub struct Listed {
+    items: Vec<PrItem>,
+    counts: Counts,
+    /// A card has an agent or a workspace of its own.
+    pub has_agents: bool,
+    pub open: usize,
+    pub failing: usize,
+    pub help: String,
+}
+
+/// What the panel's filter keeps, top to bottom.
+struct Grouped {
+    lines: Vec<Line>,
+    groups: usize,
+    /// The pull requests, without the cards between them.
+    rows: Vec<Row>,
+    keys: Rc<[Rc<str>]>,
+}
+
+enum Line {
+    Card {
+        /// By its place, as if it had none: then the same names fade in and out when the filter changes.
+        key: Rc<str>,
+        id: CardId,
+        is_first: bool,
+    },
+    /// The place of its row.
+    Pull(usize),
+}
+
+impl Lists {
+    /// How often each was made: the board's list, and what the filter keeps of it.
+    #[cfg(test)]
+    pub fn counts(&self) -> [u64; 2] {
+        [self.all.count(), self.grouped.count()]
+    }
+
+    /// The pull requests of a board of `view`. They are only put together again when the cards or GitHub changed.
+    pub fn listed(&self, app: &AppState, view: &Arc<View>, board: BoardId) -> Made<Listed> {
+        let from = Sources {
+            view: Same::of(view),
+            board,
+            read: app.agents().map(|agents| Rc::clone(&agents.pulls)),
+        };
+        self.all.get(from, |_| listed(app, view, board))
+    }
+
+    fn grouped(&self, view: &View, listed: &Made<Listed>, filter: PrFilter) -> Made<Grouped> {
+        let from = (listed.revision, filter);
+        self.grouped
+            .get(from, |_| Grouped::of(view, &listed.items, filter))
+    }
+}
+
+fn listed(app: &AppState, view: &View, board: BoardId) -> Listed {
     let seen = app.seen_here();
     let Some(summary) = view.board_summary(board, seen) else {
-        return Vec::new();
+        return Listed::default();
     };
     let prs = summary.pull_requests.into_iter();
-    prs.map(|(card, pr)| PrItem {
-        card,
-        pr: pr.clone(),
-        details: seen.pulls.iter().find(|d| d.url == pr.url).cloned(),
-    })
-    .collect()
+    let items: Vec<_> = prs
+        .map(|(card, pr)| PrItem {
+            card,
+            pr: pr.clone(),
+            details: seen.pulls.iter().find(|d| d.url == pr.url).cloned(),
+        })
+        .collect();
+    let (open, failing, help) = button_words(&items);
+    Listed {
+        counts: Counts::of(&items),
+        has_agents: summary.has_agents,
+        items,
+        open,
+        failing,
+        help,
+    }
+}
+
+impl Grouped {
+    fn of(view: &View, items: &[PrItem], filter: PrFilter) -> Self {
+        let groups = groups(items, filter);
+        let (mut lines, mut rows) = (Vec::new(), Vec::<Row>::new());
+        for (nth, group) in groups.iter().enumerate() {
+            if view.card(group.card).is_some() {
+                lines.push(Line::Card {
+                    key: format!("prs-head-{}", lines.len()).into(),
+                    id: group.card,
+                    is_first: nth == 0,
+                });
+            }
+            for item in &group.items {
+                lines.push(Line::Pull(rows.len()));
+                rows.push(Row {
+                    // Two cards can have the same one.
+                    key: format!("pr-{}-{}", item.card, item.pr.url).into(),
+                    item: item.clone(),
+                });
+            }
+        }
+        Self {
+            lines,
+            groups: groups.len(),
+            keys: rows.iter().map(|row| Rc::clone(&row.key)).collect(),
+            rows,
+        }
+    }
 }
 
 /// The button's count, and what it says when pointed at.
-pub fn button_words(items: &[PrItem]) -> (usize, usize, String) {
+fn button_words(items: &[PrItem]) -> (usize, usize, String) {
     let is = |item: &&PrItem| {
         let state = shown_state((&item.pr, item.details.as_ref()));
         matches!(state, ShownState::Open | ShownState::Draft)
@@ -69,32 +193,44 @@ pub fn button_words(items: &[PrItem]) -> (usize, usize, String) {
     (open, failing, help)
 }
 
-pub fn view(app: &AppState, theme: &Theme, filter: PrFilter, picked: usize) -> Option<El> {
+pub fn view(app: &AppState, filter: PrFilter, picked: usize) -> Option<El> {
+    let look = app.look();
+    let theme = &*look;
     let view = app.view()?;
-    let board: &Board = app.board(&view)?;
-    let items = items(app, &view, board.id);
-    let counts = Counts::of(&items);
-    let groups = groups(&items, filter);
-    let (mut body, mut rows, mut urls) = (Vec::new(), Vec::new(), Vec::new());
-    for (nth, group) in groups.iter().enumerate() {
-        if let Some(card) = view.card(group.card) {
-            body.push(header(app, theme, card, nth == 0));
+    let lists = &app.board_screen()?.pulls;
+    let listed = lists.listed(app, &view, app.board(&view)?.id);
+    let shown = lists.grouped(&view, &listed, filter);
+    let made = (shown.revision, look.revision);
+    let build = |make: &dyn Fn() -> El| {
+        #[cfg(test)]
+        lists.built.set(lists.built.get() + 1);
+        make()
+    };
+    let body = shown.lines.iter().filter_map(|each| match each {
+        Line::Card { key, id, is_first } => {
+            let card = view.card(*id)?;
+            let is_letting_go = app.is_letting_go(*id);
+            Some(memo(key, (made, is_letting_go), || {
+                build(&|| header(theme, card, *is_first, is_letting_go))
+            }))
         }
-        for item in &group.items {
-            let key = format!("pr-{}", item.pr.url);
-            let shell = line(theme, key.clone(), urls.len(), picked);
-            body.push(entry(theme, shell, item, urls.len()));
-            rows.push(key);
-            urls.push(item.pr.url.clone());
+        Line::Pull(index) => {
+            let (index, Row { key, item }) = (*index, &shown.rows[*index]);
+            let is_picked = index == picked;
+            Some(memo(key, (made, is_picked), || {
+                build(&|| entry(theme, line(theme, key, is_picked), item, index))
+            }))
         }
-    }
+    });
+    let body = body.collect();
+    let counts = &listed.counts;
     let trouble = app.agents().and_then(Agents::github_trouble);
     let is_unusable = matches!(trouble, Some(Trouble::NoGh | Trouble::SignedOut));
     let refresh = Button::icon(&icons::ARROW_CLOCKWISE, "Refresh from GitHub")
         .key("prs-refresh")
         .disabled(is_unusable)
         .on_press(AppState::refresh_pulls);
-    let copied = urls.clone();
+    let copied = shown.clone();
     let listing = Listing {
         anchor: BUTTON.to_owned(),
         width: theme.t.scaled(520.0),
@@ -115,10 +251,10 @@ pub fn view(app: &AppState, theme: &Theme, filter: PrFilter, picked: usize) -> O
             filter,
             pick_filter,
         ),
-        height: theme.t.scaled(list_height(groups.len(), rows.len())),
+        height: theme.t.scaled(list_height(shown.groups, shown.keys.len())),
         body,
-        rows,
-        empty: if items.is_empty() {
+        rows: Rc::clone(&shown.keys),
+        empty: if listed.items.is_empty() {
             "No pull requests on this board yet."
         } else {
             "Nothing here."
@@ -129,8 +265,8 @@ pub fn view(app: &AppState, theme: &Theme, filter: PrFilter, picked: usize) -> O
     Some(listing.build(
         theme,
         picked,
-        move |app, index, tx| app.open_pull_request_by_settings(&urls[index], tx),
-        move |_, index, tx| tx.copy(copied[index].clone()),
+        move |app, index, tx| app.open_pull_request_by_settings(&shown.rows[index].item.pr.url, tx),
+        move |_, index, tx| tx.copy(copied.rows[index].item.pr.url.clone()),
     ))
 }
 
@@ -149,7 +285,7 @@ fn pick_filter(app: &mut AppState, to: PrFilter, _: &mut Tx) {
     }
 }
 
-fn header(app: &AppState, theme: &Theme, card: &Card, is_first: bool) -> El {
+fn header(theme: &Theme, card: &Card, is_first: bool, is_letting_go: bool) -> El {
     let p = &theme.p;
     let id = card.id;
     let name = ring(theme, row())
@@ -196,7 +332,7 @@ fn header(app: &AppState, theme: &Theme, card: &Card, is_first: bool) -> El {
         Button::secondary(label)
             .key(format!("prs-settle-{id}"))
             .help(help)
-            .disabled((!is_settled && is_busy) || app.is_letting_go(id))
+            .disabled((!is_settled && is_busy) || is_letting_go)
             .on_press(move |app: &mut AppState, tx| {
                 app.settle_agent(id, !is_settled, Worktree::Keep, tx);
             })
