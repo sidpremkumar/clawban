@@ -244,7 +244,10 @@ fn may_quit(app: &mut AppState, reason: QuitReason, _: &mut Tx) -> QuitResponse 
     QuitResponse::Quit
 }
 
-fn quit(app: &mut AppState, _: &mut Tx) {
+pub fn quit(app: &mut AppState, tx: &mut Tx) {
+    // What was typed a moment ago waits for a pause that doesn't come now.
+    app.save_card_text(tx);
+    app.save_settings_text(tx);
     if let Ok(updates) = &mut app.build.updates {
         updates.quitting();
     }

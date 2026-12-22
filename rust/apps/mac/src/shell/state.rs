@@ -307,7 +307,7 @@ impl AppState {
     }
 
     /// Changes view state that nothing is lost with when it is refused.
-    pub(super) fn quietly(&self, command: impl Into<EngineCommand>) {
+    pub fn quietly(&self, command: impl Into<EngineCommand>) {
         if let Some(engine) = self.engine() {
             let _ = engine.apply(command);
         }
@@ -355,6 +355,7 @@ impl AppState {
         if self.card.is_some_and(|id| view.card(id).is_none()) {
             self.card = None;
         }
+        self.end_closed_card(tx);
         let board = self.selected;
         if self.over != Over::Nothing || self.landing.as_ref().map(|l| l.origin.board_id) != board {
             self.landing = None;
