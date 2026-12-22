@@ -2,11 +2,15 @@
 
 pub mod alive;
 pub mod canvas;
+pub mod card_refs;
 pub mod column;
 pub mod completion;
 mod context;
+pub mod icon;
 pub mod link;
 pub mod mission_facts;
+pub mod review;
+pub mod tidy;
 pub mod workspace;
 
 use serde::{Deserialize, Serialize};
@@ -24,6 +28,7 @@ use crate::pr::watch::PrWatch;
 use crate::time::Timestamp;
 use canvas::{Canvas, LinkedCanvas};
 use column::{Column, ColumnRole};
+use review::ReviewConfig;
 use workspace::{ByRole, RexWorkspace, T3Workspace, ThreadModel};
 
 pub use context::BoardContext;
@@ -170,6 +175,9 @@ pub struct Board {
         skip_serializing_if = "Option::is_none"
     )]
     pub live_mission_id: Option<MissionId>,
+    /// It is a pull request review board.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<ReviewConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub handoff_digest: Option<HandoffDigest>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -236,6 +244,7 @@ impl Board {
             watched_prs: Vec::new(),
             crew_messages: Vec::new(),
             live_mission_id: None,
+            review: None,
             handoff_digest: None,
             minion_handoff_digest: None,
             created_at: now,

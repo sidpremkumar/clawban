@@ -1,0 +1,267 @@
+//! The engine: the one owner of the open workspace, and the way every change to it goes.
+
+mod diff;
+mod draft;
+mod kept;
+#[cfg(test)]
+mod tests;
+
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use clawban_domain::agent_runtime::RuntimeRegistry;
+use clawban_domain::ids::{BoardId, CanvasId};
+use clawban_domain::time::Timestamp;
+use clawban_store::files::Files;
+use clawban_store::seed::{NoRandomness, Seed};
+use clawban_store::settings::ui_state::UiState;
+use clawban_store::settings::{Settings, SettingsError};
+use clawban_store::store::Store;
+use clawban_store::workspace::Workspace;
+use clawban_store::workspace::file::SaveError;
+
+use crate::command::{Command, CommandError, Made, Outcome};
+use crate::events::{Change, Event, Hub};
+use crate::ports::Ports;
+use crate::query::{Loadable, Pages, View};
+
+pub(crate) use draft::Draft;
+use kept::Kept;
+
+/// Why an engine can't start.
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
+    #[error(transparent)]
+    Seed(#[from] NoRandomness),
+}
+
+/// Why something isn't saved.
+#[derive(Debug, thiserror::Error)]
+pub enum NotSaved {
+    #[error(transparent)]
+    Workspace(#[from] SaveError),
+    #[error(transparent)]
+    Settings(#[from] SettingsError),
+}
+
+/// A handle on the running engine. Clones share it; the last one to go saves what is left to save.
+#[derive(Clone)]
+pub struct Engine {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    store: Store,
+    settings: Kept<Settings>,
+    ui: Kept<UiState>,
+    files: Files,
+    ports: Ports,
+    hub: Arc<Hub>,
+    pages: Arc<Pages>,
+    /// Held while a command runs, so commands go one after the other. Readers never wait for it. Its value makes new
+    /// ids.
+    turn: Mutex<Seed>,
+    /// The view of the newest workspace that was asked for.
+    view: Mutex<Option<Arc<View>>>,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        // Nobody is left to tell. The store saves itself.
+        let _ = self.settings.save();
+        let _ = self.ui.save();
+    }
+}
+
+fn locked<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A command works on a copy, so one that panicked left nothing half done.
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Engine {
+    /// An engine over `store`, with the settings that are beside it. Nothing runs in the background until
+    /// [`crate::services::start`].
+    pub fn new(store: Store, ports: Ports) -> Result<Self, StartError> {
+        Self::with_seed(store, ports, Seed::random()?)
+    }
+
+    /// Like [`Engine::new`], and `seed` decides every id the engine makes. For tests and demos.
+    pub fn with_seed(store: Store, ports: Ports, seed: Seed) -> Result<Self, StartError> {
+        let now = Timestamp::from(ports.clock.now());
+        let root = store.root().clone();
+        Ok(Self {
+            inner: Arc::new(Inner {
+                settings: Kept::load(&root, now)?,
+                ui: Kept::load(&root, now)?,
+                files: Files::new(root),
+                hub: Arc::default(),
+                pages: Arc::default(),
+                turn: Mutex::new(seed),
+                view: Mutex::new(None),
+                store,
+                ports,
+            }),
+        })
+    }
+
+    /// Makes one change. When it is refused, nothing has changed. What did change is saved a moment later.
+    ///
+    /// Commands whose [`Command::touches_files`] is true read or write files besides, so give them from a background
+    /// thread.
+    pub fn apply(&self, command: impl Into<Command>) -> Result<Outcome, CommandError> {
+        self.apply_all([command.into()])
+    }
+
+    /// Makes several changes as one: subscribers hear once, and when one is refused none is made. The outcome's `made`
+    /// is the last command's.
+    pub fn apply_all(
+        &self,
+        commands: impl IntoIterator<Item = Command>,
+    ) -> Result<Outcome, CommandError> {
+        let inner = &*self.inner;
+        let mut seed = locked(&inner.turn);
+        let before = inner.store.snapshot();
+        let (settings, ui) = (inner.settings.get(), inner.ui.get());
+        let mut draft = Draft {
+            work: Workspace::clone(&before),
+            settings: Settings::clone(&settings),
+            ui: UiState::clone(&ui),
+            now: self.now(),
+            zone: &*inner.ports.zone,
+            seed: &mut seed,
+            errands: Vec::new(),
+            files: draft::FileChanges::default(),
+            is_sync: false,
+        };
+        let mut made = Made::Nothing;
+        for command in commands {
+            made = command.run(&mut draft)?;
+        }
+        draft.finish(&before);
+        let changes = diff::changes(
+            diff::State::of(&before, &settings, &ui),
+            diff::State::of(&draft.work, &draft.settings, &draft.ui),
+        );
+        let Draft {
+            work,
+            settings: new_settings,
+            ui: new_ui,
+            errands,
+            files,
+            ..
+        } = draft;
+        // First, so a page that can't be written changes nothing.
+        files.write(&inner.files)?;
+        if work != *before {
+            inner.store.replace(Arc::new(work));
+        }
+        inner.settings.set(new_settings);
+        inner.ui.set(new_ui);
+        files.remove(&inner.files);
+        inner.hub.publish(&changes, &errands);
+        drop(seed);
+        Ok(Outcome {
+            made,
+            changes,
+            errands,
+        })
+    }
+
+    /// Everything that happens from now on, in order. Dropping the receiver ends it.
+    pub fn subscribe(&self) -> Receiver<Event> {
+        self.inner.hub.subscribe()
+    }
+
+    /// Calls `listener` with every event until it returns false. For services that only need a nudge.
+    pub(crate) fn listen(&self, listener: impl Fn(&Event) -> bool + Send + 'static) {
+        self.inner.hub.listen(listener);
+    }
+
+    /// The workspace as it is now, with its indexes. Cheap to ask for again while nothing changed.
+    pub fn view(&self) -> Arc<View> {
+        let workspace = self.inner.store.snapshot();
+        let mut kept = locked(&self.inner.view);
+        if let Some(view) = kept.as_ref().filter(|v| v.is_of(&workspace)) {
+            return Arc::clone(view);
+        }
+        let view = Arc::new(View::new(workspace));
+        *kept = Some(Arc::clone(&view));
+        view
+    }
+
+    pub fn settings(&self) -> Arc<Settings> {
+        self.inner.settings.get()
+    }
+
+    /// The remembered view state.
+    pub fn ui_state(&self) -> Arc<UiState> {
+        self.inner.ui.get()
+    }
+
+    pub fn now(&self) -> Timestamp {
+        Timestamp::from(self.inner.ports.clock.now())
+    }
+
+    pub fn ports(&self) -> &Ports {
+        &self.inner.ports
+    }
+
+    /// The runtimes that may be used, going by the settings.
+    pub fn runtimes(&self) -> RuntimeRegistry {
+        let mut runtimes = self.inner.ports.runtimes.clone();
+        runtimes.rex_enabled = self.settings().rex.enabled;
+        runtimes
+    }
+
+    /// The page of a board's canvas. The first time it is asked for, it is read on another thread, and
+    /// [`Change::PageRead`] says when to ask again.
+    pub fn canvas_page(&self, board: BoardId, canvas: &CanvasId) -> Loadable<Arc<str>> {
+        let inner = &*self.inner;
+        let work = inner.store.snapshot();
+        let canvases = work.boards.iter().filter(|b| b.id == board);
+        let Some(found) = canvases.flat_map(|b| &b.canvases).find(|c| c.id == *canvas) else {
+            return Loadable::Failed(CommandError::CanvasGone.to_string());
+        };
+        let key = (canvas.clone(), found.version);
+        let hub = Arc::clone(&inner.hub);
+        inner.pages.get(key, &inner.files, move |read| {
+            let read = move || {
+                read();
+                hub.publish(&[Change::PageRead(board)], &[]);
+            };
+            // Without a thread it stays "loading", and nothing else would work either.
+            let thread = std::thread::Builder::new().name("clawban-page".to_owned());
+            drop(thread.spawn(read));
+        })
+    }
+
+    /// Forgets that a canvas's page couldn't be read, so the next [`Engine::canvas_page`] tries again.
+    pub fn retry_canvas_page(&self, canvas: &CanvasId) {
+        self.inner.pages.retry(canvas);
+    }
+
+    /// The canvas pages and icon images. Reading them blocks.
+    pub fn files(&self) -> &Files {
+        &self.inner.files
+    }
+
+    /// Saves everything that isn't saved yet and waits for it: for quitting.
+    pub fn save_now(&self) -> Result<(), NotSaved> {
+        self.inner.store.save_now()?;
+        self.save_settings()
+    }
+
+    /// Saves the settings and the view state, if they changed. The store saves the workspace by itself.
+    pub(crate) fn save_settings(&self) -> Result<(), NotSaved> {
+        self.inner.settings.save()?;
+        self.inner.ui.save()?;
+        Ok(())
+    }
+
+    /// Why the boards couldn't be saved last time, until they are.
+    pub fn last_save_error(&self) -> Option<String> {
+        self.inner.store.last_error()
+    }
+}

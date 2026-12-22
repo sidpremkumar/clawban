@@ -1,0 +1,145 @@
+//! The traits through which the engine reaches the outside world. Each has a fake in [`fakes`].
+
+pub mod fakes;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use clawban_domain::agent_runtime::RuntimeRegistry;
+use clawban_domain::ids::{BoardId, CanvasId, CardId, MissionId};
+use clawban_domain::secrets::SecretSource;
+use clawban_domain::time::Clock;
+use clawban_integrations::linear::dates::LocalTime;
+
+/// What the engine needs from outside. There are no globals: whoever makes an engine passes these in.
+#[derive(Clone)]
+pub struct Ports {
+    pub clock: Arc<dyn Clock>,
+    /// The user's time zone.
+    pub zone: Arc<dyn LocalTime>,
+    pub secrets: Arc<dyn SecretSource + Send + Sync>,
+    pub notifier: Arc<dyn Notifier>,
+    pub sounds: Arc<dyn SoundPlayer>,
+    pub opener: Arc<dyn Opener>,
+    /// The runtimes this build knows. Whether Rex may be used comes from the settings.
+    pub runtimes: RuntimeRegistry,
+    pub canvases: Arc<dyn CanvasRenderer>,
+    pub clis: Arc<dyn CliRegistration>,
+}
+
+/// Something outside failed; its own words, fit to show the user.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct PortError(pub String);
+
+/// Where a click on a notification goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Target {
+    Board(BoardId),
+    Inbox(BoardId),
+    Card(CardId),
+    Mission(MissionId),
+}
+
+/// A notification for the user.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notification {
+    /// Posting another one with the same id replaces it.
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub target: Option<Target>,
+    pub sound: bool,
+}
+
+/// Shows notifications and the app's badge.
+pub trait Notifier: Send + Sync {
+    fn post(&self, notification: &Notification) -> Result<(), PortError>;
+    /// Takes back notifications that no longer matter.
+    fn clear(&self, ids: &[String]);
+    /// The number on the app's icon; 0 takes it away.
+    fn set_badge(&self, count: usize);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Sound {
+    /// An agent finished.
+    Finished,
+    /// Something waits on the user.
+    NeedsYou,
+    /// What the user tried can't be done.
+    Refused,
+}
+
+/// Plays Clawban's sounds.
+pub trait SoundPlayer: Send + Sync {
+    fn play(&self, sound: Sound);
+}
+
+/// What can be opened outside Clawban.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Openable {
+    /// In the browser, or in whatever app takes such links.
+    Url(String),
+    File(PathBuf),
+    /// Selects the file in the file manager.
+    Reveal(PathBuf),
+    /// An app, by its bundle id, with a link to open in it.
+    App {
+        bundle_id: String,
+        url: Option<String>,
+    },
+}
+
+/// Opens links, files and apps.
+pub trait Opener: Send + Sync {
+    fn open(&self, what: &Openable) -> Result<(), PortError>;
+    /// Whether an app with this bundle id is on the machine.
+    fn has_app(&self, bundle_id: &str) -> bool;
+}
+
+/// A canvas to draw. Its data has been filled in already.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CanvasPicture {
+    pub canvas: CanvasId,
+    pub html: String,
+    /// In points; the height is the page's own, up to a limit the renderer sets.
+    pub width: f64,
+    pub dark: bool,
+}
+
+/// Draws a canvas's page as a picture. It takes a web view, so the app brings it.
+pub trait CanvasRenderer: Send + Sync {
+    /// The page as a PNG. Blocks until it is drawn.
+    fn png(&self, picture: &CanvasPicture) -> Result<Vec<u8>, PortError>;
+}
+
+/// An agent CLI that can be told about Clawban's MCP server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum AgentCli {
+    Claude,
+    Codex,
+    Agy,
+}
+
+impl AgentCli {
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Agy];
+}
+
+/// Whether an agent CLI knows Clawban's MCP server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CliStatus {
+    /// The CLI isn't on this machine.
+    NotInstalled,
+    NotRegistered,
+    /// It points at another copy of the bridge, or at one that moved.
+    Outdated,
+    Registered,
+}
+
+/// Registers the MCP bridge with agent CLIs. The calls run those CLIs, so make them off the UI thread.
+pub trait CliRegistration: Send + Sync {
+    fn status(&self, cli: AgentCli) -> Result<CliStatus, PortError>;
+    fn register(&self, cli: AgentCli) -> Result<(), PortError>;
+    fn unregister(&self, cli: AgentCli) -> Result<(), PortError>;
+}

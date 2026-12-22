@@ -108,7 +108,18 @@ fn captain_titles_replace_older_marks() {
             "{old}"
         );
     }
-    assert_eq!(marked("👑 ").as_deref(), Some("[⚓ captain]: Eng"));
+    for empty in ["👑 ", "  "] {
+        assert_eq!(marked(empty).as_deref(), Some("[⚓ captain]: Eng"));
+    }
+    assert_eq!(
+        captain_title_for(None, "Eng").as_deref(),
+        Some("[⚓ captain]: Eng")
+    );
+    assert_eq!(
+        marked("Platform").as_deref(),
+        Some("[⚓ captain]: Platform")
+    );
+    assert_eq!(marked("  [⚓ captain] anything"), None);
     assert_eq!(marked("[⚓ captain]: Platform"), None);
 }
 
@@ -454,4 +465,127 @@ fn a_full_card_round_trips_through_json() {
     });
     let json = serde_json::to_string(&card).unwrap();
     assert_eq!(serde_json::from_str::<Card>(&json).unwrap(), card);
+}
+
+// CardPRLabelTests
+
+fn labels(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| (*n).to_owned()).collect()
+}
+
+/// A board and a card with one open pull request, where `own` replaces the board's labels and `extra` adds to them.
+fn labelled(board: &[&str], own: Option<&[&str]>, extra: &[&str]) -> (Board, Card) {
+    let mut on = project_board("Trailhead");
+    on.pr_labels = labels(board);
+    let mut card = card_with(&on, "Offline", AgentStatus::Completed);
+    edit(&mut card, |a| {
+        a.pull_requests = vec![pr(1, Some(PrState::Open))];
+    });
+    card.pr_label_override = own.map(labels);
+    card.pr_labels = labels(extra);
+    (on, card)
+}
+
+#[test]
+fn a_cards_labels_replace_the_boards_and_old_extras_add_to_them() {
+    let of = |board: &[&str], own: Option<&[&str]>, extra: &[&str]| {
+        let (board, card) = labelled(board, own, extra);
+        card.agent_pr_labels(&board)
+    };
+    let board = ["ai-generated", "Security"];
+    assert_eq!(of(&board, None, &[]), board);
+    assert_eq!(
+        of(&board, None, &["security", "bug", " Bug "]),
+        ["ai-generated", "Security", "bug"],
+        "the board's first, each once"
+    );
+    assert_eq!(of(&[], None, &["bug"]), ["bug"]);
+    assert_eq!(of(&board, Some(&["bug", " Bug"]), &[]), ["bug"]);
+    assert!(of(&board, Some(&[]), &["bug"]).is_empty());
+    assert!(of(&[], None, &[]).is_empty());
+}
+
+#[test]
+fn a_cards_labels_decide_which_pull_requests_get_any() {
+    let count = |board: &[&str], own: Option<&[&str]>, extra: &[&str], done: bool| {
+        let (board, mut card) = labelled(board, own, extra);
+        if done {
+            card.labelled_prs = vec![pr(1, None).url];
+        }
+        crate::pr::labels::prs_to_label(&card, &board, None, |_| None).len()
+    };
+    assert_eq!(count(&[], None, &["bug"], false), 1);
+    assert_eq!(count(&[], None, &[], false), 0);
+    assert_eq!(count(&["a"], Some(&[]), &[], false), 0);
+    assert_eq!(count(&[], Some(&["bug"]), &[], false), 1);
+    assert_eq!(count(&["a"], None, &[], false), 1);
+    assert_eq!(count(&["a"], None, &["bug"], true), 0, "once is enough");
+}
+
+#[test]
+fn picked_labels_are_the_cards_own_only_when_they_differ() {
+    let own = |picked: &[&str], board: &[&str]| {
+        crate::pr::labels::override_for(&labels(picked), &labels(board))
+    };
+    assert_eq!(
+        own(&["Security", "ai-generated"], &["ai-generated", "security"]),
+        None
+    );
+    assert_eq!(own(&[], &[]), None);
+    assert_eq!(own(&[], &["a"]), Some(vec![]));
+    assert_eq!(own(&["a", "bug"], &["a"]), Some(labels(&["a", "bug"])));
+    assert_eq!(own(&["bug"], &[]), Some(labels(&["bug"])));
+}
+
+#[test]
+fn a_missing_label_says_when_only_the_card_asked_for_it() {
+    let url = "https://github.com/demo/trailhead/pull/1";
+    let message =
+        |card: &[&str]| crate::pr::labels::missing_message(&labels(&["x"]), url, &labels(card));
+    assert!(!message(&[]).contains("card's own"));
+    assert!(message(&["x"]).contains("\"x\" comes from a card's own"));
+}
+
+// DismissTurnTests
+
+#[test]
+fn a_dismissed_turn_is_not_the_users_and_is_saved() {
+    let mut a = agent("t-1", AgentStatus::Completed);
+    assert!(a.finished_awaiting_user());
+    a.turn_dismissed = true;
+    assert!(!a.finished_awaiting_user());
+    let saved: CardAgent = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
+    assert!(saved.turn_dismissed);
+}
+
+// BackgroundWorkTests and PendingRequestTests
+
+#[test]
+fn the_display_state_shows_background_work() {
+    let mut a = agent("t", AgentStatus::Completed);
+    a.pull_requests = vec![pr(7, Some(PrState::Open))];
+    assert_eq!(a.display_state(false), "PR open");
+    a.background_work = Some("Watching PR #7".to_owned());
+    assert!(a.is_background_working() && a.is_working());
+    assert_eq!(a.display_state(false), "Watching PR #7");
+    a.waiting_request = Some("Approve?".to_owned());
+    assert_eq!(a.display_state(false), "Needs input");
+    a.waiting_request = None;
+    a.status = AgentStatus::Running;
+    assert!(!a.is_background_working());
+    assert_eq!(a.display_state(false), "Running");
+}
+
+#[test]
+fn an_agent_saved_before_background_work_and_request_kinds_decodes() {
+    let json = r#"{"threadID":"t-1","status":"completed","pendingRequestCount":0,"pullRequests":[],
+        "startedAt":"2001-01-01T00:00:00Z"}"#;
+    let old: CardAgent = serde_json::from_str(json).unwrap();
+    assert!(old.background_work.is_none() && !old.is_background_working());
+    assert_eq!(old.display_state(false), "Finished");
+    let json = r#"{"threadID":"t","status":"running","pendingRequestCount":0,"waitingRequest":"Which?",
+        "pullRequests":[],"startedAt":"2001-01-01T00:00:00Z"}"#;
+    let old: CardAgent = serde_json::from_str(json).unwrap();
+    assert_eq!(old.waiting_request.as_deref(), Some("Which?"));
+    assert_eq!(old.waiting_kind, None);
 }
