@@ -48,8 +48,10 @@ pub fn captain(ui: &Ui<'_>) -> El {
         .role("log")
         .label("Chat")
         .w_full()
+        // What the rest leaves, however long it is, and enough to see and scroll under a mission's plan.
+        .h(0.0)
         .grow(1.0)
-        .min_h(0.0)
+        .min_h(if mission.is_some() { TOUCH } else { 0.0 })
         .scroll(ScrollSpec::stick_bottom())
         .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
         .child(said);
