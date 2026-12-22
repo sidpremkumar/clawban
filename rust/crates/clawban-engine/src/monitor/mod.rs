@@ -25,6 +25,7 @@ use clawban_domain::card::Card;
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::card::refresh;
 use clawban_domain::card::title::followed_title;
+use clawban_domain::coordinator::report::CardEvent;
 use clawban_domain::ids::{BoardId, CardId, InboxItemId, RexBlockId, ThreadId};
 use clawban_domain::time::{Span, Timestamp};
 use clawban_integrations::rex::telemetry::RexEvent;
@@ -38,6 +39,7 @@ use crate::automation::{guard, moves};
 use crate::command::{CardCommand, CardField, Command};
 use crate::engine::Engine;
 use crate::events::Errand;
+use crate::notify::{Herald, Tools};
 use crate::outbound::Outbound;
 use crate::outbox::Mail;
 use agent::{Event, Sighting, Step};
@@ -73,7 +75,6 @@ enum Activation {
 
 /// What the monitor remembers between two rounds. None of it is saved: after a launch it starts over.
 struct Desk {
-    health: Health,
     runs: HashMap<ThreadId, RunSignature>,
     activation: Activation,
     settling: HashMap<CardId, Attempts>,
@@ -87,7 +88,6 @@ struct Desk {
 impl Default for Desk {
     fn default() -> Self {
         Self {
-            health: Health::default(),
             runs: HashMap::new(),
             activation: Activation::Idle { last: None },
             settling: HashMap::new(),
@@ -105,6 +105,8 @@ pub struct Progress {
     pub old: CardAgent,
     /// `None` when its thread was deleted.
     pub new: Option<CardAgent>,
+    /// What of it is news.
+    pub events: Vec<CardEvent>,
 }
 
 /// What an event does to one card.
@@ -119,17 +121,21 @@ pub struct Monitor {
     out: Outbound,
     mail: Arc<Mail>,
     eyes: Arc<dyn Eyes>,
+    health: Arc<Mutex<Health>>,
+    herald: Herald,
     flights: Flights,
     desk: Mutex<Desk>,
 }
 
 impl Monitor {
-    pub fn new(engine: Engine, out: Outbound, mail: Arc<Mail>, eyes: Arc<dyn Eyes>) -> Self {
+    pub fn new(tools: Tools) -> Self {
         Self {
-            engine,
-            out,
-            mail,
-            eyes,
+            engine: tools.engine.clone(),
+            out: tools.out.clone(),
+            mail: tools.mail.clone(),
+            eyes: tools.eyes.clone(),
+            health: tools.health.clone(),
+            herald: Herald::new(tools),
             flights: Flights::default(),
             desk: Mutex::default(),
         }
@@ -140,7 +146,13 @@ impl Monitor {
     }
 
     pub fn health(&self) -> Health {
-        self.desk().health.clone()
+        let health = self.health.lock();
+        health.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Who tells what the monitor finds.
+    pub const fn herald(&self) -> &Herald {
+        &self.herald
     }
 
     /// One round: looks at every agent whose time has come and does what follows. `is_in_front`: the user is looking at
@@ -170,6 +182,9 @@ impl Monitor {
         }
         let retries = self.desk().labelling.due(self.engine.now());
         self.label(retries);
+        self.herald.announce_ready();
+        self.herald.deliver_watched();
+        self.herald.report_user_messages();
         self.settle_done();
         progress
     }
@@ -306,11 +321,12 @@ impl Monitor {
     }
 
     fn note_reach(&self, agents: &[CardAgent], seen: &[Result<Sighting, RuntimeError>]) {
-        let mut desk = self.desk();
+        let health = self.health.lock();
+        let mut health = health.unwrap_or_else(PoisonError::into_inner);
         for (agent, seen) in agents.iter().zip(seen) {
             let reach = match agent.effective_runtime() {
-                RuntimeKind::T3 => &mut desk.health.t3,
-                RuntimeKind::Rex => &mut desk.health.rex,
+                RuntimeKind::T3 => &mut health.t3,
+                RuntimeKind::Rex => &mut health.rex,
             };
             *reach = match seen {
                 Ok(_) => Reach::Answers,
@@ -356,12 +372,14 @@ impl Monitor {
             Step::Same => old.clone(),
             Step::Changed(new) => *new,
             Step::Gone => {
+                self.herald.forget(card.id);
                 return Some(Plan {
                     commands: vec![CardCommand::SetAgent(card.id, None).into()],
                     progress: Some(Progress {
                         card: card.id,
                         old: old.clone(),
                         new: None,
+                        events: vec![],
                     }),
                     log: vec![],
                 });
@@ -399,10 +417,20 @@ impl Monitor {
         let moves = moves::after(card, board, old, &new, is_ours);
         let log = moves.suppressed.clone();
         commands.extend(moves.commands(card.id));
-        let progress = (new != *old).then(|| Progress {
+        let mut events = if event.is_a_look() {
+            self.herald.observe(card.id, &new)
+        } else {
+            vec![]
+        };
+        if agent::is_new_failure(old, &new) {
+            events.push(Herald::failure(&new));
+        }
+        let is_news = new != *old || !events.is_empty();
+        let progress = is_news.then(|| Progress {
             card: card.id,
             old: old.clone(),
             new: Some(new),
+            events,
         });
         Some(Plan {
             commands,
@@ -430,6 +458,9 @@ impl Monitor {
         let (progress, log) = done.unwrap_or_default();
         for line in log {
             self.engine.tell(Errand::LogMove(line));
+        }
+        for step in &progress {
+            self.herald.agent_changed(step);
         }
         progress
     }
@@ -474,19 +505,7 @@ impl Monitor {
 
     /// The user cleared the card's loop guard.
     pub fn reset_loop(&self, card: CardId, why: &str) {
-        let done = self.engine.decide(|work, _| {
-            let commands = work.cards.get(card).and_then(|card| {
-                let mut agent = card.agent.clone()?;
-                agent.loop_state.as_ref()?;
-                let board = work.boards.get(card.board_id)?;
-                let answer = guard::reset(&mut agent, board, why);
-                let agent = CardCommand::SetAgent(card.id, Some(Box::new(agent)));
-                Some(std::iter::once(agent.into()).chain(answer).collect())
-            });
-            (commands.unwrap_or_default(), ())
-        });
-        // Its card is there, or there is nothing to do.
-        let _ = done;
+        guard::reset_card(&self.engine, card, why);
     }
 }
 
