@@ -94,11 +94,11 @@ impl Palette {
         let sidebar_muted = c("sidebarMutedForeground")
             .unwrap_or(text_dim)
             .ensuring_contrast(sidebar, 4.0, sidebar_text);
-        let line = |key: &str, alpha: f64| {
-            c(key)
-                .or_else(|| c("border"))
-                .unwrap_or(hairline)
-                .with_alpha(alpha)
+        let line = |key: &str, alpha: f64| match c(key).or_else(|| c("border")) {
+            Some(border) => border.thinned(alpha),
+            // The white that stands in for a border is as faint as a line should be.
+            None if dark => hairline,
+            None => surfaces.card_border.thinned(alpha),
         };
 
         let code = c("codeBackground").unwrap_or(pick(canvas.blended(BLACK, 0.20), column));
@@ -224,7 +224,7 @@ fn dark_surfaces(canvas: ThemeColor, c: impl Fn(&str) -> Option<ThemeColor>) -> 
                 if color.distance(on) < near {
                     WHITE.with_alpha(white)
                 } else {
-                    color.with_alpha(alpha)
+                    color.thinned(alpha)
                 }
             };
             (
@@ -265,7 +265,7 @@ fn light_surfaces(canvas: ThemeColor, c: impl Fn(&str) -> Option<ThemeColor>) ->
         card,
         card_hover: card.blended(c("accentSurface").unwrap_or(column), 0.42),
         card_border: border,
-        hairline: border.with_alpha(0.75),
+        hairline: border.thinned(0.75),
         hairline_strong: c("input").unwrap_or(border.blended(BLACK, 0.14)),
     }
 }

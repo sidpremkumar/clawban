@@ -231,7 +231,7 @@ impl<S: 'static> ChatCx<'_, S> {
                     _ => (BODY, 3.0),
                 };
                 let color = if *level >= 4 {
-                    p.text.with_alpha(p.text.a * 0.85)
+                    p.text.thinned(0.85)
                 } else {
                     p.text
                 };

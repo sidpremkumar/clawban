@@ -19,6 +19,7 @@ use clawban_store::settings::ui_state::PanelTab;
 use rune::{El, HasPopup, Tx, col, el, row};
 
 use super::chats::Chats;
+use super::pressure;
 use super::subject::{self, Subject, Who};
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
@@ -110,8 +111,9 @@ impl Header<'_> {
             return workspace_header(self.theme, [name], [self.close()]);
         };
         let owed = self.obligations(layer);
+        let gauge = self.gauge(layer);
         let run = self.run_of(captain.thread());
-        if !shows_status_line(self.board.minion.is_some(), owed.is_some(), false) {
+        if !shows_status_line(self.board.minion.is_some(), owed.is_some(), gauge.is_some()) {
             let dot = el()
                 .role("img")
                 .label(state_help(&run, "Captain"))
@@ -124,7 +126,7 @@ impl Header<'_> {
         col()
             .w_full()
             .child(workspace_header(self.theme, [self.tabs()], [self.close()]))
-            .child(self.status_line(&captain, &run, owed))
+            .child(self.status_line(&captain, &run, [owed, gauge]))
     }
 
     /// The Shipping Yard names the chat over it. This says what else there is to say of the captain.
@@ -143,7 +145,6 @@ impl Header<'_> {
             .gap(5.0)
             .child(state_dot(theme, &run))
             .child(theme.text(word, TypeRole::Meta, p.text_dim));
-        // The context gauge goes after the obligations here too.
         let line = row()
             .w_full()
             .center_y()
@@ -153,6 +154,7 @@ impl Header<'_> {
             .fill(p.toolbar.color())
             .child(state)
             .children(self.obligations(layer))
+            .children(self.gauge(layer))
             .child(el().grow(1.0).min_w(4.0))
             .child(self.open_in_app(&captain));
         col().w_full().child(line).child(rule(theme))
@@ -277,7 +279,7 @@ impl Header<'_> {
             .build(self.theme)
     }
 
-    fn status_line(&self, captain: &Subject, run: &RunState, owed: Option<El>) -> El {
+    fn status_line(&self, captain: &Subject, run: &RunState, health: [Option<El>; 2]) -> El {
         let (theme, p) = (self.theme, &self.theme.p);
         let name = row()
             .center_y()
@@ -300,7 +302,6 @@ impl Header<'_> {
                 .child(theme.text("Minion", TypeRole::Mono, p.text_dim))
                 .child(state_dot(theme, &run))
         });
-        // The context gauge goes after the obligations. It comes with S15's services.
         let line = row()
             .w_full()
             .center_y()
@@ -310,7 +311,7 @@ impl Header<'_> {
             .fill(p.toolbar.color())
             .child(name)
             .children(minion)
-            .children(owed)
+            .children(health.into_iter().flatten())
             .child(el().grow(1.0).min_w(4.0))
             .child(tight(self.acts(captain)));
         col().w_full().child(line).child(rule(theme))
@@ -352,6 +353,17 @@ impl Header<'_> {
         let pill = pill.build(self.theme, press, layer)?;
         // Its list goes with it, or a page on show elsewhere would stay covered.
         Some(pill.on_unmount(|app: &mut AppState, _| app.chats_mut().starts.owed_open = false))
+    }
+
+    /// How full the conversation is of the coordinator whose tab is on show; the captain's over the other tabs.
+    fn gauge(&self, layer: &mut Vec<El>) -> Option<El> {
+        let panel = self.panel();
+        let who = match subject::tab(&panel, self.board) {
+            PanelTab::Chat | PanelTab::Minion => subject::on_panel(self.view, self.board, &panel),
+            PanelTab::Inbox | PanelTab::Canvas => Who::Captain,
+        };
+        let of = Subject::of(self.view, self.board, who)?;
+        pressure::view(self.app, self.theme, &of, layer)
     }
 
     fn of_agent(&self, card: &Card, agent: &CardAgent) -> El {

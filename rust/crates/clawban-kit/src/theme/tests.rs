@@ -148,6 +148,39 @@ fn selection_and_focus_are_neutral_never_amber() {
     }
 }
 
+/// The strength of a theme's thin lines, in thousandths: the hairline, then the toolbar's, the sidebar's and a card's.
+fn lines(appearance: Appearance, border: Option<&str>) -> [f64; 4] {
+    let color = |key: &str| border.filter(|_| key == "border");
+    let p = Palette::from_t3_colors("l", "L", appearance, color);
+    let lines = [
+        p.hairline,
+        p.toolbar_border,
+        p.sidebar_border,
+        p.card_border,
+    ];
+    lines.map(|line| (line.a * 1000.0).round())
+}
+
+#[test]
+fn a_theme_that_names_no_border_has_faint_lines() {
+    assert_eq!(lines(Appearance::Light, None), [75.0, 75.0, 70.0, 100.0]);
+    assert_eq!(lines(Appearance::Dark, None), [70.0, 70.0, 70.0, 120.0]);
+}
+
+#[test]
+fn a_border_keeps_its_own_strength_in_every_line() {
+    let light = |border| lines(Appearance::Light, Some(border));
+    assert_eq!(light("#cccccc"), [750.0, 750.0, 700.0, 1000.0]);
+    assert_eq!(light("rgba(0, 0, 0, 0.10)"), [75.0, 75.0, 70.0, 100.0]);
+    assert_eq!(light("oklch(0 0 0 / 10%)"), [75.0, 75.0, 70.0, 100.0]);
+    let dark = |border| lines(Appearance::Dark, Some(border));
+    assert_eq!(dark("#888888"), [380.0, 380.0, 350.0, 620.0]);
+    assert_eq!(
+        dark("rgba(255, 255, 255, 0.50)"),
+        [190.0, 190.0, 175.0, 310.0]
+    );
+}
+
 #[test]
 fn light_is_the_theme_without_colours_of_its_own() {
     let derived = Palette::from_t3_colors("light", "Light", Appearance::Light, |_| None);

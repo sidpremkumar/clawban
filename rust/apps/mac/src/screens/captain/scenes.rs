@@ -3,21 +3,26 @@
 use clawban_domain::board::Board;
 use clawban_domain::card::Card;
 use clawban_domain::card::agent::RequestKind;
+use clawban_domain::coordinator::HandoffDigest;
 use clawban_domain::ids::{CanvasId, ThreadId};
+use clawban_domain::time::Span;
 use clawban_engine::command::{PanelEdit, UiCommand};
 use clawban_engine::query::Loadable;
+use clawban_engine::recycle::digest::Status;
+use clawban_engine::recycle::pressure::ContextHealth;
 use clawban_integrations::t3::command::RunId;
 use clawban_integrations::t3::db::queue::{Queue, QueuedRun};
 use clawban_integrations::t3::transcript::RunState;
 use clawban_store::settings::ui_state::PanelTab;
 
-use super::chat::{Chat, Fate, Status};
+use super::chat::{self, Chat, Fate};
 use super::chats::message_notice;
 use super::demo;
+use super::pressure::Swap;
 use super::pull_card::{Next, Place, PullCard};
 use super::recovery::{Role, notice};
 use super::source::Read;
-use super::subject;
+use super::subject::{self, Who};
 use crate::screens::{Scene, missions, prs};
 use crate::shell::state::AppState;
 
@@ -37,7 +42,7 @@ pub const ALL: &[Scene] = &[
     ("captain/no-messages", |app| {
         with(app, |chat| {
             *chat = Chat::default();
-            chat.status = Status::Ready;
+            chat.status = chat::Status::Ready;
         });
     }),
     ("captain/missing", |app| {
@@ -78,6 +83,23 @@ pub const ALL: &[Scene] = &[
             let why = "Couldn't recreate the missing workspace of thread demo-mate, so the message was not sent. Could \
                        not recreate the worktree for branch 'trailhead/captain' at /tmp/trailhead.";
             chat.notice = Some(notice(why, Role::Captain, true, true));
+        });
+    }),
+    ("captain/pressure", |app| {
+        let since = app.now() - Span::seconds(20);
+        filling(app, ContextHealth::estimate(592_000, 200_000), |swap| {
+            swap.asked_at = Some(since);
+        });
+    }),
+    ("captain/pressure-ready", |app| {
+        let digest = HandoffDigest {
+            session_id: "demo-mate".into(),
+            written_at: app.now() - Span::minutes(5),
+            path_or_canvas_id: "canvas:trail-plan".to_owned(),
+        };
+        let text = String::new();
+        filling(app, ContextHealth::exact(172_000, 200_000), |swap| {
+            swap.digest = Some(Status::Fresh { digest, text });
         });
     }),
     ("captain/question", |app| {
@@ -153,6 +175,20 @@ pub fn with_pages(app: &mut AppState, canvas: &CanvasId) -> Option<ThreadId> {
     let subject = subject::on_show(app)?;
     app.relink_chat(&subject);
     Some(thread)
+}
+
+/// The captain's chat when it is this full, with the gauge's panel open.
+pub fn filling(app: &mut AppState, health: ContextHealth, change: impl FnOnce(&mut Swap)) {
+    let (Some(thread), Some(board)) = (captain(app), app.selected) else {
+        return;
+    };
+    let mut swap = Swap::default();
+    swap.digest = Some(Status::Missing);
+    change(&mut swap);
+    let own = &mut app.chats_mut().pressure;
+    own.staged.insert(thread, health);
+    own.swaps.insert((board, Who::Captain), swap);
+    own.open = Some((board, Who::Captain));
 }
 
 fn with(app: &mut AppState, change: impl FnOnce(&mut Chat)) {

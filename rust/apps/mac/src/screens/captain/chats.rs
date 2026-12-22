@@ -25,6 +25,7 @@ use super::chat::{Chat, Fate, Status, attachment};
 use super::note::{Note, note};
 use super::picker::ThreadPicker;
 use super::pictures::{Picture, Pictures};
+use super::pressure::Pressure;
 use super::pull_card::PullCard;
 use super::recovery::{Problem, notice};
 use super::source::{Follower, Key, Read};
@@ -78,6 +79,7 @@ pub struct Chats {
     /// The models T3 has, once they were read.
     providers: Option<Rc<[Provider]>>,
     pub starts: Starts,
+    pub pressure: Pressure,
     /// The card over a pull request's link.
     pub pull_card: PullCard,
     /// How the review boards' chats start again. PR Review says so when it opens.
@@ -125,6 +127,7 @@ impl Default for Chats {
             skills: None,
             providers: None,
             starts: Starts::default(),
+            pressure: Pressure::default(),
             pull_card: PullCard::default(),
             reopen: None,
             picker: None,
@@ -364,6 +367,7 @@ impl AppState {
             self.relink_chat(&shown);
             self.read_finish(&shown, tx);
         }
+        self.digest_changed(tx);
     }
 
     /// The agent finished, and the user is looking at its chat.

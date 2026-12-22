@@ -18,6 +18,7 @@ mod note;
 mod on_show;
 mod picker;
 mod pictures;
+pub mod pressure;
 mod pull_card;
 mod recovery;
 pub mod scenes;

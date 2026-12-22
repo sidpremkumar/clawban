@@ -11,7 +11,9 @@ use clawban_domain::pr::labels::Label;
 use clawban_domain::time::{Span, Timestamp};
 use clawban_integrations::clove::Layout;
 use clawban_integrations::linear::LinearError;
-use clawban_integrations::linear::model::{IssueDetail, IssueHit, Project, Team, WorkflowState};
+use clawban_integrations::linear::model::{
+    IssueDetail, IssueHit, MyProject, Project, Team, WorkflowState,
+};
 use clawban_integrations::rex::import::Pane;
 use clawban_integrations::t3::models::{Model, Provider};
 
@@ -119,6 +121,22 @@ pub fn projects() -> Vec<Project> {
         project("project-old", "First release", "completed"),
         project("project-share", "Sharing", "planned"),
     ]
+}
+
+/// The projects a demo suggests a captain for.
+pub fn my_projects() -> Vec<MyProject> {
+    let project = |(id, name): (&str, &str)| MyProject {
+        id: id.into(),
+        name: name.to_owned(),
+        url: Some(format!("https://linear.app/example/project/{id}")),
+        teams: vec![team()],
+    };
+    let all = [
+        ("project-offline", "Offline maps"),
+        ("project-billing", "Billing revamp"),
+        ("project-onboarding", "Onboarding checklist"),
+    ];
+    all.map(project).into()
 }
 
 pub fn t3_projects() -> Vec<T3Project> {

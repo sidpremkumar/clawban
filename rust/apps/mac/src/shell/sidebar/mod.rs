@@ -1,8 +1,12 @@
-//! The sidebar: the Bridge, the boards in their sections, the agents at work, completed boards, and the integrations.
+//! The sidebar: the Bridge, the boards in their sections, the agents at work, completed boards, projects
+//! to make a board for, and the integrations.
 
 mod agents;
 mod boards;
 mod menus;
+mod suggested;
+#[cfg(test)]
+mod suggested_tests;
 
 pub use agents::symbol;
 
@@ -10,6 +14,7 @@ use clawban_domain::board::review::ReviewPreset;
 use clawban_domain::ids::{BoardId, SectionId};
 use clawban_engine::command::{SectionCommand, UiCommand};
 use clawban_engine::query::View;
+use clawban_integrations::linear::model::MyProject;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{BOLD, SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::InlineName;
@@ -24,7 +29,7 @@ use super::state::AppState;
 use super::views::{points, ring};
 use super::{integrations, toolbar};
 
-/// The most room the completed boards take before they scroll.
+/// The most room what is below the rows takes before it scrolls.
 const PINNED_HEIGHT: f32 = 240.0;
 
 /// What the sidebar keeps while it is used.
@@ -38,6 +43,8 @@ pub struct SidebarState {
     pub integrations_open: bool,
     /// Its width while its edge is dragged.
     width: Option<f64>,
+    /// Projects to suggest in a demo, which has no services to look for any.
+    pub sample_projects: Vec<MyProject>,
 }
 
 /// A row that is dragged.
@@ -95,7 +102,7 @@ pub fn view(app: &AppState, theme: &Theme, layer: &mut Vec<El>) -> El {
         || vec![title(theme, "Boards")],
         |view| rows(app, view, theme),
     );
-    let completed = boards.as_ref().and_then(|view| completed(app, view, theme));
+    let pinned = boards.as_ref().and_then(|view| pinned(app, view, theme));
     let list = col()
         .key("sidebar-list")
         .w_full()
@@ -126,7 +133,7 @@ pub fn view(app: &AppState, theme: &Theme, layer: &mut Vec<El>) -> El {
                 .h_full()
                 .child(toolbar::over_sidebar(app, theme))
                 .child(list)
-                .children(completed)
+                .children(pinned)
                 .children(
                     (!app.integrations.is_empty()).then(|| integrations::footer(app, theme, layer)),
                 ),
@@ -432,11 +439,10 @@ fn fold(theme: &Theme, name: &str, count: usize, is_folded: bool, help: &str) ->
         .child(theme.text(count.to_string(), TypeRole::Mono, muted))
 }
 
-/// Completed boards, below the rows that scroll.
-fn completed(app: &AppState, view: &View, theme: &Theme) -> Option<El> {
+fn completed(app: &AppState, view: &View, theme: &Theme) -> Vec<El> {
     let ids = view.board_list().completed;
     if ids.is_empty() {
-        return None;
+        return Vec::new();
     }
     let is_folded = app.ui().collapsed.completed_boards;
     let title = fold(
@@ -453,6 +459,16 @@ fn completed(app: &AppState, view: &View, theme: &Theme) -> Option<El> {
     let rows = shown
         .iter()
         .map(|id| boards::row_of(app, view, theme, *id, None));
+    std::iter::once(title).chain(rows).collect()
+}
+
+/// Below the rows that scroll: completed boards, then projects that have no board yet.
+fn pinned(app: &AppState, view: &View, theme: &Theme) -> Option<El> {
+    let mut rows = completed(app, view, theme);
+    rows.extend(suggested::rows(app, theme));
+    if rows.is_empty() {
+        return None;
+    }
     Some(
         col()
             .w_full()
@@ -460,19 +476,11 @@ fn completed(app: &AppState, view: &View, theme: &Theme) -> Option<El> {
             .child(el().w_full().h(1.0).fill(theme.p.sidebar_border.color()))
             .child(
                 col()
-                    .key("completed")
+                    .key("pinned")
                     .w_full()
                     .max_h(PINNED_HEIGHT)
                     .scroll(ScrollSpec::default())
-                    .child(
-                        col()
-                            .w_full()
-                            .gap(2.0)
-                            .px(8.0)
-                            .py(4.0)
-                            .child(title)
-                            .children(rows),
-                    ),
+                    .child(col().w_full().gap(2.0).px(8.0).py(4.0).children(rows)),
             ),
     )
 }

@@ -202,7 +202,16 @@ fn loading(theme: &Theme) -> El {
     el().px(24.0).pt(16.0).child(skeleton.build(theme))
 }
 
-/// "3:04 PM", as the user's clock has it.
+/// "3:04 PM", as the user's clock has it. The demo is the same everywhere, so its clock is UTC's.
+pub fn clock_here(app: &AppState, at: Timestamp) -> String {
+    let offset = if app.place.is_demo() {
+        Span::seconds(0)
+    } else {
+        SystemZone.utc_offset(at)
+    };
+    clock(at, offset)
+}
+
 fn clock(at: Timestamp, offset: Span) -> String {
     let minutes = (at + offset)
         .unix_millis()
@@ -225,13 +234,7 @@ pub fn advice(app: &AppState, why: &Trouble) -> String {
         }
         Trouble::SignedOut => "Run `gh auth login` to see titles, checks and reviews.".to_owned(),
         Trouble::RateLimited { until } => {
-            // The demo is the same everywhere, so its clock is UTC's.
-            let offset = if app.place.is_demo() {
-                Span::seconds(0)
-            } else {
-                SystemZone.utc_offset(*until)
-            };
-            let until = clock(*until, offset);
+            let until = clock_here(app, *until);
             format!("GitHub rate limit low · PR updates paused until {until}")
         }
         Trouble::Offline => "GitHub can't be reached. Check your internet connection.".to_owned(),

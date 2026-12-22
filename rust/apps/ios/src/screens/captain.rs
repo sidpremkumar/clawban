@@ -111,11 +111,7 @@ fn threads(ui: &Ui<'_>) -> El {
         .map(|mission| {
             let waits = ui.app.store.waiting_in(mission) > 0;
             let tint = phase_tint(mission.phase);
-            let dot = if waits {
-                p.amber
-            } else {
-                tint.with_alpha(tint.a * 0.7)
-            };
+            let dot = if waits { p.amber } else { tint.thinned(0.7) };
             let chip = chip(
                 Thread::Mission(mission.id.clone()),
                 &mission.title,
