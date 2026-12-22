@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use clawban_domain::secrets::SecretKey;
 use clawban_domain::time::{Clock, SystemClock, Timestamp};
 use clawban_engine::engine::{Engine, StartError};
 use clawban_engine::outbound::live::{self, InstalledApp, LiveRefused, Permit, ShippedApp};
@@ -13,6 +14,7 @@ use clawban_integrations::process::SystemRunner;
 use clawban_store::import_v1::{self, ImportError};
 use clawban_store::lock::{LockError, LockedRoot};
 use clawban_store::paths::{DataRoot, RootError};
+use clawban_store::secrets::{SecretError, SecretFile};
 use clawban_store::seed::Seed;
 use clawban_store::store::{OpenError, Store};
 use clawban_store::workspace::Origin;
@@ -30,6 +32,9 @@ pub enum StartupError {
     Lock(#[from] LockError),
     #[error(transparent)]
     Boards(#[from] OpenError),
+    /// Going on would look like the user had no keys.
+    #[error(transparent)]
+    Secrets(#[from] SecretError),
     #[error(transparent)]
     Engine(#[from] StartError),
     #[error(transparent)]
@@ -149,6 +154,10 @@ impl Place {
 
     /// Opens the store, empty when there is none, with an engine and its services on it.
     pub fn start(&self, locked: LockedRoot) -> Result<Session, StartupError> {
+        if !self.is_demo() {
+            // Any key does: the file is read as a whole.
+            SecretFile::new(&self.root).read(SecretKey::LinearApiKey)?;
+        }
         let (store, _) = Store::open(locked, self.clock.as_ref())?;
         let permit = self
             .live

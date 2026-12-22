@@ -762,3 +762,32 @@ fn a_live_copy_stops_acting_once_the_installed_app_opens() {
         .unwrap_err();
     assert!(refused.to_string().contains("Quit it first"), "{refused}");
 }
+
+#[test]
+fn a_broken_secrets_file_is_said_and_left_as_it_is() {
+    const BROKEN: &[u8] = b"{\"linear-api-key\": \"lin_api_1\",}";
+    let home = Home::new();
+    let place = home.place_without_boards();
+    let Ok(Found::Nothing(locked)) = place.open() else {
+        panic!("nothing is there yet");
+    };
+    let copy = home.path().join("copy.json");
+    std::fs::write(&copy, STORE).unwrap();
+    place.import(&locked, &copy).unwrap();
+    drop(locked);
+    let secrets = place.root.secrets();
+    std::fs::write(&secrets, BROKEN).unwrap();
+
+    let phase = Phase::of(place.open());
+    let mut rig = Rig::with(app_at(place, phase), tempfile::tempdir().unwrap());
+    assert!(rig.says("Your saved keys couldn't be read"));
+    let Phase::Failed(why) = &rig.app().phase else {
+        panic!("the app started as if there were no keys");
+    };
+    assert!(!why.to_string().contains("lin_api_1"), "{why}");
+    assert_eq!(std::fs::read(&secrets).unwrap(), BROKEN);
+
+    std::fs::write(&secrets, "{}").unwrap();
+    rig.click("try-again");
+    assert!(matches!(rig.app().phase, Phase::Ready(_)));
+}

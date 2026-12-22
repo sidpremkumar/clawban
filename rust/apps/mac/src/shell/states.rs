@@ -83,7 +83,11 @@ fn failed(theme: &Theme, why: &StartupError) -> El {
     let retry = Button::primary("Try Again")
         .key("try-again")
         .on_press(AppState::open_again);
-    ErrorState::new("Your boards couldn't be opened")
+    let title = match why {
+        StartupError::Secrets(_) => "Your saved keys couldn't be read",
+        _ => "Your boards couldn't be opened",
+    };
+    ErrorState::new(title)
         .reason(sentence(&why.to_string()))
         .retry(retry)
         .build(theme)

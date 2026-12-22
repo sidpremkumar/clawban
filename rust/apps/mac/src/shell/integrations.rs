@@ -1,10 +1,8 @@
 //! The bottom of the sidebar: one line for all integrations. A click lists each with its state and a way to its part of
 //! the settings.
 
-use std::sync::Arc;
-
 use clawban_domain::agent_runtime::{RuntimeKind, RuntimeRegistry};
-use clawban_domain::secrets::{SecretKey, SecretSource};
+use clawban_domain::secrets::SecretKey;
 use clawban_domain::time::Span;
 use clawban_integrations::http::status::{Level, Service, ServiceStatus, summary};
 use clawban_integrations::{grafana, linear};
@@ -14,6 +12,7 @@ use clawban_kit::ui::icons;
 use clawban_kit::ui::status_dot;
 use clawban_kit::ui::{Button, Tier};
 use clawban_kit::ui::{PopoverTrigger, popover};
+use clawban_store::secrets::{SecretError, SecretFile};
 use rune::{El, col, el, row};
 
 use super::command::Command;
@@ -36,23 +35,27 @@ struct Facts {
 
 impl Facts {
     /// Looks at the disk, so not on the UI thread.
-    fn gather(runtimes: &RuntimeRegistry, secrets: &dyn SecretSource, needs_linear: bool) -> Self {
+    fn gather(
+        runtimes: &RuntimeRegistry,
+        secrets: &SecretFile,
+        needs_linear: bool,
+    ) -> Result<Self, SecretError> {
         let is_installed = |kind| {
             runtimes
                 .registered(kind)
                 .is_some_and(|runtime| runtime.is_installed())
         };
-        let has = |key| secrets.get(key).is_some();
+        let has = |key| secrets.read(key).map(|secret| secret.is_some());
         let (t3_installed, rex_enabled) = (is_installed(RuntimeKind::T3), runtimes.rex_enabled);
-        Self {
+        Ok(Self {
             t3_installed,
             rex_enabled,
             // Rex isn't looked for on a Mac that doesn't use it.
             rex_installed: rex_enabled && is_installed(RuntimeKind::Rex),
-            has_linear: has(SecretKey::LinearApiKey) || has(SecretKey::LinearOAuthTokens),
+            has_linear: has(SecretKey::LinearApiKey)? || has(SecretKey::LinearOAuthTokens)?,
             needs_linear,
-            has_grafana: has(SecretKey::GrafanaToken),
-        }
+            has_grafana: has(SecretKey::GrafanaToken)?,
+        })
     }
 
     fn statuses(self) -> Vec<ServiceStatus> {
@@ -141,12 +144,16 @@ impl AppState {
         let Some(handle) = self.handle.clone() else {
             return;
         };
+        let secrets = SecretFile::new(&self.place.root);
         let looked = rune::task::spawn("clawban-integrations", move || {
-            let secrets = Arc::clone(&engine.ports().secrets);
             let needs_linear = engine.view().has_linear_boards();
-            let facts = Facts::gather(&engine.runtimes(), secrets.as_ref(), needs_linear);
+            let facts = Facts::gather(&engine.runtimes(), &secrets, needs_linear);
             handle.update(move |app, tx| {
-                app.integrations = facts.statuses();
+                match facts {
+                    Ok(facts) => app.integrations = facts.statuses(),
+                    // What was known before stays: a file that can't be read doesn't mean there are no keys.
+                    Err(why) => app.warn(format!("Your saved keys couldn't be read: {why}"), tx),
+                }
                 app.settle(tx);
             });
         });
