@@ -40,6 +40,11 @@ pub struct Looked {
     is_looking: bool,
     /// Something changed during the look, so it is made again.
     again: bool,
+    /// A look was due while the window couldn't be seen.
+    is_due: bool,
+    /// How many looks were made.
+    #[cfg(test)]
+    pub looks: usize,
     /// The settings that the answers depend on, as they were then.
     with: Option<(bool, String)>,
 }
@@ -109,11 +114,19 @@ impl AppState {
         self.import(ImportSource::Rex, None, tx);
     }
 
-    /// Asks the services how they are, off the UI thread.
+    /// Asks the services how they are, off the UI thread. While the window can't be seen it waits until it can.
     pub fn refresh_integrations(&mut self) {
         let Some(engine) = self.engine().cloned() else {
             return;
         };
+        self.looked.is_due = !self.is_visible;
+        if self.looked.is_due {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.looked.looks += 1;
+        }
         if self.place.is_demo() {
             self.integrations = facts::demo();
             return;
@@ -174,6 +187,13 @@ impl AppState {
         let health = engine.services().map(|desk| desk.monitor.health());
         let known = Known::of(&view, health.unwrap_or_default(), self.is_syncing());
         self.integrations = facts.statuses(&known, self.now());
+    }
+
+    /// The window can be seen again: makes the look that was due meanwhile.
+    pub fn integrations_shown(&mut self) {
+        if self.looked.is_due {
+            self.refresh_integrations();
+        }
     }
 
     /// Asks again when a setting changed that the answers depend on.
