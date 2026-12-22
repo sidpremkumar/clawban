@@ -8,11 +8,12 @@ a release. Why it is built this way: `spikes/updater.md`.
 | | Swift app, before | Rune app |
 | --- | --- | --- |
 | Workflow | `ci.yml`, job `release` (gone) | `rune-release.yml` |
-| Build and publish a beta | `scripts/publish-update.sh` | `scripts/rune/publish-update.sh` |
-| Release it to everyone | `scripts/promote-release.sh` | `scripts/rune/promote-release.sh` |
+| Build and publish a beta | `scripts/publish-update.sh` (gone) | `scripts/rune/publish-update.sh` |
+| Release it to everyone | `scripts/promote-release.sh` (gone) | `scripts/rune/promote-release.sh` |
 | Build or not, promote or not | `scripts/ci-release-plan.sh`, `ci-promote-plan.sh` | the same scripts, with `CLAWBAN_RUNE_RELEASE=1` |
 
-The two Swift scripts stay for a [way back](#going-back-to-the-swift-app); no workflow runs them.
+The Swift app and its two scripts are gone from the repo. Reverting brings them back:
+["Going back to the Swift app"](#going-back-to-the-swift-app).
 
 ## The two tracks
 
@@ -110,8 +111,8 @@ each. For the Mac app, in this order:
 
 To stop publishing: `gh variable delete CLAWBAN_RUNE_RELEASE`. The next run still checks and plans.
 
-The scripts read `project.yml` for the Sparkle key, its feeds, the team and the identity. Whoever removes the Swift app
-from that file has to move those five values first.
+The scripts read five values from `project.yml`: the Sparkle key and its two feeds (the setting group `sparkle`, which no target uses),
+the team and the identity. Keep all five for as long as Swift copies may still update.
 
 ## Going back to the Swift app
 
@@ -120,7 +121,9 @@ new builds, but the newest beta is still offered until its feed is put back:
 [`swap-runbook.md`](swap-runbook.md#after-a-beta-is-out). A copy that has it goes back by hand, with the steps in `How to go back.txt` in its backup folder
 (Help → Show Backup from Before This Version) and a Swift build from GitHub Releases.
 
-To publish Swift builds again, revert the cutover PR: `ci.yml` gets its `release` job back. A Swift build made after that
+To publish Swift builds again, first revert the removal: revert the cutover PR on `main`, which brings back the Swift sources,
+their scripts and `ci.yml`'s `release` job in one. (Before the cutover, on `feat/rune-port`, revert the one commit that removed
+them.) Nothing else on this page needs them. A Swift build made after that
 has a higher version than the Rune ones, but a Rune copy doesn't read `appcast.xml`, so it isn't offered it.
 
 ## Withdrawing a release
@@ -175,6 +178,6 @@ user runs it there, once, before the cutover:
    Click **Always Allow** if a keychain dialog asks about codesign.
 3. It must say `Signed … with the Apple identity of team TD6ZPWX7QD` and end `Lab passed.`
 
-It uses the lab's own bundle id, preferences and `Applications` folder, and deletes them at the end. The installed Clawban
+It uses the lab's own bundle id, preferences, data folder and `Applications` folder, and deletes them at the end. The installed Clawban
 isn't touched. It publishes nothing. If it fails, run it again with `LAB_KEEP=1`, keep `target/update-lab/status.log`, and
 don't cut over: `spikes/updater.md` has the way back to Sparkle ("If the build Mac run fails").

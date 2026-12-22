@@ -86,7 +86,7 @@ DEVICES=duo NO_BUILD=1 scripts/ios-shots.sh mate
   commit count of `main`, so it always goes up.
 - Opt a commit out with `[skip testflight]` in its message (or a `TestFlight: none` line).
 - iOS-only commits don't build a Mac beta (`scripts/ci-release-plan.sh` ignores `rust/apps/ios/`, `Sources/ClawbanIOS/`
-  and the iOS scripts). Commits that change `project.yml` count for both.
+  and the iOS scripts). `project.yml` is the iPhone app's, so changing it uploads a TestFlight build.
 - Force an upload: `gh workflow run ios.yml -f force=true` (Actions → iOS → Run workflow).
 - Check the plan before pushing: `./scripts/ci-ios-plan.sh -v`.
 - Manual upload when the runner is down (on the build Mac): `./scripts/testflight.sh`. `ARCHIVE_ONLY=1` stops

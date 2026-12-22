@@ -227,7 +227,7 @@ fn a_fenced_reason_brings_its_instruction() {
 /// The sentences are Swift's, word for word.
 #[test]
 fn messages_match_swift() {
-    let swift = include_str!("../../../../../../Sources/Clawban/Services/PRWatches.swift");
+    let swift = include_str!("../fixtures/swift_message.txt");
     let swift: String = swift
         .replace("\"\n", "")
         .split("+ \"")

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Tracks which Swift tests the Rune port has ported. rust/docs/test-map/README.md explains the format.
-#   gen-test-map.sh           every file in Tests/ClawbanTests/, its test count, and how many are mapped
+#   gen-test-map.sh           every Swift test file there was, its test count, and how many are mapped
 #   gen-test-map.sh --check   fails when a Swift test has no row, and lists the files with one
+# The Swift tests are gone; their names are in rust/docs/test-map/swift-tests.txt.
 # Either way it fails when a stage's file has a malformed row, names a Swift test or a Rust test that doesn't exist, or
 # defers a test without saying which Rust test covers it, that it isn't needed, or that it is an open gap.
 set -euo pipefail
@@ -15,9 +16,17 @@ esac
 python3 - "${1:-}" <<'PY'
 import pathlib, re, sys
 
+# A line per file, and under it an indented one per test.
+SWIFT_TESTS = pathlib.Path("rust/docs/test-map/swift-tests.txt")
 swift = {}
-for path in sorted(pathlib.Path("Tests/ClawbanTests").rglob("*.swift")):
-    swift[path.name] = set(re.findall(r"^\s*(?:@\w+\s+)*func (test\w*)", path.read_text(), re.M))
+for line in SWIFT_TESTS.read_text().splitlines():
+    if line.startswith("  "):
+        swift[file].add(line.strip())
+    elif not line.startswith("#"):
+        file = line
+        swift[file] = set()
+if (len(swift), sum(map(len, swift.values()))) != (179, 1789):
+    sys.exit(f"{SWIFT_TESTS} is frozen at 179 files and 1789 tests, and isn't that any more")
 
 # The names of the Rust side's tests, those a macro makes among them. A function that isn't a test proves nothing.
 rust_names = set()
@@ -68,7 +77,7 @@ for path in sorted(pathlib.Path("rust/docs/test-map").glob("S*.md")):
             continue
         file, test, rust = cells
         if file not in swift:
-            problems.append(f"{where}: no {file} in Tests/ClawbanTests")
+            problems.append(f"{where}: no {file} in {SWIFT_TESTS}")
         elif test not in swift[file]:
             problems.append(f"{where}: no {test} in {file}")
         elif rust.startswith("deferred:"):
@@ -84,15 +93,14 @@ for path in sorted(pathlib.Path("rust/docs/test-map").glob("S*.md")):
         else:
             mapped[file][test] = where
 
-tested = {file: tests for file, tests in swift.items() if tests}
 if sys.argv[1] == "--check":
-    unclaimed = [file for file in tested if file not in mapped]
+    unclaimed = [file for file in swift if file not in mapped]
     partial = [file for file in mapped if len(mapped[file]) < len(swift[file])]
     for file in unclaimed:
         print(file)
     for file in partial:
         print(f"{file} (partly mapped: {len(mapped[file])} of {len(swift[file])})")
-    print(f"{len(unclaimed)} of {len(tested)} Swift test files unclaimed, {len(partial)} partly mapped", file=sys.stderr)
+    print(f"{len(unclaimed)} of {len(swift)} Swift test files unclaimed, {len(partial)} partly mapped", file=sys.stderr)
     if unclaimed or partial:
         problems.append("every Swift test needs a row: see rust/docs/test-map/README.md")
 else:
@@ -100,7 +108,7 @@ else:
     for file, tests in swift.items():
         print(f"| {file} | {len(tests)} | {len(mapped.get(file, {}))} |")
     total, done = sum(map(len, swift.values())), sum(map(len, mapped.values()))
-    print(f"\n{len(swift)} files ({len(tested)} with tests), {total} tests, {done} mapped")
+    print(f"\n{len(swift)} files, {total} tests, {done} mapped")
 
 for problem in problems:
     print(problem, file=sys.stderr)

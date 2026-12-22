@@ -11,7 +11,7 @@
 #                                        building it first if needed (a few minutes, once per rev)
 #
 # Environment, all optional:
-#   VERSION, BUILD             default 0.1.<commit count> and the UTC time, as scripts/publish-update.sh does today
+#   VERSION, BUILD             default 0.1.<commit count> and the UTC time, as scripts/rune/publish-update.sh does
 #   CLAWBAN_SHIPPED            1 makes the app users install: the id and scheme in apps/mac/rune.toml, called Clawban. It works
 #                              in the real data folder, so don't open one beside an installed Clawban. Anything else makes
 #                              "Clawban Lab", which has an id, a folder and links of its own

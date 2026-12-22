@@ -15,8 +15,8 @@
 #
 # Usage: scripts/ci-release-plan.sh [-v]   (-v explains the decision on stderr)
 #   CLAWBAN_RELEASES_REPO  where releases live (default sidpremkumar/clawban). Needs gh (GH_TOKEN works).
-#   CLAWBAN_RUNE_RELEASE=1 Clawban.app is the Rune app (rust/). Without it the paths are the Swift app's, which nothing builds
-#                          any more: rust/docs/releasing-rune.md
+#   CLAWBAN_RUNE_RELEASE=1 Clawban.app is the Rune app (rust/). Without it nothing is published, and the paths are those of
+#                          the Swift app, which is gone: rust/docs/releasing-rune.md
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERBOSE="${1:-}"
@@ -24,7 +24,7 @@ REPO=${CLAWBAN_RELEASES_REPO:-sidpremkumar/clawban}
 
 # Paths that never change what Clawban.app contains. Extended regex, matched per file.
 NOT_APP='^(docs/|design/|Tests/|\.github/|\.claude/)|\.md$|^\.gitignore$'
-NOT_APP+='|^scripts/(install|publish-update|promote-release|ci-release-plan|ci-promote-plan)\.sh$|^scripts/beta-notes\.py$'
+NOT_APP+='|^scripts/(install|ci-release-plan|ci-promote-plan)\.sh$|^scripts/beta-notes\.py$'
 # Clawban for iPhone and its TestFlight tooling (.github/workflows/ios.yml) never change the Mac app.
 NOT_APP+='|^Sources/ClawbanIOS/|^rust/apps/ios/|^scripts/(testflight\.sh|ci-ios-plan\.sh|ios-signing\.py|testflight-status\.py)$'
 APP=
@@ -32,7 +32,7 @@ if [ "${CLAWBAN_RUNE_RELEASE:-}" = 1 ]; then
   # Only rust/ is in the app, without its docs, tests, dev app and iPhone app.
   APP='^rust/'
   NOT_APP='^rust/(docs|goldens|apps/ios|apps/workbench)/|/tests/|(/|_)tests\.rs$|\.md$|^rust/clippy\.toml$'
-  NOT_APP+='|^rust/scripts/(check|check-layout|gen-test-map|update-lab|lab-signing|sparkle|build-ios-xcframework)\.sh$'
+  NOT_APP+='|^rust/scripts/(check|check-layout|gen-test-map|update-lab|lab-signing|lab-data|render-tour-video|sparkle|build-ios-xcframework)\.sh$'
   NOT_APP+='|^rust/scripts/(ed25519\.swift$|sparkle-host/)'
 fi
 

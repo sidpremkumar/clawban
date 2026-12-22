@@ -1,5 +1,5 @@
-// The Swift side of the handover in update-lab.sh: a windowless app around the shipping UpdateController.swift, which is
-// compiled in unchanged. So the feed it picks, and what it does with a downloaded update, are what installed copies do.
+// The Swift side of the handover in update-lab.sh: a windowless app around the UpdateController.swift beside it, the last one
+// shipped, unchanged. So the feed it picks, and what it does with a downloaded update, are what installed copies do.
 // It checks at once instead of in 30 minutes, and installs at once instead of when the Mac is idle.
 //
 //   Clawban --lab-log <file>
