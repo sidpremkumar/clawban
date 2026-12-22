@@ -1,7 +1,7 @@
 //! The board's menus: a card's, a column's, and the board's own. Each entry runs one command.
 
 use clawban_domain::agent_runtime::RuntimeKind;
-use clawban_domain::board::workspace::RexWorkspace;
+use clawban_domain::board::workspace::{RexWorkspace, T3Project};
 use clawban_domain::board::{Board, card_refs};
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::card::session::Workspace;
@@ -14,6 +14,7 @@ use clawban_engine::command::{
 use clawban_engine::monitor::acts::Worktree;
 use clawban_engine::monitor::start::StartOptions;
 use clawban_engine::ports::Openable;
+use clawban_integrations::t3::models::ModelSelection;
 use clawban_store::settings::ui_state::PanelTab;
 use rune::{PopupAnchor, PopupItem, PopupMenu, Tx};
 
@@ -44,6 +45,14 @@ pub enum Pick {
     Reveal(String),
     /// The repo the card's agent works in.
     Repo(Box<RexWorkspace>),
+    /// Any other folder on this Mac.
+    RepoFolder,
+    /// The project of T3 it works in.
+    Project(Box<T3Project>),
+    /// What the agent about to start thinks with. `None` is the default.
+    Model(Option<Box<ModelSelection>>),
+    /// Of a line that is only words.
+    Nothing,
     Start,
     CreateTicket,
     OpenPr(String),
@@ -89,6 +98,13 @@ impl Menu {
     ) {
         let item = with(self.item(title, pick));
         self.menu = std::mem::take(&mut self.menu).item(item);
+    }
+
+    /// A line that is only words, such as the name of what follows.
+    pub fn heading(&mut self, title: impl Into<String>, checked: bool) {
+        self.add_with(title, Pick::Nothing, |item| {
+            item.enabled(false).checked(checked)
+        });
     }
 
     pub fn separator(&mut self) {
@@ -511,6 +527,12 @@ impl AppState {
             Pick::CreateTicket => CardCommand::CreateTicket(card),
             Pick::Delete => CardCommand::Delete(card),
             Pick::Repo(repo) => CardCommand::Edit(card, vec![CardField::Rex(Some(*repo))]),
+            Pick::RepoFolder => return self.pick_card_folder(card, tx),
+            Pick::Project(project) => return self.pick_card_project(card, *project, tx),
+            Pick::Model(model) => {
+                self.card_panel_mut(card).start.model = model.map(|picked| *picked);
+                return;
+            }
             Pick::SettleAndRemove => {
                 let remove = Worktree::Remove { keep_forks: false };
                 return self.settle_agent(card, true, remove, tx);

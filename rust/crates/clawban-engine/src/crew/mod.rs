@@ -16,12 +16,13 @@ pub use start::{
 
 use clawban_domain::agent_runtime::RuntimeError;
 use clawban_domain::board::Board;
-use clawban_domain::board::workspace::{ByRole, ThreadModel};
+use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::card::title::{MISSION_MATE_MARK, captain_title};
 use clawban_domain::coordinator::{CoordinatorThread, HandoffDigest};
 use clawban_domain::ids::{BoardId, MissionId};
 use clawban_domain::mission::mates::MateBrief;
 use clawban_domain::mission::model::Mission;
+use clawban_integrations::t3::models::{ThreadRole, configured};
 use clawban_store::settings::Settings;
 
 use crate::command::{CommandError, Seat};
@@ -64,21 +65,16 @@ const fn part_of(seat: Seat) -> Part {
 }
 
 /// The T3 model for a kind of thread on a board: the board's choice, else the one in Settings. `None` is T3's own.
-pub(crate) fn chosen_model(
-    board: &Board,
+pub fn chosen_model(
+    board: Option<&Board>,
     settings: &Settings,
-    kind: impl Fn(&ByRole<ThreadModel>) -> &Option<ThreadModel>,
+    role: ThreadRole,
 ) -> Option<ThreadModel> {
-    let choices = [board.models.as_ref(), Some(&settings.t3.models)];
-    let mut chosen = choices.into_iter().flatten();
-    chosen
-        .find_map(|by_role| kind(by_role).clone())
-        .or_else(|| {
-            Some(ThreadModel {
-                provider: settings.t3.provider.clone()?,
-                model: settings.t3.model.clone()?,
-            })
-        })
+    let t3 = &settings.t3;
+    let general = t3.provider.clone().zip(t3.model.clone());
+    let general = general.map(|(provider, model)| ThreadModel { provider, model });
+    let own = board.and_then(|board| board.models.as_ref());
+    configured(role, own, &t3.models, general.as_ref()).cloned()
 }
 
 /// One place on a board and who can be in it.
@@ -141,10 +137,11 @@ impl<'v> Place<'v> {
 
     /// The model the user chose for it on T3.
     pub fn model(&self, settings: &Settings) -> Option<ThreadModel> {
-        chosen_model(self.board, settings, |by_role| match self.seat {
-            Seat::Minion => &by_role.minion,
-            Seat::Captain | Seat::MissionMate(_) => &by_role.captain,
-        })
+        let role = match self.seat {
+            Seat::Minion => ThreadRole::Minion,
+            Seat::Captain | Seat::MissionMate(_) => ThreadRole::Captain,
+        };
+        chosen_model(Some(self.board), settings, role)
     }
 
     /// What a new session in it is told first.

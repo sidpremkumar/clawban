@@ -113,10 +113,16 @@ impl Outside {
             .map_err(Refused::because)
     }
 
-    pub fn search_issues(&self, term: &str) -> Result<Vec<IssueHit>, Refused> {
+    /// The first `most` issues whose titles fit.
+    pub fn search_issues(&self, term: &str, most: u32) -> Result<Vec<IssueHit>, Refused> {
         self.linear(
-            || Ok(fixtures::search(term)),
-            |linear| linear.search_issues(term, 10),
+            || {
+                Ok(fixtures::search(term)
+                    .into_iter()
+                    .take(most as usize)
+                    .collect())
+            },
+            |linear| linear.search_issues(term, most),
         )
     }
 

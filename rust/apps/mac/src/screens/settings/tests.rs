@@ -884,3 +884,25 @@ fn how_each_state_looks() {
         golden("settings", name);
     }
 }
+
+/// Two names for one folder are one repo.
+#[test]
+fn a_repo_that_is_remembered_again_by_a_link_is_there_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().canonicalize().unwrap();
+    let (real, link) = (folder.join("kettle"), folder.join("link"));
+    std::fs::create_dir(&real).unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let repo = |path: &std::path::Path| LocalRepo {
+        path: path.to_string_lossy().into_owned(),
+        title: "kettle".to_owned(),
+        default_branch: "main".to_owned(),
+        uses_clove: false,
+    };
+    let mut rig = Rig::new();
+    let first = repo(&real);
+    apply(&mut rig, move |s| s.rex.local_repos = vec![first]);
+    let again = repo(&link);
+    rig.update(move |app, tx| app.remember_repo(again, tx));
+    assert_eq!(settings(&rig).rex.local_repos, [repo(&link)]);
+}

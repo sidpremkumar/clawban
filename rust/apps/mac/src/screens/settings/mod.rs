@@ -11,6 +11,7 @@ pub mod followed;
 pub mod form;
 mod grafana;
 mod group;
+pub mod label_picker;
 mod linear;
 mod links;
 mod mcp;

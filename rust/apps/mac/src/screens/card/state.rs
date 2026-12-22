@@ -1,11 +1,14 @@
 //! What the panel keeps for itself: what is unfolded, and what is typed.
 
+use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::ids::CardId;
 use clawban_domain::pr::list::PrFilter;
 use clawban_engine::command::{CardCommand, CardField};
+use clawban_integrations::t3::models::ModelSelection;
 use rune::{TextEdit, Tx};
 use rune_kit::DatePickerState;
 
+use super::found::Found;
 use crate::shell::state::AppState;
 
 /// How many more pull requests each "Show more" adds.
@@ -56,6 +59,19 @@ pub struct Start {
     pub extra: TextEdit,
     /// `None` leaves it to the board.
     pub worktree: Option<bool>,
+    /// The runtime picked for a card that has none by its board.
+    pub runtime: Option<RuntimeKind>,
+    /// `None` is the default.
+    pub model: Option<ModelSelection>,
+    /// The card's own words are the prompt, not its Linear ticket.
+    pub skips_ticket: bool,
+    /// The ticket is being fetched.
+    pub is_fetching: bool,
+    pub ticket_error: Option<String>,
+    /// Why the folder picked isn't one to work in.
+    pub repo_error: Option<String>,
+    /// `None` until it is read.
+    pub found: Option<Found>,
 }
 
 /// A text of the card that can be edited in the panel.

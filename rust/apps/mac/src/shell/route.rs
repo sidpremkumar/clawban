@@ -1,12 +1,18 @@
 //! Every place the window can show, and which of them is on show.
 
-use clawban_domain::ids::{BoardId, ColumnId};
+use clawban_domain::ids::{BoardId, CardId, ColumnId};
 use clawban_integrations::http::status::Service;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Route {
     Board,
     Card,
+    /// A card's own pull request labels.
+    CardLabels,
+    /// Which thread a card follows.
+    CardThread,
+    /// The Linear ticket for a card.
+    CardTicket,
     Captain,
     Inbox,
     Missions,
@@ -26,9 +32,12 @@ pub enum Route {
 
 impl Route {
     #[cfg(test)]
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 20] = [
         Self::Board,
         Self::Card,
+        Self::CardLabels,
+        Self::CardThread,
+        Self::CardTicket,
         Self::Captain,
         Self::Inbox,
         Self::Missions,
@@ -57,7 +66,10 @@ impl Route {
             Self::Card | Self::Captain | Self::Inbox | Self::Missions | Self::Canvases => {
                 Area::Panel
             }
-            Self::Search
+            Self::CardLabels
+            | Self::CardThread
+            | Self::CardTicket
+            | Self::Search
             | Self::QuickTask
             | Self::Import
             | Self::BoardSettings
@@ -98,6 +110,7 @@ pub enum About {
     Nothing,
     NewBoard,
     Board(BoardId),
+    Card(CardId),
     /// What to search for.
     Text(String),
     /// A part of the settings.

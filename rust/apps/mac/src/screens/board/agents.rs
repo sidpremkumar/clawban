@@ -12,21 +12,18 @@ use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::pr::PrDetails;
 use clawban_engine::automation::guard;
 use clawban_engine::command::CardCommand;
-use clawban_engine::monitor::acts::{ActError, Worktree};
-use clawban_engine::monitor::start::{StartError, StartOptions};
+use clawban_engine::monitor::acts::Worktree;
+use clawban_engine::monitor::start::StartOptions;
 use clawban_engine::monitor::{Health, Reach};
 use clawban_engine::notify::OnShow;
-use clawban_engine::outbound::Asker;
-use clawban_engine::outbound::{Act, Answer};
+use clawban_engine::outbound::{Act, Asker};
 use clawban_engine::services::Desk;
-use clawban_kit::ui::DryRunNotice;
 use rune::Tx;
 
+use crate::screens::bridge::act::Sent;
 use crate::screens::prs::github::Trouble;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
-
-const NO_SERVICES: &str = "Clawban's services aren't running, so nothing was sent.";
 
 /// What the monitor last said about the board on show.
 #[derive(Default)]
@@ -55,14 +52,6 @@ impl Agents {
             Reach::NotAsked | Reach::Answers => None,
         }
     }
-}
-
-/// What came of asking the services for something.
-enum Came<E> {
-    Of(Result<Answer<()>, E>),
-    /// The demo's: there is nothing to ask.
-    Withheld,
-    NotRunning,
 }
 
 impl AppState {
@@ -137,27 +126,6 @@ impl AppState {
         }
     }
 
-    fn say_dry_run(&mut self, act: &Act, tx: &mut Tx) {
-        self.show_toast(DryRunNotice::new(act.to_string()).toast(), tx);
-    }
-
-    /// Asks the services for something, which can take a while, and hears what came of it.
-    fn ask<E: Send + 'static>(
-        &mut self,
-        act: impl FnOnce(&Desk) -> Result<Answer<()>, E> + Send + 'static,
-        done: impl FnOnce(&mut Self, Came<E>, &mut Tx) + Send + 'static,
-        tx: &mut Tx,
-    ) {
-        match self.desk() {
-            Some(desk) => {
-                let done = |app: &mut Self, said, tx: &mut Tx| done(app, Came::Of(said), tx);
-                self.in_background(move || act(&desk), done, tx);
-            }
-            None if self.place.is_demo() => done(self, Came::Withheld, tx),
-            None => done(self, Came::NotRunning, tx),
-        }
-    }
-
     pub fn start_agent(&mut self, id: CardId, options: StartOptions, tx: &mut Tx) {
         let title = self
             .view()
@@ -166,27 +134,18 @@ impl AppState {
         if let Some(agents) = self.agents_mut() {
             agents.pressed.push(id);
         }
-        let done = move |app: &mut Self, came: Came<StartError>, tx: &mut Tx| {
+        let act = Act::Start {
+            card: Some(id),
+            title,
+        };
+        let done = move |app: &mut Self, _: Sent<()>, tx: &mut Tx| {
             if let Some(agents) = app.agents_mut() {
                 agents.pressed.retain(|each| *each != id);
             }
-            let act = Act::Start {
-                card: Some(id),
-                title,
-            };
-            match came {
-                Came::Of(Ok(Answer::Done(()))) => {}
-                Came::Of(Ok(Answer::DryRun)) | Came::Withheld => app.say_dry_run(&act, tx),
-                Came::Of(Err(why)) => app.warn(why.to_string(), tx),
-                Came::NotRunning => app.warn(NO_SERVICES, tx),
-            }
             app.board_changed(tx);
         };
-        self.ask(
-            move |desk| desk.monitor.start_agent(id, &options).map(|did| did.0),
-            done,
-            tx,
-        );
+        let start = move |desk: &Desk| desk.monitor.start_agent(id, &options).map(|did| did.0);
+        self.act_outside(act.to_string(), start, done, tx);
         self.board_changed(tx);
     }
 
@@ -199,37 +158,24 @@ impl AppState {
             agents.settle_error = None;
             agents.settling = Some(id);
         }
-        let done = move |app: &mut Self, came: Came<ActError>, tx: &mut Tx| {
+        let act = Act::Settle {
+            thread: agent.thread_id,
+            settled,
+        };
+        let done = move |app: &mut Self, sent: Sent<()>, _: &mut Tx| {
             if let Some(agents) = app.agents_mut() {
                 agents.settling = None;
-            }
-            let act = Act::Settle {
-                thread: agent.thread_id,
-                settled,
-            };
-            match came {
-                Came::Of(Ok(Answer::Done(()))) => {}
-                Came::Of(Ok(Answer::DryRun)) | Came::Withheld => app.say_dry_run(&act, tx),
-                Came::Of(Err(why)) => app.settle_failed(id, why.to_string(), tx),
-                Came::NotRunning => app.settle_failed(id, NO_SERVICES.to_owned(), tx),
+                // The card panel offers what can be done about it.
+                if let Sent::Failed(why) = sent {
+                    agents.settle_error = Some((id, why));
+                }
             }
         };
-        self.ask(
-            move |desk| {
-                let did = desk.monitor.set_settled(id, settled, worktree, Asker::User);
-                did.map(|did| did.0)
-            },
-            done,
-            tx,
-        );
-    }
-
-    /// The card panel offers what can be done about it.
-    fn settle_failed(&mut self, id: CardId, why: String, tx: &mut Tx) {
-        self.warn(why.clone(), tx);
-        if let Some(agents) = self.agents_mut() {
-            agents.settle_error = Some((id, why));
-        }
+        let settle = move |desk: &Desk| {
+            let did = desk.monitor.set_settled(id, settled, worktree, Asker::User);
+            did.map(|did| did.0)
+        };
+        self.act_outside(act.to_string(), settle, done, tx);
     }
 
     /// Takes the agent off the card. Its thread or pane goes on.
@@ -237,20 +183,19 @@ impl AppState {
         let Some(agent) = self.agent_of(id) else {
             return;
         };
-        let done = move |app: &mut Self, came: Came<ActError>, tx: &mut Tx| match came {
-            Came::Of(Ok(Answer::Done(()))) => {}
-            Came::Of(Ok(Answer::DryRun)) => app.say_dry_run(&Act::LetGo(agent.thread_id), tx),
-            Came::Withheld => {
-                app.apply(CardCommand::SetAgent(id, None), tx);
-                // A thread in T3 isn't told.
-                if agent.effective_runtime() == RuntimeKind::Rex {
-                    app.say_dry_run(&Act::LetGo(agent.thread_id), tx);
-                }
+        let is_rex = agent.effective_runtime() == RuntimeKind::Rex;
+        let act = Act::LetGo(agent.thread_id).to_string();
+        // The demo has no services to take it off.
+        if self.desk().is_none() && self.place.is_demo() {
+            self.apply(CardCommand::SetAgent(id, None), tx);
+            // A thread in T3 isn't told.
+            if is_rex {
+                self.say_withheld(act, tx);
             }
-            Came::Of(Err(why)) => app.warn(why.to_string(), tx),
-            Came::NotRunning => app.warn(NO_SERVICES, tx),
-        };
-        self.ask(move |desk| desk.monitor.detach(id), done, tx);
+            return;
+        }
+        let detach = move |desk: &Desk| desk.monitor.detach(id);
+        self.act_outside(act, detach, |_, _: Sent<()>, _| {}, tx);
     }
 
     /// Reads a card's agent and its pull requests again.
