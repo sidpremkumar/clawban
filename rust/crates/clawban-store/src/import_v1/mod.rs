@@ -127,7 +127,7 @@ fn convert(bytes: &[u8], now: Timestamp, seed: Seed) -> Result<Imported, ImportE
         cards: count(found.cards, workspace.cards.len()),
         missions: count(
             found.missions,
-            workspace.missions.values().map(Vec::len).sum(),
+            workspace.missions.values().map(|m| m.len()).sum(),
         ),
         inbox_items: count(
             found.inbox_items,
@@ -177,7 +177,7 @@ fn note_flattened(before: &Value, after: &Workspace, notes: &mut Notes) {
         .filter_map(Value::as_array)
         .flatten()
         .collect();
-    for mission in after.missions.values().flatten() {
+    for mission in after.missions.values().flat_map(|m| m.iter()) {
         let id = mission.id.to_string();
         let same_id = |v: &&&Value| {
             let theirs = v.get("id").and_then(Value::as_str);
