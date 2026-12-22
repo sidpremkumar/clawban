@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use clawban_domain::time::{Clock, Span, Timestamp};
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use super::schedule;
 use super::wire::RateLimit;
@@ -182,6 +182,20 @@ impl Client {
     /// The same, decoded.
     pub(super) fn json<T: DeserializeOwned>(&self, invocation: Invocation) -> Result<T, GhError> {
         serde_json::from_slice(&self.success(invocation)?).map_err(|_| GhError::Unreadable)
+    }
+
+    /// Sends `body` to a path of the REST API, and returns the answer.
+    pub(super) fn write(
+        &self,
+        method: &str,
+        path: &str,
+        body: &impl Serialize,
+        timeout: Duration,
+    ) -> Result<Vec<u8>, GhError> {
+        let body = serde_json::to_vec(body).map_err(|e| GhError::Failed(e.to_string()))?;
+        // The text goes through stdin, so it isn't in the process list.
+        let invocation = gh(["api", "-X", method, path, "--input", "-"]).stdin(body);
+        self.success(invocation.timeout(timeout))
     }
 
     /// Runs a GraphQL query or mutation.

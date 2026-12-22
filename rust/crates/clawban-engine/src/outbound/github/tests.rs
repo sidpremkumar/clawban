@@ -168,6 +168,38 @@ fn every_act() -> Vec<(GitHubAct, &'static str, Vec<&'static str>, Option<Value>
     ]
 }
 
+/// An act of several calls, so it isn't in [`every_act`].
+fn post_image(placement: Placement, png: &[u8]) -> GitHubAct {
+    GitHubAct::PostImage {
+        pr: pr(),
+        picture: Picture {
+            png: png.into(),
+            name: "Plan".to_owned(),
+            alt: "The plan".to_owned(),
+            caption: Some("Where it stands".to_owned()),
+        },
+        placement,
+    }
+}
+
+/// A gate with leave, and a `gh` for [`post_image`]: the repo has no assets branch yet, and storing a picture ends with
+/// `stored`.
+fn live_for_images(stored: i32) -> (Outbound, Arc<FakeRunner>) {
+    let runner = Arc::new(FakeRunner::new(move |call| {
+        let args = call.args_text().join(" ");
+        Ok(if args.contains("git/ref/heads") {
+            Output::failed(1, "gh: Not Found (HTTP 404)")
+        } else if args.contains("PUT") && stored != 0 {
+            Output::failed(stored, "gh: Resource not accessible (HTTP 403)")
+        } else {
+            Output::ok(r#"{"sha": "abc", "body": "Fixes it."}"#)
+        })
+    }));
+    let clock = Arc::new(FakeClock::at(T0));
+    let hands = FakeHands::on_github(runner.clone(), clock.clone());
+    (hands.live(clock), runner)
+}
+
 /// A gate with leave, whose programs answer `output`.
 fn live(status: i32, output: &str) -> (Outbound, Arc<FakeRunner>) {
     let runner = Arc::new(FakeRunner::always(Ok(Output {
@@ -289,4 +321,87 @@ fn a_github_act_is_held_once_the_shipped_app_opens_its_data() {
     let held = out.change_github(&every_act()[0].0);
     assert_eq!(held, Err(OutboundError::Held(LiveRefused::DataInUse)));
     assert!(hands.take().is_empty());
+}
+
+#[test]
+fn a_dry_run_posts_no_picture() {
+    let out = Outbound::dry_run(Arc::new(FakeClock::at(T0)));
+    for (placement, says) in [
+        (Placement::Comment, "comment"),
+        (Placement::Description, "description"),
+    ] {
+        let act = post_image(placement, b"png");
+        assert_eq!(out.change_github(&act), Ok(Answer::DryRun));
+        let entry = out.entries().pop().unwrap();
+        assert_eq!(entry.fate, Fate::DryRun);
+        assert_eq!(
+            entry.act.to_string(),
+            format!("put the picture Plan on acme/trailhead#4 ({says}): Where it stands")
+        );
+    }
+    assert_eq!(out.summary(), "dry-run, 0 sent");
+}
+
+#[test]
+fn with_leave_a_picture_is_stored_then_posted_and_written_down_without_its_bytes() {
+    let post = |path: &str| format!("api -X POST repos/acme/trailhead/{path} --input -");
+    let link = "https://github.com/acme/trailhead/pull/4";
+    let ends = [
+        (Placement::Comment, vec![post("issues/4/comments")]),
+        (
+            Placement::Description,
+            vec![
+                format!("pr view {link} --json body"),
+                format!("pr edit {link} --body-file -"),
+            ],
+        ),
+    ];
+    for (placement, end) in ends {
+        let (out, runner) = live_for_images(0);
+        let act = post_image(placement, b"png");
+        let done = out.change_github(&act).unwrap().done().unwrap();
+        let GitHubDone::Posted(posted) = done else {
+            panic!("{done:?}")
+        };
+        let path = pictures::asset_path(4, "Plan", b"png");
+        assert_eq!(posted.url, pictures::image_url(&pr().repo, &path));
+        let markdown = format!("Where it stands\n\n![The plan]({})", posted.url);
+        assert_eq!(posted.markdown, markdown);
+
+        let mut calls = vec![
+            "api repos/acme/trailhead/git/ref/heads/clawban-assets --silent".to_owned(),
+            post("git/trees"),
+            post("git/commits"),
+            post("git/refs"),
+            format!("api -X PUT repos/acme/trailhead/contents/{path} --input -"),
+        ];
+        calls.extend(end);
+        let ran = runner.calls();
+        let ran: Vec<_> = ran.iter().map(|call| call.args_text().join(" ")).collect();
+        assert_eq!(ran, calls);
+
+        let entries = out.entries();
+        let [entry] = &entries[..] else {
+            panic!("{entries:?}")
+        };
+        assert_eq!(entry.fate, Fate::Done);
+        assert_eq!(entry.act, Act::ChangeGitHub(post_image(placement, b"")));
+        assert_eq!(out.summary(), "live, 1 sent");
+    }
+}
+
+#[test]
+fn a_picture_that_isnt_stored_or_is_too_large_is_not_posted() {
+    let (out, runner) = live_for_images(1);
+    let refused = out.change_github(&post_image(Placement::Comment, b"png"));
+    let said = refused.unwrap_err().to_string();
+    assert!(said.contains("storing the picture") && said.contains("403"));
+    let last = runner.calls().pop().unwrap().args_text();
+    assert!(last.contains(&"PUT".to_owned()), "{last:?}");
+
+    let (out, runner) = live_for_images(0);
+    let large = vec![0; pictures::SIZE_LIMIT + 1];
+    let refused = out.change_github(&post_image(Placement::Comment, &large));
+    assert!(refused.unwrap_err().to_string().contains("smaller"));
+    assert!(runner.calls().is_empty());
 }

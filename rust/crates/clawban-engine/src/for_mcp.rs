@@ -1,7 +1,9 @@
 //! What `clawban-mcp` needs from the store and the integrations. It may import only the domain and the engine, so the
 //! engine passes these on. There is no logic here, and nothing else goes in without the engine owner's say.
 
+pub use crate::outbound::{GitHubAct, GitHubDone};
 pub use clawban_integrations::github::labels::LabelSource;
+pub use clawban_integrations::github::pictures::{Picture, Placement, Posted};
 pub use clawban_integrations::linear::LinearError;
 pub use clawban_integrations::linear::dates::Day;
 pub use clawban_integrations::linear::due_today::Workspace;
