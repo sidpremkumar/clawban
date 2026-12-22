@@ -223,14 +223,16 @@ fn install_if_idle(app: &mut AppState, _: &mut Tx) {
     }
 }
 
-/// Nothing here can be lost: every change is saved as it is made, and [`quit`] saves what was just typed. Screens with
-/// unsaved work answer `Defer` for `QuitReason::Update`.
+/// Nothing here can be lost: every change is saved as it is made. Screens with unsaved work answer `Defer` for
+/// `QuitReason::Update`.
 fn may_quit(_: &mut AppState, _: QuitReason, _: &mut Tx) -> QuitResponse {
     QuitResponse::Quit
 }
 
 pub fn quit(app: &mut AppState, tx: &mut Tx) {
+    // What was typed a moment ago waits for a pause that doesn't come now.
     app.save_card_text(tx);
+    app.save_settings_text(tx);
     if let Ok(updates) = &mut app.build.updates {
         updates.quitting();
     }

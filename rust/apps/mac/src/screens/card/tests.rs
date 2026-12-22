@@ -5,6 +5,7 @@ use clawban_domain::ids::{CardId, TranscriptItemId};
 use clawban_domain::pr::list::PrFilter;
 use clawban_engine::command::{BoardCommand, BoardField, CardCommand, CardField};
 use clawban_engine::events::{Change, Event};
+use clawban_engine::monitor::start::StartOptions;
 use clawban_engine::outbound::Act;
 use clawban_integrations::t3::command::{Answer, RequestId};
 use clawban_integrations::t3::requests::{Form, PendingRequest, Question, Questions, Response};
@@ -360,7 +361,7 @@ fn ten_keys_in_the_notes_are_one_edit() {
 #[test]
 fn what_was_just_typed_is_saved_when_the_notes_are_left() {
     type Leave = fn(&mut AppState, &mut Tx);
-    let ways: [(&str, Leave); 5] = [
+    let ways: [(&str, Leave); 7] = [
         ("closed", |app, tx| app.run(Command::ClosePanel, tx)),
         ("another card", |app, _| {
             let other = scenes::open(app, DONE).unwrap();
@@ -370,6 +371,13 @@ fn what_was_just_typed_is_saved_when_the_notes_are_left() {
             app.end_card_draft(app.card.unwrap(), Draft::Notes, tx);
         }),
         ("a command", |app, tx| app.run(Command::ToggleSidebar, tx)),
+        ("an agent started", |app, tx| {
+            app.start_agent(app.card.unwrap(), StartOptions::default(), tx);
+        }),
+        ("the card's menu", |app, tx| {
+            let card = app.card.unwrap();
+            app.pick(Some(card), Pick::HandsOff(true), tx);
+        }),
         ("quit", crate::app::quit),
     ];
     for (way, leave) in ways {

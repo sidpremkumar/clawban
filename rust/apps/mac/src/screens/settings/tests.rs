@@ -319,6 +319,17 @@ fn what_is_typed_is_saved_after_a_pause_and_when_the_window_closes() {
 }
 
 #[test]
+fn what_was_just_typed_is_saved_by_quitting() {
+    let mut rig = Rig::new();
+    show_category(&mut rig, Category::Captain);
+    rig.update(|_, tx| tx.focus("captain-instructions", false));
+    type_in(&mut rig, "Be brief.");
+    assert_eq!(settings(&rig).captain.instructions, "");
+    rig.rt.update(crate::app::quit);
+    assert_eq!(settings(&rig).captain.instructions, "Be brief.");
+}
+
+#[test]
 fn switches_and_steps_change_the_settings_at_once() {
     let mut rig = Rig::new();
     show_category(&mut rig, Category::Captain);
