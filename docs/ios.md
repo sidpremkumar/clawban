@@ -41,8 +41,9 @@ xcodebuild -project Clawban.xcodeproj -scheme ClawbanIOS -destination 'generic/p
 - Most work needs no Xcode: `cd rust && cargo test -p clawban-ios` runs the state, touch and keyboard tests, and compares
   each screen with its picture in `rust/goldens/ios/`. After a change you meant, run it with `CLAWBAN_BLESS=1` and look at
   every picture it wrote.
-- Shared code with the Mac app is in `rust/crates/`. `IOS_APP` in `scripts/ci-ios-plan.sh` counts all of it, so changes
-  there ship to TestFlight too.
+- Shared code with the Mac app is in `rust/crates/clawban-domain` and `rust/crates/clawban-kit`, and changes there ship to
+  TestFlight too. When the app starts to depend on another crate, add it to `IOS_APP` in `scripts/ci-ios-plan.sh` and to
+  the paths in `ios.yml` and `rust-ios.yml`; a test fails until you do.
 - New `Info.plist` keys (usage descriptions, URL schemes) go under the target's `info.properties` in
   `project.yml`; `rust/apps/ios/shell/Info.plist` is generated and git-ignored.
 - Capabilities (push, App Groups, Sign in with Apple…) need the bundle ID's capability turned on at
@@ -73,7 +74,8 @@ DEVICES=duo NO_BUILD=1 scripts/ios-shots.sh mate
 1. **build**: the Rust, then an unsigned Debug build for a generic iPhone. Also runs on PRs that touch the iOS app (not forks).
 2. **testflight**, `main` only, after the build:
    - **Plan**: `scripts/ci-ios-plan.sh` compares `main` with the newest `ios-build-<n>` tag. If nothing the
-     app is built from changed (`rust/apps/ios/`, `rust/crates/`, the Cargo files, its assets, `project.yml`), it prints `none` and nothing is uploaded.
+     app is built from changed (`rust/apps/ios/`, the crates it depends on, the Cargo files, its assets, `project.yml`),
+     it prints `none` and nothing is uploaded.
    - **Upload**: `scripts/testflight.sh` archives Release, signs it with the "Apple Distribution" identity and the
      "Clawban iOS App Store" profile, uploads it, tags the commit `ios-build-<n>` and waits for TestFlight to
      finish processing. The run summary shows the result.

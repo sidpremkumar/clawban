@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import re
 import shutil
 import unittest
 
@@ -34,8 +35,8 @@ class Scripts(RepoTest):
 
     def setUp(self):
         super().setUp()
-        for file in ["scripts/ci-release-plan.sh", "scripts/ci-promote-plan.sh", "project.yml", "rust/apps/mac/rune.toml",
-                     "rust/scripts/ed25519.swift"]:
+        for file in ["scripts/ci-release-plan.sh", "scripts/ci-promote-plan.sh", "scripts/ci-ios-plan.sh", "project.yml",
+                     "rust/apps/mac/rune.toml", "rust/scripts/ed25519.swift"]:
             (self.repo / file).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / file, self.repo / file)
         shutil.copytree(ROOT / "scripts/rune", self.repo / "scripts/rune")
@@ -190,6 +191,35 @@ class Plans(Scripts):
             self.assertEqual(self.script("ci-promote-plan.sh", **env).stdout, "none\n")
             self.pull_requests([{"number": 1, "title": "T", "mergeCommit": {"oid": self.git("rev-parse", "HEAD")}}])
             self.assertEqual(self.script("ci-promote-plan.sh", **env).stdout, "promote\n")
+
+    def ios_plan(self, file):
+        """What the iPhone plan says about one commit since the last TestFlight build."""
+        self.git("tag", "-f", "ios-build-1")
+        self.commit("Change", file)
+        done = self.script("ci-ios-plan.sh", "-v")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def test_only_what_the_iphone_app_is_built_from_uploads_to_testflight(self):
+        for file in ["rust/apps/ios/src/lib.rs", "rust/crates/clawban-kit/src/lib.rs", "rust/crates/clawban-domain/src/lib.rs",
+                     "rust/Cargo.toml", "rust/Cargo.lock", "rust/rust-toolchain.toml", "rust/scripts/build-ios-xcframework.sh",
+                     "Sources/ClawbanIOS/Assets.xcassets/Contents.json", "project.yml"]:
+            self.assertEqual(self.ios_plan(file), "testflight", file)
+        for file in ["rust/crates/clawban-engine/src/lib.rs", "rust/crates/clawban-store/src/lib.rs", "rust/apps/mac/src/main.rs",
+                     "rust/goldens/ios/home.png", "Sources/Clawban/App.swift", "docs/ios.md"]:
+            self.assertEqual(self.ios_plan(file), "none", file)
+
+    def test_the_iphone_paths_name_every_crate_the_app_depends_on(self):
+        tree = run("cargo", "tree", "--locked", "--manifest-path", ROOT / "rust/Cargo.toml", "-p", "clawban-ios",
+                   "--target", "aarch64-apple-ios", "-e", "normal,build", "--prefix", "none").stdout
+        needed = set(re.findall(rf"\({re.escape(str(ROOT))}/rust/crates/([^/)]+)\)", tree))
+        self.assertIn("clawban-kit", needed)
+        crates = {path.parent.name for path in ROOT.glob("rust/crates/*/Cargo.toml")}
+        planned = {crate for crate in crates if self.ios_plan(f"rust/crates/{crate}/src/lib.rs") == "testflight"}
+        self.assertEqual(planned, needed, "IOS_APP in scripts/ci-ios-plan.sh")
+        for workflow in ["ios.yml", "rust-ios.yml"]:
+            text = (ROOT / ".github/workflows" / workflow).read_text()
+            self.assertEqual(set(re.findall(r"- 'rust/crates/(.*)/\*\*'", text)), needed, workflow)
 
 
 if __name__ == "__main__":
