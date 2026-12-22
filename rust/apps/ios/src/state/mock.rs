@@ -184,7 +184,7 @@ fn rex() -> Vec<WorkItem> {
     ]
 }
 
-fn vitalize() -> Vec<WorkItem> {
+fn field_ops() -> Vec<WorkItem> {
     let options = ["Rotate now", "After the deploy window"];
     vec![WorkItem {
         question: question("Rotate now, or after tonight's deploy window?", options),
@@ -222,7 +222,7 @@ pub fn boards() -> Vec<Board> {
     vec![
         board(FIRST_BOARD, "Clawban", PALETTE.accent, Pinned, clawban()),
         board("rex", "Rex Runtime", PALETTE.purple, Pinned, rex()),
-        board("vitalize", "Vitalize Ops", PALETTE.green, Work, vitalize()),
+        board("field-ops", "Field Ops", PALETTE.green, Work, field_ops()),
         board("studio", "Studio Workflows", SKY, Work, studio()),
         board("personal", "Personal", PALETTE.amber, Personal, Vec::new()),
         board("home", "House Projects", PALETTE.red, Personal, Vec::new()),
