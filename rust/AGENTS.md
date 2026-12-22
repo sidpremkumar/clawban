@@ -59,15 +59,16 @@ source files in a folder. Split by responsibility before you reach them.
 
 ### Banned calls
 
-`clippy.toml` bans `Instant::now`, `SystemTime::now`, `std::env::var` and `std::env::var_os` in the whole workspace, tests
-included. This is the closed list of places that may use them, each with
+`clippy.toml` bans `Instant::now`, `SystemTime::now`, `std::env::var`, `std::env::var_os` and `std::process::Command::new`
+in the whole workspace, tests included. This is the closed list of places that may use them, each with
 `#[expect(clippy::disallowed_methods, reason = "...")]` on the smallest item:
 
 | Site | Why |
 | --- | --- |
 | `clawban-domain/src/time.rs` | `SystemClock`, the one real `Clock` |
 | `clawban-store/src/paths.rs` | reads `CLAWBAN_HOME` |
-| `clawban-integrations/src/process.rs` | builds the child environment allow-list |
+| `clawban-integrations/src/process/` | builds the child environment allow-list, and starts every process |
+| `clawban-kit/src/webview/tests.rs` | runs its own test binary again, so WebKit gets a main thread |
 | `bins/clawban-rex-hook/src/main.rs` | reads `CLAWBAN_AGENT_ID` and `REX_BLOCK` |
 | `bins/clawban-mcp-bridge/src/main.rs` | reads `CLAWBAN_HOME`, since it can't import the store |
 | `main` of `apps/mac`, `apps/workbench` and `apps/ios` (`src/lib.rs`) | process start |

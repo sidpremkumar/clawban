@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use clawban_domain::pr::link::PrLink;
+use crate::pr::link::PrLink;
 use url::Url;
 
 /// A repository on GitHub. Its names are safe to put in a query or an API path.

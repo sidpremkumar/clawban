@@ -5,9 +5,9 @@ use serde::Deserialize;
 use super::nodes::{PrNode, Viewer};
 use super::{ChangedFile, Person, PrDetail, TIMEOUT};
 use crate::github::client::{Client, GhError, Var, gh, repo_vars};
-use crate::github::ids::{PrId, RepoId};
 use crate::github::pr::Listed;
 use crate::github::wire::{Nodes, RateLimit};
+use clawban_domain::pr::ids::{PrId, RepoId};
 
 const DETAIL: &str = include_str!("../queries/review_detail.graphql");
 const ASSIGNABLE_USERS: &str = include_str!("../queries/assignable_users.graphql");

@@ -26,8 +26,11 @@ enum Stop {
     TooLarge,
 }
 
-/// Runs `program`, which has to be a path [`super::tool`] approved. The one place that starts processes, which a test
-/// in this module checks.
+/// Runs `program`, which has to be a path [`super::tool`] approved.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one place that starts processes"
+)]
 pub(super) fn run(
     program: &Path,
     invocation: &Invocation,

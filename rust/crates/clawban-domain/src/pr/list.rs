@@ -2,10 +2,10 @@
 
 use std::collections::HashSet;
 
-use clawban_domain::ids::CardId;
-use clawban_domain::pr::link;
-use clawban_domain::pr::status::{ShownState, WithDetails, is_failing, shown_state};
-use clawban_domain::pr::{PrChecks, PrDetails, PrReview, PullRequestRef};
+use crate::ids::CardId;
+use crate::pr::link;
+use crate::pr::status::{ShownState, WithDetails, is_failing, shown_state};
+use crate::pr::{PrChecks, PrDetails, PrReview, PullRequestRef};
 
 /// A pull request with the card it belongs to, and GitHub's details once they were read.
 #[derive(Clone, Debug, PartialEq, Eq)]

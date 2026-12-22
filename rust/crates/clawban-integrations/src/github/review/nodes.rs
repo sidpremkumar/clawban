@@ -11,9 +11,9 @@ use super::{
     Check, CheckOutcome, MergeState, Person, PrDetail, PrSummary, ReviewState, Reviewer,
     ReviewerName, Side, Thread, ThreadComment, TimelineItem, plain_login,
 };
-use crate::github::ids::{PrId, RepoId};
 use crate::github::labels::LabelNode;
 use crate::github::wire::{self, CommitNode, Decision, MergeableState, Nodes, StatusState, nodes};
+use clawban_domain::pr::ids::{PrId, RepoId};
 
 #[derive(Deserialize)]
 pub struct Viewer {

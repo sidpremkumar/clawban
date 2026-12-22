@@ -36,19 +36,6 @@ fn found(fields: Value) -> PrSummary {
 }
 
 #[test]
-fn key_from_link_and_shorthand() {
-    let read = |text| PrId::parse(text).map(|id| id.to_string());
-    let link = read("https://github.com/acme/web/pull/42");
-    assert_eq!(link.as_deref(), Some("acme/web#42"));
-    assert_eq!(
-        pr_id("acme/web#7").url(),
-        "https://github.com/acme/web/pull/7"
-    );
-    assert_eq!(read("web#7"), None, "no owner to read from");
-    assert_eq!(read("https://github.com/acme/web/tree/main"), None);
-}
-
-#[test]
 fn detail_parsing() {
     let fake = Fake::says(DETAIL);
     let d = review::detail(&fake.client, &pr_id("o/r#9")).unwrap();

@@ -2,15 +2,14 @@
 
 use std::collections::HashMap;
 
-use clawban_domain::chat::fence::Fence;
-use clawban_domain::coordinator::report::{CardEvent, PrChange};
-use clawban_domain::ids::ThreadId;
-use clawban_domain::pr::watch::{PrWatch, PrWatchSnapshot};
-use clawban_domain::pr::{PrChecks, PrMergeable, PrReview};
-
-use super::*;
-use crate::github::events::{self, EventLog, Outcome, Via};
-use crate::github::watch::{self, WatchChange};
+use super::demo::*;
+use crate::chat::fence::Fence;
+use crate::coordinator::report::{CardEvent, PrChange};
+use crate::ids::ThreadId;
+use crate::pr::events::{self, EventLog, Outcome, Via};
+use crate::pr::watch::{self, PrWatch, PrWatchSnapshot, WatchChange};
+use crate::pr::{PrChecks, PrDetails, PrMergeable, PrReview, PrState};
+use crate::time::{Span, Timestamp};
 
 const URL: &str = "https://github.com/o/r/pull/7";
 
