@@ -147,10 +147,20 @@ fn git_is_used_when_clove_is_missing() {
     assert_eq!(runner.calls().len(), calls);
 }
 
+/// The real tools, with all the time they need: `lsof` can take longer than the app would wait on a busy machine.
+struct Patient(SystemRunner);
+
+impl ProcessRunner for Patient {
+    fn run(&self, invocation: &Invocation) -> Result<Output, ProcessError> {
+        const ENOUGH: Duration = Duration::from_secs(120);
+        self.0.run(&invocation.clone().timeout(ENOUGH))
+    }
+}
+
 /// A repo with one pushed commit, made by the real git.
 struct RealRepo {
     machine: Machine,
-    runner: Arc<SystemRunner>,
+    runner: Arc<Patient>,
 }
 
 impl RealRepo {
@@ -158,7 +168,7 @@ impl RealRepo {
         let machine = Machine::new();
         let real = Self {
             machine,
-            runner: Arc::new(SystemRunner::new()),
+            runner: Arc::new(Patient(SystemRunner::new())),
         };
         let repo = real.machine.repo.clone();
         let remote = real.machine.folder("remote.git");

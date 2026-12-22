@@ -136,9 +136,10 @@ impl Watchdog {
         let is_over = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&is_over);
         let reporter = Arc::new(Reporter { clock, build, log });
-        rune::task::spawn("clawban-watchdog", move || {
-            watch(&*watched, pace, &reporter, &stop);
-        })?;
+        // A thread of its own: it sleeps for as long as the app runs, which would keep one of the pool's.
+        std::thread::Builder::new()
+            .name("clawban-watchdog".to_owned())
+            .spawn(move || watch(&*watched, pace, &reporter, &stop))?;
         Ok(Self { is_over })
     }
 }
