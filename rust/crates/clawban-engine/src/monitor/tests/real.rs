@@ -13,7 +13,10 @@ use clawban_domain::time::{Clock, Span};
 use clawban_integrations::github::Client;
 use clawban_integrations::github::cache::PrCache;
 use clawban_integrations::http::{HttpClient, HttpError, Request, Response};
-use clawban_integrations::process::{FakeRunner, Invocation, Output, Tool};
+use clawban_integrations::poller::CancelToken;
+use clawban_integrations::process::{
+    FakeRunner, Invocation, Output, ProcessError, ProcessStreamer, StreamEnd, Tool,
+};
 use clawban_integrations::rex::audit::AuditLog;
 use clawban_integrations::rex::private_files::private_folder;
 use clawban_integrations::rex::redact::Redactor;
@@ -337,4 +340,57 @@ fn a_pane_goes_from_its_hooks_file_to_the_end_of_its_program() {
     world.poll_after(Span::seconds(10));
     assert_eq!(world.status(card), AgentStatus::Failed);
     assert!(world.folder.path().join("states").is_dir());
+}
+
+/// Prints these lines, and is told to stop with the last.
+struct Prints(Vec<Vec<u8>>);
+
+impl ProcessStreamer for Prints {
+    fn stream(
+        &self,
+        _: &Invocation,
+        _: usize,
+        cancel: &CancelToken,
+        on_line: &mut dyn FnMut(&[u8]),
+    ) -> Result<StreamEnd, ProcessError> {
+        for (index, line) in self.0.iter().enumerate() {
+            if index + 1 == self.0.len() {
+                cancel.cancel();
+            }
+            on_line(line);
+        }
+        let (status, printed) = (None, true);
+        Ok(StreamEnd { status, printed })
+    }
+}
+
+/// A stream that is told to stop hands over the line it was in the middle of.
+#[test]
+fn an_event_that_is_cut_off_is_dropped_and_the_ones_around_it_count() {
+    let world = World::new(true);
+    let cards = world.panes(3);
+    let ended = |pane: usize| {
+        format!(r#"{{"type":"child_exited","block_id":"block:{pane:04}","exit_code":0}}"#)
+            .into_bytes()
+    };
+    let cut = ended(1);
+    let mut lines = vec![ended(0)];
+    lines.extend((0..cut.len()).map(|end| cut[..end].to_vec()));
+    lines.push(ended(2));
+    lines.push(cut[..cut.len() - 1].to_vec());
+    let mut heard = 0;
+    let on_event = &mut |event| {
+        heard += 1;
+        world.monitor.rex_event(&event);
+    };
+    let cancel = CancelToken::default();
+    let telemetry = &world.telemetry;
+    telemetry.listen(&Prints(lines), &cancel, on_event, &mut || {});
+    assert_eq!(heard, 2);
+    let [first, second, third] = [0, 1, 2].map(|pane| world.status(cards[pane]));
+    assert_eq!(
+        (first, third),
+        (AgentStatus::Completed, AgentStatus::Completed)
+    );
+    assert_eq!(second, AgentStatus::Running, "nothing whole was said of it");
 }
