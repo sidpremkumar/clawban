@@ -1,19 +1,15 @@
 //! The plan being built: where each stage's card, pull request and proof stand, and the Continue a paused mission waits
 //! for. Merging stays with the user.
 
-use std::collections::BTreeMap;
-
 use clawban_domain::board::Board;
-use clawban_domain::mission::build::{NextWave, StageStatus, next_wave, pull_request, statuses};
-use clawban_domain::mission::dispatch::MaxParallel;
+use clawban_domain::mission::build::{NextWave, StageStatus, next_wave};
 use clawban_domain::mission::plan::{MissionStage, stage_tag as stage_name};
-use clawban_domain::mission::proof::{open_head, short_sha, stale_acceptance};
-use clawban_domain::mission::site::Site;
+use clawban_domain::mission::proof::short_sha;
 use clawban_domain::mission::step::MissionEvent;
-use clawban_domain::mission::validator::NoRepo;
-use clawban_domain::mission::{Mission, build, dag};
+use clawban_domain::mission::strings::tags;
+use clawban_domain::mission::{Mission, dag};
 use clawban_domain::pr::PullRequestRef;
-use clawban_engine::query::{Seen, View};
+use clawban_engine::query::{MissionState, StageState};
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{MEDIUM, SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::{Button, PopoverTrigger, icons, popover};
@@ -27,54 +23,10 @@ use crate::shell::state::AppState;
 /// The tallest a stage's proof gets before it scrolls.
 const PROOF_HEIGHT: f32 = 260.0;
 
-/// What a mission's rules look at on its board. Nothing is started from it.
-fn site<'a>(view: &'a View, board: &'a Board, seen: Seen<'a>) -> Site<'a> {
-    Site {
-        board,
-        cards: view.all_cards().on(board.id),
-        pulls: seen.pulls,
-        starting: seen.starting,
-        max_parallel: MaxParallel::default(),
-        repo: &NoRepo,
-        now: seen.now,
-        seed: [0; 16],
-    }
-}
-
-/// How far each stage of a mission is, and which proof is out of date.
-pub struct Standing<'a> {
-    statuses: Vec<StageStatus>,
-    pulls: Vec<Option<&'a PullRequestRef>>,
-    /// "abc1234 → def5678" for each stage with commits newer than its proof.
-    pub stale: Vec<Option<String>>,
-    /// The same for the criteria, by id in capitals.
-    pub stale_criteria: BTreeMap<String, String>,
-}
-
-impl<'a> Standing<'a> {
-    pub fn of(view: &'a View, board: &'a Board, mission: &Mission, seen: Seen<'a>) -> Self {
-        let site = site(view, board, seen);
-        let card_of = |stage: &MissionStage| build::stage_card(stage, &site);
-        let stages = mission.stages.iter();
-        let stale = stages.map(|stage| stage.stale_diff(open_head(stage, card_of(stage), &site)));
-        let pulls = mission.stages.iter().map(|s| pull_request(card_of(s)));
-        Self {
-            statuses: statuses(mission, &site),
-            pulls: pulls.collect(),
-            stale: stale.collect(),
-            stale_criteria: stale_acceptance(mission, &site),
-        }
-    }
-}
-
-pub fn view(
-    app: &AppState,
-    theme: &Theme,
-    (on, board, mission): (&View, &Board, &Mission),
-    layer: &mut Vec<El>,
-) -> El {
+pub fn view(app: &AppState, theme: &Theme, state: &MissionState<'_>, layer: &mut Vec<El>) -> El {
     let p = &theme.p;
-    let standing = Standing::of(on, board, mission, app.seen_here());
+    let (board, mission) = (state.board, state.mission);
+    let statuses: Vec<_> = state.stages.iter().map(|stage| stage.status).collect();
     let waiting = mission.pending_amendments().count();
     let pending = (waiting > 0).then(|| {
         let s = if waiting == 1 { "" } else { "s" };
@@ -94,8 +46,8 @@ pub fn view(
             .children(pending)
     });
     let scoping = plan_facts::scoping(app, theme, mission, layer);
-    let waves = stages::waves(theme, mission, 5.0, |at, stage, wave| {
-        line(app, theme, mission, (at, stage, wave), &standing, layer)
+    let waves = stages::waves(theme, mission, 5.0, |at, _, wave| {
+        line(app, theme, mission, (at, &state.stages[at], wave), layer)
     });
     let next = if mission.is_replanning() {
         let style = theme.t.font_weight(TypeRole::Meta, MEDIUM);
@@ -111,9 +63,9 @@ pub fn view(
                 .child(theme.styled("Waiting on your decision", style, p.amber_text)),
         )
     } else {
-        next_wave(mission, &standing.statuses).map(|wave| {
+        next_wave(mission, &statuses).map(|wave| {
             let most = app.settings().missions.max_parallel().to_string();
-            continue_row(theme, (board, mission), &wave, &standing.statuses, &most)
+            continue_row(theme, (board, mission), &wave, &statuses, &most)
         })
     };
     card(theme)
@@ -128,7 +80,7 @@ pub fn view(
         .children(plan_facts::acceptance(
             theme,
             &mission.acceptance,
-            &standing.stale_criteria,
+            &state.stale_criteria,
         ))
         .children(amendments::drawer(app, theme, board.id, mission))
         .children(next)
@@ -147,13 +99,12 @@ fn line(
     app: &AppState,
     theme: &Theme,
     mission: &Mission,
-    (at, stage, wave): (usize, &MissionStage, Option<usize>),
-    standing: &Standing<'_>,
+    (at, state, wave): (usize, &StageState<'_>, Option<usize>),
     layer: &mut Vec<El>,
 ) -> El {
     let p = &theme.p;
-    let status = standing.statuses[at];
-    let stale = standing.stale[at].as_deref();
+    let (stage, status) = (state.stage, state.status);
+    let stale = state.stale.as_deref();
     let name = stage_name(at);
     let mut proof = stage
         .shown_proof()
@@ -179,7 +130,7 @@ fn line(
         .child(stage_tag(theme, &name))
         .child(title)
         .children(stages::size_badge(theme, stage))
-        .children(standing.pulls[at].map(|pull| pull_link(theme, pull)))
+        .children(state.pull.map(|pull| pull_link(theme, pull)))
         .children(beside)
         .child(tag(theme, status.label(), status_tone(theme, status)));
     col()
@@ -322,12 +273,6 @@ fn proof_card(theme: &Theme, (name, stage): (&str, &MissionStage), stale: Option
         )
 }
 
-/// "S1, S2".
-fn tags(stages: impl IntoIterator<Item = usize>) -> String {
-    let tags: Vec<_> = stages.into_iter().map(stage_name).collect();
-    tags.join(", ")
-}
-
 /// What a wave waits for, as its line says it.
 struct Waits {
     /// What it builds on that hasn't merged.
@@ -344,18 +289,19 @@ impl Waits {
         let before: Vec<_> = wave
             .prerequisites
             .iter()
+            .copied()
             .filter(|at| !is_merged(at))
             .collect();
-        let (ready, rest): (Vec<_>, Vec<_>) = wave.stages.iter().partition(|at| {
-            dag::prerequisites(&mission.stages, **at)
+        let (ready, rest): (Vec<_>, Vec<_>) = wave.stages.iter().copied().partition(|at| {
+            dag::prerequisites(&mission.stages, *at)
                 .iter()
                 .all(is_merged)
         });
         Self {
             is_many: before.len() > 1,
-            unmerged: tags(before.into_iter().copied()),
-            ready: tags(ready),
-            rest: tags(rest),
+            unmerged: tags(&before),
+            ready: tags(&ready),
+            rest: tags(&rest),
         }
     }
 
@@ -366,7 +312,7 @@ impl Waits {
 
 /// The user pressed Continue for this wave already.
 fn authorized(wave: &NextWave, waits: &Waits, most: &str) -> String {
-    let label = tags(wave.stages.iter().copied());
+    let label = tags(&wave.stages);
     let (unmerged, merge) = (&waits.unmerged, waits.merge());
     if !wave.is_shared() {
         let asked = format!("Asked the mate to start {label}");
@@ -393,7 +339,7 @@ fn starts(wave: &NextWave, waits: &Waits) -> Option<String> {
     if unmerged.is_empty() {
         return None;
     }
-    let label = tags(wave.stages.iter().copied());
+    let label = tags(&wave.stages);
     Some(if !wave.is_shared() {
         let once = if waits.is_many {
             "those PRs merge"
@@ -426,12 +372,7 @@ fn continue_row(
     if !wave.needs_continue {
         return small(theme, authorized(wave, &waits, most), p.text_dim);
     }
-    let label = tags(wave.stages.iter().copied());
-    let title = if wave.is_shared() {
-        format!("Continue to Wave {} ({label})", wave.number)
-    } else {
-        format!("Continue to {label}")
-    };
+    let title = format!("Continue to {}", wave.label());
     // A change to the plan is settled first.
     let button = if mission.pending_amendments().next().is_some() {
         Button::secondary(title)

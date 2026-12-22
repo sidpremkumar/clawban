@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use clawban_domain::board::link::DeepLink;
 use clawban_domain::ids::{BoardId, MissionId};
 use clawban_domain::mission::Mission;
 use clawban_domain::mission::mates::{
@@ -10,7 +11,6 @@ use clawban_domain::mission::mates::{
 };
 use clawban_domain::mission::step::MissionEvent;
 use clawban_domain::mission::strings::planning::canvas_request;
-use clawban_domain::search::mentions;
 use clawban_engine::command::{MissionCommand, Observed, PanelEdit, UiCommand};
 use clawban_engine::engine::Engine;
 use clawban_engine::events::Change;
@@ -27,6 +27,9 @@ fn told(event: &MissionEvent, title: &str) -> String {
     let what = match event {
         MissionEvent::PlanningStarted { .. } => {
             return format!("start a mission mate that plans “{title}”");
+        }
+        MissionEvent::DecisionAnswered { .. } => {
+            return format!("tell the mission's mate what you decided for “{title}”");
         }
         MissionEvent::Cancelled => "is declined",
         MissionEvent::CancelConfirmed { .. } => "is cancelled",
@@ -85,6 +88,7 @@ impl AppState {
         let done = self.apply(command, tx).is_some();
         if done {
             self.forget_missions();
+            self.settle_bridge();
             if !self.is_live() {
                 self.say_withheld(would_have, tx);
             }
@@ -154,12 +158,7 @@ impl AppState {
 
     /// ⌘-click on a mission mentions it in the message box.
     pub fn mention_mission(&mut self, mission: MissionId, tx: &mut Tx) {
-        let reference = self.view().and_then(|view| {
-            let (board, _) = view.mission(mission)?;
-            let facts = view.facts(board, self.seen());
-            let of = facts.iter().find(|of| of.id == mission)?;
-            Some(mentions::mission_reference(of))
-        });
+        let reference = self.reference_to(&DeepLink::Mission(mission).to_string());
         if let Some(reference) = reference {
             self.mention_in_chat(&reference, tx);
         }

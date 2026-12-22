@@ -378,12 +378,17 @@ impl AppState {
                 }
             }
             DeepLink::Mission(id) => {
-                if let Some(board) = view.mission(id).map(|(board, _)| board.id) {
-                    let edits = [
-                        PanelEdit::Select(Some(id)),
-                        PanelEdit::OpenOn(PanelTab::Chat),
-                    ];
-                    panel(self, board, edits.into(), tx);
+                if let Some((board, mission)) = view.mission(id) {
+                    let (board, is_started) = (board.id, mission.phase.is_started());
+                    // Only one under way has a tab to switch to: a proposal or a closed one doesn't become the live one.
+                    let select = (!is_started).then_some(PanelEdit::Select(Some(id)));
+                    let edits = select
+                        .into_iter()
+                        .chain([PanelEdit::OpenOn(PanelTab::Chat)]);
+                    panel(self, board, edits.collect(), tx);
+                    if is_started {
+                        self.switch_mission(board, Some(id), tx);
+                    }
                 }
             }
         }

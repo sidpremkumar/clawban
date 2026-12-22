@@ -117,7 +117,7 @@ impl Subject {
             Who::Minion => board.minion.as_ref().map(|m| coordinator(&m.thread)),
             Who::MissionMate(id) => {
                 let (_, mission) = view.mission(*id)?;
-                mission.mate.as_ref().map(|m| coordinator(&m.thread))
+                mission.live_mate().map(|m| coordinator(&m.thread))
             }
             Who::Agent(id) => {
                 let agent = view.card(*id)?.agent.as_ref()?;

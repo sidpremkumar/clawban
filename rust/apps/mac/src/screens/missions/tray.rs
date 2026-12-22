@@ -85,12 +85,13 @@ fn on_mission(
 ) -> El {
     let panel = subject::panel(app, board.id);
     let is_folded = panel.mission_collapsed;
-    let head = view.mission_state(mission.id, app.seen_here());
-    let head = head.map(|state| header::view(app, theme, &state, (is_folded, panel.shipping_yard)));
+    let state = view.mission_state(mission.id, app.seen_here());
+    let state = state.as_ref();
+    let head = state.map(|state| header::view(app, theme, state, (is_folded, panel.shipping_yard)));
     let body = (!is_folded).then(|| {
         let card = match mission.phase {
             MissionPhase::Approve => Some(approve::view(app, theme, board, mission, false, layer)),
-            MissionPhase::Build => Some(build::view(app, theme, (view, board, mission), layer)),
+            MissionPhase::Build => state.map(|state| build::view(app, theme, state, layer)),
             MissionPhase::Checks => Some(checks::view(theme, board, mission)),
             _ => None,
         };

@@ -63,7 +63,7 @@ impl AppState {
     }
 
     /// Keeps the selection on something that is there, and forgets the forms of what is gone.
-    pub(super) fn settle_bridge(&mut self) {
+    pub fn settle_bridge(&mut self) {
         let items = self.bridge_items();
         let view = self.view();
         // The inbox and the missions have the same forms, also for what the Bridge doesn't list.

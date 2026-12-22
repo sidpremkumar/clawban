@@ -1,5 +1,7 @@
 //! Missions in the whole app, on the demo's boards: what each control does, and that all of them can be reached.
 
+use clawban_domain::board::link::DeepLink;
+use clawban_domain::bridge::ItemKind;
 use clawban_domain::ids::{BoardId, MissionId};
 use clawban_domain::mission::Mission;
 use clawban_domain::mission::amendment::AmendmentStatus;
@@ -11,7 +13,8 @@ use rune::{Key, Mods};
 
 use super::scenes::{self, PLANNED, PLANNING, PROPOSED, amended, building, checking, open, step};
 use super::state::Ask;
-use crate::screens::bridge::tests::{has, settle, tab_reaches_everything};
+use crate::screens::bridge::forms::main_key;
+use crate::screens::bridge::tests::{command_click, has, settle, tab_reaches_everything};
 use crate::screens::captain::subject;
 use crate::screens::captain::tests::toasts;
 use crate::shell::command::Command;
@@ -309,15 +312,90 @@ fn a_question_says_whose_it_is_except_on_its_missions_own_tab() {
 }
 
 #[test]
-fn a_mentioned_mission_goes_into_the_message_as_a_link() {
+fn a_command_click_on_a_tab_mentions_the_mission() {
     let (mut rig, (board, _)) = rig(|app| open(app, None));
     let id = planning(&rig, board);
-    rig.update(|app, tx| app.mention_mission(id, tx));
+    command_click(&mut rig, &format!("tab-{id}"));
     let chats = rig.app().chats().unwrap();
     let thread = chats.shown.as_ref().unwrap().thread().clone();
     let draft = chats.get(&thread).unwrap().draft.markdown().to_owned();
     assert!(draft.contains("clawban://mission/"), "{draft}");
     assert_eq!(subject::panel(rig.app(), board).mission, None);
+}
+
+fn live(rig: &Rig, board: BoardId) -> Option<MissionId> {
+    let view = rig.app().view().unwrap();
+    view.board(board).unwrap().live_mission_id
+}
+
+/// Each way to a mission's chat does what its tab does. A dry run says that no mate was started.
+#[test]
+fn a_link_and_the_yard_make_a_mission_the_live_one() {
+    for by_link in [true, false] {
+        let (mut rig, (board, _)) = rig(|app| open(app, None));
+        let id = planning(&rig, board);
+        assert_ne!(live(&rig, board), Some(id));
+        if by_link {
+            rig.run(Command::OpenLink(DeepLink::Mission(id)));
+        } else {
+            rig.run(Command::ToggleShippingYard);
+            rig.click(&format!("yard-mission-{id}"));
+        }
+        assert_eq!(live(&rig, board), Some(id), "by link: {by_link}");
+        assert_eq!(subject::panel(rig.app(), board).mission, Some(id));
+        was_withheld(&mut rig, "start a mission mate for “Offline mode”");
+        assert!(mission(&rig, (board, id)).mate.is_none());
+    }
+}
+
+#[test]
+fn a_link_to_a_proposal_does_not_make_it_the_live_one() {
+    let (mut rig, (board, id)) = rig(|app| open(app, None));
+    let before = live(&rig, board);
+    rig.run(Command::OpenLink(DeepLink::Mission(id)));
+    assert_eq!(live(&rig, board), before);
+    assert_eq!(toasts(&rig), Vec::<String>::new());
+}
+
+#[test]
+fn the_yard_shows_the_boards_chat_once_a_mission_is_over() {
+    let (mut rig, at) = rig(building);
+    rig.run(Command::ToggleShippingYard);
+    assert!(has(&rig, "mission mate"));
+    rig.update(|app, _| {
+        let delete_unstarted = false;
+        step(app, at, MissionEvent::CancelConfirmed { delete_unstarted });
+    });
+    settle(&mut rig);
+    let mut texts = rig.rt.elements().into_iter().filter_map(|e| e.text);
+    assert!(texts.any(|text| text == "Board chat"));
+    assert!(!has(&rig, "mission mate"));
+}
+
+#[test]
+fn the_bridge_moves_a_mission_on_as_its_own_tab_does() {
+    let (mut rig, at) = rig(building);
+    rig.update(|app, _| {
+        app.missions_mut()
+            .details
+            .insert(MissionId::from_bytes([9; 16]));
+        app.show_route(Route::Bridge);
+    });
+    let view = rig.app().view().unwrap();
+    let items = view.bridge(rig.app().seen());
+    let is_ours = |kind: &ItemKind| matches!(kind, ItemKind::MissionContinue { mission_id, .. } if *mission_id == at.1);
+    let item = items.iter().find(|item| is_ours(&item.kind)).unwrap();
+    let button = main_key(&item.id());
+    rig.click(&button.replacen("main-", "bridge-", 1));
+    press(&mut rig, &button);
+    was_withheld(&mut rig, "“Trail sharing” goes on to its next stage");
+    assert!(
+        !rig.app()
+            .missions()
+            .unwrap()
+            .details
+            .contains(&MissionId::from_bytes([9; 16]))
+    );
 }
 
 fn planning(rig: &Rig, board: BoardId) -> MissionId {
