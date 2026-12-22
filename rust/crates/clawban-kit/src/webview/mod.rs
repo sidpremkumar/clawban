@@ -28,7 +28,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 pub use message::{MessageError, PageEvent, PageMessage, Pick};
-pub use palette::{Palette, ThemeColor};
+pub use palette::Palette;
+use palette::ThemeColor;
 pub use snapshot::{Picture, SnapshotError, SnapshotSize};
 
 use page::{Backdrop, Page};

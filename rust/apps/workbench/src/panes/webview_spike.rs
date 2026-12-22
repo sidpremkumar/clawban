@@ -452,7 +452,11 @@ fn close_overlay(w: &mut Workbench) {
 
 fn canvas(spike: &Spike, web: &WebView, k: &Kit) -> El {
     let framed = |page: El| page.w_full().radius(8.0).border(1.0, k.c.border_base);
-    let holder = col().grow(1.0).flex_basis(0.0).min_w(0.0).min_h(0.0);
+    let mut holder = col().grow(1.0).flex_basis(0.0).min_w(0.0).min_h(0.0);
+    if spike.overlay == Overlay::Popover {
+        // Lets a click on the page reach Rune, which closes the popover, and keeps Esc out of the page.
+        holder = holder.inert();
+    }
     match spike.host {
         Host::Above => holder.child(framed(web.element()).grow(1.0)),
         Host::Under => holder.child(framed(web.element_under()).grow(1.0)),

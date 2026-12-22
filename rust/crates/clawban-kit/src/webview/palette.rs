@@ -1,8 +1,8 @@
 //! The theme colours a canvas is drawn with: `ThemeColor` and the part of `ThemePalette` the page's CSS uses.
 
-/// An sRGB colour, each part from 0 to 1.
+/// An sRGB colour, each part from 0 to 1. Kept inside the module: the app's own colour type is Rune's.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ThemeColor {
+pub(super) struct ThemeColor {
     pub r: f64,
     pub g: f64,
     pub b: f64,
@@ -56,25 +56,25 @@ fn three_digits(value: f64) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Palette {
     pub dark: bool,
-    pub column: ThemeColor,
-    pub card: ThemeColor,
-    pub card_hover: ThemeColor,
-    pub hairline: ThemeColor,
-    pub hairline_strong: ThemeColor,
-    pub text: ThemeColor,
-    pub text_dim: ThemeColor,
-    pub text_faint: ThemeColor,
-    pub accent: ThemeColor,
-    pub code_background: ThemeColor,
-    pub blue: ThemeColor,
-    pub indigo: ThemeColor,
-    pub amber: ThemeColor,
-    pub amber_text: ThemeColor,
-    pub green: ThemeColor,
-    pub purple: ThemeColor,
-    pub red: ThemeColor,
-    pub red_text: ThemeColor,
-    pub cyan: ThemeColor,
+    pub(super) column: ThemeColor,
+    pub(super) card: ThemeColor,
+    pub(super) card_hover: ThemeColor,
+    pub(super) hairline: ThemeColor,
+    pub(super) hairline_strong: ThemeColor,
+    pub(super) text: ThemeColor,
+    pub(super) text_dim: ThemeColor,
+    pub(super) text_faint: ThemeColor,
+    pub(super) accent: ThemeColor,
+    pub(super) code_background: ThemeColor,
+    pub(super) blue: ThemeColor,
+    pub(super) indigo: ThemeColor,
+    pub(super) amber: ThemeColor,
+    pub(super) amber_text: ThemeColor,
+    pub(super) green: ThemeColor,
+    pub(super) purple: ThemeColor,
+    pub(super) red: ThemeColor,
+    pub(super) red_text: ThemeColor,
+    pub(super) cyan: ThemeColor,
 }
 
 impl Palette {

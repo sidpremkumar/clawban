@@ -1,8 +1,8 @@
 # Web view spike (S3)
 
 **Verdict: go.** Canvases and sketches can stay HTML in a `WKWebView` inside a Rune window. Host it **under** Rune's
-drawing, not above it. Two gaps need work in the canvases stage: a click on the page doesn't close an open popover, and
-the wheel stops at the page's end inside a Rune scroller. Neither blocks the port.
+drawing, not above it, and mark it `.inert()` while a popover is open. One gap needs work in the canvases stage: the
+wheel stops at the page's end inside a Rune scroller. It doesn't block the port.
 
 The code is `crates/clawban-kit/src/webview/`. To try it: `cargo run -p clawban-workbench`, then "Web view spike".
 
@@ -24,7 +24,7 @@ macOS 26.5, Rune 414027f1. "Above" is `El::native_view`, "under" is `El::native_
 
 | Case | Above | Under |
 | --- | --- | --- |
-| Popover over the web view | Drawn over it, its buttons work. **A click on the page doesn't close it, nor does Esc once the page has the keyboard** | Same |
+| Popover over the web view | Drawn over it, its buttons work. With the web view `.inert()` while it is open, a click on the page or Esc closes it, also when the page had the keyboard. **Without `.inert()` neither does** | Same |
 | Toast over it | Drawn over it, its close button works | Same |
 | Modal covering it | Modal is right, **the canvas disappears behind it** until it closes | Modal is right, canvas stays, dimmed and inert |
 | Window resize | Page follows and lays out again | Same |
@@ -47,8 +47,11 @@ window edge were not tried.
 
 ## What doesn't, and what to do
 
-1. **A popover stays open when the page is clicked.** AppKit gives the click to the web view, so Rune never sees it.
-   Until Rune handles it, have the page post a message on `mousedown` and Esc, and let the app close what is open.
+1. **A popover needs the web view to be inert.** Left alone, AppKit gives a click on the page to the web view, so Rune
+   never sees it, and Esc follows the keyboard into the page. `El::inert()` on the element holding the web view, while
+   the popover is open, fixes both: the page stays visible, clicks reach the popover's scrim and Rune takes the keyboard
+   back. The click that closes the popover does nothing in the page, and the page can't be scrolled until then. The pane
+   does this; nothing is asked of the page's script. Every menu or popover that can open beside a canvas needs it.
 2. **The wheel stops at the page's end.** Swift's `PlainHTMLView` passes it on for sketches in chat. The port needs the
    same: a `WKWebView` subclass that forwards `scrollWheel:`. Needed for sketches, not for a canvas that fills its pane.
 3. **A page that redraws can lose a click or a selection.** The sample rebuilds its table every second. That clears a
@@ -71,25 +74,27 @@ app must call it from `App::on_modifiers`).
 ## For the canvases stage
 
 - Host with `element_under()`. Keep `element()` for platforms where `NativeView::under_supported` is false.
-- Do 1 and 2 above first.
+- Make the web view inert whenever a popover or menu is open, in one place rather than at each popover (1 above), and
+  pass the wheel on (2 above).
+- `webview::Palette` repeats the classic theme's values, which `board/view.rs` also has as `rune::Color`. Its own colour
+  type, `ThemeColor`, is internal to the module so nothing else builds on it. Both should move to one shared kit theme
+  palette when the theme stage lands.
 - Run the picker in its own `WKContentWorld`. It shares the page's world today, as in Swift, so a page can post a pick
   the user never made. Treat a pick as page content until then.
 - Keep a web view while its canvas is open and drop it after. Each one has its own web process.
 
 ## Draft issue for Rune (not filed)
 
-> **A press on a hosted native view doesn't dismiss an open popover**
+> **Popover: make hosted native views under its scrim inert**
 >
 > With `El::native_view` or `El::native_view_under` hosting a `WKWebView` on macOS (rev 414027f), open a rune-kit
-> `Popover` with `.close_on_escape(true)` whose content overlaps the view.
->
-> 1. Click the hosted view, outside the popover.
-> 2. Press Esc.
+> `Popover` with `.close_on_escape(true)`, then click the hosted view outside the popover, then press Esc.
 >
 > Expected: the click dismisses the popover, as a click on any other element does.
-> Actual: it stays open. The click goes to the hosted view and makes it first responder, so the popover's scrim never
-> gets the press, and Esc then goes to the hosted view too.
+> Actual: it stays open. The click goes to the hosted view and makes it first responder, so the scrim never gets the
+> press, and Esc then goes to the hosted view too.
 >
-> Occlusion is right: the popover draws over the view and gets clicks inside itself. While a dismissing overlay is open,
-> could a press on a hosted view also count as an outside press? An event such as `on_native_press` on the hosting
-> element would be enough for an app to do it itself.
+> Wrapping the host in `El::inert()` while the popover is open gives the expected behaviour, so there is a workaround.
+> But each app has to know about it and track every popover that is open. A modal already makes an under-hosted view
+> inert by itself. Could a dismissing scrim (`Dismiss::non_modal`, `Dismiss::outside_only`) do the same for the hosted
+> views it covers?
