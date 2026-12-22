@@ -31,6 +31,7 @@ use crate::update::Updates;
 impl AppState {
     /// Does what the user asked, wherever they asked it.
     pub fn run(&mut self, command: Command, tx: &mut Tx) {
+        self.save_card_text(tx);
         self.act(command, tx);
         self.settle(tx);
     }

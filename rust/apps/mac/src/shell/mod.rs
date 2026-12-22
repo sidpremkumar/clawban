@@ -20,6 +20,7 @@ pub mod state;
 pub mod states;
 pub mod toolbar;
 pub mod views;
+mod visible;
 
 #[cfg(test)]
 mod background_tests;
@@ -29,3 +30,5 @@ mod goldens;
 mod outside_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod visible_tests;

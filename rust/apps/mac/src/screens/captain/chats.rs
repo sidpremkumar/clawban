@@ -207,6 +207,17 @@ impl Chats {
         }
     }
 
+    /// Whether the window can be seen: what reads the chats rests while it can't.
+    pub fn show(&self, is_visible: bool) {
+        for follower in self
+            .open
+            .iter()
+            .filter_map(|(_, follower)| follower.as_ref())
+        {
+            follower.show(is_visible);
+        }
+    }
+
     pub fn actions_in(&self, who: &Who) -> &ChatActions<AppState> {
         if who.is_review() {
             &self.review_actions
@@ -327,6 +338,7 @@ impl AppState {
             return;
         };
         let lookups = self.lookups();
+        let is_visible = self.is_visible;
         let open = &mut self.chats_mut().open;
         let Some((_, follower)) = open.iter_mut().find(|(on, _)| on.key == key) else {
             return;
@@ -334,7 +346,10 @@ impl AppState {
         if follower.is_none() {
             let Some(lookups) = lookups else { return };
             match Follower::start(Arc::new(lookups), handle, Self::hear_chat) {
-                Ok(started) => *follower = Some(started),
+                Ok(started) => {
+                    started.show(is_visible);
+                    *follower = Some(started);
+                }
                 Err(why) => {
                     self.warn(format!("Can't start a thread: {why}"), tx);
                     return;

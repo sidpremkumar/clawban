@@ -1,5 +1,5 @@
-//! Where transcripts come from. A thread of its own reads the one on show, over and over while its chat is open, and
-//! tells the window only when something changed.
+//! Where transcripts come from. A thread of its own reads the one on show, over and over while its chat is open
+//! and the window can be seen, and tells the window only when something changed.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -24,6 +24,7 @@ use clawban_integrations::t3::transcript::{
 use rune::AppHandle;
 
 use super::thread::{Ask, Line};
+use crate::repeat::next_order;
 use crate::shell::state::AppState;
 
 /// How often a chat is read while its agent works, and while nothing goes on.
@@ -278,6 +279,8 @@ enum Order {
     Follow(Key),
     /// Something was sent: look now.
     Look,
+    /// Whether the window can be seen. Nothing is read while it can't.
+    Show(bool),
 }
 
 /// The reading thread. It ends with this.
@@ -311,26 +314,39 @@ impl Follower {
     pub fn look(&self) {
         let _ = self.0.send(Order::Look);
     }
+
+    /// Stops reading while the window can't be seen, and reads once as soon as it can.
+    pub fn show(&self, is_visible: bool) {
+        let _ = self.0.send(Order::Show(is_visible));
+    }
 }
 
 fn follow(library: &dyn Library, orders: &Receiver<Order>, mut say: impl FnMut(&ThreadId, Read)) {
     let mut open: Option<(Key, Box<dyn Transcript>)> = None;
+    let mut wanted = None;
     let mut wait = IDLE;
+    let mut is_visible = true;
     loop {
-        match orders.recv_timeout(wait) {
-            Ok(Order::Follow(key)) => {
-                if open.as_ref().is_none_or(|(now, _)| *now != key) {
-                    open = match library.open(&key) {
-                        Some(transcript) => Some((key, transcript)),
-                        None => {
-                            say(&key.thread, Read::Missing);
-                            None
-                        }
-                    };
-                }
-            }
+        match next_order(orders, is_visible.then_some(wait)) {
+            Ok(Order::Follow(key)) => wanted = Some(key),
+            Ok(Order::Show(now)) if now == is_visible => continue,
+            Ok(Order::Show(now)) => is_visible = now,
             Ok(Order::Look) | Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
+        }
+        if !is_visible {
+            continue;
+        }
+        if let Some(key) = wanted.take()
+            && open.as_ref().is_none_or(|(now, _)| *now != key)
+        {
+            open = match library.open(&key) {
+                Some(transcript) => Some((key, transcript)),
+                None => {
+                    say(&key.thread, Read::Missing);
+                    None
+                }
+            };
         }
         let Some((key, transcript)) = &mut open else {
             continue;
@@ -539,5 +555,26 @@ pub mod tests {
         let mut told = 0;
         follow(&script, &taken, |_, _| told += 1);
         assert_eq!(told, 2);
+    }
+
+    /// The orders are all there before the first is taken, so no pause between two looks comes in.
+    #[test]
+    fn a_window_that_cannot_be_seen_reads_nothing_and_once_when_it_can() {
+        let news = || Some(Read::Missing);
+        let (orders, taken) = channel();
+        let script = Script(Mutex::new(vec![news(), news(), news(), news()]));
+        orders.send(Order::Follow(key())).unwrap();
+        orders.send(Order::Show(false)).unwrap();
+        for _ in 0..100 {
+            orders.send(Order::Look).unwrap();
+            orders.send(Order::Follow(key())).unwrap();
+        }
+        orders.send(Order::Show(true)).unwrap();
+        // It could be seen already.
+        orders.send(Order::Show(true)).unwrap();
+        drop(orders);
+        let mut told = 0;
+        follow(&script, &taken, |_, _| told += 1);
+        assert_eq!(told, 2, "one before it was hidden and one after");
     }
 }

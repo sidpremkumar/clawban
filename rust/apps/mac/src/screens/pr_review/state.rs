@@ -231,6 +231,8 @@ pub struct Reviews {
     pub dragging: Option<f32>,
     next_queue: f64,
     next_pull: f64,
+    /// Files were to be read while the window couldn't be seen.
+    files_are_due: bool,
     /// A scene's own: made once the pull request on show was read.
     pub scene: Option<fn(&mut AppState)>,
 }
@@ -372,11 +374,16 @@ impl AppState {
         }
     }
 
-    /// Reads the queue. Unless the user asked, not while there is no use.
+    /// Reads the queue. Unless the user asked, not while there is no use. This and the other reads wait until the window
+    /// can be seen.
     pub(super) fn read_queue(&mut self, is_asked: bool, tx: &mut Tx) {
         let Some(shown) = self.review_board() else {
             return;
         };
+        if !self.is_visible {
+            self.reviews_mut().next_queue = 0.0;
+            return;
+        }
         let clock = tx.clock();
         self.reviews_mut().next_queue = clock + QUEUE_EVERY;
         tx.wake_at(clock + QUEUE_EVERY);
@@ -478,6 +485,10 @@ impl AppState {
 
     /// Reads what GitHub says about a pull request now.
     pub(super) fn read_pull(&mut self, pr: &PrId, tx: &mut Tx) {
+        if !self.is_visible {
+            self.reviews_mut().next_pull = 0.0;
+            return;
+        }
         let clock = tx.clock();
         self.reviews_mut().next_pull = clock + PULL_EVERY;
         tx.wake_at(clock + PULL_EVERY);
@@ -514,6 +525,10 @@ impl AppState {
 
     /// Reads the files it changes, unless they were read a moment ago.
     pub(super) fn read_files(&mut self, pr: &PrId, is_asked: bool, tx: &mut Tx) {
+        if !self.is_visible {
+            self.reviews_mut().files_are_due = true;
+            return;
+        }
         let now = self.now();
         let source = self.review_source();
         let state = self.pull_mut(pr);
@@ -615,6 +630,28 @@ impl AppState {
         }
     }
 
+    /// The window can be seen again: reads what was due meanwhile, once.
+    pub fn reviews_shown(&mut self, tx: &mut Tx) {
+        if self.main_route() != Some(Route::PrReview) {
+            return;
+        }
+        let clock = tx.clock();
+        self.reviews_changed(tx);
+        self.poll_reviews(clock, tx);
+        if std::mem::take(&mut self.reviews_mut().files_are_due)
+            && let Some(pr) = self.pull_on_show()
+        {
+            self.read_files(&pr, true, tx);
+        }
+        // The wakes of those that weren't due went by unused.
+        let reviews = self.reviews_mut();
+        for next in [reviews.next_queue, reviews.next_pull] {
+            if next > clock {
+                tx.wake_at(next);
+            }
+        }
+    }
+
     /// What moves on by itself while the screen is up.
     pub(super) fn poll_reviews(&mut self, clock: f64, tx: &mut Tx) -> bool {
         let reviews = self.reviews_mut();
@@ -629,7 +666,7 @@ impl AppState {
                 has_changed = true;
             }
         }
-        if self.main_route() != Some(Route::PrReview) {
+        if !self.is_visible || self.main_route() != Some(Route::PrReview) {
             return has_changed;
         }
         let (queue_at, pull_at) = {

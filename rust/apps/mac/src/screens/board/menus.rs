@@ -573,6 +573,8 @@ impl AppState {
     }
 
     fn pick_for_card(&mut self, card: CardId, pick: Pick, tx: &mut Tx) {
+        // A ticket, for one, is made of what the card says.
+        self.save_card_text(tx);
         let command = match pick {
             Pick::MoveTo(column) if self.is_in(card, column) => return,
             Pick::MoveTo(column) => CardCommand::Move {

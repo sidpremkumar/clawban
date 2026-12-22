@@ -126,6 +126,8 @@ impl AppState {
     }
 
     pub fn start_agent(&mut self, id: CardId, options: StartOptions, tx: &mut Tx) {
+        // The agent is told what the card says.
+        self.save_card_text(tx);
         let title = self
             .view()
             .and_then(|view| Some(view.card(id)?.title.clone()));
