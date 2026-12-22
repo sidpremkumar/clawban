@@ -642,3 +642,25 @@ fn an_agent_saved_before_background_work_and_request_kinds_decodes() {
     assert_eq!(old.waiting_request.as_deref(), Some("Which?"));
     assert_eq!(old.waiting_kind, None);
 }
+
+// MCPToolsTests
+
+/// `value` as a store from before `key` was there has it.
+fn saved_without<T: serde::Serialize>(value: &T, key: &str) -> serde_json::Value {
+    let mut json = serde_json::to_value(value).unwrap();
+    assert!(json.as_object_mut().unwrap().remove(key).is_some(), "{key}");
+    json
+}
+
+#[test]
+fn a_board_and_a_card_from_before_captains_decode() {
+    let mut board = project_board("Old");
+    board.captain = captain("x");
+    let mut card = card_with(&board, "Old", AgentStatus::Running);
+    card.hands_off = true;
+    let old: Board = serde_json::from_value(saved_without(&board, "captain")).unwrap();
+    assert_eq!(old.name, "Old");
+    assert!(old.captain.is_none());
+    let old: Card = serde_json::from_value(saved_without(&card, "handsOff")).unwrap();
+    assert!(!old.hands_off);
+}

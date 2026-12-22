@@ -253,6 +253,25 @@ fn a_captain_asks_when_unsure() {
     assert!(!prompt.contains("Do not change anything until the user asks"));
 }
 
+// MateStartupPromptTests
+
+#[test]
+fn a_captain_doesnt_open_with_a_question() {
+    let rig = Rig::new();
+    let board = rig.personal("Due Wed, Dec 16");
+    let [solo, captain, _] = prompts(&rig, board);
+    for prompt in [solo, captain] {
+        has(
+            &prompt.to_lowercase(),
+            &[
+                "don't open with a question",
+                "never ask the user whether to create, replace or switch to another board",
+            ],
+        );
+        assert!(!prompt.contains("ask what they want to focus on"));
+    }
+}
+
 #[test]
 fn a_captain_speaks_through_its_canvases_and_tidies_them() {
     let rig = Rig::new();

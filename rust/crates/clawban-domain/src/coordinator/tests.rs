@@ -3,12 +3,13 @@ use super::obligations::{self, DeadLetter, ObligationKind, TRIAGE_STALL};
 use super::report::*;
 use super::updates::{self, CURRENT_VERSION, Role};
 use super::*;
+use crate::agent_runtime::RuntimeKind;
 use crate::board::Board;
 use crate::board::fixtures::*;
 use crate::board::mission_facts::{MissionFacts, MissionStanding};
 use crate::card::Card;
 use crate::card::agent::{AgentStatus, CardAgent};
-use crate::ids::BatchId;
+use crate::ids::{BatchId, CardId};
 use crate::inbox::InboxKind;
 use crate::pr::{PrChecks, PrDetails, PrReview, PrState};
 use crate::time::Span;
@@ -351,4 +352,171 @@ fn a_prompt_carries_the_standing_instructions() {
     ] {
         assert!(section.contains(part), "{part}");
     }
+}
+
+// CanvasPNGTests
+
+#[test]
+fn version_19_tells_every_role_about_canvases_as_pictures() {
+    for role in [Role::Captain, Role::CaptainWithMinion, Role::Minion] {
+        let told = told(18, role);
+        assert!(told.contains("clawban_canvas_png"), "{role:?}");
+        assert!(told.contains("clawban-assets"), "{role:?}");
+    }
+}
+
+// MCPToolsTests, the reports a captain gets
+
+const CARD: CardId = CardId::from_bytes([7; 16]);
+
+fn asks(watch: &mut AgentWatch, agent: &mut CardAgent, question: &str) -> Vec<CardEvent> {
+    agent.status = AgentStatus::Waiting;
+    agent.pending_request_count = 1;
+    agent.last_message = Some(question.to_owned());
+    watch.observe(CARD, agent)
+}
+
+fn goes_on(watch: &mut AgentWatch, agent: &mut CardAgent) -> Vec<CardEvent> {
+    agent.status = AgentStatus::Running;
+    agent.pending_request_count = 0;
+    watch.observe(CARD, agent)
+}
+
+fn question(text: &str) -> [CardEvent; 1] {
+    [CardEvent::NeedsInput {
+        last_message: Some(text.to_owned()),
+    }]
+}
+
+#[test]
+fn a_question_and_its_answer_are_each_told_once() {
+    let mut watch = AgentWatch::default();
+    let mut a = agent("t", AgentStatus::Running);
+    let answered = [CardEvent::Answered(None)];
+    assert!(
+        asks(&mut watch, &mut a, "Which DB?").is_empty(),
+        "what was there at launch is only the baseline"
+    );
+    assert_eq!(goes_on(&mut watch, &mut a), answered);
+    assert_eq!(asks(&mut watch, &mut a, "Which DB?"), question("Which DB?"));
+    assert!(goes_on(&mut watch, &mut a).is_empty(), "already told");
+    assert!(
+        asks(&mut watch, &mut a, "Which DB?").is_empty(),
+        "the same question"
+    );
+    goes_on(&mut watch, &mut a);
+    assert_eq!(
+        asks(&mut watch, &mut a, "And which cache?"),
+        question("And which cache?")
+    );
+    assert_eq!(goes_on(&mut watch, &mut a), answered);
+}
+
+#[test]
+fn a_merge_is_told_once_and_a_failure_is_left_to_whoever_knows_why() {
+    let mut watch = AgentWatch::default();
+    let mut a = agent("t", AgentStatus::Running);
+    watch.observe(CARD, &a);
+    let (open, merged) = (pr(3, Some(PrState::Open)), pr(3, Some(PrState::Merged)));
+    a.pull_requests = vec![merged.clone()];
+    assert_eq!(
+        watch.observe(CARD, &a),
+        [CardEvent::PrMerged(merged.clone())]
+    );
+    a.pull_requests = vec![open];
+    watch.observe(CARD, &a);
+    a.pull_requests = vec![merged];
+    assert!(watch.observe(CARD, &a).is_empty());
+    a.status = AgentStatus::Failed;
+    assert!(watch.observe(CARD, &a).is_empty());
+    let mut fresh = agent("t2", AgentStatus::Running);
+    assert!(
+        asks(&mut watch, &mut fresh, "Which DB?").is_empty(),
+        "a new thread starts a new baseline"
+    );
+}
+
+#[test]
+fn waiting_on_ci_is_no_question() {
+    let mut watch = AgentWatch::default();
+    let mut a = agent("t", AgentStatus::Running);
+    watch.observe(CARD, &a);
+    a.status = AgentStatus::Waiting;
+    a.last_message = Some("Waiting for CI to run again.".into());
+    assert!(watch.observe(CARD, &a).is_empty());
+    assert!(
+        goes_on(&mut watch, &mut a).is_empty(),
+        "nor is going on an answer"
+    );
+    a.status = AgentStatus::Waiting;
+    watch.observe(CARD, &a);
+    assert_eq!(
+        asks(&mut watch, &mut a, "Which scope?"),
+        question("Which scope?"),
+        "a request made while it waits already"
+    );
+    a.pending_request_count = 0;
+    assert_eq!(watch.observe(CARD, &a), [CardEvent::Answered(None)]);
+    a.status = AgentStatus::Completed;
+    a.last_message = Some("All green.".into());
+    let finished = CardEvent::Completed {
+        last_message: Some("All green.".into()),
+    };
+    assert_eq!(watch.observe(CARD, &a), [finished]);
+}
+
+#[test]
+fn waiting_in_rex_is_a_question() {
+    let mut watch = AgentWatch::default();
+    let mut a = agent("t", AgentStatus::Running);
+    a.runtime = Some(RuntimeKind::Rex);
+    watch.observe(CARD, &a);
+    a.status = AgentStatus::Waiting;
+    a.last_message = Some("Allow npm install?".into());
+    assert_eq!(watch.observe(CARD, &a), question("Allow npm install?"));
+}
+
+#[test]
+fn a_ready_pull_request_is_news_again_only_after_a_reviewer_asked_for_changes() {
+    let mut ready = ReadyAnnouncements::default();
+    let mut d = PrDetails::open(9, "https://github.com/demo/x/pull/9", "Fix");
+    d.review = PrReview::ReviewRequired;
+    d.checks = PrChecks::Passing;
+    ready.saw(&d);
+    assert!(ready.claim(&d.url));
+    for checks in [PrChecks::Pending, PrChecks::Passing, PrChecks::Failing] {
+        d.checks = checks;
+        ready.saw(&d);
+        assert!(!ready.claim(&d.url), "{checks:?}");
+    }
+    d.review = PrReview::ChangesRequested;
+    ready.saw(&d);
+    assert!(ready.claim(&d.url));
+}
+
+#[test]
+fn a_reported_question_is_cut_and_says_whose_it_is_to_answer() {
+    let title = "Look into the new export for the planner pipeline this week";
+    let mut card = card_with(&project_board("B"), title, AgentStatus::Waiting);
+    card.linear = Some(issue("PLA-1"));
+    let [asked] = question(&"q".repeat(400));
+    let line = event_line(&card, &asked, None);
+    assert!(line.starts_with("[Clawban] PLA-1 \"Look into the new export"));
+    let cut = format!("agent needs your input — \"{}…\"", "q".repeat(300));
+    for part in [
+        cut.as_str(),
+        "ask them it here with your question tool",
+        "never answer it yourself, and don't send them to T3",
+    ] {
+        assert!(line.contains(part), "missing {part}: {line}");
+    }
+    assert!(line.ends_with(&format!("Card: clawban://card/{}.", card.id)));
+    let hint = "ask the user (clawban_notify_user) only when you're unsure.";
+    let one = message(std::slice::from_ref(&line));
+    assert!(one.ends_with(hint));
+    assert!(one.contains("clawban_answer_agent: never answer it yourself"));
+    let answer = CardEvent::Answered(Some("Use Postgres".into()));
+    let told = event_line(&card, &answer, None);
+    assert!(told.contains("the user answered the agent's question — \"Use Postgres\""));
+    assert_eq!(message(&[line.clone(), line]).lines().count(), 3);
 }

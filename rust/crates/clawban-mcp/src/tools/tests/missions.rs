@@ -712,6 +712,7 @@ fn a_mission_shows_where_its_stages_stand() {
     let id = building(&rig, board);
     pull(&rig, id, 0, PrState::Open);
     let answer = rig.ok(CAPTAIN, "clawban_update_mission", json!({}));
+    assert_eq!(data(&answer)["link"], format!("clawban://mission/{id}"));
     let stages = &data(&answer)["stages"];
     assert_eq!(
         (&stages[0]["status"], &stages[0]["pr"]),

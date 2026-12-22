@@ -130,6 +130,7 @@ pub fn start(engine: &Engine, _config: Config) -> Server {
 mod tests {
     use std::io::{Read as _, Write as _};
     use std::net::TcpStream;
+    use std::os::unix::fs::PermissionsExt as _;
 
     use clawban_engine::demo;
     use clawban_engine::outbound::live::InstalledApp;
@@ -137,23 +138,28 @@ mod tests {
     use clawban_engine::ports::{Outside as _, ThisMac, ThisMacParts};
     use clawban_engine::tokens::Tokens;
     use clawban_integrations::process::SystemRunner;
+    use clawban_integrations::rex::runtime::{PaneRole, PaneTokens as _, TokenOwner};
     use clawban_store::paths::DataRoot;
     use clawban_store::seed::Seed;
 
     use super::*;
     use crate::testing::demo_engine;
 
-    fn call(port: u16, token: &str, tool: &str, context: &str) -> String {
-        let body = format!(r#"{{"name":"{tool}","arguments":{{}},"context":{context}}}"#);
+    fn ask(port: u16, token: &str, request: &str, body: &str) -> String {
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         let length = body.len();
         let head = format!(
-            "POST /call HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: {length}\r\n\r\n"
+            "{request} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Length: {length}\r\n\r\n"
         );
-        stream.write_all((head + &body).as_bytes()).unwrap();
+        stream.write_all((head + body).as_bytes()).unwrap();
         let mut answer = String::new();
         stream.read_to_string(&mut answer).unwrap();
         answer
+    }
+
+    fn call(port: u16, token: &str, tool: &str, context: &str) -> String {
+        let body = format!(r#"{{"name":"{tool}","arguments":{{}},"context":{context}}}"#);
+        ask(port, token, "POST /call", &body)
     }
 
     #[test]
@@ -267,5 +273,58 @@ mod tests {
         assert!(!mac.redactor().redact(&line).contains(token));
         server.stop();
         assert!(mac.redactor().redact(&line).contains(token));
+    }
+
+    #[test]
+    fn a_panes_token_outlives_the_app_and_one_that_never_started_does_not() {
+        let demo = demo_engine();
+        let root = &demo.root;
+        let board = demo.engine.view().workspace().boards[0].id;
+        let owner = |agent: &str| TokenOwner {
+            role: PaneRole::Minion,
+            board,
+            card: None,
+            agent: agent.into(),
+        };
+        let launch = |seed: u8| {
+            let seed = Seed::fixed([seed; 16]);
+            let clock = Fakes::at(demo::NOW).clock;
+            let tokens = Tokens::open(root, seed, Arc::default(), clock).unwrap();
+            let tokens = Arc::new(tokens);
+            let profile = McpProfile::dev(root, "/tmp/bridge").on_port(0).unwrap();
+            let wiring = Wiring {
+                panes: tokens.clone(),
+                ..Wiring::default()
+            };
+            let server = clawban_mcp::serve(&demo.engine, profile, wiring).unwrap();
+            (tokens, server)
+        };
+        let health = |server: &clawban_mcp::Server, token: &str| {
+            let answer = ask(server.port(), token, "GET /health", "");
+            answer.split(' ').nth(1).unwrap().to_owned()
+        };
+
+        let (tokens, server) = launch(1);
+        let [runs, waits] = ["cb_runs", "cb_waits"].map(|agent| tokens.issue(&owner(agent)));
+        let (runs, waits) = (runs.unwrap(), waits.unwrap());
+        for file in [&runs, &root.path().join("tokens/registry.json")] {
+            let mode = std::fs::metadata(file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{file:?}");
+        }
+        let running = std::fs::read_to_string(&runs).unwrap();
+        let waiting = std::fs::read_to_string(&waits).unwrap();
+        assert_eq!(health(&server, &running), "503");
+        tokens
+            .activate(&"cb_runs".into(), &"block:1".into())
+            .unwrap();
+        assert_eq!(health(&server, &running), "200");
+        assert_eq!(health(&server, &waiting), "503");
+        server.stop();
+
+        let (_tokens, server) = launch(2);
+        assert_eq!(health(&server, &running), "200");
+        assert_eq!(health(&server, &waiting), "401");
+        assert!(!waits.exists());
+        server.stop();
     }
 }

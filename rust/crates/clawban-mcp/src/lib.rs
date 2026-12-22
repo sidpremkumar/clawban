@@ -14,6 +14,7 @@ pub mod fencing;
 pub mod profile;
 pub mod registry;
 pub mod server;
+pub mod setup;
 #[cfg(test)]
 mod testing;
 mod tools;
@@ -23,6 +24,7 @@ use clawban_engine::engine::Engine;
 
 pub use profile::McpProfile;
 pub use server::{ServeError, Server, ServerStatus};
+pub use setup::Setup;
 pub use wiring::Wiring;
 
 /// Starts serving the tools on the engine's boards. Dropping the server stops it.

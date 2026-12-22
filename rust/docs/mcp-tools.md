@@ -144,6 +144,31 @@ What differs between a dev build and the shipped app is in one value, `McpProfil
 | `mcp.json` after quitting | removed | left without port and token, marked `"profile": "release"` |
 | The bridge may launch the app | no | yes, from the last stage on |
 
+## Adding it to agent CLIs
+
+`Setup` adds the bridge to Claude Code, Codex and Antigravity, takes it out again, and says of each whether it isn't
+installed, isn't told of Clawban, has an older path, or is up to date. It implements the engine's `CliRegistration`.
+
+| CLI | How | What changes |
+| --- | --- | --- |
+| Claude Code | `claude mcp add` and `remove`, with `--scope user` | its default config, and the one T3 Code gives its agents |
+| Codex | `~/.codex/config.toml` | `command` of `[mcp_servers.clawban]` |
+| Antigravity | `~/.gemini/config/mcp_config.json` | `command` of `mcpServers.clawban` |
+
+Everything else in the two files stays as it was, comments included. The file as it was before Clawban's first change is
+kept beside it, both are readable by the user alone, and a file that is a link or lies under one is refused. A file that
+can't be read as what it should be is left alone, and the error names it.
+
+Only the Release profile does any of this. A dev build's `Setup` refuses, reads no config and runs no CLI, and the Mac
+app here doesn't use it yet: its port still says that this build can't add the tools.
+
+### For the cutover
+
+- `apps/mac/src/ports/mod.rs` takes `Setup` for `clis` in place of `LaterStage`.
+- The backup's name ends in `.clawban-rune.bak`, so a `.clawban.bak` that is there already stays as it is.
+- T3 Code's Claude config is the one its settings name. A `CLAUDE_CONFIG_DIR` in the environment of Clawban itself isn't
+  looked at.
+
 ## Trying it
 
 ```sh
