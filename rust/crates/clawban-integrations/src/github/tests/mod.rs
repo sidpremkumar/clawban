@@ -2,22 +2,17 @@
 
 mod batches;
 mod bodies;
-mod cards;
 mod client;
 mod discovery;
 mod labels;
 mod live;
 mod pull_requests;
 mod review;
-mod watches;
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use clawban_domain::board::Board;
-use clawban_domain::card::Card;
-use clawban_domain::ids::{BoardId, CardId, ColumnId};
-use clawban_domain::pr::{PrDetails, PrState, PullRequestRef};
+use clawban_domain::pr::{PrDetails, PrState};
 use clawban_domain::time::{Clock, Span, SystemClock, Timestamp};
 
 use super::{Client, PrId, RepoId};
@@ -108,38 +103,6 @@ fn url(number: u64) -> String {
     format!("https://github.com/demo/trailhead/pull/{number}")
 }
 
-fn pr(number: u64, state: impl Into<Option<PrState>>) -> PullRequestRef {
-    PullRequestRef {
-        number,
-        url: url(number),
-        state: state.into(),
-        repository: None,
-    }
-}
-
 fn details(number: u64) -> PrDetails {
     PrDetails::open(number, url(number), format!("PR {number}"))
-}
-
-fn card_id(n: u8) -> CardId {
-    CardId::from_bytes([n; 16])
-}
-
-fn board() -> Board {
-    let now = Timestamp::from_unix(0);
-    Board::new(BoardId::from_bytes([1; 16]), "Board", Vec::new(), now)
-}
-
-fn card(n: u8) -> Card {
-    card_at(n, 0)
-}
-
-fn card_at(n: u8, created: i64) -> Card {
-    Card::new(
-        card_id(n),
-        BoardId::from_bytes([1; 16]),
-        ColumnId::from_bytes([1; 16]),
-        "Card",
-        Timestamp::from_unix(created),
-    )
 }

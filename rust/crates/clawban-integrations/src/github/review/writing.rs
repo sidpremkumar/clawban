@@ -6,7 +6,7 @@ use url::Url;
 
 use super::{Side, TIMEOUT};
 use crate::github::client::{Client, GhError, Var, gh};
-use crate::github::ids::{PrId, RepoId};
+use clawban_domain::pr::ids::{PrId, RepoId};
 
 const REPLY: &str = include_str!("../queries/reply_to_thread.graphql");
 const RESOLVE: &str = include_str!("../queries/resolve_thread.graphql");

@@ -8,9 +8,9 @@ use clawban_domain::pr::{PrState, PullRequestRef};
 use serde::Deserialize;
 
 use super::client::{Client, GhError, Var, repo_vars};
-use super::ids::RepoId;
 use super::wire::{Nodes, RateLimit};
 use crate::git::is_valid_ref;
+use clawban_domain::pr::ids::RepoId;
 
 /// Most branches to ask about in one call.
 pub const BATCH_SIZE: usize = 20;

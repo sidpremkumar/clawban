@@ -11,8 +11,8 @@ use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use super::client::{Client, GhError, Var, repo_vars};
-use super::ids::{PrId, RepoId};
 use super::wire::{self, CommitNode, Decision, Lenient, MergeableState, Nodes, RateLimit};
+use clawban_domain::pr::ids::{PrId, RepoId};
 
 /// Most pull requests in one [`Batch`]. It costs one GraphQL point, however many it has.
 pub const BATCH_SIZE: usize = 20;

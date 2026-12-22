@@ -1,11 +1,11 @@
 //! AgentPRStateTests and CardPRListTests: one card with one to hundreds of pull requests.
 
-use clawban_domain::card::agent::{AgentStatus, CardAgent};
-use clawban_domain::pr::status::{WithDetails, card_line};
-use clawban_domain::pr::{PrChecks, PrReview};
-
-use super::*;
-use crate::github::list::{self, Counts, PrFilter, PrItem};
+use super::demo::*;
+use crate::card::agent::{AgentStatus, CardAgent};
+use crate::pr::list::{self, Counts, PrFilter, PrItem};
+use crate::pr::status::{WithDetails, card_line};
+use crate::pr::{PrChecks, PrDetails, PrReview, PrState, PullRequestRef};
+use crate::time::Timestamp;
 
 const OPEN: Option<PrState> = Some(PrState::Open);
 const MERGED: Option<PrState> = Some(PrState::Merged);

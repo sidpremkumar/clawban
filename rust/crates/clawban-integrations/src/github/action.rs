@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
-use super::ids::PrId;
 use crate::process::{Invocation, Output, ProcessError, ProcessRunner, Tool};
+use clawban_domain::pr::ids::PrId;
 
 const TIMEOUT: Duration = Duration::from_secs(300);
 /// Most lines of output to show.

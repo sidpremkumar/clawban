@@ -12,28 +12,7 @@ fn branches(names: &[&str]) -> Vec<String> {
 }
 
 #[test]
-fn remote_parsing_rejects_crafted_urls() {
-    let read = |address| RepoId::from_remote(address).map(|r| r.to_string());
-    for (address, expected) in [
-        ("https://github.com/demo/trailhead.git", "demo/trailhead"),
-        ("git@github.com:acme/web-app.git", "acme/web-app"),
-        ("ssh://git@github.com:22/acme/web-app.git", "acme/web-app"),
-        ("https://github.com/demo/trailhead\n", "demo/trailhead"),
-    ] {
-        assert_eq!(read(address).as_deref(), Some(expected));
-    }
-    for crafted in [
-        "https://github.com/evil/repo\"){mutation}.git",
-        "ssh://evil.com/github.com:owner/repo.git",
-        "git@github.com:bad owner/repo.git",
-        "https://gitlab.com/owner/repo.git",
-        "https://github.com/owner/repo/extra",
-        "https://github.com/owner/..",
-        "",
-    ] {
-        assert_eq!(read(crafted), None, "{crafted}");
-    }
-
+fn the_repo_is_read_from_the_origin_remote() {
     let git = FakeRunner::always(Ok(Output::ok("git@github.com:demo/trailhead.git\n")));
     let origin = Git::new(&git, "/code").origin_url().unwrap();
     assert_eq!(RepoId::from_remote(&origin), Some(repo("demo/trailhead")));

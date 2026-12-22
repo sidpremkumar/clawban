@@ -250,26 +250,6 @@ fn the_fake_records_its_calls() {
     assert_eq!(fake.calls(), [run]);
 }
 
-#[test]
-fn only_spawn_starts_processes() {
-    fn starting(folder: &Path, found: &mut Vec<PathBuf>) {
-        // In two parts, so this file isn't one of them.
-        let start = concat!("Command", "::new");
-        for entry in fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                starting(&path, found);
-            } else if fs::read_to_string(&path).is_ok_and(|text| text.contains(start)) {
-                found.push(path);
-            }
-        }
-    }
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut found = Vec::new();
-    starting(&src, &mut found);
-    assert_eq!(found, [src.join("process/spawn.rs")]);
-}
-
 // Streaming
 
 fn stream(

@@ -37,6 +37,10 @@ macro_rules! webkit_tests {
     };
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "runs this test binary again, so WebKit gets a main thread"
+)]
 fn run_in_own_process(name: &str) {
     let output = Command::new(std::env::current_exe().expect("this test's own binary"))
         .args(["--list", &format!("{MARK}{name}")])

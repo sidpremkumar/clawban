@@ -9,10 +9,10 @@ use clawban_domain::time::{Clock, Span, Timestamp};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use super::ids::RepoId;
 use super::schedule;
 use super::wire::RateLimit;
 use crate::process::{Invocation, Output, ProcessError, ProcessRunner, Tool};
+use clawban_domain::pr::ids::RepoId;
 
 /// How long to leave `gh` alone while it isn't installed or signed in.
 const RECHECK: Span = Span::minutes(10);

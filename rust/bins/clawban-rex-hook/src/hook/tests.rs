@@ -1,45 +1,35 @@
-//! Runs the real binary, as a coding agent CLI does.
-#![cfg(test)]
-
 use std::fs;
-use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
 
 use clawban_rex_protocol::state::{HookState, StateFile, file_name};
+
+use super::run as run_hook;
+use crate::args::Args;
 
 const AGENT: &str = "cb_0123456789abcdef0123456789abcdef";
 const BLOCK: &str = "block:01a2726e-b61e-7f43-9f7e-50d7a73c0001";
 
 /// A folder of its own for each test, emptied first.
 fn folder(name: &str) -> PathBuf {
-    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/tmp/clawban-rex-hook")
+        .join(name);
     let _ = fs::remove_dir_all(&path);
     fs::create_dir_all(&path).unwrap();
     path
 }
 
-fn run(args: &[&str], pane: Option<(&str, &str)>, payload: &[u8]) -> Output {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_clawban-rex-hook"));
-    command
-        .args(args)
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    if let Some((agent, block)) = pane {
-        command
-            .env("CLAWBAN_AGENT_ID", agent)
-            .env("REX_BLOCK", block);
-    }
-    let mut child = command.spawn().unwrap();
-    // Outside a pane the hook leaves without reading it.
-    let _ = child.stdin.take().unwrap().write_all(payload);
-    child.wait_with_output().unwrap()
+/// What the hook answers.
+fn run(args: &[&str], pane: Option<(&str, &str)>, payload: &[u8]) -> Vec<u8> {
+    let args = Args::parse(args.iter().map(Into::into), None);
+    let pane = pane.map(|(agent, block)| (agent.into(), block.into()));
+    let mut answer = Vec::new();
+    run_hook(&args, pane, None, payload, &mut answer, || 1_800_000_000.5);
+    answer
 }
 
-fn hook(provider: &str, state: &Path, block: &str, payload: &str) -> Output {
+fn hook(provider: &str, state: &Path, block: &str, payload: &str) -> Vec<u8> {
     let args = [
         "--provider",
         provider,
@@ -79,13 +69,20 @@ fn outside_a_managed_pane_it_does_nothing() {
         Some((AGENT, "")),
         Some((AGENT, "block:../../x")),
     ] {
-        let output = run(&args, pane, stop);
-        assert!(output.status.success());
-        assert!(output.stdout.is_empty() && output.stderr.is_empty());
+        assert!(run(&args, pane, stop).is_empty());
         assert!(!state.exists(), "{pane:?}");
     }
-    let no_provider = run(&args[2..], Some((AGENT, BLOCK)), stop);
-    assert!(no_provider.status.success() && !state.exists());
+    assert!(run(&args[2..], Some((AGENT, BLOCK)), stop).is_empty() && !state.exists());
+
+    // It doesn't even read the payload.
+    struct Unread;
+    impl std::io::Read for Unread {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            panic!("read outside a pane");
+        }
+    }
+    let args = Args::parse(args.iter().map(Into::into), None);
+    run_hook(&args, None, None, Unread, Vec::new(), || 0.0);
 }
 
 #[test]
@@ -93,8 +90,7 @@ fn a_sibling_pane_does_not_write_over_the_agents_own() {
     let state = folder("sibling").join("a/state");
     let sibling = "block:01a2726e-b61e-7f43-9f7e-50d7a73c0002";
     let asks = r#"{"hook_event_name":"PermissionRequest","message":"Approve git push?"}"#;
-    let output = hook("claude", &state, BLOCK, asks);
-    assert!(output.status.success() && output.stdout.is_empty());
+    assert!(hook("claude", &state, BLOCK, asks).is_empty());
     hook("claude", &state, sibling, r#"{"hook_event_name":"Stop"}"#);
 
     let own = read(&state, BLOCK).unwrap();
@@ -116,18 +112,18 @@ fn a_sibling_pane_does_not_write_over_the_agents_own() {
 fn antigravity_always_gets_an_empty_answer() {
     let state = folder("agy").join("state");
     let later = r#"{"hookEventName":"PreInvocation","invocationNum":2}"#;
-    assert_eq!(hook("agy", &state, BLOCK, later).stdout, b"{}\n");
+    assert_eq!(hook("agy", &state, BLOCK, later), b"{}\n");
     assert_eq!(state_of(&state, BLOCK), None);
 
     let first = r#"{"hookEventName":"PreInvocation","invocationNum":0}"#;
-    assert_eq!(hook("agy", &state, BLOCK, first).stdout, b"{}\n");
+    assert_eq!(hook("agy", &state, BLOCK, first), b"{}\n");
     assert_eq!(state_of(&state, BLOCK), Some(HookState::Running));
 
     let stop = r#"{"hookEventName":"Stop"}"#;
-    assert_eq!(hook("agy", &state, BLOCK, stop).stdout, b"{}\n");
+    assert_eq!(hook("agy", &state, BLOCK, stop), b"{}\n");
     assert_eq!(state_of(&state, BLOCK), Some(HookState::Completed));
 
-    assert_eq!(run(&["--provider=agy"], None, b"").stdout, b"{}\n");
+    assert_eq!(run(&["--provider=agy"], None, b""), b"{}\n");
 }
 
 #[test]
@@ -138,18 +134,14 @@ fn it_never_writes_through_a_link() {
     symlink(&real, root.join("linked")).unwrap();
     let stop = r#"{"hook_event_name":"Stop"}"#;
     for linked in ["linked", "linked/", "linked//"] {
-        assert!(
-            hook("claude", &root.join(linked), BLOCK, stop)
-                .status
-                .success()
-        );
+        hook("claude", &root.join(linked), BLOCK, stop);
         assert_eq!(fs::read_dir(&real).unwrap().count(), 0, "{linked}");
     }
 
     let target = root.join("target.json");
     fs::write(&target, "mine").unwrap();
     symlink(&target, real.join(file_name(AGENT, BLOCK))).unwrap();
-    assert!(hook("claude", &real, BLOCK, stop).status.success());
+    hook("claude", &real, BLOCK, stop);
     assert_eq!(fs::read(&target).unwrap(), b"mine");
     assert_eq!(fs::read_dir(&real).unwrap().count(), 1);
 }
@@ -184,4 +176,15 @@ fn it_writes_the_same_bytes_as_the_swift_hook() {
         assert_eq!(before_stamps(ours), before_stamps(swift), "{name}");
     }
     assert!(written >= 10 && silent >= 4, "{written} {silent}");
+}
+
+#[test]
+fn without_a_folder_it_writes_where_the_app_looks() {
+    let home = folder("home");
+    let args = Args::parse(["--provider=claude".into()], Some(&home));
+    let pane = Some((AGENT.into(), BLOCK.into()));
+    let stop = &br#"{"hook_event_name":"Stop"}"#[..];
+    run_hook(&args, pane, Some(&home), stop, Vec::new(), || 1.0);
+    let state = home.join("Library/Application Support/Clawban/rex-state");
+    assert_eq!(state_of(&state, BLOCK), Some(HookState::Completed));
 }

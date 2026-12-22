@@ -2,7 +2,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clawban_rex_protocol::Provider;
 
@@ -16,14 +16,14 @@ pub struct Args {
 
 impl Args {
     /// Reads `--provider X`, `--state-dir X` and their `--name=X` forms. The last of each counts.
-    pub fn parse(args: impl IntoIterator<Item = OsString>) -> Self {
+    pub fn parse(args: impl IntoIterator<Item = OsString>, home: Option<&Path>) -> Self {
         let mut args = args.into_iter();
         let mut parsed = Self::default();
         while let Some(arg) = args.next() {
             if let Some(value) = value(&arg, "--provider", &mut args) {
                 parsed.provider = value.to_str().and_then(Provider::parse);
             } else if let Some(value) = value(&arg, "--state-dir", &mut args) {
-                parsed.state_folder = (!value.is_empty()).then(|| expand(&value));
+                parsed.state_folder = (!value.is_empty()).then(|| expand(&value, home));
             }
         }
         parsed
@@ -41,12 +41,12 @@ fn value(arg: &OsStr, name: &str, rest: &mut impl Iterator<Item = OsString>) -> 
 }
 
 /// `~` is the home folder, as for the Swift hook. No shell does that for `--state-dir=~/x`.
-fn expand(folder: &OsStr) -> PathBuf {
+fn expand(folder: &OsStr, home: Option<&Path>) -> PathBuf {
     let rest = match folder.as_bytes() {
         b"~" => Some(&b""[..]),
         path => path.strip_prefix(b"~/"),
     };
-    match (rest, std::env::home_dir()) {
+    match (rest, home) {
         (Some(rest), Some(home)) => home.join(OsStr::from_bytes(rest)),
         _ => PathBuf::from(folder),
     }
@@ -57,7 +57,10 @@ mod tests {
     use super::*;
 
     fn parse(args: &[&str]) -> Args {
-        Args::parse(args.iter().map(OsString::from))
+        Args::parse(
+            args.iter().map(OsString::from),
+            Some(Path::new("/home/sam")),
+        )
     }
 
     #[test]
@@ -82,10 +85,9 @@ mod tests {
 
     #[test]
     fn a_tilde_is_the_home_folder() {
-        let home = std::env::home_dir().unwrap();
         assert_eq!(
             parse(&["--state-dir=~/x"]).state_folder,
-            Some(home.join("x"))
+            Some("/home/sam/x".into())
         );
         assert_eq!(
             parse(&["--state-dir", "a~/x"]).state_folder,

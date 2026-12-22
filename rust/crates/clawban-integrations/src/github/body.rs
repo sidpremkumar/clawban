@@ -19,7 +19,7 @@ pub fn proof(markdown: &str) -> Option<String> {
 /// `markdown` as text and pictures. `html` is GitHub's rendering of the same text, or empty: the addresses in it are
 /// signed, which is what lets a private repo's pictures load without a login.
 pub fn blocks(markdown: &str, html: &str) -> Vec<Block> {
-    let text = without_comments(markdown);
+    let text = proof::without_comments(markdown);
     let pictures = pictures(&text);
     let signed = signed_addresses(html);
     let is_matched = signed.len() == pictures.len();
@@ -59,21 +59,6 @@ pub fn image_urls(markdown: &str, html: &str) -> Vec<String> {
             Block::Text(_) => None,
         })
         .collect()
-}
-
-/// Drops `<!-- … -->`, which pull request templates are full of.
-fn without_comments(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
-    while let Some(start) = rest.find("<!--") {
-        let Some(end) = rest[start..].find("-->") else {
-            break;
-        };
-        out.push_str(&rest[..start]);
-        rest = &rest[start + end + 3..];
-    }
-    out.push_str(rest);
-    out
 }
 
 /// A picture, and the part of the text it takes up.

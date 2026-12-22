@@ -9,8 +9,8 @@ use serde::Deserialize;
 use super::nodes::{PrNode, Viewer};
 use super::{PrSummary, TIMEOUT};
 use crate::github::client::{Answer, Client, GhError, Var};
-use crate::github::ids::PrId;
 use crate::github::wire::{Lenient, Nodes, RateLimit, nodes};
+use clawban_domain::pr::ids::PrId;
 
 const SEARCH: &str = include_str!("../queries/review_search.graphql");
 const SUMMARY: &str = include_str!("../queries/review_summary.graphql");

@@ -483,8 +483,8 @@ fn fence_marker(line: &str) -> Option<&str> {
     })
 }
 
-/// Drops `<!-- … -->`: a template's hints aren't proof.
-fn without_comments(body: &str) -> String {
+/// Drops `<!-- … -->`, which pull request templates are full of: a hint isn't proof.
+pub fn without_comments(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
     while let Some((before, tail)) = rest.split_once("<!--") {
