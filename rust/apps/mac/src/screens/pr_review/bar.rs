@@ -22,6 +22,11 @@ use crate::shell::views::ring;
 
 /// This many of the user's buttons stand in the bar; the rest are in a menu.
 const INLINE: usize = 3;
+/// The room the review and merge buttons take, and one of the user's.
+const ENDS: f32 = 240.0;
+const BUTTON: f32 = 100.0;
+/// The form's choices and its button need this much to stand side by side.
+const ONE_LINE: f32 = 420.0;
 pub const SUMMARY: &str = "review-summary";
 pub const OPEN_FORM: &str = "review-form-open";
 
@@ -131,6 +136,7 @@ fn banner(
         .gap(6.0)
         .px(12.0)
         .py(5.0)
+        .center_y()
         .fill(fill.faded(0.08))
         .child(glyph(theme, icon, TypeRole::Meta, ink).shrink_by(0.0))
         .child(
@@ -166,11 +172,24 @@ fn context_of(pr: &PrId, pull: &Pull) -> Context {
     }
 }
 
+/// How many of the user's buttons stand in a bar this wide.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a handful of buttons"
+)]
+pub fn inline(count: usize, width: f32) -> usize {
+    let slots = ((width - ENDS) / BUTTON).max(1.0) as usize;
+    let most = if count > slots { slots - 1 } else { slots };
+    most.min(INLINE)
+}
+
 fn own_buttons(page: &Page<'_>, actions: &[ReviewAction]) -> El {
     let theme = page.theme;
     let running = &page.pull.running;
     let context = context(page);
-    let first = actions.iter().take(INLINE).map(|action| {
+    let inline = inline(actions.len(), page.width);
+    let first = actions.iter().take(inline).map(|action| {
         let is_running = running.contains(&action.id);
         let (pr, pressed) = (page.pr.clone(), action.clone());
         Button::secondary(&action.title)
@@ -182,7 +201,7 @@ fn own_buttons(page: &Page<'_>, actions: &[ReviewAction]) -> El {
             .on_press(move |app: &mut AppState, tx| app.run_review_action(&pr, &pressed, tx))
             .build(theme)
     });
-    let rest = actions.get(INLINE..).filter(|rest| !rest.is_empty());
+    let rest = actions.get(inline..).filter(|rest| !rest.is_empty());
     let menu = rest.map(|rest| {
         let (rest, pr) = (rest.to_vec(), page.pr.clone());
         Button::secondary("Actions")
@@ -203,7 +222,12 @@ fn own_buttons(page: &Page<'_>, actions: &[ReviewAction]) -> El {
             })
             .build(theme)
     });
-    row().center_y().gap(8.0).children(first).children(menu)
+    row()
+        .center_y()
+        .gap(8.0)
+        .clip_x()
+        .children(first)
+        .children(menu)
 }
 
 fn form_button(page: &Page<'_>, cta: Cta) -> El {
@@ -350,6 +374,14 @@ fn form(page: &Page<'_>) -> El {
             .wrap()
             .max_lines(3)
     });
+    let picker = row().child(picker);
+    let submit = row().child(el().grow(1.0)).child(submit.build(theme));
+    let send = if page.width < ONE_LINE {
+        col().gap(8.0).child(picker).child(submit.w_full())
+    } else {
+        row().center_y().child(picker).child(submit.grow(1.0))
+    };
+    let send = send.w_full();
     let inner = col()
         .w_full()
         .gap(8.0)
@@ -368,15 +400,7 @@ fn form(page: &Page<'_>) -> El {
         )
         .child(field)
         .children(drafts)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.0)
-                .child(picker)
-                .child(el().grow(1.0))
-                .child(submit.build(theme)),
-        )
+        .child(send)
         .children(error);
     col()
         .key("review-form")

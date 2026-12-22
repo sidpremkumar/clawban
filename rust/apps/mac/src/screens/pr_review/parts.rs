@@ -200,7 +200,7 @@ pub fn card(theme: &Theme) -> El {
     col()
         .w_full()
         .shrink_by(0.0)
-        .clip_soft(0.0)
+        .clip_rounded(radius::LG)
         .radius(radius::LG)
         .fill(p.card.color())
         .border(1.0, p.card_border.color())

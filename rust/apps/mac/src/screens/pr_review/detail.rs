@@ -23,6 +23,8 @@ use crate::shell::views::ring;
 
 /// The tab that is on: where the keyboard goes from the queue.
 pub const TABS: &str = "review-tab-on";
+/// From this width on, the branches and the size of the change stand beside the tabs.
+const ROOMY: f32 = 520.0;
 /// How long the link button says that it copied.
 const COPIED_FOR: f64 = 1.2;
 
@@ -155,8 +157,18 @@ fn about(page: &Page<'_>) -> El {
             .text(updated, TypeRole::Mono, p.text_faint)
             .shrink_by(0.0)
     });
-    let head = mono_badge(theme, branch, None).shrink().min_w(0.0);
     let who = semibold(theme, author, TypeRole::Meta, p.text);
+    // Without the room for them, the branches are only in the tooltip.
+    let branches = (page.width >= ROOMY).then(|| {
+        [
+            mono_badge(theme, branch, None)
+                .shrink()
+                .min_w(0.0)
+                .help(d.head.clone()),
+            glyph(theme, &icons::ARROW_RIGHT, TypeRole::Micro, p.text_faint).shrink_by(0.0),
+            mono_badge(theme, d.base.clone(), None).shrink_by(0.0),
+        ]
+    });
     row()
         .w_full()
         .shrink_by(0.0)
@@ -168,10 +180,13 @@ fn about(page: &Page<'_>) -> El {
         .clip_soft(0.0)
         .child(pill(theme, state.label(), None, state.ink(theme)))
         .child(avatar(theme, s.author.as_ref(), 16.0))
-        .child(who.shrink_by(0.0))
-        .child(head.help(d.head.clone()))
-        .child(glyph(theme, &icons::ARROW_RIGHT, TypeRole::Micro, p.text_faint).shrink_by(0.0))
-        .child(mono_badge(theme, d.base.clone(), None).shrink_by(0.0))
+        .child(
+            who.truncate()
+                .shrink()
+                .min_w(0.0)
+                .help(format!("{author}: {} → {}", d.head, d.base)),
+        )
+        .children(branches.into_iter().flatten())
         .children(verdict_pill(theme, s.review))
         .children(updated)
         .child(el().grow(1.0).min_w(4.0))
@@ -217,6 +232,11 @@ fn tabs(page: &Page<'_>) -> El {
         theme.text(count.clone(), TypeRole::Mono, p.text_faint),
         size(theme, s.additions, s.deletions),
     ];
+    let more = if page.width >= ROOMY {
+        more
+    } else {
+        Vec::new()
+    };
     let words = format!(
         "Files, {count}, {} added, {} removed",
         s.additions, s.deletions

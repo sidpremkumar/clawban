@@ -25,13 +25,14 @@ mod threads;
 mod words;
 
 use clawban_domain::pr::ids::PrId;
-use clawban_engine::command::{ReviewEdit, UiCommand};
+use clawban_engine::command::UiCommand;
 use clawban_engine::events::Change;
 use clawban_kit::theme::Theme;
-use clawban_kit::ui::{Button, EmptyState, LoadingState, icons};
+use clawban_kit::ui::{Button, EmptyState, ErrorState, LoadingState, icons};
 use rune::{Cursor, Cx, Drag, El, Mods, Tx, col, el, row};
 
 use super::Screen;
+use super::prs::advice;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 use parts::Page;
@@ -96,7 +97,7 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(el().grow(1.0).min_w(0.0).h_full().child(middle))
         .children(chat.map(|_| edge(&theme, room)))
         .children(chat.map(|width| chat_view::view(app, &theme, &shown, pr.as_ref(), width)))
-        .children(sheets::view(app, &theme, &shown))
+        .children(sheets::view(app, &theme, &shown, cx.window_height()))
 }
 
 fn pull(app: &AppState, theme: &Theme, shown: &Shown, pr: &PrId, width: f32) -> El {
@@ -138,7 +139,16 @@ fn nothing(app: &AppState, theme: &Theme, shown: &Shown) -> El {
         let words = "Reading your pull requests…".to_owned();
         return out.child(LoadingState::Spinner(words).build(theme));
     }
-    let add = Button::secondary("Add a PR…")
+    if let Some(why) = queue.and_then(|queue| queue.error.as_ref()) {
+        let again = Button::secondary("Try Again")
+            .key("review-queue-retry")
+            .on_press(|app: &mut AppState, tx| app.read_queue(true, tx));
+        let failed = ErrorState::new("Couldn't read your pull requests")
+            .reason(advice(app, why))
+            .retry(again);
+        return out.child(failed.build(theme));
+    }
+    let add = Button::primary("Add a PR…")
         .key("review-empty-add")
         .on_press(|app: &mut AppState, tx| app.open_review_sheet(Sheet::add(), tx));
     let search = Button::secondary("Search Settings…")
@@ -205,11 +215,5 @@ impl AppState {
         } else if drag.dx != 0.0 {
             self.reviews_mut().dragging = Some(width);
         }
-    }
-
-    /// Shows a pull request on the first review board, which gets it by hand when no search finds it.
-    pub(super) fn review_here(&mut self, pr: &PrId, tx: &mut Tx) {
-        self.pin_pulls(vec![pr.clone().into()], tx);
-        self.edit_review(ReviewEdit::ShowsKanban(false), tx);
     }
 }

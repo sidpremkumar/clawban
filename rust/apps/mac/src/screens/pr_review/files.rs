@@ -126,6 +126,7 @@ fn side(page: &Page<'_>, viewed: &HashSet<String>) -> El {
                 p.amber_text,
             ))
     });
+    let has_files = !pull.files.is_empty();
     let list = col()
         .key(TREE)
         .role("tree")
@@ -145,7 +146,7 @@ fn side(page: &Page<'_>, viewed: &HashSet<String>) -> El {
         .h_full()
         .fill(p.sidebar.color())
         .child(filter(page))
-        .child(totals(theme, &pull.files, viewed))
+        .children(has_files.then(|| totals(theme, &pull.files, viewed)))
         .child(rule(theme))
         .children(cut)
         .child(list)

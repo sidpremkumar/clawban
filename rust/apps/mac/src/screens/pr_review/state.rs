@@ -12,14 +12,13 @@ use clawban_domain::pr::PrState;
 use clawban_domain::pr::ids::{PrId, RepoId};
 use clawban_domain::time::{Span, Timestamp};
 use clawban_engine::command::{BoardCommand, ReviewEdit};
+use clawban_integrations::github::GhError;
 use clawban_integrations::github::diff::{Row, parse};
 use clawban_integrations::github::pr::Listed;
 use clawban_integrations::github::review::queue::Queue;
 use clawban_integrations::github::review::{
     ChangedFile, DraftComment, Person, PrDetail, PrSummary, Side, Verdict,
 };
-use clawban_integrations::github::{Client, GhError};
-use clawban_integrations::process::SystemRunner;
 use clawban_kit::chat::{MessageText, Speaker};
 use clawban_kit::markdown::LinkIndex;
 use rune::{TextEdit, Tx};
@@ -322,11 +321,7 @@ impl AppState {
         let source: Arc<dyn Reads> = if self.place.is_demo() {
             Arc::new(Demo)
         } else {
-            let runner = Arc::new(SystemRunner::new());
-            Arc::new(FromGitHub(Arc::new(Client::new(
-                runner,
-                self.place.clock.clone(),
-            ))))
+            Arc::new(FromGitHub(self.github_client()))
         };
         self.reviews_mut().source = Some(source.clone());
         source

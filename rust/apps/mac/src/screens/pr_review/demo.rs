@@ -108,7 +108,7 @@ fn all() -> Vec<PrSummary> {
         ("trailhead", 37),
         "Undo deleting a trip",
         ("ada", "2026-03-01T16:20:00Z"),
-        (31, 6, 5),
+        (27, 3, 5),
     )
     .map(|pr| PrSummary {
         comments: 3,

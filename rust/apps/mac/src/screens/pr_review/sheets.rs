@@ -121,7 +121,8 @@ impl AddPr {
     }
 }
 
-pub fn view(app: &AppState, theme: &Theme, shown: &Shown) -> Option<El> {
+/// The sheet that is open, in a window this `tall`.
+pub fn view(app: &AppState, theme: &Theme, shown: &Shown, tall: f32) -> Option<El> {
     let sheet = app.reviews()?.sheet.as_ref()?;
     let (title, chrome, (width, height)) = match sheet {
         Sheet::Add(add) => (
@@ -130,7 +131,7 @@ pub fn view(app: &AppState, theme: &Theme, shown: &Shown) -> Option<El> {
             (460.0, 230.0),
         ),
         Sheet::Settings(form) => {
-            let height = (app_height(app) - 80.0).clamp(300.0, 560.0);
+            let height = (tall - 80.0).clamp(300.0, 560.0);
             (
                 "Review Board Settings",
                 settings(app, theme, shown, form),
@@ -152,17 +153,12 @@ pub fn view(app: &AppState, theme: &Theme, shown: &Shown) -> Option<El> {
         .max_w_full()
         .max_h_full()
         .radius(radius::LG)
-        .clip_soft(0.0)
+        .clip_rounded(radius::LG)
         .fill(theme.p.canvas.color())
         .border(1.0, theme.p.hairline_strong.color())
         .modal(false, |app: &mut AppState| app.reviews_mut().sheet = None)
         .child(chrome);
     Some(over(panel))
-}
-
-/// The window's height, near enough for a sheet.
-const fn app_height(_: &AppState) -> f32 {
-    640.0
 }
 
 fn cancel() -> Button {
