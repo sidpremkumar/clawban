@@ -163,6 +163,6 @@ Each Swift test is ported one for one or deferred with a reason, in the stage's 
   shipped Swift app changed, and no real data written or committed.
 - **`## Swift tests covered`**: the Swift files and tests this stage ports or defers, matching its test-map file.
 - **This repo is public.** Commit at most three compressed PNG stills per stage, under `docs/proof/rune/`, made from
-  fixtures or `-demo` data. Never commit video, or screenshots of the user's real boards, threads, tokens or paths.
+  fixtures or `--demo` data. Never commit video, or screenshots of the user's real boards, threads, tokens or paths.
   Report runs on real data as counts in the PR text, and give the exact command that reproduces any recording.
 - CI: `ci.yml` runs `check.sh` on every PR, and `ios.yml` builds the iPhone app when a PR touches it. Neither can publish.

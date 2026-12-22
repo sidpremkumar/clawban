@@ -47,9 +47,10 @@ If Clawban is already gone, steps 3 and 4 still help: `hangs.log` keeps the earl
 `hangs.log` entries look like this:
 
 ```
-2026-12-15T20:46:33Z [0.1.600 (202612151200)] Main thread blocked for 2.2 s
-  libsystem_kernel.dylib __semwait_signal +8
-  ...
+2026-12-15T20:46:33.120Z [com.sidpremkumar.clawban 0.1.600 (202612151200)] Main thread blocked for 2.2 s
+   0  libsystem_kernel.dylib +0x4308  __semwait_signal +8
+   ...
+   3  clawban +0x264dd4  clawban::shell::state::AppState::settle +216
 ```
 
-Each frame shows the image, the offset into it and the nearest symbol. Release builds keep their symbols, so Clawban frames are named. If a frame shows only an offset, use the build with the version in brackets: `atos -o Clawban.app/Contents/MacOS/Clawban -l 0x100000000 <0x100000000 + offset>`.
+Each frame shows its number, the image, the offset into it and the nearest symbol. Release builds keep their symbols, so Clawban frames are named. If a frame shows only an offset, use the build with the version in brackets: `atos -o Clawban.app/Contents/MacOS/clawban -l 0x100000000 <0x100000000 + offset>`.
