@@ -376,6 +376,7 @@ fn its_chat_opens_instead_when_the_user_wants_clawban() {
     assert_eq!(paste(url, &cards), Some(Pasted::Chat(cards[0].id)));
     assert_eq!(paste(url, &[]), Some(Pasted::Search(url.to_owned())));
 
+    assert_eq!(SessionTarget::default(), SessionTarget::Clawban);
     let gone = CardAgent::new("t3-9", AgentStatus::Missing, T0);
     let gone = [card(3, gone, &[5])];
     let url = "https://github.com/acme/web-app/pull/5";

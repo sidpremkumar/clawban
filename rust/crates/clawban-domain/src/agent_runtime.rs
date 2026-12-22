@@ -407,4 +407,23 @@ mod tests {
         );
         assert_eq!(registry.interactive(None), RuntimeKind::Rex);
     }
+
+    // T3StoreBackwardCompatibilityTests
+    #[test]
+    fn a_new_session_runs_where_its_board_works_and_else_where_the_setting_says() {
+        use crate::board::fixtures::personal_board;
+        let mut registry = RuntimeRegistry::default();
+        let unlinked = personal_board("Chores");
+        let (mut on_t3, mut on_rex) = (unlinked.clone(), unlinked.clone());
+        on_t3.t3 =
+            serde_json::from_str(r#"{"projectID":"p","projectTitle":"p","workspaceRoot":"/tmp"}"#)
+                .unwrap();
+        on_rex.rex = serde_json::from_str(r#"{"repoPath":"/tmp","repoTitle":"tmp"}"#).unwrap();
+        for (rex_enabled, else_in) in [(false, RuntimeKind::T3), (true, RuntimeKind::Rex)] {
+            registry.rex_enabled = rex_enabled;
+            assert_eq!(registry.interactive(Some(&unlinked)), else_in);
+            assert_eq!(registry.interactive(Some(&on_t3)), RuntimeKind::T3);
+            assert_eq!(registry.interactive(Some(&on_rex)), RuntimeKind::Rex);
+        }
+    }
 }
