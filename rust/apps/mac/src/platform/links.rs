@@ -1,30 +1,20 @@
-//! `clawban://` links as macOS hands them over.
-//!
-//! Two things are settled here, so nothing behind this file knows of them: a dev build answers to another scheme than the
-//! shipped app, and captains had another name in links that are still in old notes and messages.
+//! `clawban://` links as macOS hands them over. A dev build answers to another scheme than the shipped app, which nothing
+//! behind this file knows of.
 
 use clawban_domain::board::link::DeepLink;
 
 const SCHEME: &str = "clawban";
 /// The scheme in `rune.toml`, which keeps a dev build from taking the installed app's links.
 const DEV_SCHEME: &str = "clawban-runelab";
-/// What a board's captain was called first, as the last part of a link.
-const FIRST_NAME: &str = "master";
 
 /// What a link opens; `None` when it names nothing.
 pub fn parse(link: &str) -> Option<DeepLink> {
-    let link = link.trim();
-    let (scheme, rest) = link.split_once("://")?;
-    if !scheme.eq_ignore_ascii_case(SCHEME) && !scheme.eq_ignore_ascii_case(DEV_SCHEME) {
-        return None;
+    match link.trim().split_once("://") {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case(DEV_SCHEME) => {
+            DeepLink::parse(&format!("{SCHEME}://{rest}"))
+        }
+        _ => DeepLink::parse(link),
     }
-    let end = rest.find(['?', '#']).unwrap_or(rest.len());
-    let path = rest[..end].trim_end_matches('/');
-    let path = match path.rsplit_once('/') {
-        Some((board, last)) if last.eq_ignore_ascii_case(FIRST_NAME) => format!("{board}/captain"),
-        _ => path.to_owned(),
-    };
-    DeepLink::parse(&format!("{SCHEME}://{path}"))
 }
 
 #[cfg(test)]
@@ -54,24 +44,6 @@ mod tests {
                 let link = format!("{scheme}://{path}");
                 assert_eq!(parse(&link), Some(expected), "{link}");
             }
-        }
-    }
-
-    #[test]
-    fn the_old_name_is_read_however_the_link_ends() {
-        let expected = Some(DeepLink::Captain(ID.parse().unwrap()));
-        for end in [
-            "master",
-            "Master",
-            "master/",
-            "master?from=note",
-            "master#top",
-        ] {
-            assert_eq!(
-                parse(&format!("clawban://board/{ID}/{end}")),
-                expected,
-                "{end}"
-            );
         }
     }
 
