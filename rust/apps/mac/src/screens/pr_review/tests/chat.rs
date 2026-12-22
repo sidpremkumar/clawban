@@ -268,3 +268,12 @@ fn a_command_press_on_a_link_in_a_review_chat_names_it_there() {
     assert_eq!(written(&captain), "");
     assert_ne!(pull(&rig).tab, Tab::Files);
 }
+
+#[test]
+fn the_demo_has_words_in_a_review_chat() {
+    for buddy in [false, true] {
+        let rig = talking(buddy);
+        assert!(has(&rig, "What should I look at first?"), "{buddy}");
+        assert!(!has(&rig, "can't find this thread"), "{buddy}");
+    }
+}

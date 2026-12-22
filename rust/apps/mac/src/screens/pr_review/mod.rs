@@ -5,7 +5,7 @@ mod bar;
 mod chat;
 mod chat_view;
 mod conversation;
-mod demo;
+pub mod demo;
 mod detail;
 mod diff;
 mod files;
