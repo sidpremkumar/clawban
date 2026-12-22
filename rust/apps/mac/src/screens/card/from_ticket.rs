@@ -15,8 +15,12 @@ use crate::shell::state::AppState;
 
 pub const NOT_CONNECTED: &str = "Connect Linear in Settings to fetch the ticket.";
 
-enum Unread {
+/// Why there is no answer from Linear.
+#[derive(Debug, thiserror::Error)]
+pub enum Unread {
+    #[error("Connect Linear in Settings to link tickets.")]
     NotConnected,
+    #[error(transparent)]
     Linear(LinearError),
 }
 

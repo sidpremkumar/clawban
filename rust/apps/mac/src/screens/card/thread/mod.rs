@@ -93,7 +93,9 @@ fn shown(app: &AppState) -> (Vec<ThreadSummary>, Option<usize>) {
     let claims = claims(view.boards(), &view.workspace().cards);
     let found = candidates(card, threads, &claims, app.now());
     let rows: Vec<_> = found.into_iter().cloned().collect();
-    let at = rows.iter().position(|row| Some(&row.id) == state.picked.as_ref());
+    let at = rows
+        .iter()
+        .position(|row| Some(&row.id) == state.picked.as_ref());
     let at = at.or((!rows.is_empty()).then_some(0));
     (rows, at)
 }
@@ -156,7 +158,10 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
     let theme = app.theme();
     let view = app.view();
     let card = view.as_ref().and_then(|view| view.card(id));
-    let state = app.screens.get::<State>().filter(|state| state.of == Some(id));
+    let state = app
+        .screens
+        .get::<State>()
+        .filter(|state| state.of == Some(id));
     let is_loading = state.is_none_or(|state| state.threads.is_none());
     let is_switching = state.is_some_and(|state| state.is_switching);
     let (rows, at) = shown(app);
@@ -192,13 +197,15 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         .grow(1.0)
         .min_h(0.0)
         .focusable(true)
-        .on_key(|app: &mut AppState, event: &KeyEvent, tx: &mut Tx| match event.key {
-            rune::Key::Enter => {
-                switch_to_lit(app, tx);
-                true
-            }
-            _ => press_key(app, event, tx),
-        })
+        .on_key(
+            |app: &mut AppState, event: &KeyEvent, tx: &mut Tx| match event.key {
+                rune::Key::Enter => {
+                    switch_to_lit(app, tx);
+                    true
+                }
+                _ => press_key(app, event, tx),
+            },
+        )
         .child(shown);
     let error = state.and_then(|state| state.error.as_ref());
     let body = col()
@@ -210,7 +217,7 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         .children(error.map(|why| form::trouble(&theme, why)));
     let footer = "Its current thread stays in T3 and can be switched back to.";
     let chrome = SheetChrome::new("Switch Thread", primary)
-        .icon(&icons::ARROW_CLOCKWISE)
+        .icon(&icons::ARROW_CYCLE)
         .subtitle(subtitle)
         .footer(footnote(&theme, footer))
         .cancel(cancel());
@@ -235,13 +242,16 @@ fn thread_row(app: &AppState, theme: &Theme, thread: &ThreadSummary, is_lit: boo
     let short: String = key(&thread.id).chars().take(8).collect();
     let ago = |at| app.now().since(at).ago();
     let mut facts = Vec::new();
-    if let Some(started) = thread.created_at.and_then(ago) {
+    if let Some(started) = thread.created_at.map(ago) {
         facts.push(format!("started {started}"));
     }
-    if let Some(updated) = thread.updated_at.and_then(ago) {
+    if let Some(updated) = thread.updated_at.map(ago) {
         facts.push(format!("updated {updated}"));
     }
-    let pulls = thread.pull_requests.iter().map(|pr| format!("#{}", pr.number));
+    let pulls = thread
+        .pull_requests
+        .iter()
+        .map(|pr| format!("#{}", pr.number));
     let pulls: Vec<_> = pulls.collect();
     if !pulls.is_empty() {
         facts.push(pulls.join(" "));
@@ -271,7 +281,11 @@ fn thread_row(app: &AppState, theme: &Theme, thread: &ThreadSummary, is_lit: boo
         chip = chip.tint(p.blue);
     }
     let settled = thread.settled.then(|| Chip::new("Settled").build(theme));
-    let chips = row().gap(4.0).shrink_by(0.0).children(settled).child(chip.build(theme));
+    let chips = row()
+        .gap(4.0)
+        .shrink_by(0.0)
+        .children(settled)
+        .child(chip.build(theme));
     let says = [name, facts, state_name].join(", ");
     let own = thread.clone();
     let parts = [words, el().grow(1.0).min_w(4.0), chips];

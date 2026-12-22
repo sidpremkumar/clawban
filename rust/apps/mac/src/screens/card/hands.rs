@@ -15,6 +15,7 @@ use clawban_engine::outbound::{
     GitHubAct, GitHubDone, Hands, MilestoneWrite, ProjectDraft, Settle, StartCoordinator,
     ThreadAct, ThreadError,
 };
+use clawban_engine::ports::fakes::FakeLookups;
 use clawban_engine::ports::{Outside, PortError};
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::github::{Client, GhError};
@@ -57,12 +58,18 @@ impl ShippedApp for NotThere {
 }
 
 pub fn live_rig() -> (Rig, Arc<Written>) {
+    live_rig_with(FakeLookups::sample())
+}
+
+/// The same on a Mac with something else on it.
+pub fn live_rig_with(lookups: FakeLookups) -> (Rig, Arc<Written>) {
     let written = Arc::<Written>::default();
     let folder = tempfile::tempdir().unwrap();
     let mut place = Place::demo(folder.path()).unwrap();
     (place.live, place.shipped) = (true, Arc::new(NotThere));
     if let PortsFor::Demo(fakes) = &mut place.ports {
         fakes.outside = Some(Arc::new(Live(Arc::clone(&written))));
+        fakes.lookups = Arc::new(lookups);
     }
     let phase = Phase::of(place.open());
     (Rig::with(app_at(place, phase), folder), written)

@@ -67,7 +67,9 @@ fn open(app: &mut AppState, id: CardId, tx: &mut Tx) {
     let view = app.view();
     let card = view.as_ref().and_then(|view| view.card(id));
     let board = card.and_then(|card| view.as_ref()?.board(card.board_id));
-    let now = card.zip(board).map(|(card, board)| card.agent_pr_labels(board));
+    let now = card
+        .zip(board)
+        .map(|(card, board)| card.agent_pr_labels(board));
     let now = now.unwrap_or_default();
     let mut new = State {
         of: Some(id),
@@ -149,7 +151,10 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
     let view = app.view();
     let card = view.as_ref().and_then(|view| view.card(id));
     let board = card.and_then(|card| view.as_ref()?.board(card.board_id));
-    let state = app.screens.get::<State>().filter(|state| state.of == Some(id));
+    let state = app
+        .screens
+        .get::<State>()
+        .filter(|state| state.of == Some(id));
     let shown = card.zip(board).zip(state);
     let is_changed = shown.is_some_and(|((_, board), state)| {
         let picked = state.picked();
@@ -194,12 +199,7 @@ fn own(card: Option<&Card>, board: &Board) -> Option<Vec<String>> {
     }
 }
 
-fn body(
-    theme: &Theme,
-    (card, board): (&Card, &Board),
-    state: &State,
-    layer: &mut Vec<El>,
-) -> El {
+fn body(theme: &Theme, (card, board): (&Card, &Board), state: &State, layer: &mut Vec<El>) -> El {
     let id = card.id;
     let root = root(card, board);
     let repo = root.as_ref().and_then(|root| Path::new(root).file_name());
@@ -235,7 +235,10 @@ fn body(
     let failed = failed.filter(|_| root.is_some());
     // Without gh there is nothing to try again: the names are typed.
     let failed = failed.filter(|why| {
-        !matches!(why, LabelError::Gh(GhError::NotInstalled | GhError::NotLoggedIn))
+        !matches!(
+            why,
+            LabelError::Gh(GhError::NotInstalled | GhError::NotLoggedIn)
+        )
     });
     let failed = failed.map(|why| {
         let retry = Button::secondary("Retry")
@@ -243,6 +246,7 @@ fn body(
             .on_press(move |app: &mut AppState, tx| load(app, id, true, tx));
         let why = form::trouble(theme, &format!("Couldn't load labels: {why}"));
         row()
+            .key("labels-failed")
             .w_full()
             .center_y()
             .gap(8.0)
@@ -263,10 +267,17 @@ fn body(
         .w_full()
         .gap(6.0)
         .padding(16.0)
-        .child(labels)
+        .child(labels.key("names"))
         .children(failed)
-        .child(form::note(theme, help))
-        .child(row().w_full().center_y().gap(6.0).child(status).children(follow))
+        .child(form::note(theme, help).key("help"))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .child(status)
+                .children(follow),
+        )
 }
 
 fn status(own: Option<&[String]>, board: &[String]) -> String {

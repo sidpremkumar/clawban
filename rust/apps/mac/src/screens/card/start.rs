@@ -13,9 +13,9 @@ use rune_kit::Checkbox;
 use super::Shown;
 use super::cta::PrimaryCta;
 use super::found::reads;
+use super::from_ticket::NOT_CONNECTED;
 use super::parts::{key, note};
 use super::state::Start;
-use super::from_ticket::NOT_CONNECTED;
 use super::{model, place};
 use crate::shell::state::AppState;
 

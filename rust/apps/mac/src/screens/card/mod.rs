@@ -21,6 +21,8 @@ mod pulls;
 mod scenes;
 mod sheet;
 mod start;
+#[cfg(test)]
+mod start_tests;
 mod state;
 #[cfg(test)]
 mod tests;

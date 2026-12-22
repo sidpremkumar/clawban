@@ -99,12 +99,13 @@ impl AppState {
             }
             Command::ClosePanel => self.close_panel(tx),
             Command::Show(route) => self.show_route(route),
-            Command::ToggleShippingYard
-            | Command::SyncLinear
-            | Command::NewCard
-            => self.ask_screens(&command, tx),
+            Command::ToggleShippingYard | Command::SyncLinear | Command::NewCard => {
+                self.ask_screens(&command, tx)
+            }
             Command::EditCardLabels(card) => self.open_sheet(Route::CardLabels, About::Card(card)),
-            Command::SwitchCardThread(card) => self.open_sheet(Route::CardThread, About::Card(card)),
+            Command::SwitchCardThread(card) => {
+                self.open_sheet(Route::CardThread, About::Card(card))
+            }
             Command::LinkLinearIssue(card) => self.open_sheet(Route::CardTicket, About::Card(card)),
         }
     }
