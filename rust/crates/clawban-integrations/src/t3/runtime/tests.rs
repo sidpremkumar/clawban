@@ -187,6 +187,7 @@ fn start(use_worktree: bool, model: Option<ThreadModel>) -> StartRequest {
         start_in: StartIn::T3 {
             project: ProjectId::from("project-trailhead"),
             model,
+            options: Vec::new(),
         },
         allow_slash_passthrough: false,
     }
@@ -226,6 +227,35 @@ fn a_new_thread_without_a_model_gets_the_projects() {
     assert_eq!(
         args(1),
         "thread start --json --provider codex --model gpt-x project-trailhead -"
+    );
+}
+
+#[test]
+fn a_chosen_reasoning_level_reaches_t3() {
+    let home = SampleHome::build(Layout::Current).unwrap();
+    let t3 = setup(home.paths(), |_| json!({"threadId": "new"}));
+    let args = |model: Option<ThreadModel>, level: &str| {
+        let mut request = start(false, model);
+        if let StartIn::T3 { options, .. } = &mut request.start_in {
+            options.push(("effort".to_owned(), level.to_owned()));
+        }
+        t3.runtime.start(&request).unwrap();
+        let args = t3.runner.calls().pop().unwrap().args;
+        let args: Vec<_> = args.iter().map(|arg| arg.to_string_lossy()).collect();
+        args.join(" ")
+    };
+    assert_eq!(
+        args(None, "low"),
+        "thread start --json --provider claudeAgent --model claude-opus-5-5 --option effort=low project-trailhead -",
+        "in place of the project's own level"
+    );
+    let codex = ThreadModel {
+        provider: "codex".to_owned(),
+        model: "gpt-x".to_owned(),
+    };
+    assert_eq!(
+        args(Some(codex), "high"),
+        "thread start --json --provider codex --model gpt-x --option effort=high project-trailhead -"
     );
 }
 
