@@ -31,6 +31,7 @@ use crate::monitor::eyes::Eyes;
 use crate::monitor::real_eyes::{RealEyes, RealEyesParts};
 use crate::outbound::live::ShippedApp;
 use crate::outbound::{Hands, RealHands, RealHandsParts};
+use crate::recycle::gauge::{Measure, RealMeasure};
 use crate::sync::LinearReader;
 use crate::tokens::Tokens;
 
@@ -214,6 +215,12 @@ impl Outside for ThisMac {
 
     fn linear(&self) -> Option<LinearReader> {
         self.linear.client().map(LinearReader::new)
+    }
+
+    fn measure(&self) -> Option<Arc<dyn Measure>> {
+        let projects = self.parts.runner.home().join(".claude/projects");
+        let (database, telemetry) = (self.t3.database.clone(), self.telemetry.clone());
+        Some(Arc::new(RealMeasure::new(database, telemetry, projects)))
     }
 
     fn theme_paths(&self) -> Option<theme_sync::Paths> {

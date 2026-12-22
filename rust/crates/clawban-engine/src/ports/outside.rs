@@ -11,6 +11,7 @@ use crate::engine::Engine;
 use crate::monitor::eyes::Eyes;
 use crate::outbound::Hands;
 use crate::outbound::live::ShippedApp;
+use crate::recycle::gauge::Measure;
 use crate::sync::LinearReader;
 
 /// The world outside Clawban: T3 Code, Rex, GitHub and Linear.
@@ -25,6 +26,10 @@ pub trait Outside: Send + Sync {
     fn redactor(&self) -> Arc<Redactor>;
     /// The user's Linear, to read. `None` while it isn't connected.
     fn linear(&self) -> Option<LinearReader> {
+        None
+    }
+    /// Reads how full the coordinators' sessions are. `None` where there are none to read.
+    fn measure(&self) -> Option<Arc<dyn Measure>> {
         None
     }
     /// Where T3 Code keeps its theme. `None` where nothing is to be followed.
