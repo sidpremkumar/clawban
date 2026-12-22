@@ -12,10 +12,11 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use clawban_domain::board::column::{ColumnRole, LinearState};
+use clawban_domain::board::column::ColumnRole;
 use clawban_domain::ids::{BoardId, LinearIssueId, MissionId};
 use clawban_integrations::linear::LinearError;
 use clawban_integrations::linear::sync::Op;
+use clawban_integrations::linear::sync::columns::follow_move;
 use clawban_integrations::linear::sync::schedule::{self, Effect, Event as Step, State};
 
 use crate::automation::log::Log;
@@ -216,9 +217,7 @@ impl Syncer {
                 return self.log.note(&line);
             }
         };
-        let is_named = |s: &&LinearState| s.name.to_lowercase() == column.to_lowercase();
-        let state = states.iter().find(is_named);
-        let Some(state) = state.or_else(|| role.linear_state(&states)) else {
+        let Some(state) = follow_move(&states, column, *role) else {
             let line = format!("{issue}: no Linear state for {}", role.label());
             return self.log.note(&line);
         };

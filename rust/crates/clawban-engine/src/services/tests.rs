@@ -8,6 +8,7 @@ use clawban_domain::mission::phase::MissionAutonomy;
 use clawban_domain::pr::PrState;
 use clawban_domain::secrets::{Redacted, SecretKey};
 use clawban_integrations::poller::CancelToken;
+use clawban_integrations::rex::audit::AuditLog;
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
 use clawban_store::lock::LockedRoot;
@@ -63,6 +64,11 @@ impl Outside for World {
 
     fn shipped(&self) -> Arc<dyn ShippedApp> {
         self.app.clone()
+    }
+
+    fn audit(&self) -> Arc<AuditLog> {
+        let clock = Fakes::at(T0).clock;
+        Arc::new(AuditLog::new("/nowhere/audit.log", clock))
     }
 
     fn redactor(&self) -> Arc<Redactor> {

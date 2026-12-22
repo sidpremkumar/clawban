@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use clawban_integrations::poller::CancelToken;
+use clawban_integrations::rex::audit::AuditLog;
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
 use clawban_integrations::theme_sync;
@@ -24,6 +25,8 @@ pub trait Outside: Send + Sync {
     fn shipped(&self) -> Arc<dyn ShippedApp>;
     /// Knows every secret, to keep them out of what is shown.
     fn redactor(&self) -> Arc<Redactor>;
+    /// The log Rex's side writes to. Whoever else writes to it shares this one, so it is rotated by one hand.
+    fn audit(&self) -> Arc<AuditLog>;
     /// The user's Linear, to read. `None` while it isn't connected.
     fn linear(&self) -> Option<LinearReader> {
         None

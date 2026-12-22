@@ -21,6 +21,8 @@ use clawban_store::settings::ui_state::CaptainPanel;
 use rune::{Cx, El, Key, KeyEvent, el, row};
 
 use super::Screen;
+pub use list::toolbar_button;
+
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -35,6 +37,7 @@ pub struct Yard {
 
 pub const SCREEN: Screen = Screen {
     init: |states| states.insert(Yard::default()),
+    on_command: act::take,
     scenes: scenes::ALL,
     ..Screen::new(Route::Yard, ("yard", yard::TITLE), view)
 };

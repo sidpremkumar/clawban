@@ -10,7 +10,6 @@ mod monitor;
 
 use std::error::Error;
 use std::fmt;
-use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
 use clawban_domain::board::column::ColumnRole;
@@ -20,24 +19,16 @@ use clawban_domain::ids::{BoardId, CardId, MissionId};
 use clawban_domain::inbox::messages::Responder;
 use clawban_domain::mission::MissionEvent;
 use clawban_domain::mission::phase::MissionAutonomy;
-use clawban_domain::time::Timestamp;
 use clawban_engine::command::{
     BoardCommand, BoardDraft, By, CardCommand, CardDraft, CardField, ColumnsDraft, Command,
     InboxCommand, MissionCommand, MoveTo, Observed, Outcome,
 };
+use clawban_engine::demo;
 use clawban_engine::engine::Engine;
 use clawban_engine::events::{Change, Errand, Event};
 use clawban_engine::ports::fakes::Fakes;
 use clawban_engine::query::View;
 use clawban_engine::services;
-use clawban_store::import_v1;
-use clawban_store::lock::LockedRoot;
-use clawban_store::paths::DataRoot;
-use clawban_store::seed::Seed;
-use clawban_store::store::Store;
-
-/// 2026-12-10 12:00 UTC, a while after everything in the demo store.
-const NOW: Timestamp = Timestamp::from_unix(1_796_904_000);
 
 /// How much there is of everything.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -210,12 +201,6 @@ fn scripted(demo: &Demo) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn open(root: &DataRoot, fakes: &Fakes, seed: u8) -> Result<Engine, Box<dyn Error>> {
-    let (store, _) = Store::open(LockedRoot::acquire(root.clone())?, &*fakes.clock)?;
-    let seed = Seed::fixed([seed; 16]);
-    Ok(Engine::with_seed(store, fakes.ports(), seed)?)
-}
-
 fn main() -> Result<(), Box<dyn Error>> {
     match std::env::args().nth(1).as_deref() {
         None => commands(),
@@ -226,21 +211,8 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 fn commands() -> Result<(), Box<dyn Error>> {
     let dir = tempfile::tempdir()?;
-    let root = DataRoot::new(dir.path().to_owned())?;
-    let demo_store = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../clawban-store/tests/fixtures/demo-store.json");
-    let locked = LockedRoot::acquire(root.clone())?;
-    import_v1::import(
-        &locked,
-        &demo_store,
-        NOW,
-        Seed::fixed([1; 16]),
-        clawban_store::workspace::Origin::Own,
-    )?;
-    drop(locked);
-
-    let fakes = Fakes::at(NOW);
-    let engine = open(&root, &fakes, 2)?;
+    let fakes = Fakes::at(demo::NOW);
+    let engine = demo::open(dir.path(), &fakes)?;
     println!("demo store: {}\n", Counts::of(&engine.view()));
     let running = services::start(&engine, services::Config::default())?;
     let demo = Demo {
@@ -253,7 +225,7 @@ fn commands() -> Result<(), Box<dyn Error>> {
     demo.engine.save_now()?;
     let before = demo.engine.view().workspace().clone();
     drop(demo);
-    let engine = open(&root, &fakes, 3)?;
+    let engine = demo::empty(dir.path(), &fakes)?;
     if *engine.view().workspace() != before {
         return Err("reload: different".into());
     }
