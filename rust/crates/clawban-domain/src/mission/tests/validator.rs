@@ -1,12 +1,13 @@
 //! From `MissionPlanValidatorTests`. A list of paths stands in for the tracked files of a real repository.
 
 use super::super::dag;
-use super::super::plan::{MissionStage, StageDraft, StageId, StageSize};
+use super::super::plan::{MissionStage, StageDraft, StageSize};
 use super::super::scope;
 use super::super::strings::refusals::{PlanError, PlanIssue};
 use super::super::validator::{NoRepo, RepoFiles, validate};
 use super::world::{has, strings};
 use crate::board::fixtures::unique;
+use crate::ids::StageId;
 
 fn stage(deps: Option<&[&str]>, scopes: Option<&[&str]>, size: Option<&str>) -> StageDraft {
     StageDraft {

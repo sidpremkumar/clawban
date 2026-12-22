@@ -7,11 +7,11 @@ use super::acceptance::{AcceptanceItem, AcceptanceStatus, TEXT_LIMIT, is_id, sta
 use super::digest;
 use super::model::{Mission, long_ago};
 use super::phase::MissionPhase;
-use super::plan::{MAX_STAGES, StageId, stage_tag};
+use super::plan::{MAX_STAGES, stage_tag};
 use super::site::Site;
 use super::strings::refusals::{AmendmentError, EscapeError};
 use super::text;
-use crate::ids::CardId;
+use crate::ids::{CardId, EscapeId};
 use crate::time::Timestamp;
 
 /// Most amendments to one plan.
@@ -134,11 +134,6 @@ pub struct MissionEscape {
     #[serde(default = "long_ago")]
     pub recorded_at: Timestamp,
 }
-
-/// An escape.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct EscapeId(StageId);
 
 /// An escape as the coordinator sent it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -440,7 +435,7 @@ impl Mission {
                 return Err(EscapeError::NoDescription);
             }
             added.push(MissionEscape {
-                id: EscapeId(StageId::random_from(site.bytes(n))),
+                id: EscapeId::random_from(site.bytes(n)),
                 stage_tag,
                 kind,
                 description,

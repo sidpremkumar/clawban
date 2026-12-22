@@ -6,7 +6,7 @@ use super::super::amendment::{
     MissionAmendment, StageBriefUpdate, SupersessionDraft,
 };
 use super::super::phase::MissionAutonomy;
-use super::super::plan::{MAX_STAGES, MissionStage, PlanDraft, StageDraft, StageId, StageSize};
+use super::super::plan::{MAX_STAGES, MissionStage, PlanDraft, StageDraft, StageSize};
 use super::super::proof::{
     self, PassingDraft, ProofDraft, ProofSource, StageProof, evidence, stale_acceptance,
 };
@@ -19,7 +19,7 @@ use super::world::{
 };
 use crate::board::fixtures::{self, unique};
 use crate::coordinator::HandoffDigest;
-use crate::ids::ThreadId;
+use crate::ids::{StageId, ThreadId};
 use crate::pr::PrState::{Merged, Open};
 use crate::time::Timestamp;
 

@@ -2,11 +2,12 @@
 
 use super::super::MissionPhase;
 use super::super::phase::MissionAutonomy;
-use super::super::plan::{MissionStage, StageId};
+use super::super::plan::MissionStage;
 use super::super::proof::{ProofDraft, ProofSource, StageProof, captured};
 use super::super::step::MissionEvent;
 use super::super::strings::building;
 use super::world::{NOW, World, has, lacks, proof_of, url};
+use crate::ids::StageId;
 use crate::pr::PrState::{Merged, Open};
 use crate::time::Span;
 

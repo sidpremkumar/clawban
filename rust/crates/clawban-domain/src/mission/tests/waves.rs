@@ -1,8 +1,11 @@
 //! From `MissionTests`: waves of parallel stages, one Continue for each, and what may run side by side.
 
+use super::super::dispatch::MaxParallel;
 use super::super::notes::waiting_continues;
 use super::super::phase::MissionAutonomy;
+use super::super::plan::MAX_STAGES;
 use super::super::step::MissionEvent;
+use super::super::strings::planning;
 use super::world::{World, has, strings};
 use crate::card::agent::AgentStatus;
 use crate::pr::PrState::{Merged, Open};
@@ -100,4 +103,32 @@ fn side_by_side_starts_need_places_worktrees_and_separate_scopes() {
     w.starting = vec![s2];
     w.m.stages[2].write_scopes = Some(strings(&["Sources/Export/*.swift"]));
     has(&w.start_refusal(2), &["overlapping write_scopes"]);
+}
+
+#[test]
+fn the_limit_is_a_choice_with_a_default_and_a_ceiling() {
+    let chosen = |n| MaxParallel::chosen(n).get();
+    assert_eq!(
+        [chosen(0), chosen(1), chosen(5), chosen(99)],
+        [2, 1, 5, MAX_STAGES]
+    );
+}
+
+#[test]
+fn a_higher_limit_starts_more_and_a_lower_one_fewer() {
+    let mut w = World::building_dag(MissionAutonomy::RunToEnd);
+    w.max_parallel = MaxParallel::chosen(3);
+    has(
+        &planning::approved(&w.m, &w.cards, w.max_parallel),
+        &["up to 3 non-overlapping"],
+    );
+    w.pr(0, Merged);
+    w.deliver();
+    has(w.last(), &["Start these 3 non-overlapping stages"]);
+    w.starting = vec![w.card(1).id, w.card(2).id];
+    assert_eq!(w.may_start(3, Some(true)), Ok(()));
+
+    w.max_parallel = MaxParallel::chosen(1);
+    w.starting.truncate(1);
+    has(&w.start_refusal(3), &["cap (1)"]);
 }

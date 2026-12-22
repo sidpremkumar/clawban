@@ -10,6 +10,7 @@ use proptest::test_runner::TestCaseError;
 use super::super::MissionPhase::{self, Approve, Cancelled, Done, Planning, Proposed};
 use super::super::checks::RunBy;
 use super::super::decisions::QuestionDraft;
+use super::super::dispatch::MaxParallel;
 use super::super::phase::MissionAutonomy;
 use super::super::plan::{PlanDraft, StageDraft};
 use super::super::review::ReviewDraft;
@@ -423,10 +424,11 @@ proptest! {
         play((Some(plan), autonomy, false), ops)?;
     }
 
-    /// Two stages at once at most, also while one has only been asked to start.
+    /// No more stages at once than the limit, two by default, also while one has only been asked to start.
     #[test]
-    fn never_more_than_two_stages_run(
+    fn never_more_stages_run_than_the_limit(
         count in 3..=8usize,
+        chosen in 0..=4usize,
         order in prop::collection::vec((0..8usize, 0..4u8), 1..50),
     ) {
         let stages = (0..count).map(|i| StageDraft {
@@ -435,6 +437,8 @@ proptest! {
             ..draft(&format!("Stage {i}"))
         });
         let mut w = World::approved(stages.collect(), MissionAutonomy::RunToEnd, false);
+        w.max_parallel = MaxParallel::chosen(chosen);
+        let max = if chosen == 0 { 2 } else { chosen };
         let mut running = BTreeSet::new();
         for (i, what) in order {
             let i = i % count;
@@ -460,11 +464,11 @@ proptest! {
                                 w.starting.push(card);
                             }
                         }
-                        Err(_) => prop_assert!(is_new && running.len() == 2),
+                        Err(_) => prop_assert!(is_new && running.len() == max),
                     }
                 }
             }
-            prop_assert!(running.len() <= 2, "{:?}", running);
+            prop_assert!(running.len() <= max, "{:?}", running);
         }
     }
 

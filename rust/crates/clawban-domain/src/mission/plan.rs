@@ -1,8 +1,5 @@
 //! The plan: its stages, submitting it for approval, approving it and sending it back.
 
-use std::fmt;
-use std::str::FromStr;
-
 use serde::{Deserialize, Serialize};
 
 use super::acceptance::{self, AcceptanceDraft};
@@ -20,38 +17,13 @@ use super::validator;
 pub use crate::board::mission_facts::stage_tag;
 use crate::board::{Board, column::Column, column::ColumnRole};
 use crate::card::Card;
-use crate::ids::{CardId, InvalidId};
+use crate::ids::{CardId, StageId};
 use crate::time::Timestamp;
 
 /// Most stages in one plan. A bigger job is two missions.
 pub const MAX_STAGES: usize = 12;
 const SUMMARY_LIMIT: usize = 2000;
 const MAX_DEFAULTS: usize = 30;
-
-/// A stage of a plan. Its own id, so dependencies survive a stage being moved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct StageId(CardId);
-
-impl StageId {
-    /// A new id from 16 random bytes.
-    pub const fn random_from(bytes: [u8; 16]) -> Self {
-        Self(CardId::random_from(bytes))
-    }
-}
-
-impl fmt::Display for StageId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl FromStr for StageId {
-    type Err = InvalidId;
-    fn from_str(text: &str) -> Result<Self, InvalidId> {
-        text.parse().map(Self)
-    }
-}
 
 named_enum! {
     /// How big a stage is.

@@ -2,7 +2,7 @@
 
 use super::super::model::{self, MissionDraft, Proposal};
 use super::super::phase::MissionAutonomy;
-use super::super::plan::{MissionStage, StageId, StageSize};
+use super::super::plan::{MissionStage, StageSize};
 use super::super::proof::ProofSource;
 use super::super::step::MissionEvent;
 use super::super::strings::planning;
@@ -10,7 +10,7 @@ use super::super::{Mission, MissionPhase, decisions};
 use super::world::{World, decision, has, mission, mission_in, question, strings};
 use crate::board::column::ColumnRole;
 use crate::board::fixtures;
-use crate::ids::CanvasId;
+use crate::ids::{CanvasId, StageId};
 
 fn answer(m: &mut Mission, i: usize, text: &str) -> Option<decisions::MissionDecision> {
     let id = m.questions[i].id;

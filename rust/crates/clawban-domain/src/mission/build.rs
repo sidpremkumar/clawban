@@ -5,13 +5,14 @@ use super::dag;
 use super::dispatch;
 use super::model::{Mission, is_done_column};
 use super::phase::{MissionAutonomy, MissionPhase};
-use super::plan::{MissionStage, StageId, stage_tag};
+use super::plan::{MissionStage, stage_tag};
 use super::proof;
 use super::site::Site;
 use super::strings::refusals::ContinueError;
 use super::strings::{building, notes};
 use super::text;
 use crate::card::Card;
+use crate::ids::StageId;
 use crate::pr::{PrState, PullRequestRef};
 
 named_enum! {
@@ -177,7 +178,13 @@ impl Mission {
         {
             return Err(ContinueError::other(name, self, &wave));
         }
-        let message = building::continued(self, &wave, &statuses, &dispatch::active(self, site));
+        let message = building::continued(
+            self,
+            &wave,
+            &statuses,
+            &dispatch::active(self, site),
+            site.max_parallel,
+        );
         for i in &wave.stages {
             self.stages[*i].continued_at.get_or_insert(site.now);
         }
@@ -225,7 +232,7 @@ pub struct BuildNote {
 ///
 /// - A stage's pull request came up and its agent has stopped: a checkpoint. In a paused mission the one that
 ///   completes a wave also asks the user to press Continue for the next.
-/// - A stage merged: what may start now, up to two stages side by side.
+/// - A stage merged: what may start now, as many as fit side by side.
 /// - Every stage merged: the mission is about to move on to its checks.
 pub fn notes_due(mission: &Mission, site: &Site<'_>) -> Vec<BuildNote> {
     let has_cards = mission.stages.iter().all(|s| s.card_id.is_some());
@@ -296,14 +303,19 @@ impl Due<'_, '_> {
         let (mut candidates, rest): (Vec<usize>, Vec<usize>) =
             self.ready.iter().partition(|k| unlocked(**k));
         candidates.extend(rest.into_iter().filter(|k| refills(*k)));
-        let batch = dispatch::batch(&candidates, self.mission, &self.active);
+        let batch = dispatch::batch(
+            &candidates,
+            self.mission,
+            &self.active,
+            self.site.max_parallel,
+        );
         if batch.start.is_empty() {
             return None;
         }
         self.ready.retain(|k| !batch.start.contains(k));
         Some(BuildNote {
             kind: NoteKind::Merged(stage.id),
-            message: building::merged(self.mission, i, &batch),
+            message: building::merged(self.mission, i, &batch, self.site.max_parallel),
             user_note: None,
         })
     }

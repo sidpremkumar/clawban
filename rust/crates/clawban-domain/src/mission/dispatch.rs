@@ -1,10 +1,12 @@
-//! Which stages may start: in order, two at a time at most, and never two that could write the same file.
+//! Which stages may start: in order, a few at a time, and never two that could write the same file.
+
+use std::fmt;
 
 use super::build::{StageStatus, pull_request, stage_card};
 use super::dag;
 use super::model::{Mission, is_done_column};
 use super::phase::{MissionAutonomy, MissionPhase};
-use super::plan::{MissionStage, stage_tag};
+use super::plan::{MAX_STAGES, MissionStage, stage_tag};
 use super::scope;
 use super::site::Site;
 use super::strings::refusals::{StartRefusal, Unmerged};
@@ -14,8 +16,36 @@ use crate::card::Card;
 use crate::ids::CardId;
 use crate::pr::status::{ShownState, shown_state};
 
-/// Most stages running side by side, each in its own worktree.
-pub const MAX_PARALLEL: usize = 2;
+/// Most stages running side by side, each in its own worktree: the user's choice, never more than a plan can hold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MaxParallel(usize);
+
+impl MaxParallel {
+    /// The limit for a stored value; 0 is no choice.
+    pub fn chosen(count: usize) -> Self {
+        if count == 0 {
+            Self::default()
+        } else {
+            Self(count.min(MAX_STAGES))
+        }
+    }
+
+    pub const fn get(self) -> usize {
+        self.0
+    }
+}
+
+impl Default for MaxParallel {
+    fn default() -> Self {
+        Self(2)
+    }
+}
+
+impl fmt::Display for MaxParallel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 /// What to start now, and what has to wait for a place.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -26,11 +56,11 @@ pub struct Batch {
 
 /// Picks from `candidates`, in order, the stages that can run beside the `active` ones and each other. A stage that
 /// doesn't say what it writes runs alone.
-pub fn batch(candidates: &[usize], mission: &Mission, active: &[usize]) -> Batch {
+pub fn batch(candidates: &[usize], mission: &Mission, active: &[usize], max: MaxParallel) -> Batch {
     let mut out = Batch::default();
     for i in candidates {
         let mut running = active.iter().chain(&out.start);
-        let fits = active.len() + out.start.len() < MAX_PARALLEL
+        let fits = active.len() + out.start.len() < max.get()
             && running.all(|other| can_share(&mission.stages, *i, *other));
         if fits {
             out.start.push(*i);
@@ -162,11 +192,12 @@ pub fn check_start(
         return Ok(());
     }
     let running = text::list(others.iter().map(|k| named(*k)));
-    if others.len() >= MAX_PARALLEL {
+    if others.len() >= site.max_parallel.get() {
         return Err(StartRefusal::NoPlace {
             stage: target,
             title: mission.title.clone(),
             running,
+            max: site.max_parallel,
         });
     }
     if !worktree.unwrap_or_else(|| has_own_worktree(own, site)) {

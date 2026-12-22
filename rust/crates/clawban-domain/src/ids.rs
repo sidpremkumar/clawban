@@ -114,6 +114,10 @@ uuid_id! {
     MissionId,
     /// A decision a mission mate waits on.
     QuestionId,
+    /// A stage of a mission's plan. Its own id, so dependencies survive a stage being moved.
+    StageId,
+    /// Something a mission's planning missed.
+    EscapeId,
     /// A sidebar section.
     SectionId,
     /// A note on a board's message board.

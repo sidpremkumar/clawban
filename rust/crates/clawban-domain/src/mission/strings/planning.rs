@@ -4,7 +4,7 @@ use super::super::amendment::{AmendmentStatus, MissionAmendment};
 use super::super::dag;
 use super::super::decisions::MissionDecision;
 use super::super::digest;
-use super::super::dispatch::{self, MAX_PARALLEL};
+use super::super::dispatch::{self, MaxParallel};
 use super::super::model::Mission;
 use super::super::phase::MissionAutonomy;
 use super::super::plan::stage_tag;
@@ -261,7 +261,7 @@ pub fn submitted(m: &Mission, vetting: Vetting<'_>) -> String {
 }
 
 /// The plan is approved and its cards exist.
-pub fn approved(m: &Mission, cards: &[Card]) -> String {
+pub fn approved(m: &Mission, cards: &[Card], max: MaxParallel) -> String {
     let numbers = dag::wave_numbers(&m.stages);
     let has_metadata = dag::has_metadata(&m.stages);
     let line = |(i, card): (usize, &Card)| {
@@ -288,7 +288,7 @@ pub fn approved(m: &Mission, cards: &[Card]) -> String {
         .into_iter()
         .next()
         .map_or_else(Vec::new, |w| w.stages);
-    let batch = dispatch::batch(&first, m, &[]);
+    let batch = dispatch::batch(&first, m, &[], max);
     let parallel = dag::has_parallel_waves(&m.stages);
     let pauses = m.autonomy == MissionAutonomy::PauseEachStage;
     let mut s = format!(
@@ -298,7 +298,7 @@ pub fn approved(m: &Mission, cards: &[Card]) -> String {
     );
     s += &if parallel {
         format!(
-            ", grouped into Waves (up to {MAX_PARALLEL} non-overlapping stages in parallel in isolated worktrees). "
+            ", grouped into Waves (up to {max} non-overlapping stages in parallel in isolated worktrees). "
         )
     } else {
         ", in order. ".to_owned()

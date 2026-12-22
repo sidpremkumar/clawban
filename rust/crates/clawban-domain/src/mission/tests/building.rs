@@ -465,7 +465,7 @@ fn the_stage_list_and_approval_include_wave_deps_and_scopes() {
             "Sources/Export/Writer.swift",
         ],
     );
-    let approved = planning::approved(&w.m, &w.cards);
+    let approved = planning::approved(&w.m, &w.cards, w.max_parallel);
     has(&approved, &["[W2] S2", "Waves"]);
     assert_eq!(strings::tags(&[0, 2]), "S1, S3");
 }

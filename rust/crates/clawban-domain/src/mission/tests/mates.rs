@@ -2,7 +2,7 @@
 
 use super::super::checks::RunBy;
 use super::super::phase::MissionAutonomy;
-use super::super::plan::{MissionStage, StageId};
+use super::super::plan::MissionStage;
 use super::super::review::ReviewDraft;
 use super::super::step::MissionEvent;
 use super::super::{Mission, MissionPhase, mates};
@@ -11,7 +11,7 @@ use crate::board::mission_facts::MissionFacts;
 use crate::board::{Board, fixtures};
 use crate::coordinator::updates::{self, Role};
 use crate::coordinator::{CrewMember, CrewMessage, MissionMate};
-use crate::ids::{MessageId, ThreadId};
+use crate::ids::{MessageId, StageId, ThreadId};
 
 fn with_mate(title: &str, thread: &str) -> Mission {
     let mut m = mission_in(MissionPhase::Planning, title);

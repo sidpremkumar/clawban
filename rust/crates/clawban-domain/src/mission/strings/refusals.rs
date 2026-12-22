@@ -4,7 +4,7 @@ use super::super::acceptance::{self, AcceptanceStatus};
 use super::super::amendment;
 use super::super::build::NextWave;
 use super::super::decisions::question_tag;
-use super::super::dispatch::MAX_PARALLEL;
+use super::super::dispatch::MaxParallel;
 use super::super::model::{self, Mission};
 use super::super::phase::{MissionAutonomy, MissionPhase};
 use super::super::plan::{MAX_STAGES, stage_tag};
@@ -563,13 +563,14 @@ pub enum StartRefusal {
         unmerged: Vec<Unmerged>,
     },
     #[error(
-        "Cannot start {stage} on mission \"{title}\": parallel stage cap ({MAX_PARALLEL}) reached ({running} already \
+        "Cannot start {stage} on mission \"{title}\": parallel stage cap ({max}) reached ({running} already \
          active or starting). Wait for an active stage to finish before starting another."
     )]
     NoPlace {
         stage: String,
         title: String,
         running: String,
+        max: MaxParallel,
     },
     #[error(
         "Cannot start {stage} in parallel with {running}: isolated worktrees must be enabled (`worktree` cannot be false) \

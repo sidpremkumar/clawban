@@ -269,7 +269,7 @@ fn stage_agents_are_told_to_put_proof_in_the_pull_request() {
 #[test]
 fn run_to_end_waits_for_the_merge_before_dependent_stages() {
     let w = World::building(MissionAutonomy::RunToEnd);
-    let text = planning::approved(&w.m, &w.cards);
+    let text = planning::approved(&w.m, &w.cards, w.max_parallel);
     has(&text, &["start S1's agent"]);
     assert!(text.contains("merge message") || text.contains("wait for Clawban's merge"));
     lacks(&text, &["as the one before it opens its PR"]);

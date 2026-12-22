@@ -10,7 +10,7 @@ use clawban_domain::ids::{BoardId, CardId, ColumnId, MissionId};
 use clawban_domain::mission::build::{self, StageStatus};
 use clawban_domain::mission::checks::{CheckDraft, RunBy};
 use clawban_domain::mission::decisions::QuestionDraft;
-use clawban_domain::mission::dispatch;
+use clawban_domain::mission::dispatch::{self, MaxParallel};
 use clawban_domain::mission::phase::MissionAutonomy;
 use clawban_domain::mission::plan::{PlanDraft, StageDraft};
 use clawban_domain::mission::review::ReviewDraft;
@@ -277,6 +277,7 @@ impl Demo {
             cards: &self.cards,
             pulls: &self.pulls,
             starting: &[],
+            max_parallel: MaxParallel::default(),
             repo: &NoRepo,
             now: self.now,
             seed,
@@ -357,7 +358,10 @@ impl Demo {
             | Effect::StartChecks {
                 text, once_told, ..
             } => (format!("To the minion: {text}"), Some(*once_told)),
-            Effect::NotifyUser { title, body } => (format!("Notification: {title}. {body}"), None),
+            Effect::NotifyUser(notice) => {
+                let body = notice.body.unwrap_or_default();
+                (format!("Notification: {}. {body}", notice.title), None)
+            }
             Effect::AddToInbox { summary, .. } => (format!("Inbox: {summary}"), None),
             Effect::Post(message) => (format!("Message board: {}", message.text), None),
         };

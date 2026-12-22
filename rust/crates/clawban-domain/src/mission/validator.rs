@@ -4,9 +4,10 @@
 use std::collections::BTreeSet;
 
 use super::dag;
-use super::plan::{MissionStage, StageDraft, StageId, StageSize, stage_tag};
+use super::plan::{MissionStage, StageDraft, StageSize, stage_tag};
 use super::scope::{self, RepoFile, Scope};
 use super::strings::refusals::{PlanError, PlanIssue};
+use crate::ids::StageId;
 
 /// The files a repo tracks. What reads them is outside this crate, and should have read them already: this is asked
 /// while a plan is being submitted.

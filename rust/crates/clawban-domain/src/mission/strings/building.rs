@@ -3,7 +3,7 @@
 use super::super::build::{NextWave, StageStatus, pull_request};
 use super::super::checks::{CheckKind, RunBy};
 use super::super::dag;
-use super::super::dispatch::{self, Batch, MAX_PARALLEL};
+use super::super::dispatch::{self, Batch, MaxParallel};
 use super::super::model::Mission;
 use super::super::phase::MissionAutonomy;
 use super::super::plan::{MissionStage, stage_tag};
@@ -159,7 +159,7 @@ fn named_with_cards(m: &Mission, stages: &[usize]) -> String {
 }
 
 /// A stage merged, so these may start now.
-pub fn merged(m: &Mission, i: usize, batch: &Batch) -> String {
+pub fn merged(m: &Mission, i: usize, batch: &Batch, max: MaxParallel) -> String {
     let (tag, stage) = (stage_tag(i), &m.stages[i]);
     let mut s = format!(
         "[Clawban] Mission \"{}\": {tag} \"{}\" is merged. ",
@@ -190,7 +190,7 @@ pub fn merged(m: &Mission, i: usize, batch: &Batch) -> String {
     }
     if !batch.queued.is_empty() {
         s += &format!(
-            "Remaining authorized stage{} ({}) wait for a parallel slot (cap {MAX_PARALLEL}) and will refill \
+            "Remaining authorized stage{} ({}) wait for a parallel slot (cap {max}) and will refill \
              automatically as siblings merge — no extra Continue needed. ",
             plural(batch.queued.len()),
             tags(&batch.queued)
@@ -207,6 +207,7 @@ pub fn continued(
     wave: &NextWave,
     statuses: &[StageStatus],
     active: &[usize],
+    max: MaxParallel,
 ) -> String {
     let is_merged = |i: usize| statuses[i] == StageStatus::Merged;
     if let ([i], [before], false) = (
@@ -222,7 +223,7 @@ pub fn continued(
             .iter()
             .all(|p| is_merged(*p))
     });
-    let batch = dispatch::batch(&ready, m, active);
+    let batch = dispatch::batch(&ready, m, active, max);
     let mut s = format!(
         "[Clawban] The user pressed Continue on mission \"{}\" for Wave {number} ({}). This authorizes the entire Wave \
          {number} (no separate Continue needed for siblings). ",
@@ -242,7 +243,7 @@ pub fn continued(
     }
     if !batch.queued.is_empty() {
         s += &format!(
-            "Queued authorized Wave {number} stage{} ({}) wait for a parallel slot (cap {MAX_PARALLEL}) and will refill \
+            "Queued authorized Wave {number} stage{} ({}) wait for a parallel slot (cap {max}) and will refill \
              as siblings merge. ",
             plural(batch.queued.len()),
             tags(&batch.queued)

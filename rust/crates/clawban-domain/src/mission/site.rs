@@ -2,6 +2,7 @@
 
 use sha2::{Digest, Sha256};
 
+use super::dispatch::MaxParallel;
 use super::validator::RepoFiles;
 use crate::board::Board;
 use crate::card::Card;
@@ -20,6 +21,8 @@ pub struct Site<'a> {
     pub pulls: &'a [PrDetails],
     /// Cards whose agent is being started right now and has no thread yet.
     pub starting: &'a [CardId],
+    /// How many stages may run side by side.
+    pub max_parallel: MaxParallel,
     /// The files a plan's write scopes are checked against.
     pub repo: &'a dyn RepoFiles,
     pub now: Timestamp,

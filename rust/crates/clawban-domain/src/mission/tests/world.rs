@@ -4,7 +4,7 @@ use super::super::brief;
 use super::super::build::{self, NextWave, StageStatus};
 use super::super::checks::{CheckDraft, RunBy};
 use super::super::decisions::{MissionDecision, MissionQuestion};
-use super::super::dispatch;
+use super::super::dispatch::{self, MaxParallel};
 use super::super::mates::MateBrief;
 use super::super::phase::MissionAutonomy;
 use super::super::plan::{PlanDraft, StageDraft};
@@ -45,6 +45,7 @@ pub struct World {
     pub m: Mission,
     pub pulls: Vec<PrDetails>,
     pub starting: Vec<CardId>,
+    pub max_parallel: MaxParallel,
     pub tracked: Vec<String>,
     pub now: Timestamp,
     pub sent: Vec<(To, String)>,
@@ -175,6 +176,7 @@ impl World {
             m,
             pulls: Vec::new(),
             starting: Vec::new(),
+            max_parallel: MaxParallel::default(),
             tracked: Vec::new(),
             now: NOW,
             sent: Vec::new(),
@@ -213,6 +215,7 @@ impl World {
             cards: &self.cards,
             pulls: &self.pulls,
             starting: &self.starting,
+            max_parallel: self.max_parallel,
             repo: &self.tracked,
             now: self.now,
             seed: fixtures::unique(),
@@ -226,6 +229,7 @@ impl World {
             cards: &self.cards,
             pulls: &self.pulls,
             starting: &self.starting,
+            max_parallel: self.max_parallel,
             repo: &self.tracked,
             now: self.now,
             seed: fixtures::unique(),
@@ -282,7 +286,12 @@ impl World {
                 };
                 self.send(to, text, Some(once_told));
             }
-            Effect::NotifyUser { title, body } => self.notified.push((title, body)),
+            Effect::NotifyUser(notice) => {
+                let body = notice
+                    .body
+                    .expect("a mission's notifications say what about");
+                self.notified.push((notice.title, body));
+            }
             Effect::AddToInbox { summary, detail } => {
                 self.inbox.push(format!("{summary}\n{detail}"));
             }

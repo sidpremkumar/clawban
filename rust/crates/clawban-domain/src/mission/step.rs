@@ -12,7 +12,7 @@ use super::decisions::QuestionDraft;
 use super::mates::MateBrief;
 use super::model::{DetailsDraft, Mission};
 use super::phase::{MissionAutonomy, MissionPhase};
-use super::plan::{PlanDraft, StageId};
+use super::plan::PlanDraft;
 use super::proof::ProofDraft;
 use super::review::ReviewDraft;
 use super::scoping::{self, ScopingDraft};
@@ -21,8 +21,9 @@ use super::strings::refusals::{CheckError, EditError, MissionError, ReviewError}
 use super::strings::{checking, mates, notes, planning};
 use crate::card::Card;
 use crate::chat::text::one_line;
+use crate::coordinator::report::UserNotice;
 use crate::coordinator::{CrewMember, CrewMessage, MissionMate};
-use crate::ids::{CardId, MessageId, QuestionId};
+use crate::ids::{CardId, MessageId, QuestionId, StageId};
 
 /// Something that happened to a mission.
 #[derive(Clone, Debug, PartialEq)]
@@ -145,7 +146,7 @@ pub enum Effect {
         once_told: Box<MissionEvent>,
     },
     /// Show the user a notification that opens the mission.
-    NotifyUser { title: String, body: String },
+    NotifyUser(UserNotice),
     /// Put a note in the board's Inbox.
     AddToInbox { summary: String, detail: String },
     /// Put a note on the board's message board.
@@ -224,7 +225,7 @@ fn apply(m: &mut Mission, event: MissionEvent, site: &Site<'_>) -> Result<Effect
         MissionEvent::ReviewRecorded(draft) => record_review(m, &draft, site),
         MissionEvent::Approved { skip_review } => {
             let cards = m.approve(skip_review, site)?;
-            let text = planning::approved(m, &cards);
+            let text = planning::approved(m, &cards, site.max_parallel);
             Ok(vec![
                 Effect::CreateCards(cards),
                 Effect::MakeLive,
@@ -257,10 +258,10 @@ fn apply(m: &mut Mission, event: MissionEvent, site: &Site<'_>) -> Result<Effect
         }
         MissionEvent::AmendmentProposed(draft) => {
             let amendment = m.propose_amendment(&draft, site.now)?;
-            Ok(vec![Effect::NotifyUser {
+            Ok(vec![Effect::NotifyUser(UserNotice {
                 title: planning::amendment_title(m, &amendment),
-                body: one_line(&amendment.summary, NOTIFICATION_LIMIT),
-            }])
+                body: Some(one_line(&amendment.summary, NOTIFICATION_LIMIT)),
+            })])
         }
         MissionEvent::AmendmentResolved { seq, approved } => resolve(m, seq, approved, site),
         MissionEvent::EscapesRecorded(drafts) => {
@@ -415,10 +416,10 @@ fn ask(m: &mut Mission, draft: &QuestionDraft, site: &Site<'_>) -> Result<Effect
         return Ok(Vec::new());
     };
     m.updated_at = site.now;
-    Ok(vec![Effect::NotifyUser {
+    Ok(vec![Effect::NotifyUser(UserNotice {
         title: planning::question_title(m),
-        body: one_line(&asked.question, NOTIFICATION_LIMIT),
-    }])
+        body: Some(one_line(&asked.question, NOTIFICATION_LIMIT)),
+    })])
 }
 
 /// Asks the minion to review the plan. Without one its coordinator does, which it learns from the answer to
@@ -519,9 +520,11 @@ fn note_delivered(m: &mut Mission, kind: NoteKind, site: &Site<'_>) -> Effects {
     }
     m.updated_at = site.now;
     let body = note.and_then(|n| n.user_note);
-    body.map(|body| Effect::NotifyUser {
-        title: notes::continue_title(m),
-        body,
+    body.map(|body| {
+        Effect::NotifyUser(UserNotice {
+            title: notes::continue_title(m),
+            body: Some(body),
+        })
     })
     .into_iter()
     .collect()
