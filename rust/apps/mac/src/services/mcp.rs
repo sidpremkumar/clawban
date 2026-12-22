@@ -35,7 +35,7 @@ impl Server {
     }
 }
 
-struct Denials(AuditLog);
+struct Denials(Arc<AuditLog>);
 
 impl Audit for Denials {
     fn denied(&self, denial: &Denial) {
@@ -49,17 +49,28 @@ impl Audit for Denials {
     }
 }
 
+/// The one Rex's side writes to. Without an outside nothing else writes to it.
+fn audit_log(engine: &Engine) -> Arc<AuditLog> {
+    let ports = engine.ports();
+    ports.outside.as_ref().map_or_else(
+        || {
+            let file = AuditLog::file_in(engine.root().path());
+            Arc::new(AuditLog::new(file, ports.clock.clone()))
+        },
+        |outside| outside.audit(),
+    )
+}
+
 fn serve(engine: &Engine) -> Result<clawban_mcp::Server, Trouble> {
-    let root = engine.root().path();
+    let root = engine.root();
     let bridge = std::env::current_exe()?.with_file_name("clawban-mcp-bridge");
-    let mut profile = McpProfile::dev(root, bridge)?;
+    let mut profile = McpProfile::dev(root, bridge);
     if cfg!(test) {
         // Tests run side by side, and beside a dev build.
         profile = profile.on_port(0)?;
     }
-    let log = AuditLog::new(AuditLog::file_in(root), engine.ports().clock.clone());
     let wiring = Wiring {
-        audit: Arc::new(Denials(log)),
+        audit: Arc::new(Denials(audit_log(engine))),
         ..Wiring::default()
     };
     Ok(clawban_mcp::serve(engine, profile, wiring)?)
@@ -84,6 +95,14 @@ pub fn start(engine: &Engine, _config: Config) -> Server {
 mod tests {
     use std::io::{Read as _, Write as _};
     use std::net::TcpStream;
+
+    use clawban_engine::demo;
+    use clawban_engine::ports::fakes::{FakeSecrets, Fakes};
+    use clawban_engine::ports::{Outside as _, ThisMac, ThisMacParts};
+    use clawban_engine::tokens::Tokens;
+    use clawban_integrations::process::SystemRunner;
+    use clawban_store::paths::DataRoot;
+    use clawban_store::seed::Seed;
 
     use super::*;
     use crate::testing::demo_engine;
@@ -150,5 +169,36 @@ mod tests {
         assert_eq!(line["reason"], "interactive_only");
         assert_eq!(line["board_id"], board.to_string());
         assert!(!log.contains(token));
+    }
+
+    /// The clients are made here and asked nothing.
+    fn this_mac(root: &DataRoot, fakes: &Fakes) -> ThisMac {
+        let clock = fakes.clock.clone();
+        let secrets = Arc::new(FakeSecrets::default());
+        let redactor = ThisMac::redactor_for(secrets.clone());
+        let seed = Seed::fixed([1; 16]);
+        let tokens = Tokens::open(root, seed, redactor.clone(), clock.clone()).unwrap();
+        ThisMac::new(ThisMacParts {
+            root: root.clone(),
+            runner: Arc::new(SystemRunner::new()),
+            clock,
+            secrets,
+            tokens: Arc::new(tokens),
+            redactor,
+            show_rex: Arc::new(|| {}),
+            build: "1".to_owned(),
+        })
+    }
+
+    #[test]
+    fn denials_go_to_the_log_rex_writes_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().canonicalize().unwrap();
+        let mut fakes = Fakes::at(demo::NOW);
+        let mac = Arc::new(this_mac(&DataRoot::new(&folder).unwrap(), &fakes));
+        fakes.outside = Some(mac.clone());
+        let engine = demo::empty(&folder, &fakes).unwrap();
+        // The engine's own tests show that Rex holds the same one.
+        assert!(Arc::ptr_eq(&audit_log(&engine), &mac.audit()));
     }
 }

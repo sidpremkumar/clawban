@@ -1,7 +1,8 @@
 //! What differs between a dev build and the shipped app: the port, the files, and whether the bridge may launch the app.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
+use clawban_engine::for_mcp::DataRoot;
 use serde::{Deserialize, Serialize};
 
 /// The shipped app's bundle id.
@@ -22,8 +23,6 @@ pub enum Kind {
 /// Why a profile can't be used.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ProfileError {
-    #[error("a dev build can't keep its MCP files in the shipped Clawban's folder")]
-    ShippedFolder,
     #[error("a dev build can't use port {SHIPPED_PORT}, the shipped Clawban's")]
     ShippedPort,
 }
@@ -41,20 +40,15 @@ pub struct McpProfile {
 }
 
 impl McpProfile {
-    /// A dev build with its data in `root`.
-    pub fn dev(root: impl Into<PathBuf>, bridge: impl Into<PathBuf>) -> Result<Self, ProfileError> {
-        let root = root.into();
-        // Where a link leads counts too.
-        if is_shipped(&root) || root.canonicalize().is_ok_and(|real| is_shipped(&real)) {
-            return Err(ProfileError::ShippedFolder);
-        }
-        Ok(Self {
+    /// A dev build with its data in `root`, which is never the shipped app's folder.
+    pub fn dev(root: &DataRoot, bridge: impl Into<PathBuf>) -> Self {
+        Self {
             kind: Kind::Dev,
             port: DEV_PORT,
-            root,
+            root: root.path().to_owned(),
             bridge: bridge.into(),
             bundle: None,
-        })
+        }
     }
 
     /// The shipped app, with its data in `root`.
@@ -97,40 +91,33 @@ impl McpProfile {
     }
 }
 
-/// The shipped app's folder or anything in it, however the case is written: macOS ignores it.
-fn is_shipped(path: &Path) -> bool {
-    let names = path.components().map(|c| c.as_os_str().to_string_lossy());
-    let names: Vec<String> = names.map(|name| name.to_lowercase()).collect();
-    names
-        .windows(2)
-        .any(|two| two == ["application support", "clawban"])
-}
-
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     #[test]
     fn a_dev_build_stays_off_the_shipped_apps_port_and_folder() {
-        let dev = McpProfile::dev("/tmp/clawban-test", "/tmp/bridge").unwrap();
+        let root = DataRoot::new("/tmp/clawban-test").unwrap();
+        let dev = McpProfile::dev(&root, "/tmp/bridge");
         assert_eq!((dev.kind(), dev.port()), (Kind::Dev, 47822));
         assert_eq!(dev.config_file(), Path::new("/tmp/clawban-test/mcp.json"));
         assert_eq!(dev.on_port(47821), Err(ProfileError::ShippedPort));
 
+        // A profile can't be made without a root, and none leads there: not even by a link to a folder that isn't
+        // there yet.
         let home = tempfile::tempdir().unwrap();
         let shipped = home.path().join("Library/Application Support/Clawban");
         std::fs::create_dir_all(&shipped).unwrap();
         let link = home.path().join("link");
         std::os::unix::fs::symlink(&shipped, &link).unwrap();
+        let dangling = home.path().join("dangling");
+        std::os::unix::fs::symlink(shipped.join("later"), &dangling).unwrap();
         let odd_case = home.path().join("library/application support/CLAWBAN/x");
-        for folder in [&shipped, &link, &odd_case] {
-            let refused = McpProfile::dev(folder, "/tmp/bridge");
-            assert_eq!(refused, Err(ProfileError::ShippedFolder), "{folder:?}");
+        for folder in [shipped, link.join("later"), link, dangling, odd_case] {
+            assert!(DataRoot::new(&folder).is_err(), "{folder:?}");
         }
-        let own = home
-            .path()
-            .join("Library/Application Support/Clawban-RuneDev");
-        McpProfile::dev(own, "/tmp/bridge").unwrap();
     }
 
     #[test]

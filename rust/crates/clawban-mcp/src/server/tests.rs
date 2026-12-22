@@ -3,7 +3,7 @@ use std::sync::PoisonError;
 use std::time::{Instant, SystemTime};
 
 use clawban_domain::time::SystemClock;
-use clawban_engine::for_mcp::PaneRole;
+use clawban_engine::for_mcp::{DataRoot, PaneRole};
 use clawban_engine::tokens;
 use serde_json::{Value, json};
 
@@ -62,7 +62,7 @@ fn live(connections: usize) -> Live {
         audit: rig.log.clone(),
         window: None,
     };
-    let profile = McpProfile::dev(rig.dir.path(), "/tmp/bridge").unwrap();
+    let profile = McpProfile::dev(rig.engine.root(), "/tmp/bridge");
     let limits = Limits {
         connections,
         ..Limits::default()
@@ -356,7 +356,7 @@ fn a_dev_server_whose_port_is_taken_goes_elsewhere_and_never_to_the_shipped_apps
     let taken = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let port = taken.local_addr().unwrap().port();
     let dir = tempfile::tempdir().unwrap();
-    let profile = McpProfile::dev(dir.path(), "/tmp/bridge").unwrap();
+    let profile = McpProfile::dev(&DataRoot::new(dir.path()).unwrap(), "/tmp/bridge");
     let (_listener, got) = listen(&profile.on_port(port).unwrap()).unwrap();
     assert!(got != port && got != 47821);
 }

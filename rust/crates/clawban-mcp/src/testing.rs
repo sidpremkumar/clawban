@@ -80,7 +80,7 @@ pub(crate) struct Rig {
     pub router: Router,
     pub log: Arc<Log>,
     pub window: Arc<Opened>,
-    pub dir: TempDir,
+    _dir: TempDir,
 }
 
 impl Rig {
@@ -107,7 +107,7 @@ impl Rig {
             engine,
             log,
             window,
-            dir,
+            _dir: dir,
         }
     }
 

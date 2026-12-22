@@ -3,6 +3,7 @@
 use clawban_domain::agent_runtime::RexCli;
 use clawban_domain::ids::BoardId;
 use clawban_integrations::http::{HttpError, Request, Response};
+use clawban_integrations::rex::audit::Entry;
 use clawban_integrations::rex::runtime::{PaneRole, PaneTokens, TokenOwner};
 use clawban_store::lock::LockedRoot;
 use clawban_store::secrets::SecretFile;
@@ -81,6 +82,20 @@ fn tokens_for_t3_and_for_a_pane_are_still_good_after_a_restart() {
     );
     let block = "block:1".into();
     assert_eq!(tokens.whose(&pane), Bearer::Pane { owner, block });
+}
+
+#[test]
+fn rex_writes_to_the_log_that_others_are_given() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = launch(&dir, 1).mac;
+    let audit = mac.audit();
+    assert!(Arc::ptr_eq(&audit, &mac.audit));
+    drop(audit);
+    assert_eq!(Arc::strong_count(&mac.audit), 2, "this Mac's and Rex's");
+
+    mac.audit().record(Entry::new("spawn"));
+    assert!(AuditLog::file_in(dir.path()).exists());
+    assert!(!dir.path().join("rex/audit.log").exists());
 }
 
 #[test]

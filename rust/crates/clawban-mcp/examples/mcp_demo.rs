@@ -50,7 +50,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         window: Some(Arc::new(Said)),
         ..Wiring::default()
     };
-    let server = clawban_mcp::serve(&engine, McpProfile::dev(&root, bridge)?, wiring)?;
+    let server = clawban_mcp::serve(&engine, McpProfile::dev(engine.root(), bridge), wiring)?;
     if let Some(why) = server.trouble() {
         return Err(why.to_string().into());
     }
