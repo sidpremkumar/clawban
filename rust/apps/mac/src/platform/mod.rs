@@ -22,3 +22,16 @@ pub fn beta_updates() -> bool {
 pub fn set_beta_updates(on: bool) {
     NSUserDefaults::standardUserDefaults().setBool_forKey(on, ns_string!("ClawbanBetaUpdates"));
 }
+
+/// Whether this copy looks for updates by itself. Sparkle's own key, so the choice made in the Swift app stays. Without
+/// one it does.
+pub fn automatic_updates() -> bool {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let key = ns_string!("SUEnableAutomaticChecks");
+    defaults.objectForKey(key).is_none() || defaults.boolForKey(key)
+}
+
+pub fn set_automatic_updates(on: bool) {
+    let defaults = NSUserDefaults::standardUserDefaults();
+    defaults.setBool_forKey(on, ns_string!("SUEnableAutomaticChecks"));
+}

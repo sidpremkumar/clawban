@@ -9,6 +9,9 @@ use crate::shell::state::Phase;
 use crate::startup::Place;
 use crate::testing::{Rig, app_at};
 
+/// The fields for secrets.
+const SECRETS: [&str; 2] = ["linear-key", "grafana-token"];
+
 pub const NONE: Mods = Mods {
     shift: false,
     cmd: false,
@@ -101,8 +104,11 @@ pub fn check_keyboard(rig: &mut Rig, within: &str, scene: &str) {
             "{scene}: Tab never reaches {path}: {visited:#?}"
         );
         let name = control.accessible_name.as_deref().unwrap_or_default();
+        let key = control.key.as_deref().unwrap_or_default();
+        let is_secret = SECRETS.contains(&key);
         assert!(
-            !name.trim().is_empty(),
+            // Rune tells tests nothing of what is in a field for a secret, its name included.
+            is_secret || !name.trim().is_empty(),
             "{scene}: VoiceOver has no name for {path}"
         );
     }
