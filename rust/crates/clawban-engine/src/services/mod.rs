@@ -1,11 +1,22 @@
 //! The engine's background work, started in one place.
 
+mod desk;
+mod runner;
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::engine::Engine;
 use crate::events::{Change, Event};
+use crate::outbound::Outbound;
+use crate::outbound::live::{LiveRefused, Permit};
+
+pub use desk::Desk;
+use runner::Runner;
 
 /// How long the settings and the view state stay as they are before they are written: a drag changes them many times a
 /// second.
@@ -20,39 +31,79 @@ enum Signal {
 /// How the services run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Config {
-    /// Talk to the outside world: poll agents, send messages, sync. Off, the engine only looks after its own files,
-    /// which is all that tests, demos and a second copy of the app may do.
+    /// Act on the outside world. Off, the services still look at agents and pull requests and keep the boards current, but
+    /// send, start and change nothing: the gate writes down what they would have done.
     pub live: bool,
 }
 
 /// The services as they run. Dropping it stops them, once what is left to save is saved.
 #[must_use = "dropping it stops the services"]
-#[derive(Debug)]
 pub struct Services {
     config: Config,
+    engine: Engine,
+    outside: Option<(Arc<Desk>, Runner)>,
     stop: Option<Sender<Signal>>,
     saver: Option<JoinHandle<()>>,
 }
 
 /// Why the services can't start.
 #[derive(Debug, thiserror::Error)]
-#[error("can't start the thread that saves the settings: {0}")]
-pub struct StartServicesError(#[from] std::io::Error);
+pub enum StartServicesError {
+    #[error("can't start a thread for the engine's work: {0}")]
+    Thread(#[from] std::io::Error),
+    /// They may run, only not live.
+    #[error(transparent)]
+    Refused(#[from] LiveRefused),
+    /// A second set would send everything twice.
+    #[error("Clawban's services are running already.")]
+    Running,
+}
 
 /// Starts everything the engine does by itself. The app calls it once, at launch.
 pub fn start(engine: &Engine, config: Config) -> Result<Services, StartServicesError> {
+    if engine.services().is_some() {
+        return Err(StartServicesError::Running);
+    }
+    let outside = match engine.ports().outside.clone() {
+        Some(outside) => {
+            let out = gate(engine, &*outside, config)?;
+            let desk = Arc::new(Desk::new(engine, &*outside, out));
+            let runner = Runner::start(&desk, outside)?;
+            engine.offer(&desk);
+            Some((desk, runner))
+        }
+        None => None,
+    };
     let (stop, signals) = mpsc::channel();
     let changed = stop.clone();
     engine.listen(move |event| !is_kept_beside(event) || changed.send(Signal::Changed).is_ok());
-    let engine = engine.clone();
+    let kept = engine.clone();
     let saver = std::thread::Builder::new()
         .name("clawban-settings".to_owned())
-        .spawn(move || save_settings(&engine, &signals))?;
+        .spawn(move || save_settings(&kept, &signals))?;
     Ok(Services {
         config,
+        engine: engine.clone(),
+        outside,
         stop: Some(stop),
         saver: Some(saver),
     })
+}
+
+/// The one gate. Going live is refused while the installed app may be acting on the same agents.
+fn gate(
+    engine: &Engine,
+    outside: &dyn crate::ports::Outside,
+    config: Config,
+) -> Result<Outbound, LiveRefused> {
+    let clock = engine.ports().clock.clone();
+    if !config.live {
+        return Ok(Outbound::dry_run(clock));
+    }
+    let boards = engine.clone();
+    let origin = Arc::new(move || boards.view().workspace().origin);
+    let permit = Permit::ask(origin, outside.shipped())?;
+    Ok(Outbound::live(outside.hands(engine), permit, clock))
 }
 
 /// The change is to the settings or the view state, which have files of their own.
@@ -100,6 +151,11 @@ impl Services {
     }
 
     fn end(&mut self) {
+        if let Some((desk, runner)) = self.outside.take() {
+            self.engine.withdraw_services();
+            drop(runner);
+            desk.dispatcher.save();
+        }
         if let Some(stop) = self.stop.take() {
             let _ = stop.send(Signal::Stop);
         }
@@ -115,56 +171,11 @@ impl Drop for Services {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use clawban_domain::ids::BoardId;
-    use clawban_store::settings::Saved;
-    use clawban_store::settings::ui_state::UiState;
-
-    use super::*;
-    use crate::command::{PanelEdit, UiCommand};
-    use crate::testing::Rig;
-
-    fn drag(rig: &Rig, board: BoardId, width: f64) {
-        let edit = PanelEdit::Width(width);
-        rig.run(UiCommand::Panel { board, edit });
-    }
-
-    /// What a second launch would find.
-    fn saved(rig: &Rig) -> UiState {
-        Saved::load(&rig.root(), rig.engine.now()).unwrap().value
-    }
-
-    #[test]
-    fn the_view_state_is_saved_a_moment_after_it_changed() {
-        let rig = Rig::new();
-        let board = rig.personal("One");
-        let services = start(&rig.engine, Config::default()).unwrap();
-        assert!(
-            !services.config().live,
-            "nothing outside is touched unless asked"
-        );
-        for width in [400.0, 500.0, 520.0] {
-            drag(&rig, board, width);
-        }
-        let mut waited = Duration::ZERO;
-        while saved(&rig) != *rig.engine.ui_state() {
-            assert!(waited < Duration::from_secs(20), "it was never saved");
-            std::thread::sleep(Duration::from_millis(50));
-            waited += Duration::from_millis(50);
-        }
-        services.stop();
-    }
-
-    #[test]
-    fn stopping_saves_what_is_left() {
-        let rig = Rig::new();
-        let board = rig.personal("One");
-        let services = start(&rig.engine, Config::default()).unwrap();
-        drag(&rig, board, 520.0);
-        services.stop();
-        assert_eq!(saved(&rig), *rig.engine.ui_state());
-        // The engine goes on without them.
-        drag(&rig, board, 480.0);
+impl std::fmt::Debug for Services {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut services = f.debug_struct("Services");
+        services
+            .field("config", &self.config)
+            .finish_non_exhaustive()
     }
 }

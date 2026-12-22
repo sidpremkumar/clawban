@@ -28,6 +28,7 @@ use crate::command::{
 };
 use crate::engine::Engine;
 use crate::events::{Change, Errand, Event};
+use crate::ports::Outside;
 use crate::ports::fakes::Fakes;
 use crate::query::{Seen, View};
 
@@ -48,8 +49,18 @@ fn open(dir: &TempDir, fakes: &Fakes, seed: u8) -> Engine {
 
 impl Rig {
     pub(crate) fn new() -> Self {
+        Self::over(Fakes::at(T0))
+    }
+
+    /// A rig whose services have something to look at.
+    pub(crate) fn with_outside(outside: std::sync::Arc<dyn Outside>) -> Self {
+        let mut fakes = Fakes::at(T0);
+        fakes.outside = Some(outside);
+        Self::over(fakes)
+    }
+
+    fn over(fakes: Fakes) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let fakes = Fakes::at(T0);
         let engine = open(&dir, &fakes, 7);
         let events = engine.subscribe();
         Self {
