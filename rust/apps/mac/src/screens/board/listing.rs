@@ -37,7 +37,7 @@ pub struct Listing {
     /// Rows and the headings between them, top to bottom.
     pub body: Vec<El>,
     /// The rows' own keys, for the arrow keys.
-    pub rows: Vec<String>,
+    pub rows: Rc<[Rc<str>]>,
     pub height: f32,
     /// What it says without rows.
     pub empty: &'static str,
@@ -80,9 +80,8 @@ pub fn tabs<T: Copy + PartialEq + 'static>(
 }
 
 /// How a row looks while the arrow keys are on it.
-pub fn line(theme: &Theme, key: String, index: usize, picked: usize) -> El {
+pub fn line(theme: &Theme, key: &Rc<str>, is_picked: bool) -> El {
     let p = &theme.p;
-    let is_picked = index == picked;
     let line = row()
         .key(key)
         .role("option")
@@ -158,7 +157,7 @@ impl Listing {
             .label(title.clone())
             .focusable(true)
             .no_focus_ring()
-            .active_descendant(current)
+            .active_descendant(&*current)
             .on_key(keys)
             .on_mount(|app: &mut AppState, tx| app.start_at(LIST, tx));
         let foot = row()
@@ -210,7 +209,7 @@ pub fn surface(theme: &Theme, anchor: String, label: String, content: El) -> El 
 }
 
 fn keys(
-    rows: Vec<String>,
+    rows: Rc<[Rc<str>]>,
     open: OnRow,
     copy: OnRow,
 ) -> impl Fn(&mut AppState, &KeyEvent, &mut Tx) -> bool {
@@ -238,7 +237,7 @@ fn keys(
         };
         screen.picked = to;
         if let Some(key) = rows.get(to) {
-            tx.scroll_into_view_in(LIST, key.clone());
+            tx.scroll_into_view_in(LIST, &**key);
         }
         true
     }

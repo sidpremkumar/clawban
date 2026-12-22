@@ -4,6 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
 use std::rc::Rc;
+use std::sync::{Arc, Weak};
 
 /// The last value made, and what it was made from.
 pub struct Kept<K, V> {
@@ -16,6 +17,22 @@ pub struct Made<V> {
     value: Rc<V>,
     /// Counts the values made. No two of one [`Kept`] have the same, so it stands for the value where that is a key.
     pub revision: u64,
+}
+
+/// Stands in a key for what an `Arc` holds, such as the boards and cards as they were. It is equal to the same one only,
+/// and doesn't keep it alive.
+pub struct Same<T>(Weak<T>);
+
+impl<T> Same<T> {
+    pub fn of(one: &Arc<T>) -> Self {
+        Self(Arc::downgrade(one))
+    }
+}
+
+impl<T> PartialEq for Same<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Weak::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl<K, V> Default for Kept<K, V> {
