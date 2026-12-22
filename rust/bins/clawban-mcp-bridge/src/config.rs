@@ -8,6 +8,8 @@ use serde::Deserialize;
 
 const SHIPPED_PORT: u16 = 47821;
 const MOST_TOKEN: u64 = 4096;
+/// As many as macOS follows.
+const MOST_LINKS: u8 = 32;
 
 /// What the environment says. `main` reads it, nothing else.
 #[derive(Clone, Debug, Default)]
@@ -91,13 +93,33 @@ fn given(path: Option<&PathBuf>) -> Option<PathBuf> {
     path.filter(|p| !p.as_os_str().is_empty()).cloned()
 }
 
-/// The shipped app's folder or anything in it, also behind a link and however the case is written.
+/// The shipped app's folder or anything in it, however the case is written.
 fn is_shipped(path: &Path) -> bool {
     let names = path.components().map(|c| c.as_os_str().to_string_lossy());
     let names: Vec<String> = names.map(|name| name.to_lowercase()).collect();
     names
         .windows(2)
         .any(|two| two == ["application support", "clawban"])
+}
+
+/// Where `path` leads, through at most `links` links that lead to nothing yet. `canonicalize` gives up on those, though
+/// the file may be there a moment later.
+fn resolved(path: &Path, links: u8) -> PathBuf {
+    for existing in path.ancestors() {
+        let rest = path.strip_prefix(existing).unwrap_or(Path::new(""));
+        if let Ok(real) = existing.canonicalize() {
+            return real.join(rest);
+        }
+        if let Ok(to) = existing.read_link()
+            && links > 0
+        {
+            let folder = existing.parent().unwrap_or(Path::new(""));
+            // Without the slash that joining nothing leaves, which would follow the next link instead of reading it.
+            let next: PathBuf = folder.join(to).join(rest).components().collect();
+            return resolved(&next, links - 1);
+        }
+    }
+    path.to_owned()
 }
 
 /// A token file is a plain file: a link, a pipe or something large isn't one Clawban made.
@@ -167,7 +189,7 @@ impl Finder {
         let Self { build, file, .. } = self;
         let is_theirs = |path: &Path| *build == Build::Dev && is_shipped(path);
         // Where a link leads counts too.
-        if is_theirs(file) || file.canonicalize().is_ok_and(|real| is_theirs(&real)) {
+        if is_theirs(file) || is_theirs(&resolved(file, MOST_LINKS)) {
             return Err(ConfigError::Shipped(file.clone()));
         }
         let own = self.own_token()?;
@@ -282,6 +304,45 @@ mod tests {
         }
         let found = place(r#"{"port":47821,"token":"sample"}"#).find();
         assert!(matches!(found, Err(ConfigError::Shipped(_))), "{found:?}");
+    }
+
+    #[test]
+    fn the_shipped_app_is_not_asked_through_a_link_before_its_file_is_there() {
+        let home = tempfile::tempdir().unwrap();
+        let support = home.path().join("Library/Application Support");
+        std::fs::create_dir_all(&support).unwrap();
+        let link = |name: &str, to: &Path| {
+            let link = home.path().join(name);
+            std::os::unix::fs::symlink(to, &link).unwrap();
+            link
+        };
+        let file = link("file.json", &support.join("Clawban/mcp.json"));
+        let folder = link("folder", Path::new("Library/Application Support/Clawban"));
+        let twice = link("twice.json", &file);
+        // First with no such folder, then with the folder and no file in it.
+        for _ in 0..2 {
+            for config in [&file, &twice, &folder.join("mcp.json")] {
+                let env = Env {
+                    config: Some(config.clone()),
+                    ..Env::default()
+                };
+                let found = Finder::new(Build::Dev, &env).unwrap().find();
+                assert!(matches!(found, Err(ConfigError::Shipped(_))), "{config:?}");
+            }
+            let _ = std::fs::create_dir(support.join("Clawban"));
+        }
+
+        // Links that lead elsewhere, or round in a circle, only find no app.
+        let own = link("own.json", &support.join("Clawban-RuneDev/mcp.json"));
+        let circle = link("circle.json", &home.path().join("circle.json"));
+        for config in [own, circle] {
+            let env = Env {
+                config: Some(config),
+                ..Env::default()
+            };
+            let found = Finder::new(Build::Dev, &env).unwrap().find();
+            assert_eq!(found, Ok(App::Gone { may_launch: false }));
+        }
     }
 
     #[test]
