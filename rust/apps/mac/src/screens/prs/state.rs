@@ -1,20 +1,27 @@
 //! What the list keeps, and what it does when something is pressed.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::rc::Rc;
+use std::sync::{Arc, Weak};
 
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::ids::CardId;
-use clawban_domain::pr::list::{PrFilter, PrItem, visible};
+use clawban_domain::pr::list::{Counts, PrFilter, PrItem, visible};
 use clawban_domain::pr::{PrDetails, PullRequestRef, link};
 use clawban_domain::time::{Span, Timestamp};
+use clawban_engine::query::View;
 use clawban_integrations::github::Client;
 use clawban_integrations::process::SystemRunner;
+use clawban_kit::theme::Theme;
 use rune::{TextEdit, Tx};
 
 use super::fixtures::Demo;
 use super::github::{Ask, FromGitHub, Pulls, Reading, RepoPulls};
+use super::kept::{Kept, Made};
 use super::labels::Labels;
+use super::parts::Row;
 use super::review::reviewable;
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
@@ -26,6 +33,8 @@ const STALE: Span = Span::minutes(2);
 
 pub const LIST: &str = "prs-list";
 pub const FIELD: &str = "prs-filter";
+/// Before the link of a pull request, in the key of its row.
+pub const ROW: &str = "pr-row";
 
 /// The card of a pull request that no agent of a board opened.
 pub const NO_CARD: CardId = CardId::from_bytes([0; 16]);
@@ -35,8 +44,75 @@ pub const NO_CARD: CardId = CardId::from_bytes([0; 16]);
 pub struct Section {
     /// "owner/repo", or a link that names none.
     pub repo: String,
-    pub items: Vec<PrItem>,
+    pub rows: Vec<Row>,
     pub is_cut: bool,
+}
+
+/// Everything the screen draws of the pull requests.
+pub struct Listing {
+    /// Every one known, in no order that matters.
+    pub all: Made<Vec<PrItem>>,
+    pub counts: Counts,
+    pub sections: Vec<Section>,
+    /// Those the Review button offers: the ones the search keeps.
+    pub to_review: Vec<PrItem>,
+}
+
+/// What the pull requests known are put together from.
+struct Sources {
+    /// The boards and cards as they were. Kept alive by the engine only, for as long as they are the newest.
+    view: Weak<View>,
+    read: Option<Rc<Reading>>,
+    known: Rc<HashMap<String, PrDetails>>,
+    ignores_cards: bool,
+}
+
+impl PartialEq for Sources {
+    fn eq(&self, other: &Self) -> bool {
+        Weak::ptr_eq(&self.view, &other.view)
+            && self.ignores_cards == other.ignores_cards
+            && self.read == other.read
+            && self.known == other.known
+    }
+}
+
+/// What the listing is made from.
+struct Narrowed {
+    /// Of all pull requests.
+    revision: u64,
+    filter: PrFilter,
+    query: String,
+    /// Not what is listed, but how it is drawn: a row is only built again for another listing.
+    theme: Rc<Theme>,
+}
+
+impl PartialEq for Narrowed {
+    fn eq(&self, other: &Self) -> bool {
+        self.revision == other.revision
+            && self.filter == other.filter
+            && self.query == other.query
+            && Rc::ptr_eq(&self.theme, &other.theme)
+    }
+}
+
+/// What was made of the pull requests last.
+#[derive(Default)]
+pub(super) struct Lists {
+    all: Kept<Sources, Vec<PrItem>>,
+    listing: Kept<Narrowed, Listing>,
+    /// Those the search in "Review which PR?" keeps, by the listing's revision and that search.
+    picks: Kept<(u64, String), Vec<Row>>,
+    /// How many rows were built.
+    #[cfg(test)]
+    pub built: Cell<usize>,
+}
+
+impl Lists {
+    /// How often each was made: all, the listing and the picks.
+    #[cfg(test)]
+    pub fn counts(&self) -> [u64; 3] {
+        [self.all.count(), self.listing.count(), self.picks.count()]
+    }
 }
 
 pub struct Prs {
@@ -44,10 +120,11 @@ pub struct Prs {
     pub query: TextEdit,
     /// GitHub is being asked.
     pub is_reading: bool,
-    pub read: Option<Reading>,
+    pub read: Option<Rc<Reading>>,
     read_at: Option<Timestamp>,
     /// What the engine's own polling last heard, for what isn't read yet.
-    known: HashMap<String, PrDetails>,
+    known: Rc<HashMap<String, PrDetails>>,
+    pub(super) lists: Lists,
     pub limit: usize,
     /// The row the arrow keys are on, from the top.
     pub at: usize,
@@ -73,7 +150,8 @@ impl Default for Prs {
             is_reading: false,
             read: None,
             read_at: None,
-            known: HashMap::new(),
+            known: Rc::default(),
+            lists: Lists::default(),
             limit: STEP,
             at: 0,
             picking: false,
@@ -90,15 +168,16 @@ impl Default for Prs {
 
 impl Prs {
     pub(super) fn details(&self, url: &str) -> Option<&PrDetails> {
-        let read = self.read.iter().flat_map(Reading::details);
+        let read = self.read.iter().flat_map(|read| read.details());
         let mut read = read.filter(|pr| pr.url == url);
         read.next().or_else(|| self.known.get(url))
     }
 
     /// Wherever something is known of a pull request.
     pub(super) fn details_mut(&mut self, url: &str) -> impl Iterator<Item = &mut PrDetails> {
-        let read = self.read.iter_mut().flat_map(Reading::details_mut);
-        read.chain(self.known.values_mut())
+        let read = self.read.iter_mut().map(Rc::make_mut);
+        let read = read.flat_map(Reading::details_mut);
+        read.chain(Rc::make_mut(&mut self.known).values_mut())
             .filter(move |pr| pr.url == url)
     }
 
@@ -148,10 +227,7 @@ impl AppState {
     }
 
     /// Every pull request known, in no order that matters.
-    pub(super) fn all_pulls(&self) -> Vec<PrItem> {
-        let Some(prs) = self.prs() else {
-            return Vec::new();
-        };
+    fn all_pulls(&self, prs: &Prs) -> Vec<PrItem> {
         let linked = self.linked_pulls();
         let cards: HashMap<&str, CardId> = linked
             .iter()
@@ -180,48 +256,84 @@ impl AppState {
         out
     }
 
-    /// What the list shows, by repo: the boards' own repos first, with or without pull requests.
-    pub(super) fn pull_sections(&self, all: &[PrItem]) -> Vec<Section> {
+    /// What there is to draw. It is only made again when GitHub, the cards, the filter, the search or the theme changed.
+    pub(super) fn listed_pulls(&self, prs: &Prs) -> Made<Listing> {
+        let view = self.view();
+        let sources = Sources {
+            view: view.as_ref().map(Arc::downgrade).unwrap_or_default(),
+            read: prs.read.clone(),
+            known: Rc::clone(&prs.known),
+            ignores_cards: prs.ignores_cards,
+        };
+        let all = prs.lists.all.get(sources, || self.all_pulls(prs));
+        let query = prs.query.text.trim();
+        let narrowed = Narrowed {
+            revision: all.revision,
+            filter: prs.filter,
+            query: query.to_owned(),
+            theme: self.theme(),
+        };
+        prs.lists.listing.get(narrowed, || Listing {
+            counts: Counts::of(&all),
+            sections: prs.sections(&all, query),
+            to_review: reviewable(&visible(&all, PrFilter::All, query)),
+            all: all.clone(),
+        })
+    }
+
+    /// The links the rows stand for, top to bottom.
+    pub(super) fn listed_urls(&self) -> Vec<String> {
         let Some(prs) = self.prs() else {
             return Vec::new();
         };
-        let query = prs.query.text.trim();
+        let listing = self.listed_pulls(prs);
+        let rows = listing.sections.iter().flat_map(|section| &section.rows);
+        let urls = rows.take(prs.limit).map(|row| row.item.pr.url.clone());
+        urls.collect()
+    }
+}
+
+impl Prs {
+    /// The pull requests to choose from in "Review which PR?".
+    pub(super) fn picks(&self, listing: &Made<Listing>) -> Made<Vec<Row>> {
+        let query = &self.pick_query.text;
+        let from = (listing.revision, query.to_string());
+        let find = || {
+            Row::all(
+                "prs-pick",
+                visible(&listing.to_review, PrFilter::All, query),
+            )
+        };
+        self.lists.picks.get(from, find)
+    }
+
+    /// What the list shows, by repo: the boards' own repos first, with or without pull requests.
+    fn sections(&self, all: &[PrItem], query: &str) -> Vec<Section> {
         let mut sections: Vec<Section> = Vec::new();
-        for repo in prs.repos().iter().filter(|_| query.is_empty()) {
+        for repo in self.repos().iter().filter(|_| query.is_empty()) {
             sections.push(Section {
                 repo: repo.repo.to_string(),
-                items: Vec::new(),
+                rows: Vec::new(),
                 is_cut: repo.is_cut,
             });
         }
-        for item in visible(all, prs.filter, query) {
+        for item in visible(all, self.filter, query) {
             let repo = link::repository(&item.pr).unwrap_or_else(|| item.pr.url.clone());
+            let row = Row::new(ROW, item);
             match sections.iter_mut().find(|section| section.repo == repo) {
-                Some(section) => section.items.push(item),
+                Some(section) => section.rows.push(row),
                 None => sections.push(Section {
                     repo,
-                    items: vec![item],
+                    rows: vec![row],
                     is_cut: false,
                 }),
             }
         }
         sections
     }
+}
 
-    /// The links the rows stand for, top to bottom.
-    pub(super) fn listed_urls(&self) -> Vec<String> {
-        let limit = self.prs().map_or(0, |prs| prs.limit);
-        let sections = self.pull_sections(&self.all_pulls());
-        let items = sections.into_iter().flat_map(|section| section.items);
-        items.take(limit).map(|item| item.pr.url).collect()
-    }
-
-    /// The pull requests the Review button offers: those the search keeps.
-    pub(super) fn pulls_to_review(&self, all: &[PrItem]) -> Vec<PrItem> {
-        let query = self.prs().map_or("", |prs| prs.query.text.trim());
-        reviewable(&visible(all, PrFilter::All, query))
-    }
-
+impl AppState {
     /// The client the engine's monitor reads GitHub with, so a pause found by either holds for both. Without an outside
     /// there is no monitor, and nobody to share with.
     pub fn github_client(&self) -> Arc<Client> {
@@ -276,7 +388,7 @@ impl AppState {
         let Some(desk) = services else { return };
         let known = self.linked_pulls().into_iter();
         let known = known.filter_map(|(_, pr)| Some((pr.url.clone(), desk.monitor.pull(&pr.url)?)));
-        self.prs_mut().known = known.collect();
+        self.prs_mut().known = Rc::new(known.collect());
     }
 
     /// Asks GitHub for the list. Unless the user asked, not while there is no use.
@@ -287,7 +399,7 @@ impl AppState {
         let source = self.pulls_source();
         if let Some(why) = source.paused().filter(|_| !is_asked) {
             let prs = self.prs_mut();
-            prs.read.get_or_insert_default().trouble = Some(why);
+            Rc::make_mut(prs.read.get_or_insert_default()).trouble = Some(why);
             return;
         }
         let view = self.view();
@@ -315,7 +427,8 @@ impl AppState {
             prs.is_reading = false;
             // What failed is asked again the next time the screen opens.
             prs.read_at = read.trouble.is_none().then_some(now);
-            prs.read = Some(read.over(prs.read.take()));
+            let before = prs.read.take().map(Rc::unwrap_or_clone);
+            prs.read = Some(Rc::new(read.over(before)));
         };
         self.in_background(move || source.read(&ask), done, tx);
     }

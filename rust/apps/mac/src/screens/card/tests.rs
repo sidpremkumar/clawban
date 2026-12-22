@@ -519,6 +519,99 @@ fn many_pull_requests_are_filtered_and_built_a_piece_at_a_time() {
     assert!(!is_built(&rig, &more));
 }
 
+/// What is drawn of the card's pull requests, top to bottom.
+fn drawn_pulls(rig: &Rig) -> Vec<String> {
+    let elements = rig.rt.elements();
+    let is_row = |key: &str| key.starts_with("card-pr-https");
+    let rows = elements
+        .iter()
+        .filter(|e| e.key.as_deref().is_some_and(is_row));
+    rows.filter_map(|e| e.label.clone()).collect()
+}
+
+#[test]
+fn the_cards_pull_requests_are_these_in_this_order() {
+    let mut rig = scene("card/prs");
+    let id = rig.app().card.unwrap();
+    rig.click(&key("prs-merged", id));
+    settle(&mut rig);
+    assert_eq!(
+        drawn_pulls(&rig),
+        [
+            "#48, acme/trails-api, merged",
+            "#44, acme/trails, merged",
+            "#40, acme/trails, merged",
+            "#36, acme/trails-api, merged",
+            "#32, acme/trails, merged",
+            "#28, acme/trails, merged",
+            "#24, acme/trails-api, merged",
+            "#20, acme/trails, merged",
+            "#16, acme/trails, merged",
+            "#12, acme/trails-api, merged",
+            "#8, acme/trails, merged",
+            "#4, acme/trails, merged",
+        ]
+    );
+}
+
+/// What was made again while `act` ran and in the redraws after it: the card's list, what is kept of it, and how many rows.
+fn redone(rig: &mut Rig, act: impl FnOnce(&mut Rig)) -> ([u64; 2], usize) {
+    let so_far = |rig: &Rig| {
+        let lists = rig.app().screens.get::<pulls::Lists>().unwrap();
+        (lists.counts(), lists.built.get())
+    };
+    let (lists, built) = so_far(rig);
+    act(rig);
+    for _ in 0..10 {
+        rig.rt.invalidate();
+        rig.rt.frame(1.0 / 60.0);
+    }
+    let now = so_far(rig);
+    let made = std::array::from_fn(|at| now.0[at] - lists[at]);
+    (made, now.1 - built)
+}
+
+#[test]
+fn a_redraw_lists_no_pull_requests_again() {
+    let mut rig = scene("card/prs");
+    let id = rig.app().card.unwrap();
+    let lists = rig.app().screens.get::<pulls::Lists>().unwrap();
+    assert!(
+        lists.counts()[1] > 0 && lists.built.get() >= WINDOW,
+        "it is drawn from them"
+    );
+    assert_eq!(redone(&mut rig, |_| {}), ([0; 2], 0), "drawn again");
+    let widen = |rig: &mut Rig| rig.click(&key("prs-wide", id));
+    assert_eq!(redone(&mut rig, widen), ([0; 2], WINDOW), "another look");
+
+    // One change, and all it changes is made once.
+    let merged = |rig: &mut Rig| rig.click(&key("prs-merged", id));
+    assert_eq!(redone(&mut rig, merged), ([0, 1], 12), "a filter");
+    rig.click(&key("prs-query", id));
+    let typed = |rig: &mut Rig| type_text(rig, "#4");
+    assert_eq!(redone(&mut rig, typed), ([0, 1], 4), "a search");
+    assert_eq!(drawn_pulls(&rig).len(), 4);
+    let read = |rig: &mut Rig| {
+        rig.update(|app, _| {
+            let url = "https://github.com/acme/trails/pull/44";
+            let mut told = clawban_domain::pr::PrDetails::open(44, url, "Zeppelin");
+            told.state = clawban_domain::pr::PrState::Merged;
+            app.agents_mut().unwrap().pulls = vec![told].into();
+        });
+    };
+    assert_eq!(redone(&mut rig, read), ([1, 1], 4), "GitHub");
+    assert!(drawn_pulls(&rig).contains(&"#44, Zeppelin, merged".to_owned()));
+    let mut agent = card(&rig, id).agent.unwrap();
+    agent.pull_requests.retain(|pr| pr.number != 40);
+    let fewer = |rig: &mut Rig| {
+        rig.update(|app, tx| {
+            app.apply(CardCommand::SetAgent(id, Some(Box::new(agent))), tx);
+        });
+    };
+    assert_eq!(redone(&mut rig, fewer).0, [1, 1], "the card");
+    assert_eq!(drawn_pulls(&rig).len(), 3);
+}
+
 /// Swift's `testScrollHeightsStayBoundedForHundredsOfPRs` and `testCardDetailAndPRPopoverStayBoundedWithFiveHundredPRs`.
 #[test]
 fn five_hundred_pull_requests_are_no_taller_than_ten() {

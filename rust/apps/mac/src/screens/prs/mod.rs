@@ -6,6 +6,7 @@ pub mod github;
 #[cfg(test)]
 mod goldens;
 pub mod hover;
+pub mod kept;
 mod labels;
 pub mod menu;
 pub mod parts;
@@ -16,7 +17,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-use clawban_domain::pr::list::{Counts, PrFilter, PrItem};
+use clawban_domain::pr::list::{Counts, PrFilter};
 use clawban_domain::time::{Span, Timestamp};
 use clawban_engine::events::Change;
 use clawban_integrations::linear::dates::LocalTime;
@@ -35,8 +36,8 @@ use crate::shell::route::Route;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 use github::Trouble;
-use parts::tint;
-use state::{FIELD, LIST, Prs, STEP};
+use parts::{Row, tint};
+use state::{FIELD, LIST, Listing, Prs, STEP, Section};
 
 const ROOT: &str = "prs-screen";
 
@@ -73,12 +74,10 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
             app.start_at(LIST, tx);
         });
     let Some(prs) = app.prs() else { return root };
-    let all = app.all_pulls();
-    let counts = Counts::of(&all);
-    let to_review = app.pulls_to_review(&all);
-    let sections = app.pull_sections(&all);
+    let listing = app.listed_pulls(prs);
+    let (all, sections) = (&listing.all, &listing.sections);
     let trouble = prs.read.as_ref().and_then(|read| read.trouble.as_ref());
-    let is_empty = sections.iter().all(|section| section.items.is_empty());
+    let is_empty = sections.iter().all(|section| section.rows.is_empty());
     let is_narrowed = !prs.query.text.trim().is_empty() || prs.filter != PrFilter::Open;
 
     let mut body = el().w_full().grow(1.0).min_h(0.0);
@@ -92,34 +91,28 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         body = body.child(nothing_matches(&theme, &prs.query.text));
     } else {
         let note = trouble.map(|why| note(app, &theme, why));
-        let list = rows::list(app, &theme, &sections, prs.limit.max(STEP));
+        let list = rows::list(app, &theme, prs, &listing);
         body = body.child(col().w_full().h_full().children(note).child(list));
     }
-    let hovered = hovered(prs, &sections, &all);
-    root.child(header(app, &theme, &counts, &to_review))
-        .child(filters(&theme, prs, &counts))
+    let hovered = hovered(prs, sections);
+    root.child(header(app, &theme, &listing))
+        .child(filters(&theme, prs, &listing.counts))
         .child(body)
-        .children(review::picker(app, &theme, &to_review))
-        .children(hovered.map(|item| {
-            let key = rows::row_key(&item.pr.url);
-            hover::card(app, &theme, item, key)
-        }))
+        .children(review::picker(prs, &theme, &listing))
+        .children(hovered.map(|row| hover::card(app, &theme, &row.item, row.key.to_string())))
 }
 
 /// The pull request whose card is on show, while its row is.
-fn hovered<'a>(prs: &Prs, sections: &[state::Section], all: &'a [PrItem]) -> Option<&'a PrItem> {
+fn hovered<'a>(prs: &Prs, sections: &'a [Section]) -> Option<&'a Row> {
     let url = prs.hovered.as_ref().filter(|_| !prs.picking)?;
-    let mut shown = sections.iter().flat_map(|section| &section.items);
-    let is_shown = shown.any(|item| item.pr.url == *url);
-    all.iter()
-        .find(|item| item.pr.url == *url)
-        .filter(|_| is_shown)
+    let mut shown = sections.iter().flat_map(|section| &section.rows);
+    shown.find(|row| row.item.pr.url == *url)
 }
 
-fn header(app: &AppState, theme: &Theme, counts: &Counts, to_review: &[PrItem]) -> El {
+fn header(app: &AppState, theme: &Theme, listing: &Listing) -> El {
     let p = &theme.p;
     let is_reading = app.prs().is_some_and(|prs| prs.is_reading);
-    let summary = counts.summary();
+    let summary = listing.counts.summary();
     let leading = (!summary.is_empty()).then(|| theme.text(summary, TypeRole::Mono, p.text_dim));
     let busy = is_reading.then(|| {
         row()
@@ -135,7 +128,7 @@ fn header(app: &AppState, theme: &Theme, counts: &Counts, to_review: &[PrItem]) 
         .build(theme);
     let trailing = busy
         .into_iter()
-        .chain(review::button(app, theme, to_review))
+        .chain(review::button(app, theme, &listing.to_review))
         .chain([refresh]);
     workspace_header(theme, leading, trailing)
 }

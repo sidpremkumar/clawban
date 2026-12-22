@@ -1,17 +1,19 @@
 //! The Review button: which pull requests it offers, what it says, and the picker behind it when there are several.
 
 use clawban_domain::pr::link::repository;
-use clawban_domain::pr::list::{PrFilter, PrItem, sort, visible};
+use clawban_domain::pr::list::{PrItem, sort};
 use clawban_domain::pr::status::{ShownState, shown_state};
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, Field, mono_badge, rule};
 use clawban_store::settings::PrTarget;
-use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, Tx, col, el, row};
+use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, Tx, col, el, memo, row};
 
+use super::kept::Made;
 use super::menu;
-use super::parts::{checks_dot, known_title, review_chip, state_mark};
+use super::parts::{Row, checks_dot, known_title, review_chip, state_mark};
+use super::state::{Listing, Prs};
 use crate::shell::open::default_pr_target;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
@@ -84,10 +86,13 @@ pub fn button(app: &AppState, theme: &Theme, items: &[PrItem]) -> Option<El> {
 }
 
 /// "Review which PR?", under the button.
-pub fn picker(app: &AppState, theme: &Theme, items: &[PrItem]) -> Option<El> {
-    let prs = app.prs().filter(|prs| prs.picking)?;
+pub fn picker(prs: &Prs, theme: &Theme, listing: &Made<Listing>) -> Option<El> {
+    if !prs.picking {
+        return None;
+    }
     let p = &theme.p;
-    let found = visible(items, PrFilter::All, &prs.pick_query.text);
+    let items = &listing.to_review;
+    let found = prs.picks(listing);
     let heading = row()
         .w_full()
         .center_y()
@@ -122,16 +127,25 @@ pub fn picker(app: &AppState, theme: &Theme, items: &[PrItem]) -> Option<El> {
                 col()
                     .w_full()
                     .gap(2.0)
-                    .children(found.iter().map(|item| choice(theme, item))),
+                    .children(found.iter().map(|Row { key, item }| {
+                        memo(key, found.revision, || {
+                            #[cfg(test)]
+                            prs.lists.built.set(prs.lists.built.get() + 1);
+                            choice(theme, item)
+                        })
+                    })),
             )
     };
-    let urls: Vec<String> = found.iter().map(|item| item.pr.url.clone()).collect();
-    let all = match urls.len() {
+    let all = match found.len() {
         0 | 1 => None,
         count if count <= OPEN_ALL => Some(
             Button::primary(format!("Open all {count}"))
                 .key("prs-open-all")
-                .on_press(move |app: &mut AppState, tx| app.review_pulls(&urls, tx))
+                .on_press(move |app: &mut AppState, tx| {
+                    let urls: Vec<String> =
+                        found.iter().map(|row| row.item.pr.url.clone()).collect();
+                    app.review_pulls(&urls, tx);
+                })
                 .build(theme),
         ),
         count => Some(theme.text(format!("{count} open PRs"), TypeRole::Mono, p.text_faint)),
@@ -207,7 +221,6 @@ fn choice(theme: &Theme, item: &PrItem) -> El {
         .filter(|_| state == ShownState::Open)
         .and_then(|d| review_chip(theme, d.review));
     ring(theme, row())
-        .key(format!("prs-pick-{}", item.pr.url))
         .role("button")
         .label(spoken)
         .help(item.pr.url.clone())
