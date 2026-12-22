@@ -162,13 +162,15 @@ impl Chats {
     /// Whether a message waits in any of them, on show or not. One that is known to be to someone who isn't there any more
     /// doesn't count, as nobody can go back to it.
     pub fn has_draft(&self, view: &View) -> bool {
-        let is_there = |(board, who): &(BoardId, Who)| match who {
-            // It can have moved to another board.
-            Who::Agent(card) => view.card(*card).is_some(),
-            _ => view.board(*board).is_some(),
+        // A new session has the seat a little before it is handed the message.
+        let is_replaced = |of: &(BoardId, Who)| {
+            let swap = self.pressure.swaps.get(of);
+            self.starts.is_starting(of.0, &of.1) || swap.is_some_and(|swap| swap.is_running)
         };
-        let mut chats = self.chats.values();
-        chats.any(|chat| chat.can_send() && chat.of.as_ref().is_none_or(is_there))
+        self.chats.iter().any(|(thread, chat)| {
+            let is_there = |of| is_replaced(of) || subject::is_thread_of(view, of, thread);
+            chat.can_send() && chat.of.as_ref().is_none_or(is_there)
+        })
     }
 
     pub fn get(&self, thread: &ThreadId) -> Option<&Chat> {

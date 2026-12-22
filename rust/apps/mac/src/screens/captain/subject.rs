@@ -165,6 +165,18 @@ impl Subject {
     }
 }
 
+/// Whether `thread` is still the one of whom it was with, so that its chat can be opened.
+pub fn is_thread_of(view: &View, (board, who): &(BoardId, Who), thread: &ThreadId) -> bool {
+    let board = match who {
+        // A card can have moved to another board.
+        Who::Agent(card) => view.card(*card).map(|card| card.board_id),
+        _ => Some(*board),
+    };
+    let board = board.and_then(|board| view.board(board));
+    let subject = board.and_then(|board| Subject::of(view, board, who.clone()));
+    subject.is_some_and(|subject| subject.thread() == thread)
+}
+
 fn is_rex(runtime: RuntimeKind) -> bool {
     runtime == RuntimeKind::Rex
 }
