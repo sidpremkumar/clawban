@@ -1,6 +1,7 @@
 //! Each place that keeps typed words counts as a draft, on show or not.
 
 use clawban_domain::ids::ThreadId;
+use clawban_engine::command::BoardCommand;
 
 use super::*;
 use crate::shell::command::Command;
@@ -31,6 +32,9 @@ fn what_is_typed_outside_a_sheet_is_a_draft_until_it_is_gone() {
     rig.update(|app, _| app.missions_mut().notes.clear());
     rig.update(|app, _| app.missions_mut().crew.entry(board).or_default().draft = typed());
     assert!(rig.app().has_open_draft(), "a message to the crew");
-    rig.update(|app, _| app.missions_mut().crew.clear());
-    assert!(!rig.app().has_open_draft());
+    rig.update(|app, tx| {
+        app.apply(BoardCommand::Delete(board), tx);
+    });
+    let is_open = rig.app().has_open_draft();
+    assert!(!is_open, "nobody can go back to it once its board is gone");
 }

@@ -49,7 +49,12 @@ pub const SCREEN: Screen = Screen {
         claw.arm(tx);
         is_changed
     },
-    has_draft: |app| app.missions().is_some_and(Missions::has_draft),
+    has_draft: |app| {
+        let Some(view) = app.view() else { return false };
+        let is_there = |board| view.board(board).is_some();
+        app.missions()
+            .is_some_and(|missions| missions.has_draft(is_there))
+    },
     draws_own_bar: true,
     scenes: scenes::ALL,
     ..Screen::new(Route::Missions, ("missions", "Missions"), captain::view)

@@ -253,13 +253,19 @@ impl Pull {
 }
 
 impl Reviews {
-    /// A sheet that is open on another board counts too, while that one `is_there` to go back to.
+    /// What is on another board counts too, while that one `is_there` to go back to.
     pub fn has_draft(&self, is_there: impl Fn(BoardId) -> bool) -> bool {
         let mut sheets = self.sheets.iter();
         sheets.any(|(board, sheet)| board.is_some_and(&is_there) && sheet.has_draft())
-            || is_typed(&self.chat.question)
+            || self.chat.has_draft(is_there)
             || self.pulls.values().any(Pull::has_draft)
     }
+}
+
+/// The files of a pull request that are marked viewed on a board.
+fn viewed_in(config: &ReviewConfig, pr: &PrId) -> HashSet<String> {
+    let viewed = config.viewed.get(&pr.to_string());
+    viewed.into_iter().flatten().cloned().collect()
 }
 
 /// The files, and the rows of each one's diff.
@@ -312,8 +318,7 @@ impl AppState {
     /// The files of a pull request that are marked viewed on this board.
     pub(super) fn viewed_files(&self, pr: &PrId) -> HashSet<String> {
         let shown = self.review_board();
-        let viewed = shown.and_then(|shown| shown.config.viewed.get(&pr.to_string()).cloned());
-        viewed.unwrap_or_default().into_iter().collect()
+        shown.map_or_else(HashSet::new, |shown| viewed_in(&shown.config, pr))
     }
 
     pub(super) fn pull(&self, pr: &PrId) -> Option<&Pull> {
@@ -544,6 +549,7 @@ impl AppState {
             return;
         }
         let now = self.now();
+        let board = self.review_board().map(|shown| shown.board);
         let source = self.review_source();
         let state = self.pull_mut(pr);
         let is_fresh = state.files_at.is_some_and(|at| now.since(at) < FILES_FRESH);
@@ -565,7 +571,9 @@ impl AppState {
         };
         let done = move |app: &mut Self, read: Result<Changes, GhError>, _: &mut Tx| {
             let now = app.now();
-            let viewed = app.viewed_files(&pr);
+            // The user may be on another board by now, with other files viewed.
+            let config = board.and_then(|board| app.review_config(board));
+            let viewed = config.map_or_else(HashSet::new, |config| viewed_in(&config, &pr));
             let state = app.pull_mut(&pr);
             state.is_reading_files = false;
             match read {

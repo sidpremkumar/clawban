@@ -18,7 +18,7 @@ use clawban_kit::ui::DryRunNotice;
 use clawban_store::settings::{LinearTarget, ReviewAction};
 use rune::{Key, Mods, TextEdit, Tx};
 
-use self::chat::link_project;
+use self::chat::{link_project, question};
 use super::act::{ActError, Asked, Hands, OwnButton};
 use super::demo::{self, Demo};
 use super::queue::{LIST, SEARCH, row_key};
@@ -339,7 +339,7 @@ fn a_command_press_names_it_in_the_chat() {
     let other = pr(38);
     command_click(&mut rig, &row_key(&other));
     assert_eq!(on_show(&rig), before);
-    let asked = &rig.app().reviews().unwrap().chat.question.text;
+    let asked = &question(&rig, &before).text;
     assert!(asked.contains(&other.url()), "{asked}");
 }
 

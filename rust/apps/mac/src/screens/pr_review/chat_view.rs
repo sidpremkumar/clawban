@@ -4,6 +4,7 @@ use std::rc::Rc;
 
 use clawban_domain::board::Board;
 use clawban_domain::board::review::ReviewBuddy;
+use clawban_domain::ids::BoardId;
 use clawban_domain::pr::ids::PrId;
 use clawban_engine::command::ReviewEdit;
 use clawban_kit::effects::spinner;
@@ -11,7 +12,7 @@ use clawban_kit::theme::Theme;
 use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, Field, rule, workspace_header};
-use rune::{Cx, El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row};
+use rune::{Cx, El, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx, col, el, row};
 
 use super::chat::{QUESTION, who};
 use super::rules::{self, buddy_title};
@@ -20,6 +21,7 @@ use super::state::Shown;
 use super::words;
 use crate::screens::captain::conversation::{self, Room};
 use crate::shell::command::Command;
+use crate::shell::sending::Sending;
 use crate::shell::state::AppState;
 
 const MENU: &str = "review-chat-menu";
@@ -155,9 +157,10 @@ fn choose(app: &AppState, theme: &Theme, shown: &Shown, pr: Option<&PrId>) -> El
         )
         .children(resume(theme, shown))
         .child(new_buddy(theme))
-        .children(pr.map(|pr| about_this(app, theme, pr)))
+        .children(pr.map(|pr| about_this(app, theme, shown.board, pr)))
     };
-    let error = pane.and_then(|pane| pane.start_error.as_ref()).map(|why| {
+    let asking = pane.and_then(|pane| pane.asking(shown.board, pr?));
+    let error = asking.and_then(|asking| asking.error.as_ref()).map(|why| {
         let ink = theme.p.amber_text;
         row()
             .role("status")
@@ -236,13 +239,13 @@ fn new_buddy(theme: &Theme) -> El {
         .child(row().child(new.build(theme)))
 }
 
-fn about_this(app: &AppState, theme: &Theme, pr: &PrId) -> El {
+fn about_this(app: &AppState, theme: &Theme, board: BoardId, pr: &PrId) -> El {
     let p = &theme.p;
     let detail = app.pull(pr).and_then(|pull| pull.detail.as_ref());
-    let Some(pane) = app.reviews().map(|reviews| &reviews.chat) else {
-        return el();
-    };
-    let is_off = pane.is_starting || detail.is_none();
+    let asking = app.reviews().and_then(|r| r.chat.asking(board, pr));
+    let question = asking.map_or_else(TextEdit::default, |asking| asking.question.clone());
+    let is_starting = app.is_sending(&Sending::ReviewChat(board, pr.clone()));
+    let is_off = is_starting || detail.is_none();
     let words = format!(
         "A chat just for {}#{}. Starting one sends the PR to T3 with your question.",
         pr.repo.name(),
@@ -257,17 +260,20 @@ fn about_this(app: &AppState, theme: &Theme, pr: &PrId) -> El {
                 .build(theme),
         )
     };
-    let field = Field::new("Ask your own question", &pane.question)
+    let about = pr.clone();
+    let field = Field::new("Ask your own question", &question)
         .key(QUESTION)
         .placeholder("Or ask your own question…")
         .lines(1, 5)
-        .on_edit(|app: &mut AppState| &mut app.reviews_mut().chat.question)
+        .on_edit(move |app: &mut AppState| {
+            &mut app.reviews_mut().chat.asking_mut(board, &about).question
+        })
         .on_submit(AppState::ask_own_question);
     let start = Button::secondary("Start")
         .key("review-question-start")
-        .disabled(is_off || pane.question.text.trim().is_empty())
+        .disabled(is_off || question.text.trim().is_empty())
         .on_press(AppState::ask_own_question);
-    let starting = pane.is_starting.then(|| {
+    let starting = is_starting.then(|| {
         row()
             .role("status")
             .center_y()
@@ -298,8 +304,15 @@ fn about_this(app: &AppState, theme: &Theme, pr: &PrId) -> El {
 
 impl AppState {
     fn ask_own_question(&mut self, tx: &mut Tx) {
-        let question = self.reviews_mut().chat.question.text.clone();
-        self.start_review_chat(&question, tx);
+        let Some(shown) = self.review_board() else {
+            return;
+        };
+        let pr = self.review_pull(&shown);
+        let chat = self.reviews().map(|reviews| &reviews.chat);
+        let asking = chat.and_then(|chat| chat.asking(shown.board, pr.as_ref()?));
+        if let Some(question) = asking.map(|asking| asking.question.text.clone()) {
+            self.start_review_chat(&question, tx);
+        }
     }
 
     fn open_chat_menu(&mut self, has_pr: bool, tx: &mut Tx) {

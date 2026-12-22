@@ -23,6 +23,7 @@ use super::queue::LIST;
 use super::rules;
 use super::state::Shown;
 use crate::screens::settings::reviews::{BOTS, ICONS, SHELL_WARNING, feeds_a_shell, icon_name};
+use crate::shell::sending::Sending;
 use crate::shell::state::AppState;
 use crate::shell::views::{over, ring};
 
@@ -430,9 +431,7 @@ fn buddy(app: &AppState, theme: &Theme, shown: &Shown, new: &NewBuddy) -> El {
     let view = app.view();
     let board = view.as_ref().and_then(|view| view.board(shown.board));
     let has_project = board.is_some_and(|board| board.t3.is_some());
-    let is_starting = app
-        .reviews()
-        .is_some_and(|reviews| reviews.chat.is_starting);
+    let is_starting = app.is_sending(&Sending::ReviewBuddy(shown.board));
     let repo = app.review_pull(shown).map(|pr| pr.repo.name().to_owned());
     let hint = format!(
         "Name, e.g. {} reviewer",

@@ -1,6 +1,8 @@
 //! The chat beside a pull request: a thread of its own, or a buddy that follows the user from one to the next. Nothing
 //! is sent to an agent until the user picks or writes something. What is said in it is the captain's screen's to show.
 
+use std::collections::HashMap;
+
 use clawban_domain::agent_runtime::{StartIn, StartRequest, Started};
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::board::review::ReviewBuddy;
@@ -24,21 +26,44 @@ use super::words;
 use crate::screens::bridge::act::Sent;
 use crate::screens::captain::starts::Opening;
 use crate::screens::captain::subject::{Subject, Who};
+use crate::shell::drafts::is_typed;
 use crate::shell::route::Route;
+use crate::shell::sending::Sending;
 use crate::shell::state::AppState;
 
 /// "Or ask your own question…".
 pub const QUESTION: &str = "review-question";
 
+/// The question a pull request's chat would start with on one board, and why that failed the last time.
+#[derive(Default)]
+pub struct Asking {
+    pub question: TextEdit,
+    pub error: Option<String>,
+}
+
 #[derive(Default)]
 pub struct ChatPane {
-    pub question: TextEdit,
-    pub is_starting: bool,
-    pub start_error: Option<String>,
+    asking: HashMap<(BoardId, PrId), Asking>,
     /// Whether T3 Code is on this Mac, once it was looked for.
     pub has_t3: Option<bool>,
     /// What is unfolded and what was copied in the comments.
     pub kit: ChatState,
+}
+
+impl ChatPane {
+    pub fn asking(&self, board: BoardId, pr: &PrId) -> Option<&Asking> {
+        self.asking.get(&(board, pr.clone()))
+    }
+
+    pub fn asking_mut(&mut self, board: BoardId, pr: &PrId) -> &mut Asking {
+        self.asking.entry((board, pr.clone())).or_default()
+    }
+
+    /// Whether a question is written that wasn't asked, on a board that `is_there`.
+    pub fn has_draft(&self, is_there: impl Fn(BoardId) -> bool) -> bool {
+        let mut asking = self.asking.iter();
+        asking.any(|((board, _), asking)| is_there(*board) && is_typed(&asking.question))
+    }
 }
 
 /// A buddy to be.
@@ -191,7 +216,7 @@ impl AppState {
 
     /// Puts `text` in the message box, with the chat on show. With no chat yet it goes into the question for a new one.
     pub(super) fn mention_in_review(&mut self, text: &str, tx: &mut Tx) {
-        let Some((shown, _)) = self.reviewing() else {
+        let Some((shown, pr)) = self.reviewing() else {
             return;
         };
         if shown.config.chat_hidden {
@@ -199,8 +224,8 @@ impl AppState {
         }
         if let Some(on) = self.review_subject() {
             self.write_in_chat(on.thread(), text, tx);
-        } else {
-            let question = &mut self.chat_pane().question;
+        } else if let Some(pr) = pr {
+            let question = &mut self.chat_pane().asking_mut(shown.board, &pr).question;
             let before = question.text.trim_end();
             let all = if before.is_empty() {
                 format!("{text} ")
@@ -288,7 +313,9 @@ impl AppState {
         let Some((shown, Some(pr))) = self.reviewing() else {
             return;
         };
-        if question.is_empty() || self.chat_pane().is_starting {
+        let board = shown.board;
+        let what = Sending::ReviewChat(board, pr.clone());
+        if question.is_empty() || self.is_sending(&what) {
             return;
         }
         let Some(pull) = self.pull(&pr) else { return };
@@ -298,34 +325,30 @@ impl AppState {
         let Some(request) = self.thread_request(&shown, title, prompt) else {
             return;
         };
-        let pane = self.chat_pane();
-        pane.is_starting = true;
-        pane.start_error = None;
-        let (board, asked) = (shown.board, question.to_owned());
+        self.chat_pane().asking_mut(board, &pr).error = None;
+        let asked = question.to_owned();
         let would_have = format!("start a chat about {pr} in T3 Code");
         let start = move |desk: &Desk| desk.tools.out.start(&request);
         let done = move |app: &mut Self, sent: Sent<Started>, tx: &mut Tx| {
             let now = app.now();
-            // The user may be on another board or pull request by now, and write a question there.
-            let on_show = app.reviewing();
-            let is_on_show =
-                on_show.is_some_and(|(shown, on)| shown.board == board && on.as_ref() == Some(&pr));
-            let pane = app.chat_pane();
-            pane.is_starting = false;
             match sent {
                 Sent::Done(started) => {
-                    if pane.question.text.trim() == asked {
-                        pane.question = TextEdit::default();
-                    }
                     let thread = started_thread(&started, now);
+                    let asking = app.chat_pane().asking.remove(&(board, pr.clone()));
+                    let written = asking.map(|asking| asking.question.text.clone());
+                    // The chat takes the question's place, so what else was written there goes in its message box.
+                    let other = written.filter(|text| !["", &asked].contains(&text.trim()));
+                    if let Some(other) = other.filter(|_| app.review_config(board).is_some()) {
+                        app.chats_mut().chat(&thread.thread_id).draft.set(&other);
+                    }
                     let edit = ReviewEdit::Thread(pr.to_string(), Some(thread));
                     app.edit_review_on(board, edit, tx);
                 }
                 Sent::DryRun => {}
-                Sent::Failed(why) => pane.start_error = is_on_show.then_some(why),
+                Sent::Failed(why) => app.chat_pane().asking_mut(board, &pr).error = Some(why),
             }
         };
-        self.act_outside(would_have, start, done, tx);
+        self.act_once(what, would_have, start, done, tx);
     }
 
     /// Starts the buddy the sheet describes. It is told who it is, and reviews nothing.
@@ -336,22 +359,17 @@ impl AppState {
         let Some((emoji, name)) = self.new_buddy().and_then(NewBuddy::named) else {
             return;
         };
-        if self.chat_pane().is_starting {
-            return;
-        }
         let repo = pr.map(|pr| pr.repo.to_string());
         let title = words::buddy_thread_title(&emoji, &name);
         let prompt = words::buddy_opening(&name, repo.as_deref());
         let Some(request) = self.thread_request(&shown, title, prompt) else {
             return;
         };
-        self.chat_pane().is_starting = true;
         let board = shown.board;
         let would_have = format!("start the review buddy {name} in T3 Code");
         let start = move |desk: &Desk| desk.tools.out.start(&request);
         let done = move |app: &mut Self, sent: Sent<Started>, tx: &mut Tx| {
             let now = app.now();
-            app.chat_pane().is_starting = false;
             match sent {
                 Sent::Done(started) => {
                     let Some(id) = new_buddy_id() else { return };
@@ -377,7 +395,7 @@ impl AppState {
                 }
             }
         };
-        self.act_outside(would_have, start, done, tx);
+        self.act_once(Sending::ReviewBuddy(board), would_have, start, done, tx);
     }
 
     /// Gives a board a buddy and shows its chat there, whichever board is on show.

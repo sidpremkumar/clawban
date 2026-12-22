@@ -4,6 +4,7 @@
 use std::fmt::Display;
 
 use clawban_domain::ids::{BoardId, CardId, InboxItemId, MissionId};
+use clawban_domain::pr::ids::PrId;
 use clawban_engine::outbound::Answer;
 use clawban_engine::services::Desk;
 use rune::Tx;
@@ -22,6 +23,10 @@ pub enum Sending {
     PlanCanvas(MissionId),
     /// A card's agent being settled, taken back out or let go of.
     LetGo(CardId),
+    /// The chat about a pull request being started on a review board.
+    ReviewChat(BoardId, PrId),
+    /// A new buddy being started on a review board.
+    ReviewBuddy(BoardId),
 }
 
 impl AppState {
