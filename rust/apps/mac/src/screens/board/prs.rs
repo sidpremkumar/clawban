@@ -15,7 +15,6 @@ use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, Chip, status_dot};
 use rune::{El, PointerPress, Tx, el, row};
 
-use super::agents::GitHub;
 use super::listing::{Heading, Listing, Tab, line, tabs};
 use super::menus;
 use super::state::Popover;
@@ -99,10 +98,10 @@ pub fn view(app: &AppState, theme: &Theme, filter: PrFilter, picked: usize) -> O
             urls.push(item.pr.url.clone());
         }
     }
-    let github = app.agents().map_or(GitHub::Ready, |a| a.github);
+    let hint = app.github_hint();
     let refresh = Button::icon(&icons::ARROW_CLOCKWISE, "Refresh from GitHub")
         .key("prs-refresh")
-        .disabled(github != GitHub::Ready)
+        .disabled(hint.is_some())
         .on_press(AppState::refresh_pulls);
     let copied = urls.clone();
     let listing = Listing {
@@ -133,7 +132,7 @@ pub fn view(app: &AppState, theme: &Theme, filter: PrFilter, picked: usize) -> O
         } else {
             "Nothing here."
         },
-        note: github.hint().map(str::to_owned),
+        note: hint,
         keys: "↑↓ select · ↩ open · ⌘C copy link",
     };
     Some(listing.build(

@@ -10,10 +10,11 @@ use clawban_domain::pr::list::PrFilter;
 use clawban_engine::command::{
     BoardCommand, BoardDraft, BoardField, CardCommand, ColumnsDraft, Command, LinearCommand, Made,
 };
+use clawban_engine::monitor::Reach;
+use clawban_integrations::github::GhError;
 use clawban_integrations::http::status::{Level, Service, ServiceStatus};
 use clawban_kit::board::Slot;
 
-use super::agents::GitHub;
 use super::state::{Popover, access};
 use crate::screens::Scene;
 use crate::shell::route::Route;
@@ -28,9 +29,13 @@ pub const ALL: &[Scene] = &[
     ("board/sync-failed", sync_failed),
     ("board/missing-thread", missing_thread),
     ("board/starting", starting),
-    ("board/prs", |app| pulls(app, GitHub::Ready)),
-    ("board/no-gh", |app| pulls(app, GitHub::Missing)),
-    ("board/gh-signed-out", |app| pulls(app, GitHub::SignedOut)),
+    ("board/prs", |app| pulls(app, None)),
+    ("board/no-gh", |app| {
+        pulls(app, Some(GhError::NotInstalled));
+    }),
+    ("board/gh-signed-out", |app| {
+        pulls(app, Some(GhError::NotLoggedIn));
+    }),
     ("board/no-prs", no_pulls),
     ("board/cards", cards),
     ("board/no-cards", no_cards),
@@ -156,10 +161,10 @@ fn open(app: &mut AppState, popover: Popover) {
     }
 }
 
-fn pulls(app: &mut AppState, github: GitHub) {
+fn pulls(app: &mut AppState, silent: Option<GhError>) {
     busy(app);
     if let Some(agents) = app.agents_mut() {
-        agents.github = github;
+        agents.health.github = silent.map_or(Reach::Answers, Reach::Silent);
     }
     open(app, Popover::Pulls(PrFilter::All));
 }

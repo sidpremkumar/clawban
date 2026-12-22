@@ -16,39 +16,19 @@ use clawban_engine::monitor::{Health, Reach};
 use clawban_engine::notify::OnShow;
 use clawban_engine::outbound::{Act, Answer};
 use clawban_engine::services::Desk;
+use clawban_integrations::github::GhError;
 use clawban_kit::ui::DryRunNotice;
 use rune::Tx;
 
+use super::words::Now;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
 const NO_SERVICES: &str = "Clawban's services aren't running, so nothing was sent.";
 
-/// Whether `gh` can say more of a pull request than its number.
-///
-/// GAP (S15 part 7): the monitor doesn't say yet, so it is always ready.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum GitHub {
-    #[default]
-    Ready,
-    Missing,
-    SignedOut,
-}
-
-impl GitHub {
-    pub const fn hint(self) -> Option<&'static str> {
-        match self {
-            Self::Ready => None,
-            Self::Missing => Some("Install the GitHub CLI (gh) to see titles, checks and reviews."),
-            Self::SignedOut => Some("Run `gh auth login` to see titles, checks and reviews."),
-        }
-    }
-}
-
 /// What the monitor last said about the board on show.
 #[derive(Default)]
 pub struct Agents {
-    pub github: GitHub,
     pub pulls: Rc<[PrDetails]>,
     /// Cards whose agent is being started, by anyone.
     pub starting: Vec<CardId>,
@@ -82,9 +62,35 @@ impl AppState {
         self.engine()?.services()
     }
 
+    /// Why pull requests have no titles, checks and reviews now, and what to do about it.
+    pub fn github_hint(&self) -> Option<String> {
+        let Reach::Silent(why) = &self.agents()?.health.github else {
+            return None;
+        };
+        Some(match why {
+            GhError::NotInstalled => {
+                "Install the GitHub CLI (gh) to see titles, checks and reviews.".to_owned()
+            }
+            GhError::NotLoggedIn => {
+                "Run `gh auth login` to see titles, checks and reviews.".to_owned()
+            }
+            GhError::RateLimited { until } => format!(
+                "GitHub rate limit low · PR updates paused until {}",
+                Now::of(self).clock(*until)
+            ),
+            other => other.to_string(),
+        })
+    }
+
+    /// Says which agents of missions couldn't start.
+    pub fn say_failures(&mut self, tx: &mut Tx) {
+        let Some(desk) = self.desk() else { return };
+        for failed in desk.errands.take_failures() {
+            self.warn(failed.why, tx);
+        }
+    }
+
     /// Takes over what the monitor knows by now.
-    ///
-    /// GAP (S15 part 7): it says nothing when that changes, so this is asked with every other change and once a minute.
     pub fn read_monitor(&mut self) {
         let desk = self.desk();
         let pulls: Vec<_> = match (&desk, self.view(), self.selected) {

@@ -43,6 +43,15 @@ impl Now {
         due < self.at && self.day(due) != self.day(self.at)
     }
 
+    /// "3:05 PM".
+    pub fn clock(self, at: Timestamp) -> String {
+        let seconds = (at + self.offset).unix_millis().div_euclid(1000);
+        let minutes = seconds.div_euclid(60).rem_euclid(24 * 60);
+        let (hour, minute) = (minutes / 60, minutes % 60);
+        let half = if hour < 12 { "AM" } else { "PM" };
+        format!("{}:{minute:02} {half}", (hour + 11) % 12 + 1)
+    }
+
     /// "5 minutes ago", "yesterday".
     pub fn ago(self, at: Timestamp) -> String {
         let seconds = self.at.since(at).as_seconds().max(0);
@@ -91,6 +100,14 @@ mod tests {
         assert!(!late("2026-03-04T09:00:00Z"));
         assert!(late("2026-03-04T07:00:00Z"));
         assert!(!late("2026-03-09T07:00:00Z"));
+    }
+
+    #[test]
+    fn a_time_of_day_is_the_users() {
+        let clock = |at: &str| now().clock(at.parse().unwrap());
+        assert_eq!(clock("2026-03-04T18:05:00Z"), "10:05 AM");
+        assert_eq!(clock("2026-03-04T08:00:00Z"), "12:00 AM");
+        assert_eq!(clock("2026-03-04T20:30:00Z"), "12:30 PM");
     }
 
     #[test]

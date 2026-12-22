@@ -45,7 +45,12 @@ pub const SCREEN: Screen = Screen {
         states.insert(BoardScreen::default());
         states.insert(agents::Agents::default());
     },
-    on_change: |app, _: &Change, tx| app.board_changed(tx),
+    on_change: |app, change, tx| {
+        if matches!(change, Change::MissionsChanged(_)) {
+            app.say_failures(tx);
+        }
+        app.board_changed(tx);
+    },
     on_command: take,
     poll: AppState::poll_board,
     scenes: scenes::ALL,
