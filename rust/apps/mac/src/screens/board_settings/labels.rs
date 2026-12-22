@@ -3,23 +3,19 @@
 use std::path::PathBuf;
 
 use clawban_domain::card::Card;
-use clawban_domain::pr::labels::{
-    self, Label, card_repos, is_picked, other_folders, takes_dark_text, toggled,
-};
+use clawban_domain::pr::labels::{self, Label, card_repos, other_folders, toggled};
 use clawban_engine::command::{BoardCommand, BoardField};
 use clawban_engine::engine::Engine;
-use clawban_kit::theme::{Theme, ThemeColor};
-use clawban_kit::tokens::{TypeRole, radius};
-use clawban_kit::ui::{Button, Field, PopoverTrigger, icons, popover, status_dot};
-use rune::{El, ScrollSpec, TextEdit, Tx, col, el, icon, row};
+use clawban_kit::theme::Theme;
+use clawban_kit::ui::{Button, Field, icons};
+use rune::{El, Tx, col, el, row};
 
 use super::{Settings, Sheet, saved, state};
-use crate::screens::board::columns::drawn;
 use crate::screens::settings::form;
+use crate::screens::settings::label_picker::{Adding, Hooks, LabelPicker};
 use crate::screens::settings::outside::{Outside, Refused};
 use crate::screens::settings::repos::NoLabels;
 use crate::shell::state::AppState;
-use crate::shell::views;
 
 type Listed = Result<Vec<Label>, NoLabels>;
 
@@ -29,8 +25,7 @@ pub(super) struct Labels {
     pub list: Option<(PathBuf, Option<Listed>)>,
     /// The repo they are listed from on a board without one, whose cards use several.
     chosen: Option<PathBuf>,
-    pub is_open: bool,
-    query: TextEdit,
+    pub adding: Adding,
     labelling: bool,
     /// What became of "Label existing PRs".
     report: Option<String>,
@@ -92,7 +87,7 @@ pub(super) fn load(app: &mut AppState, again: bool, tx: &mut Tx) {
         return;
     }
     settings.labels.list = Some((folder.clone(), None));
-    settings.labels.is_open = false;
+    settings.labels.adding.is_open = false;
     let asked = settings.ask();
     let of = folder.clone();
     app.in_background(
@@ -127,7 +122,17 @@ pub(super) fn card(sheet: &Sheet<'_>, layer: &mut Vec<El>) -> Option<El> {
     let name = name.map_or("the repo".into(), |name| name.to_string_lossy());
     if is_picker {
         let labels = found.flatten().and_then(|found| found.as_ref().ok());
-        rows.push(picker(sheet, labels.map(Vec::as_slice), &name, layer));
+        let picker = LabelPicker {
+            labels: labels.map(Vec::as_slice),
+            picked: &state.draft.labels(),
+            repo: &name,
+            adding: &state.labels.adding,
+            hooks: Hooks {
+                adding: |app| &mut self::state(app).labels.adding,
+                toggle,
+            },
+        };
+        rows.push(picker.build(theme, layer));
     } else {
         let field = Field::new("Labels", &state.draft.labels)
             .placeholder("security-audit, ai-generated")
@@ -321,167 +326,8 @@ pub(super) fn reported(labelled: usize, failed: usize) -> String {
     format!("Labelled {labelled} PR{plural}{failed}")
 }
 
-// Picking.
-
 fn toggle(app: &mut AppState, name: &str) {
     let draft = &mut state(app).draft;
     let picked = toggled(&draft.labels(), name);
     draft.set_labels(&picked);
-}
-
-fn picker(sheet: &Sheet<'_>, labels: Option<&[Label]>, repo: &str, layer: &mut Vec<El>) -> El {
-    let (theme, state) = (sheet.theme, sheet.state);
-    let picked = state.draft.labels();
-    let chips = picked.iter().map(|name| chip(theme, name, labels, repo));
-    let chips = row().w_full().flex_wrap().gap(5.0).children(chips);
-    let add = Button::secondary("Add label")
-        .key("add-label")
-        .leading(icons::named("plus"))
-        .disabled(labels.is_none())
-        .on_press(|app: &mut AppState, tx| {
-            let labels = &mut self::state(app).labels;
-            labels.is_open = !labels.is_open;
-            labels.query = TextEdit::default();
-            tx.focus("label-query", true);
-        })
-        .build(theme);
-    let trigger = PopoverTrigger {
-        key: "label-picker",
-        label: "Labels",
-        open: state.labels.is_open,
-        button: add,
-    };
-    let close = |app: &mut AppState, _: &mut Tx| self::state(app).labels.is_open = false;
-    let list = || list(theme, state, labels.unwrap_or_default(), &picked, repo);
-    let add = popover(theme, trigger, list, close, layer);
-    let loading = labels
-        .is_none()
-        .then(|| form::note(theme, "Loading labels…"));
-    col()
-        .w_full()
-        .gap(6.0)
-        .children((!picked.is_empty()).then_some(chips))
-        .children(loading)
-        .child(row().child(add))
-}
-
-fn chip(theme: &Theme, name: &str, labels: Option<&[Label]>, repo: &str) -> El {
-    let p = &theme.p;
-    let one = [name.to_owned()];
-    let label = labels.and_then(|labels| labels.iter().find(|l| is_picked(&l.name, &one)));
-    let is_missing = labels.is_some() && label.is_none();
-    let color = label.and_then(|label| label.color);
-    let fill = color.map_or(p.ink().with_alpha(0.14), drawn);
-    let ink = match color {
-        Some(color) if takes_dark_text(color) => ThemeColor::BLACK,
-        Some(_) => ThemeColor::WHITE,
-        None => p.text,
-    };
-    let help = match label {
-        _ if is_missing => format!("Not in {repo}: create it on GitHub or remove it."),
-        Some(label) => label.description.clone(),
-        None => String::new(),
-    };
-    let size = theme.t.icon_size(TypeRole::Micro);
-    let warning = is_missing.then(|| {
-        icon(&icons::WARNING_FILL, size)
-            .color(p.amber_text.color())
-            .label("Not in the repo")
-    });
-    let own = name.to_owned();
-    let cross = icon(icons::named("xmark"), size).color(ink.color());
-    let remove = views::ring(theme, el().padding(2.0).child(cross))
-        .key(format!("remove-label-{name}"))
-        .role("button")
-        .label(format!("Remove {name}"))
-        .help(format!("Remove {name}"))
-        .focusable(true)
-        .press_on_return()
-        .on_press(move |app: &mut AppState, _: &mut Tx| toggle(app, &own));
-    let shown = label.map_or(name, |label| &label.name);
-    let chip = row()
-        .key(format!("label-{name}"))
-        .center_y()
-        .gap(4.0)
-        .px(6.0)
-        .py(2.0)
-        .radius(radius::SM)
-        .fill(fill.color())
-        .children(warning)
-        .child(theme.text(shown, TypeRole::Micro, ink))
-        .child(remove);
-    if help.is_empty() {
-        chip
-    } else {
-        chip.help(help)
-    }
-}
-
-fn list(theme: &Theme, state: &Settings, all: &[Label], picked: &[String], repo: &str) -> El {
-    let shown = labels::search(all, &state.labels.query.text);
-    let first = shown.first().map(|label| label.name.clone());
-    let search = Field::new("Search labels", &state.labels.query)
-        .placeholder("Search labels")
-        .key("label-query")
-        .on_edit(|app: &mut AppState| &mut self::state(app).labels.query)
-        .on_submit(move |app: &mut AppState, _| {
-            if let Some(name) = &first {
-                toggle(app, name);
-            }
-        })
-        .build(theme);
-    let words = |words: String| {
-        let words = theme.text(words, TypeRole::Meta, theme.p.text_dim);
-        col().padding(12.0).child(words.wrap().role("status"))
-    };
-    let body = if all.is_empty() {
-        words(format!("{repo} has no labels. Create them on GitHub."))
-    } else if shown.is_empty() {
-        words("No labels match.".to_owned())
-    } else {
-        let rows = shown.into_iter().map(|label| choice(theme, label, picked));
-        col()
-            .key("labels")
-            .w_full()
-            .grow(1.0)
-            .min_h(0.0)
-            .scroll(ScrollSpec::default())
-            .child(col().w_full().padding(8.0).gap(1.0).children(rows))
-    };
-    col()
-        .w(theme.t.scaled(320.0))
-        .h(theme.t.scaled(320.0))
-        .child(col().w_full().padding(8.0).child(search))
-        .child(clawban_kit::ui::rule(theme))
-        .child(body)
-}
-
-fn choice(theme: &Theme, label: &Label, picked: &[String]) -> El {
-    let p = &theme.p;
-    let is_on = is_picked(&label.name, picked);
-    let title = if is_on {
-        theme.strong(&label.name, TypeRole::Body, p.text)
-    } else {
-        theme.text(&label.name, TypeRole::Body, p.text)
-    };
-    let about = (!label.description.is_empty()).then(|| {
-        theme
-            .text(&label.description, TypeRole::Meta, p.text_dim)
-            .max_lines(2)
-    });
-    let face = row()
-        .w_full()
-        .items_start()
-        .gap(8.0)
-        .child(
-            col()
-                .pt(5.0)
-                .child(status_dot(label.color.map_or(p.text_faint, drawn), 9.0)),
-        )
-        .child(col().grow(1.0).min_w(0.0).child(title).children(about));
-    let name = label.name.clone();
-    let key = format!("pick-{name}");
-    form::tick(theme, (&key, &label.name), is_on, face, move |app, _| {
-        toggle(app, &name);
-    })
 }

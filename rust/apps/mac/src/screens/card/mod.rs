@@ -3,22 +3,31 @@
 mod agent;
 mod cta;
 mod due;
+mod found;
+mod from_ticket;
 #[cfg(test)]
 mod goldens;
 #[cfg(test)]
 mod hands;
 mod header;
+pub mod labels;
 mod menu;
 mod meta;
+mod model;
 mod notes;
 mod parts;
+mod place;
 mod pulls;
 mod scenes;
+mod sheet;
 mod start;
 mod state;
 #[cfg(test)]
 mod tests;
+pub mod thread;
+pub mod ticket;
 
+use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_engine::query::CardDetail;
 use clawban_kit::theme::Theme;
 use rune::{Cx, El, Key, KeyEvent, ScrollSpec, Tx, col, el};
@@ -41,6 +50,8 @@ struct Shown<'a> {
     theme: &'a Theme,
     detail: &'a CardDetail<'a>,
     now: Now,
+    /// Where an agent starts.
+    runtime: RuntimeKind,
     cta: PrimaryCta,
     /// The agent finished and the next step is the user's.
     is_turn: bool,
@@ -60,12 +71,14 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
     let (card, now) = (detail.card, Now::of(app));
     let facts = data.facts(detail.board, app.seen_here());
     let on = detail.board.with(&facts);
+    let (runtime, _) = place::runtime(app, id, &detail.workspace);
     let shown = Shown {
         app,
         theme: &theme,
         detail: &detail,
         now,
-        cta: primary(card, detail.board),
+        runtime,
+        cta: primary(card, detail.board, runtime),
         is_turn: on.awaits_user(card, now.at),
         is_with_captain: on.is_with_coordinator(card, now.at),
     };

@@ -102,9 +102,10 @@ impl AppState {
             Command::ToggleShippingYard
             | Command::SyncLinear
             | Command::NewCard
-            | Command::LinkLinearIssue(_)
-            | Command::EditCardLabels(_)
-            | Command::SwitchCardThread(_) => self.ask_screens(&command, tx),
+            => self.ask_screens(&command, tx),
+            Command::EditCardLabels(card) => self.open_sheet(Route::CardLabels, About::Card(card)),
+            Command::SwitchCardThread(card) => self.open_sheet(Route::CardThread, About::Card(card)),
+            Command::LinkLinearIssue(card) => self.open_sheet(Route::CardTicket, About::Card(card)),
         }
     }
 

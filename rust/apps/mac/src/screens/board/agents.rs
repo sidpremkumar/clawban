@@ -146,7 +146,7 @@ impl AppState {
         }
     }
 
-    fn say_dry_run(&mut self, act: &Act, tx: &mut Tx) {
+    pub fn say_dry_run(&mut self, act: &Act, tx: &mut Tx) {
         self.show_toast(DryRunNotice::new(act.to_string()).toast(), tx);
     }
 

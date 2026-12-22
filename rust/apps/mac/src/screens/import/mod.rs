@@ -3,7 +3,7 @@
 
 mod due;
 mod linear;
-mod list;
+pub mod list;
 mod rex;
 mod scenes;
 mod t3;

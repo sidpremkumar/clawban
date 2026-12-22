@@ -2,6 +2,7 @@
 
 pub mod fixtures;
 pub mod form;
+pub mod label_picker;
 pub mod outside;
 pub mod repos;
 #[cfg(test)]

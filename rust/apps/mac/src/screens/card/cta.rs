@@ -20,9 +20,10 @@ pub enum PrimaryCta {
     None,
 }
 
-pub fn primary(card: &Card, board: &Board) -> PrimaryCta {
+/// `runtime` is where an agent would start.
+pub fn primary(card: &Card, board: &Board, runtime: RuntimeKind) -> PrimaryCta {
     let Some(agent) = &card.agent else {
-        return PrimaryCta::Start(Workspace::of(card, Some(board)).runtime);
+        return PrimaryCta::Start(runtime);
     };
     let runtime = agent.effective_runtime();
     let is_rex = runtime == RuntimeKind::Rex;
@@ -77,6 +78,10 @@ mod tests {
 
     use super::*;
     use crate::testing::demo_engine;
+
+    fn primary(card: &Card, board: &Board) -> PrimaryCta {
+        super::primary(card, board, Workspace::of(card, Some(board)).runtime)
+    }
 
     /// Two boards of the demo's shape, one for each runtime, and a card without an agent.
     fn boards() -> (Board, Board, Card) {
