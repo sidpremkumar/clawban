@@ -1,8 +1,11 @@
 //! The board's place in the window's toolbar, and its menus.
 
+use clawban_domain::card::agent::RequestKind;
 use clawban_domain::ids::ColumnId;
 use clawban_engine::command::CanvasCommand;
 use clawban_engine::ports::Openable;
+use clawban_integrations::t3::requests::{Form, PendingRequest};
+use clawban_integrations::t3::transcript::RunState;
 use clawban_kit::board::{BoardEvent, ColumnPress, NextPress};
 use clawban_kit::ui::DryRunNotice;
 
@@ -126,6 +129,32 @@ fn a_synced_board_is_synced_by_hand_and_a_dry_run_sends_nothing() {
     assert!(picks(&rig).contains(&sync));
     rig.run(Command::SyncLinear);
     assert!(rig.says(DryRunNotice::TITLE));
+}
+
+#[test]
+fn the_captain_needs_the_user_while_its_request_waits_whatever_its_run_says() {
+    let mut rig = trailhead();
+    let view = rig.app().view().unwrap();
+    let captain = rig.app().board(&view).unwrap().captain.clone();
+    let thread = captain.unwrap().thread.thread_id;
+    let needs_user = |rig: &Rig| {
+        let spoken = rig.rt.accessibility_json().to_string();
+        spoken.contains("Captain, needs you")
+    };
+    for (request, needs) in [(false, false), (true, true)] {
+        let thread = thread.clone();
+        rig.update(move |app, _| {
+            let facts = &mut app.chats_mut().chat(&thread).facts;
+            facts.run = RunState::Running;
+            facts.request = request.then(|| PendingRequest {
+                id: "ask".into(),
+                kind: RequestKind::Question,
+                title: "Undo or ask first?".to_owned(),
+                form: Form::InT3,
+            });
+        });
+        assert_eq!(needs_user(&rig), needs);
+    }
 }
 
 #[test]

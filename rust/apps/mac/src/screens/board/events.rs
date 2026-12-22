@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use clawban_domain::card::Priority;
-use clawban_domain::ids::{CardId, ColumnId};
+use clawban_domain::ids::{BoardId, CardId, ColumnId};
 use clawban_domain::pr::PrDetails;
 use clawban_domain::pr::link::PrLink;
 use clawban_engine::command::{
@@ -206,9 +206,21 @@ impl AppState {
         );
     }
 
-    /// Adds a card with this title. A pasted pull request's link names the card after it.
     pub fn add_card(&mut self, column: ColumnId, title: &str, tx: &mut Tx) {
-        let Some(board) = self.selected else { return };
+        if let Some(board) = self.selected {
+            self.add_card_on(board, column, title, tx);
+        }
+    }
+
+    /// Adds a card with this title to any board. A pasted pull request's link names the card after it. `false` when it
+    /// wasn't added.
+    pub fn add_card_on(
+        &mut self,
+        board: BoardId,
+        column: ColumnId,
+        title: &str,
+        tx: &mut Tx,
+    ) -> bool {
         let link = PrLink::pasted(title);
         let url = title.trim().to_owned();
         let short = link.as_ref().map(|link| link.card_title(""));
@@ -220,12 +232,13 @@ impl AppState {
             priority: Priority::None,
             local_only: false,
         };
-        let made = self.apply(CardCommand::Add(draft), tx);
-        if let (Some(Made::Card(card)), Some((link, short))) =
-            (made.map(|outcome| outcome.made), link.zip(short))
-        {
+        let Some(added) = self.apply(CardCommand::Add(draft), tx) else {
+            return false;
+        };
+        if let (Made::Card(card), Some((link, short))) = (added.made, link.zip(short)) {
             self.name_after_pull(card, (link, url), short, tx);
         }
+        true
     }
 
     /// Titles a card after its pull request once GitHub has said what that is called, unless the user named it since.

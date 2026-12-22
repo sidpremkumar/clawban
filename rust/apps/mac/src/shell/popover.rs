@@ -2,10 +2,10 @@
 
 use clawban_domain::board::Board;
 use clawban_domain::board::column::ColumnRole;
-use clawban_domain::card::{Card, Priority};
+use clawban_domain::card::Card;
 use clawban_domain::ids::BoardId;
 use clawban_domain::yard::AgentGroup;
-use clawban_engine::command::{CardCommand, CardDraft, SettingsCommand};
+use clawban_engine::command::SettingsCommand;
 use clawban_engine::query::View;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
@@ -148,15 +148,7 @@ impl AppState {
             .or_else(|| board.column_for(ColumnRole::Backlog))
             .or_else(|| board.columns.iter().find(|c| !c.hidden));
         let Some(column) = column else { return };
-        let draft = CardDraft {
-            board: board.id,
-            column: column.id,
-            title,
-            notes: String::new(),
-            priority: Priority::default(),
-            local_only: false,
-        };
-        if self.apply(CardCommand::Add(draft), tx).is_some() {
+        if self.add_card_on(board.id, column.id, &title, tx) {
             self.quick_add.added = Some(format!("Added to {} → {}", board.name, column.name));
             self.quick_add.title = TextEdit::new("");
         }

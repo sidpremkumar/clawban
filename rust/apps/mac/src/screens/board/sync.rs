@@ -20,16 +20,22 @@ impl AppState {
     pub fn is_linear_connected(&self) -> bool {
         let services = self.integrations.iter();
         let known = services.into_iter().find(|s| s.service == Service::Linear);
-        known.is_none_or(|s| s.level != Level::NeedsSetup)
+        known.is_none_or(|s| !matches!(s.level, Level::Off | Level::NeedsSetup))
+    }
+
+    /// Whether a menu's sync entry can be picked.
+    pub fn can_sync_linear(&self) -> bool {
+        self.is_linear_connected() && !self.is_syncing()
     }
 
     /// The menu entry's words, and whether it can be picked.
     pub fn linear_sync(&self) -> (&'static str, bool) {
-        if self.is_syncing() {
-            ("Syncing with Linear…", false)
+        let words = if self.is_syncing() {
+            "Syncing with Linear…"
         } else {
-            ("Sync with Linear", self.is_linear_connected())
-        }
+            "Sync with Linear"
+        };
+        (words, self.can_sync_linear())
     }
 
     /// Reads Linear now. Only a live copy sends the user's own changes there too.

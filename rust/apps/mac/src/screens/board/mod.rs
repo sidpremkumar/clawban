@@ -14,6 +14,8 @@ mod header_drag;
 mod hold;
 pub mod link;
 mod listing;
+#[cfg(test)]
+mod menu_tests;
 pub mod menus;
 mod next;
 pub mod prs;

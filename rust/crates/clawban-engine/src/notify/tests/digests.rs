@@ -187,6 +187,28 @@ fn the_user_hears_once_the_captain_reviewed_and_only_once() {
 }
 
 #[test]
+fn a_notification_about_an_item_names_the_card_it_is_linked_to() {
+    let desk = Desk::new();
+    for (id, card_id) in [("ib-1", Some(desk.card)), ("ib-2", None)] {
+        desk.file_item(InboxItem {
+            card_id,
+            created_at: desk.now() - mins(10),
+            digested_at: Some(desk.now() - mins(10)),
+            reviewed_at: Some(desk.now() - mins(9)),
+            ..item(id, InboxKind::Decision, id)
+        });
+    }
+    desk.check();
+    let mut posted = desk.fakes.notifier.posted();
+    posted.sort_by(|a, b| a.id.cmp(&b.id));
+    let about: Vec<_> = posted.iter().map(|p| (p.id.as_str(), p.card)).collect();
+    assert_eq!(
+        about,
+        [("inbox-ib-1", Some(desk.card)), ("inbox-ib-2", None)]
+    );
+}
+
+#[test]
 fn an_item_taken_back_before_a_busy_captain_saw_it_never_reaches_the_user() {
     let desk = Desk::new();
     desk.captain_runs(Some(LatestRun::Active));

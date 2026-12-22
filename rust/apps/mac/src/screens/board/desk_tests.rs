@@ -184,6 +184,23 @@ fn a_pasted_pull_request_names_its_card_once_github_answers() {
 }
 
 #[test]
+fn a_pull_request_pasted_in_the_menu_bar_names_its_card_too() {
+    let url = "https://github.com/demo/trailhead/pull/42";
+    let mut rig = trailhead_on(Quiet {
+        pulls: vec![PrDetails::open(42, url, "Offline maps")],
+        ..Quiet::default()
+    });
+    rig.update(move |app, tx| {
+        app.quick_add.type_title(url);
+        app.quick_add(tx);
+    });
+    let view = rig.app().view().unwrap();
+    let mut added = view.cards_on(rig.board("Chores"));
+    let added = added.find(|card| card.notes == url).unwrap();
+    assert_eq!(added.title, "#42 demo/trailhead Offline maps");
+}
+
+#[test]
 fn a_rex_that_is_not_running_can_be_started_from_the_banner() {
     for (why, button) in [
         ("Rex isn't running: the daemon is gone", Some("Start Rex")),

@@ -125,11 +125,8 @@ fn captain(app: &AppState, theme: &Theme, board: &Board, is_roomy: bool) -> El {
     let chat = thread
         .zip(app.chats())
         .and_then(|(id, chats)| chats.get(id));
-    let run = chat.map(|chat| &chat.facts.run);
-    let (needs_user, works) = (
-        matches!(run, Some(RunState::WaitingForInput)),
-        matches!(run, Some(RunState::Running)),
-    );
+    let needs_user = chat.is_some_and(|chat| chat.is_waiting());
+    let works = chat.is_some_and(|chat| chat.facts.run == RunState::Running);
     let (label, name) = match (needs_user, works) {
         (true, _) => ("Captain needs you", "Captain, needs you"),
         (_, true) => ("Captain", "Captain, working"),
