@@ -274,7 +274,7 @@ pub fn waiting(ui: &Ui<'_>, key: &str, item: &WorkItem, names_mission: bool) -> 
         .build(&ui.theme);
     face.child(ui.dim(&item.summary))
         .children(item.pr.as_ref().map(|pr| ui.pull_request(pr)))
-        .child(if ui.large() {
+        .child(if ui.narrow() {
             // Each in a row of its own, so it is as wide as that.
             let approve = row().w_full().child(ui.approve(&key, &item.id));
             col().w_full().gap(8.0).child(approve).child(look)

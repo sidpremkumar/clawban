@@ -81,7 +81,7 @@ fn board_row(ui: &Ui<'_>, board: &Board) -> El {
         works.map(|text| ui.chip(Chip::new(text).tint(WORKING_TEXT))),
     ];
     let chips = chips.into_iter().flatten();
-    let says = if ui.large() {
+    let says = if ui.narrow() {
         let under =
             (waiting + working > 0).then(|| row().w_full().flex_wrap().gap(8.0).children(chips));
         let both = col().grow(1.0).min_w(0.0).gap(6.0);

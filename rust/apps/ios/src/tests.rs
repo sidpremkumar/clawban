@@ -92,32 +92,75 @@ fn text_follows_dynamic_type() {
     assert!(after > before, "a larger header moves what is under it");
 }
 
+/// The app at a text size, with where an element is: x, y, width and height.
+fn scaled(size: (f32, f32), scale: f32, pose: impl Fn(&mut App)) -> Runtime<App> {
+    let mut rt = posed(size, pose);
+    rt.set_system_text_scale(scale);
+    settle(&mut rt);
+    rt
+}
+
+fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
+    let mut found = rt.elements().into_iter();
+    let element = found.find(|e| e.key.as_deref() == Some(key));
+    element.unwrap_or_else(|| panic!("no {key}")).rect
+}
+
+const NARROW: (f32, f32) = (375.0, 667.0);
+
 /// On the narrowest phone, at the largest text.
 #[test]
 fn nothing_is_cut_off_at_the_largest_text() {
-    const NARROW: (f32, f32) = (375.0, 667.0);
-    let large = |pose: fn(&mut App)| {
-        let mut rt = posed(NARROW, pose);
-        rt.set_system_text_scale(3.0);
-        settle(&mut rt);
-        rt
-    };
-    let rect = |rt: &Runtime<App>, key: &str| {
-        let mut found = rt.elements().into_iter();
-        let element = found.find(|e| e.key.as_deref() == Some(key));
-        element.unwrap_or_else(|| panic!("no {key}")).rect
-    };
-    let rt = large(|_| {});
-    let approve = rect(&rt, "chat-4-waiting-CLW-208-approve");
-    let look = rect(&rt, "chat-4-waiting-CLW-208-look");
-    assert!(look[1] >= approve[1] + approve[3], "one under the other");
-    let rt = large(App::open_switcher);
+    let rt = scaled(NARROW, 3.0, App::open_switcher);
     let name = rect(&rt, "board-name-clawban");
     assert!(name[2] > 200.0, "the name has {} points", name[2]);
-    let rt = large(|app| app.open_card("CLW-212"));
+    let rt = scaled(NARROW, 3.0, |app| app.open_card("CLW-212"));
     for key in ["pr-lines-170", "card-mission-stage"] {
         let [x, _, width, _] = rect(&rt, key);
         assert!(x + width <= NARROW.0, "{key} ends at {}", x + width);
+    }
+}
+
+#[test]
+fn two_buttons_go_one_under_the_other_where_they_dont_fit() {
+    let stacked = |size, scale| {
+        let rt = scaled(size, scale, |_| {});
+        let approve = rect(&rt, "chat-4-waiting-CLW-208-approve");
+        let look = rect(&rt, "chat-4-waiting-CLW-208-look");
+        look[1] >= approve[1] + approve[3]
+    };
+    assert!(!stacked(NARROW, 1.0));
+    assert!(stacked(NARROW, 3.0));
+    // Beside the canvas, the chat has 290 of these 600 points.
+    let two_panes = (600.0, 852.0);
+    assert!(!stacked(two_panes, 1.0));
+    assert!(stacked(two_panes, 1.1));
+}
+
+#[test]
+fn an_unfolded_plan_stays_inside_its_pane_at_every_text_size() {
+    for (size, pane) in [(NARROW, 375.0), ((600.0, 852.0), 290.0)] {
+        for scale in [1.0, 1.1, 1.3, 1.8, 3.0] {
+            let rt = scaled(size, scale, |app| {
+                app.open_thread(Thread::Mission("review-gate".into()));
+                app.plan_open = true;
+            });
+            let plan = "plan-review-gate";
+            let words: Vec<_> = rt
+                .elements()
+                .into_iter()
+                .filter(|e| e.path.contains(plan) && e.text.is_some())
+                .collect();
+            assert!(words.len() > 10, "only {} texts in the plan", words.len());
+            for e in words {
+                let end = e.rect[0] + e.rect[2];
+                let text = e.text.unwrap_or_default();
+                assert!(
+                    end <= pane - 16.0 + 0.5,
+                    "{text:?} ends at {end} of {pane}, at {scale}"
+                );
+            }
+        }
     }
 }
 

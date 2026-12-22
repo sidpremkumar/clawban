@@ -98,8 +98,8 @@ fn about(ui: &Ui<'_>, item: &WorkItem) -> El {
         let stage = mission.cards.iter().position(|id| *id == item.id);
         let stage = stage.map(|at| format!("· stage {} of {}", at + 1, mission.cards.len()));
         let stage = stage.unwrap_or_default();
-        let line = if ui.large() { row().flex_wrap() } else { row() };
-        let face = line
+        let face = row()
+            .flex_wrap()
             .min_h(TOUCH)
             .center_y()
             .gap(5.0)
