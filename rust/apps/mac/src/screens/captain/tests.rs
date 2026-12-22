@@ -137,7 +137,7 @@ fn gap(rig: &Rig) -> f32 {
         .block
         .id()
         .to_owned();
-    let (row, view) = (of(&format!("row-{last}")), of(TRANSCRIPT));
+    let (row, view) = (of(&format!("chat-{last}")), of(TRANSCRIPT));
     (row[1] + row[3]) - (view[1] + view[3])
 }
 
@@ -184,7 +184,7 @@ fn a_reader_away_from_the_end_stays_where_they_are() {
     assert!(chat(&rig).unpinned);
     let elements = rig.rt.elements();
     let row = elements.iter().find(|e| {
-        let is_row = e.key.as_deref().is_some_and(|key| key.starts_with("row-"));
+        let is_row = e.key.as_deref().is_some_and(|key| key.starts_with("chat-"));
         is_row && e.rect[1] > 150.0
     });
     let row = row.and_then(|e| e.key.clone()).unwrap();
@@ -212,7 +212,7 @@ fn scrolling_to_the_top_builds_earlier_messages_and_keeps_the_place() {
     assert!(hidden > 300);
     scroll(&mut rig, 100_000.0);
     assert!(chat(&rig).hidden() < hidden);
-    let top = top_of(&rig, &format!("row-{first}"));
+    let top = top_of(&rig, &format!("chat-{first}"));
     assert!(
         top.is_some_and(|top| top > -400.0 && top < 800.0),
         "{top:?}"

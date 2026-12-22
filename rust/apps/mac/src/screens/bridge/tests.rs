@@ -31,6 +31,8 @@ const CMD: Mods = Mods { cmd: true, ..NONE };
 /// Tabs through the window, and checks that everything with a role to press gets the focus and has a name.
 pub fn tab_reaches_everything(rig: &mut Rig) -> Vec<String> {
     let mut visited: Vec<String> = Vec::new();
+    // Links to the same address share a key, so only the path says that Tab is back at the start.
+    let mut paths = std::collections::HashSet::new();
     for _ in 0..200 {
         rig.key(Key::Tab, NONE);
         let elements = rig.rt.elements();
@@ -38,7 +40,7 @@ pub fn tab_reaches_everything(rig: &mut Rig) -> Vec<String> {
             continue;
         };
         let key = focused.key.clone().unwrap_or_else(|| focused.path.clone());
-        if visited.contains(&key) {
+        if !paths.insert(focused.path.clone()) {
             break;
         }
         visited.push(key);

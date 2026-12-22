@@ -71,7 +71,7 @@ pub fn view(draw: &Draw<'_>, chat: &Chat) -> El {
             match chat.scrolled(Sample::of(pos)) {
                 Scrolled::Same => tx.live_only(),
                 Scrolled::Turned => {}
-                Scrolled::ShowsMore(first) => tx.keep_on_screen(format!("row-{first}")),
+                Scrolled::ShowsMore(first) => tx.keep_on_screen(format!("chat-{first}")),
             }
         })
         .child(body)
@@ -157,7 +157,7 @@ fn rows(draw: &Draw<'_>, chat: &Chat) -> El {
             .key("show-earlier")
             .on_press(move |app: &mut AppState, tx| {
                 if let Some(first) = app.chats_mut().chat(&thread).show_earlier() {
-                    tx.keep_on_screen(format!("row-{first}"));
+                    tx.keep_on_screen(format!("chat-{first}"));
                 }
             });
         row()
@@ -177,7 +177,7 @@ fn rows(draw: &Draw<'_>, chat: &Chat) -> El {
             let block = chat_block(&chat_cx(draw, state), &line.block);
             link_copy::on(block, &line.block, draw.subject.thread())
         };
-        memo(format!("row-{}", line.block.id()), version, build)
+        memo(format!("chat-{}", line.block.id()), version, build)
     });
     let blocks: Vec<El> = blocks.collect();
     col()
@@ -189,20 +189,23 @@ fn rows(draw: &Draw<'_>, chat: &Chat) -> El {
         .children(blocks)
 }
 
-/// What is unfolded in a row and whether it was just copied, in few bytes.
+/// What the kit puts before an id for each thing that unfolds: a step, a long message, an agent's work, a note.
+const FOLDS: [&str; 4] = ["", "all-", "work-", "note-"];
+
+/// What is unfolded in a row and whether something in it was just copied, in few bytes.
 fn folds(state: &ChatState, copied: &str, block: &ChatBlock) -> u64 {
     let mut hash = DefaultHasher::new();
     let mut note = |id: &str| {
-        for id in [id.to_owned(), format!("all-{id}")] {
-            state.is_unfolded(&id).hash(&mut hash);
+        for fold in FOLDS {
+            state.is_unfolded(&format!("{fold}{id}")).hash(&mut hash);
+        }
+        if copied.contains(id) {
+            copied.hash(&mut hash);
         }
     };
     note(block.id());
     if let ChatBlock::Activity { items, .. } = block {
         items.iter().for_each(|item| note(&item.id));
-    }
-    if copied.contains(block.id()) {
-        copied.hash(&mut hash);
     }
     hash.finish()
 }

@@ -301,3 +301,31 @@ fn in_the_shipping_yard_the_chat_leaves_its_bar_to_the_yard() {
     assert!(!subject::panel(rig.app(), board).shipping_yard);
     assert!(rig.rt.find("captain-panel").is_some(), "docked again");
 }
+
+#[test]
+fn whatever_unfolds_does_from_the_keyboard() {
+    let mut rig = scene("captain/chat");
+    let parts = |rig: &Rig| spoken(rig).matches("\"role\":").count();
+    let folds = |rig: &Rig| {
+        let elements = rig.rt.elements();
+        let keys = elements.into_iter().filter_map(|e| e.key);
+        let folds =
+            keys.filter(|key| key.starts_with("fold-work-") || key.starts_with("fold-demo"));
+        folds.collect::<Vec<_>>()
+    };
+    // Work first, and the steps it shows after it.
+    let mut done = Vec::new();
+    while let Some(key) = folds(&rig).into_iter().rfind(|key| !done.contains(key)) {
+        rig.update(|_, tx| tx.focus(&key, true));
+        let folded = parts(&rig);
+        rig.key(Key::Enter, NONE);
+        let open = parts(&rig);
+        assert_ne!(open, folded, "Return opens {key}");
+        rig.key(Key::Enter, NONE);
+        assert_ne!(parts(&rig), open, "Return closes {key}");
+        rig.key(Key::Text(" ".to_owned()), NONE);
+        assert_eq!(parts(&rig), open, "Space opens {key}");
+        done.push(key);
+    }
+    assert!(done.len() > 4, "{done:?}");
+}
