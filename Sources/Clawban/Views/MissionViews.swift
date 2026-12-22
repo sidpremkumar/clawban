@@ -13,7 +13,6 @@ struct MissionTabs: View {
     var openMates: () -> Void = {}
     /// Sends to the board's captain: where Cancel mission's note goes when the mission has no mate of its own.
     var boardSend: (String) -> Void = { _ in }
-    @State private var cancelling: Mission?
 
     var body: some View {
         let missions = board.allMissions.filter { $0.isOpen && $0.phase != .proposed }
@@ -29,22 +28,13 @@ struct MissionTabs: View {
                             chip(m.title, color: m.questions.isEmpty ? Theme.green : Theme.amber,
                                  badge: m.questions.isEmpty ? (p.total > 0 ? "\(p.done)/\(p.total)" : nil) : "asks",
                                  isSelected: selected == m.id && !matesOpen, mission: m.id) { select(m.id) }
-                            .contextMenu {
-                                Button("Cancel mission…", role: .destructive) { cancelling = m }
-                            }
+                            .modifier(CancelMissionContextMenu(board: board, mission: m, boardSend: boardSend))
                         }
                     }
                     .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 6)
                 }
                 Rectangle().fill(Theme.hairline).frame(width: 1, height: 16)
                 matesChip(count: posts).padding(.horizontal, 8)
-            }
-            .sheet(item: $cancelling) { m in
-                CancelMissionSheet(board: board, mission: m) { deleteUnstarted in
-                    if cancelMission(m.id, board: board, deleteUnstarted: deleteUnstarted, store: store, boardSend: boardSend) {
-                        select(nil)
-                    }
-                }
             }
             Rectangle().fill(Theme.hairline).frame(height: 1)
         }
@@ -283,7 +273,6 @@ private struct MissionHeader: View {
     /// "handing off…" or "with board captain" while the mission has no mate of its own.
     var note: String?
     var send: (String) -> Void
-    @State private var confirmCancel = false
 
     var body: some View {
         let cards = store.cards(in: board.id)
@@ -334,36 +323,10 @@ private struct MissionHeader: View {
             if folded { foldedAction(cards: cards).fixedSize() }
             planButton.fixedSize()
             ShowOnBoardToggle(board: board, mission: mission, inFullView: inFullView, compact: true)
-            moreMenu
+            // `send` already goes to the mission's own mate, else to the board's captain.
+            MissionActionsMenu(board: board, mission: mission, boardSend: send)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .sheet(isPresented: $confirmCancel) {
-            CancelMissionSheet(board: board, mission: mission) { deleteUnstarted in
-                // `send` already goes to the mission's own mate, else to the board's captain.
-                if cancelMission(mission.id, board: board, deleteUnstarted: deleteUnstarted, store: store, boardSend: send) {
-                    withAnimation(Theme.snappy) { store.updateMatePanel(for: board.id) { $0.select(missionID: nil) } }
-                }
-            }
-        }
-    }
-
-    /// The mission's less common actions. Cancel mission… is here for every open phase past Proposed (which has Not now).
-    private var moreMenu: some View {
-        Menu {
-            Button("Cancel mission…", role: .destructive) { confirmCancel = true }
-        } label: {
-            Image(systemName: "ellipsis")
-                .dsFont(.meta, weight: .bold)
-                .foregroundStyle(Theme.textDim)
-                .frame(width: 24, height: 22)
-                .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
-                .contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help("More: cancel mission…")
-        .accessibilityLabel("Mission actions")
     }
 
     private func setFolded(_ folded: Bool) {
@@ -525,7 +488,72 @@ func cancelMission(_ missionID: UUID, board: Board, deleteUnstarted: Bool, store
     Task {
         await MissionMates.send(message, missionID: missionID, boardID: boardID, store: store, fallback: { boardSend($0) })
     }
+    // Its tab is gone: the chat that showed it goes back to the Board tab. (The board filter is already dropped.)
+    withAnimation(Theme.snappy) {
+        store.updateMatePanel(for: boardID) { if $0.missionID == missionID { $0.select(missionID: nil) } }
+    }
     return true
+}
+
+/// The mission's "…" menu, for every open phase past Proposed (which has Not now): in the docked panel's mission
+/// header and in the Shipping Yard's workbench header. Holds Cancel mission… and its confirmation.
+struct MissionActionsMenu: View {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var mission: Mission
+    /// Sends to the board's captain, for a mission without a mate of its own.
+    var boardSend: (String) -> Void
+    @State private var confirmCancel = false
+
+    var body: some View {
+        Menu {
+            Button("Cancel mission…", role: .destructive) { confirmCancel = true }
+        } label: {
+            Image(systemName: "ellipsis")
+                .dsFont(.meta, weight: .bold)
+                .foregroundStyle(Theme.textDim)
+                .frame(width: 24, height: 22)
+                .background(Theme.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("More: cancel mission…")
+        .accessibilityLabel("Mission actions")
+        .modifier(CancelMissionConfirmation(board: board, mission: mission, isPresented: $confirmCancel, boardSend: boardSend))
+    }
+}
+
+/// Cancel mission… in the context menu of a mission's tab (docked panel) or row (Shipping Yard).
+struct CancelMissionContextMenu: ViewModifier {
+    var board: Board
+    var mission: Mission
+    var boardSend: (String) -> Void
+    @State private var confirmCancel = false
+
+    func body(content: Content) -> some View {
+        content
+            .contextMenu { Button("Cancel mission…", role: .destructive) { confirmCancel = true } }
+            .modifier(CancelMissionConfirmation(board: board, mission: mission, isPresented: $confirmCancel, boardSend: boardSend))
+    }
+}
+
+/// Presents `CancelMissionSheet` and cancels on confirm.
+private struct CancelMissionConfirmation: ViewModifier {
+    @Environment(AppStore.self) private var store
+    var board: Board
+    var mission: Mission
+    @Binding var isPresented: Bool
+    var boardSend: (String) -> Void
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $isPresented) {
+            CancelMissionSheet(board: board, mission: mission) { deleteUnstarted in
+                cancelMission(mission.id, board: board, deleteUnstarted: deleteUnstarted, store: store, boardSend: boardSend)
+            }
+        }
+    }
 }
 
 /// The confirmation for Cancel mission…: what cancelling does, the agents and PRs it leaves alone, and whether to

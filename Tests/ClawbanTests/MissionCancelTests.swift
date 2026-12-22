@@ -87,6 +87,24 @@ final class MissionCancelTests: XCTestCase {
         XCTAssertEqual(p.openPRs, 1)
     }
 
+    func testThePreviewUsesTheAgentAndPRPredicates() {
+        let t = fixture(.build)
+        var background = CardAgent(threadID: "t-3", status: .completed)
+        background.backgroundWork = "Watching PR #9"
+        t.store.setAgent(background, for: t.cards["handsOff"]!)
+        t.store.setAgent(CardAgent(threadID: "t-2", status: .completed, pullRequests: [
+            PullRequestRef(number: 7, url: "https://github.com/demo/trailhead/pull/7", state: "MERGED"),
+            PullRequestRef(number: 8, url: "https://github.com/demo/trailhead/pull/8", state: "CLOSED"),
+            PullRequestRef(number: 9, url: "https://github.com/demo/trailhead/pull/9", state: "OPEN"),
+        ]), for: t.cards["withPR"]!)
+        var settled = CardAgent(threadID: "t-1", status: .running)
+        settled.settled = true
+        t.store.setAgent(settled, for: t.cards["withAgent"]!)
+        let p = Missions.cancelPreview(t.current, cards: t.store.cards(in: t.board), board: t.store.board(t.board)!)
+        XCTAssertEqual(p.runningTitles, ["handsOff"], "Working in the background counts; a settled thread doesn't")
+        XCTAssertEqual(p.openPRs, 1, "Uppercase MERGED and CLOSED aren't open")
+    }
+
     // MARK: Cancelling
 
     func testCancelWorksInEveryOpenPhasePastProposed() {

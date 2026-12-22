@@ -1910,7 +1910,7 @@ enum Missions {
     struct CancelPreview: Equatable {
         var cardIDs: [UUID] = []
         var unstartedIDs: [UUID] = []
-        /// Titles of the mission's cards whose agent is still working or waiting.
+        /// Titles of the mission's cards whose agent is still working (also in the background) or needs input.
         var runningTitles: [String] = []
         var openPRs = 0
         /// Unstarted cards synced with Linear: deleting them archives their issues there.
@@ -1928,8 +1928,8 @@ enum Missions {
                 if c.linear != nil && !c.isLocalOnly { p.unstartedLinear += 1 }
             }
             if let a = c.agent {
-                if a.settled != true, a.status.isActive || a.status == .waiting { p.runningTitles.append(c.title) }
-                p.openPRs += a.pullRequests.filter { $0.state != "merged" && $0.state != "closed" }.count
+                if !a.isSettled && (a.isWorking || a.needsInput) { p.runningTitles.append(c.title) }
+                p.openPRs += a.pullRequests.filter { PRLogic.state($0, nil).isLive }.count
             }
         }
         return p
