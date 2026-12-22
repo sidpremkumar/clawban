@@ -20,6 +20,7 @@ pub struct Field<'a> {
     disabled: bool,
     invalid: bool,
     autofocus: bool,
+    secure: bool,
     key: String,
     wires: Vec<Wire>,
 }
@@ -41,6 +42,7 @@ impl<'a> Field<'a> {
             disabled: false,
             invalid: false,
             autofocus: false,
+            secure: false,
             wires: Vec::new(),
         }
     }
@@ -89,6 +91,12 @@ impl<'a> Field<'a> {
 
     pub fn autofocus(mut self) -> Self {
         self.autofocus = true;
+        self
+    }
+
+    /// Shows dots for what is typed, and never puts it on the clipboard.
+    pub fn secure(mut self) -> Self {
+        self.secure = true;
         self
     }
 
@@ -157,6 +165,9 @@ impl<'a> Field<'a> {
                 .max_h(line * max as f32)
                 .return_inserts_newline(false)
         };
+        if self.secure {
+            input = input.secure();
+        }
         if self.autofocus {
             input = input.autofocus();
         }

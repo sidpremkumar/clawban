@@ -269,17 +269,25 @@ fn list<S: 'static>(
         column.cards.clone(),
     );
     let (shown, wires) = (column.clone(), wiring.clone());
+    // A last row of no height, with another key whenever a card has another height. Rune puts off reading the heights
+    // out of sight in a long list for as long as its keys stay the same, which left the cards in sight out of place.
+    let end = format!("end-{}-{}", column.id, stack.version());
     let rows = col()
         .key(format!("rows-{}", column.id))
         .w_full()
         .gap(CARD_GAP)
         .growth(GrowthSpec::default())
         .virtual_rows_key_with(
-            cards.len(),
+            cards.len() + 1,
             100.0,
-            move |_: &S, i, emit| emit(&keys[i].id),
+            move |_: &S, i, emit| match keys.get(i) {
+                Some(card) => emit(&card.id),
+                None => emit(&end),
+            },
             move |_: &S, i| {
-                let each = &cards[i];
+                let Some(each) = cards.get(i) else {
+                    return el().a11y_hidden();
+                };
                 let hidden = floating.as_ref() == Some(&each.id);
                 let face = if hidden {
                     // It keeps its room and its handlers: the drag is its own, and it can be caught again as it lands.
@@ -317,9 +325,9 @@ fn list<S: 'static>(
                     .offset_motion(SPRINGY)
             },
         )
-        .virtual_row_heights(move |_: &S, i| heights[i].height)
-        .virtual_rows_version(state.version())
-        .virtual_row_heights_version(state.version());
+        .virtual_row_heights(move |_: &S, i| heights.get(i).map_or(0.0, |card| card.height))
+        .virtual_rows_version(stack.version())
+        .virtual_row_heights_version(stack.version());
     let content = col()
         .w_full()
         .pt(LIST_TOP)
