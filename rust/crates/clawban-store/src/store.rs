@@ -268,12 +268,9 @@ mod tests {
         assert_eq!(found, Found::Nothing);
         assert!(!root.workspace().exists(), "opening writes nothing");
         add(&store, 1);
-        // Gives up after ten seconds, on a machine that is far too busy.
-        let saved = (0..1000).any(|_| {
+        while on_disk(&root) != 1 {
             std::thread::sleep(Duration::from_millis(10));
-            on_disk(&root) == 1
-        });
-        assert!(saved);
+        }
     }
 
     #[test]

@@ -134,7 +134,7 @@ fn looks_go_one_at_a_time_and_one_from_before_a_message_is_thrown_away() {
     watch.eyes.gate.shut();
     thread::scope(|scope| {
         scope.spawn(|| watch.monitor.refresh(card));
-        until("looked", || watch.eyes.looks() == 1);
+        until(|| watch.eyes.looks() == 1);
         scope.spawn(|| watch.monitor.refresh(card));
         thread::sleep(Duration::from_millis(20));
         assert_eq!(watch.eyes.looks(), 1, "the second waits for the first");
@@ -159,7 +159,7 @@ fn a_look_that_comes_home_after_a_message_changes_nothing() {
     watch.eyes.gate.shut();
     thread::scope(|scope| {
         let look = scope.spawn(|| watch.monitor.refresh(card));
-        until("looked", || watch.eyes.looks() == 1);
+        until(|| watch.eyes.looks() == 1);
         watch.monitor.send(card, "Proceed").unwrap();
         watch.eyes.gate.open();
         assert_eq!(look.join().unwrap(), []);
@@ -195,7 +195,7 @@ fn a_round_and_a_refresh_take_turns_and_an_old_panes_event_disturbs_neither() {
     watch.eyes.gate.shut();
     thread::scope(|scope| {
         scope.spawn(|| watch.monitor.poll(true));
-        until("looked", || watch.eyes.looks() == 1);
+        until(|| watch.eyes.looks() == 1);
         assert_eq!(watch.monitor.rex_event(&closed("block:0")), []);
         scope.spawn(|| watch.monitor.refresh(card));
         thread::sleep(Duration::from_millis(20));
@@ -214,7 +214,7 @@ fn what_a_round_saw_counts_although_an_old_pane_closed_meanwhile() {
     watch.eyes.gate.shut();
     thread::scope(|scope| {
         scope.spawn(|| watch.monitor.poll(true));
-        until("looked", || watch.eyes.looks() == 1);
+        until(|| watch.eyes.looks() == 1);
         watch.monitor.rex_event(&closed("block:0"));
         watch.eyes.gate.open();
     });

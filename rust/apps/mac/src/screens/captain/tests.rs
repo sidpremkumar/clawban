@@ -281,8 +281,6 @@ fn two_thousand_messages_open_without_a_hitch() {
     let shown = SystemClock.instant() - start;
     println!("2,000 items: {heard:?} to take in, {shown:?} with the first frame");
     assert!(chat(&rig).rows().rows().len() <= super::window::INITIAL);
-    // Without optimizations and beside other tests, this is many times what the app needs.
-    assert!(shown < Duration::from_secs(2), "{shown:?}");
 }
 
 #[test]

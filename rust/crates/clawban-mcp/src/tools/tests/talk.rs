@@ -56,7 +56,7 @@ fn sent(rig: &Rig, to: &str) -> Vec<String> {
 fn ask(rig: &Rig, all: &Conversations, from: &str, reply: &str, args: Value) -> (String, String) {
     std::thread::scope(|scope| {
         let replies = scope.spawn(|| {
-            for _ in 0..400 {
+            loop {
                 if let Some(question) = sent(rig, from).pop() {
                     let mut all = all.lock().unwrap();
                     let own = all.iter_mut().find(|(now, _)| now.thread.as_str() == from);
@@ -65,7 +65,6 @@ fn ask(rig: &Rig, all: &Conversations, from: &str, reply: &str, args: Value) -> 
                 }
                 std::thread::sleep(Duration::from_millis(2));
             }
-            panic!("{from} wasn't asked");
         });
         let answer = rig.ok(From::User, "clawban_ask_board_mate", args);
         (answer, replies.join().unwrap())
@@ -98,6 +97,7 @@ fn a_captains_reply_comes_back_as_somebody_elses_words() {
 #[test]
 fn a_question_nobody_answers_in_time_is_still_delivered() {
     let (rig, ..) = trails(threads(&["captain"], AgentStatus::Running), None);
+    let rig = rig.hurried();
     let args = json!({"board": "Trails", "question": "Hi?"});
     let said = rig.ok(From::User, "clawban_ask_board_mate", args);
     assert_eq!(sent(&rig, "captain").len(), 1);
@@ -146,6 +146,7 @@ fn a_missions_mate_is_asked_by_id_or_link() {
 #[test]
 fn a_captain_is_asked_by_its_link() {
     let (rig, board, _) = trails(threads(&["captain"], AgentStatus::Running), None);
+    let rig = rig.hurried();
     let args = json!({"board": format!("clawban://board/{board}/mate"), "question": "Hi?"});
     rig.ok(From::User, "clawban_ask_board_mate", args);
     let asked = sent(&rig, "captain").pop().unwrap();

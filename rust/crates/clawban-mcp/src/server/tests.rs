@@ -1,9 +1,8 @@
 use std::io::{Read, Write};
-use std::sync::PoisonError;
-use std::time::{Instant, SystemTime};
 
-use clawban_domain::time::SystemClock;
+use clawban_engine::demo;
 use clawban_engine::for_mcp::{DataRoot, PaneRole};
+use clawban_engine::ports::fakes::FakeClock;
 use clawban_engine::tokens;
 use serde_json::{Value, json};
 
@@ -11,26 +10,6 @@ use super::*;
 use crate::auth::{PaneCaller, PaneKeys};
 use crate::testing::{Rig, in_rex, token};
 use crate::wiring::Wiring;
-
-/// A clock that jumps when told to.
-#[derive(Default)]
-struct Jumping(Mutex<Duration>);
-
-impl Jumping {
-    fn jump(&self, by: Duration) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) += by;
-    }
-}
-
-impl Clock for Jumping {
-    fn now(&self) -> SystemTime {
-        SystemClock.now()
-    }
-
-    fn instant(&self) -> Instant {
-        SystemClock.instant() + *self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
 
 /// Knows two panes' tokens: "card-token" and "soon".
 struct Panes(PaneCaller);
@@ -48,7 +27,7 @@ impl PaneKeys for Panes {
 
 struct Live {
     server: Server,
-    clock: Arc<Jumping>,
+    clock: Arc<FakeClock>,
     rig: Rig,
 }
 
@@ -67,7 +46,7 @@ fn live(connections: usize) -> Live {
         connections,
         ..Limits::default()
     };
-    let clock = Arc::new(Jumping::default());
+    let clock = Arc::new(FakeClock::at(demo::NOW));
     let router = Router::new(rig.engine.clone(), wiring);
     let profile = profile.on_port(0).unwrap();
     let server = Server::start(router, profile, limits, clock.clone()).unwrap();
@@ -77,11 +56,7 @@ fn live(connections: usize) -> Live {
 
 impl Live {
     fn connect(&self) -> TcpStream {
-        let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, self.server.port())).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .unwrap();
-        stream
+        TcpStream::connect((Ipv4Addr::LOCALHOST, self.server.port())).unwrap()
     }
 
     /// Everything the server answers.
@@ -299,7 +274,7 @@ fn a_request_that_stands_still_is_dropped() {
     // The server may not have read the first bytes yet, and reading them starts the wait anew.
     let ended = std::thread::spawn(move || answer(&mut stream));
     while !ended.is_finished() {
-        live.clock.jump(Duration::from_secs(16));
+        live.clock.pass(Duration::from_secs(16));
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(ended.join().unwrap(), "");

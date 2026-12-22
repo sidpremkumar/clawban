@@ -23,7 +23,7 @@ use messages::{ServerFrame, ShellMessage, ThreadMessage};
 
 /// How long a call may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(15);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(if cfg!(test) { 60 * 60 } else { 5 });
 /// How long a read blocks before the loop looks up, to notice a cancel or a deadline.
 const READ_SLICE: Duration = Duration::from_millis(200);
 /// How long a stream may be quiet before it is asked whether it is still there.

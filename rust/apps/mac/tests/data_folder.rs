@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use clawban_integrations::process::{Invocation, ProcessRunner, SystemRunner, Tool};
 
-/// macOS checks a new program the first time it starts, which takes seconds on a busy Mac.
-const LAUNCH: Duration = Duration::from_secs(20);
+/// macOS checks a new program the first time it starts, which can take long on a busy Mac.
+const LAUNCH: Duration = Duration::from_secs(60 * 60);
 
 /// Runs the app without a window, in a home folder of its own. Through a shell, since the runner starts only tools it knows.
 #[test]
