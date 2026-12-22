@@ -2,8 +2,8 @@
 
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::TypeRole;
-use clawban_kit::ui::Button;
 use clawban_kit::ui::icons;
+use clawban_kit::ui::{Button, Tier};
 use clawban_kit::ui::{EmptyState, ErrorState, LoadingState};
 use rune::{El, FileDialogOptions, Tx, col, el};
 
@@ -37,7 +37,23 @@ fn empty() -> EmptyState {
 }
 
 /// Every board is gone.
-pub fn no_board(_: &AppState, theme: &Theme) -> El {
+pub fn no_board(app: &AppState, theme: &Theme) -> El {
+    if app.has_only_rex() {
+        let title = if app.settings().rex.enabled {
+            "Import Active Rex Sessions…"
+        } else {
+            "Use Rex Runtime…"
+        };
+        let rex = Button::primary(title)
+            .key("use-rex")
+            .on_press(|app: &mut AppState, tx| app.open_rex_offer(tx));
+        return EmptyState::new(&icons::TERMINAL, "No board")
+            .body("Enable Rex Runtime to import active Rex sessions into a \"Rex Sessions\" board, or create a board.")
+            .action(rex)
+            .action(new_board().tier(Tier::Secondary))
+            .action(getting_started())
+            .build(theme);
+    }
     empty()
         .body("Make a board for chores, or link one to a Linear project.")
         .action(new_board())

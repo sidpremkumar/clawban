@@ -43,6 +43,16 @@ fn projects_to_make_a_board_for() {
 }
 
 #[test]
+fn the_services_of_a_mac_that_isnt_the_demos() {
+    check("integrations", "sidebar/integrations");
+}
+
+#[test]
+fn rex_offered_on_a_mac_without_t3() {
+    check("rex-offer", "sidebar/rex-offer");
+}
+
+#[test]
 fn no_boards() {
     check("no-boards", "first-launch");
 }

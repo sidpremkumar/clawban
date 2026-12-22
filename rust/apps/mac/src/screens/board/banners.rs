@@ -2,6 +2,7 @@
 
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::Board;
+use clawban_engine::command::{FIRST_BOARD, UiCommand};
 use clawban_engine::ports::Openable;
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::TypeRole;
@@ -44,7 +45,31 @@ pub fn view(app: &AppState, theme: &Theme) -> Vec<El> {
         let banner = banner(theme, text, &icons::ALERT_OCTAGON_FILL, theme.p.red);
         banner.children(action.map(|title| open_rex(theme, title)))
     });
-    linear.into_iter().chain(silent).collect()
+    let offer = offers_rex(app, board).then(|| rex_offer(theme));
+    offer.into_iter().chain(linear).chain(silent).collect()
+}
+
+/// On the board a first launch makes, while nothing runs its agents.
+fn offers_rex(app: &AppState, board: &Board) -> bool {
+    let is_bare = board.t3.is_none() && board.rex.is_none() && board.linear.is_none();
+    app.offers_rex() && !app.ui().dismissed.rex_banner && is_bare && board.name == FIRST_BOARD
+}
+
+fn rex_offer(theme: &Theme) -> El {
+    let text =
+        "Rex detected on this Mac — enable Rex Runtime to launch and import active Rex sessions.";
+    let enable = Button::secondary("Enable Rex…")
+        .key("enable-rex")
+        .on_press(|app: &mut AppState, tx| app.open_rex_offer(tx));
+    let dismiss = Button::icon(&icons::XMARK, "Dismiss")
+        .key("dismiss-rex-offer")
+        .on_press(|app: &mut AppState, tx| {
+            let mut dismissed = app.ui().dismissed.clone();
+            dismissed.rex_banner = true;
+            app.apply(UiCommand::Dismissed(dismissed), tx);
+        });
+    banner(theme, text.to_owned(), &icons::TERMINAL, theme.p.accent)
+        .children([enable, dismiss].map(|button| button.build(theme)))
 }
 
 const fn runtime_name(runtime: RuntimeKind) -> &'static str {

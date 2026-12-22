@@ -23,7 +23,7 @@ pub mod repos;
 pub(in crate::screens) mod reviews;
 mod rex;
 mod scenes;
-mod services;
+pub mod services;
 pub mod setup;
 mod system;
 mod t3;

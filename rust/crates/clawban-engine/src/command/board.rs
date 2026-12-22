@@ -299,11 +299,14 @@ fn add_review_board(draft: &mut Draft<'_>, preset: ReviewPreset) -> Result<Board
     Ok(id)
 }
 
+/// The name of the board that a first launch makes.
+pub const FIRST_BOARD: &str = "Chores";
+
 fn seed(draft: &mut Draft<'_>) -> Result<Made, CommandError> {
     if !draft.work.boards.is_empty() {
         return Ok(Made::Nothing);
     }
-    let id = add(draft, "Chores", "house", &PERSONAL_COLUMNS);
+    let id = add(draft, FIRST_BOARD, "house", &PERSONAL_COLUMNS);
     let Some(column) = draft.board(id)?.columns.first().map(|c| c.id) else {
         return Ok(Made::Board(id));
     };
