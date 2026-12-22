@@ -17,7 +17,8 @@ struct T3Runtime: AgentRuntime {
             prompt: request.prompt,
             baseBranch: request.useWorktree ? request.baseBranch : nil,
             branch: request.useWorktree ? request.branch : nil,
-            model: request.t3Model
+            model: request.t3Model,
+            modelOptions: request.t3ModelOptions
         )
         return AgentStartResult(threadID: result.id, link: result.link, runtime: .t3)
     }

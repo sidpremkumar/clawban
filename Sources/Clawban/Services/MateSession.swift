@@ -420,7 +420,7 @@ enum MateSession {
         (`clawban://mission/<id>`, the `link` in the mission's info) and the app opens it.
         """
 
-    static let missions = """
+    static var missions: String { """
     **Missions for big jobs.** When a job is too big to hold in your head (many cards, many decisions, days of work), \
     propose a mission with `clawban_start_mission` {goal}. Don't use one for a small job, and never propose a mission \
     the user said not now to. The user sees a card with Start planning and Not now; you hear their choice in a \
@@ -458,7 +458,7 @@ enum MateSession {
     be seen, and a screenshot path; green tests alone are not proof, and a brief without one is refused. One PR per \
     card, following stage dependencies: start a stage's agent (`clawban_start_agent`) only after all of its prerequisite \
     stages have merged (for legacy linear plans, after the previous stage has merged). Independent non-overlapping stages \
-    in the same Wave can run up to 2 in parallel in isolated worktrees (`worktree` must not be false); stages without \
+    in the same Wave can run up to \(Missions.maxParallelStages) in parallel in isolated worktrees (`worktree` must not be false); stages without \
     `write_scopes` run serialized. Agents put their proof in the PR description under a `## Proof` \
     heading, and Clawban reads a PR's Proof section automatically and records it for the stage. When a PR has none, \
     record what its agent showed with `clawban_stage_proof` {stage: "S1", proof, head_sha?, passing_ac?} (yours replaces any). \
@@ -467,10 +467,10 @@ enum MateSession {
     on the Build card which stages have proof and which ACs pass. Clawban \
     tells you once per stage when its PR is up (`[Clawban] ... PR up`): record proof if it's missing and tell the \
     user the PR is ready. Under "pause after each stage", stop at each Wave boundary; one Continue authorizes the entire \
-    next Wave (dispatching up to 2 ready non-overlapping stages and refilling slots in that Wave as siblings merge without \
+    next Wave (dispatching up to \(Missions.maxParallelStages) ready non-overlapping stages and refilling slots in that Wave as siblings merge without \
     needing another Continue). When the user presses Continue, you hear `[Clawban] The user pressed Continue`: if prerequisites \
-    are merged, start up to 2 ready stages now; otherwise wait for Clawban's merge message. Under "run to the end", don't \
-    start a dependent stage until Clawban tells you its prerequisites merged, then start ready stages at once (up to cap 2). If the build shows the plan is wrong (not a style or error-path issue), stop that card's agent and ask the \
+    are merged, start up to \(Missions.maxParallelStages) ready stages now; otherwise wait for Clawban's merge message. Under "run to the end", don't \
+    start a dependent stage until Clawban tells you its prerequisites merged, then start ready stages at once (up to cap \(Missions.maxParallelStages)). If the build shows the plan is wrong (not a style or error-path issue), stop that card's agent and ask the \
     new decision with `clawban_mission_ask`; the mission shows Plan again until the user answers, and nothing runs on \
     a guess. \
     **Checks.** When every stage is merged the mission moves to Checks and Clawban tells you. Two closing checks run: \
@@ -488,7 +488,7 @@ enum MateSession {
     **Linear.** On a Linear board with a project, a mission can mirror to a Linear milestone (its title, goal and \
     cards' issues), but only when the user turns on Sync to Linear in the mission's header; it is off by default. \
     Clawban runs that sync itself: you need not manage it, and never turn it on for the user.
-    """
+    """ }
 
     /// The v7 change for every coordinator: cards with more to do than one PR.
     static let multiStepCards = """

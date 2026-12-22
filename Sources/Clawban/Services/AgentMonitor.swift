@@ -173,7 +173,8 @@ final class AgentMonitor {
     /// Starts a T3 thread; replaced in tests.
     @ObservationIgnored var startThread: @Sendable (_ request: StartRequest) async throws -> (id: String, link: String?) = { r in
         try await T3Client.startThread(projectID: r.projectID, title: r.title, prompt: r.prompt,
-                                       baseBranch: r.baseBranch, branch: r.branch, model: r.model)
+                                       baseBranch: r.baseBranch, branch: r.branch, model: r.model,
+                                       modelOptions: r.modelOptions)
     }
     /// Reads a thread's state; replaced in tests.
     @ObservationIgnored var showThread: @Sendable (_ threadID: String) async throws -> T3ThreadSnapshot = {
@@ -272,6 +273,8 @@ final class AgentMonitor {
         var branch: String?
         /// nil is automatic: T3's project default, else the model last used there.
         var model: T3ModelChoice? = nil
+        /// Optional model options (such as reasoning/thinking level) passed as `--option id=value`.
+        var modelOptions: [T3ModelOptionSelection] = []
     }
 
     enum TitleUpdate: Equatable, Sendable {
@@ -611,7 +614,7 @@ final class AgentMonitor {
     }
 
     /// Why a new agent can't start on the card now, or nil: its agent is still running, waiting or needs input,
-    /// a start is already in flight, or a mission stage gate (prerequisites, replanning, concurrency cap 2 counting
+    /// a start is already in flight, or a mission stage gate (prerequisites, replanning, `Missions.maxParallelStages` counting
     /// `startingCardIDs`, isolated worktree for parallel siblings, write-scope overlap/serialization) refuses it.
     func startRefusal(cardID: UUID, useWorktree: Bool? = nil, allowReplacingLiveAgent: Bool = false) -> String? {
         let card = store.card(cardID)
@@ -657,6 +660,7 @@ final class AgentMonitor {
     @discardableResult
     func startAgent(cardID: UUID, extraInstructions: String = "", useWorktree: Bool? = nil,
                     promptOverride: String? = nil, model: T3ModelChoice? = nil,
+                    modelOptions: [T3ModelOptionSelection] = [],
                     rexCLI: RexCLIProvider? = nil, rexModel: String? = nil,
                     allowReplacingLiveAgent: Bool = false) async -> String? {
         if let refusal = startRefusal(cardID: cardID, useWorktree: useWorktree, allowReplacingLiveAgent: allowReplacingLiveAgent) {
@@ -757,7 +761,8 @@ final class AgentMonitor {
             prompt: promptOverride ?? Self.prompt(for: card, board: board, extra: extraInstructions),
             baseBranch: worktree ? (board.missionBaseBranch(forCard: card) ?? t3.baseBranch) : nil,
             branch: worktree ? Self.branchName(for: card) : nil,
-            model: model ?? T3Client.configuredModel(for: .agent, board: board))
+            model: model ?? T3Client.configuredModel(for: .agent, board: board),
+            modelOptions: modelOptions)
         do {
             let result = try await startThreadOnFreeBranch(request)
             var agent = CardAgent(threadID: result.id, link: result.link, status: .starting)

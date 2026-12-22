@@ -75,6 +75,10 @@ The run summary shows both plans and the links.
 
 - `~/actions-runner-clawban`, name and label `clawban-build-mac`, a LaunchAgent (`./svc.sh status|stop|start` there).
   It checks out into `_work/clawban/clawban` and keeps `build/ReleaseDD` between runs.
+- `build-and-test` keeps one Swift build folder per base branch, `build/DerivedData-<branch>` (`/` becomes `-`, so
+  `build/DerivedData-main` and `build/DerivedData-feat-rune-port`): PRs onto different base branches no longer reuse each
+  other's objects. If the link still fails on stale objects (`Undefined symbols`), the job wipes that folder and builds
+  once more from clean (a warning in the log says so); other failures are not retried.
 - The LaunchAgent plist (`~/Library/LaunchAgents/actions.runner.sidpremkumar-clawban.clawban-build-mac.plist`) must
   **not** have `SessionCreate`. Some `svc.sh install` versions add it, and it cuts the runner off from the login
   keychain, so `codesign` can't find the Apple Development identity. After any reinstall:

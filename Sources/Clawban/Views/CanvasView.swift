@@ -209,6 +209,7 @@ struct CanvasWebView: NSViewRepresentable {
         weak var target: Coordinator?
         init(_ t: Coordinator) { target = t }
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+            guard CanvasHTML.accepts(m) else { return }
             let body = m.body
             if m.name == CanvasPicker.handlerName {
                 guard let pick = CanvasPicker.Pick(message: body) else { return }
@@ -407,6 +408,7 @@ struct PlainHTMLView: NSViewRepresentable {
         weak var target: Coordinator?
         init(_ t: Coordinator) { target = t }
         func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+            guard CanvasHTML.accepts(m) else { return }
             guard let pick = CanvasPicker.Pick(message: m.body) else { return }
             DispatchQueue.main.async { self.target?.onPick?(pick) }
         }

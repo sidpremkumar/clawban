@@ -3,7 +3,7 @@ import Foundation
 /// Every section of Settings, in the order they appear: what the search and "Ask Claude" bar jumps to. Pure, so
 /// it's testable without a window.
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
-    case appearance, linear, grafana, links, mateInstructions, dueToday, rex, t3, models, updates, notifications,
+    case appearance, linear, grafana, links, mateInstructions, missions, dueToday, rex, t3, models, updates, notifications,
          gettingStarted, mcp, diagnostics
 
     var id: String { rawValue }
@@ -15,6 +15,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .grafana: "Grafana"
         case .links: "Links"
         case .mateInstructions: "Captain instructions"
+        case .missions: "Missions"
         case .dueToday: "Due Today board"
         case .rex: "Rex Runtime"
         case .t3: "T3 Code"
@@ -34,6 +35,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .grafana: "chart.xyaxis.line"
         case .links: "link"
         case .mateInstructions: "text.bubble"
+        case .missions: "flag"
         case .dueToday: "calendar.badge.clock"
         case .rex: "bolt.horizontal"
         case .t3: "terminal"
@@ -54,6 +56,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .grafana: "Grafana URL and token so the captain and mates can chart live queries on canvases"
         case .links: "Where Linear tickets, pull requests and pasted PR links open: Clawban's chat, T3 Code, Rex, the browser, Donzo"
         case .mateInstructions: "Standing instructions every board's captain follows"
+        case .missions: "How many of a mission's stages build in parallel"
         case .dueToday: "A daily board of Linear tickets due today, with a captain"
         case .rex: "Turn on the Rex runtime, its CLI, hooks and workspace"
         case .t3: "T3 Code connection, projects and thread control"
@@ -75,6 +78,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
         case .links: ["open", "paste", "pr", "pull request", "github", "url", "browser", "donzo", "t3", "chat",
                       "cmd v", "cmd n", "session", "review", "link"]
         case .mateInstructions: ["prompt", "rules", "system prompt", "standing", "global instructions"]
+        case .missions: ["mission", "stages", "parallel", "concurrency", "limit", "wave", "worktree", "at once"]
         case .dueToday: ["due", "overdue", "daily", "automatic", "today"]
         case .rex: ["runtime", "claude code", "cli", "hooks", "agent runtime"]
         case .t3: ["t3 code", "projects", "thread control", "connect"]

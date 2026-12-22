@@ -321,6 +321,24 @@ final class MissionLinearTests: XCTestCase {
         XCTAssertEqual(store.board(board.id)?.allMissions.count, 2, "Milestones are never imported as missions")
     }
 
+    func testACancelledMissionNeverPullsIssuesBackFromItsMilestone() throws {
+        let (store, sync, board, _) = setUp()
+        let a = addMission(store, board, title: "A", milestone: "ms-1")
+        let id = syncedCard(store, board, issue: "x", mission: a.id, milestone: nil)
+        XCTAssertNotNil(store.cancelMission(a.id, boardID: board.id, deleteUnstartedCards: false))
+        XCTAssertNil(store.card(id)?.missionID)
+
+        // The issue lands in (or is still in) the cancelled mission's milestone, and a new one appears there.
+        sync.pull(boardID: board.id, issues: try issues([issueJSON("x", milestone: "ms-1", updatedAt: later),
+                                                        issueJSON("n1", milestone: "ms-1")]))
+        XCTAssertNil(store.card(id)?.missionID, "Not pulled back onto the cancelled mission")
+        XCTAssertEqual(store.card(id)?.linear?.milestoneID, "ms-1")
+        XCTAssertNil(store.cards(in: board.id).first { $0.linear?.issueID == "n1" }?.missionID)
+        let cancelled = try XCTUnwrap(mission(store, board, a.id))
+        XCTAssertEqual(LinearSync.syncedMilestone(cancelled, projectID: store.board(board.id)?.linear?.projectID), "ms-1",
+                       "Push still knows the milestone, so detached cards are taken out of it")
+    }
+
     func testMoveInLinearToAnUnmirroredMilestoneWinsEvenWithNoRecordedMilestone() throws {
         let (store, sync, board, _) = setUp()
         let a = addMission(store, board, title: "A", milestone: "ms-1")

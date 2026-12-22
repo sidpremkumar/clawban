@@ -65,7 +65,8 @@ struct MissionWorkbenchView: View {
         VStack(spacing: 0) {
             WorkbenchHeader(board: board, mission: mission, mateLink: shownLink, chat: chat,
                             note: route.note, dispatcher: dispatcher,
-                            sidebarVisible: $sidebarVisible, close: close)
+                            sidebarVisible: $sidebarVisible, close: close,
+                            boardSend: { [boardChat] text in Task { _ = await boardChat.send(text, images: []) } })
             GeometryReader { geo in
                 let clampedRail = clampRail(liveRailWidth ?? railWidth, totalWidth: geo.size.width)
                 HStack(spacing: 0) {
@@ -329,6 +330,8 @@ private struct WorkbenchHeader: View {
     var dispatcher: MissionClawDispatcher
     @Binding var sidebarVisible: Bool
     var close: () -> Void
+    /// Sends to the board's captain: where Cancel mission's note goes for a mission without a mate of its own.
+    var boardSend: (String) -> Void
 
     var body: some View {
         let targetRole: SessionRecycler.TargetRole = mission.mate?.threadID == mateLink.threadID
@@ -387,6 +390,8 @@ private struct WorkbenchHeader: View {
                 .modifier(MateMentionHint(active: true, cornerRadius: DS.Radius.md))
                 .keyboardShortcut(sidebarVisible ? nil : KeyboardShortcut(.escape, modifiers: []))
                 .help("Back to the board (Esc). ⌘-click to mention the board in the chat")
+
+                MissionActionsMenu(board: board, mission: mission, boardSend: boardSend)
             }
         }
     }
@@ -439,6 +444,7 @@ private struct MissionBlueprintPane: View {
     @Environment(AppStore.self) private var store
     @Environment(AgentMonitor.self) private var agents
     @Environment(\.uiTextScale) private var textScale
+    @AppStorage(Missions.maxParallelStagesKey) private var parallelStages = Missions.defaultMaxParallelStages
     var board: Board
     var mission: Mission
     var mateLink: MateLink
@@ -588,7 +594,7 @@ private struct MissionBlueprintPane: View {
                             .foregroundStyle(Theme.textDim)
                             .padding(.horizontal, 6).padding(.vertical, 2)
                             .background(RoundedRectangle(cornerRadius: DS.Radius.sm).fill(Theme.cardHover))
-                            .help("Stages are grouped into \(waveCount) Waves (up to \(Missions.maxParallelStages) non-overlapping stages in parallel)")
+                            .help("Stages are grouped into \(waveCount) Waves (up to \(Missions.maxParallelStages(chosen: parallelStages)) non-overlapping stages in parallel)")
                     }
                     if !mission.agentDefaults.isEmpty {
                         Button { showAssumptions.toggle() } label: {

@@ -62,6 +62,11 @@ struct QuickTaskSheet: View {
     @State private var selectedRuntime: AgentRuntimeKind = .t3
     @State private var projects: [T3Project] = []
     @State private var link: T3Link?
+    @State private var t3Providers: [T3Provider] = []
+    /// The model (and optional reasoning level) chosen for this session; nil follows the board/project default.
+    @State private var t3ModelSelection: T3ThreadModelSelection?
+    /// Resolved default model for the current board and selected T3 project.
+    @State private var defaultT3ModelSelection: T3ThreadModelSelection?
     @State private var localRepos: [LocalRepo] = []
     @State private var rexLink: RexWorkspaceLink?
     @State private var rexCLI: RexCLIProvider = .claude
@@ -104,6 +109,10 @@ struct QuickTaskSheet: View {
 
     private var effectiveBaseBranch: String {
         selectedRuntime == .rex ? (rexLink?.baseBranch ?? "main") : (link?.baseBranch ?? "main")
+    }
+
+    private var effectiveT3ModelSelection: T3ThreadModelSelection? {
+        t3ModelSelection ?? defaultT3ModelSelection
     }
 
     nonisolated static func hasPromptOrAttachments(prompt: String, attachmentCount: Int) -> Bool {
@@ -174,8 +183,14 @@ struct QuickTaskSheet: View {
                     pickRexRepo(first)
                 }
             }
-            if T3Client.isInstalled && board?.rex == nil {
-                projects = await Task.detached { T3Client.projects() }.value
+            if ClawbanApp.isDemo {
+                let loaded = await Task.detached { T3Models.load() }.value
+                t3Providers = loaded.isEmpty ? T3Models.demoProviders : loaded
+            } else if T3Client.isInstalled && board?.rex == nil {
+                async let loadedProjects = Task.detached { T3Client.projects() }.value
+                async let loadedProviders = Task.detached { T3Models.load() }.value
+                projects = await loadedProjects
+                t3Providers = await loadedProviders
                 if let board,
                    let id = AppStore.quickTaskProjectID(board: board, projects: projects),
                    let p = projects.first(where: { $0.id == id }) {
@@ -190,8 +205,38 @@ struct QuickTaskSheet: View {
                 if projects.isEmpty && T3Client.isInstalled {
                     Task { projects = await Task.detached { T3Client.projects() }.value }
                 }
+                if t3Providers.isEmpty && !ClawbanApp.isTesting {
+                    Task {
+                        if ClawbanApp.isDemo {
+                            let loaded = await Task.detached { T3Models.load() }.value
+                            t3Providers = loaded.isEmpty ? T3Models.demoProviders : loaded
+                        } else if T3Client.isInstalled {
+                            t3Providers = await Task.detached { T3Models.load() }.value
+                        }
+                    }
+                }
                 useWorktree = link?.usesWorktrees ?? true
             }
+        }
+        .task(id: "\(selectedRuntime.rawValue)|\(link?.projectID ?? "")") {
+            guard selectedRuntime == .t3 else { return }
+            let board = store.board(boardID)
+            if let configured = T3Client.configuredModel(for: .agent, board: board) {
+                defaultT3ModelSelection = T3ThreadModelSelection(provider: configured.provider, model: configured.model)
+                return
+            }
+            if ClawbanApp.isDemo {
+                defaultT3ModelSelection = T3ThreadModelSelection(provider: "claudeAgent", model: "claude-opus-5-5",
+                                                                 options: [.init(id: "effort", value: .string("high"))])
+                return
+            }
+            guard let projectID = link?.projectID, !ClawbanApp.isTesting, T3Client.isInstalled else {
+                defaultT3ModelSelection = nil
+                return
+            }
+            let resolved = await Task.detached { await T3Client.resolveModelSelection(projectID: projectID) }.value
+            guard !Task.isCancelled else { return }
+            defaultT3ModelSelection = resolved
         }
         .task(id: "\(selectedRuntime.rawValue)|\(effectiveWorkspaceRoot ?? "")") {
             let rt = selectedRuntime
@@ -296,19 +341,37 @@ struct QuickTaskSheet: View {
                         if selectedRuntime == .rex {
                             rexControls
                         } else {
-                            HStack(spacing: 8) {
-                                Text("Project").dsFont(.meta).foregroundStyle(Theme.textDim)
-                                T3ProjectPicker(selected: link, projects: { projects }) { pick($0) }
-                                Spacer()
-                                if let board = store.board(boardID) {
-                                    MonoBadge(text: ThreadTitle.prefix(board: board.name).trimmingCharacters(in: .whitespaces))
-                                        .help("New threads are titled with the board so they stand out in T3 Code")
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 8) {
+                                    Text("Project").dsFont(.meta).foregroundStyle(Theme.textDim)
+                                        .frame(width: 44, alignment: .leading)
+                                    T3ProjectPicker(selected: link, projects: { projects }) { pick($0) }
+                                    Spacer()
+                                    if let board = store.board(boardID) {
+                                        MonoBadge(text: ThreadTitle.prefix(board: board.name).trimmingCharacters(in: .whitespaces))
+                                            .help("New threads are titled with the board so they stand out in T3 Code")
+                                    }
                                 }
-                            }
-                            if projects.isEmpty {
-                                Text(T3Client.isInstalled ? "No T3 Code projects found. Add the repo in T3 Code first."
-                                                          : "T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
-                                    .dsFont(.meta).foregroundStyle(Theme.amberText)
+                                if !t3Providers.isEmpty || effectiveT3ModelSelection != nil {
+                                    HStack(spacing: 8) {
+                                        Text("Model").dsFont(.meta).foregroundStyle(Theme.textDim)
+                                            .frame(width: 44, alignment: .leading)
+                                        T3SessionModelControls(
+                                            selection: effectiveT3ModelSelection,
+                                            defaultSelection: defaultT3ModelSelection,
+                                            providers: t3Providers,
+                                            isOverridden: t3ModelSelection != nil,
+                                            onSelect: { t3ModelSelection = $0 },
+                                            onResetToDefault: { t3ModelSelection = nil }
+                                        )
+                                        Spacer(minLength: 0)
+                                    }
+                                }
+                                if projects.isEmpty {
+                                    Text(T3Client.isInstalled ? "No T3 Code projects found. Add the repo in T3 Code first."
+                                                              : "T3 Code's CLI isn't installed (~/.t3/bin/t3). Open T3 Code once to install it.")
+                                        .dsFont(.meta).foregroundStyle(Theme.amberText)
+                                }
                             }
                         }
 
@@ -350,7 +413,7 @@ struct QuickTaskSheet: View {
                 .foregroundStyle(Theme.textFaint)
                 .lineLimit(1)
         }
-        .frame(width: 580, height: 530)
+        .frame(width: 580, height: 560)
         .overlay {
             if dropTargeted || textDropTargeted {
                 RoundedRectangle(cornerRadius: DS.Radius.lg)
@@ -828,10 +891,13 @@ struct QuickTaskSheet: View {
         started = true
         if let labelOverride { store.setPRLabelOverride(labelOverride, cardID: card.id) }
         let worktree = useWorktree
+        let chosenModel = selectedRuntime == .t3 ? t3ModelSelection?.choice : nil
+        let chosenModelOptions = selectedRuntime == .t3 ? (t3ModelSelection?.options ?? []) : []
         let store = store, agents = agents
         let client = ref == nil ? nil : linear.client
         Task {
-            await agents.startAgent(cardID: card.id, useWorktree: worktree)
+            await agents.startAgent(cardID: card.id, useWorktree: worktree,
+                                    model: chosenModel, modelOptions: chosenModelOptions)
             if let ref, let client { await Self.linkTicket(ref, client: client, cardID: card.id, store: store) }
         }
         dismiss()

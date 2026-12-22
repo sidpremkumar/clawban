@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 
 /// Wraps a canvas's HTML for display: a Content-Security-Policy that blocks every network request (the page can
 /// only read what Clawban hands it), the app's theme (light or dark) as CSS, and the `clawban` runtime (live board data,
@@ -29,20 +30,18 @@ enum CanvasHTML {
             + "<script id=\"clawban-readable\">\(readabilityGuard)</script>", into: html)
     }
 
-    // Ours goes first in <head>, so the policy is in force before anything of the page's own.
+    /// Ours is always the whole `<head>`, so the policy is in force before anything of the page's own. The page is
+    /// never searched for a place to put it: our `<!doctype html><html><head>…</head><body>` comes first and the page
+    /// goes inside the body, as body-only markup always did. The HTML parser folds a page that brings its own document
+    /// into ours: its `<html>` and `<body>` tags add their attributes to ours, its `<head>` tags are ignored, and its
+    /// `<style>`, `<title>` and `<script>` still apply from the body.
     private static func inject(_ head: String, into html: String) -> String {
-        if let open = html.range(of: "<head", options: .caseInsensitive),
-           let close = html[open.upperBound...].firstIndex(of: ">") {
-            let at = html.index(after: close)
-            return String(html[..<at]) + head + String(html[at...])
-        }
-        if let open = html.range(of: "<html", options: .caseInsensitive),
-           let close = html[open.upperBound...].firstIndex(of: ">") {
-            let at = html.index(after: close)
-            return String(html[..<at]) + "<head>" + head + "</head>" + String(html[at...])
-        }
-        return "<!doctype html><html><head>\(head)</head><body>\(html)</body></html>"
+        "<!doctype html><html><head>\(head)</head><body>\(html)</body></html>"
     }
+
+    /// Whether a canvas web view acts on a message posted to one of its script handlers (`clawban`, the picker): only
+    /// when the page's main frame sent it, never a frame inside the page.
+    static func accepts(_ message: WKScriptMessage) -> Bool { message.frameInfo.isMainFrame }
 
     static var css: String { css(for: .classic) }
 
