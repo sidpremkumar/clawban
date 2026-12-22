@@ -343,6 +343,39 @@ fn a_card_agent_reaches_only_its_own_card() {
         "Access denied: a card agent can only access its own card."
     );
     assert!(open(crew.other_card).is_error);
+    let update = |args: Value| {
+        let from = From::Token(&me);
+        crew.rig.call(from, "clawban_update_card", args)
+    };
+    assert!(!update(json!({"card": crew.card, "notes": "progress update"})).is_error);
+    crew.rig.log.take();
+    for (args, reason) in [
+        (
+            json!({"card": crew.card, "auto_move": false}),
+            "card_cannot_toggle_auto_move",
+        ),
+        (json!({"card": sibling, "title": "hijack"}), "cross_card"),
+    ] {
+        assert!(update(args).is_error);
+        assert_eq!(crew.rig.log.take(), [reason]);
+    }
+    // One on another board isn't even found, so there is nothing to deny.
+    let said = update(json!({"card": crew.other_card, "title": "hijack"}));
+    assert!(
+        said.is_error && said.text.contains("on board \"Alpha\""),
+        "{}",
+        said.text
+    );
+}
+
+#[test]
+fn a_coordinator_cant_have_a_file_read_as_an_icon() {
+    let crew = rex_crew();
+    let captain = token(PaneRole::Captain, crew.own, None, "captain");
+    let icon = json!({"board": "Alpha", "image_path": "/etc/hosts"});
+    let from = From::Token(&captain);
+    crew.rig.refused(from, "clawban_set_board_icon", icon);
+    assert_eq!(crew.rig.log.take().len(), 1);
 }
 
 #[test]

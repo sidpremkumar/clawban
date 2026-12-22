@@ -11,7 +11,7 @@ use crate::auth::{Bearer, PaneKeys};
 use crate::authz::{Caller, Context, Guard};
 use crate::server::http::{Response, Status};
 use crate::tools::{self, Ask, ToolError};
-use crate::wiring::Wiring;
+use crate::wiring::{Secrets, Wiring};
 
 /// What `GET /tools` answers.
 pub fn definitions() -> &'static str {
@@ -166,6 +166,10 @@ impl Router {
         &*self.wiring.panes
     }
 
+    pub fn secrets(&self) -> &dyn Secrets {
+        &*self.wiring.secrets
+    }
+
     fn run(&self, call: &Call) -> Result<String, ToolError> {
         let view = self.engine.view();
         let caller = Caller::of(&call.bearer, &call.context, &view);
@@ -182,6 +186,7 @@ impl Router {
             wiring: &self.wiring,
             view,
             guard,
+            thread: call.context.thread.as_ref(),
         };
         tool.run(call.arguments.clone(), &ask)
     }
