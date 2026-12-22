@@ -416,14 +416,7 @@ impl AppState {
                 app.change(UiCommand::Panel { board, edit }, tx);
             }
         };
-        let is_there = match link {
-            DeepLink::Board(id) | DeepLink::Captain(id) | DeepLink::Inbox(id) => {
-                view.board(id).is_some()
-            }
-            DeepLink::Card(id) | DeepLink::AgentChat(id) => view.card(id).is_some(),
-            DeepLink::Mission(id) => view.mission(id).is_some(),
-        };
-        if !is_there {
+        if !view.has_link(link) {
             let toast = Toast::new(ToastTone::Warning, "What that link opens is gone");
             self.show_toast(toast.dedup("gone"), tx);
             return false;

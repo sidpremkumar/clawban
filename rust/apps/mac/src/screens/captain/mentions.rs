@@ -1,6 +1,10 @@
 //! The list over the message box: what an "@" can name, and the skills a "/" can run.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::ops::Range;
+use std::rc::Rc;
+use std::sync::{Arc, Weak};
 
 use clawban_domain::board::BoardContext;
 use clawban_domain::ids::{BoardId, ThreadId};
@@ -11,10 +15,12 @@ use clawban_integrations::t3::skills::{self, Skill, SkillKind, SkillSource};
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::{Chip, icons};
-use rune::{El, ScrollSpec, Tx, col, el, icon, row};
+use rune::{El, ScrollSpec, Tx, col, el, icon, memo, row};
 
 use super::chat::Chat;
-use super::chats::{FIELD, region};
+use super::chats::{Chats, FIELD, region};
+use super::subject::Subject;
+use crate::screens::prs::kept::{Kept, Made};
 use crate::shell::state::AppState;
 
 /// Cards an "@" lists, and how many of anything else.
@@ -43,11 +49,70 @@ pub struct Choice {
 }
 
 /// What is typed, and what it could mean.
-#[derive(Clone, Debug, PartialEq)]
 pub struct Matches {
     /// Where it is in the draft's markdown.
     pub range: Range<usize>,
-    pub choices: Vec<Choice>,
+    /// Each with the key of its row.
+    pub choices: Made<Vec<(Rc<str>, Choice)>>,
+}
+
+/// What was last found, for as long as nothing it was found in changes.
+#[derive(Default)]
+pub struct Found {
+    last: Kept<Asked, Vec<(Rc<str>, Choice)>>,
+    /// How many rows were built.
+    #[cfg(test)]
+    pub built: Cell<usize>,
+}
+
+impl Found {
+    /// How often something was looked for.
+    #[cfg(test)]
+    pub fn count(&self) -> u64 {
+        self.last.count()
+    }
+}
+
+/// What the choices are made from.
+struct Asked {
+    query: String,
+    of: Source,
+    /// Not what is found, but how it is drawn: a row is only built again for other choices.
+    theme: Rc<Theme>,
+}
+
+enum Source {
+    Skills(Option<Rc<[Skill]>>),
+    Named {
+        /// The boards and cards as they were. Kept alive by the engine only, for as long as they are the newest. The
+        /// time isn't here: which missions are open doesn't depend on it.
+        view: Weak<View>,
+        board: BoardId,
+        pulls: Option<Rc<[PrDetails]>>,
+    },
+}
+
+impl PartialEq for Asked {
+    fn eq(&self, other: &Self) -> bool {
+        self.query == other.query && self.of == other.of && Rc::ptr_eq(&self.theme, &other.theme)
+    }
+}
+
+impl PartialEq for Source {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Skills(one), Self::Skills(other)) => one == other,
+            (
+                Self::Named { view, board, pulls },
+                Self::Named {
+                    view: other_view,
+                    board: other_board,
+                    pulls: other_pulls,
+                },
+            ) => Weak::ptr_eq(view, other_view) && board == other_board && pulls == other_pulls,
+            _ => false,
+        }
+    }
 }
 
 /// The query at the caret, as [`super::chat::Picker::follow`] takes it.
@@ -59,27 +124,45 @@ pub fn token(chat: &Chat) -> Option<(usize, usize)> {
 }
 
 /// What to list for what is typed in `chat`. `None` when nothing is, or the user closed the list.
-pub fn matches(
-    view: &View,
-    board: BoardId,
-    chat: &Chat,
-    offered: &[Skill],
-    pulls: &[PrDetails],
-    seen: Seen<'_>,
-) -> Option<Matches> {
+pub fn matches(app: &AppState, chats: &Chats, board: BoardId, chat: &Chat) -> Option<Matches> {
     if chat.picker.is_closed() || !chat.draft.is_focused() {
         return None;
     }
     let text = chat.draft.markdown();
     let caret = chat.draft.caret();
+    let look = |query: &str, of: Source, find: &dyn Fn() -> Vec<Choice>| {
+        let from = Asked {
+            query: query.to_owned(),
+            of,
+            theme: app.theme(),
+        };
+        chats.found.last.get(from, || {
+            let rows = find().into_iter().enumerate();
+            rows.map(|(at, choice)| (format!("choice-{at}").into(), choice))
+                .collect()
+        })
+    };
     let (range, choices) = if let Some(token) = skills::slash_token(&text, caret) {
-        let found = skills::filter(offered, token.query)
-            .into_iter()
-            .take(SKILLS);
-        (token.range, found.map(of_skill).collect())
+        let find = || {
+            let found = skills::filter(chats.skills(), token.query).into_iter();
+            found.take(SKILLS).map(of_skill).collect()
+        };
+        let of = Source::Skills(chats.skills.as_ref().map(|(_, skills)| Rc::clone(skills)));
+        (token.range, look(token.query, of, &find))
     } else {
         let token = mentions::token(&text, caret)?;
-        (token.range, named(view, board, token.query, pulls, seen))
+        let view = app.view()?;
+        let pulls = app.agents().map(|agents| Rc::clone(&agents.pulls));
+        let find = || {
+            let pulls = pulls.as_deref().unwrap_or_default();
+            named(&view, board, token.query, pulls, app.seen())
+        };
+        let of = Source::Named {
+            view: Arc::downgrade(&view),
+            board,
+            pulls: pulls.clone(),
+        };
+        (token.range, look(token.query, of, &find))
     };
     let found = Matches { range, choices };
     (!found.choices.is_empty()).then_some(found)
@@ -191,38 +274,49 @@ pub fn choose(app: &mut AppState, thread: &ThreadId, typed: usize, text: &str, t
     tx.focus_in(region(thread), FIELD, false);
 }
 
-pub fn list(theme: &Theme, thread: &ThreadId, found: &Matches, highlight: usize) -> El {
+/// The list over the box of `subject`'s chat, if there is something to list.
+pub fn list(app: &AppState, theme: &Theme, subject: &Subject, chat: &Chat) -> Option<El> {
+    let chats = app.chats()?;
+    let found = matches(app, chats, subject.board, chat)?;
+    let (thread, highlight) = (subject.thread(), chat.picker.highlight);
     let p = &theme.p;
     let typed = found.range.len();
-    let is_skills = found.choices.iter().any(|choice| choice.skill.is_some());
-    let rows = found.choices.iter().enumerate().map(|(at, choice)| {
+    let is_skills = found
+        .choices
+        .iter()
+        .any(|(_, choice)| choice.skill.is_some());
+    let rows = found.choices.iter().enumerate().map(|(at, (key, choice))| {
         let is_on = at == highlight;
-        let (text, thread, hovered) = (choice.text.clone(), thread.clone(), thread.clone());
-        let line = row()
-            .key(format!("choice-{at}"))
-            .role("option")
-            .label(
-                format!("{} {}", choice.kind, choice.title)
-                    .trim()
-                    .to_owned(),
-            )
-            .a11y_selected(is_on)
-            .w_full()
-            .shrink_by(0.0)
-            .center_y()
-            .gap(8.0)
-            .px(8.0)
-            .py(5.0)
-            .radius(radius::SM)
-            .border(1.0, p.selection_border.faded(if is_on { 1.0 } else { 0.0 }))
-            .fill(p.selection_fill.faded(if is_on { 1.0 } else { 0.0 }))
-            .on_hover(move |app: &mut AppState| {
-                app.chats_mut().chat(&hovered).picker.highlight = at;
-            })
-            .on_press(move |app: &mut AppState, tx: &mut Tx| {
-                choose(app, &thread, typed, &text, tx)
-            });
-        line.children(cells(theme, choice, is_on))
+        // The choices are others when the theme is, so this is all a row reads.
+        memo(key, (found.choices.revision, is_on, typed, thread), || {
+            #[cfg(test)]
+            chats.found.built.set(chats.found.built.get() + 1);
+            let (text, thread, hovered) = (choice.text.clone(), thread.clone(), thread.clone());
+            let line = row()
+                .role("option")
+                .label(
+                    format!("{} {}", choice.kind, choice.title)
+                        .trim()
+                        .to_owned(),
+                )
+                .a11y_selected(is_on)
+                .w_full()
+                .shrink_by(0.0)
+                .center_y()
+                .gap(8.0)
+                .px(8.0)
+                .py(5.0)
+                .radius(radius::SM)
+                .border(1.0, p.selection_border.faded(if is_on { 1.0 } else { 0.0 }))
+                .fill(p.selection_fill.faded(if is_on { 1.0 } else { 0.0 }))
+                .on_hover(move |app: &mut AppState| {
+                    app.chats_mut().chat(&hovered).picker.highlight = at;
+                })
+                .on_press(move |app: &mut AppState, tx: &mut Tx| {
+                    choose(app, &thread, typed, &text, tx)
+                });
+            line.children(cells(theme, choice, is_on))
+        })
     });
     let mut list = col()
         .key("choices")
@@ -237,13 +331,14 @@ pub fn list(theme: &Theme, thread: &ThreadId, found: &Matches, highlight: usize)
             .max_h(theme.t.scaled(SKILLS_HEIGHT))
             .scroll(ScrollSpec::default());
     }
-    el().w_full().px(10.0).pt(6.0).child(
+    let frame = el().w_full().px(10.0).pt(6.0).child(
         el().w_full()
             .radius(radius::LG)
             .fill(p.card.color())
             .border(1.0, p.hairline_strong.color())
             .child(list),
-    )
+    );
+    Some(frame)
 }
 
 fn cells(theme: &Theme, choice: &Choice, is_on: bool) -> Vec<El> {

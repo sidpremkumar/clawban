@@ -32,7 +32,7 @@ use super::recovery::{Problem, notice};
 use super::source::{Follower, Key, Read};
 use super::starts::{Reopen, Starts};
 use super::subject::{self, Subject, Who};
-use super::{conversation, demo, links};
+use super::{conversation, demo, links, mentions};
 use crate::screens::bridge::act::Sent;
 use crate::screens::bridge::requests::response;
 use crate::screens::quick_task::files::{copied, pasted};
@@ -76,7 +76,9 @@ pub struct Chats {
     review_actions: Rc<ChatActions<AppState>>,
     pub pictures: Pictures,
     /// What a "/" offers, by where it was looked for.
-    skills: Option<(SkillsOf, Rc<[Skill]>)>,
+    pub skills: Option<(SkillsOf, Rc<[Skill]>)>,
+    /// What the list over the box shows. Only the box that is typed in has one.
+    pub found: mentions::Found,
     /// The models T3 has, once they were read.
     providers: Option<Rc<[Provider]>>,
     pub starts: Starts,
@@ -134,6 +136,7 @@ impl Default for Chats {
             ),
             pictures: Pictures::default(),
             skills: None,
+            found: mentions::Found::default(),
             providers: None,
             starts: Starts::default(),
             pressure: Pressure::default(),
