@@ -97,6 +97,13 @@ impl Tools {
         }
     }
 
+    /// Whether the user looks at a board.
+    pub(crate) fn is_in_front(&self) -> bool {
+        let on_show = self.on_show.lock();
+        let on_show = *on_show.unwrap_or_else(PoisonError::into_inner);
+        on_show.board.is_some()
+    }
+
     /// Tells the user something that isn't about the app itself.
     fn notify(&self, id: String, title: &str, body: &str, target: Target) {
         let notification = Notification {

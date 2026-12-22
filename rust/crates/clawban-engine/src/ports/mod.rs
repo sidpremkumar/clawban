@@ -1,15 +1,23 @@
 //! The traits through which the engine reaches the outside world. Each has a fake in [`fakes`].
 
 pub mod fakes;
+mod outside;
+mod this_mac;
+
+pub use outside::Outside;
+pub use this_mac::{ThisMac, ThisMacParts};
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use clawban_domain::agent_runtime::RuntimeRegistry;
 use clawban_domain::ids::{BoardId, CanvasId, CardId, MissionId};
-use clawban_domain::secrets::SecretSource;
+use clawban_domain::secrets::{Redacted, SecretKey, SecretSource};
 use clawban_domain::time::Clock;
 use clawban_integrations::linear::dates::LocalTime;
+use clawban_store::secrets::SecretFile;
+
+use crate::tokens::Tokens;
 
 /// What the engine needs from outside. There are no globals: whoever makes an engine passes these in.
 #[derive(Clone)]
@@ -17,7 +25,7 @@ pub struct Ports {
     pub clock: Arc<dyn Clock>,
     /// The user's time zone.
     pub zone: Arc<dyn LocalTime>,
-    pub secrets: Arc<dyn SecretSource + Send + Sync>,
+    pub secrets: Arc<dyn Secrets>,
     pub notifier: Arc<dyn Notifier>,
     pub sounds: Arc<dyn SoundPlayer>,
     pub opener: Arc<dyn Opener>,
@@ -25,6 +33,32 @@ pub struct Ports {
     pub runtimes: RuntimeRegistry,
     pub canvases: Arc<dyn CanvasRenderer>,
     pub clis: Arc<dyn CliRegistration>,
+    /// The tokens for T3's server and for agents in Rex. Everybody who needs them shares these.
+    pub tokens: Option<Arc<Tokens>>,
+    /// What the services look at and act on. Without it, as in a demo, they only look after the engine's own files.
+    pub outside: Option<Arc<dyn Outside>>,
+}
+
+/// The user's keys. [`SecretSource::get`] can't say that they can't be read; [`Self::read`] does.
+pub trait Secrets: SecretSource + Send + Sync {
+    /// The key, or `None` when the user hasn't set it.
+    fn read(&self, key: SecretKey) -> Result<Option<Redacted<String>>, PortError>;
+    /// Keeps a key, or forgets it with `None`. Keys that can't be read are never replaced.
+    fn save(&self, key: SecretKey, value: Option<&Redacted<String>>) -> Result<(), PortError>;
+}
+
+impl Secrets for SecretFile {
+    fn read(&self, key: SecretKey) -> Result<Option<Redacted<String>>, PortError> {
+        Self::read(self, key).map_err(|why| PortError(why.to_string()))
+    }
+
+    fn save(&self, key: SecretKey, value: Option<&Redacted<String>>) -> Result<(), PortError> {
+        let saved = match value {
+            Some(value) => self.set(key, value),
+            None => self.remove(key),
+        };
+        saved.map_err(|why| PortError(why.to_string()))
+    }
 }
 
 /// Something outside failed; its own words, fit to show the user.

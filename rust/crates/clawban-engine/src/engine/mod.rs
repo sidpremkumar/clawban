@@ -7,7 +7,7 @@ mod kept;
 mod tests;
 
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use clawban_domain::agent_runtime::RuntimeRegistry;
 use clawban_domain::ids::{BoardId, CanvasId};
@@ -25,6 +25,8 @@ use crate::command::{Command, CommandError, Made, Outcome};
 use crate::events::{Change, Errand, Event, Hub};
 use crate::ports::Ports;
 use crate::query::{Loadable, Pages, View};
+use crate::services::Desk;
+use crate::tokens::Tokens;
 
 pub(crate) use draft::Draft;
 use kept::Kept;
@@ -53,6 +55,16 @@ pub struct Engine {
     inner: Arc<Inner>,
 }
 
+/// An engine that somebody else keeps open.
+#[derive(Clone, Default)]
+pub(crate) struct WeakEngine(Weak<Inner>);
+
+impl WeakEngine {
+    pub(crate) fn upgrade(&self) -> Option<Engine> {
+        self.0.upgrade().map(|inner| Engine { inner })
+    }
+}
+
 struct Inner {
     store: Store,
     settings: Kept<Settings>,
@@ -66,6 +78,8 @@ struct Inner {
     turn: Mutex<Seed>,
     /// The view of the newest workspace that was asked for.
     view: Mutex<Option<Arc<View>>>,
+    /// Kept by the running [`Services`](crate::services::Services), which hold the engine.
+    services: Mutex<Weak<Desk>>,
 }
 
 impl Drop for Inner {
@@ -101,6 +115,7 @@ impl Engine {
                 pages: Arc::default(),
                 turn: Mutex::new(seed),
                 view: Mutex::new(None),
+                services: Mutex::default(),
                 store,
                 ports,
             }),
@@ -253,6 +268,29 @@ impl Engine {
 
     pub fn ports(&self) -> &Ports {
         &self.inner.ports
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakEngine {
+        WeakEngine(Arc::downgrade(&self.inner))
+    }
+
+    /// What acts for the user, while the services run and there is an outside to act on. Anything that leaves the app goes
+    /// through this set and no other.
+    pub fn services(&self) -> Option<Arc<Desk>> {
+        locked(&self.inner.services).upgrade()
+    }
+
+    pub(crate) fn offer(&self, desk: &Arc<Desk>) {
+        *locked(&self.inner.services) = Arc::downgrade(desk);
+    }
+
+    pub(crate) fn withdraw_services(&self) {
+        *locked(&self.inner.services) = Weak::new();
+    }
+
+    /// The tokens for T3's server and for agents in Rex. `None` in a demo.
+    pub fn tokens(&self) -> Option<Arc<Tokens>> {
+        self.inner.ports.tokens.clone()
     }
 
     /// The runtimes that may be used, going by the settings.

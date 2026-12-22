@@ -11,7 +11,7 @@ use clawban_integrations::linear::dates::UTC;
 
 use super::{
     AgentCli, CanvasPicture, CanvasRenderer, CliRegistration, CliStatus, Notification, Notifier,
-    Openable, Opener, PortError, Ports, Sound, SoundPlayer,
+    Openable, Opener, Outside, PortError, Ports, Secrets, Sound, SoundPlayer,
 };
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -66,6 +66,20 @@ impl SecretSource for FakeSecrets {
         let all = lock(&self.0);
         let found = all.iter().find(|(k, _)| *k == key);
         found.map(|(_, value)| Redacted::new(value.clone()))
+    }
+}
+
+impl Secrets for FakeSecrets {
+    fn read(&self, key: SecretKey) -> Result<Option<Redacted<String>>, PortError> {
+        Ok(self.get(key))
+    }
+
+    fn save(&self, key: SecretKey, value: Option<&Redacted<String>>) -> Result<(), PortError> {
+        lock(&self.0).retain(|(k, _)| *k != key);
+        if let Some(value) = value {
+            self.set(key, value.expose());
+        }
+        Ok(())
     }
 }
 
@@ -213,6 +227,7 @@ pub struct Fakes {
     pub runtimes: RuntimeRegistry,
     pub canvases: Arc<FakeCanvasRenderer>,
     pub clis: Arc<FakeClis>,
+    pub outside: Option<Arc<dyn Outside>>,
 }
 
 impl Fakes {
@@ -226,6 +241,7 @@ impl Fakes {
             runtimes: RuntimeRegistry::default(),
             canvases: Arc::default(),
             clis: Arc::default(),
+            outside: None,
         }
     }
 
@@ -241,6 +257,8 @@ impl Fakes {
             runtimes: self.runtimes.clone(),
             canvases: self.canvases.clone(),
             clis: self.clis.clone(),
+            tokens: None,
+            outside: self.outside.clone(),
         }
     }
 }

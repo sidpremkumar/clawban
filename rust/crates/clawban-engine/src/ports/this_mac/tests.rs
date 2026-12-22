@@ -1,0 +1,151 @@
+//! The clients are made here and asked nothing: no test in this file starts a program or reads the user's files.
+
+use clawban_domain::agent_runtime::RexCli;
+use clawban_domain::ids::BoardId;
+use clawban_integrations::http::{HttpError, Request, Response};
+use clawban_integrations::rex::runtime::{PaneRole, PaneTokens, TokenOwner};
+use clawban_store::lock::LockedRoot;
+use clawban_store::secrets::SecretFile;
+use clawban_store::seed::Seed;
+use clawban_store::store::Store;
+use tempfile::TempDir;
+
+use super::*;
+use crate::command::SettingsCommand;
+use crate::ports::Ports;
+use crate::ports::fakes::{FakeSecrets, Fakes};
+use crate::testing::T0;
+use crate::tokens::Bearer;
+
+/// One launch of the app on the data in `dir`.
+struct Launch {
+    engine: Engine,
+    mac: Arc<ThisMac>,
+}
+
+fn launch(dir: &TempDir, seed: u8) -> Launch {
+    let root = DataRoot::new(dir.path().to_owned()).unwrap();
+    let fakes = Fakes::at(T0);
+    let secrets: Arc<dyn Secrets> = Arc::new(SecretFile::new(&root));
+    let redactor = ThisMac::redactor_for(secrets.clone());
+    let seed = Seed::fixed([seed; 16]);
+    let tokens = Tokens::open(&root, seed, redactor.clone(), fakes.clock.clone()).unwrap();
+    let tokens = Arc::new(tokens);
+    let mac = Arc::new(ThisMac::new(ThisMacParts {
+        root: root.clone(),
+        runner: Arc::new(SystemRunner::new()),
+        clock: fakes.clock.clone(),
+        secrets: secrets.clone(),
+        tokens: tokens.clone(),
+        redactor,
+        show_rex: Arc::new(|| {}),
+        build: "1".to_owned(),
+    }));
+    let ports = Ports {
+        secrets,
+        tokens: Some(tokens),
+        ..fakes.ports()
+    };
+    let locked = LockedRoot::acquire(root).unwrap();
+    let (store, _) = Store::open(locked, &*fakes.clock).unwrap();
+    let engine = Engine::with_seed(store, ports, Seed::fixed([9; 16])).unwrap();
+    Launch { engine, mac }
+}
+
+#[test]
+fn tokens_for_t3_and_for_a_pane_are_still_good_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner = TokenOwner {
+        role: PaneRole::Captain,
+        board: BoardId::from_bytes([1; 16]),
+        card: None,
+        agent: "cb_1".into(),
+    };
+    let pane = {
+        let first = launch(&dir, 1);
+        let secret = Redacted::new("sample-t3-token".to_owned());
+        first.mac.t3.tokens.save(&secret).unwrap();
+        let tokens = first.engine.tokens().unwrap();
+        let file = tokens.issue(&owner).unwrap();
+        tokens.activate(&owner.agent, &"block:1".into()).unwrap();
+        std::fs::read_to_string(file).unwrap()
+    };
+
+    let second = launch(&dir, 2);
+    let t3 = second.mac.t3.tokens.load().unwrap();
+    assert_eq!(t3.expose(), "sample-t3-token");
+    let tokens = second.engine.tokens().unwrap();
+    assert!(
+        Arc::ptr_eq(&tokens, &second.mac.parts.tokens),
+        "one store for everybody"
+    );
+    let block = "block:1".into();
+    assert_eq!(tokens.whose(&pane), Bearer::Pane { owner, block });
+}
+
+#[test]
+fn rex_goes_by_the_engines_settings_as_they_are_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let Launch { engine, mac } = launch(&dir, 1);
+    let (runtimes, rex) = (mac.chosen(&engine), mac.chosen_rex(&engine));
+    assert!(!runtimes().rex_enabled && rex().is_none());
+
+    let mut settings = engine.settings().rex.clone();
+    settings.enabled = true;
+    settings.default_cli.minion = RexCli::Codex;
+    settings.arguments.claude = vec!["--verbose".to_owned()];
+    let command = SettingsCommand::Rex(Box::new(settings));
+    engine.apply(command).unwrap();
+    assert!(runtimes().rex_enabled && rex().is_some());
+
+    assert_eq!(rex_settings(&mac.engine), RexSettings::default());
+    mac.serves(&engine);
+    let now = rex_settings(&mac.engine);
+    assert_eq!(now.minion_cli, RexCli::Codex);
+    assert_eq!(now.claude_args, ["--verbose"]);
+
+    drop(engine);
+    assert!(rex().is_none(), "it keeps no engine alive");
+}
+
+/// Answers nothing, and remembers what it was asked with.
+#[derive(Default)]
+struct Offline(Mutex<Vec<String>>);
+
+impl HttpClient for Offline {
+    fn send(&self, request: &Request) -> Result<Response, HttpError> {
+        let mut headers = request.headers.iter();
+        let shown = headers.find(|(name, _)| *name == "Authorization").unwrap();
+        self.0.lock().unwrap().push(shown.1.expose().clone());
+        Err(HttpError::HostNotFound)
+    }
+}
+
+#[test]
+fn linear_is_asked_with_the_sign_in_before_the_key_and_with_a_new_secret_at_once() {
+    let (secrets, http) = (Arc::new(FakeSecrets::default()), Arc::<Offline>::default());
+    let linear = Linear {
+        secrets: secrets.clone(),
+        http: http.clone(),
+        clock: Fakes::at(T0).clock,
+        made: Mutex::default(),
+    };
+    let asked = || {
+        let _ = linear.client().unwrap().viewer_name();
+        http.0.lock().unwrap().pop().unwrap()
+    };
+    assert!(linear.client().is_none());
+
+    secrets.set(SecretKey::LinearApiKey, "key-1");
+    assert_eq!(asked(), "key-1");
+    let (one, two) = (linear.client().unwrap(), linear.client().unwrap());
+    assert!(Arc::ptr_eq(&one, &two), "one client for one secret");
+    secrets.set(SecretKey::LinearApiKey, "key-2");
+    assert_eq!(asked(), "key-2");
+
+    let sign_in = r#"{"accessToken":"signed-in","clientID":"client-1"}"#;
+    secrets.set(SecretKey::LinearOAuthTokens, sign_in);
+    assert_eq!(asked(), "Bearer signed-in");
+    secrets.save(SecretKey::LinearOAuthTokens, None).unwrap();
+    assert_eq!(asked(), "key-2");
+}
