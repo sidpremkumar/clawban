@@ -1,7 +1,11 @@
 //! Mentions of issues and pull requests in a message made into links, and their bare addresses made short.
 
+use std::collections::HashMap;
+
 use super::app_link::AppLink;
+use super::inline::scheme;
 use super::link_index::LinkIndex;
+use super::scan::Ahead;
 use super::urls::{linear_issue, short_label};
 
 /// `markdown` with its mentions made into links. The rest stays as it was, byte for byte.
@@ -53,12 +57,32 @@ enum Token {
     },
 }
 
+/// What is known of what is ahead in a text, and behind.
+struct Reader<'t> {
+    text: &'t str,
+    index: &'t LinkIndex,
+    angle: Ahead,
+    space: Ahead,
+    bracket: Ahead,
+    paren: Ahead,
+    pulls: Pulls,
+}
+
 fn linked(text: &str, index: &LinkIndex) -> String {
+    let mut reader = Reader {
+        text,
+        index,
+        angle: Ahead::default(),
+        space: Ahead::default(),
+        bracket: Ahead::default(),
+        paren: Ahead::default(),
+        pulls: Pulls::default(),
+    };
     let mut out = String::new();
     let (mut from, mut i) = (0, 0);
     let mut before = None;
     while let Some(c) = text[i..].chars().next() {
-        match token(text, i, before, index) {
+        match token(&mut reader, i, before) {
             Some(Token::Keep(end)) => i = end,
             Some(Token::Link { end, label, target }) => {
                 out.push_str(&text[from..i]);
@@ -82,7 +106,8 @@ fn span(text: &str, mut passes: impl FnMut(char) -> bool) -> usize {
     text.find(|c| !passes(c)).unwrap_or(text.len())
 }
 
-fn token(text: &str, at: usize, before: Option<char>, index: &LinkIndex) -> Option<Token> {
+fn token(reader: &mut Reader<'_>, at: usize, before: Option<char>) -> Option<Token> {
+    let (text, index) = (reader.text, reader.index);
     let rest = &text[at..];
     let first = rest.chars().next()?;
     let keep = |length: usize| Some(Token::Keep(at + length));
@@ -98,8 +123,8 @@ fn token(text: &str, at: usize, before: Option<char>, index: &LinkIndex) -> Opti
     };
     match first {
         '`' => return code(rest).and_then(keep),
-        '[' => return markdown_link(rest).and_then(keep),
-        '<' => return angle(rest).and_then(keep),
+        '[' => return reader.markdown_link(at).map(Token::Keep),
+        '<' => return reader.angle(at).map(Token::Keep),
         _ => {}
     }
     if let Some((length, is_app)) = bare_url(rest) {
@@ -141,7 +166,7 @@ fn token(text: &str, at: usize, before: Option<char>, index: &LinkIndex) -> Opti
         let digits = span(&rest[1..], |c| c.is_ascii_digit());
         if digits > 0 && !rest[1 + digits..].starts_with(is_word) {
             // "#1" and "#12" are as often items of a list, so those need the text to say PR.
-            let is_pr = digits >= 3 || says_pr(&text[..at]);
+            let is_pr = digits >= 3 || reader.pulls.says_pr(text, at);
             let number = rest[1..=digits].parse().ok().filter(|_| is_pr);
             let target = number.and_then(|n| index.pull_request(n));
             return link(1 + digits, &rest[..=digits], target);
@@ -161,29 +186,32 @@ fn code(rest: &str) -> Option<usize> {
     }
 }
 
-/// `[text](url)`.
-fn markdown_link(rest: &str) -> Option<usize> {
-    let label = 1 + span(&rest[1..], |c| !matches!(c, ']' | '\n'));
-    let url = rest[label..].strip_prefix("](")?;
-    let end = span(url, |c| !matches!(c, ')' | '\n'));
-    url[end..].starts_with(')').then_some(label + 2 + end + 1)
-}
+impl Reader<'_> {
+    /// Where the `[text](url)` at `at` ends.
+    fn markdown_link(&mut self, at: usize) -> Option<usize> {
+        let text = self.text;
+        let is_end = |c| matches!(c, ']' | '\n');
+        let label = self.bracket.next(text, at + 1, is_end);
+        text[label..].strip_prefix("](")?;
+        let is_end = |c| matches!(c, ')' | '\n');
+        let end = self.paren.next(text, label + 2, is_end);
+        text[end..].starts_with(')').then_some(end + 1)
+    }
 
-/// `<img …>` or `<https://…>`.
-fn angle(rest: &str) -> Option<usize> {
-    let end = rest.find('>')?;
-    let inside = &rest[1..end];
-    let is_picture = inside
-        .get(..3)
-        .is_some_and(|tag| tag.eq_ignore_ascii_case("img"))
-        && !inside[3..].starts_with(is_word);
-    let is_address = inside.split_once(':').is_some_and(|(scheme, _)| {
-        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
-            && scheme
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"+.-".contains(&b))
-    }) && !inside.contains(char::is_whitespace);
-    (is_picture || is_address).then_some(end + 1)
+    /// Where the `<img …>` or `<https://…>` at `at` ends.
+    fn angle(&mut self, at: usize) -> Option<usize> {
+        let (text, inside) = (self.text, &self.text[at + 1..]);
+        let is_picture = inside
+            .get(..3)
+            .is_some_and(|tag| tag.eq_ignore_ascii_case("img"))
+            && !inside[3..].starts_with(is_word);
+        if !is_picture && scheme(inside).is_none() {
+            return None;
+        }
+        let end = self.angle.next(text, at + 1, |c| c == '>');
+        let is_whole = is_picture || self.space.next(text, at + 1, char::is_whitespace) > end;
+        (is_whole && end < text.len()).then_some(end + 1)
+    }
 }
 
 /// The length of a bare address, and whether it is one of Clawban's.
@@ -192,6 +220,9 @@ pub(super) fn bare_url(rest: &str) -> Option<(usize, bool)> {
         .into_iter()
         .find_map(|scheme| {
             let start = rest.get(..scheme.len())?;
+            if !start.eq_ignore_ascii_case(scheme) {
+                return None;
+            }
             // A bracket the address opens belongs to it; one that closes the text around it doesn't.
             let mut open = 0_usize;
             let body = span(&rest[scheme.len()..], |c| {
@@ -203,8 +234,7 @@ pub(super) fn bare_url(rest: &str) -> Option<(usize, bool)> {
                 }
                 !(c.is_whitespace() || "<>]".contains(c))
             });
-            (start.eq_ignore_ascii_case(scheme) && body > 0)
-                .then_some((scheme.len() + body, scheme == "clawban://"))
+            (body > 0).then_some((scheme.len() + body, scheme == "clawban://"))
         })
 }
 
@@ -240,30 +270,50 @@ fn own_address<'t>(after: &'t str, id: &str) -> Option<(&'t str, usize)> {
     (is_own && inside[length..].starts_with(')')).then_some((url, length + 3))
 }
 
-/// Whether `before` ends with "PR ", or with a list that starts so: "PRs #36, #35 and ".
-fn says_pr(before: &str) -> bool {
-    const BETWEEN: [&str; 9] = [
-        ", and ", ",and ", ", ", ",", " and ", " & ", " / ", " /", "/ ",
-    ];
-    const LEADS: [&str; 4] = ["pr ", "prs ", "pull request ", "pull requests "];
-    let lower = before.to_ascii_lowercase();
-    let mut rest = lower.as_str();
-    loop {
-        let led = LEADS.iter().filter_map(|lead| rest.strip_suffix(lead));
-        if led
-            .into_iter()
-            .any(|start| !start.ends_with(|c: char| c.is_ascii_alphanumeric()))
-        {
-            return true;
-        }
-        let number = BETWEEN.iter().chain(&["/"]).find_map(|between| {
-            let list = rest.strip_suffix(between)?;
-            let start = list.trim_end_matches(|c: char| c.is_ascii_digit());
-            (start.len() < list.len()).then(|| start.strip_suffix('#'))?
-        });
-        match number {
-            Some(start) => rest = start,
-            None => return false,
-        }
+/// Which numbers a text calls pull requests, by where their `#` is.
+#[derive(Default)]
+struct Pulls(HashMap<usize, bool>);
+
+impl Pulls {
+    /// Whether what is before `at` ends with "PR ", or with a list that starts so: "PRs #36, #35 and ".
+    fn says_pr(&mut self, text: &str, at: usize) -> bool {
+        const BETWEEN: [&str; 10] = [
+            ", and ", ",and ", ", ", ",", " and ", " & ", " / ", " /", "/ ", "/",
+        ];
+        const LEADS: [&str; 4] = ["pr ", "prs ", "pull request ", "pull requests "];
+        let (mut list, mut start) = (Vec::new(), at);
+        let is_pr = loop {
+            // The rest of a long list was read for the number before this one.
+            if let Some(known) = self.0.get(&start) {
+                break *known;
+            }
+            list.push(start);
+            let rest = &text[..start];
+            let led = LEADS.iter().filter_map(|lead| before_words(rest, lead));
+            if led
+                .into_iter()
+                .any(|start| !start.ends_with(|c: char| c.is_ascii_alphanumeric()))
+            {
+                break true;
+            }
+            let number = BETWEEN.iter().find_map(|between| {
+                let list = before_words(rest, between)?;
+                let start = list.trim_end_matches(|c: char| c.is_ascii_digit());
+                (start.len() < list.len()).then(|| start.strip_suffix('#'))?
+            });
+            match number {
+                Some(before) => start = before.len(),
+                None => break false,
+            }
+        };
+        self.0.extend(list.into_iter().map(|at| (at, is_pr)));
+        is_pr
     }
+}
+
+/// What is before `words`, in any case, at the end of `text`.
+fn before_words<'t>(text: &'t str, words: &str) -> Option<&'t str> {
+    let at = text.len().checked_sub(words.len())?;
+    let end = text.get(at..)?;
+    end.eq_ignore_ascii_case(words).then(|| &text[..at])
 }

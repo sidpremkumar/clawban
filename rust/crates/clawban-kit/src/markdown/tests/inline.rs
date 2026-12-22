@@ -162,3 +162,13 @@ fn a_bare_address_keeps_the_brackets_it_opens() {
     assert_eq!(urls("Ends: https://x.example/a."), ["https://x.example/a"]);
     assert_eq!(urls(&format!("{page}: {page}?")), [page, page]);
 }
+
+#[test]
+fn two_hundred_thousand_marks_that_open_nothing_stay() {
+    for mark in ["<", "<a:", "[", "[a](", "&"] {
+        let text = mark.repeat(200_000 / mark.len());
+        let inline = Inline::parse(&text);
+        assert!(inline.text == text, "{mark} is left as it is");
+        assert!(inline.styles.is_empty() && inline.links.is_empty());
+    }
+}
