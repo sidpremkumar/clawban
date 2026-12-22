@@ -106,8 +106,9 @@ final class ThreadTitleTests: XCTestCase {
         let one = try XCTUnwrap(store.addCard(title: "One", boardID: board.id, columnID: board.columns[0].id))
         let two = try XCTUnwrap(store.addCard(title: "Two", boardID: board.id, columnID: board.columns[0].id))
         await monitor.startAgent(cardID: one.id)
-        await monitor.startAgent(cardID: two.id, model: given)
+        await monitor.startAgent(cardID: two.id, model: given, modelOptions: [.init(id: "effort", value: .string("high"))])
         XCTAssertEqual(t3.starts.map(\.model), [boards, given])
+        XCTAssertEqual(t3.starts.map(\.modelOptions), [[], [.init(id: "effort", value: .string("high"))]])
     }
 
     // MARK: Base branch

@@ -174,10 +174,10 @@ struct T3Client {
         projectDefault ?? lastUsed ?? fallbackModel
     }
 
-    /// The project's `default_model_selection_json`, read from T3's state database (read-only).
-    static func projectDefaultModel(projectID: String) -> T3ModelChoice? {
+    /// The project's `default_model_selection_json` (including any default options), read from T3's state database (read-only).
+    static func projectDefaultModelSelection(projectID: String, dbPath: String = stateDBPath) -> T3ThreadModelSelection? {
         var db: OpaquePointer?
-        guard sqlite3_open_v2(stateDBPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
             sqlite3_close(db)
             return nil
         }
@@ -189,18 +189,30 @@ struct T3Client {
         defer { sqlite3_finalize(stmt) }
         sqlite3_bind_text(stmt, 1, projectID, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
         guard sqlite3_step(stmt) == SQLITE_ROW, let c = sqlite3_column_text(stmt, 0) else { return nil }
-        return parseModelSelection(String(cString: c))
+        return T3Models.parseThreadModelSelection(json: String(cString: c))
+    }
+
+    /// The project's `default_model_selection_json`, read from T3's state database (read-only).
+    static func projectDefaultModel(projectID: String) -> T3ModelChoice? {
+        projectDefaultModelSelection(projectID: projectID)?.choice
+    }
+
+    /// Resolves the automatic model (and any project-default options) for a new thread. Only lists threads when needed.
+    static func resolveModelSelection(projectID: String) async -> T3ThreadModelSelection {
+        if let projectDefault = projectDefaultModelSelection(projectID: projectID) {
+            return projectDefault
+        }
+        var lastUsed: T3ModelChoice?
+        if let out = try? await run(["thread", "list", "--project", projectID, "--json"]) {
+            lastUsed = parseLastUsedModel(threadListJSON: out)
+        }
+        let choice = chooseModel(projectDefault: nil, lastUsed: lastUsed)
+        return T3ThreadModelSelection(provider: choice.provider, model: choice.model)
     }
 
     /// Resolves the automatic model for a new thread (see `chooseModel`). Only lists threads when needed.
     static func resolveModel(projectID: String) async -> T3ModelChoice {
-        let projectDefault = projectDefaultModel(projectID: projectID)
-        var lastUsed: T3ModelChoice?
-        if projectDefault == nil,
-           let out = try? await run(["thread", "list", "--project", projectID, "--json"]) {
-            lastUsed = parseLastUsedModel(threadListJSON: out)
-        }
-        return chooseModel(projectDefault: projectDefault, lastUsed: lastUsed)
+        await resolveModelSelection(projectID: projectID).choice
     }
 
     // MARK: Threads
@@ -219,26 +231,41 @@ struct T3Client {
         return nil
     }
 
-    /// Starts a thread in a new worktree and returns its id and link. A nil `model` is automatic:
-    /// resolved here (project default, last used, fallback) because T3 requires one.
-    /// A nil `title` lets T3 name the thread (its first line at once, then a generated title).
-    static func startThread(projectID: String, title: String?, prompt: String,
-                            baseBranch: String?, branch: String?,
-                            model: T3ModelChoice?) async throws -> (id: String, link: String?) {
+    /// Builds the CLI arguments for `t3 thread start`.
+    static func startThreadArguments(projectID: String, title: String?,
+                                     baseBranch: String?, branch: String?,
+                                     model: T3ModelChoice,
+                                     modelOptions: [T3ModelOptionSelection] = []) -> [String] {
         var args = ["thread", "start", "--json"]
         if let title { args += ["--title", title] }
         if let baseBranch, !baseBranch.isEmpty {
             args += ["--worktree", baseBranch]
             if let branch, !branch.isEmpty { args += ["--branch", branch] }
         }
+        args += ["--provider", model.provider, "--model", model.model]
+        for opt in modelOptions {
+            args += ["--option", "\(opt.id)=\(opt.value.cliValue)"]
+        }
+        args += [projectID, "-"]
+        return args
+    }
+
+    /// Starts a thread in a new worktree and returns its id and link. A nil `model` is automatic:
+    /// resolved here (project default, last used, fallback) because T3 requires one.
+    /// A nil `title` lets T3 name the thread (its first line at once, then a generated title).
+    static func startThread(projectID: String, title: String?, prompt: String,
+                            baseBranch: String?, branch: String?,
+                            model: T3ModelChoice?,
+                            modelOptions: [T3ModelOptionSelection] = []) async throws -> (id: String, link: String?) {
         let choice: T3ModelChoice
         if let model {
             choice = model
         } else {
             choice = await resolveModel(projectID: projectID)
         }
-        args += ["--provider", choice.provider, "--model", choice.model]
-        args += [projectID, "-"]
+        let args = startThreadArguments(projectID: projectID, title: title,
+                                        baseBranch: baseBranch, branch: branch,
+                                        model: choice, modelOptions: modelOptions)
         let out = try await run(args, stdin: prompt)
         if let started = parseStartedThread(out) { return started }
         throw T3Error(message: "T3 started no thread: \(out.prefix(300))")
