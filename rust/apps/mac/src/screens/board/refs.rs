@@ -1,25 +1,34 @@
 //! The cards behind a count of the next bar: working, open or done ones, of the board or of one mission.
 
+#[cfg(test)]
+use std::cell::Cell;
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 use clawban_domain::board::BoardContext;
-use clawban_domain::board::card_refs::{self, CardRefs, Filter};
+use clawban_domain::board::card_refs::{self, CardRefs, Counts, Filter};
+use clawban_domain::board::column::Column;
+use clawban_domain::board::mission_facts::MissionFacts;
 use clawban_domain::card::Card;
 use clawban_domain::card::needs_you::NeedsYou;
-use clawban_domain::ids::{CardId, MissionId};
-use clawban_domain::pr::PrState;
+use clawban_domain::ids::{BoardId, CardId, MissionId};
+use clawban_domain::pr::{PrDetails, PrState};
+use clawban_domain::time::Timestamp;
+use clawban_engine::query::View;
 use clawban_kit::effects::spinner;
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{Button, Chip, status_dot};
-use rune::{El, PointerPress, Tx, col, el, row};
+use clawban_store::settings::Settings;
+use rune::{El, PointerPress, Tx, col, el, memo, row};
 
 use super::columns::accent;
 use super::listing::{Heading, Listing, Tab, line, tabs};
 use super::menus;
 use super::state::Popover;
 use crate::shell::command::Command;
+use crate::shell::kept::{Kept, Same};
 use crate::shell::open;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
@@ -44,59 +53,177 @@ fn nothing(filter: Filter, in_mission: bool) -> &'static str {
     }
 }
 
+/// What was made of the cards in the popover last.
+#[derive(Default)]
+pub struct Lists {
+    all: Kept<Sources, Listed>,
+    /// By the revision of all and the filter.
+    grouped: Kept<(u64, Filter), Grouped>,
+    /// How many lines were built.
+    #[cfg(test)]
+    pub built: Cell<usize>,
+}
+
+/// What the lists are put together from. The time isn't here: it only decides whether a card awaits the user, which each
+/// row is asked for as it is drawn.
+#[derive(PartialEq)]
+struct Sources {
+    /// The boards and cards as they were.
+    view: Same<View>,
+    board: BoardId,
+    mission: Option<MissionId>,
+    /// As GitHub last told of them.
+    read: Option<Rc<[PrDetails]>>,
+    starting: Vec<CardId>,
+    /// The colours of the columns.
+    settings: Same<Settings>,
+}
+
+struct Listed {
+    facts: Vec<MissionFacts>,
+    counts: Counts,
+    /// The mission's.
+    title: Option<String>,
+}
+
+/// What the filter keeps, top to bottom.
+struct Grouped {
+    lines: Vec<Line>,
+    headers: usize,
+    /// The cards' own, without the columns between them.
+    keys: Rc<[Rc<str>]>,
+    ids: Vec<CardId>,
+}
+
+enum Line {
+    Column {
+        /// By its place, as if it had none: then the same names fade in and out when the filter changes.
+        key: Rc<str>,
+        /// Its place on the board, unless it is gone.
+        column: Option<usize>,
+        count: usize,
+        is_first: bool,
+    },
+    /// The place of its card.
+    Card(usize),
+}
+
+impl Lists {
+    /// How often each was made: what is known of the board, and what the filter keeps of it.
+    #[cfg(test)]
+    pub fn counts(&self) -> [u64; 2] {
+        [self.all.count(), self.grouped.count()]
+    }
+}
+
+impl Grouped {
+    fn of(refs: &CardRefs<'_>, filter: Filter) -> Self {
+        let groups = refs.groups(filter);
+        let has_headers = filter != Filter::Working;
+        let (mut lines, mut ids) = (Vec::new(), Vec::new());
+        for (nth, group) in groups.iter().enumerate() {
+            if has_headers {
+                let is_it = |c: &Column| group.column.is_some_and(|column| column.id == c.id);
+                lines.push(Line::Column {
+                    key: format!("refs-head-{}", lines.len()).into(),
+                    column: refs.board.columns.iter().position(is_it),
+                    count: group.cards.len(),
+                    is_first: nth == 0,
+                });
+            }
+            for card in &group.cards {
+                lines.push(Line::Card(ids.len()));
+                ids.push(card.id);
+            }
+        }
+        Self {
+            lines,
+            headers: if has_headers { groups.len() } else { 0 },
+            keys: ids.iter().map(|id| format!("ref-{id}").into()).collect(),
+            ids,
+        }
+    }
+}
+
 pub fn view(
     app: &AppState,
-    theme: &Theme,
     (anchor, filter, mission): (&'static str, Filter, Option<MissionId>),
     picked: usize,
 ) -> Option<El> {
+    let look = app.look();
+    let theme = &*look;
     let view = app.view()?;
     let board = app.board(&view)?;
-    let seen = app.seen_here();
-    let facts = view.facts(board, seen);
-    let on = board.with(&facts);
-    let cards: Vec<_> = view.cards_on(board.id).collect();
-    let refs = CardRefs {
+    let lists = &app.board_screen()?.refs;
+    let (seen, settings) = (app.seen_here(), app.settings());
+    let sources = Sources {
+        view: Same::of(&view),
+        board: board.id,
+        mission,
+        read: app.agents().map(|agents| Rc::clone(&agents.pulls)),
+        starting: seen.starting.to_vec(),
+        settings: Same::of(&settings),
+    };
+    let cards: OnceCell<Vec<&Card>> = OnceCell::new();
+    let refs = || CardRefs {
         board,
-        cards: &cards,
+        cards: cards.get_or_init(|| view.cards_on(board.id).collect()),
         starting: seen.starting,
         mission,
     };
-    let counts = refs.counts();
-    let groups = refs.groups(filter);
-    let has_headers = filter != Filter::Working;
-    let (mut body, mut rows, mut ids) = (Vec::new(), Vec::new(), Vec::new());
-    for (nth, group) in groups.iter().enumerate() {
-        if has_headers {
-            let color = group
-                .column
-                .map(|c| accent(c, &app.settings().appearance, theme));
-            let name = group.column.map_or("Other", |c| c.name.as_str());
-            body.push(header(theme, name, color, group.cards.len(), nth == 0));
+    let listed = lists.all.get(sources, |_| {
+        let mut missions = view.missions_on(board.id).iter();
+        let of = missions.find(|m| Some(m.id) == mission);
+        Listed {
+            facts: view.facts(board, seen),
+            counts: refs().counts(),
+            title: of.map(|m| m.title.clone()),
         }
-        for card in &group.cards {
-            let key: Rc<str> = format!("ref-{}", card.id).into();
-            let is_starting = seen.starting.contains(&card.id);
-            let said = card_refs::status_line(card, on, is_starting, !has_headers, seen.now);
-            let shell = line(theme, &key, ids.len() == picked);
-            body.push(entry(app, theme, shell, card, on, said, is_starting));
-            rows.push(key);
-            ids.push(card.id);
+    });
+    let from = (listed.revision, filter);
+    let shown = lists.grouped.get(from, |_| Grouped::of(&refs(), filter));
+    let on = board.with(&listed.facts);
+    let made = (shown.revision, look.revision);
+    let build = |line: El| {
+        #[cfg(test)]
+        lists.built.set(lists.built.get() + 1);
+        line
+    };
+    let body = shown.lines.iter().filter_map(|each| match each {
+        Line::Column {
+            key,
+            column,
+            count,
+            is_first,
+        } => Some(memo(key, made, || {
+            let column = column.map(|at| &board.columns[at]);
+            let color = column.map(|c| accent(c, &settings.appearance, theme));
+            let name = column.map_or("Other", |c| c.name.as_str());
+            build(header(theme, name, color, *count, *is_first))
+        })),
+        Line::Card(index) => {
+            let (key, card) = (&shown.keys[*index], view.card(shown.ids[*index])?);
+            let is_picked = *index == picked;
+            let awaits = on.awaits_user(card, seen.now);
+            Some(memo(key, (made, is_picked, awaits), || {
+                let is_starting = seen.starting.contains(&card.id);
+                let with_column = filter == Filter::Working;
+                let said = card_refs::status_line(card, on, is_starting, with_column, seen.now);
+                let site = (on, &*settings, seen.now);
+                let shell = line(theme, key, is_picked);
+                build(entry(theme, shell, card, site, said.as_ref(), is_starting))
+            }))
         }
-    }
-    let headers = if has_headers { groups.len() } else { 0 };
-    let missions = view.missions_on(board.id).iter();
-    let title = missions
-        .into_iter()
-        .find(|m| Some(m.id) == mission)
-        .map(|m| m.title.clone());
+    });
+    let body = body.collect();
+    let (counts, title) = (&listed.counts, &listed.title);
     let heading = Heading {
         icon: if title.is_some() {
             &icons::FLAG
         } else {
             icons::named("rectangle.split.3x1")
         },
-        title: title.unwrap_or_else(|| "Board cards".to_owned()),
+        title: title.clone().unwrap_or_else(|| "Board cards".to_owned()),
         said: counts.summary(),
         button: None,
     };
@@ -120,15 +247,15 @@ pub fn view(
         filter,
         pick_filter,
     );
-    let copied = ids.clone();
+    let copied = shown.clone();
     let listing = Listing {
         anchor: anchor.to_owned(),
         width: theme.t.scaled(480.0),
         heading,
         tabs,
-        height: theme.t.scaled(list_height(headers, rows.len())),
+        height: theme.t.scaled(list_height(shown.headers, shown.keys.len())),
         body,
-        rows: rows.into(),
+        rows: Rc::clone(&shown.keys),
         empty: nothing(filter, mission.is_some()),
         note: Some("Click a card to show it on the board".to_owned()),
         keys: "↑↓ select · ↩ show · ⌘C copy link",
@@ -136,10 +263,10 @@ pub fn view(
     Some(listing.build(
         theme,
         picked,
-        move |app, index, tx| show(app, ids[index], tx),
+        move |app, index, tx| show(app, shown.ids[index], tx),
         move |app, index, tx| {
             let view = app.view();
-            if let Some(card) = view.as_ref().and_then(|v| v.card(copied[index])) {
+            if let Some(card) = view.as_ref().and_then(|v| v.card(copied.ids[index])) {
                 tx.copy(card_refs::copied_reference(card));
             }
         },
@@ -192,19 +319,18 @@ fn header(
 }
 
 fn entry(
-    app: &AppState,
     theme: &Theme,
     shell: El,
     card: &Card,
-    on: BoardContext<'_>,
-    said: Option<String>,
+    (on, settings, now): (BoardContext<'_>, &Settings, Timestamp),
+    said: Option<&String>,
     is_starting: bool,
 ) -> El {
     let p = &theme.p;
     let id = card.id;
     let agent = card.agent.as_ref();
     let is_working = is_starting || agent.is_some_and(|a| a.status.is_active());
-    let need = NeedsYou::of(card, on, app.now());
+    let need = NeedsYou::of(card, on, now);
     let failed = need.as_ref().map(|n| n.failed);
     let ink = match failed {
         Some(true) => p.red_text,
@@ -218,7 +344,7 @@ fn entry(
         Some(false) => glyph(theme, &icons::ALERT_CIRCLE_FILL, TypeRole::Meta, p.amber),
         None => {
             let column = on.board.columns.iter().find(|c| c.id == card.column_id);
-            let color = column.map(|c| accent(c, &app.settings().appearance, theme));
+            let color = column.map(|c| accent(c, &settings.appearance, theme));
             status_dot(color.map_or(p.text_faint, |c| c.with_alpha(0.75)), 6.0)
         }
     };
@@ -227,11 +353,8 @@ fn entry(
         .min_w(0.0)
         .gap(1.0)
         .child(theme.strong(&card.title, TypeRole::Body, p.text).truncate())
-        .children(
-            said.as_ref()
-                .map(|said| theme.text(said, TypeRole::Meta, ink).truncate()),
-        );
-    let label = match &said {
+        .children(said.map(|said| theme.text(said, TypeRole::Meta, ink).truncate()));
+    let label = match said {
         Some(said) => format!("{}, {said}", card.title),
         None => card.title.clone(),
     };

@@ -3,6 +3,7 @@
 mod chat;
 mod drafts;
 mod hidden;
+mod lists;
 mod rules;
 
 use std::sync::{Arc, Mutex};

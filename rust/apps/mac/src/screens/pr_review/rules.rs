@@ -174,15 +174,37 @@ fn day(at: Timestamp) -> String {
         .map_or(text.clone(), |(month, day)| format!("{month} {day}"))
 }
 
+/// How long ago something was, as far as the queue tells.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Age {
+    Now,
+    Minutes(i64),
+    Hours(i64),
+    Days(i64),
+    /// So long that the date is given.
+    Old,
+}
+
+impl Age {
+    pub fn of(at: Timestamp, now: Timestamp) -> Self {
+        let seconds = now.since(at).as_seconds();
+        match seconds {
+            ..60 => Self::Now,
+            60..3600 => Self::Minutes(seconds / 60),
+            3600..86_400 => Self::Hours(seconds / 3600),
+            86_400..604_800 => Self::Days(seconds / 86_400),
+            _ => Self::Old,
+        }
+    }
+}
+
 fn age(at: Timestamp, now: Timestamp, suffix: &str) -> String {
-    let since = now.since(at);
-    let seconds = since.as_seconds();
-    match seconds {
-        ..60 => "now".to_owned(),
-        60..3600 => format!("{}m{suffix}", seconds / 60),
-        3600..86_400 => format!("{}h{suffix}", seconds / 3600),
-        86_400..604_800 => format!("{}d{suffix}", seconds / 86_400),
-        _ => day(at),
+    match Age::of(at, now) {
+        Age::Now => "now".to_owned(),
+        Age::Minutes(count) => format!("{count}m{suffix}"),
+        Age::Hours(count) => format!("{count}h{suffix}"),
+        Age::Days(count) => format!("{count}d{suffix}"),
+        Age::Old => day(at),
     }
 }
 

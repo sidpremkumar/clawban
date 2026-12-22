@@ -85,7 +85,7 @@ fn without_projects(new: &mut NewSession, projects: Projects) {
     new.t3 = None;
     new.default_model = None;
     new.providers = Vec::new();
-    new.skills = Vec::new();
+    new.skills = std::rc::Rc::default();
 }
 
 fn no_projects(app: &mut AppState) {

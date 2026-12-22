@@ -12,6 +12,7 @@ use clawban_domain::pr::PrState;
 use clawban_domain::pr::ids::{PrId, RepoId};
 use clawban_domain::time::{Span, Timestamp};
 use clawban_engine::command::{BoardCommand, ReviewEdit};
+use clawban_engine::query::View;
 use clawban_integrations::github::GhError;
 use clawban_integrations::github::diff::{Row, parse};
 use clawban_integrations::github::pr::Listed;
@@ -27,10 +28,12 @@ use super::act::Hands;
 use super::chat::{self, ChatPane};
 use super::demo::Demo;
 use super::github::{FromGitHub, Reads};
+use super::queue::Lists;
 use super::rules;
 use super::sheets::Sheet;
 use crate::screens::prs::github::Trouble;
 use crate::shell::drafts::is_typed;
+use crate::shell::kept::Same;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -202,7 +205,7 @@ pub struct Pull {
 /// A board's queue as it was last read.
 #[derive(Default)]
 pub struct BoardQueue {
-    pub prs: Vec<PrSummary>,
+    pub prs: Rc<Vec<PrSummary>>,
     pub error: Option<Trouble>,
     pub is_reading: bool,
     pub is_read: bool,
@@ -219,6 +222,7 @@ pub struct Reviews {
     /// Who can review in a repo, once it was asked.
     pub people: HashMap<RepoId, Option<Vec<Person>>>,
     pub search: TextEdit,
+    pub(super) lists: Lists,
     pub shows_retired: bool,
     /// The repo a dragged one would land above.
     pub drop_on: Option<String>,
@@ -281,6 +285,8 @@ type Changes = (Listed<ChangedFile>, HashMap<String, Arc<[Row]>>);
 pub struct Shown {
     pub board: BoardId,
     pub config: ReviewConfig,
+    /// The boards that is from.
+    pub view: Same<View>,
 }
 
 impl Reviews {
@@ -318,6 +324,7 @@ impl AppState {
         Some(Shown {
             board: board.id,
             config: board.review.clone()?,
+            view: Same::of(&view),
         })
     }
 
@@ -451,7 +458,7 @@ impl AppState {
         match read {
             Ok(read) => {
                 let prs = rules::without_own(read.prs, &read.viewer, &config);
-                queue.prs = rules::open_only(prs);
+                queue.prs = Rc::new(rules::open_only(prs));
                 queue.error = read.error.map(Trouble::from);
                 // With an error some may be missing that are still there.
                 if queue.error.is_none() {
@@ -498,7 +505,7 @@ impl AppState {
         let reviews = self.reviews_mut();
         let is_there = |id: &BoardId| view.board(*id).is_some_and(|b| b.review.is_some());
         reviews.queues.retain(|board, _| is_there(board));
-        let queued = reviews.queues.values().flat_map(|queue| &queue.prs);
+        let queued = reviews.queues.values().flat_map(|queue| &*queue.prs);
         kept.extend(queued.map(|pr| pr.id.clone()));
         let pulls = &mut reviews.pulls;
         pulls.retain(|id, pull| kept.contains(id) || pull.is_needed());
@@ -571,7 +578,7 @@ impl AppState {
                     state.error = None;
                     // Its row follows it.
                     let queues = app.reviews_mut().queues.values_mut();
-                    for row in queues.flat_map(|queue| &mut queue.prs) {
+                    for row in queues.flat_map(|queue| Rc::make_mut(&mut queue.prs)) {
                         if row.id == summary.id {
                             *row = summary.clone();
                         }

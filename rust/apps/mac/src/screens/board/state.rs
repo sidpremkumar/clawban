@@ -23,8 +23,8 @@ use rune::{TextEdit, Tx};
 use super::columns::{Faces, Filter};
 use super::face::Site;
 use super::header_drag::{self, HeaderDrag};
-use super::prs;
 use super::words::Now;
+use super::{prs, refs};
 use crate::shell::scroll;
 use crate::shell::state::AppState;
 
@@ -54,6 +54,7 @@ pub struct BoardScreen {
     pub search: TextEdit,
     pub popover: Option<Popover>,
     pub pulls: prs::Lists,
+    pub refs: refs::Lists,
     /// What the arrow keys are on in the open popover.
     pub picked: usize,
     pub picker: ColorPickerState,

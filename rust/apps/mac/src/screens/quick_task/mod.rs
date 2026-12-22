@@ -6,6 +6,8 @@ pub mod files;
 
 #[cfg(test)]
 mod goldens;
+#[cfg(test)]
+mod list_tests;
 mod model;
 mod scenes;
 mod slash;
@@ -44,7 +46,8 @@ pub const SCREEN: Screen = Screen {
 };
 
 fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
-    let theme = app.theme();
+    let look = app.look();
+    let theme = look.share();
     let blank = NewSession::default();
     let new = app.new_session().unwrap_or(&blank);
     let is_rex = new.runtime == RuntimeKind::Rex;
@@ -87,8 +90,8 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         .padding(16.0)
         .children(controls::runtime(app, &theme, new))
         .child(composer(&theme, new))
-        .children(slash::list(&theme, new))
-        .children(suggest::banner(app, &theme))
+        .children(slash::list(&look, new))
+        .children(suggest::banner(app, &look))
         .child(controls::panel(app, &theme, new, &mut layer))
         .child(controls::labels(app, &theme, new));
     let body = col()

@@ -21,6 +21,8 @@ mod next;
 pub mod prs;
 #[cfg(test)]
 mod pull_tests;
+#[cfg(test)]
+mod ref_tests;
 mod refs;
 pub mod scenes;
 #[cfg(test)]
@@ -181,7 +183,7 @@ fn popover(app: &AppState, theme: &Theme, open: Popover, own: &BoardScreen) -> O
             anchor,
             filter,
             mission,
-        } => refs::view(app, theme, (anchor, filter, mission), own.picked),
+        } => refs::view(app, (anchor, filter, mission), own.picked),
         Popover::Pulls(filter) => prs::view(app, filter, own.picked),
         Popover::Color(id) => {
             let view = app.view()?;
