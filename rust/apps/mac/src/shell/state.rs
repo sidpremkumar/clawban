@@ -440,7 +440,7 @@ impl AppState {
     pub fn theme(&self) -> Rc<Theme> {
         let settings = self.settings();
         let look = Look {
-            theme: settings.appearance.theme.clone(),
+            theme: self.theme_id(&settings.appearance.theme).to_owned(),
             mode: settings.appearance.mode,
             zoom: self.ui().effective_zoom(),
             system_dark: self.system_dark.get(),
@@ -456,6 +456,17 @@ impl AppState {
         note_palette(&theme.p);
         *kept = Some((look, theme.clone()));
         theme
+    }
+
+    /// The theme that is shown for `picked`: Classic when it follows T3 Code and there is no T3 Code.
+    pub fn theme_id<'a>(&self, picked: &'a str) -> &'a str {
+        let services = self.engine().and_then(Engine::services);
+        let is_missing = services.is_some_and(|desk| desk.theme.is_missing());
+        if picked == SYNC_THEME && is_missing {
+            CLASSIC_ID
+        } else {
+            picked
+        }
     }
 
     /// T3 Code's theme, as the engine follows it.

@@ -10,7 +10,7 @@ use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::ThreadId;
 use clawban_domain::inbox::review::LatestRun;
 use clawban_domain::pr::{PrDetails, PullRequestRef};
-use clawban_domain::time::SystemClock;
+use clawban_domain::time::{SystemClock, Timestamp};
 use clawban_integrations::github::cache::Refreshed;
 use clawban_integrations::github::{Client, GhError};
 use clawban_integrations::poller::CancelToken;
@@ -131,6 +131,10 @@ impl Eyes for Quiet {
     }
 
     fn latest_run(&self, _: &CoordinatorThread) -> Option<LatestRun> {
+        None
+    }
+
+    fn hook_spoke_at(&self, _: &CoordinatorThread) -> Option<Timestamp> {
         None
     }
 
