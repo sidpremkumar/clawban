@@ -152,7 +152,7 @@ impl Tool for WatchPr {
                 format!("You're watching {count} PR(s) on \"{}\".", board.name)
             };
             let board = board.name.clone();
-            return Ok(Answer::Plain(said, Watching::All { board, watching }));
+            return Ok(Answer::Fenced(said, Watching::All { board, watching }));
         };
         let cards = || ask.view.cards_on(board.id);
         let known = cards().flat_map(|c| c.agent.iter().flat_map(|a| &a.pull_requests));
@@ -171,7 +171,7 @@ impl Tool for WatchPr {
             } else {
                 format!("You weren't watching PR #{number}.")
             };
-            return Ok(Answer::Plain(said, Watching::Stopped { url }));
+            return Ok(Answer::Fenced(said, Watching::Stopped { url }));
         }
         let card = cards().find(|c| has(c, &pull));
         if let Some(card) = card {
@@ -200,7 +200,7 @@ impl Tool for WatchPr {
             let state = last.state.as_str();
             let said = format!("PR #{number} is already {state}: nothing to watch.");
             let data = Watching::Over { url, state };
-            return Ok(Answer::Plain(said, data));
+            return Ok(Answer::Fenced(said, data));
         }
         let new = PrWatch {
             url: url.clone(),
@@ -239,6 +239,6 @@ impl Tool for WatchPr {
             state,
             title: details.map(|d| d.title),
         };
-        Ok(Answer::Plain(said, data))
+        Ok(Answer::Under("pull", said, data))
     }
 }

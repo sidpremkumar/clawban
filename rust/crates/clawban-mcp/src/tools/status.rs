@@ -7,7 +7,6 @@ use clawban_domain::board::column::ColumnRole;
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::card::Card;
 use clawban_domain::card::agent::CardAgent;
-use clawban_domain::chat::fence::Fence;
 use clawban_domain::chat::text::one_line;
 use clawban_domain::coordinator::report::reminder;
 use clawban_domain::coordinator::standing_instructions;
@@ -21,7 +20,6 @@ use serde::Deserialize;
 
 use super::show::column_name;
 use super::{Answer, Ask, Tool, ToolError};
-use crate::auth;
 
 /// How many of the message board's last messages it tells.
 const MESSAGES: usize = 10;
@@ -63,10 +61,10 @@ fn hint(rollup: Rollup, role: Option<ColumnRole>) -> &'static str {
 }
 
 struct Report<'a> {
+    ask: &'a Ask<'a>,
     board: &'a Board,
     relations: BTreeMap<CardId, Relations>,
     now: Timestamp,
-    fence: Fence,
     lines: Vec<String>,
 }
 
@@ -185,10 +183,10 @@ impl Tool for BoardStatus {
         });
         let counts = counts.collect::<Vec<_>>().join(" · ");
         let mut report = Report {
+            ask,
             board,
             relations,
             now,
-            fence: Fence::random_from(auth::random()?),
             lines: vec![format!("Board \"{}\" — {counts}", board.name)],
         };
         report.agents(&sorted);
@@ -208,10 +206,6 @@ impl Tool for BoardStatus {
             report.lines.push("No agents running.".to_owned());
         }
         report.standing(ask);
-        // Only when something is fenced, or it would explain tags that aren't there.
-        if !Fence::found_in(&report.lines).is_empty() {
-            report.lines.insert(0, report.fence.instruction());
-        }
         Ok(Answer::Said(report.lines.join("\n")))
     }
 }
@@ -248,7 +242,7 @@ impl Report<'_> {
             &sorted.failed,
             |r, (c, agent)| {
                 let why = agent.failure.as_ref();
-                let why = why.map(|w| format!(" — {}", r.fence.inline(&one_line(w, 200))));
+                let why = why.map(|w| format!(" — {}", r.ask.quote(&one_line(w, 200))));
                 let status = agent.status.as_str();
                 format!("{}: {status}{}", r.label(c), why.unwrap_or_default())
             },
@@ -289,7 +283,7 @@ impl Report<'_> {
             let card = item.card_id.and_then(|id| ask.view.card(id));
             let card = card.map(|c| format!(" ({})", r.label(c)));
             let kind = item.kind.label().to_lowercase();
-            let summary = r.fence.inline(&item.summary);
+            let summary = r.ask.quote(&item.summary);
             let age = r.now.since(item.created_at).compact();
             format!(
                 "{} [{kind}] {summary}{} — {age} old",
@@ -325,7 +319,7 @@ impl Report<'_> {
             |r, m| {
                 let from = String::from(m.from.clone());
                 let to = m.to.clone().map(|to| format!(" -> {}", String::from(to)));
-                let text = r.fence.inline(&one_line(&m.text, 240));
+                let text = r.ask.quote(&one_line(&m.text, 240));
                 format!("{from}{}: {text}", to.unwrap_or_default())
             },
         );
@@ -339,7 +333,7 @@ impl Report<'_> {
             .as_ref()
             .and_then(|l| l.last_sync_error.as_ref());
         if let Some(error) = error {
-            let error = self.fence.inline(error);
+            let error = self.ask.quote(error);
             self.lines.push(format!("Linear sync error: {error}"));
         }
         if !board.linked_canvases.is_empty() {

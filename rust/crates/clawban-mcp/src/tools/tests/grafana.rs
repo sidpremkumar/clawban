@@ -59,7 +59,9 @@ fn a_query_shows_its_first_rows_and_how_many_there_are() {
     let rig = rig(vec![("select 1", Ok(table(8)))]);
     let query = json!({"datasource": "clicks", "sql": "select 1"});
     let said = rig.ok(From::User, "clawban_grafana_query", query);
-    assert!(said.starts_with("8 row(s); columns: host, load."), "{said}");
+    let columns = Fence::found_in(std::slice::from_ref(&said))[0].inline("host, load");
+    let own = format!("8 row(s); columns: {columns}.");
+    assert!(below(&said).starts_with(&own), "{said}");
     let data = data(&said);
     assert_eq!(data["total_rows"], 8);
     assert_eq!(data["rows"].as_array().unwrap().len(), 5);

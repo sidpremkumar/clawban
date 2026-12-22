@@ -14,7 +14,7 @@ use clawban_engine::ports::fakes::{FakeLookups, Quiet};
 use super::*;
 use crate::testing::thread;
 
-const BRIEF: &str = "**Goal** Store saved trails on the device so they open offline.\n**Context** Mission Offline mode, \
+pub(super) const BRIEF: &str = "**Goal** Store saved trails on the device so they open offline.\n**Context** Mission Offline mode, \
     D1.\n**Steps** 1. Add TrailCache in Sources/Trails/TrailCache.swift. 2. Write each saved trail to it on save. 3. Read \
     from it when the network is down.\n**Done when**\n- [ ] A saved trail opens in airplane mode\n**Verify** Run the app, \
     save a trail, turn on airplane mode, open it.\n**Out of scope** Sync.\n**Proof** Run the app, save a trail, go offline, \
@@ -115,7 +115,7 @@ fn a_captain_proposes_a_mission_once_and_the_user_starts_it() {
     let board = crewed(&rig, false);
     let goal = json!({"goal": "Saved trails work offline", "autonomy": "run_to_end"});
     let answer = rig.ok(CAPTAIN, "clawban_start_mission", goal);
-    assert!(answer.starts_with("Proposed mission \"Saved trails work offline\"."));
+    assert!(below(&answer).starts_with("Proposed mission \"Saved trails work offline\"."));
     let missions = rig.engine.view().missions_on(board).to_vec();
     let [mission] = missions.as_slice() else {
         panic!("{missions:?}");
@@ -127,7 +127,7 @@ fn a_captain_proposes_a_mission_once_and_the_user_starts_it() {
     let again = json!({"goal": "saved trails work offline!"});
     let answer = rig.ok(CAPTAIN, "clawban_start_mission", again);
     assert!(
-        answer.starts_with("That mission already exists"),
+        below(&answer).starts_with("That mission already exists"),
         "{answer}"
     );
     assert_eq!(rig.engine.view().missions_on(board).len(), 1);
@@ -172,14 +172,15 @@ fn the_user_is_asked_only_while_planning_and_three_things_at_most() {
         "{}",
         asked.text
     );
-    assert_eq!(data(&asked.text)["question"], "Which edit wins?");
+    let question = marked(&asked.text, "Which edit wins?");
+    assert_eq!(data(&asked.text)["question"], question);
     let question = &now(&rig, id).questions[0];
     assert_eq!(question.options.len(), MAX_OPTIONS);
     assert_eq!(question.blocks.as_deref(), Some("TRL-12"));
 
     let again = ask(json!({"question": "which edit wins"}));
     assert!(!again.is_error);
-    assert!(again.text.starts_with("The user already has that question"));
+    assert!(below(&again.text).starts_with("The user already has that question"));
     assert_eq!(now(&rig, id).questions.len(), 1);
     for n in 0..5 {
         ask(json!({"question": format!("Q{n}")}));

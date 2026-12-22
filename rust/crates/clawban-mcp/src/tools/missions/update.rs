@@ -7,13 +7,14 @@ use clawban_domain::mission::amendment::{AmendmentDraft, EscapeDraft, Supersessi
 use clawban_domain::mission::build::{NextWave, continue_ask};
 use clawban_domain::mission::decisions::resolve;
 use clawban_domain::mission::model::{DetailsDraft, Mission};
+use clawban_domain::mission::strings::refusals::AnswerError;
 use clawban_domain::mission::{MissionError, MissionEvent};
 use clawban_engine::command::{CardCommand, CardField, Command, CommandError, Observed};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
 use super::plan::{AcceptanceArg, ScopingArg, drafts};
-use super::{MissionInfo, shown, step};
+use super::{MissionInfo, step};
 use crate::authz::Who;
 use crate::tools::handoff::notes_of;
 use crate::tools::lookup::given;
@@ -260,7 +261,7 @@ impl Ask<'_> {
         });
         let answers: Vec<_> = decided.collect();
         let answers: Vec<(QuestionId, String)> =
-            resolve(&answers, mission).map_err(Refusal::from)?;
+            resolve(&answers, mission).map_err(|why| self.not_decided(why))?;
         let answered = answers
             .into_iter()
             .map(|(question, answer)| MissionEvent::DecisionAnswered { question, answer });
@@ -283,6 +284,17 @@ impl Ask<'_> {
             escapes: escape_count,
             has_amendment,
             goes_on,
+        })
+    }
+
+    /// The questions it names are the words of who asked them.
+    fn not_decided(&self, why: AnswerError) -> Refusal {
+        Refusal::NotDecided(match why {
+            AnswerError::Unknown { name, waiting } => AnswerError::Unknown {
+                name,
+                waiting: self.quote(&waiting),
+            },
+            why => why,
         })
     }
 
@@ -316,7 +328,7 @@ impl Tool for UpdateMission {
         let changes = ask.changes(args, board, mission, &ask.observed(board))?;
         if changes.commands.is_empty() {
             let said = format!("Mission \"{}\".", mission.title);
-            return Ok(shown(said, ask.show(mission.id, MissionInfo::of)?));
+            return Ok(Answer::Fenced(said, ask.show(mission.id, MissionInfo::of)?));
         }
         let told = ask.engine.apply_all(changes.commands)?.told;
         if let Some(notes) = notes {
@@ -330,7 +342,10 @@ impl Tool for UpdateMission {
         let is_new = |d: &&_| !mission.decisions.contains(*d);
         let made = now.decisions.iter().filter(is_new);
         let made: Vec<_> = made
-            .map(|d| format!("{} ({} -> {})", d.tag(), d.question, d.answer))
+            .map(|d| {
+                let decided = format!("{} -> {}", d.question, d.answer);
+                format!("{} ({})", d.tag(), ask.quote(&decided))
+            })
             .collect();
         if !made.is_empty() {
             said += &format!(" Recorded {}; their cards are gone.", made.join(", "));
@@ -366,6 +381,6 @@ impl Tool for UpdateMission {
         if is_dry && hears != Hears::Caller && (!made.is_empty() || changes.goes_on.is_some()) {
             said += " This is a dry run, so nobody was told.";
         }
-        Ok(shown(said, ask.show(mission.id, MissionInfo::of)?))
+        Ok(Answer::Fenced(said, ask.show(mission.id, MissionInfo::of)?))
     }
 }

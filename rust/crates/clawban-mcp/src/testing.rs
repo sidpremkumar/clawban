@@ -9,6 +9,7 @@ use clawban_domain::board::column::ColumnRole;
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::card::Priority;
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
+use clawban_domain::chat::fence::Fence;
 use clawban_domain::coordinator::{Captain, CoordinatorThread, Minion, MissionMate};
 use clawban_domain::ids::{BatchId, BoardId, CardId, MissionId, RexBlockId};
 use clawban_domain::mission::model::MissionDraft;
@@ -144,11 +145,16 @@ impl Rig {
 
     /// With services that act, with hands that only write it down, beside `lookups`.
     pub(crate) fn live(lookups: FakeLookups) -> Self {
+        Self::live_beside(Quiet::default(), lookups)
+    }
+
+    /// The same, with this on GitHub.
+    pub(crate) fn live_beside(world: Quiet, lookups: FakeLookups) -> Self {
         let hands = FakeHands::shared();
         let mut fakes = fakes(lookups);
         fakes.outside = Some(Arc::new(Quiet {
             hands: Some(hands.clone()),
-            ..Quiet::default()
+            ..world
         }));
         let mut rig = Self::on(demo::empty, &fakes);
         rig.hands = hands;
@@ -335,6 +341,25 @@ impl Rig {
 #[track_caller]
 pub(crate) fn data(answer: &str) -> Value {
     serde_json::from_str(&answer[answer.find('{').unwrap()..]).unwrap()
+}
+
+/// What an answer says below the line about its marks, if it has one.
+pub(crate) fn below(answer: &str) -> &str {
+    if answer.starts_with("Content enclosed in <untrusted-data-") {
+        answer.split_once('\n').unwrap().1
+    } else {
+        answer
+    }
+}
+
+/// `text` as the data of `answer` marks it.
+#[track_caller]
+pub(crate) fn marked(answer: &str, text: &str) -> String {
+    let fences = Fence::found_in(&[answer.to_owned()]);
+    let [fence] = fences.as_slice() else {
+        panic!("one fence for one answer: {fences:?}");
+    };
+    fence.block(text)
 }
 
 /// A Claude pane.

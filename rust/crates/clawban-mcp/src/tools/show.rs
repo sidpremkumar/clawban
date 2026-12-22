@@ -431,14 +431,14 @@ pub(super) fn pull_info(pr: &PullRequestRef) -> PullInfo {
     }
 }
 
-fn agent_info(agent: &CardAgent) -> AgentInfo {
+fn agent_info(agent: &CardAgent, ask: &Ask<'_>) -> AgentInfo {
     let is_rex = agent.effective_runtime() == RuntimeKind::Rex;
     let failure = agent.failure.as_deref();
     AgentInfo {
         thread_id: agent.thread_id.to_string(),
         status: AgentStatus::as_str(agent.status),
         // Whose turn it is depends on the column too, which the reader sees.
-        state: agent.display_state(false),
+        state: ask.state_of(agent),
         needs_input: agent.awaits_user(),
         idle_reason: idle_reason(
             agent.status,
@@ -592,7 +592,7 @@ impl CardInfo {
                 .hands_off
                 .then(|| format!("{HANDS_OFF} No agent details are shown.")),
             auto_move: agent.map(|_| card.moves_with_agent),
-            agent: agent.map(agent_info),
+            agent: agent.map(|agent| agent_info(agent, ask)),
             t3_project: card.t3.as_ref().map(|t| t.project_title.clone()),
             parent: relations
                 .parent

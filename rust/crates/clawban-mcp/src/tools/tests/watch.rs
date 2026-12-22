@@ -41,8 +41,9 @@ fn a_coordinator_watches_a_pull_request_and_stops() {
     // Without a new reason it keeps the one it had.
     let said = watch(captain, json!({"pr": 7, "repo": "acme/trails"})).text;
     assert!(said.starts_with("Watching PR #7 (already was)."), "{said}");
-    let listed = data(&watch(captain, json!({})).text);
-    assert_eq!(listed["watching"][0]["why"], "ship it");
+    let said = watch(captain, json!({})).text;
+    let listed = data(&said);
+    assert_eq!(listed["watching"][0]["why"], marked(&said, "ship it"));
     assert_eq!(listed["watching"].as_array().unwrap().len(), 1);
 
     let said = watch(captain, json!({"pr": "nothing"}));
@@ -81,7 +82,7 @@ fn a_watcher_hears_where_the_pull_request_stands() {
         said.contains("It's open · no conflicts now: already ready to merge."),
         "{said}"
     );
-    assert_eq!(data(&said)["title"], "New trails");
+    assert_eq!(data(&said)["title"], marked(&said, "New trails"));
     assert!(watch("acme/trails#8").starts_with("PR #8 is already merged: nothing to watch."));
     let view = rig.engine.view();
     let watched = &view.board(board).unwrap().watched_prs;
