@@ -44,7 +44,7 @@ pub fn code_span(text: &str, from: usize) -> Option<(&str, usize)> {
     None
 }
 
-/// What closes each `[` of a text, as [`close_bracket`] finds it, from one look at the whole.
+/// What closes each `[` of a text, on the same line, from one look at the whole.
 pub fn brackets(text: &str) -> HashMap<usize, usize> {
     let bytes = text.as_bytes();
     let (mut pairs, mut open) = (HashMap::new(), Vec::new());
@@ -62,61 +62,109 @@ pub fn brackets(text: &str) -> HashMap<usize, usize> {
     pairs
 }
 
-/// The `]` that closes the `[` at `open`, on the same line.
-pub fn close_bracket(text: &str, open: usize) -> Option<usize> {
-    let bytes = text.as_bytes();
-    let (mut i, mut depth) = (open + 1, 1);
-    loop {
-        match bytes.get(i)? {
-            b'\n' | b'\r' => return None,
-            b'\\' => i += 1,
-            b'[' => depth += 1,
-            b']' => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
-            }
-            _ => {}
-        }
-        i += 1;
-    }
+/// No place: a text this long isn't read.
+const NOWHERE: u32 = u32::MAX;
+
+/// What a reader between a `(` and its `)` is in, with one still open. The numbers are places in a [`Closing`].
+#[derive(Clone, Copy)]
+enum Inside {
+    /// At the start of the destination, or after spaces there.
+    Start,
+    StartSpace,
+    /// After its first character, or after a space there.
+    Dest,
+    DestSpace,
+    /// In `<…>`, where only a `>` counts, and in a title.
+    Angle,
+    Double,
+    Single,
 }
 
-/// The `)` that closes the `(` at `open`, on the same line: past `<…>`, a quoted title and brackets in pairs.
-pub fn close_paren(text: &str, open: usize) -> Option<usize> {
-    enum Inside {
-        Nothing,
-        Angle,
-        Quote(u8),
-    }
+/// Where the `)` is, for each [`Inside`].
+type Closing = [u32; 7];
+
+/// What closes each `(` right after a `]`, on the same line: past `<…>`, a quoted title and brackets in pairs. Read
+/// from the end, so that one look at the whole is enough.
+pub fn parens(text: &str) -> HashMap<usize, usize> {
+    use Inside::{Angle, Dest, DestSpace, Double, Single, Start, StartSpace};
     let bytes = text.as_bytes();
-    let (mut i, mut depth) = (open + 1, 1);
-    let (mut started, mut after_space) = (false, false);
-    let mut inside = Inside::Nothing;
-    loop {
-        let byte = *bytes.get(i)?;
-        match (byte, &inside) {
-            (b'\n' | b'\r', _) => return None,
-            (b'\\', _) => i += 1,
-            (_, Inside::Quote(quote)) if byte == *quote => inside = Inside::Nothing,
-            (_, Inside::Quote(_)) => {}
-            (b'>', Inside::Angle) => inside = Inside::Nothing,
-            (_, Inside::Angle) => {}
-            (b'<', Inside::Nothing) if !started => inside = Inside::Angle,
-            (b'"' | b'\'', Inside::Nothing) if after_space => inside = Inside::Quote(byte),
-            (b'(', Inside::Nothing) => depth += 1,
-            (b')', Inside::Nothing) => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(i);
-                }
+    let mut pairs = HashMap::new();
+    // What closes one that is open at each place, in `Dest`.
+    let mut in_dest = vec![NOWHERE; bytes.len() + 1];
+    let (mut next, mut after_next): (Closing, Closing) = ([NOWHERE; 7], [NOWHERE; 7]);
+    for (i, byte) in bytes.iter().enumerate().rev() {
+        if *byte == b'(' && i > 0 && bytes[i - 1] == b']' && next[Start as usize] != NOWHERE {
+            pairs.insert(i, next[Start as usize] as usize);
+        }
+        // Anything but what is named here is a character of the destination, or of what the reader is in.
+        let to = |from: &Closing| {
+            let dest = from[Dest as usize];
+            let (angle, double) = (from[Angle as usize], from[Double as usize]);
+            [dest, dest, dest, dest, angle, double, from[Single as usize]]
+        };
+        let mut here = to(&next);
+        match byte {
+            b'\n' | b'\r' => here = [NOWHERE; 7],
+            b'\\' => here = to(&after_next),
+            b' ' | b'\t' => {
+                here[..2].fill(next[StartSpace as usize]);
+                here[2..4].fill(next[DestSpace as usize]);
             }
+            b'<' => here[..2].fill(next[Angle as usize]),
+            b'>' => here[Angle as usize] = next[Dest as usize],
+            b'"' | b'\'' => {
+                let title = if *byte == b'"' { Double } else { Single };
+                here[StartSpace as usize] = next[title as usize];
+                here[DestSpace as usize] = next[title as usize];
+                here[title as usize] = next[Dest as usize];
+            }
+            b'(' => {
+                // Past the pair it opens.
+                let inner = next[Dest as usize];
+                let after = in_dest.get(inner as usize + 1);
+                here[..4].fill(after.copied().unwrap_or(NOWHERE));
+            }
+            b')' => here[..4].fill(u32::try_from(i).unwrap_or(NOWHERE)),
             _ => {}
         }
-        after_space = matches!(byte, b' ' | b'\t');
-        started |= !after_space;
-        i += 1;
+        in_dest[i] = here[Dest as usize];
+        (after_next, next) = (next, here);
+    }
+    pairs
+}
+
+/// The links of a text, `[label](dest)`, found from one look at the whole however many are asked for.
+pub struct Links<'t> {
+    text: &'t str,
+    brackets: Option<HashMap<usize, usize>>,
+    parens: Option<HashMap<usize, usize>>,
+}
+
+impl<'t> Links<'t> {
+    pub const fn of(text: &'t str) -> Self {
+        Self {
+            text,
+            brackets: None,
+            parens: None,
+        }
+    }
+
+    /// The one from the `[` at `from`: its label, what is in its parentheses, and where it ends.
+    pub fn at(&mut self, from: usize) -> Option<(&'t str, &'t str, usize)> {
+        let text = self.text;
+        let pairs = self.brackets.get_or_insert_with(|| brackets(text));
+        let close = *pairs.get(&from)?;
+        let end = self.close_paren(close + 1)?;
+        Some((&text[from + 1..close], &text[close + 2..end], end + 1))
+    }
+
+    /// What closes the `(` at `open`, right after a `]`. `None` when there is no `(` either.
+    pub fn close_paren(&mut self, open: usize) -> Option<usize> {
+        if self.text.as_bytes().get(open) != Some(&b'(') {
+            return None;
+        }
+        let pairs = self.parens.get_or_insert_with(|| parens(self.text));
+        pairs.get(&open).copied()
     }
 }
 
@@ -125,6 +173,64 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
+
+    /// The `]` that closes the `[` at `open`, on the same line.
+    fn close_bracket(text: &str, open: usize) -> Option<usize> {
+        let bytes = text.as_bytes();
+        let (mut i, mut depth) = (open + 1, 1);
+        loop {
+            match bytes.get(i)? {
+                b'\n' | b'\r' => return None,
+                b'\\' => i += 1,
+                b'[' => depth += 1,
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+
+    /// [`parens`] for one: the `)` that closes the `(` at `open`, on the same line: past `<…>`, a quoted title and brackets in pairs.
+    fn close_paren(text: &str, open: usize) -> Option<usize> {
+        enum In {
+            Nothing,
+            Angle,
+            Quote(u8),
+        }
+        let bytes = text.as_bytes();
+        let (mut i, mut depth) = (open + 1, 1);
+        let (mut started, mut after_space) = (false, false);
+        let mut inside = In::Nothing;
+        loop {
+            let byte = *bytes.get(i)?;
+            match (byte, &inside) {
+                (b'\n' | b'\r', _) => return None,
+                (b'\\', _) => i += 1,
+                (_, In::Quote(quote)) if byte == *quote => inside = In::Nothing,
+                (_, In::Quote(_)) => {}
+                (b'>', In::Angle) => inside = In::Nothing,
+                (_, In::Angle) => {}
+                (b'<', In::Nothing) if !started => inside = In::Angle,
+                (b'"' | b'\'', In::Nothing) if after_space => inside = In::Quote(byte),
+                (b'(', In::Nothing) => depth += 1,
+                (b')', In::Nothing) => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+            after_space = matches!(byte, b' ' | b'\t');
+            started |= !after_space;
+            i += 1;
+        }
+    }
 
     #[test]
     fn what_lies_ahead_is_looked_at_once() {
@@ -164,6 +270,22 @@ mod tests {
                         "{text}"
                     );
                 }
+            }
+        }
+    }
+    #[test]
+    fn parentheses_are_the_ones_found_one_at_a_time() {
+        let parts = [
+            "](", "(", ")", "<", ">", "\"", "'", " ", "\t", "\\", "\n", "a", "é",
+        ];
+        // Every text of five of them, after a `](`.
+        for n in 0..parts.len().pow(5) {
+            let each = (0..5_u32).map(|at| parts[n / parts.len().pow(at) % parts.len()]);
+            let text: String = std::iter::once("](").chain(each).collect();
+            let pairs = parens(&text);
+            for (at, _) in text.match_indices("](") {
+                let found = pairs.get(&(at + 1)).copied();
+                assert_eq!(found, close_paren(&text, at + 1), "{text:?}");
             }
         }
     }

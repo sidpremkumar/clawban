@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use super::auto_link::bare_url;
 use super::media::{decode_entities, destination};
-use super::scan::{Ahead, brackets, close_paren, code_span};
+use super::scan::{Ahead, Links, code_span};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Style {
@@ -36,10 +36,7 @@ struct Reader<'t> {
     links: bool,
     /// What may end an address in `<>`: its `>` or a space.
     angle: Ahead,
-    /// The last `)`, after which no link ends.
-    last: Option<usize>,
-    /// The `]` of each `[`, once one was met.
-    brackets: Option<HashMap<usize, usize>>,
+    found: Links<'t>,
 }
 
 impl<'t> Reader<'t> {
@@ -48,23 +45,14 @@ impl<'t> Reader<'t> {
             source,
             links,
             angle: Ahead::default(),
-            last: source.rfind(')'),
-            brackets: None,
+            found: Links::of(source),
         }
     }
 
     /// `[label](dest)` from its `[`.
     fn link(&mut self, from: usize) -> Option<(&'t str, &'t str, usize)> {
-        let source = self.source;
-        let pairs = self.brackets.get_or_insert_with(|| brackets(source));
-        let close = *pairs.get(&from)?;
-        if !source[close + 1..].starts_with('(') {
-            return None;
-        }
-        self.last.filter(|last| *last > close)?;
-        let end = close_paren(source, close + 1)?;
-        let dest = destination(&source[close + 2..end])?;
-        Some((&source[from + 1..close], dest, end + 1))
+        let (label, raw, end) = self.found.at(from)?;
+        Some((label, destination(raw)?, end))
     }
 
     /// The address in the `<…>` at `at`.
@@ -236,16 +224,34 @@ impl Inline {
         self
     }
 
-    /// Puts other words in place of a link's own.
-    pub fn relabel(&mut self, link: usize, label: &str) {
-        let Some(old) = self.links.get(link).map(|link| link.range.clone()) else {
+    /// Puts other words in place of those of some links: which links, in their order, and the words.
+    pub fn relabel(&mut self, labels: &[(usize, String)]) {
+        let mut text = String::with_capacity(self.text.len());
+        // Where each of them was, and where its words are now.
+        let mut moves: Vec<(Range<usize>, Range<usize>)> = Vec::new();
+        let mut from = 0;
+        for (link, label) in labels {
+            let Some(old) = self.links.get(*link).map(|link| link.range.clone()) else {
+                continue;
+            };
+            text.push_str(&self.text[from..old.start]);
+            let start = text.len();
+            text.push_str(label);
+            from = old.end;
+            moves.push((old, start..text.len()));
+        }
+        if moves.is_empty() {
             return;
-        };
-        self.text.replace_range(old.clone(), label);
-        let moved = |at: usize| match at {
-            at if at <= old.start => at,
-            at if at >= old.end => at - old.len() + label.len(),
-            _ => old.start,
+        }
+        text.push_str(&self.text[from..]);
+        self.text = text;
+        let moved = |at: usize| {
+            let before = moves.partition_point(|(old, _)| old.start < at);
+            match before.checked_sub(1).map(|last| &moves[last]) {
+                Some((old, new)) if at >= old.end => at - old.end + new.end,
+                Some((_, new)) => new.start,
+                None => at,
+            }
         };
         let shift = |range: &mut Range<usize>| *range = moved(range.start)..moved(range.end);
         self.styles.iter_mut().for_each(|(range, _)| shift(range));

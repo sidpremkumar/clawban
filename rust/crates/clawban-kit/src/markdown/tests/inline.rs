@@ -120,7 +120,7 @@ fn line_breaks_are_kept() {
 fn a_link_can_get_other_words() {
     let mut inline =
         Inline::parse("**see [#12](https://x.example) now** and [b](https://y.example)");
-    inline.relabel(0, "Fix the login");
+    inline.relabel(&[(0, "Fix the login".to_owned())]);
     assert_eq!(inline.text, "see Fix the login now and b");
     assert_eq!(
         &inline.text[inline.styles[0].0.clone()],
@@ -132,6 +132,26 @@ fn a_link_can_get_other_words() {
         .map(|link| &inline.text[link.range.clone()])
         .collect();
     assert_eq!(words, ["Fix the login", "b"]);
+}
+
+#[test]
+fn twenty_thousand_links_get_other_words_at_once() {
+    let mut inline = Inline::parse(&"**a [#1](u)[é](v)** ".repeat(10_000));
+    let words = |at: usize| (at * 2, format!("Title {at}"));
+    inline.relabel(&(0..10_000).map(words).collect::<Vec<_>>());
+    let (mut text, mut bold) = (String::new(), Vec::new());
+    for at in 0..10_000 {
+        let start = text.len();
+        text += &format!("a Title {at}é");
+        bold.push((start..text.len(), Style::Bold));
+        text += " ";
+    }
+    assert!(inline.text == text);
+    assert!(inline.styles == bold);
+    for (at, pair) in inline.links.chunks(2).enumerate() {
+        assert_eq!(inline.text[pair[0].range.clone()], format!("Title {at}"));
+        assert_eq!(&inline.text[pair[1].range.clone()], "é");
+    }
 }
 
 #[test]
@@ -165,7 +185,7 @@ fn a_bare_address_keeps_the_brackets_it_opens() {
 
 #[test]
 fn two_hundred_thousand_marks_that_open_nothing_stay() {
-    for mark in ["<", "<a:", "[", "[a](", "&"] {
+    for mark in ["<", "<a:", "[", "[a](", "[a](\n)", "&"] {
         let text = mark.repeat(200_000 / mark.len());
         let inline = Inline::parse(&text);
         assert!(inline.text == text, "{mark} is left as it is");
