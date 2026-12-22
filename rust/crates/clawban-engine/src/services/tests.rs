@@ -4,11 +4,17 @@ use clawban_domain::board::column::ColumnRole;
 use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::pr::PrState;
+use clawban_domain::secrets::{Redacted, SecretKey};
 use clawban_integrations::poller::CancelToken;
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
+use clawban_store::lock::LockedRoot;
+use clawban_store::paths::DataRoot;
+use clawban_store::secrets::SecretFile;
+use clawban_store::seed::Seed;
 use clawban_store::settings::Saved;
 use clawban_store::settings::ui_state::UiState;
+use clawban_store::store::Store;
 use clawban_store::workspace::Origin;
 
 use super::*;
@@ -18,8 +24,9 @@ use crate::monitor::fakes::{FakeEyes, with_pulls};
 use crate::outbound::fakes::{FakeApp, FakeHands};
 use crate::outbound::live::ShippedApp;
 use crate::outbound::{Fate, Hands};
-use crate::ports::Outside;
-use crate::testing::{Rig, pr};
+use crate::ports::fakes::Fakes;
+use crate::ports::{Outside, Ports};
+use crate::testing::{Rig, T0, pr};
 
 /// Waits for what another thread does.
 #[track_caller]
@@ -196,6 +203,36 @@ fn a_broken_outbox_is_among_the_troubles() {
     );
     services.stop();
     assert_eq!(std::fs::read(&file).unwrap(), b"{");
+}
+
+#[test]
+fn keys_that_cant_be_read_are_among_the_troubles_and_stay_as_they_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = DataRoot::new(dir.path().to_owned()).unwrap();
+    let fakes = Fakes::at(T0);
+    let ports = Ports {
+        secrets: Arc::new(SecretFile::new(&root)),
+        outside: Some(Arc::new(World::default())),
+        ..fakes.ports()
+    };
+    let locked = LockedRoot::acquire(root.clone()).unwrap();
+    let (store, _) = Store::open(locked, &*fakes.clock).unwrap();
+    let engine = Engine::with_seed(store, ports, Seed::fixed([9; 16])).unwrap();
+    let broken = r#"{"linear-api-key": "sample-key""#;
+    std::fs::write(root.secrets(), broken).unwrap();
+
+    let services = start(&engine, Config::default()).unwrap();
+    let troubles = engine.services().unwrap().troubles();
+    assert!(
+        troubles.len() == 1 && troubles[0].contains("secrets.json"),
+        "{troubles:?}"
+    );
+    assert!(!troubles[0].contains("sample-key"));
+    let key = Redacted::new("another".to_owned());
+    let secrets = &engine.ports().secrets;
+    assert!(secrets.save(SecretKey::GrafanaToken, Some(&key)).is_err());
+    services.stop();
+    assert_eq!(std::fs::read_to_string(root.secrets()).unwrap(), broken);
 }
 
 // The settings and the view state

@@ -216,3 +216,6 @@ impl Hands for RealHands {
         Ok(execute(plan, &*linear))
     }
 }
+
+#[cfg(test)]
+mod tests;

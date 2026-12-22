@@ -275,3 +275,6 @@ impl Linear {
         McpClient::new(&*self.secrets, http, clock, Box::new(save)).ok()
     }
 }
+
+#[cfg(test)]
+mod tests;
