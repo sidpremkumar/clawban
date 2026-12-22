@@ -7,7 +7,7 @@ use clawban_domain::card::needs_you::GENERIC_FAILURE;
 use clawban_domain::ids::CardId;
 use clawban_domain::pr::PrState;
 use clawban_domain::time::Span;
-use clawban_domain::yard::AgentGroup;
+use clawban_domain::yard::{AgentGroup, is_to_review};
 use clawban_engine::command::CardCommand;
 use clawban_engine::query::View;
 use clawban_kit::effects::spinner;
@@ -96,13 +96,12 @@ pub fn to_review(view: &View, id: CardId) -> Vec<String> {
     let Some(card) = view.card(id) else {
         return Vec::new();
     };
-    let is_closed = view
-        .board(card.board_id)
-        .is_some_and(|board| board.is_closed_column(card.column_id));
-    let is_ready = |a: &&CardAgent| {
-        !is_closed && a.open_pr_count() > 0 && !a.is_working() && !a.needs_input() && !a.settled
+    let Some(board) = view.board(card.board_id) else {
+        return Vec::new();
     };
-    let agent = card.agent.as_ref().filter(is_ready);
+    let agent = card.agent.as_ref();
+    // Missions have no say in it.
+    let agent = agent.filter(|agent| is_to_review(card, agent, board.with(&[])));
     let open = agent.into_iter().flat_map(|a| &a.pull_requests);
     open.filter(|pr| pr.state == Some(PrState::Open))
         .map(|pr| pr.url.clone())
