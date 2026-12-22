@@ -9,7 +9,6 @@ mod badge;
 mod cards;
 pub mod inbox;
 pub mod nudges;
-pub mod origin;
 mod pulls;
 mod said;
 #[cfg(test)]

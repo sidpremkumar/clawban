@@ -1,5 +1,6 @@
 //! What is written on a review board and not sent, and what goes when its pull request leaves the queue.
 
+use clawban_domain::ids::BoardId;
 use clawban_engine::events::Change;
 
 use super::chat::{elsewhere, write_question};
@@ -47,6 +48,94 @@ fn a_question_is_a_draft_while_its_board_is_there() {
     rig.update(|app, tx| {
         app.apply(BoardCommand::Delete(board), tx);
     });
+    assert!(!rig.app().has_open_draft());
+}
+
+/// Writes a comment on a pull request that was opened, and leaves it unsent.
+fn comment_on(rig: &mut Rig, number: u64) {
+    rig.update(|app, _| app.pull_mut(&pr(number)).comment = TextEdit::new("Not sent yet"));
+    assert!(rig.app().has_open_draft());
+}
+
+fn delete(rig: &mut Rig, board: BoardId) {
+    rig.update(|app, tx| {
+        app.apply(BoardCommand::Delete(board), tx).unwrap();
+    });
+}
+
+/// Nobody can go back to a comment once its board is gone, so an update doesn't wait for it.
+#[test]
+fn a_comment_goes_with_its_deleted_board() {
+    // The one on show, and one that was opened before it.
+    for number in [37, 43] {
+        let mut rig = opened(&[43, 37]);
+        let board = shown(&rig).board;
+        comment_on(&mut rig, number);
+        delete(&mut rig, board);
+        assert!(!rig.app().has_open_draft(), "{number}");
+        rig.update(|app, tx| app.changed(&Change::BoardsChanged, tx));
+        assert!(!is_kept(&rig, number), "{number}");
+    }
+}
+
+#[test]
+fn a_comment_goes_when_its_board_stops_being_for_reviews() {
+    for number in [37, 43] {
+        let mut rig = opened(&[43, 37]);
+        let board = shown(&rig).board;
+        comment_on(&mut rig, number);
+        rig.update(AppState::stop_reviewing);
+        assert!(!rig.app().has_open_draft(), "{number}");
+        rig.update(|app, tx| app.changed(&Change::BoardChanged(board), tx));
+        assert!(!is_kept(&rig, number), "{number}");
+    }
+}
+
+/// It can still be sent there, also when another board is on show or goes, and when the pull request left the queue.
+#[test]
+fn a_comment_on_a_living_review_board_is_kept_and_holds_an_update_back() {
+    let mut rig = opened(&[43, 37]);
+    let board = shown(&rig).board;
+    comment_on(&mut rig, 43);
+    read_queue_from(&mut rig, Bent::EmptyQueue);
+    let other = elsewhere(&mut rig, true);
+    rig.run(Command::OpenBoard(other));
+    settle(&mut rig);
+    let is_safe = |rig: &Rig| {
+        let pull = rig.app().pull(&pr(43));
+        pull.is_some_and(|pull| pull.comment.text == "Not sent yet") && rig.app().has_open_draft()
+    };
+    assert!(is_safe(&rig), "another board is on show");
+    delete(&mut rig, other);
+    rig.update(|app, tx| app.changed(&Change::BoardsChanged, tx));
+    assert!(is_safe(&rig), "another board is gone");
+    delete(&mut rig, board);
+    rig.update(|app, tx| app.changed(&Change::BoardsChanged, tx));
+    assert!(!is_kept(&rig, 43) && !rig.app().has_open_draft());
+}
+
+/// A pull request has one comment field, whichever of its boards it is opened on.
+#[test]
+fn a_comment_on_a_pull_request_of_two_boards_lives_as_long_as_either() {
+    let mut rig = opened(&[43]);
+    let first = shown(&rig).board;
+    comment_on(&mut rig, 43);
+    let second = elsewhere(&mut rig, true);
+    rig.run(Command::OpenBoard(second));
+    settle(&mut rig);
+    // It was never opened on the second board, which lists it.
+    assert_ne!(on_show(&rig), pr(43));
+    delete(&mut rig, first);
+    assert!(rig.app().has_open_draft());
+    rig.update(|app, tx| app.changed(&Change::BoardsChanged, tx));
+    assert!(is_kept(&rig, 43) && rig.app().has_open_draft());
+
+    // Opened there, it stays when it leaves that board's queue too.
+    rig.update(|app, tx| app.show_pull(&pr(43), tx));
+    rig.update(|app, tx| app.show_pull(&pr(37), tx));
+    read_queue_from(&mut rig, Bent::EmptyQueue);
+    assert!(is_kept(&rig, 43) && rig.app().has_open_draft());
+    delete(&mut rig, second);
     assert!(!rig.app().has_open_draft());
 }
 

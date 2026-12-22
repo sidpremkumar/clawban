@@ -113,13 +113,17 @@ pub fn plan(ui: &Ui<'_>, mission: &Mission) -> El {
     col()
         .key(format!("plan-{}", mission.id))
         .w_full()
-        .shrink_by(0.0)
+        // On a phone on its side there isn't room for that much: it gives way to the chat and the message box.
+        .shrink_by(1.0)
+        .min_h(0.0)
         .fill(p.sidebar.color())
         .child(
             col()
                 .key("plan-scroll")
                 .w_full()
                 .max_h(ui.height * MOST)
+                .shrink_by(1.0)
+                .min_h(0.0)
                 .scroll(ScrollSpec::default())
                 .child(body),
         )

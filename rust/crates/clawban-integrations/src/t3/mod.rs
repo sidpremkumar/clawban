@@ -6,7 +6,6 @@
 pub mod cli;
 pub mod command;
 pub mod db;
-pub mod import;
 mod json;
 mod legacy;
 pub mod models;
