@@ -14,6 +14,7 @@ use clawban_engine::engine::Engine;
 use clawban_engine::events::Change;
 use clawban_engine::outbound::{Asker, ThreadAct};
 use clawban_engine::ports::Lookups;
+use clawban_engine::query::View;
 use clawban_engine::services::Desk;
 use clawban_integrations::t3::db::queue::Push;
 use clawban_integrations::t3::models::Provider;
@@ -150,9 +151,16 @@ impl Default for Chats {
 }
 
 impl Chats {
-    /// Whether a message waits in any of them, on show or not.
-    pub fn has_draft(&self) -> bool {
-        self.chats.values().any(Chat::can_send)
+    /// Whether a message waits in any of them, on show or not. One that is known to be to someone who isn't there any more
+    /// doesn't count, as nobody can go back to it.
+    pub fn has_draft(&self, view: &View) -> bool {
+        let is_there = |(board, who): &(BoardId, Who)| match who {
+            // It can have moved to another board.
+            Who::Agent(card) => view.card(*card).is_some(),
+            _ => view.board(*board).is_some(),
+        };
+        let mut chats = self.chats.values();
+        chats.any(|chat| chat.can_send() && chat.of.as_ref().is_none_or(is_there))
     }
 
     pub fn get(&self, thread: &ThreadId) -> Option<&Chat> {
@@ -172,11 +180,13 @@ impl Chats {
         }
         let (text, files) = (from.draft.markdown(), std::mem::take(&mut from.files));
         let attachments = std::mem::take(&mut from.attachments);
+        let of = from.of.clone();
         from.draft.set("");
         let to = self.chat(new);
         if !to.can_send() {
             to.draft.set(&text);
             (to.files, to.attachments) = (files, attachments);
+            to.of = to.of.take().or(of);
         }
     }
 
@@ -325,6 +335,7 @@ impl AppState {
         chats.open.push((subject.clone(), follower));
         chats.shown = Some(subject.clone());
         let chat = chats.chat(&thread);
+        chat.of = Some((board, subject.who.clone()));
         chat.enter();
         if let Some((index, canvases)) = around {
             chat.relink(index, canvases);

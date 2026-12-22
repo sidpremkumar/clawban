@@ -344,7 +344,9 @@ impl AppState {
                     // The chat takes the question's place, so what else was written there goes in its message box.
                     let other = written.filter(|text| !["", &asked].contains(&text.trim()));
                     if let Some(other) = other.filter(|_| app.review_config(board).is_some()) {
-                        app.chats_mut().chat(&thread.thread_id).draft.set(&other);
+                        let chat = app.chats_mut().chat(&thread.thread_id);
+                        chat.of = Some((board, Who::PrChat(pr.to_string())));
+                        chat.draft.set(&other);
                     }
                     let edit = ReviewEdit::Thread(pr.to_string(), Some(thread));
                     app.edit_review_on(board, edit, tx);

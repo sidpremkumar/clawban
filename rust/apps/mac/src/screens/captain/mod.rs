@@ -60,7 +60,10 @@ pub const SCREEN: Screen = Screen {
         chats.pull_card.arm(tx);
         is_changed
     },
-    has_draft: |app| app.chats().is_some_and(Chats::has_draft),
+    has_draft: |app| {
+        let Some(view) = app.view() else { return false };
+        app.chats().is_some_and(|chats| chats.has_draft(&view))
+    },
     scenes: scenes::ALL,
     ..Screen::new(Route::Captain, ("captain", "The captain's chat"), view)
 };
