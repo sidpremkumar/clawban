@@ -279,3 +279,201 @@ struct ChatModelControls: View {
         .accessibilityValue(labelText)
     }
 }
+
+/// Model and thinking-level controls for starting a new T3 session (used by `QuickTaskSheet` and `CardDetailView`).
+/// Shows the resolved default model when `isOverridden` is false, lets the user pick any cached T3 model grouped by
+/// provider, and exposes the selected model's reasoning/thinking option when it supports one.
+struct T3SessionModelControls: View {
+    var selection: T3ThreadModelSelection?
+    var defaultSelection: T3ThreadModelSelection?
+    var providers: [T3Provider]
+    var isOverridden: Bool
+    var compact: Bool = false
+    var onSelect: (T3ThreadModelSelection) -> Void
+    var onResetToDefault: () -> Void
+    @State private var modelHovered = false
+    @State private var thinkingHovered = false
+
+    private var visibleProviders: [(T3Provider, [T3Provider.Model])] {
+        providers.compactMap { p in
+            let shown = p.models.filter { !$0.hidden || selection?.choice == T3ModelChoice(provider: p.id, model: $0.slug) }
+            return shown.isEmpty ? nil : (p, shown)
+        }
+    }
+
+    var body: some View {
+        let currentModel = selection.flatMap { T3Models.model(for: $0.choice, in: providers) }
+        HStack(spacing: 6) {
+            modelControl(currentModel: currentModel)
+            if let selection, let currentModel, let descriptor = T3Models.reasoningDescriptor(for: currentModel) {
+                thinkingControl(selection: selection, descriptor: descriptor)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func modelControl(currentModel: T3Provider.Model?) -> some View {
+        let displayName = currentModel?.name ?? selection?.model ?? "Automatic"
+        let providerLabel = selection.map { sel in
+            providers.first(where: { $0.id == sel.provider }).map { T3Models.label(of: $0, in: providers) } ?? sel.provider
+        }
+        let showProviderInline = !compact && visibleProviders.count > 1 && providerLabel != nil
+        let helpText: String = {
+            let base = providerLabel.map { "\(displayName) · \($0)" } ?? displayName
+            return isOverridden ? "\(base) (for this session) — click to change model"
+                                : "\(base) (default) — click to change model"
+        }()
+
+        if visibleProviders.isEmpty {
+            Text(displayName)
+                .dsFont(.meta, weight: .semibold)
+                .foregroundStyle(Theme.textDim)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Theme.ink.opacity(0.04), in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairline, lineWidth: 1))
+                .help(helpText)
+                .accessibilityLabel("T3 model")
+                .accessibilityValue(displayName)
+        } else {
+            let currentListed = selection == nil || currentModel != nil
+            Menu {
+                if isOverridden {
+                    if let def = defaultSelection {
+                        let defName = T3Models.name(of: def.choice, in: providers) ?? def.model
+                        Button("Use default (\(defName))", action: onResetToDefault)
+                    } else {
+                        Button("Use default", action: onResetToDefault)
+                    }
+                    Divider()
+                }
+                if let selection, !currentListed, let providerLabel {
+                    Button {} label: {
+                        Label("\(selection.model) · \(providerLabel)", systemImage: "checkmark")
+                    }
+                    .disabled(true)
+                    Divider()
+                }
+                ForEach(visibleProviders, id: \.0.id) { provider, models in
+                    if visibleProviders.count > 1 {
+                        Section(T3Models.label(of: provider, in: providers)) {
+                            modelMenuItems(provider: provider, models: models)
+                        }
+                    } else {
+                        modelMenuItems(provider: provider, models: models)
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "cpu")
+                        .dsFont(.micro)
+                        .foregroundStyle(Theme.textDim)
+                    Text(displayName)
+                        .foregroundStyle(selection == nil ? Theme.textDim : Theme.text)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    if showProviderInline, let providerLabel {
+                        Text("· \(providerLabel)")
+                            .foregroundStyle(Theme.textFaint)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    MenuChevron()
+                }
+                .dsFont(.meta, weight: .semibold)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Theme.ink.opacity(modelHovered ? 0.08 : 0.04), in: RoundedRectangle(cornerRadius: DS.Radius.md))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: DS.Radius.md))
+            }
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .onHover { modelHovered = $0 }
+            .help(helpText)
+            .accessibilityLabel("T3 model")
+            .accessibilityValue(displayName)
+        }
+    }
+
+    @ViewBuilder
+    private func modelMenuItems(provider: T3Provider, models: [T3Provider.Model]) -> some View {
+        ForEach(models) { model in
+            let choice = T3ModelChoice(provider: provider.id, model: model.slug)
+            let isSelected = selection?.choice == choice
+            Button {
+                let next = T3Models.switchingModel(from: selection, to: choice, in: providers)
+                onSelect(next)
+            } label: {
+                if isSelected {
+                    Label(model.name, systemImage: "checkmark")
+                } else {
+                    Text(model.name)
+                }
+            }
+        }
+    }
+
+    private func thinkingControl(selection: T3ThreadModelSelection, descriptor: T3ModelOptionDescriptor) -> some View {
+        let activeValue = T3Models.effectiveOptionValue(for: descriptor, selection: selection)
+        let labelText = T3Models.reasoningLabel(for: descriptor, value: activeValue)
+        return Menu {
+            Section(descriptor.label) {
+                switch descriptor.kind {
+                case .select:
+                    ForEach(descriptor.selectableOptions) { opt in
+                        let isSelected = activeValue == .string(opt.id)
+                        Button {
+                            onSelect(T3Models.settingOption(descriptor.id, value: .string(opt.id), on: selection))
+                        } label: {
+                            if isSelected {
+                                Label(opt.label, systemImage: "checkmark")
+                            } else {
+                                Text(opt.label)
+                            }
+                        }
+                    }
+                case .boolean:
+                    let isOn = activeValue == .bool(true)
+                    Button {
+                        onSelect(T3Models.settingOption(descriptor.id, value: .bool(true), on: selection))
+                    } label: {
+                        if isOn { Label("On", systemImage: "checkmark") } else { Text("On") }
+                    }
+                    Button {
+                        onSelect(T3Models.settingOption(descriptor.id, value: .bool(false), on: selection))
+                    } label: {
+                        if !isOn { Label("Off", systemImage: "checkmark") } else { Text("Off") }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "brain")
+                    .dsFont(.micro)
+                    .foregroundStyle(Theme.textDim)
+                Text(labelText)
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                MenuChevron()
+            }
+            .dsFont(.meta, weight: .semibold)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Theme.ink.opacity(thinkingHovered ? 0.08 : 0.04), in: RoundedRectangle(cornerRadius: DS.Radius.md))
+            .overlay(RoundedRectangle(cornerRadius: DS.Radius.md).strokeBorder(Theme.hairlineStrong, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: DS.Radius.md))
+            .fixedSize()
+        }
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .onHover { thinkingHovered = $0 }
+        .help("\(descriptor.label): \(labelText) — click to change")
+        .accessibilityLabel(descriptor.label)
+        .accessibilityValue(labelText)
+    }
+}
