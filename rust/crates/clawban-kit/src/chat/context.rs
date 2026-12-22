@@ -8,7 +8,7 @@ use rune::{El, Pixels, Tx};
 
 use super::model::ChatBlock;
 use crate::board::PrState;
-use crate::markdown::Media;
+use crate::markdown::{Media, MediaKind};
 use crate::theme::Theme;
 
 /// How long "Copied" stays, in seconds.
@@ -145,10 +145,17 @@ pub trait Lookup {
     }
 }
 
-/// Knows nothing.
+/// Knows nothing, and loads nothing: a picture or a video says so, for it would be on its way forever.
 pub struct NoLookup;
 
-impl Lookup for NoLookup {}
+impl Lookup for NoLookup {
+    fn media(&self, media: &Media) -> MediaState {
+        MediaState::Unavailable(match media.kind {
+            MediaKind::Image => "picture not shown here".to_owned(),
+            MediaKind::Video => format!("{}: video not shown here", media.title()),
+        })
+    }
+}
 
 /// A chat's parts are drawn with this.
 pub struct ChatCx<'a, S> {

@@ -10,6 +10,7 @@ pub mod notify;
 pub mod opener;
 pub mod sounds;
 pub mod tray;
+pub mod video;
 pub mod zone;
 
 use objc2_foundation::{NSUserDefaults, ns_string};

@@ -1,6 +1,6 @@
 //! Agents' chats in the panel, what an "@" finds, and what becomes of a message that couldn't be sent.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clawban_domain::card::Card;
 use clawban_domain::card::agent::CardAgent;
@@ -285,6 +285,73 @@ fn a_pull_request_in_a_message_says_its_state() {
     let mark = &marks[&pr.url];
     assert_eq!(mark.title.as_deref(), Some("Save a search"));
     assert_eq!(mark.state, clawban_kit::board::PrState::Merged);
+}
+
+#[test]
+fn a_video_in_a_message_shows_its_still_length_and_size_once_it_was_read() {
+    use crate::screens::captain::pictures;
+    use clawban_kit::markdown::MediaKind;
+
+    let mut rig = scene("captain/chat");
+    let thread = super::shown(&rig);
+    let video = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../docs/getting-started.mp4"
+    );
+    let text = format!("The tour:\n\n![Getting started]({video})");
+    rig.update(|app, tx| app.hear_chat(&thread, super::demo::said(&text), tx));
+    assert!(rig.says("Getting started"), "{}", super::spoken(&rig));
+    let hear = |rig: &mut Rig, path: &str| {
+        let read = pictures::read(Path::new(path), MediaKind::Video);
+        rig.update(|app, _| app.chats_mut().hear_picture(video.to_owned(), read));
+    };
+    hear(&mut rig, video);
+    assert!(
+        rig.says("Getting started · 0:54 · 720 KB"),
+        "{}",
+        super::spoken(&rig)
+    );
+    hear(&mut rig, "/nonexistent/gone.mp4");
+    assert!(rig.says("video file missing"), "{}", super::spoken(&rig));
+}
+
+#[test]
+fn pressing_a_video_opens_its_file_or_its_page() {
+    use crate::screens::captain::{pictures, source};
+    use clawban_engine::ports::Openable;
+    use clawban_kit::markdown::MediaKind;
+
+    let still = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../docs/getting-started.mp4"
+    );
+    let web = "https://example.com/tour.mp4";
+    let at_home = Openable::File(source::home().join("clips/tour.mp4"));
+    for (named, opens) in [
+        (still, Openable::File(PathBuf::from(still))),
+        ("~/clips/tour.mp4", at_home),
+        (web, Openable::Url(web.to_owned())),
+    ] {
+        let mut rig = scene("captain/chat");
+        let thread = super::shown(&rig);
+        let said = super::demo::said(&format!("![Tour]({named})"));
+        rig.update(|app, tx| app.hear_chat(&thread, said, tx));
+        if named != web {
+            let read = pictures::read(Path::new(still), MediaKind::Video);
+            rig.update(|app, _| app.chats_mut().hear_picture(named.to_owned(), read));
+        }
+        let elements = rig.rt.elements();
+        let play = elements
+            .iter()
+            .find(|e| e.label.as_deref() == Some("Play Tour"));
+        let [x, y, width, height] = play.expect("a video to press").rect;
+        let (x, y) = (x + width / 2.0, y + height / 2.0);
+        rig.rt.pointer_move(x, y);
+        rig.rt.pointer_down(x, y);
+        rig.rt.pointer_up(x, y);
+        rig.frames();
+        assert_eq!(rig.fakes().opener.opened(), [opens], "{named}");
+    }
 }
 
 #[test]

@@ -368,6 +368,14 @@ pub fn model() -> ThreadModelState {
     }
 }
 
+/// A chat in which the agent said only this.
+#[cfg(test)]
+pub fn said(text: &str) -> Read {
+    let mut chat = Script::default();
+    chat.agent(text);
+    chat.read(Facts::default())
+}
+
 /// A chat as long as they get, for measuring.
 #[cfg(test)]
 pub fn long(items: usize) -> Read {

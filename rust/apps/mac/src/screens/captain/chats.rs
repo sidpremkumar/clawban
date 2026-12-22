@@ -24,7 +24,7 @@ use rune::{ClipboardContent, FileDialogOptions, Tx};
 use super::chat::{Chat, Fate, Status, attachment};
 use super::note::{Note, note};
 use super::picker::ThreadPicker;
-use super::pictures::{Picture, Pictures};
+use super::pictures::{Found, Pictures};
 use super::pressure::Pressure;
 use super::recovery::{Problem, notice};
 use super::source::{Follower, Key, Read};
@@ -116,8 +116,8 @@ impl Default for Chats {
             shown: None,
             open: Vec::new(),
             state: ChatState::default(),
-            actions: Rc::new(actions),
-            review_actions: Rc::new(review_actions),
+            actions: Rc::new(actions.on_media(AppState::open_chat_media)),
+            review_actions: Rc::new(review_actions.on_media(AppState::open_chat_media)),
             pictures: Pictures::default(),
             skills: None,
             providers: None,
@@ -189,7 +189,7 @@ impl Chats {
         }
     }
 
-    pub fn hear_picture(&mut self, location: String, read: Result<Picture, String>) {
+    pub fn hear_picture(&mut self, location: String, read: Result<Found, String>) {
         self.pictures.hear(location, read);
     }
 
