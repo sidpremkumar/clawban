@@ -176,12 +176,13 @@ fn sheet(app: &AppState, cx: &mut Cx<AppState>, theme: &Theme) -> Option<El> {
     let sheet = app.sheet.as_ref()?;
     debug_assert_eq!(sheet.route.area(), Area::Sheet);
     let screen = screens::at(sheet.route);
+    let (width, height) = screen.size;
     let panel = col()
         .key("sheet")
         .role("dialog")
         .label(screen.title)
-        .w(620.0)
-        .h(480.0)
+        .w(width)
+        .h(height)
         .radius(radius::LG)
         .fill(theme.p.canvas.color())
         .border(1.0, theme.p.hairline_strong.color())

@@ -51,6 +51,8 @@ pub struct Screen {
     pub poll: fn(&mut AppState, f64, &mut Tx) -> bool,
     /// More states worth a snapshot.
     pub scenes: &'static [Scene],
+    /// How wide and tall it is, in points, where it is a sheet.
+    pub size: (f32, f32),
 }
 
 impl Screen {
@@ -70,6 +72,7 @@ impl Screen {
             on_command: |_, _, _| false,
             poll: |_, _, _| false,
             scenes: &[],
+            size: (620.0, 480.0),
         }
     }
 }
@@ -121,7 +124,6 @@ impl ScreenStates {
     }
 }
 
-#[allow(dead_code, reason = "the first screen with state of its own uses them")]
 impl ScreenStates {
     pub fn insert<T: 'static>(&mut self, state: T) {
         self.0.insert(TypeId::of::<T>(), Box::new(state));

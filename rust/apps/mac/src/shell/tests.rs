@@ -22,7 +22,7 @@ use super::command::{Command, PrSite, ZoomStep};
 use super::dialogs::Dialog;
 use super::history::{self, CaptainSpot};
 use super::origin::Tap;
-use super::route::{About, Over, Route};
+use super::route::{About, ImportSource, Over, Route};
 use super::state::{AppState, Phase};
 use crate::platform::links;
 use crate::platform::menu::{Does, Entry, entries};
@@ -196,6 +196,10 @@ fn choose(rig: &mut Rig, title: &str) {
 #[test]
 fn menu_items_open_their_screens() {
     let chores = |rig: &Rig| About::Board(rig.board("Chores"));
+    let import = |source| About::Import {
+        source,
+        column: None,
+    };
     let sheets = [
         ("Settings…", Route::Settings, None),
         ("New Board…", Route::BoardSettings, Some(About::NewBoard)),
@@ -204,8 +208,16 @@ fn menu_items_open_their_screens() {
             Route::QuickTask,
             Some(chores(&Rig::new())),
         ),
-        ("Import T3 Session…", Route::Import, None),
-        ("Import Linear Issue…", Route::Import, None),
+        (
+            "Import T3 Session…",
+            Route::Import,
+            Some(import(ImportSource::T3)),
+        ),
+        (
+            "Import Linear Issue…",
+            Route::Import,
+            Some(import(ImportSource::Linear)),
+        ),
         ("Find Agent…", Route::Search, None),
         (
             "Board Settings…",

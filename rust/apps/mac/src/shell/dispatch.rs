@@ -19,7 +19,7 @@ use super::history::{CaptainSpot, Place};
 use super::open;
 use super::origin::{self, Landing, Spotlight, Tap};
 use super::paste::{self, Pasted};
-use super::route::{About, Over, Route, Sheet};
+use super::route::{About, ImportSource, Over, Route, Sheet};
 use super::state::{AppState, Phase};
 use crate::screens;
 use crate::update::Updates;
@@ -61,11 +61,8 @@ impl AppState {
             }
             Command::NewTask if self.selected.is_none() => self.act(Command::NewBoard, tx),
             Command::NewTask => self.on_board(Route::QuickTask),
-            Command::ImportSession | Command::ImportLinearIssue => {
-                if self.start_empty(tx) {
-                    self.open_sheet(Route::Import, About::Nothing);
-                }
-            }
+            Command::ImportSession => self.import(ImportSource::T3, tx),
+            Command::ImportLinearIssue => self.import(ImportSource::Linear, tx),
             Command::Back => self.step(true, tx),
             Command::Forward => self.step(false, tx),
             Command::ToggleBridge => {
@@ -132,6 +129,13 @@ impl AppState {
 
     fn open_sheet(&mut self, route: Route, about: About) {
         self.sheet = Some(Sheet { route, about });
+    }
+
+    fn import(&mut self, source: ImportSource, tx: &mut Tx) {
+        if self.start_empty(tx) {
+            let column = None;
+            self.open_sheet(Route::Import, About::Import { source, column });
+        }
     }
 
     /// A sheet that is about the board on show.
