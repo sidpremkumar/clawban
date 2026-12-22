@@ -1,40 +1,50 @@
 //! The chat column. With no chat yet it asks which one, and starts none until the user chose.
 
+use std::rc::Rc;
+
 use clawban_domain::board::Board;
 use clawban_domain::board::review::ReviewBuddy;
-use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::pr::ids::PrId;
 use clawban_engine::command::ReviewEdit;
-use clawban_kit::chat::Speaker;
-use clawban_kit::composer::{Composer, ComposerActions};
 use clawban_kit::effects::spinner;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::icons::{self, glyph};
-use clawban_kit::ui::{
-    Button, EmptyState, ErrorState, Field, LoadingState, rule, workspace_header,
-};
-use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row};
+use clawban_kit::ui::{Button, Field, rule, workspace_header};
+use rune::{Cx, El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row};
 
-use super::chat::{Conversation, QUESTION, thread};
-use super::parts::message;
+use super::chat::{QUESTION, who};
 use super::rules::{self, buddy_title};
 use super::sheets::Sheet;
 use super::state::Shown;
 use super::words;
+use crate::screens::captain::conversation::{self, Room};
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
 
 const MENU: &str = "review-chat-menu";
+/// What is under the header.
+const BODY: &str = "review-chat-body";
 
-pub fn view(app: &AppState, theme: &Theme, shown: &Shown, pr: Option<&PrId>, width: f32) -> El {
+pub fn view(
+    app: &AppState,
+    cx: &Cx<AppState>,
+    theme: &Rc<Theme>,
+    shown: &Shown,
+    pr: Option<&PrId>,
+    width: f32,
+) -> El {
     let buddy = rules::shown_buddy(&shown.config);
-    let talk = thread(shown, pr);
+    let talk = app.review_subject();
     let bring = buddy
         .zip(pr)
         .and_then(|(buddy, pr)| bring_in(app, theme, buddy, pr));
-    let body = match talk {
-        Some(talk) => conversation(app, theme, talk, width),
+    let body = match &talk {
+        Some(talk) => {
+            let room = Room::docked(width, cx);
+            let room = room.standing_in(cx.layout_size(BODY));
+            conversation::view(app, theme, talk, room)
+        }
         None => choose(app, theme, shown, pr),
     };
     col()
@@ -45,26 +55,21 @@ pub fn view(app: &AppState, theme: &Theme, shown: &Shown, pr: Option<&PrId>, wid
         .shrink_by(0.0)
         .h_full()
         .fill(theme.p.canvas.color())
-        .child(header(theme, buddy, talk, pr))
+        .child(header(theme, buddy, talk.is_some(), pr))
         .children(bring)
-        .child(el().w_full().grow(1.0).min_h(0.0).child(body))
+        .child(col().key(BODY).w_full().grow(1.0).min_h(0.0).child(body))
 }
 
-fn header(
-    theme: &Theme,
-    buddy: Option<&ReviewBuddy>,
-    talk: Option<&CoordinatorThread>,
-    pr: Option<&PrId>,
-) -> El {
+fn header(theme: &Theme, buddy: Option<&ReviewBuddy>, has_chat: bool, pr: Option<&PrId>) -> El {
     let p = &theme.p;
     let mark = buddy.map_or_else(
         || glyph(theme, &icons::BUBBLE_TEXT, TypeRole::Body, p.accent),
         |buddy| theme.text(&buddy.emoji, TypeRole::Body, p.text),
     );
-    let (title, kind) = match (buddy, talk) {
-        (Some(buddy), _) => (buddy.name.as_str(), Some("· buddy")),
-        (None, Some(_)) => ("Chat about this PR", Some("· this PR")),
-        (None, None) => ("Chat", None),
+    let (title, kind) = match buddy {
+        Some(buddy) => (buddy.name.as_str(), Some("· buddy")),
+        None if has_chat => ("Chat about this PR", Some("· this PR")),
+        None => ("Chat", None),
     };
     let leading = [
         mark.shrink_by(0.0),
@@ -124,80 +129,6 @@ fn bring_in(app: &AppState, theme: &Theme, buddy: &ReviewBuddy, pr: &PrId) -> Op
                 .build(theme),
         );
     Some(col().w_full().shrink_by(0.0).child(line).child(rule(theme)))
-}
-
-fn conversation(app: &AppState, theme: &Theme, talk: &CoordinatorThread, width: f32) -> El {
-    let blank = Conversation::default();
-    let reviews = app.reviews();
-    let open = reviews.and_then(|reviews| reviews.chat.talk(&talk.thread_id));
-    let open = open.unwrap_or(&blank);
-    let middle = |child: El| el().w_full().h_full().center().child(child);
-    let room = width - 32.0;
-    let transcript = match (&open.said, &open.error) {
-        (Some(said), _) if !said.is_empty() => {
-            let said = said.iter().enumerate().map(|(at, said)| {
-                let speaker = if said.message.by_agent {
-                    Speaker::Agent
-                } else {
-                    Speaker::User
-                };
-                message(
-                    app,
-                    theme,
-                    (&format!("said-{at}"), speaker),
-                    said.text.clone(),
-                    room,
-                )
-            });
-            col()
-                .key(format!("review-transcript-{}", talk.thread_id))
-                .role("log")
-                .label("Messages")
-                .w_full()
-                .h_full()
-                .scroll(ScrollSpec::stick_bottom())
-                .child(col().w_full().gap(12.0).padding(16.0).children(said))
-        }
-        (_, Some(why)) => middle(
-            ErrorState::new("Couldn't read this chat")
-                .reason(why)
-                .retry(
-                    Button::secondary("Try Again")
-                        .key("review-chat-retry")
-                        .on_press(|app: &mut AppState, tx| app.read_review_chat(tx)),
-                )
-                .build(theme),
-        ),
-        (Some(_), None) => {
-            middle(EmptyState::new(&icons::BUBBLE_TEXT, "Nothing was said yet").build(theme))
-        }
-        (None, None) => middle(LoadingState::Spinner("Reading the chat".to_owned()).build(theme)),
-    };
-    let actions = ComposerActions::new(
-        |app: &mut AppState| app.review_draft(),
-        |app: &mut AppState, tx: &mut Tx| app.send_review_message(tx),
-    );
-    let composer = Composer::new(&open.draft, "Message the agent")
-        .can_send(!open.draft.is_empty())
-        .build(theme, actions);
-    let late = open
-        .error
-        .as_ref()
-        .filter(|_| open.said.is_some())
-        .map(|why| {
-            theme
-                .text(why, TypeRole::Meta, theme.p.amber_text)
-                .role("status")
-                .wrap()
-                .max_lines(2)
-                .px(12.0)
-        });
-    col()
-        .w_full()
-        .h_full()
-        .child(el().w_full().grow(1.0).min_h(0.0).child(transcript))
-        .children(late)
-        .child(el().w_full().shrink_by(0.0).padding(12.0).child(composer))
 }
 
 fn small(theme: &Theme, text: &str) -> El {
@@ -377,7 +308,8 @@ impl AppState {
         };
         let pr = self.review_pull(&shown);
         let buddy = rules::shown_buddy(&shown.config).map(|buddy| buddy.id);
-        let talk = thread(&shown, pr.as_ref());
+        let can_open = self.review_subject().is_some_and(|on| on.can_open());
+        let has_chat = who(&shown, pr.as_ref()).is_some();
         let mut menu = PopupMenu::new();
         if has_pr {
             let own = PopupItem::new("own", "A chat just for this PR");
@@ -390,7 +322,7 @@ impl AppState {
         menu = menu
             .item(PopupItem::new("new", "New Review Buddy…"))
             .separator();
-        if talk.is_some() {
+        if can_open {
             menu = menu.item(PopupItem::new("open", "Open in T3 Code"));
         }
         if buddy.is_some() {
@@ -399,7 +331,7 @@ impl AppState {
                 .item(
                     PopupItem::new("remove", "Remove This Buddy From the Board").destructive(true),
                 );
-        } else if talk.is_some() {
+        } else if has_chat {
             menu = menu.item(PopupItem::new(
                 "forget",
                 "Start a Different Chat for This PR",
@@ -421,7 +353,11 @@ impl AppState {
         match (picked, buddy) {
             ("own", _) => self.talk_to_buddy(None, tx),
             ("new", _) => self.open_review_sheet(Sheet::buddy(), tx),
-            ("open", _) => self.open_review_thread(tx),
+            ("open", _) => {
+                if let Some(on) = self.review_subject() {
+                    self.open_in_runtime(&on, tx);
+                }
+            }
             ("retire", Some(id)) => self.retire_buddy(id, true, tx),
             ("remove", Some(id)) => self.remove_buddy(id, tx),
             ("forget", _) => {

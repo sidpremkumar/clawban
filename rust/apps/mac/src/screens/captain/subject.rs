@@ -19,7 +19,6 @@ use super::source::Key;
 use crate::shell::state::AppState;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-#[cfg_attr(not(test), expect(dead_code, reason = "PR Review opens the last two"))]
 pub enum Who {
     Captain,
     Minion,
@@ -49,6 +48,11 @@ impl Who {
             Self::PrChat(_) | Self::ReviewBuddy(_) => Role::Agent.name(),
             _ => self.role().name(),
         }
+    }
+
+    /// A chat of PR Review's, which is not in the captain's panel.
+    pub const fn is_review(&self) -> bool {
+        matches!(self, Self::PrChat(_) | Self::ReviewBuddy(_))
     }
 
     /// Whether a new session is told what couldn't be sent with its opening, rather than after it.

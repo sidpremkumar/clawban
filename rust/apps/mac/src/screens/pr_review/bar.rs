@@ -15,7 +15,7 @@ use clawban_store::settings::{MergeMethod as SavedMethod, ReviewAction, ReviewSe
 use rune::{El, PopupItem, PopupMenu, Tx, col, el, row};
 
 use super::act::{Asked, OwnButton};
-use super::parts::{Page, long_field, semibold};
+use super::parts::{Page, long_field, semibold, sends_form};
 use super::rules::{self, Cta, counted};
 use super::state::{ARMED_FOR, Form, Note, Pull};
 use crate::shell::state::AppState;
@@ -379,6 +379,7 @@ fn form(page: &Page<'_>) -> El {
         row().center_y().child(picker).child(submit.grow(1.0))
     };
     let send = send.w_full();
+    let anywhere = page.pr.clone();
     let inner = col()
         .w_full()
         .gap(8.0)
@@ -399,6 +400,7 @@ fn form(page: &Page<'_>) -> El {
         .children(drafts)
         .child(send)
         .children(error);
+    let inner = sends_form(inner, move |app, tx| app.submit_review(&anywhere, tx));
     col()
         .key("review-form")
         .role("group")

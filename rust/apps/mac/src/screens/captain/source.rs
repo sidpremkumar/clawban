@@ -278,8 +278,6 @@ enum Order {
     Follow(Key),
     /// Something was sent: look now.
     Look,
-    /// No chat is on show.
-    Rest,
 }
 
 /// The reading thread. It ends with this.
@@ -313,10 +311,6 @@ impl Follower {
     pub fn look(&self) {
         let _ = self.0.send(Order::Look);
     }
-
-    pub fn rest(&self) {
-        let _ = self.0.send(Order::Rest);
-    }
 }
 
 fn follow(library: &dyn Library, orders: &Receiver<Order>, mut say: impl FnMut(&ThreadId, Read)) {
@@ -336,7 +330,6 @@ fn follow(library: &dyn Library, orders: &Receiver<Order>, mut say: impl FnMut(&
                 }
             }
             Ok(Order::Look) | Err(RecvTimeoutError::Timeout) => {}
-            Ok(Order::Rest) => open = None,
             Err(RecvTimeoutError::Disconnected) => return,
         }
         let Some((key, transcript)) = &mut open else {
@@ -353,7 +346,7 @@ fn follow(library: &dyn Library, orders: &Receiver<Order>, mut say: impl FnMut(&
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use std::sync::Mutex;
 
     use clawban_domain::agent_runtime::{RexCli, WorktreeKind};
@@ -366,7 +359,7 @@ mod tests {
     use super::*;
 
     /// Says what it is given, one thing at a time.
-    struct Script(Mutex<Vec<Option<Read>>>);
+    pub struct Script(pub Mutex<Vec<Option<Read>>>);
 
     impl Library for Script {
         fn open(&self, _: &Key) -> Option<Box<dyn Transcript>> {

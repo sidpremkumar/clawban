@@ -10,7 +10,7 @@ use clawban_kit::ui::{Button, rule};
 use rune::{El, Icon, ScrollSpec, TextEdit, Tx, col, el, row};
 
 use super::detail::ago;
-use super::parts::{Page, avatar, card, login, long_field, markdown, semibold};
+use super::parts::{Page, avatar, card, login, long_field, markdown, semibold, sends_form};
 use super::rules::counted;
 use super::state::Tab;
 use super::words;
@@ -181,6 +181,7 @@ fn composer(page: &Page<'_>) -> El {
     let (theme, p) = (page.theme, &page.theme.p);
     let is_empty = page.pull.comment.text.trim().is_empty();
     let (edits, sends, presses) = (page.pr.clone(), page.pr.clone(), page.pr.clone());
+    let anywhere = page.pr.clone();
     let field = long_field(
         theme,
         ("review-comment", "Leave a comment"),
@@ -206,7 +207,7 @@ fn composer(page: &Page<'_>) -> El {
         .busy(page.pull.is_busy)
         .disabled(is_empty || page.pull.is_busy)
         .on_press(move |app: &mut AppState, tx| app.post_comment(&presses, tx));
-    col()
+    let form = col()
         .w_full()
         .shrink_by(0.0)
         .gap(8.0)
@@ -226,7 +227,8 @@ fn composer(page: &Page<'_>) -> El {
                 .children(note)
                 .child(el().grow(1.0))
                 .child(post.build(theme)),
-        )
+        );
+    sends_form(form, move |app, tx| app.post_comment(&anywhere, tx))
 }
 
 impl AppState {

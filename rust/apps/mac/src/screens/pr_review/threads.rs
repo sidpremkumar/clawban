@@ -10,7 +10,7 @@ use clawban_kit::ui::{Button, rule};
 use rune::{El, TextEdit, Tx, col, el, row};
 
 use super::detail::ago;
-use super::parts::{Page, avatar, login, long_field, message, pill, semibold};
+use super::parts::{Page, avatar, login, long_field, message, pill, semibold, sends_form};
 use super::rules::counted;
 use super::state::Lines;
 use super::{diff, words};
@@ -214,14 +214,15 @@ fn reply_box(page: &Page<'_>, thread: &str, edit: &TextEdit) -> El {
         .busy(page.pull.is_busy)
         .disabled(edit.text.trim().is_empty() || page.pull.is_busy)
         .on_press(|app: &mut AppState, tx| app.send_reply(tx));
-    col().w_full().gap(8.0).padding(10.0).child(field).child(
+    let form = col().w_full().gap(8.0).padding(10.0).child(field).child(
         row()
             .w_full()
             .gap(6.0)
             .child(el().grow(1.0))
             .child(cancel.build(theme))
             .child(send.build(theme)),
-    )
+    );
+    sends_form(form, |app, tx| app.send_reply(tx))
 }
 
 /// A comment that waits for the review.
@@ -308,7 +309,7 @@ pub fn line_composer(page: &Page<'_>, lines: &Lines, edit: &TextEdit) -> El {
         .busy(pull.is_busy)
         .disabled(is_empty || pull.is_busy)
         .on_press(|app: &mut AppState, tx| app.post_line_comment(tx));
-    col()
+    let form = col()
         .w_full()
         .gap(8.0)
         .padding(10.0)
@@ -327,7 +328,8 @@ pub fn line_composer(page: &Page<'_>, lines: &Lines, edit: &TextEdit) -> El {
                 .child(cancel.build(theme))
                 .child(keep.build(theme))
                 .child(post.build(theme)),
-        )
+        );
+    sends_form(form, |app, tx| app.post_line_comment(tx))
 }
 
 impl AppState {

@@ -1,18 +1,23 @@
 //! The board in the whole app, on the demo's boards.
 
 use clawban_domain::board::column::ColumnRole;
+use clawban_domain::board::link::DeepLink;
+use clawban_domain::card::agent::CardAgent;
 use clawban_domain::card::{Card, Priority};
 use clawban_domain::ids::{BoardId, CardId, ColumnId};
+use clawban_domain::time::Span;
 use clawban_engine::command::{CardCommand, CardDraft};
 use clawban_engine::notify::OnShow;
-use clawban_kit::board::DragState;
+use clawban_kit::board::{DragState, NextPress};
 use clawban_kit::ui::DryRunNotice;
 use rune::{Key, Mods, WindowEvent};
 
+use super::events;
 use super::menus::{self, Pick};
 use super::state::Popover;
 use crate::app;
 use crate::shell::command::Command;
+use crate::shell::origin::Tap;
 use crate::shell::state::{AppState, Phase};
 use crate::startup::Place;
 use crate::testing::{Rig, app_at};
@@ -520,4 +525,52 @@ fn a_drag_in_a_column_of_two_thousand_cards_keeps_its_frames_short() {
     let canvas = rig.app().board_screen().unwrap().canvas();
     assert!(matches!(canvas.state.drag(), DragState::Dragging { .. }));
     assert!(late < 8.0, "p99 {late:.2} ms");
+}
+
+/// The ring round a card is drawn, pulses, and goes.
+fn is_pointed_at(rig: &mut Rig, card: CardId) {
+    let spot = rig.app().pointed_card().unwrap();
+    assert_eq!(spot.card, card);
+    let ring = format!("pointed-{}", spot.at.unix_millis());
+    for _ in 0..8 {
+        assert!(rig.rt.find(&ring).is_some());
+        rig.rt.frame(0.5);
+    }
+    rig.fakes().clock.advance(Span::seconds(6));
+    rig.update(|_, _| {});
+    assert!(rig.rt.find(&ring).is_none());
+}
+
+#[test]
+fn a_card_that_is_jumped_to_has_a_ring() {
+    let (mut rig, board) = trailhead();
+    let card = cards(rig.app(), column(rig.app(), board, ColumnRole::Todo))[0];
+    rig.update(|app, tx| app.jump_to(card, tx));
+    is_pointed_at(&mut rig, card);
+}
+
+#[test]
+fn a_card_the_bar_shows_has_a_ring() {
+    let (mut rig, _) = trailhead();
+    let card = card_that(rig.app(), |c| {
+        c.agent.as_ref().is_some_and(CardAgent::needs_input)
+    });
+    let press = NextPress::Show(card.to_string().into());
+    rig.update(|app, tx| events::next_pressed(app, press, tx));
+    is_pointed_at(&mut rig, card);
+}
+
+#[test]
+fn a_card_a_notification_is_about_has_a_ring() {
+    let mut rig = Rig::new();
+    let board = rig.board("Trailhead");
+    let card = cards(rig.app(), column(rig.app(), board, ColumnRole::Todo))[0];
+    let tap = Tap {
+        title: "Agent finished".to_owned(),
+        link: Some(DeepLink::Card(card)),
+    };
+    rig.run(Command::OpenBoard(rig.board("Chores")));
+    rig.update(|app, tx| app.land(&tap, tx));
+    assert_eq!(rig.app().selected, Some(board));
+    is_pointed_at(&mut rig, card);
 }
