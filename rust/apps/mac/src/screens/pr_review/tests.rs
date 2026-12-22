@@ -18,7 +18,7 @@ use clawban_kit::ui::DryRunNotice;
 use clawban_store::settings::{LinearTarget, ReviewAction};
 use rune::{Key, Mods, TextEdit, Tx};
 
-use self::chat::link_project;
+use self::chat::{link_project, question};
 use super::act::{ActError, Asked, Hands, OwnButton};
 use super::demo::{self, Demo};
 use super::queue::{LIST, SEARCH, row_key};
@@ -306,7 +306,7 @@ fn hiding_one_takes_it_out_and_adding_it_brings_it_back() {
     type_text(&mut rig, "demo/trailhead#36");
     rig.key(Key::Enter, NONE);
     settle(&mut rig);
-    assert!(rig.app().reviews().unwrap().sheet.is_none());
+    assert!(rig.app().reviews().unwrap().sheets.is_empty());
     assert_eq!(on_show(&rig), gone);
     let config = shown(&rig).config;
     assert!(config.hidden.is_empty());
@@ -339,7 +339,7 @@ fn a_command_press_names_it_in_the_chat() {
     let other = pr(38);
     command_click(&mut rig, &row_key(&other));
     assert_eq!(on_show(&rig), before);
-    let asked = &rig.app().reviews().unwrap().chat.question.text;
+    let asked = &question(&rig, &before).text;
     assert!(asked.contains(&other.url()), "{asked}");
 }
 
@@ -954,7 +954,7 @@ fn escape_closes_a_sheet() {
         let mut rig = scene(&format!("pr_review/{name}"));
         rig.key(Key::Escape, NONE);
         settle(&mut rig);
-        assert!(rig.app().reviews().unwrap().sheet.is_none(), "{name}");
+        assert!(rig.app().reviews().unwrap().sheets.is_empty(), "{name}");
     }
 }
 

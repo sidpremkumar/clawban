@@ -2,6 +2,7 @@
 
 mod act;
 mod bar;
+mod board_form;
 mod chat;
 mod chat_view;
 mod conversation;
@@ -52,12 +53,20 @@ const PULL_LEAST: f32 = 360.0;
 pub const SCREEN: Screen = Screen {
     init: |states| states.insert(Reviews::default()),
     on_change: |app, change, tx| match change {
-        Change::BoardChanged(_) => app.reviews_changed(tx),
+        Change::BoardChanged(_) => {
+            // It may have stopped being for reviews.
+            app.forget_review_boards();
+            app.reviews_changed(tx);
+        }
         Change::BoardsChanged => app.forget_review_boards(),
         _ => {}
     },
     poll: AppState::poll_reviews,
-    has_draft: |app| app.reviews().is_some_and(state::Reviews::has_draft),
+    has_draft: |app| {
+        let is_there = |board| app.review_config(board).is_some();
+        app.reviews()
+            .is_some_and(|reviews| reviews.has_draft(is_there))
+    },
     scenes: scenes::ALL,
     ..Screen::new(Route::PrReview, ("pr_review", "PR review"), view)
 };
@@ -78,7 +87,9 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .absolute(0.0, 0.0)
         .on_mount(|app: &mut AppState, tx: &mut Tx| {
             app.open_reviews(tx);
-            app.start_at(queue::LIST, tx);
+            // Its own sheet can still be open from before.
+            let sheet = app.reviews().and_then(|r| r.sheets.get(&app.selected));
+            app.start_at(sheet.map_or(queue::LIST, sheets::Sheet::field), tx);
         });
     let pr = app.review_pull(&shown);
     let room = cx
