@@ -203,6 +203,19 @@ fn picking_a_chat_closes_the_message_board() {
 }
 
 #[test]
+fn the_message_board_takes_the_place_of_an_agents_chat() {
+    let rig = Rig::new();
+    let board = rig.personal("One");
+    let card = rig.add_agent(board, Todo, agent("agent-1", AgentStatus::Running));
+    rig.run(UiCommand::OpenAgentChat(card));
+    edit(&rig, board, PanelEdit::ShowCrew(false));
+    assert_eq!(rig.panel(board).agent_card, Some(card));
+    edit(&rig, board, PanelEdit::ShowCrew(true));
+    let panel = rig.panel(board);
+    assert_eq!((panel.crew_open, panel.agent_card), (true, None));
+}
+
+#[test]
 fn small_things_of_the_panel_are_remembered() {
     let rig = Rig::new();
     let board = rig.personal("One");

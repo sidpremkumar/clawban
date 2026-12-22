@@ -462,7 +462,7 @@ fn crew_row(theme: &Theme, board: &Board, selection: &Selection) -> El {
         count => format!("Message board · {count}"),
     });
     row.is_selected = selection.is_crew;
-    row.build(theme, move |app, tx| app.show_crew(id, tx))
+    row.build(theme, move |app, tx| app.show_message_board(id, tx))
 }
 
 fn mission_row(

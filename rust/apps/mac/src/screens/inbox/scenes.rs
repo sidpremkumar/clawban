@@ -11,7 +11,7 @@ use clawban_engine::command::{
 use clawban_store::settings::ui_state::PanelTab;
 
 use crate::screens::Scene;
-use crate::screens::missions::scenes::cancel_all;
+use crate::screens::missions::scenes::{cancel_all, post_crew};
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -43,6 +43,12 @@ pub const ALL: &[Scene] = &[
             }
         }
         app.inbox_mut().shows_resolved = true;
+    }),
+    ("inbox/posts", |app| {
+        if let Some(board) = open(app, "Trailhead", PanelTab::Inbox) {
+            post_crew(app, board, None);
+        }
+        app.inbox_mut().shows_posts = true;
     }),
     ("inbox/tray", |app| {
         full(app, PanelTab::Chat);

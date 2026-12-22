@@ -126,6 +126,9 @@ pub fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
             return empty::view(app, board, &theme);
         };
         let has_missions = matches!(who, Who::Captain | Who::MissionMate(_));
+        if panel.crew_open && has_missions {
+            return missions::message_board(app, &theme, (view, board), room.width, layer);
+        }
         let over = has_missions.then(|| {
             let mission = subject::mission(view, board, &panel);
             let on = (view, board);

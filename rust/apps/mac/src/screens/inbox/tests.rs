@@ -11,8 +11,9 @@ use rune::Key;
 
 use super::scenes::{self, add, full, item, open};
 use super::tray::bar_height;
-use crate::screens::bridge::tests::{has, tab_reaches_everything};
+use crate::screens::bridge::tests::{has, settle, tab_reaches_everything};
 use crate::screens::captain::subject;
+use crate::screens::missions::scenes::post_crew;
 use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::testing::Rig;
@@ -146,6 +147,23 @@ fn what_is_typed_stays_while_something_else_changes() {
     rig.click(&send);
     let answered = found(&rig, board, "The build is green");
     assert_eq!(answered.resolution.as_deref(), Some("Thanks"));
+}
+
+#[test]
+fn the_inbox_has_the_message_board_as_its_second_page() {
+    let (mut rig, board) = trailhead(PanelTab::Inbox);
+    rig.update(|app, _| post_crew(app, board, None));
+    assert!(has(&rig, "Message board, 4"));
+    rig.click("inbox-posts");
+    assert!(has(&rig, "CI is slow today"));
+    assert!(
+        tab_reaches_everything(&mut rig)
+            .iter()
+            .any(|key| key == "crew-to-trigger")
+    );
+    rig.click("inbox-needs");
+    settle(&mut rig);
+    assert!(!has(&rig, "CI is slow today"));
 }
 
 #[test]

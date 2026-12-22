@@ -96,7 +96,7 @@ fn recipients_are_the_captain_then_open_missions_with_their_own_mate() {
     let all = recipients(&board, &missions);
     let shown: Vec<_> = all
         .iter()
-        .map(|r| (r.label.as_str(), r.thread.as_str()))
+        .map(|r| (r.label.as_str(), r.thread.thread_id.as_str()))
         .collect();
     assert_eq!(
         shown,

@@ -27,5 +27,7 @@ goldens! {
     an_amendment_and_stale_proof => "amendment", "missions/amendment", TALLEST;
     the_closing_checks => "checks", "missions/checks", DOCKED;
     cancelling_a_mission => "cancel", "missions/cancel", DOCKED;
+    the_message_board => "crew", "missions/crew", DOCKED;
+    an_empty_message_board => "crew-empty", "missions/crew-empty", DOCKED;
     approving_without_the_review => "approve-anyway", "missions/approve-anyway", DOCKED;
 }

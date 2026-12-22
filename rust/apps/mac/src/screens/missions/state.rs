@@ -2,13 +2,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use clawban_domain::ids::{MissionId, StageId};
+use clawban_domain::ids::{BoardId, MissionId, StageId};
 use clawban_domain::mission::Mission;
 use clawban_domain::mission::phase::MissionAutonomy;
 use clawban_domain::mission::review::{MissionReview, ReviewLens};
 use clawban_domain::mission::scoping::ScopeLens;
 use rune::TextEdit;
 
+use super::crew::Desk;
 use crate::shell::state::AppState;
 
 /// The popover that is open.
@@ -48,6 +49,8 @@ pub struct Missions {
     lenses: HashMap<MissionId, PickedLens>,
     /// How many amendments waited when the user folded or unfolded them, and which it was.
     amendments: HashMap<MissionId, (usize, bool)>,
+    /// What is typed on each board's message board.
+    pub crew: HashMap<BoardId, Desk>,
     pub peek: Option<Peek>,
     pub ask: Option<Ask>,
 }

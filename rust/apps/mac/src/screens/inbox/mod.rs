@@ -7,6 +7,7 @@ mod goldens;
 mod page;
 mod scenes;
 mod state;
+mod switcher;
 #[cfg(test)]
 mod tests;
 mod tray;
@@ -20,7 +21,7 @@ use rune::{Cx, El, col};
 use self::counts::Items;
 use self::page::Shown;
 use self::state::Inbox;
-use super::{Screen, ScreenStates, captain};
+use super::{Screen, ScreenStates, captain, missions};
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -34,12 +35,24 @@ pub const SCREEN: Screen = Screen {
 fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
     let theme = app.theme();
     let width = captain::panel_width(app);
-    captain::tab(app, |_| {
+    captain::tab(app, |layer| {
         let view = app.view();
         let Some((view, board)) = view.as_ref().and_then(|v| Some((v, app.board(v)?))) else {
             return col();
         };
-        page::view(app, &theme, &shown(view, board), width)
+        let shows_posts = app.inbox().is_some_and(|inbox| inbox.shows_posts);
+        let shown = shown(view, board);
+        let page = if shows_posts {
+            missions::crew::view(app, &theme, (view, board), width, layer)
+        } else {
+            page::view(app, &theme, &shown, width)
+        };
+        col()
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(switcher::view(&theme, &shown, shows_posts))
+            .child(page)
     })
 }
 

@@ -146,7 +146,12 @@ fn change(panel: &mut CaptainPanel, edit: PanelEdit) {
         PanelEdit::FoldMission(folded) => panel.mission_collapsed = folded,
         PanelEdit::Canvas(canvas) => panel.canvas = canvas,
         PanelEdit::ShowCaptain => panel.agent_card = None,
-        PanelEdit::ShowCrew(on) => panel.crew_open = on,
+        PanelEdit::ShowCrew(on) => {
+            panel.crew_open = on;
+            if on {
+                panel.agent_card = None;
+            }
+        }
         PanelEdit::HideBoardCanvas(hidden) => panel.board_canvas_hidden = hidden,
     }
 }
