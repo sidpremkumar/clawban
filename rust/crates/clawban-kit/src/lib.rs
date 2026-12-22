@@ -5,4 +5,5 @@
 
 pub mod board;
 pub mod testing;
+#[cfg(target_os = "macos")]
 pub mod webview;
