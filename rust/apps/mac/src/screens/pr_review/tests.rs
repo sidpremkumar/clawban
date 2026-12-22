@@ -1,8 +1,10 @@
 //! The workspace in the whole app, on the demo's pull requests.
 
 mod chat;
+mod diff_keys;
 mod drafts;
 mod hidden;
+mod lists;
 mod rules;
 
 use std::sync::{Arc, Mutex};

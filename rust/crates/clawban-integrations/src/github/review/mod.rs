@@ -33,7 +33,7 @@ pub struct Person {
 }
 
 /// A pull request in a review queue.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PrSummary {
     pub id: PrId,
     pub title: String,

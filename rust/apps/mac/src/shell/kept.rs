@@ -1,21 +1,28 @@
 //! What was made, kept until something it was made from changes: a theme, or a list that is then not filtered and sorted
 //! again for every redraw.
 
-use std::cell::{Cell, RefCell};
+#[cfg(test)]
+use std::cell::Cell;
+use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
+
+/// How many values were made so far, in all.
+static MADE: AtomicU64 = AtomicU64::new(0);
 
 /// The last value made, and what it was made from.
 pub struct Kept<K, V> {
     last: RefCell<Option<(K, Made<V>)>>,
+    #[cfg(test)]
     count: Cell<u64>,
 }
 
 /// A value that is shared, not copied.
 pub struct Made<V> {
     value: Rc<V>,
-    /// Counts the values made. No two of one [`Kept`] have the same, so it stands for the value where that is a key.
+    /// Stands for the value where that is a key: no two have the same, not even of a [`Kept`] that took another's place.
     pub revision: u64,
 }
 
@@ -29,6 +36,12 @@ impl<T> Same<T> {
     }
 }
 
+impl<T> Clone for Same<T> {
+    fn clone(&self) -> Self {
+        Self(Weak::clone(&self.0))
+    }
+}
+
 impl<T> PartialEq for Same<T> {
     fn eq(&self, other: &Self) -> bool {
         Weak::ptr_eq(&self.0, &other.0)
@@ -39,6 +52,7 @@ impl<K, V> Default for Kept<K, V> {
     fn default() -> Self {
         Self {
             last: RefCell::new(None),
+            #[cfg(test)]
             count: Cell::new(0),
         }
     }
@@ -78,10 +92,11 @@ impl<K: PartialEq, V> Kept<K, V> {
             return made.clone();
         }
         let value = Rc::new(make(&from));
+        #[cfg(test)]
         self.count.set(self.count.get() + 1);
         let made = Made {
             value,
-            revision: self.count.get(),
+            revision: MADE.fetch_add(1, Ordering::Relaxed),
         };
         *self.last.borrow_mut() = Some((from, made.clone()));
         made

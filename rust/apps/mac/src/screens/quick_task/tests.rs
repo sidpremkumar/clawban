@@ -30,7 +30,7 @@ fn open_in(mut rig: Rig) -> Rig {
     rig
 }
 
-fn open() -> Rig {
+pub(super) fn open() -> Rig {
     open_in(Rig::new())
 }
 
@@ -43,7 +43,7 @@ fn cards(rig: &Rig) -> Vec<Card> {
     view.cards_on(rig.board("Trailhead")).cloned().collect()
 }
 
-fn set_prompt(rig: &mut Rig, prompt: &str) {
+pub(super) fn set_prompt(rig: &mut Rig, prompt: &str) {
     rig.update(|app, _| app.new_session_mut().draft.set(prompt));
 }
 

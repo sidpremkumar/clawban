@@ -1,5 +1,7 @@
 //! The queue on the left: buddies, then the pull requests by repo.
 
+use std::rc::Rc;
+
 use clawban_domain::board::review::{ReviewBuddy, ReviewPr};
 use clawban_domain::pr::ids::PrId;
 use clawban_domain::pr::{PrChecks, PrReview, PrState};
@@ -15,13 +17,14 @@ use clawban_kit::ui::{
 };
 use rune::{
     El, Key, KeyEvent, LiveRegion, PointerPress, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx,
-    col, el, row,
+    col, el, memo, row,
 };
 
+use super::listing::{Listing, Of, PullLine, RepoLine};
 use super::parts::{lit, pill, state_of, verdict_pill};
-use super::rules::{self, Group};
+use super::rules::{self, Age};
 use super::sheets::Sheet;
-use super::state::Shown;
+use super::state::{Reviews, Shown};
 use crate::screens::prs::advice;
 use crate::screens::prs::parts::{label_chip, state_mark};
 use crate::screens::settings::reviews::BOTS;
@@ -57,8 +60,7 @@ pub fn view(app: &AppState, theme: &Theme, shown: &Shown, picked: Option<&PrId>)
     let Some(reviews) = app.reviews() else {
         return side;
     };
-    let queue = app.review_queue(shown);
-    let groups = rules::groups(&queue, &shown.config, &reviews.search.text);
+    let listing = app.listed_queue(reviews, shown);
     let error = reviews
         .queues
         .get(&shown.board)
@@ -82,13 +84,13 @@ pub fn view(app: &AppState, theme: &Theme, shown: &Shown, picked: Option<&PrId>)
             )
     });
     let has_buddies = !shown.config.buddies.is_empty();
-    side.child(header(app, theme, shown, queue.len()))
+    side.child(header(app, theme, shown, listing.count))
         .child(view_switch(theme))
         .child(search(theme, &reviews.search))
         .child(rule(theme))
         .children(error)
         .children(has_buddies.then(|| buddies(app, theme, shown)))
-        .child(list(app, theme, shown, (&groups, picked)))
+        .child(list(app, reviews, shown, (&listing, picked)))
 }
 
 fn header(app: &AppState, theme: &Theme, shown: &Shown, count: usize) -> El {
@@ -277,20 +279,37 @@ fn buddies(app: &AppState, theme: &Theme, shown: &Shown) -> El {
 
 fn list(
     app: &AppState,
-    theme: &Theme,
+    reviews: &Reviews,
     shown: &Shown,
-    (groups, picked): (&[Group<'_>], Option<&PrId>),
+    (listing, picked): (&Listing, Option<&PrId>),
 ) -> El {
-    let repos: Vec<String> = groups.iter().map(|group| group.repo.clone()).collect();
-    let mut rows = col().w_full().pb(12.0);
-    for group in groups {
-        let is_folded = shown.config.collapsed_repos.contains(&group.repo);
-        rows = rows.child(repo_header(app, theme, shown, (group, is_folded), &repos));
-        if !is_folded {
-            let entry = |pr: &&PrSummary| entry(app, theme, shown, pr, picked == Some(&pr.id));
-            rows = rows.children(group.prs.iter().map(entry));
+    let look = app.look();
+    let theme = &*look;
+    let (now, settings) = (app.now(), app.settings());
+    let build = |line: El| {
+        #[cfg(test)]
+        reviews.lists.built.set(reviews.lists.built.get() + 1);
+        line
+    };
+    let lines = listing.lines.iter().map(|line| match &line.of {
+        Of::Repo(repo) => {
+            let is_target = reviews.drop_on.as_ref() == Some(&repo.repo);
+            let version = (line.stamp, look.revision, is_target);
+            memo(&line.key, version, || {
+                build(repo_header(theme, repo, is_target, &listing.repos))
+            })
         }
-    }
+        Of::Pull(pull) => {
+            let is_picked = picked == Some(&pull.pr.id);
+            let age = pull.pr.updated_at.map(|at| Age::of(at, now));
+            let version = (line.stamp, look.revision, is_picked, age);
+            memo(&line.key, version, || {
+                let bots = &settings.review.bots;
+                build(entry(theme, pull, is_picked, (bots, now)))
+            })
+        }
+    });
+    let rows = col().w_full().pb(12.0).children(lines);
     let hidden = shown.config.hidden_repos.len();
     let hidden = (hidden > 0).then(|| {
         let words = format!("{}: show again", counted(hidden, "hidden repo"));
@@ -323,12 +342,12 @@ fn on_show(app: &AppState) -> Vec<PrId> {
     let Some((shown, reviews)) = app.review_board().zip(app.reviews()) else {
         return Vec::new();
     };
-    let queue = app.review_queue(&shown);
-    let groups = rules::groups(&queue, &shown.config, &reviews.search.text).into_iter();
-    let open = groups.filter(|group| !shown.config.collapsed_repos.contains(&group.repo));
-    open.flat_map(|group| group.prs)
-        .map(|pr| pr.id.clone())
-        .collect()
+    let listing = app.listed_queue(reviews, &shown);
+    let pulls = listing.lines.iter().filter_map(|line| match &line.of {
+        Of::Pull(pull) => Some(pull.pr.id.clone()),
+        Of::Repo(_) => None,
+    });
+    pulls.collect()
 }
 
 fn keys(app: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -366,22 +385,15 @@ fn keys(app: &mut AppState, event: &KeyEvent, tx: &mut Tx) -> bool {
     true
 }
 
-fn repo_header(
-    app: &AppState,
-    theme: &Theme,
-    shown: &Shown,
-    (group, is_folded): (&Group<'_>, bool),
-    repos: &[String],
-) -> El {
+fn repo_header(theme: &Theme, line: &RepoLine, is_target: bool, repos: &Rc<[String]>) -> El {
     let p = &theme.p;
-    let repo = &group.repo;
-    let count = group.prs.len();
-    let new = group
-        .prs
-        .iter()
-        .filter(|pr| rules::is_updated(&shown.config, pr));
-    let new = new.count();
-    let is_target = app.reviews().and_then(|r| r.drop_on.as_ref()) == Some(repo);
+    let RepoLine {
+        repo,
+        count,
+        new,
+        is_folded,
+    } = line;
+    let (count, new, is_folded) = (*count, *new, *is_folded);
     let mark = if is_folded {
         &icons::CHEVRON_RIGHT
     } else {
@@ -396,7 +408,7 @@ fn repo_header(
         spoken.push_str(&format!(", {new} new"));
     }
     let (folds, menus, target, hides) = (repo.clone(), repo.clone(), repo.clone(), repo.clone());
-    let (hovers, drops, order) = (repo.clone(), repo.clone(), repos.to_vec());
+    let (hovers, drops, order) = (repo.clone(), repo.clone(), Rc::clone(repos));
     let name = repo.clone();
     let title = ring(theme, row())
         .key(format!("review-repo-{repo}"))
@@ -486,7 +498,8 @@ const fn checks_mark(checks: PrChecks) -> Option<(&'static str, &'static str)> {
 }
 
 /// The small facts at the end of a row's second line.
-fn facts(app: &AppState, theme: &Theme, shown: &Shown, pr: &PrSummary, now: Timestamp) -> Vec<El> {
+fn facts(theme: &Theme, line: &PullLine, (bots, now): (&[String], Timestamp)) -> Vec<El> {
+    let pr = &line.pr;
     let p = &theme.p;
     let mono = |text: String, ink| theme.text(text, TypeRole::Mono, ink).shrink_by(0.0);
     let mut out = Vec::new();
@@ -498,7 +511,6 @@ fn facts(app: &AppState, theme: &Theme, shown: &Shown, pr: &PrSummary, now: Time
         };
         out.push(mono(mark.to_owned(), ink).help(help));
     }
-    let bots = &app.settings().review.bots;
     let threads = pr.open_threads_by(bots.iter().map(String::as_str));
     if threads > 0 {
         let mut names: Vec<&str> = bots.iter().map(|bot| bot_name(bot)).collect();
@@ -535,7 +547,7 @@ fn facts(app: &AppState, theme: &Theme, shown: &Shown, pr: &PrSummary, now: Time
         let help = format!("Last updated {}", rules::short_ago(at, now));
         out.push(mono(rules::compact_ago(at, now), p.text_faint).help(help));
     }
-    if rules::has_chat(&shown.config, &pr.id) {
+    if line.has_chat {
         let bubble = glyph(theme, &icons::BUBBLE_FILL, TypeRole::Micro, p.accent);
         out.push(bubble.help("You have a chat about this PR"));
     }
@@ -571,14 +583,15 @@ fn chips(theme: &Theme, pr: &PrSummary) -> Option<El> {
 }
 
 /// The words a screen reader says for a row.
-fn spoken(shown: &Shown, pr: &PrSummary) -> String {
+fn spoken(line: &PullLine) -> String {
+    let pr = &line.pr;
     let mut parts = vec![format!("Pull request #{}", pr.id.number), pr.title.clone()];
     parts.extend(
         pr.author
             .as_ref()
             .map(|author| format!("by {}", author.login)),
     );
-    if rules::is_updated(&shown.config, pr) {
+    if line.is_new {
         parts.push("updated since you last looked".to_owned());
     }
     parts.extend(pr.is_draft.then(|| "draft".to_owned()));
@@ -592,9 +605,10 @@ fn spoken(shown: &Shown, pr: &PrSummary) -> String {
     parts.join(", ")
 }
 
-fn entry(app: &AppState, theme: &Theme, shown: &Shown, pr: &PrSummary, is_picked: bool) -> El {
+fn entry(theme: &Theme, line: &PullLine, is_picked: bool, at: (&[String], Timestamp)) -> El {
     let p = &theme.p;
-    let is_new = rules::is_updated(&shown.config, pr);
+    let PullLine { pr, is_new, .. } = line;
+    let is_new = *is_new;
     let dot = is_new.then(|| {
         el().pt(5.0)
             .child(status_dot(p.accent, 6.0))
@@ -645,13 +659,13 @@ fn entry(app: &AppState, theme: &Theme, shown: &Shown, pr: &PrSummary, is_picked
                 )
                 .children(author)
                 .child(el().grow(1.0).min_w(4.0))
-                .children(facts(app, theme, shown, pr, app.now())),
+                .children(facts(theme, line, at)),
         )
         .children(chips(theme, pr));
     el().w_full().px(6.0).py(1.0).child(
         el().key(row_key(&pr.id))
             .role("option")
-            .label(spoken(shown, pr))
+            .label(spoken(line))
             .checked(is_picked)
             .w_full()
             .radius(radius::MD)

@@ -13,6 +13,7 @@ mod files;
 pub mod github;
 #[cfg(test)]
 mod goldens;
+mod listing;
 mod parts;
 mod queue;
 mod reviewers;

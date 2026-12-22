@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use clawban_domain::agent_runtime::{RexCli, RuntimeKind};
 use clawban_domain::board::workspace::{RexWorkspace, T3Project, T3Workspace};
@@ -15,6 +16,7 @@ use clawban_integrations::t3::skills::Skill;
 use clawban_kit::composer::{Attachment, Draft};
 use rune::TextEdit;
 
+use super::{slash, suggest};
 use crate::shell::route::{About, Route};
 use crate::shell::state::AppState;
 
@@ -87,7 +89,9 @@ pub struct NewSession {
     pub label_name: TextEdit,
     pub shows_labels: bool,
 
-    pub skills: Vec<Skill>,
+    pub skills: Rc<[Skill]>,
+    pub found: slash::Found,
+    pub suggested: suggest::Found,
     /// The row of the skill list the arrows are on.
     pub skill_at: usize,
     /// Where the `/word` starts whose list the user closed.
@@ -124,7 +128,9 @@ impl Default for NewSession {
             labels: None,
             label_name: TextEdit::default(),
             shows_labels: false,
-            skills: Vec::new(),
+            skills: Rc::default(),
+            found: slash::Found::default(),
+            suggested: suggest::Found::default(),
             skill_at: 0,
             closed_slash: None,
             hidden: HashSet::new(),

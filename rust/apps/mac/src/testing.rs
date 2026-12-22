@@ -161,6 +161,14 @@ impl Rig {
         board(self.app().engine().unwrap(), name)
     }
 
+    /// Draws everything again ten times, as while something else moves.
+    pub fn redraw(&mut self) {
+        for _ in 0..10 {
+            self.rt.invalidate();
+            self.rt.frame(1.0 / 60.0);
+        }
+    }
+
     pub fn frames(&mut self) {
         for _ in 0..3 {
             self.rt.frame(1.0 / 60.0);

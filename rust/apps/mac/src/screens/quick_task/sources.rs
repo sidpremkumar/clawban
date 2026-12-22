@@ -241,7 +241,7 @@ impl AppState {
 
     fn read_skills(&mut self, tx: &mut Tx) {
         if self.is_demo() {
-            self.new_session_mut().skills = demo_skills();
+            self.new_session_mut().skills = demo_skills().into();
             return;
         }
         let Some((new, engine)) = self.new_session().zip(self.engine().cloned()) else {
@@ -257,7 +257,7 @@ impl AppState {
             let new = app.new_session_mut();
             // Another project or runtime was picked in the meantime.
             if new.runtime == runtime && new.folder().map(PathBuf::from) == asked {
-                new.skills = skills;
+                new.skills = skills.into();
                 new.skill_at = 0;
             }
         };
