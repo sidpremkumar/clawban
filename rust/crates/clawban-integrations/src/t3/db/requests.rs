@@ -3,6 +3,8 @@
 use clawban_domain::ids::{ThreadId, TranscriptItemId};
 
 use super::{Database, DbError, text};
+use crate::rex::redact::Redactor;
+use crate::t3::json::masked;
 use crate::t3::requests::PendingRequest;
 
 const WAITING: &str = include_str!("sql/waiting_requests.sql");
@@ -17,15 +19,19 @@ pub(in crate::t3) struct RequestRow {
 }
 
 impl Database {
-    /// The thread's open requests, oldest first.
-    pub fn waiting_requests(&self, id: &ThreadId) -> Result<Vec<PendingRequest>, DbError> {
+    /// The thread's open requests, oldest first, without the secrets `redactor` knows.
+    pub fn waiting_requests(
+        &self,
+        id: &ThreadId,
+        redactor: &Redactor,
+    ) -> Result<Vec<PendingRequest>, DbError> {
         let rows = self.read(|reader| {
             reader.rows(WAITING, [id.as_str()], |row| {
                 Some(RequestRow {
                     id: TranscriptItemId::new(text(row, 0)?),
                     kind: text(row, 1).unwrap_or_default(),
                     status: text(row, 2).unwrap_or_default(),
-                    payload: text(row, 3).unwrap_or_default(),
+                    payload: masked(&text(row, 3).unwrap_or_default(), redactor),
                 })
             })
         })?;

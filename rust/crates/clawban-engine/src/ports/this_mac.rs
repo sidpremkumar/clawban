@@ -129,7 +129,7 @@ impl ThisMac {
         }));
 
         let mut runtimes = RuntimeRegistry::default();
-        runtimes.register(Arc::new(T3Runtime::new(t3.clone())));
+        runtimes.register(Arc::new(T3Runtime::new(t3.clone(), parts.redactor.clone())));
         runtimes.register(rex.clone());
         Self {
             t3,

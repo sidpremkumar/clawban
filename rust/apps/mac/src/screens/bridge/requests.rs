@@ -168,11 +168,11 @@ impl AppState {
     }
 
     pub fn read_requests(&mut self, thread: ThreadId, tx: &mut Tx) {
-        let Some(engine) = self.engine().cloned() else {
+        let Some(lookups) = self.lookups() else {
             return;
         };
         let asked = thread.clone();
-        let read = move || engine.ports().lookups.requests(&asked);
+        let read = move || lookups.requests(&asked);
         let done = move |app: &mut Self, read: Result<Vec<PendingRequest>, DbError>, _: &mut Tx| {
             app.got_requests(&thread, read.map_err(|why| why.to_string()));
         };

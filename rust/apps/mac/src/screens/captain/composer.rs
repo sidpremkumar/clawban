@@ -23,10 +23,6 @@ use crate::shell::state::AppState;
 const CHROME: f32 = 130.0;
 
 /// How tall the inbox over the box may get in a panel this tall, so that all of it fits.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the inbox tray docks here in S19's next part")
-)]
 pub fn tray_height(panel: f32, has_form: bool) -> f32 {
     if has_form {
         (panel - CHROME).max(0.0) * 0.3

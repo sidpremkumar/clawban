@@ -9,8 +9,7 @@ use clawban_engine::ports::Lookups;
 use clawban_integrations::git::Git;
 use clawban_integrations::process::SystemRunner;
 use clawban_integrations::t3::models::{
-    self, Choice, Model, ModelOption, ModelSelection, OptionKind, OptionSelection, OptionValue,
-    Provider, ThreadRole,
+    self, ModelSelection, OptionSelection, OptionValue, Provider, ThreadRole,
 };
 use clawban_integrations::t3::skills::{Skill, SkillKind, SkillSource};
 use clawban_store::settings::local_repos::NotARepo;
@@ -43,63 +42,19 @@ fn read_t3(from: &dyn Lookups) -> FromT3 {
     }
 }
 
-fn level(id: &str, label: &str, is_default: bool) -> Choice {
-    Choice {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        description: None,
-        is_default,
-    }
-}
-
-fn demo_model(slug: &str, name: &str, levels: Vec<Choice>) -> Model {
-    Model {
-        slug: slug.to_owned(),
-        name: name.to_owned(),
-        aliases: Vec::new(),
-        hidden: false,
-        options: vec![ModelOption {
-            id: "effort".to_owned(),
-            label: "Reasoning".to_owned(),
-            role: None,
-            kind: OptionKind::Select(levels),
-            current: None,
-            prompt_only: Vec::new(),
-        }],
-    }
-}
-
 /// What the demo offers, as T3 isn't read there.
-pub fn demo() -> FromT3 {
+fn demo(providers: Vec<Provider>) -> FromT3 {
     let project = |id: &str, title: &str| T3Project {
         id: id.into(),
         title: title.to_owned(),
         workspace_root: format!("/demo/{id}"),
     };
-    let opus = vec![
-        level("low", "Low", false),
-        level("medium", "Medium", true),
-        level("high", "High", false),
-        level("max", "Max", false),
-    ];
-    let sonnet = vec![
-        level("low", "Low", false),
-        level("medium", "Medium", false),
-        level("high", "High", true),
-    ];
     FromT3 {
         projects: Projects::Found(vec![
             project("trailhead", "trailhead"),
             project("trailhead-api", "trailhead-api"),
         ]),
-        providers: vec![Provider {
-            id: "claudeAgent".to_owned(),
-            name: "Claude".to_owned(),
-            models: vec![
-                demo_model("claude-opus-5-5", "Claude Opus 5.5", opus),
-                demo_model("claude-sonnet-5-5", "Claude Sonnet 5.5", sonnet),
-            ],
-        }],
+        providers,
     }
 }
 
@@ -210,15 +165,15 @@ impl AppState {
         new.scene = self.new_session_mut().scene.take();
         *self.new_session_mut() = new;
         self.read_skills(tx);
-        let Some(engine) = self.engine().cloned() else {
+        let Some(lookups) = self.lookups() else {
             return;
         };
         let is_demo = self.is_demo();
         let read = move || {
             if is_demo {
-                demo()
+                demo(lookups.t3_models())
             } else {
-                read_t3(&*engine.ports().lookups)
+                read_t3(&*lookups)
             }
         };
         let board = self.session_board();
