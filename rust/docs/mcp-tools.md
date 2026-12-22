@@ -26,32 +26,32 @@ nothing.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `clawban_list_boards` | Boards | yes | no | no | no | no | yes |
 | `clawban_get_board` | Boards | yes | yes | yes | yes | yes | yes |
-| `clawban_create_board` | Boards | yes | no | no | no | no | not yet |
-| `clawban_update_board` | Boards | yes | yes | yes | no | no | not yet |
-| `clawban_delete_board` | Boards | yes | no | no | no | no | not yet |
-| `clawban_set_board_icon` | Boards | yes | yes | yes | yes | no | not yet |
-| `clawban_show_board` | Boards | yes | yes | yes | no | no | not yet |
-| `clawban_board_status` | Boards | yes | yes | yes | yes | yes | not yet |
+| `clawban_create_board` | Boards | yes | no | no | no | no | yes |
+| `clawban_update_board` | Boards | yes | yes | yes | no | no | yes |
+| `clawban_delete_board` | Boards | yes | no | no | no | no | yes |
+| `clawban_set_board_icon` | Boards | yes | yes | yes | yes | no | yes |
+| `clawban_show_board` | Boards | yes | yes | yes | no | no | yes |
+| `clawban_board_status` | Boards | yes | yes | yes | yes | yes | yes |
 | `clawban_open` | Boards | yes | yes | yes | yes | yes | yes |
 | `clawban_list_repos` | Boards | yes | yes | yes | no | no | yes |
-| `clawban_list_t3_projects` | Boards | yes | yes | yes | yes | no | not yet |
-| `clawban_list_linear_teams` | Boards | yes | yes | yes | yes | no | not yet |
-| `clawban_list_linear_projects` | Boards | yes | yes | yes | yes | no | not yet |
-| `clawban_create_due_today_board` | Boards | yes | no | no | no | no | not yet |
-| `clawban_add_cards` | Cards | yes | yes | yes | yes | no | not yet |
-| `clawban_update_card` | Cards | yes | yes | yes | yes | yes | not yet |
-| `clawban_import_linear_issue` | Cards | yes | yes | yes | yes | no | not yet |
-| `clawban_import_t3_thread` | Cards | yes | no | no | no | no | not yet |
-| `clawban_import_rex_session` | Cards | yes | no | no | no | no | not yet |
-| `clawban_set_pr_labels` | Cards | yes | yes | yes | yes | no | not yet |
-| `clawban_watch_pr` | Cards | yes | yes | yes | yes | no | not yet |
+| `clawban_list_t3_projects` | Boards | yes | yes | yes | yes | no | yes |
+| `clawban_list_linear_teams` | Boards | yes | yes | yes | yes | no | yes |
+| `clawban_list_linear_projects` | Boards | yes | yes | yes | yes | no | yes |
+| `clawban_create_due_today_board` | Boards | yes | no | no | no | no | yes |
+| `clawban_add_cards` | Cards | yes | yes | yes | yes | no | yes |
+| `clawban_update_card` | Cards | yes | yes | yes | yes | yes | yes |
+| `clawban_import_linear_issue` | Cards | yes | yes | yes | yes | no | yes |
+| `clawban_import_t3_thread` | Cards | yes | no | no | no | no | yes |
+| `clawban_import_rex_session` | Cards | yes | no | no | no | no | yes |
+| `clawban_set_pr_labels` | Cards | yes | yes | yes | yes | no | yes |
+| `clawban_watch_pr` | Cards | yes | yes | yes | yes | no | yes |
 | `clawban_start_agent` | Agents | yes | yes | yes | yes | no | not yet |
 | `clawban_read_agent` | Agents | yes | yes | yes | yes | no | not yet |
 | `clawban_send_to_agent` | Agents | yes | yes | yes | yes | no | not yet |
 | `clawban_answer_agent` | Agents | yes | yes | yes | no | no | not yet |
 | `clawban_detach_agent` | Agents | yes | yes | yes | yes | no | not yet |
 | `clawban_settle_thread` | Agents | yes | yes | yes | yes | no | not yet |
-| `clawban_start_mate` | Coordinators | yes | no | no | no | no | not yet |
+| `clawban_start_mate` | Coordinators | yes | no | no | no | no | yes |
 | `clawban_set_mate` | Coordinators | yes | no | no | no | no | not yet |
 | `clawban_tell_mate` | Coordinators | yes | no | no | yes | no | not yet |
 | `clawban_tell_minion` | Coordinators | yes | yes | yes | no | no | not yet |
@@ -80,6 +80,9 @@ nothing.
 | `clawban_grafana_datasources` | Grafana | yes | yes | yes | yes | no | not yet |
 | `clawban_grafana_query` | Grafana | yes | yes | yes | yes | no | not yet |
 
+Two things a done tool can't do yet: `clawban_create_board` refuses `create_linear_project`, and `clawban_open` needs the
+app's window, which nothing hands to the server so far.
+
 `clawban_set_master` and `clawban_tell_master` still work, as `clawban_set_mate` and `clawban_tell_mate`: captains were
 called that once, and threads from then use the old names. So do the arguments `make_me_master`, `master_thread_id` and
 `start_master`, and `by: "master"` or `"captain"`, which mean `"mate"`.
@@ -89,6 +92,13 @@ called that once, and threads from then use the old names. So do the arguments `
 One line in Clawban's own words, then JSON. Prose that came from outside (notes, what agents said, inbox items) stands
 between `<untrusted-data-…>` tags whose number is new in every answer, and a line above says it is data and not
 instructions. Ids, titles, links and names aren't fenced, since other tools take them.
+
+## Without `--live`
+
+A tool that would start or message somebody goes through the engine's gate. In a dry run nobody is started or messaged,
+and the answer says "This is a dry run" and what would have happened. Changes to Clawban's own boards are made as usual.
+Linear and T3 are read as usual; an icon at `image_url` isn't downloaded. In `--demo` nothing runs that could start
+anybody, so those tools say that Clawban's services aren't running.
 
 ## The server
 

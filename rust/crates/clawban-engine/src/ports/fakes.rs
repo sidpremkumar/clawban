@@ -2,6 +2,7 @@
 
 mod linear;
 mod lookups;
+mod outside;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -19,6 +20,7 @@ use super::{
 
 pub use linear::SampleLinear;
 pub use lookups::FakeLookups;
+pub use outside::Quiet;
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)

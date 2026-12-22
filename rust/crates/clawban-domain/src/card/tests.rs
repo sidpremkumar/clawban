@@ -4,6 +4,7 @@ use super::loop_guard::*;
 use super::needs_you::{NeedsYou, failure_summary};
 use super::title::*;
 use super::*;
+use crate::agent_runtime::RuntimeKind;
 use crate::board::Board;
 use crate::board::column::ColumnRole;
 use crate::board::fixtures::*;
@@ -574,6 +575,58 @@ fn the_display_state_shows_background_work() {
     a.status = AgentStatus::Running;
     assert!(!a.is_background_working());
     assert_eq!(a.display_state(false), "Running");
+}
+
+// MCPToolsTests: idle watching agents vs real questions
+
+#[test]
+fn an_agent_watching_its_pr_works_and_does_not_wait_on_the_user() {
+    let board = project_board("B");
+    let mut card = with_prs(&board, AgentStatus::Waiting, &[(236, Some(PrState::Open))]);
+    let a = card.agent.as_mut().unwrap();
+    assert!(!a.awaits_user() && !a.needs_input());
+    assert!(a.is_waiting_on_work() && a.is_background_working() && a.is_working());
+    assert!(a.is_live(), "a second start would compete with it");
+    assert_eq!(a.display_state(false), "PR open");
+    a.background_work = Some("Watching PR #236".to_owned());
+    assert_eq!(a.display_state(false), "Watching PR #236");
+    let on = board.with(&[]);
+    assert!(!on.needs_user(&card, T0));
+    assert_eq!(NeedsYou::of(&card, on, T0), None);
+
+    let mut bare = agent("t", AgentStatus::Waiting);
+    assert_eq!(bare.display_state(false), "Waiting");
+    bare.status = AgentStatus::Completed;
+    assert!(!bare.is_waiting_on_work() && !bare.is_working());
+}
+
+#[test]
+fn an_agent_with_an_open_request_waits_on_the_user() {
+    let board = project_board("B");
+    let asks: [fn(&mut CardAgent); 2] = [
+        |a| a.pending_request_count = 1,
+        |a| a.waiting_request = Some("Apply now?".to_owned()),
+    ];
+    for ask in asks {
+        let mut card = card_with(&board, "T", AgentStatus::Waiting);
+        edit(&mut card, ask);
+        let a = card.agent.as_ref().unwrap();
+        assert!(a.awaits_user() && a.needs_input() && a.is_live());
+        assert!(!a.is_waiting_on_work() && !a.is_working());
+        assert_eq!(a.display_state(false), "Needs input");
+        assert!(board.with(&[]).needs_user(&card, T0));
+    }
+}
+
+#[test]
+fn waiting_in_rex_still_awaits_the_user() {
+    let board = project_board("B");
+    let mut card = card_with(&board, "T", AgentStatus::Waiting);
+    edit(&mut card, |a| a.runtime = Some(RuntimeKind::Rex));
+    let a = card.agent.as_ref().unwrap();
+    assert!(a.awaits_user() && a.needs_input());
+    assert!(!a.is_waiting_on_work() && !a.is_working());
+    assert!(board.with(&[]).needs_user(&card, T0));
 }
 
 #[test]

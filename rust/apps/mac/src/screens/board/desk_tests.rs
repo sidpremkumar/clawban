@@ -32,20 +32,21 @@ use clawban_kit::ui::DryRunNotice;
 
 use super::menus::Pick;
 use crate::shell::command::Command;
+use crate::shell::route::Route;
 use crate::shell::state::{AppState, Phase};
 use crate::startup::{Place, PortsFor};
 use crate::testing::{Rig, app_at};
 
 /// T3 doesn't answer, and every pull request has a title.
 #[derive(Clone)]
-struct Nowhere {
+pub struct Nowhere {
     /// Why GitHub says nothing.
     pause: Option<GhError>,
     github: Arc<Client>,
 }
 
 impl Nowhere {
-    fn new(pause: Option<GhError>) -> Self {
+    pub fn new(pause: Option<GhError>) -> Self {
         let no_gh = FakeRunner::always(Err(ProcessError::NotInstalled(Tool::Gh)));
         let github = Arc::new(Client::new(Arc::new(no_gh), Arc::new(SystemClock)));
         Self { pause, github }
@@ -212,6 +213,11 @@ fn triage_hears_what_the_user_looks_at() {
     rig.run(Command::OpenCard(card));
     let card = Some(card);
     assert_eq!(told(&rig), OnShow { board, card });
+    rig.run(Command::ToggleShippingYard);
+    assert_eq!(rig.app().main_route(), Some(Route::Yard));
+    let yard = OnShow { board, card: None };
+    assert_eq!(rig.app().on_show(), yard, "its captain is at work there");
+    rig.run(Command::ToggleShippingYard);
     rig.run(Command::ToggleBridge);
     assert_eq!(told(&rig), OnShow::default(), "the Bridge lies over it");
 }

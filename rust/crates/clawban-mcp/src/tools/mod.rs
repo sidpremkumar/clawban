@@ -1,13 +1,27 @@
 //! The tools. Each has typed arguments and a typed answer, and reads and changes boards only through the engine.
 
+mod args;
 mod boards;
+mod cards;
+mod config;
+mod crew;
+mod due_today;
+mod icon;
+mod import;
 mod lookup;
+mod outside;
+mod page;
+mod refusal;
 mod show;
+mod status;
+mod watch;
 mod window;
 
 use std::sync::Arc;
 
 use clawban_domain::chat::fence::Fence;
+use clawban_domain::ids::ThreadId;
+use clawban_engine::command::CommandError;
 use clawban_engine::engine::Engine;
 use clawban_engine::query::View;
 use serde::Serialize;
@@ -19,6 +33,7 @@ use crate::authz::{Denied, Guard};
 use crate::fencing;
 use crate::wiring::Wiring;
 use lookup::LookupError;
+use refusal::Refusal;
 
 /// Why a tool did nothing. The agent reads it, so it says what to do instead.
 #[derive(Debug, thiserror::Error)]
@@ -39,6 +54,10 @@ pub(crate) enum ToolError {
     #[error(transparent)]
     Lookup(#[from] LookupError),
     #[error(transparent)]
+    Refused(#[from] Refusal),
+    #[error(transparent)]
+    Command(#[from] CommandError),
+    #[error(transparent)]
     NoRandomness(#[from] NoRandomness),
     #[error("Couldn't write the answer: {0}")]
     Answer(serde_json::Error),
@@ -51,6 +70,8 @@ pub(crate) struct Ask<'a> {
     /// The boards when the call came in.
     pub view: Arc<View>,
     pub guard: Guard<'a>,
+    /// The T3 thread the call says it is from.
+    pub thread: Option<&'a ThreadId>,
 }
 
 /// What a tool says.
@@ -133,24 +154,24 @@ macro_rules! tools {
 tools! {
     "list_boards" => boards::ListBoards,
     "get_board" => boards::GetBoard,
-    "list_linear_teams",
-    "list_linear_projects",
-    "list_t3_projects",
+    "list_linear_teams" => outside::ListLinearTeams,
+    "list_linear_projects" => outside::ListLinearProjects,
+    "list_t3_projects" => outside::ListT3Projects,
     "list_repos" => boards::ListRepos,
-    "create_board",
-    "update_board",
-    "start_mate",
-    "add_cards",
-    "import_linear_issue",
-    "import_t3_thread",
-    "import_rex_session",
-    "update_card",
+    "create_board" => config::CreateBoard,
+    "update_board" => config::UpdateBoard,
+    "start_mate" => crew::StartMate,
+    "add_cards" => cards::AddCards,
+    "import_linear_issue" => import::ImportLinearIssue,
+    "import_t3_thread" => import::ImportT3Thread,
+    "import_rex_session" => import::ImportRexSession,
+    "update_card" => cards::UpdateCard,
     "start_agent",
-    "board_status",
-    "show_board",
+    "board_status" => status::BoardStatus,
+    "show_board" => page::ShowBoard,
     "set_mate",
     "open" => window::Open,
-    "create_due_today_board",
+    "create_due_today_board" => due_today::CreateDueToday,
     "notify_user",
     "tell_mate",
     "inbox",
@@ -159,7 +180,7 @@ tools! {
     "post_to_board",
     "ask_board_mate",
     "tell_mission_mate",
-    "watch_pr",
+    "watch_pr" => watch::WatchPr,
     "start_mission",
     "mission_ask",
     "update_mission",
@@ -167,9 +188,9 @@ tools! {
     "stage_proof",
     "review_plan",
     "check_result",
-    "delete_board",
-    "set_board_icon",
-    "set_pr_labels",
+    "delete_board" => config::DeleteBoard,
+    "set_board_icon" => icon::SetBoardIcon,
+    "set_pr_labels" => config::SetPrLabels,
     "canvas_publish",
     "sketch",
     "canvas_get",

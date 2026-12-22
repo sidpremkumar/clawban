@@ -6,7 +6,7 @@
 //!
 //! Every request needs a token, a loopback `Host`, and no `Origin`, so no web page can use it.
 
-mod config;
+pub(crate) mod config;
 pub mod http;
 #[cfg(test)]
 mod tests;
@@ -130,9 +130,11 @@ impl Server {
         clock: Arc<dyn Clock>,
     ) -> Result<Self, ServeError> {
         let (listener, port) = listen(&profile).map_err(ServeError::Listen)?;
+        let token = MainToken::random()?;
+        router.secrets().register(token.expose());
         let shared = Arc::new(Shared {
             router,
-            token: MainToken::random()?,
+            token,
             profile,
             limits,
             clock,
@@ -189,6 +191,8 @@ impl Server {
         let all = self.shared.lock();
         let is_busy = |all: &mut Connections| !all.open.is_empty();
         drop(self.shared.ended.wait_timeout_while(all, GRACE, is_busy));
+        let shared = &self.shared;
+        shared.router.secrets().unregister(shared.token.expose());
     }
 }
 
