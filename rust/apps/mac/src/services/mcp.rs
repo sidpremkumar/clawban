@@ -119,7 +119,7 @@ impl Audit for Denials {
         let entry = Entry::new("auth_deny")
             .role(who.role())
             // It is the caller's word, and can be anything.
-            .tool(self.redactor.redact(&denial.tool))
+            .tool(&self.redactor.redact(&denial.tool))
             .reason(denial.reason.as_str());
         // A pane without a token is the caller's word too.
         let block = denial.caller.block.as_ref();

@@ -81,8 +81,8 @@ impl Entry {
 
     /// The Clawban tool an agent called.
     #[must_use]
-    pub fn tool(mut self, tool: impl Into<String>) -> Self {
-        self.tool = Some(tool.into());
+    pub fn tool(mut self, tool: &str) -> Self {
+        self.tool = Some(cut(tool));
         self
     }
 
@@ -177,6 +177,22 @@ mod tests {
             line,
             "links aren't followed"
         );
+    }
+
+    #[test]
+    fn what_a_caller_can_put_in_an_entry_is_cut() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = AuditLog::file_in(folder.path());
+        let log = AuditLog::new(&file, Arc::new(TestClock::new()));
+        let long = "é".repeat(100_000);
+        let block = RexBlockId::from(long.as_str());
+        let entry = Entry::new("auth_deny").tool(&long).reason(&long);
+        log.record(entry.caller(None, Some(&block)));
+        let text = fs::read_to_string(&file).unwrap();
+        let line: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for field in ["tool", "reason", "block_id"] {
+            assert_eq!(line[field], "é".repeat(LONGEST_TEXT), "{field}");
+        }
     }
 
     #[test]
