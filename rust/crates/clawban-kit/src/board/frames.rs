@@ -152,7 +152,7 @@ mod tests {
             title: "".into(),
             height: 90.0,
         };
-        Stack::new(&vec![card; count])
+        Stack::new(vec![card; count].into())
     }
 
     fn frames(ids: &[&str]) -> BoardFrames {

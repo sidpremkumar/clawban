@@ -30,6 +30,7 @@ pub struct Button {
     disabled: bool,
     busy: bool,
     help: Option<String>,
+    shortcut: Option<&'static str>,
     key: Option<String>,
     press: Option<Wire>,
 }
@@ -45,6 +46,7 @@ impl Button {
             disabled: false,
             busy: false,
             help: None,
+            shortcut: None,
             key: None,
             press: None,
         }
@@ -107,6 +109,12 @@ impl Button {
         self
     }
 
+    /// The keys that do the same, written after the label.
+    pub fn shortcut(mut self, keys: &'static str) -> Self {
+        self.shortcut = Some(keys);
+        self
+    }
+
     pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = Some(key.into());
         self
@@ -147,7 +155,12 @@ impl Button {
                 .px(if tier == Tier::Primary { 10.0 } else { 9.0 })
                 .py(4.5)
                 .min_h(theme.t.control_height())
-                .child(theme.styled_ink(self.label, style, look.ink).max_lines(1)),
+                .child(theme.styled_ink(self.label, style, look.ink).max_lines(1))
+                .children(self.shortcut.map(|keys| {
+                    let keys =
+                        theme.styled_ink(keys.to_owned(), theme.t.font(TypeRole::Micro), look.ink);
+                    keys.opacity(0.78).a11y_hidden()
+                })),
         };
         if let Some(key) = self.key {
             button = button.key(key);

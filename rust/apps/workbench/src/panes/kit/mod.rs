@@ -1,6 +1,7 @@
 //! The design kit's gallery: every component of `clawban-kit`, in any theme.
 
 mod board;
+mod chat;
 mod primitives;
 mod states;
 #[cfg(test)]
@@ -17,6 +18,7 @@ use rune_kit::Kit;
 
 use crate::pane::{Pane, Scene, Workbench};
 use board::BoardDemo;
+use chat::ChatDemo;
 use primitives::Primitives;
 
 pub const PANE: Pane = Pane {
@@ -69,6 +71,9 @@ const SCENES: &[Scene] = &[
         show(w, Page::Board, Look::CLASSIC);
         gallery(w).board.pose_flight();
     }),
+    ("kit/chat", |w| show(w, Page::Chat, Look::CLASSIC)),
+    ("kit/chat-iris", |w| show(w, Page::Chat, Look::IRIS)),
+    ("kit/chat-light", |w| show(w, Page::Chat, Look::LIGHT)),
     ("kit/states", |w| show(w, Page::States, Look::CLASSIC)),
     ("kit/states-iris", |w| show(w, Page::States, Look::IRIS)),
 ];
@@ -77,13 +82,15 @@ const SCENES: &[Scene] = &[
 enum Page {
     Primitives,
     Board,
+    Chat,
     States,
 }
 
 impl Page {
-    const ALL: [(Self, &'static str); 3] = [
+    const ALL: [(Self, &'static str); 4] = [
         (Self::Primitives, "Primitives"),
         (Self::Board, "Board"),
+        (Self::Chat, "Chat"),
         (Self::States, "States"),
     ];
 }
@@ -131,6 +138,7 @@ struct Gallery {
     theme: Rc<Theme>,
     primitives: Primitives,
     board: BoardDemo,
+    chat: ChatDemo,
 }
 
 impl Default for Gallery {
@@ -141,6 +149,7 @@ impl Default for Gallery {
             theme: Look::CLASSIC.build(),
             primitives: Primitives::default(),
             board: BoardDemo::default(),
+            chat: ChatDemo::default(),
         }
     }
 }
@@ -173,12 +182,15 @@ fn gallery(w: &mut Workbench) -> &mut Gallery {
         .expect("the gallery was just put there")
 }
 
-/// Moves on what is timed: the claw's cards.
+/// Moves on what is timed: the claw's cards, and "Copied".
 pub fn poll(w: &mut Workbench, now: f64, tx: &mut Tx) -> bool {
-    let board = &mut gallery(w).board.state;
-    let changed = board.poll(now);
+    let gallery = gallery(w);
+    let (board, chat) = (&mut gallery.board.state, &mut gallery.chat.state);
+    let moved = board.poll(now);
+    let faded = chat.poll(now);
     board.arm(tx);
-    changed
+    chat.arm(tx);
+    moved || faded
 }
 
 fn view(w: &Workbench, cx: &mut Cx<Workbench>, _: &Kit) -> El {
@@ -190,6 +202,7 @@ fn view(w: &Workbench, cx: &mut Cx<Workbench>, _: &Kit) -> El {
     let page = match state.page {
         Page::Primitives => primitives::view(theme, &state.primitives, &mut layer),
         Page::Board => board::view(&state.theme, &state.board, cx, &mut layer),
+        Page::Chat => chat::view(theme, &state.chat),
         Page::States => states::view(theme),
     };
     let body = col()
