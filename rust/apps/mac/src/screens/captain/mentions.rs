@@ -4,7 +4,6 @@
 use std::cell::Cell;
 use std::ops::Range;
 use std::rc::Rc;
-use std::sync::{Arc, Weak};
 
 use clawban_domain::board::BoardContext;
 use clawban_domain::ids::{BoardId, ThreadId};
@@ -20,7 +19,7 @@ use rune::{El, ScrollSpec, Tx, col, el, icon, memo, row};
 use super::chat::Chat;
 use super::chats::{Chats, FIELD, region};
 use super::subject::Subject;
-use crate::shell::kept::{Kept, Made};
+use crate::shell::kept::{Kept, Made, Same};
 use crate::shell::state::AppState;
 
 /// Cards an "@" lists, and how many of anything else.
@@ -80,32 +79,15 @@ struct Asked {
     of: Source,
 }
 
+#[derive(PartialEq)]
 enum Source {
     Skills(Option<Rc<[Skill]>>),
     Named {
-        /// The boards and cards as they were. Kept alive by the engine only, for as long as they are the newest. The
-        /// time isn't here: which missions are open doesn't depend on it.
-        view: Weak<View>,
+        /// The boards and cards as they were. The time isn't here: which missions are open doesn't depend on it.
+        view: Same<View>,
         board: BoardId,
         pulls: Option<Rc<[PrDetails]>>,
     },
-}
-
-impl PartialEq for Source {
-    fn eq(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Skills(one), Self::Skills(other)) => one == other,
-            (
-                Self::Named { view, board, pulls },
-                Self::Named {
-                    view: other_view,
-                    board: other_board,
-                    pulls: other_pulls,
-                },
-            ) => Weak::ptr_eq(view, other_view) && board == other_board && pulls == other_pulls,
-            _ => false,
-        }
-    }
 }
 
 /// The query at the caret, as [`super::chat::Picker::follow`] takes it.
@@ -150,7 +132,7 @@ pub fn matches(app: &AppState, chats: &Chats, board: BoardId, chat: &Chat) -> Op
             named(&view, board, token.query, pulls, app.seen())
         };
         let of = Source::Named {
-            view: Arc::downgrade(&view),
+            view: Same::of(&view),
             board,
             pulls: pulls.clone(),
         };

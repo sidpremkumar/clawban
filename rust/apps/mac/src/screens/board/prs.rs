@@ -3,7 +3,7 @@
 #[cfg(test)]
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use clawban_domain::card::Card;
 use clawban_domain::ids::{BoardId, CardId};
@@ -26,7 +26,7 @@ use super::state::Popover;
 use crate::screens::prs::github::Trouble;
 use crate::screens::prs::parts::Row;
 use crate::screens::prs::{advice, menu, parts};
-use crate::shell::kept::{Kept, Made};
+use crate::shell::kept::{Kept, Made, Same};
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -53,21 +53,13 @@ pub struct Lists {
 }
 
 /// What a board's pull requests are put together from.
+#[derive(PartialEq)]
 struct Sources {
-    /// The boards and cards as they were. Kept alive by the engine only, for as long as they are the newest. The time
-    /// isn't here: nothing in the list depends on it.
-    view: Weak<View>,
+    /// The boards and cards as they were. The time isn't here: nothing in the list depends on it.
+    view: Same<View>,
     board: BoardId,
     /// As GitHub last told of them.
     read: Option<Rc<[PrDetails]>>,
-}
-
-impl PartialEq for Sources {
-    fn eq(&self, other: &Self) -> bool {
-        Weak::ptr_eq(&self.view, &other.view)
-            && self.board == other.board
-            && self.read == other.read
-    }
 }
 
 /// All of a board's pull requests, and what its button says of them.
@@ -112,7 +104,7 @@ impl Lists {
     /// The pull requests of a board of `view`. They are only put together again when the cards or GitHub changed.
     pub fn listed(&self, app: &AppState, view: &Arc<View>, board: BoardId) -> Made<Listed> {
         let from = Sources {
-            view: Arc::downgrade(view),
+            view: Same::of(view),
             board,
             read: app.agents().map(|agents| Rc::clone(&agents.pulls)),
         };
