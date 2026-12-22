@@ -204,8 +204,9 @@ the mates of its open missions too, and reopening the board brings them back.
 
 A proposed mission is turned down with **Not now** on its proposal card. Once
 planning has started (Plan, Approve, Build or Checks), **Cancel mission…** is in
-the context menu of the mission's tab and in the "…" menu at the end of its
-header. It asks first, in a small sheet:
+the context menu of the mission's tab (docked panel) or row (Shipping Yard), and
+in the "…" menu at the end of its header (the docked panel's mission header and
+the Shipping Yard workbench's). It asks first, in a small sheet:
 
 - What cancelling does: the mission closes and its tab goes away, its cards stay
   on the board without a mission, and its mate is told to stop.
@@ -223,7 +224,10 @@ cancelling is the user's act, so the rule that a mate can't detach a frozen
 stage card without an amendment doesn't apply. The mission's mate (or the
 board's captain, for a mission without one) gets `Missions.cancelledMessage`,
 which names the kept cards whose agent is still running so it can tell you.
-The board filter is cleared and the Board tab is selected. Cancelling is only
+The board filter is cleared and, if the chat showed the mission, the Board tab
+is selected. A mission mirrored to a Linear milestone stops pulling: issues in
+its milestone no longer join it, while the push still takes the released cards
+out of the milestone. Cancelling is only
 in the app: no MCP tool cancels a mission, and a cancelled mission can't be
 reopened.
 
