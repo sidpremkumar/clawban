@@ -9,6 +9,8 @@ use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use clawban_domain::mission::model::is_branch_name;
+
 pub use tree::RepoTree;
 
 use crate::process::{Invocation, Output, ProcessError, ProcessRunner, Tool};
@@ -162,18 +164,10 @@ fn refusal(output: &Output) -> GitError {
     })
 }
 
-/// Whether `name` is a branch name Clawban passes on. Stricter than git: plain ASCII, so a name can't be read as an
-/// option, a path or a range.
+/// Whether `name` is a branch name Clawban passes on: the domain's rule. Stricter than git: plain ASCII, so a name can't
+/// be read as an option, a path or a range.
 pub fn is_valid_ref(name: &str) -> bool {
-    let allowed = |b: u8| b.is_ascii_alphanumeric() || b"._/-".contains(&b);
-    name.len() <= 120
-        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
-        && name.bytes().all(allowed)
-        && !name.contains("..")
-        && !name.ends_with('.')
-        && name
-            .split('/')
-            .all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+    is_branch_name(name)
 }
 
 #[cfg(test)]
