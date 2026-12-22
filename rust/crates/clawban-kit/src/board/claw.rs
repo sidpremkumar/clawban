@@ -3,9 +3,10 @@
 
 use std::sync::LazyLock;
 
-use rune::{Beat, Color, Easing, El, Live, Sequence, Shape, Spring, el};
+use rune::{Beat, Color, Easing, El, Live, LoopSpec, Sequence, Shape, Spring, el};
 
 use super::dent;
+use crate::effects::CALM;
 use crate::theme::{Theme, ThemeColor};
 
 /// The mark's lines are laid out in a box this size, y down.
@@ -111,7 +112,7 @@ pub fn agent_claw(color: ThemeColor, size: f32, working: bool) -> El {
     let arms = SIDES.iter().zip(GRABS.iter()).map(|(side, beats)| {
         let arm = arm(size, *side, ink);
         if working {
-            arm.sequence(Sequence::new(beats).repeating())
+            arm.looping(LoopSpec::sequence(Sequence::new(beats).repeating()).fps(CALM))
         } else {
             arm
         }

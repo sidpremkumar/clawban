@@ -1,23 +1,23 @@
 //! Moving things: the spinner, the comet round a working card, the pulse, the sweeping bands and the spark.
 //!
-//! Rune's renderer plays these loops itself, so a board full of working cards rebuilds no views. What may move for hours
-//! does so at [`CALM`] frames a second. Where someone asked
-//! for less motion they hold still, except the spinner and the bands, which would read as stuck.
+//! Rune's renderer plays these loops itself, so a board full of working cards rebuilds no views. Whatever moves until
+//! something else ends it does so at [`CALM`] frames a second. Where someone asked for less motion they hold still, except
+//! the spinner and the bands, which would read as stuck.
 
 mod spark;
 
 use std::f32::consts::{FRAC_PI_2, TAU};
-use std::sync::LazyLock;
 
-use rune::{Beat, Color, Easing, El, LineCap, LoopSpec, Sequence, Shape, el};
+use rune::{Color, Easing, El, LineCap, LoopSpec, Shadow, ShadowBeat, ShadowSequence, Shape, el};
 
 use crate::theme::{Theme, ThemeColor};
 
 pub use spark::{Line, SPARK_SECONDS, done_spark, spark_line, spark_scale};
 
-/// How often a second what moves for minutes on end is drawn: agents work for hours, and at a display's own 120 one small
-/// spinner takes a fifth of a processor core. Nobody sees the difference on something this small.
-const CALM: f32 = 30.0;
+/// How often a second what moves without an end is drawn: agents work for hours, and at a display's own 120 one small
+/// spinner takes a fifth of a processor core. Nobody sees the difference on something this small. One loop without it is
+/// enough to have the whole window drawn at the display's rate.
+pub(crate) const CALM: f32 = 30.0;
 
 /// A small turning arc: work is going on.
 pub fn spinner(color: Color, size: f32, line: f32) -> El {
@@ -60,27 +60,31 @@ pub fn running_border(color: ThemeColor, radius: f32, face: El) -> El {
     el().child(light)
 }
 
-/// A dot that pulses outwards.
+/// A dot that pulses outwards. The ring is a shadow: Rune draws a scale that loops at the display's own rate, whatever
+/// pace it is given.
 pub fn pulse_dot(color: ThemeColor, size: f32) -> El {
-    static RING: LazyLock<Vec<Beat>> = LazyLock::new(|| {
-        vec![
-            Beat::new(0.0).opacity(0.8),
-            Beat::new(1.2)
-                .opacity(0.0)
-                .scale(2.4)
-                .easing(Easing::EASE_OUT),
-        ]
-    });
-    let circle = |fill: Color| el().size(size, size).radius(size / 2.0).fill(fill);
+    const RING: &[ShadowBeat] = &[
+        ShadowBeat::new(0.0).alpha(0.8),
+        ShadowBeat::new(1.2)
+            .spread(4.2)
+            .alpha(0.0)
+            .easing(Easing::EASE_OUT),
+    ];
+    let ring = Shadow {
+        x: 0.0,
+        y: 0.0,
+        blur: 0.0,
+        spread: 0.0,
+        color: color.faded(0.35),
+        inset: false,
+    };
     el().size(size, size)
         .shrink_by(0.0)
         .a11y_hidden()
-        .child(
-            circle(color.faded(0.35))
-                .absolute(0.0, 0.0)
-                .looping(LoopSpec::sequence(Sequence::new(&RING).repeating()).fps(CALM)),
-        )
-        .child(circle(color.color()).absolute(0.0, 0.0))
+        .radius(size / 2.0)
+        .fill(color.color())
+        .box_shadow(ring)
+        .looping(LoopSpec::shadow(ShadowSequence::new(RING).repeating()).fps(CALM))
 }
 
 /// A band of `color` sweeping across something `width` points wide.
@@ -110,7 +114,8 @@ impl Band {
             .looping(
                 LoopSpec::slide(self.seconds, [-band, 0.0], [width, 0.0])
                     .easing(Easing::LINEAR)
-                    .essential(true),
+                    .essential(true)
+                    .fps(CALM),
             )
             .a11y_hidden()
             .hover_passes_below()
@@ -152,29 +157,38 @@ mod tests {
     use rune::{Cx, Env, Runtime};
 
     use super::*;
+    use crate::board::agent_claw;
     use crate::theme::Palette;
+    use crate::tokens::Tokens;
 
     /// What moves while an agent works or waits must not have the window drawn at the display's own rate.
     #[test]
     fn what_moves_for_hours_is_drawn_calmly() {
         type Effect = fn(Palette) -> El;
-        let all: [Effect; 3] = [
+        let all: [Effect; 6] = [
             |p| spinner(p.text.color(), 10.0, 1.5),
             |p| running_border(p.working(), 8.0, el().size(80.0, 40.0).fill(p.card.color())),
             |p| pulse_dot(p.amber, 6.0),
+            |p| loading_bar(p.blue, 80.0),
+            |p| {
+                shimmer(
+                    &Theme::new(p, Tokens::MAC),
+                    80.0,
+                    8.0,
+                    el().size(80.0, 40.0),
+                )
+            },
+            |p| agent_claw(p.working(), 12.0, true),
         ];
         let view = |effect: &Effect, _: &mut Cx<Effect>| el().child(effect(Palette::CLASSIC));
         for (n, effect) in all.into_iter().enumerate() {
             let mut rt = Runtime::new(effect, view, (200.0, 100.0), Env::new(true, 1.0));
-            let pauses = (0..24).map(|_| {
-                rt.frame(1.0 / 240.0);
-                rt.next_wake()
-            });
-            let longest = pauses.max().flatten();
-            assert!(
-                longest > Some(Duration::from_millis(25)),
-                "{n}: {longest:?}"
-            );
+            for _ in 0..6 {
+                rt.frame(0.5);
+            }
+            // What has no pace asks for each next frame.
+            assert!((0..12).all(|_| !rt.frame(1.0 / 240.0)), "{n}");
+            assert!(rt.next_wake() > Some(Duration::from_millis(25)), "{n}");
         }
     }
 }

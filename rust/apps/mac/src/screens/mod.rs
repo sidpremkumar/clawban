@@ -10,6 +10,8 @@ pub mod diagnostics;
 pub mod import;
 pub mod inbox;
 pub mod missions;
+#[cfg(test)]
+mod pace_tests;
 pub mod pr_review;
 pub mod prs;
 pub mod quick_task;
