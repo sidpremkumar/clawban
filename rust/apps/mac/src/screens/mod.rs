@@ -48,6 +48,9 @@ pub struct Screen {
     pub on_command: fn(&mut AppState, &Command, &mut Tx) -> bool,
     /// As a panel beside the board it draws its whole bar, with the title and the close button.
     pub draws_own_bar: bool,
+    /// Runs after a wake that was asked for with `tx.wake_at`, with the time on `tx.clock()`: moves on what the screen times
+    /// itself, and says whether anything changed.
+    pub poll: fn(&mut AppState, f64, &mut Tx) -> bool,
     /// More states worth a snapshot.
     pub scenes: &'static [Scene],
 }
@@ -68,6 +71,7 @@ impl Screen {
             on_change: |_, _, _| {},
             on_command: |_, _, _| false,
             draws_own_bar: false,
+            poll: |_, _, _| false,
             scenes: &[],
         }
     }

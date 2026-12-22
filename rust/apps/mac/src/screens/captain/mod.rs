@@ -48,6 +48,14 @@ pub const SCREEN: Screen = Screen {
     init: |states: &mut ScreenStates| states.insert(Chats::default()),
     on_change: AppState::chats_changed,
     draws_own_bar: true,
+    poll: |app: &mut AppState, now, tx| {
+        let Some(chats) = app.screens.get_mut::<Chats>() else {
+            return false;
+        };
+        let is_changed = chats.state.poll(now);
+        chats.state.arm(tx);
+        is_changed
+    },
     scenes: scenes::ALL,
     ..Screen::new(Route::Captain, ("captain", "The captain's chat"), view)
 };

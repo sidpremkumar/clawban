@@ -29,6 +29,7 @@ use clawban_domain::card::title::followed_title;
 use clawban_domain::coordinator::report::CardEvent;
 use clawban_domain::ids::{BoardId, CardId, InboxItemId, RexBlockId, ThreadId};
 use clawban_domain::time::{Span, Timestamp};
+use clawban_integrations::github::GhError;
 use clawban_integrations::rex::telemetry::RexEvent;
 use clawban_integrations::t3::db::runs::{RunSignature, needs_refresh};
 use clawban_store::seed::Seed;
@@ -39,7 +40,7 @@ use crate::automation::settle::Attempts;
 use crate::automation::{guard, moves};
 use crate::command::{CardCommand, CardField, Command};
 use crate::engine::Engine;
-use crate::events::Errand;
+use crate::events::{Change, Errand};
 use crate::notify::{Herald, Tools};
 use crate::outbound::{Attempt, Outbound};
 use crate::outbox::Mail;
@@ -51,21 +52,24 @@ use start::Starts;
 /// How many agents are looked at together.
 const CHUNK: usize = 8;
 
-/// Whether a runtime answered the last time.
+/// Whether something outside answered the last time, and `E`, why not.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub enum Reach {
+pub enum Reach<E = String> {
     #[default]
     NotAsked,
     Answers,
-    /// Its own words.
-    Silent(String),
+    /// For a runtime, in its own words.
+    Silent(E),
 }
 
-/// How it goes with the runtimes.
+/// How it goes with the runtimes and GitHub.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Health {
     pub t3: Reach,
     pub rex: Reach,
+    /// Silent while nothing can be read at all: `gh` is missing or signed out, or the rate limit is used up. One read
+    /// that failed is tried again and not told here.
+    pub github: Reach<GhError>,
 }
 
 /// Whether the board that came to the front is being refreshed.
@@ -332,17 +336,31 @@ impl Monitor {
     }
 
     fn note_reach(&self, agents: &[CardAgent], seen: &[Result<Sighting, RuntimeError>]) {
-        let health = self.health.lock();
-        let mut health = health.unwrap_or_else(PoisonError::into_inner);
-        for (agent, seen) in agents.iter().zip(seen) {
-            let reach = match agent.effective_runtime() {
-                RuntimeKind::T3 => &mut health.t3,
-                RuntimeKind::Rex => &mut health.rex,
-            };
-            *reach = match seen {
-                Ok(_) => Reach::Answers,
-                Err(why) => Reach::Silent(why.to_string()),
-            };
+        self.note_health(|health| {
+            for (agent, seen) in agents.iter().zip(seen) {
+                let reach = match agent.effective_runtime() {
+                    RuntimeKind::T3 => &mut health.t3,
+                    RuntimeKind::Rex => &mut health.rex,
+                };
+                *reach = match seen {
+                    Ok(_) => Reach::Answers,
+                    Err(why) => Reach::Silent(why.to_string()),
+                };
+            }
+        });
+    }
+
+    /// Changes the health, and says so if it is another one now.
+    fn note_health(&self, change: impl FnOnce(&mut Health)) {
+        let is_news = {
+            let health = self.health.lock();
+            let mut health = health.unwrap_or_else(PoisonError::into_inner);
+            let before = health.clone();
+            change(&mut health);
+            *health != before
+        };
+        if is_news {
+            self.engine.announce(Change::HealthChanged);
         }
     }
 

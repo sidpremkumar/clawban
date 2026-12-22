@@ -236,7 +236,7 @@ fn menu_items_open_their_screens() {
 #[test]
 fn what_no_screen_answers_yet_says_so() {
     let mut rig = Rig::new();
-    choose(&mut rig, "New Card");
+    rig.run(Command::SyncLinear);
     assert!(rig.says("This build can't do that yet"));
 }
 
