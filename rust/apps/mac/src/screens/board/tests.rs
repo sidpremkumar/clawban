@@ -9,9 +9,12 @@ use clawban_domain::time::Span;
 use clawban_engine::command::{CardCommand, CardDraft};
 use clawban_engine::notify::OnShow;
 use clawban_kit::board::{DragState, NextPress};
+use clawban_kit::theme::{Appearance, Palette, Theme, ThemeDefinition};
+use clawban_kit::tokens::Tokens;
 use clawban_kit::ui::DryRunNotice;
 use rune::{Key, Mods, WindowEvent};
 
+use super::columns::{Filter, role_color};
 use super::events;
 use super::menus::{self, Pick};
 use super::state::Popover;
@@ -488,6 +491,25 @@ fn nothing_is_on_show_once_another_app_is_in_front() {
 }
 
 #[test]
+fn the_minutes_rest_in_a_hidden_window_and_are_made_up_for_once() {
+    let (mut rig, _) = trailhead();
+    let is_due_in = |rig: &mut Rig, seconds: f64| {
+        let mut is_due = false;
+        rig.update(|app, tx| is_due = app.poll_board(tx.clock() + seconds, tx));
+        is_due
+    };
+    assert!(is_due_in(&mut rig, 61.0));
+    rig.update(|app, tx| app.show_window(false, tx));
+    for _ in 0..60 * 60 {
+        rig.rt.frame(1.0);
+    }
+    assert!(!is_due_in(&mut rig, 0.0));
+    rig.update(|app, tx| app.show_window(true, tx));
+    assert!(!is_due_in(&mut rig, 59.0), "showing did what was due");
+    assert!(is_due_in(&mut rig, 61.0), "and the minutes go on");
+}
+
+#[test]
 fn a_screen_that_times_nothing_costs_nothing() {
     let mut rig = Rig::new();
     rig.run(Command::ToggleBridge);
@@ -601,4 +623,37 @@ fn a_card_a_notification_is_about_has_a_ring() {
     rig.update(|app, tx| app.land(&tap, tx));
     assert_eq!(rig.app().selected, Some(board));
     is_pointed_at(&mut rig, card);
+}
+
+#[test]
+fn another_board_starts_without_the_search() {
+    let (mut rig, board) = trailhead();
+    let other = rig.board("Chores");
+    let narrowed = Filter {
+        search: "foo".to_owned(),
+        show_done: true,
+    };
+    let set = narrowed.clone();
+    rig.update(move |app, _| app.board_screen_mut().unwrap().set_filter(board, &set));
+    let filter = |board| rig.app().board_screen().unwrap().filter(board);
+    assert_eq!(filter(board), narrowed);
+    assert_eq!(filter(other), Filter::default());
+}
+
+/// Amber, orange and red mean "you're needed".
+#[test]
+fn no_kind_of_column_is_amber_or_red_by_itself() {
+    let themes = ThemeDefinition::built_in().into_iter();
+    let palettes = themes.flat_map(|theme| Appearance::ALL.map(|side| theme.palette(side)));
+    for palette in palettes.chain([Palette::CLASSIC]) {
+        let theme = Theme::new(palette, Tokens::MAC);
+        for role in ColumnRole::ALL {
+            let color = role_color(role, &theme);
+            let name = &theme.p.name;
+            assert!(
+                ![theme.p.amber, theme.p.red].contains(&color),
+                "{role:?} in {name}"
+            );
+        }
+    }
 }

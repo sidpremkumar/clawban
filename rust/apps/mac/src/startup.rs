@@ -19,11 +19,15 @@ use clawban_store::lock::{LockError, LockedRoot};
 use clawban_store::paths::{DataRoot, RootError};
 use clawban_store::secrets::{SecretError, SecretFile};
 use clawban_store::seed::Seed;
+use clawban_store::settings::prefs::PrefsExporter;
 use clawban_store::store::{OpenError, Store};
+use clawban_store::takeover::{self, Takeover, TakeoverError};
 use clawban_store::workspace::Origin;
 
 use crate::platform::notify::MacNotifier;
+use crate::platform::preferences::SwiftPreferences;
 use crate::ports;
+use crate::profile::Profile;
 use crate::screens::canvases::render::OffScreen;
 use crate::services::{self, Running};
 
@@ -48,6 +52,13 @@ pub enum StartupError {
     Services(#[from] StartServicesError),
     #[error(transparent)]
     Demo(#[from] DemoError),
+    /// The Swift app has the folder this one is to take over.
+    #[error("the earlier Clawban is still open. Quit it, then try again")]
+    SwiftAppRuns,
+    #[error(transparent)]
+    Takeover(#[from] TakeoverError),
+    #[error("can't tell where the app is: {0}")]
+    Bridge(#[source] std::io::Error),
 }
 
 /// Why nothing was imported.
@@ -64,6 +75,7 @@ pub enum ImportRefused {
 /// Where the boards are and how they are opened.
 #[derive(Clone)]
 pub struct Place {
+    pub profile: Profile,
     pub root: DataRoot,
     pub live: bool,
     /// What the engine is given to reach the outside with.
@@ -71,6 +83,21 @@ pub struct Place {
     pub clock: Arc<dyn Clock>,
     /// The installed Clawban, which may be watching the agents on boards imported from it.
     pub shipped: Arc<dyn ShippedApp>,
+    /// Where the Swift app's preferences come from. Only a release asks, once.
+    pub preferences: Arc<dyn PrefsExporter + Send + Sync>,
+}
+
+/// For the installed app itself: it holds the folder's lock, so no other copy runs on these boards.
+struct NoOther;
+
+impl ShippedApp for NoOther {
+    fn holds_its_lock(&self) -> bool {
+        false
+    }
+
+    fn is_running(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone)]
@@ -89,6 +116,10 @@ pub struct Session {
     pub notifier: Option<Arc<MacNotifier>>,
     /// Why the app isn't live although it was asked to be.
     pub not_live: Option<String>,
+    /// What the Swift app's boards became, when they were taken over just now.
+    pub took_over: Option<Takeover>,
+    /// The Swift app's data as it was before, if this app ever took it over.
+    pub backup: Option<PathBuf>,
 }
 
 impl Session {
@@ -106,33 +137,53 @@ impl Session {
 pub enum Found {
     /// No boards yet. The lock keeps other copies out until there are.
     Nothing(LockedRoot),
+    /// The Swift app's, which wait to be taken over.
+    Swift(LockedRoot),
     Boards(Box<Session>),
 }
 
 impl Place {
+    /// The installed app's, in the folder the Swift app used. Nothing moves it elsewhere.
+    pub fn release(home: &Path) -> Result<Self, RootError> {
+        Ok(Self {
+            profile: Profile::Release,
+            root: DataRoot::of_the_shipped_app(home)?,
+            live: true,
+            ports: PortsFor::ThisMac,
+            clock: Arc::new(SystemClock),
+            shipped: Arc::new(NoOther),
+            preferences: preferences(),
+        })
+    }
+
+    /// A dev build's.
     pub fn real(
         home_override: Option<PathBuf>,
         home: &Path,
         live: bool,
     ) -> Result<Self, RootError> {
         Ok(Self {
+            profile: Profile::Dev,
             root: DataRoot::for_dev(home_override, home)?,
             live,
             ports: PortsFor::ThisMac,
             clock: Arc::new(SystemClock),
             shipped: shipped(home),
+            preferences: preferences(),
         })
     }
 
     pub fn demo(folder: &Path) -> Result<Self, RootError> {
         let fakes = Fakes::at(demo::NOW);
         Ok(Self {
+            profile: Profile::Dev,
             // macOS keeps temporary folders behind a link.
             root: DataRoot::new(folder.canonicalize()?.join("Clawban"))?,
             live: false,
             clock: fakes.clock.clone(),
             ports: PortsFor::Demo(Box::new(fakes)),
             shipped: shipped(folder),
+            preferences: preferences(),
         })
     }
 
@@ -146,8 +197,15 @@ impl Place {
 
     /// Takes the folder and opens the boards in it, if there are any.
     pub fn open(&self) -> Result<Found, StartupError> {
-        let locked = LockedRoot::acquire(self.root.clone())?;
-        if self.root.workspace().exists() {
+        let is_due = self.profile == Profile::Release && takeover::is_due(&self.root);
+        let locked = match LockedRoot::acquire(self.root.clone()) {
+            // Only the Swift app opens a folder without a workspace and leaves it like that.
+            Err(LockError::Held { .. }) if is_due => return Err(StartupError::SwiftAppRuns),
+            locked => locked?,
+        };
+        if is_due {
+            Ok(Found::Swift(locked))
+        } else if self.root.workspace().exists() {
             Ok(Found::Boards(Box::new(self.start(locked)?)))
         } else if self.is_demo() {
             demo::fill(&locked)?;
@@ -155,6 +213,15 @@ impl Place {
         } else {
             Ok(Found::Nothing(locked))
         }
+    }
+
+    /// Backs up the Swift app's data, imports it and opens it. What fails leaves that data as it was.
+    pub fn take_over(&self, locked: LockedRoot) -> Result<Session, StartupError> {
+        let seeds = [random()?, random()?];
+        let done = takeover::run(&locked, self.preferences.as_ref(), self.now(), seeds)?;
+        let mut session = self.start(locked)?;
+        session.took_over = Some(done);
+        Ok(session)
     }
 
     /// Opens the store, empty when there is none, with an engine and its services on it.
@@ -182,10 +249,11 @@ impl Place {
             },
             (PortsFor::ThisMac, notifier) => ports::real(
                 &self.root,
+                &self.profile.mcp(&self.root).map_err(StartupError::Bridge)?,
                 notifier.clone().unwrap_or_default(),
                 permit.as_ref(),
                 Arc::clone(&self.shipped),
-                Seed::random().map_err(StartError::from)?,
+                random()?,
             )?,
         };
         let engine = if self.is_demo() {
@@ -197,10 +265,10 @@ impl Place {
             notifier.asks(engine.clone());
         }
         let live = permit.is_some();
-        let (services, not_live) = match services::start(&engine, Config { live }) {
+        let (services, not_live) = match services::start(&engine, Config { live }, self.profile) {
             // The installed app was opened in this very moment.
             Err(StartServicesError::Refused(why)) => {
-                let services = services::start(&engine, Config { live: false })?;
+                let services = services::start(&engine, Config { live: false }, self.profile)?;
                 (services, Some(why.to_string()))
             }
             started => (started?, not_live),
@@ -210,6 +278,8 @@ impl Place {
             services: Some(services),
             notifier,
             not_live,
+            took_over: None,
+            backup: takeover::backup(&self.root),
         })
     }
 
@@ -229,6 +299,14 @@ impl Place {
         import_v1::import(locked, store, self.now(), seed, Origin::ImportedFromReal)?;
         Ok(())
     }
+}
+
+fn random() -> Result<Seed, StartupError> {
+    Ok(Seed::random().map_err(StartError::from)?)
+}
+
+fn preferences() -> Arc<dyn PrefsExporter + Send + Sync> {
+    Arc::new(SwiftPreferences(Arc::new(SystemRunner::new())))
 }
 
 fn shipped(home: &Path) -> Arc<dyn ShippedApp> {

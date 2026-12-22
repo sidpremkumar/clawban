@@ -6,6 +6,7 @@ use clawban_domain::ids::BoardId;
 use super::*;
 use crate::linear::dates::UTC;
 use crate::linear::fixtures::{at, detail, linear_board, link, now, personal_board};
+use crate::linear::model::Parent;
 
 fn placing(column: Option<ColumnId>) -> Placing {
     Placing {
@@ -317,4 +318,16 @@ fn a_saved_card_without_an_import_still_decodes() {
     card = referenced(&card, &detail(), false, now()).unwrap();
     let read: Card = serde_json::from_str(&serde_json::to_string(&card).unwrap()).unwrap();
     assert_eq!(read.linear_issue().unwrap().identifier, "ENG-42");
+}
+
+#[test]
+fn an_imported_sub_issue_names_its_parent() {
+    let board = personal_board("P");
+    let mut issue = detail();
+    assert_eq!(import(&issue, &board).unwrap().parent_identifier, None);
+    issue.parent = Some(Parent {
+        identifier: "ENG-1".to_owned(),
+    });
+    let card = import(&issue, &board).unwrap();
+    assert_eq!(card.parent_identifier.as_deref(), Some("ENG-1"));
 }

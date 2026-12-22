@@ -131,6 +131,7 @@ fn place_of(key: &str) -> Option<At> {
         "rexCustomArgs.agy" | "rexCustomArgs.claude" | "rexCustomArgs.codex" => {
             Page(Rex, "arguments-cli")
         }
+        "clawban.dockBadgeEnabled" => Page(Notifications, "dock-badge"),
         "clawban.remindWaitingThreads" => Page(Notifications, "remind-waiting"),
         "clawban.remindAfterHours" => Page(Notifications, "remind-after"),
         "ClawbanBetaUpdates" => Page(System, "beta-updates"),
@@ -184,7 +185,7 @@ fn every_preference_is_changed_here_or_known_to_be_changed_elsewhere() {
     let rows: Vec<Vec<&str>> = rows
         .map(|row| row.split('|').map(str::trim).collect())
         .collect();
-    assert_eq!(rows.len(), 56, "one row for each key");
+    assert_eq!(rows.len(), 57, "one row for each key");
     let pages = all_pages();
     let mut missing = Vec::new();
     let keys = rows
@@ -316,6 +317,17 @@ fn what_is_typed_is_saved_after_a_pause_and_when_the_window_closes() {
     rig.click("close-sheet");
     assert!(rig.app().sheet.is_none());
     assert_eq!(settings(&rig).captain.instructions, "Be brief. Ask first.");
+}
+
+#[test]
+fn what_was_just_typed_is_saved_by_quitting() {
+    let mut rig = Rig::new();
+    show_category(&mut rig, Category::Captain);
+    rig.update(|_, tx| tx.focus("captain-instructions", false));
+    type_in(&mut rig, "Be brief.");
+    assert_eq!(settings(&rig).captain.instructions, "");
+    rig.rt.update(crate::app::quit);
+    assert_eq!(settings(&rig).captain.instructions, "Be brief.");
 }
 
 #[test]

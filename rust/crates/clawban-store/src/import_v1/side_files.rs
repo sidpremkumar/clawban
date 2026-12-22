@@ -41,10 +41,15 @@ pub fn count(from: &Path) -> SideFiles {
 
 /// Copies the files beside the Swift app's store into `root`.
 pub fn copy(from: &Path, root: &DataRoot) -> Result<SideFiles, WriteError> {
+    copy_to(from, root.path())
+}
+
+/// The same into any folder that is there.
+pub(crate) fn copy_to(from: &Path, to: &Path) -> Result<SideFiles, WriteError> {
     visit(from, &mut |file, relative| {
-        let target = root.path().join(relative);
+        let target = to.join(relative);
         // Each folder on the way is checked, so a link in the new folder can't lead the copy somewhere else.
-        let mut folder = root.path().to_owned();
+        let mut folder = to.to_owned();
         for part in relative.parent().into_iter().flat_map(Path::components) {
             folder.push(part);
             atomic::create_inner_dir(&folder)?;

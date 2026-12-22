@@ -10,7 +10,7 @@ use clawban_domain::mission::phase::MissionAutonomy;
 use clawban_domain::mission::plan::MissionStage;
 
 use super::*;
-use crate::command::CardCommand;
+use crate::command::{BoardCommand, CardCommand};
 use crate::crew::finished::Farewell;
 use crate::monitor::fakes::Watch;
 use crate::outbound::Outbound;
@@ -237,6 +237,45 @@ fn a_failed_handover_is_told_once_and_tried_again_after_a_while() {
     crew.open_tab();
     crew.work();
     assert!(crew.now().live_mate().is_some());
+}
+
+/// Something the desk remembers stays while its mission is there, and goes with the mission.
+#[track_caller]
+fn goes_with_the_mission(crew: &Crew, known: impl Fn(&Desk) -> usize) {
+    let count = || {
+        crew.errands.tidy();
+        known(&crew.errands.desk())
+    };
+    assert_eq!(count(), 1, "its mission is there");
+    crew.run(BoardCommand::Delete(crew.board));
+    assert_eq!(count(), 0, "its mission is gone");
+}
+
+/// A mission that couldn't get a mate.
+fn without_a_mate() -> Crew {
+    let crew = Crew::new();
+    crew.hands.fail(refusal());
+    crew.happens(start_planning());
+    crew.work();
+    crew
+}
+
+#[test]
+fn how_starting_a_mate_went_goes_with_its_mission() {
+    goes_with_the_mission(&without_a_mate(), |desk| desk.mates.len());
+}
+
+#[test]
+fn that_a_missing_mate_was_told_goes_with_its_mission() {
+    goes_with_the_mission(&without_a_mate(), |desk| desk.told.len());
+}
+
+#[test]
+fn a_message_a_dry_run_holds_goes_with_its_mission() {
+    let crew = Crew::dry();
+    built(&crew);
+    crew.poll();
+    goes_with_the_mission(&crew, |desk| desk.under_way.len());
 }
 
 #[test]
@@ -542,4 +581,8 @@ fn a_dry_run_lets_a_mate_go_on_paper_once() {
     crew.farewell.check();
     assert_eq!(crew.tools.out.entries().len(), 1);
     assert!(crew.now().live_mate().is_some());
+    assert_eq!(crew.farewell.held(), 1);
+    crew.run(BoardCommand::Delete(crew.board));
+    crew.farewell.check();
+    assert_eq!(crew.farewell.held(), 0, "its mission is gone");
 }

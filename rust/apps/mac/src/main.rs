@@ -7,6 +7,7 @@ mod args;
 mod identity;
 mod platform;
 mod ports;
+mod profile;
 mod repeat;
 mod screens;
 mod services;

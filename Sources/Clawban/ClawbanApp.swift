@@ -8,6 +8,7 @@ struct ClawbanApp: App {
     @State private var agents: AgentMonitor
     @State private var api: LocalAPIServer
     @State private var dueToday: DueTodayAutomation
+    @State private var dockBadge: DockBadge
     @State private var themes = ThemeStore.shared
     @AppStorage(RuntimeRegistry.rexEnabledKey) private var rexEnabled = false
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -92,6 +93,8 @@ struct ClawbanApp: App {
         _agents = State(initialValue: agents)
         let dueToday = DueTodayAutomation(store: store, linear: linear)
         _dueToday = State(initialValue: dueToday)
+        let dockBadge = DockBadge(store: store)
+        _dockBadge = State(initialValue: dockBadge)
         let router = ToolRouter(store: store, linear: linear, agents: agents)
         router.dueToday = dueToday
         let api: LocalAPIServer
@@ -114,11 +117,12 @@ struct ClawbanApp: App {
         // Settings → Diagnostics → "Log performance timings" (off by default).
         if !Self.isTesting { PerfTimings.configure(enabled: UserDefaults.standard.bool(forKey: PerfTimings.enabledKey) || CommandLine.arguments.contains("-perf-timings")) }
         // Start at launch even if the main window isn't shown (e.g. launched in the background by the MCP bridge).
-        AppDelegate.onLaunch = { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
+        AppDelegate.onLaunch = { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday, dockBadge: dockBadge) }
         // On the delegate rather than the main window's view, so quitting with the window closed (menu bar only)
         // still saves. Not under unit tests: the test host must never write the store on its way out.
         if !Self.isTesting {
             AppDelegate.onTerminate = {
+                dockBadge.stop(clearBadge: true)
                 store.saveNow()
                 agents.flushOutboxSync()
                 agents.stopRexEventStream()
@@ -130,8 +134,12 @@ struct ClawbanApp: App {
     private static var servicesStarted = false
 
     /// Sync, agent polling and the local MCP API. Safe to call more than once.
-    static func startServices(linear: LinearSync, agents: AgentMonitor, api: LocalAPIServer, dueToday: DueTodayAutomation) {
-        if !isTesting { ThemeStore.shared.start() }
+    static func startServices(linear: LinearSync, agents: AgentMonitor, api: LocalAPIServer,
+                              dueToday: DueTodayAutomation, dockBadge: DockBadge) {
+        if !isTesting {
+            ThemeStore.shared.start()
+            dockBadge.start()
+        }
         if isDemo && ProcessInfo.processInfo.arguments.contains("-demo-mcp") {
             if !servicesStarted {
                 servicesStarted = true
@@ -161,7 +169,7 @@ struct ClawbanApp: App {
                 .frame(minWidth: 900, minHeight: 560)
                 .preferredColorScheme(themes.colorScheme)
                 .tint(themes.palette.accent)
-                .task { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday) }
+                .task { Self.startServices(linear: linear, agents: agents, api: api, dueToday: dueToday, dockBadge: dockBadge) }
         }
         .handlesExternalEvents(matching: [DeepLink.scheme])
         .defaultSize(width: 1280, height: 800)

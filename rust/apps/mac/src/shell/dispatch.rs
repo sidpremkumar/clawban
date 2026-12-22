@@ -31,6 +31,7 @@ use crate::update::Updates;
 impl AppState {
     /// Does what the user asked, wherever they asked it.
     pub fn run(&mut self, command: Command, tx: &mut Tx) {
+        self.save_card_text(tx);
         self.act(command, tx);
         self.settle(tx);
     }
@@ -47,6 +48,7 @@ impl AppState {
                 self.open_sheet(Route::Settings, about);
             }
             Command::Diagnostics => self.over = Over::Diagnostics,
+            Command::ShowBackup => self.show_backup(tx),
             Command::GettingStarted => self.open_sheet(Route::Tour, About::Nothing),
             Command::Quit => tx.quit(),
             Command::Zoom(step) => self.zoom(step),
@@ -573,7 +575,7 @@ impl AppState {
             Dialog::CompleteBoard { board, reopen } => {
                 self.change(BoardCommand::SetCompleted(board, !reopen), tx);
             }
-            Dialog::NotLive(_) => {}
+            Dialog::NotLive(_) | Dialog::TookOver(_) => {}
         }
         self.settle(tx);
     }
