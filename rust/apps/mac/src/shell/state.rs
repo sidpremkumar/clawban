@@ -51,6 +51,8 @@ pub enum Phase {
         /// Why the last import didn't work.
         refused: Option<String>,
     },
+    /// The Swift app's boards are here, and are being taken over as soon as there is somebody to do it.
+    TakingOver(Option<clawban_store::lock::LockedRoot>),
     Importing,
     Failed(StartupError),
     Ready(Box<Session>),
@@ -178,6 +180,9 @@ impl AppState {
         };
         if let Some(why) = session.not_live.take() {
             self.dialog = Some(Dialog::NotLive(why));
+        }
+        if let Some(done) = &session.took_over {
+            self.dialog = Some(Dialog::TookOver(super::takeover::words(done)));
         }
         self.selected = session.engine.view().boards().first().map(|b| b.id);
         let shown = self.selected;

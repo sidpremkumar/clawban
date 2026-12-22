@@ -22,6 +22,8 @@ pub enum Dialog {
     },
     /// The app was asked to be live and mustn't be, and why.
     NotLive(String),
+    /// The Swift app's boards were taken over, and what came of it.
+    TookOver(String),
 }
 
 impl AppState {
@@ -102,6 +104,12 @@ fn words(app: &AppState, dialog: &Dialog) -> Option<Words> {
             confirm: "OK",
             is_destructive: false,
         },
+        Dialog::TookOver(what) => Words {
+            title: "Your boards are here".to_owned(),
+            body: what.clone(),
+            confirm: "OK",
+            is_destructive: false,
+        },
     })
 }
 
@@ -120,12 +128,19 @@ pub fn view(app: &AppState, theme: &Theme) -> Option<El> {
     if words.is_destructive {
         confirm = confirm.tint(p.red);
     }
-    let cancel = (!matches!(dialog, Dialog::NotLive(_))).then(|| {
-        Button::secondary("Cancel")
-            .key("dialog-cancel")
-            .on_press(|app: &mut AppState, _| app.dialog = None)
-            .build(theme)
-    });
+    let other = match dialog {
+        Dialog::NotLive(_) => None,
+        Dialog::TookOver(_) => Some(
+            Button::secondary("Show Backup")
+                .key("dialog-backup")
+                .on_press(AppState::show_backup),
+        ),
+        _ => Some(
+            Button::secondary("Cancel")
+                .key("dialog-cancel")
+                .on_press(|app: &mut AppState, _| app.dialog = None),
+        ),
+    };
     let panel = col()
         .key("dialog")
         .role("alertdialog")
@@ -148,7 +163,7 @@ pub fn view(app: &AppState, theme: &Theme) -> Option<El> {
                 .pt(6.0)
                 .gap(8.0)
                 .child(el().grow(1.0))
-                .children(cancel)
+                .children(other.map(|button| button.build(theme)))
                 .child(confirm.build(theme)),
         );
     Some(super::views::over(panel))

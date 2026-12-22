@@ -250,6 +250,31 @@ fn a_new_state_folder_changes_only_the_command() {
     }
 }
 
+/// What the Swift app's own installer wrote, run on a sample home folder. The app at that path is this one after an update.
+#[test]
+fn hooks_the_swift_app_installed_are_outdated_until_installed_again() {
+    const WRITTEN: [&str; 3] = [
+        include_str!("../../../fixtures/rex/swift-written/claude-settings.json"),
+        include_str!("../../../fixtures/rex/swift-written/codex-hooks.json"),
+        include_str!("../../../fixtures/rex/swift-written/agy-hooks.json"),
+    ];
+    let home = Home::empty();
+    let updated = HookInstaller::new(home.files.clone(), SHIPPED, STATE);
+    for (cli, written) in CLIS.into_iter().zip(WRITTEN) {
+        let path = home.files.hooks_of(cli);
+        fs::write(path, written).unwrap();
+        assert_eq!(updated.status(cli), Ok(HookStatus::Outdated), "{cli:?}");
+        assert_eq!(updated.install(cli), Ok(true), "{cli:?}");
+        assert_ne!(updated.status(cli), Ok(HookStatus::Outdated), "{cli:?}");
+        // The same entries, which now say where to write.
+        let swifts = json_edit::quoted(&format!("'{SHIPPED}' --provider {}", cli_name(cli)));
+        let ours = json_edit::quoted(&updated.command(cli));
+        let expected = written.replace(&swifts, &ours);
+        assert_ne!(expected, written, "{cli:?}");
+        assert_eq!(fs::read_to_string(path).unwrap(), expected, "{cli:?}");
+    }
+}
+
 /// The installer's status for a CLI whose settings are as installed, but for `change`. Codex trusts everything.
 fn status_after(cli: RexCli, change: impl Fn(&str) -> String) -> HookStatus {
     let home = Home::with_samples();

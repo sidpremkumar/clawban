@@ -39,6 +39,9 @@ pub struct Timestamp(i64);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Span(i64);
 
+/// Seconds from 1970 to the start of 2001, where Apple's dates start.
+const START_OF_2001: f64 = 978_307_200.0;
+
 /// The text wasn't an ISO 8601 date and time.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("`{0}` is not an ISO 8601 date and time")]
@@ -58,6 +61,22 @@ impl Timestamp {
     /// Milliseconds since 1970-01-01T00:00:00Z.
     pub const fn unix_millis(self) -> i64 {
         self.0
+    }
+
+    /// This many seconds after the start of 2001, as Swift saves a date. Rounded to the millisecond.
+    pub fn from_apple_seconds(seconds: f64) -> Self {
+        #[expect(clippy::cast_possible_truncation, reason = "`as` stops at the ends")]
+        Self(((seconds + START_OF_2001) * 1000.0).round() as i64)
+    }
+
+    /// Seconds since the start of 2001, as Swift saves a date.
+    pub fn apple_seconds(self) -> f64 {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "milliseconds of any real date fit"
+        )]
+        let since_1970 = self.0 as f64 / 1000.0;
+        since_1970 - START_OF_2001
     }
 
     /// How long after `earlier` this is.
@@ -273,6 +292,16 @@ mod tests {
         let fraction: Timestamp = "2026-12-07T17:05:54.746Z".parse().unwrap();
         assert_eq!(fraction.unix_millis() - whole.unix_millis(), 746);
         assert!("nope".parse::<Timestamp>().is_err());
+    }
+
+    #[test]
+    fn counts_from_2001_as_swift_does() {
+        let start: Timestamp = "2001-01-01T00:00:00Z".parse().unwrap();
+        assert_eq!(Timestamp::from_apple_seconds(0.0), start);
+        // Swift's own number is a hair under the millisecond.
+        let time: Timestamp = "2026-07-29T03:06:40.746Z".parse().unwrap();
+        assert_eq!(Timestamp::from_apple_seconds(806_987_200.745_999_9), time);
+        assert_eq!(Timestamp::from_apple_seconds(time.apple_seconds()), time);
     }
 
     #[test]
