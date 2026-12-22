@@ -40,7 +40,7 @@ pub struct Settings {
     pub grafana: GrafanaSettings,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
     /// Offer beta builds.
@@ -51,6 +51,20 @@ pub struct AppSettings {
     pub quick_add_board: Option<BoardId>,
     /// Log how long things take.
     pub perf_timings: bool,
+    /// The app's icon says how many things wait on the Bridge.
+    pub dock_badge: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            beta_updates: false,
+            tour_seen: false,
+            quick_add_board: None,
+            perf_timings: false,
+            dock_badge: true,
+        }
+    }
 }
 
 /// Light or dark, for a theme picked by hand.

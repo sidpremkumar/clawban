@@ -64,6 +64,7 @@ pub const KEYS: &[(&str, Home)] = &[
         "clawban.bridgeGroupByBoard",
         Home::UiState("bridge.groupByBoard"),
     ),
+    ("clawban.dockBadgeEnabled", Home::Settings("app.dockBadge")),
     (
         "clawban.remindAfterHours",
         Home::Settings("reminders.afterHours"),

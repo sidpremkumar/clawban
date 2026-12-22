@@ -291,3 +291,18 @@ fn the_agents_the_swift_app_started_keep_their_tokens() {
         assert_eq!(ours, theirs);
     }
 }
+
+#[test]
+fn a_card_agents_token_names_its_card() {
+    let desk = Desk::new();
+    let tokens = desk.open().unwrap();
+    let card_agent = TokenOwner {
+        role: PaneRole::Card,
+        ..owner("cb_1")
+    };
+    let refused = tokens.make(&card_agent).unwrap_err();
+    assert!(matches!(refused, TokenError::NoCard), "{refused}");
+    assert!(!desk.list().exists() && !tokens.file(&card_agent.agent).unwrap().exists());
+    // Captains and minions work on a board, not on a card.
+    tokens.make(&owner("cb_1")).unwrap();
+}

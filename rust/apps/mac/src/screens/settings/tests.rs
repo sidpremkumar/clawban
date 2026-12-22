@@ -131,6 +131,7 @@ fn place_of(key: &str) -> Option<At> {
         "rexCustomArgs.agy" | "rexCustomArgs.claude" | "rexCustomArgs.codex" => {
             Page(Rex, "arguments-cli")
         }
+        "clawban.dockBadgeEnabled" => Page(Notifications, "dock-badge"),
         "clawban.remindWaitingThreads" => Page(Notifications, "remind-waiting"),
         "clawban.remindAfterHours" => Page(Notifications, "remind-after"),
         "ClawbanBetaUpdates" => Page(System, "beta-updates"),

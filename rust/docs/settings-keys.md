@@ -12,16 +12,16 @@ Every key the Swift app keeps in its preferences (domain `com.sidpremkumar.clawb
 
 ## Count
 
-56 keys, each with its own row below. **`missionMaxParallelStages` is the key added after the plan was written**, and the
-one that takes the count from 55 to 56.
+57 keys, each with its own row below. Two were added after the plan was written: `missionMaxParallelStages` and
+`clawban.dockBadgeEnabled`.
 
 | Count | What it counts |
 | --- | --- |
 | 54 | The plan's figure, from the S8 stage brief. This repo has no list of the keys behind it, so which of the 55 it missed isn't known. |
 | 55 | The keys in the Swift sources at b0cd3ab, the commit this port follows: 46 single keys, and the 9 members of the three families below, each counted by itself. |
-| 56 | Those 55 and `missionMaxParallelStages`. |
+| 57 | Those 55, `missionMaxParallelStages` and `clawban.dockBadgeEnabled`. |
 
-Three groups of keys are one name with an ending per role or CLI. Counting each group once would give 49 at b0cd3ab and 50
+Three groups of keys are one name with an ending per role or CLI. Counting each group once would give 49 at b0cd3ab and 51
 now, so neither 54 nor 55 is a count of families.
 
 | Family | Members |
@@ -34,7 +34,7 @@ now, so neither 54 nor 55 is a count of families.
 
 `missionMaxParallelStages` came to `main` in #222, after b0cd3ab, and reached this branch's Swift sources with the merge in
 #239. `MissionSettings::max_parallel` turns it into the domain's `MaxParallel`. The Settings screen for it is catch-up for
-a later wave.
+a later wave. `clawban.dockBadgeEnabled` came in #258.
 
 ## Keys
 
@@ -46,6 +46,7 @@ The Swift source is a file under `Sources/Clawban` and the name that holds the k
 | `boardScrollX` | dictionary: board id to number | empty | Board | `ui-state.json` `boards.scrollX` | `Services/BoardScrollMemory.swift` `key` | `UiState.boards.scroll_x` |
 | `cardPanelWidth` | number | 400 (340 to 900) | Card panel | `ui-state.json` `panels.card` | `Services/PanelWidth.swift` `card` | `UiState.panels.card` |
 | `clawban.bridgeGroupByBoard` | bool | false | Bridge | `ui-state.json` `bridge.groupByBoard` | `Views/BridgeView.swift` `groupKey` | `UiState.bridge.group_by_board` |
+| `clawban.dockBadgeEnabled` | bool | true | Bridge | `settings.json` `app.dockBadge` | `Services/DockBadge.swift` `enabledKey` | `Settings.app.dock_badge` |
 | `clawban.remindAfterHours` | integer | 4 | Reminders | `settings.json` `reminders.afterHours` | `Services/YourTurnFocus.swift` `hoursKey` | `Settings.reminders.after_hours` |
 | `clawban.remindWaitingThreads` | bool | true | Reminders | `settings.json` `reminders.waitingThreads` | `Services/YourTurnFocus.swift` `enabledKey` | `Settings.reminders.waiting_threads` |
 | `clawbanAppearanceMode` | text: light, dark, system | system | Appearance | `settings.json` `appearance.mode` | `Services/T3ThemeSync.swift` `appearanceDefaultsKey` | `Settings.appearance.mode` |
