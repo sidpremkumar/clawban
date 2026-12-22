@@ -18,13 +18,14 @@ use clawban_integrations::t3::db::queue::Push;
 use clawban_integrations::t3::models::Provider;
 use clawban_integrations::t3::skills::Skill;
 use clawban_kit::chat::{ChatActions, ChatState, FormReply};
+use clawban_kit::markdown::Media;
 use clawban_kit::ui::{DryRunNotice, Toast, ToastTone};
 use rune::{ClipboardContent, FileDialogOptions, Tx};
 
 use super::chat::{Chat, Fate, Status, attachment};
 use super::note::{Note, note};
 use super::picker::ThreadPicker;
-use super::pictures::{Found, Pictures};
+use super::pictures::{Looked, Pictures};
 use super::pressure::Pressure;
 use super::pull_card::PullCard;
 use super::recovery::{Problem, notice};
@@ -121,8 +122,16 @@ impl Default for Chats {
             shown: None,
             open: Vec::new(),
             state: ChatState::default(),
-            actions: Rc::new(actions.on_media(AppState::open_chat_media)),
-            review_actions: Rc::new(review_actions.on_media(AppState::open_chat_media)),
+            actions: Rc::new(
+                actions
+                    .on_media(AppState::open_chat_media)
+                    .on_media_seen(AppState::see_chat_media),
+            ),
+            review_actions: Rc::new(
+                review_actions
+                    .on_media(AppState::open_chat_media)
+                    .on_media_seen(AppState::see_chat_media),
+            ),
             pictures: Pictures::default(),
             skills: None,
             providers: None,
@@ -201,8 +210,8 @@ impl Chats {
         }
     }
 
-    pub fn hear_picture(&mut self, location: String, read: Result<Found, String>) {
-        self.pictures.hear(location, read);
+    pub fn hear_picture(&mut self, location: String, looked: Looked) {
+        self.pictures.hear(location, looked);
     }
 
     pub fn providers(&self) -> &[Provider] {
@@ -214,13 +223,14 @@ impl Chats {
     }
 
     /// Lets go of the chats that weren't on show for the longest. One with something typed stays.
-    fn trim(&mut self, thread: &ThreadId) {
+    pub(super) fn trim(&mut self, thread: &ThreadId) {
         self.recent.retain(|id| id != thread);
         self.recent.push(thread.clone());
         while self.recent.len() > KEPT {
             let gone = self.recent.iter().position(|id| self.on_show(id).is_none());
             let Some(gone) = gone else { return };
             let old = self.recent.remove(gone);
+            self.pictures.forget(&old);
             if self.chats.get(&old).is_some_and(|chat| !chat.can_send()) {
                 self.chats.remove(&old);
             }
@@ -243,6 +253,12 @@ fn surroundings(
 }
 
 impl AppState {
+    /// A picture or a video of a chat came on screen.
+    fn see_chat_media(&mut self, media: &Media, tx: &mut Tx) {
+        self.chats_mut().pictures.see(media);
+        tx.live_only();
+    }
+
     /// What GitHub said about the pull requests of the board on show.
     pub fn known_pulls(&self) -> &[PrDetails] {
         self.agents().map_or(&[], |agents| &agents.pulls)
@@ -290,7 +306,7 @@ impl AppState {
         if let Some(handle) = self.handle.clone() {
             let pictures = &mut self.chats_mut().pictures;
             pictures.start(handle, super::source::home());
-            pictures.look_again();
+            pictures.look_again(&thread);
         }
         self.follow(subject.key, tx);
     }
