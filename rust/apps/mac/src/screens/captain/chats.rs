@@ -43,16 +43,29 @@ pub const TRANSCRIPT: &str = "transcript";
 /// The message box's text field.
 pub const FIELD: &str = "composer";
 
+/// What one chat is drawn in: two on show each have a [`FIELD`].
+pub fn region(thread: &ThreadId) -> String {
+    format!("chat-{thread}")
+}
+
+/// Its own [`TRANSCRIPT`], in the same way.
+pub fn viewport(thread: &ThreadId) -> String {
+    format!("transcript-{thread}/{TRANSCRIPT}")
+}
+
 pub struct Chats {
     chats: HashMap<ThreadId, Chat>,
     /// The last one on show at the end.
     recent: Vec<ThreadId>,
-    /// The one on show.
+    /// The one on show; with two, the one that came last.
     pub shown: Option<Subject>,
-    follower: Option<Follower>,
+    /// All on show, and what reads each. PR Review's stands beside the captain's.
+    open: Vec<(Subject, Option<Follower>)>,
     /// What is unfolded and what was copied, in any chat.
     pub state: ChatState,
     pub actions: Rc<ChatActions<AppState>>,
+    /// The same in a review board's chats, whose links lead to the pull request first.
+    review_actions: Rc<ChatActions<AppState>>,
     pub pictures: Pictures,
     /// What a "/" offers, by where it was looked for.
     skills: Option<(SkillsOf, Rc<[Skill]>)>,
@@ -87,13 +100,17 @@ impl Default for Chats {
         let actions = ChatActions::new(state_of, |app: &mut AppState, url, tx| {
             app.open_chat_link(url, tx);
         });
+        let review_actions = ChatActions::new(state_of, |app: &mut AppState, url, tx| {
+            app.open_review_link(url, tx);
+        });
         Self {
             chats: HashMap::new(),
             recent: Vec::new(),
             shown: None,
-            follower: None,
+            open: Vec::new(),
             state: ChatState::default(),
             actions: Rc::new(actions),
+            review_actions: Rc::new(review_actions),
             pictures: Pictures::default(),
             skills: None,
             providers: None,
@@ -134,6 +151,30 @@ impl Chats {
         }
     }
 
+    #[cfg(test)]
+    pub fn is_open(&self, thread: &ThreadId) -> bool {
+        self.on_show(thread).is_some()
+    }
+
+    fn on_show(&self, thread: &ThreadId) -> Option<&(Subject, Option<Follower>)> {
+        self.open.iter().find(|(on, _)| on.thread() == thread)
+    }
+
+    /// Something was sent to a chat's agent: looks now what it says.
+    fn look(&self, thread: &ThreadId) {
+        if let Some((_, Some(follower))) = self.on_show(thread) {
+            follower.look();
+        }
+    }
+
+    pub fn actions_in(&self, who: &Who) -> &ChatActions<AppState> {
+        if who.is_review() {
+            &self.review_actions
+        } else {
+            &self.actions
+        }
+    }
+
     pub fn hear_picture(&mut self, location: String, read: Result<Picture, String>) {
         self.pictures.hear(location, read);
     }
@@ -151,7 +192,9 @@ impl Chats {
         self.recent.retain(|id| id != thread);
         self.recent.push(thread.clone());
         while self.recent.len() > KEPT {
-            let old = self.recent.remove(0);
+            let gone = self.recent.iter().position(|id| self.on_show(id).is_none());
+            let Some(gone) = gone else { return };
+            let old = self.recent.remove(gone);
             if self.chats.get(&old).is_some_and(|chat| !chat.can_send()) {
                 self.chats.remove(&old);
             }
@@ -196,6 +239,9 @@ impl AppState {
         let around = surroundings(self, board);
         let chats = self.chats_mut();
         chats.trim(&thread);
+        let at = chats.open.iter().position(|(on, _)| on.thread() == &thread);
+        let follower = at.and_then(|at| chats.open.remove(at).1);
+        chats.open.push((subject.clone(), follower));
         chats.shown = Some(subject.clone());
         let chat = chats.chat(&thread);
         chat.enter();
@@ -232,19 +278,22 @@ impl AppState {
         let Some(handle) = self.handle.clone() else {
             return;
         };
-        if self.chats_mut().follower.is_none() {
-            let Some(lookups) = self.lookups() else {
-                return;
-            };
+        let lookups = self.lookups();
+        let open = &mut self.chats_mut().open;
+        let Some((_, follower)) = open.iter_mut().find(|(on, _)| on.key == key) else {
+            return;
+        };
+        if follower.is_none() {
+            let Some(lookups) = lookups else { return };
             match Follower::start(Arc::new(lookups), handle, Self::hear_chat) {
-                Ok(follower) => self.chats_mut().follower = Some(follower),
+                Ok(started) => *follower = Some(started),
                 Err(why) => {
                     self.warn(format!("Can't start a thread: {why}"), tx);
                     return;
                 }
             }
         }
-        if let Some(follower) = &self.chats_mut().follower {
+        if let Some(follower) = follower {
             follower.follow(key);
         }
     }
@@ -257,13 +306,9 @@ impl AppState {
     /// The chat went off show. Another may have come on before.
     pub fn close_chat_of(&mut self, thread: &ThreadId) {
         let chats = self.chats_mut();
-        let is_shown = chats.shown.as_ref().is_some_and(|s| s.thread() == thread);
-        if is_shown {
-            chats.shown = None;
-            if let Some(follower) = &chats.follower {
-                follower.rest();
-            }
-        }
+        // What read it ends with it.
+        chats.open.retain(|(on, _)| on.thread() != thread);
+        chats.shown = chats.open.last().map(|(on, _)| on.clone());
     }
 
     /// Something new was read of a chat.
@@ -273,22 +318,23 @@ impl AppState {
         {
             chats.heard += 1;
         }
-        let shown = chats.shown.as_ref().filter(|s| s.thread() == thread);
-        let who = shown.map_or("agent", |subject| subject.who.name());
+        let shown = chats.on_show(thread);
+        let who = shown.map_or("agent", |(on, _)| on.who.name());
         chats.chat(thread).heard(read, who);
     }
 
     /// The boards changed: names in the chat may lead elsewhere, and a finish may have come while the user looks at it.
     pub fn chats_changed(&mut self, _: &Change, tx: &mut Tx) {
-        let Some(shown) = self.chats().and_then(|chats| chats.shown.clone()) else {
-            return;
-        };
-        if let Some((index, canvases)) = surroundings(self, shown.board) {
-            self.chats_mut()
-                .chat(shown.thread())
-                .relink(index, canvases);
+        let open = self.chats().map(|chats| &chats.open[..]);
+        let open = open.unwrap_or_default().iter().map(|(on, _)| on.clone());
+        for shown in open.collect::<Vec<_>>() {
+            if let Some((index, canvases)) = surroundings(self, shown.board) {
+                self.chats_mut()
+                    .chat(shown.thread())
+                    .relink(index, canvases);
+            }
+            self.read_finish(&shown, tx);
         }
-        self.read_finish(&shown, tx);
     }
 
     /// The agent finished, and the user is looking at its chat.
@@ -359,7 +405,7 @@ impl AppState {
         let steer = steer && chat.facts.queue.active.is_some();
         let rides = note(&view, subject.board, &thread, seen);
         let (post, message) = chat.post();
-        tx.scroll_to_bottom_instant(TRANSCRIPT);
+        tx.scroll_to_bottom_instant(viewport(&thread));
         let to = subject.to.clone();
         let message = message + &rides.text;
         let subject = subject.clone();
@@ -442,11 +488,7 @@ impl AppState {
         tx: &mut Tx,
     ) {
         match outcome {
-            Sent::Done(()) => {
-                if let Some(follower) = &self.chats_mut().follower {
-                    follower.look();
-                }
-            }
+            Sent::Done(()) => self.chats_mut().look(on.thread()),
             Sent::DryRun => self.say_withheld(would, tx),
             Sent::Failed(why) => self.chat_failed(on, &format!("{failed}: {why}"), tx),
         }
@@ -465,9 +507,7 @@ impl AppState {
         match outcome {
             Sent::Done(()) => {
                 chat.settle_post(post, Fate::Sent);
-                if let Some(follower) = &self.chats_mut().follower {
-                    follower.look();
-                }
+                self.chats_mut().look(on.thread());
                 let marks = [
                     (&rides.first_told, InboxMark::Digested(Digest::First)),
                     (&rides.spoke_about, InboxMark::UserSpoke),
@@ -573,7 +613,7 @@ impl AppState {
             chat.attachments
                 .extend(files.iter().map(|file| attachment(file)));
             chat.files.extend(files);
-            tx.focus(FIELD, false);
+            tx.focus_in(region(&thread), FIELD, false);
         };
         self.in_background(copy, add, tx);
     }

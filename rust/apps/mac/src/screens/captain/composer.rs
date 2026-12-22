@@ -12,7 +12,7 @@ use clawban_kit::ui::icons::{self, glyph};
 use rune::{El, Tx, col, el, row};
 
 use super::chat::Chat;
-use super::chats::{Chats, FIELD};
+use super::chats::{Chats, FIELD, region};
 use super::recovery::Notice;
 use super::subject::{Subject, Who};
 use super::{mentions, model};
@@ -119,6 +119,7 @@ fn copy_debug(theme: &Theme, subject: &Subject) -> El {
 }
 
 fn form_actions(subject: &Subject) -> FormActions<AppState> {
+    let is_review = subject.who.is_review();
     let (of_form, replies, opens, writes) = (
         subject.thread().clone(),
         subject.clone(),
@@ -134,12 +135,18 @@ fn form_actions(subject: &Subject) -> FormActions<AppState> {
             app.answer_request(&replies, &reply, tx);
         },
     )
-    .on_open_url(|app: &mut AppState, url, tx| app.open_chat_link(url, tx))
+    .on_open_url(move |app: &mut AppState, url, tx| {
+        if is_review {
+            app.open_review_link(url, tx);
+        } else {
+            app.open_chat_link(url, tx);
+        }
+    })
     .on_open_in_t3(move |app: &mut AppState, tx| app.open_in_runtime(&opens, tx))
     .on_write_message(move |app: &mut AppState, tx| {
         let chat = app.chats_mut().chat(&writes);
         chat.aside = chat.form.as_ref().map(|(id, _)| id.clone());
-        tx.focus_when_shown(FIELD, false);
+        tx.focus_when_shown_in(region(&writes), FIELD, false);
     })
 }
 
@@ -265,7 +272,11 @@ impl AppState {
         let picker = &mut self.chats_mut().chat(thread).picker;
         let Some(found) = found else {
             if key == ComposerKey::Escape {
-                self.leave_panel(subject.board, tx);
+                if subject.who.is_review() {
+                    self.leave_review_chat(tx);
+                } else {
+                    self.leave_panel(subject.board, tx);
+                }
                 return true;
             }
             return false;

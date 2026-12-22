@@ -14,7 +14,7 @@ use clawban_kit::ui::{Chip, icons};
 use rune::{El, ScrollSpec, Tx, col, el, icon, row};
 
 use super::chat::Chat;
-use super::chats::FIELD;
+use super::chats::{FIELD, region};
 use crate::shell::state::AppState;
 
 /// Cards an "@" lists, and how many of anything else.
@@ -190,7 +190,7 @@ pub fn choose(app: &mut AppState, thread: &ThreadId, typed: usize, text: &str, t
     let chat = app.chats_mut().chat(thread);
     chat.draft.complete(typed, &format!("{text} "));
     chat.picker = super::chat::Picker::default();
-    tx.focus(FIELD, false);
+    tx.focus_in(region(thread), FIELD, false);
 }
 
 pub fn list(theme: &Theme, thread: &ThreadId, found: &Matches, highlight: usize) -> El {

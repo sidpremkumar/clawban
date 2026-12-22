@@ -407,13 +407,34 @@ impl AppState {
         self.edit_buddies(change, tx);
     }
 
-    /// Follows a link in a message: `path:line` goes to that file here.
+    /// Follows a link in a comment: `path:line` goes to that file here.
     pub(super) fn follow_review_link(&mut self, link: &str, tx: &mut Tx) {
-        if let Some((path, line)) = words::citation(link)
-            && self.show_file(&path, Some(line), tx)
-        {
-            return;
+        if !self.show_cited(link, tx) {
+            self.open_text_link(link, tx);
         }
-        self.open_text_link(link, tx);
+    }
+
+    fn show_cited(&mut self, link: &str, tx: &mut Tx) -> bool {
+        words::citation(link).is_some_and(|(path, line)| self.show_file(&path, Some(line), tx))
+    }
+
+    /// Follows a link in the chat: `path:line` goes to that file here, the rest where the other chats' links go. With ⌘
+    /// held, what it is about is named in this chat's message, not in the captain's.
+    pub fn open_review_link(&mut self, link: &str, tx: &mut Tx) {
+        if tx.mods().cmd {
+            let cited = words::citation(link).map(|_| words::of_file(link));
+            if let Some(words) = cited.or_else(|| self.reference_to(link)) {
+                self.mention_in_review(&words, tx);
+                return;
+            }
+        }
+        if !self.show_cited(link, tx) {
+            self.open_chat_link(link, tx);
+        }
+    }
+
+    /// Escape in the message box: the keyboard goes back to the list. A captain's panel beside it stays.
+    pub fn leave_review_chat(&self, tx: &mut Tx) {
+        tx.focus(super::queue::LIST, false);
     }
 }

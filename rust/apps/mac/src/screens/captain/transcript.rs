@@ -18,7 +18,7 @@ use clawban_kit::ui::{Button, ErrorState};
 use rune::{El, Icon, LiveRegion, ScrollSpec, Tx, col, el, memo, row};
 
 use super::chat::{Chat, Fate, Post, Scrolled, Status};
-use super::chats::{Chats, TRANSCRIPT};
+use super::chats::{Chats, FIELD, TRANSCRIPT, region, viewport};
 use super::link_copy;
 use super::subject::Subject;
 use super::window::Sample;
@@ -142,7 +142,7 @@ fn chat_cx<'a>(draw: &'a Draw<'_>, state: &'a ChatState) -> ChatCx<'a, AppState>
     ChatCx {
         theme: draw.theme,
         state,
-        actions: &draw.chats.actions,
+        actions: draw.chats.actions_in(&draw.subject.who),
         lookup: &draw.chats.pictures,
         width: draw.width - 28.0,
     }
@@ -236,7 +236,7 @@ fn posted(draw: &Draw<'_>, post: &Post) -> El {
                 .key(format!("take-back-{id}"))
                 .on_press(move |app: &mut AppState, tx| {
                     app.chats_mut().chat(&thread).take_back(id);
-                    tx.focus(super::chats::FIELD, false);
+                    tx.focus_in(region(&thread), FIELD, false);
                 });
             let line = theme.text("not sent (dry run)", TypeRole::Micro, theme.p.amber_text);
             Some(
@@ -370,7 +370,7 @@ fn jump(theme: &Theme, subject: &Subject) -> El {
         .selected(true)
         .on_press(move |app: &mut AppState, tx| {
             app.chats_mut().chat(&thread).follow_end();
-            tx.scroll_to_bottom_instant(TRANSCRIPT);
+            tx.scroll_to_bottom_instant(viewport(&thread));
         })
         .build(theme)
         .pin(None, None, Some(10.0), Some(10.0))

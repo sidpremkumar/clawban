@@ -49,6 +49,11 @@ impl Who {
         }
     }
 
+    /// A chat of PR Review's, which is not in the captain's panel.
+    pub const fn is_review(&self) -> bool {
+        matches!(self, Self::PrChat(_) | Self::ReviewBuddy(_))
+    }
+
     /// Whether a new session is told what couldn't be sent with its opening, rather than after it.
     pub const fn hears_with_opening(&self) -> bool {
         matches!(self, Self::Agent(_) | Self::PrChat(_))
