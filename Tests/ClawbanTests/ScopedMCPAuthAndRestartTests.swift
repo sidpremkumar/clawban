@@ -100,6 +100,26 @@ final class ScopedMCPAuthAndRestartTests: XCTestCase {
         }
     }
 
+    func testCardTokenThatNamesNoCardOwnsNoCard() async throws {
+        let (store, router, b1, _, c1, _) = try makeFixture()
+        let ctx = ToolContext(authenticatedCaller: AuthenticatedCaller(
+            role: .card, boardID: b1.id, cardID: nil, agentID: "cb_44444444444444444444444444444444", blockID: nil))
+
+        for (tool, args) in [
+            ("clawban_update_card", ["card": c1.id.uuidString, "title": "Renamed"]),
+            ("clawban_open", ["card": c1.id.uuidString]),
+        ] {
+            let res = await router.call(name: tool, arguments: args, context: ctx)
+            XCTAssertTrue(res.isError, tool)
+            XCTAssertEqual(res.text, "Access denied: a card agent can only access its own card.", tool)
+        }
+        XCTAssertEqual(store.card(c1.id)?.title, c1.title)
+
+        // Its board is still its own.
+        let board = await router.call(name: "clawban_get_board", arguments: ["board": b1.id.uuidString], context: ctx)
+        XCTAssertFalse(board.isError, board.text)
+    }
+
     func testMinionPrivilegeBoundariesAndCrossBoardInboxDeny() async throws {
         let (store, router, b1, b2, _, _) = try makeFixture()
         let itemB1 = InboxItem(kind: .decision, summary: "Pick DB", detail: "SQLite or Postgres?")

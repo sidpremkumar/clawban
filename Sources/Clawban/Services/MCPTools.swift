@@ -365,7 +365,8 @@ final class ToolRouter {
                             tool: tool, reason: "cross_board_card")
             throw ToolError("Access denied: this \(caller.role.rawValue) caller cannot access cards on another board.")
         }
-        if caller.role == .card, let allowedCard = caller.cardID, card.id != allowedCard {
+        // A card token that names no card owns none, so every card is refused.
+        if caller.role == .card, card.id != caller.cardID {
             auditLog.record(event: "auth_deny", role: caller.role.rawValue, boardID: caller.boardID,
                             cardID: caller.cardID, agentID: caller.agentID, blockID: caller.blockID,
                             tool: tool, reason: "cross_card")
@@ -1587,7 +1588,7 @@ final class ToolRouter {
             if b.id == store.selectedBoardID { info["selected_in_app"] = true }
             return info
         }
-        return result("\(boards.count) board(s).", ["boards": boards])
+        return fencedResult("\(boards.count) board(s).", ["boards": boards])
     }
 
     private func getBoard(_ args: [String: Any], caller: ResolvedCaller) throws -> ToolResult {
@@ -1622,7 +1623,7 @@ final class ToolRouter {
     private func listLinearTeams() async throws -> ToolResult {
         let (_, client) = try requireLinear()
         let teams = try await client.teams()
-        return result("\(teams.count) team(s).", ["teams": teams.map { ["id": $0.id, "key": $0.key, "name": $0.name] }])
+        return fencedResult("\(teams.count) team(s).", ["teams": teams.map { ["id": $0.id, "key": $0.key, "name": $0.name] }])
     }
 
     private func resolveTeam(_ value: Any?, client: LinearClient) async throws -> LinearTeam {
@@ -1639,8 +1640,8 @@ final class ToolRouter {
         let (_, client) = try requireLinear()
         let team = try await resolveTeam(args["team"], client: client)
         let projects = try await client.projects(teamID: team.id)
-        return result("\(projects.count) project(s) in \(team.name).",
-                      ["team": team.name, "projects": projects.map { ["id": $0.id, "name": $0.name, "state": $0.state ?? ""] }])
+        return fencedResult("\(projects.count) project(s) in \(team.name).",
+                            ["team": team.name, "projects": projects.map { ["id": $0.id, "name": $0.name, "state": $0.state ?? ""] }])
     }
 
     private func listT3Projects() -> ToolResult {
@@ -1849,8 +1850,8 @@ final class ToolRouter {
         }
         if t3 == nil && rex == nil { notes.append("No T3 project linked, so agents can't be started on its cards yet.") }
         let b = store.board(board.id) ?? board
-        return result("Created board \"\(b.name)\" (\(b.isLinear ? "Linear" : "personal")). \(DeepLink.board(b.id).markdown)\n"
-                      + notes.joined(separator: "\n"), boardInfo(b))
+        return fencedResult("Created board \"\(b.name)\" (\(b.isLinear ? "Linear" : "personal")). \(DeepLink.board(b.id).markdown)\n"
+                            + notes.joined(separator: "\n"), boardInfo(b))
     }
 
     private func updateBoard(_ args: [String: Any], caller: ResolvedCaller) throws -> ToolResult {
@@ -1910,8 +1911,8 @@ final class ToolRouter {
         guard !changed.isEmpty else { throw ToolError("No fields to update.") }
         store.updateBoard(b)
         let now = store.board(b.id) ?? b
-        return result("Updated \"\(now.name)\" (\(changed.joined(separator: ", "))). \(DeepLink.board(now.id).markdown)",
-                      boardInfo(now))
+        return fencedResult("Updated \"\(now.name)\" (\(changed.joined(separator: ", "))). \(DeepLink.board(now.id).markdown)",
+                            boardInfo(now))
     }
 
     private func startRexCoordinators(boardID: UUID) async throws -> (mate: MateLink, minionError: Error?) {
@@ -1949,22 +1950,22 @@ final class ToolRouter {
         let b = try resolveBoard(args["board"])
         if b.effectiveRuntime == .rex {
             if let mate = b.mate, let minion = b.minion {
-                return result("Board \"\(b.name)\" already has a captain (\(mate.threadID)) and minion (\(minion.threadID)). "
-                              + DeepLink.mate(b.id).markdown, boardInfo(b))
+                return fencedResult("Board \"\(b.name)\" already has a captain (\(mate.threadID)) and minion (\(minion.threadID)). "
+                                    + DeepLink.mate(b.id).markdown, boardInfo(b))
             }
             let started = try await startRexCoordinators(boardID: b.id)
             let now = store.board(b.id) ?? b
             var msg = "Started Rex captain (\(started.mate.threadID)) on \"\(now.name)\"."
             if let m = now.minion { msg += " Minion: \(m.threadID)." }
             if let err = started.minionError { msg += " Minion didn't start: \(err.localizedDescription)" }
-            return result("\(msg) \(DeepLink.mate(now.id).markdown)", boardInfo(now))
+            return fencedResult("\(msg) \(DeepLink.mate(now.id).markdown)", boardInfo(now))
         }
         guard b.t3 != nil else {
             throw ToolError("Board \"\(b.name)\" has no T3 project. Link one with clawban_update_board (t3_project) first.")
         }
         if let mate = b.mate, let minion = b.minion {
-            return result("Board \"\(b.name)\" already has a captain (\(mate.threadID)) and minion (\(minion.threadID)). "
-                          + DeepLink.mate(b.id).markdown, boardInfo(b))
+            return fencedResult("Board \"\(b.name)\" already has a captain (\(mate.threadID)) and minion (\(minion.threadID)). "
+                                + DeepLink.mate(b.id).markdown, boardInfo(b))
         }
         let starter = startMateWithMinion ?? { id in try await MateSession.startWithMinion(boardID: id, store: self.store) }
         let started = try await starter(b.id)
@@ -1972,7 +1973,7 @@ final class ToolRouter {
         var msg = "Started captain (\(started.mate.threadID)) on \"\(now.name)\"."
         if let m = now.minion { msg += " Minion: \(m.threadID)." }
         if let err = started.minionError { msg += " Minion didn't start: \(err.localizedDescription)" }
-        return result("\(msg) \(DeepLink.mate(now.id).markdown)", boardInfo(now))
+        return fencedResult("\(msg) \(DeepLink.mate(now.id).markdown)", boardInfo(now))
     }
 
     static func optionalBool(_ value: Any?, name: String) throws -> Bool? {
@@ -2133,7 +2134,7 @@ final class ToolRouter {
         let modeNote = handsOff
             ? "as a hands-off card (the thread wasn't renamed or messaged)"
             : "managed by the board's captain (hands-off off; the thread wasn't renamed or messaged)"
-        return result("Imported T3 thread \"\(now.title)\" to \"\(board.name)\" · \(columnName(now, board)) \(modeNote).\(linearNote) \(DeepLink.card(now.id).markdown)", info)
+        return fencedResult("Imported T3 thread \"\(now.title)\" to \"\(board.name)\" · \(columnName(now, board)) \(modeNote).\(linearNote) \(DeepLink.card(now.id).markdown)", info)
     }
 
     private func importRexSession(_ args: [String: Any]) async throws -> ToolResult {
@@ -2230,8 +2231,8 @@ final class ToolRouter {
         card.mateHandsOff = true
         store.updateCard(card)
         let now = store.card(card.id) ?? card
-        return result("Imported Rex pane \(targetBlockID) to \"\(board.name)\" · \(columnName(now, board)). \(DeepLink.card(now.id).markdown)",
-                      cardInfo(now, board: board, includeNotes: false))
+        return fencedResult("Imported Rex pane \(targetBlockID) to \"\(board.name)\" · \(columnName(now, board)). \(DeepLink.card(now.id).markdown)",
+                            cardInfo(now, board: board, includeNotes: false))
     }
 
     private func addCards(_ args: [String: Any], caller: ResolvedCaller) throws -> ToolResult {
@@ -2285,7 +2286,7 @@ final class ToolRouter {
             summary += "\nThey will appear in Linear as issues within a few seconds (identifiers show up in clawban_get_board after the sync)."
         }
         let relations = relations(on: board)
-        return result(summary, ["board": board.name, "cards": added.map { cardInfo($0, board: board, includeNotes: false, relations: relations) }])
+        return fencedResult(summary, ["board": board.name, "cards": added.map { cardInfo($0, board: board, includeNotes: false, relations: relations) }])
     }
 
     static let handsOffNote = "The user handles this card themselves; the captain must not act on it."
@@ -2448,9 +2449,9 @@ final class ToolRouter {
             guard let now = store.card(card.id), let agent = now.agent, agent.threadID != before else {
                 throw ToolError("Couldn't start the Rex agent: \(agents.lastError ?? "unknown error").")
             }
-            return result("Started a Rex agent on \"\(now.title)\" (\(agent.threadID)\(rexModel.map { ", model \($0)" } ?? "")). "
-                          + DeepLink.card(now.id).markdown,
-                          cardInfo(now, board: board, includeNotes: false))
+            return fencedResult("Started a Rex agent on \"\(now.title)\" (\(agent.threadID)\(rexModel.map { ", model \($0)" } ?? "")). "
+                                + DeepLink.card(now.id).markdown,
+                                cardInfo(now, board: board, includeNotes: false))
         }
 
         // Checked before the project is saved, so a bad model changes nothing.
@@ -2473,9 +2474,9 @@ final class ToolRouter {
         guard let now = store.card(card.id), let agent = now.agent, agent.threadID != before else {
             throw ToolError("Couldn't start the agent: \(agents.lastError ?? "unknown error"). Is T3 Code running?")
         }
-        return result("Started an agent on \"\(now.title)\" (thread \(agent.threadID)\(model.map { ", model \($0.stored)" } ?? "")). "
-                      + DeepLink.card(now.id).markdown,
-                      cardInfo(now, board: board, includeNotes: false))
+        return fencedResult("Started an agent on \"\(now.title)\" (thread \(agent.threadID)\(model.map { ", model \($0.stored)" } ?? "")). "
+                            + DeepLink.card(now.id).markdown,
+                            cardInfo(now, board: board, includeNotes: false))
     }
 
     /// The model `clawban_start_agent` was asked for, or nil when it wasn't.
@@ -2668,10 +2669,10 @@ final class ToolRouter {
         let file = store.boardPagesDirectory.appendingPathComponent("\(b.id.uuidString).html")
         try FileManager.default.createDirectory(at: store.boardPagesDirectory, withIntermediateDirectories: true)
         try Data(html.utf8).write(to: file, options: .atomic)
-        return result("The page is ready but the user can't see it yet. Show it now: call T3's `html_render` with the `path`, "
-                      + "`title` and `height` below, as they are. Skip `html_preview` and don't rewrite the page. Then reply in "
-                      + "one sentence at most, without repeating what the page shows.",
-                      ["path": file.path, "title": "\(b.name.prefix(180)) board", "height": BoardPage.frameHeight])
+        return fencedResult("The page is ready but the user can't see it yet. Show it now: call T3's `html_render` with the `path`, "
+                            + "`title` and `height` below, as they are. Skip `html_preview` and don't rewrite the page. Then reply in "
+                            + "one sentence at most, without repeating what the page shows.",
+                            ["path": file.path, "title": "\(b.name.prefix(180)) board", "height": BoardPage.frameHeight])
     }
 
     /// " — move it to Done" and the like, when a parent's column doesn't match its subtasks. Empty when it does.
@@ -2692,7 +2693,7 @@ final class ToolRouter {
                 rexRT.revokeCoordinator(oldMate)
             }
             store.setMate(nil, for: b.id)
-            return result("Removed the captain from \"\(b.name)\". \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
+            return fencedResult("Removed the captain from \"\(b.name)\". \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
         }
         if b.effectiveRuntime == .rex {
             guard isRexEnabled(), let rexRT = agents?.runtimes.runtime(for: .rex) as? RexRuntime else {
@@ -2712,15 +2713,15 @@ final class ToolRouter {
                 rexRT.revokeCoordinator(oldMate)
             }
             store.setMate(mate, for: b.id)
-            return result("Started Rex captain (\(mate.threadID)) for \"\(b.name)\". \(DeepLink.mate(b.id).markdown)",
-                          boardInfo(store.board(b.id) ?? b))
+            return fencedResult("Started Rex captain (\(mate.threadID)) for \"\(b.name)\". \(DeepLink.mate(b.id).markdown)",
+                                boardInfo(store.board(b.id) ?? b))
         }
         let given = (args["thread_id"] as? String)?.trimmingCharacters(in: .whitespaces)
         guard let id = (given?.isEmpty == false ? given : nil) ?? context.t3ThreadID else {
             throw ToolError("Pass `thread_id`: this call didn't come from a T3 thread Clawban could identify.")
         }
         store.setMate(MateLink(threadID: id, link: b.mate?.threadID == id ? b.mate?.link : nil, startedAt: .now), for: b.id)
-        return result("Thread \(id) is now the captain of \"\(b.name)\". \(DeepLink.mate(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
+        return fencedResult("Thread \(id) is now the captain of \"\(b.name)\". \(DeepLink.mate(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
     }
 
     private func deleteBoard(_ args: [String: Any]) throws -> ToolResult {
@@ -2818,7 +2819,7 @@ final class ToolRouter {
                 throw ToolError("Pass exactly one of `emoji`, `image_url`, `image_path` or `clear: true`.")
             }
         }
-        return result(summary + " \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
+        return fencedResult(summary + " \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
     }
 
     // MARK: PR labels
@@ -2844,7 +2845,7 @@ final class ToolRouter {
             ? "PRs on \"\(b.name)\" won't be labelled any more."
             : "New agent PRs on \"\(b.name)\" will be labelled \(PRLabelLogic.format(labels)). PRs already open keep "
                 + "their labels; the user can label them with Label existing PRs in Board Settings."
-        return result(summary + " \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
+        return fencedResult(summary + " \(DeepLink.board(b.id).markdown)", boardInfo(store.board(b.id) ?? b))
     }
 
     // MARK: Canvases
@@ -2876,8 +2877,8 @@ final class ToolRouter {
 
     private func canvasResult(_ b: Board, _ summary: String) -> ToolResult {
         let list = (store.board(b.id) ?? b).linkedCanvases
-        return result(summary, ["board": b.name, "canvases": list.map(Self.canvasInfo),
-                                "how_to_use": BoardCanvasPrompt.howTo])
+        return fencedResult(summary, ["board": b.name, "canvases": list.map(Self.canvasInfo),
+                                      "how_to_use": BoardCanvasPrompt.howTo])
     }
 
     private func getCanvases(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
@@ -3132,7 +3133,7 @@ final class ToolRouter {
             return d
         }]
         if let tidy { data["tidy"] = tidy }
-        return result(text, data)
+        return fencedResult(text, data)
     }
 
     /// `clawban_canvas_png`: the canvas (or one part of it) as a picture, saved to a file and optionally put on a PR.
@@ -3244,7 +3245,7 @@ final class ToolRouter {
         let left = (store.board(b.id) ?? b).boardCanvases.count
         text += " \"\(b.name)\" has \(left) canvas\(left == 1 ? "" : "es") left."
         if !refused.isEmpty { text += "\nKept:\n- " + refused.joined(separator: "\n- ") }
-        return result(text, ["id": deleted[0].id, "deleted": deleted.map(\.id), "kept": refused, "remaining": left])
+        return fencedResult(text, ["id": deleted[0].id, "deleted": deleted.map(\.id), "kept": refused, "remaining": left])
     }
 
     private func grafanaDatasources() async throws -> ToolResult {
@@ -3331,8 +3332,8 @@ final class ToolRouter {
             await agents?.refresh(cardID: card.id)
             let now = store.card(card.id) ?? card
             let board = store.board(now.boardID)
-            return result("Sent to the Rex agent on \"\(now.title)\" (\(agent.threadID)). \(DeepLink.card(now.id).markdown)",
-                          board.map { cardInfo(now, board: $0, includeNotes: false) } ?? ["id": now.id.uuidString])
+            return fencedResult("Sent to the Rex agent on \"\(now.title)\" (\(agent.threadID)). \(DeepLink.card(now.id).markdown)",
+                                board.map { cardInfo(now, board: $0, includeNotes: false) } ?? ["id": now.id.uuidString])
         }
         // A question T3 put to the user is theirs to answer. Check T3 now (the stored state can lag a few seconds).
         // Only an open request counts: T3 also reports a thread "waiting" when its turn ended while it watches its PR
@@ -3378,8 +3379,8 @@ final class ToolRouter {
         await agents?.refresh(cardID: card.id)
         let now = store.card(card.id) ?? card
         let board = store.board(now.boardID)
-        return result("Sent to the agent on \"\(now.title)\" (thread \(agent.threadID)).\(how) \(DeepLink.card(now.id).markdown)",
-                      board.map { cardInfo(now, board: $0, includeNotes: false) } ?? ["id": now.id.uuidString])
+        return fencedResult("Sent to the agent on \"\(now.title)\" (thread \(agent.threadID)).\(how) \(DeepLink.card(now.id).markdown)",
+                            board.map { cardInfo(now, board: $0, includeNotes: false) } ?? ["id": now.id.uuidString])
     }
 
     /// A message the board's captain (or another coordinator) sent an agent: its answer comes back to that thread.
@@ -3497,12 +3498,14 @@ final class ToolRouter {
             let why = (args["answer"] as? String).map(InboxActions.flatten) ?? ""
             store.resolveInboxItem(item.id, boardID: b.id, resolution: why.isEmpty ? "Withdrawn by the minion" : "Withdrawn: " + why,
                                    withdrawnByMinion: true)
-            return result("Withdrew \(item.id) from the user's inbox.", inboxInfo(store.inboxItem(item.id)?.item ?? item, board: b))
+            return fencedResult("Withdrew \(item.id) from the user's inbox.",
+                                inboxInfo(store.inboxItem(item.id)?.item ?? item, board: b), rootContextKey: "inbox")
         }
         if (args["hold"] as? Bool) == true {
             store.holdInboxItem(item.id, boardID: b.id)
-            return result("\(item.id) is with you now: out of the user's inbox count and notifications. Resolve it "
-                          + "with clawban_inbox_resolve once they've decided.", inboxInfo(store.inboxItem(item.id)?.item ?? item, board: b))
+            return fencedResult("\(item.id) is with you now: out of the user's inbox count and notifications. Resolve it "
+                                + "with clawban_inbox_resolve once they've decided.",
+                                inboxInfo(store.inboxItem(item.id)?.item ?? item, board: b), rootContextKey: "inbox")
         }
         let answer = (args["answer"] as? String).map(InboxActions.flatten) ?? ""
         let by: InboxActions.Responder = (args["by"] as? String) == "mate" ? .mate : .user
@@ -3566,9 +3569,9 @@ final class ToolRouter {
         guard let raw = (args["pr"] as? String) ?? Self.nonBoolNumber(args["pr"])?.stringValue,
               !raw.trimmingCharacters(in: .whitespaces).isEmpty else {
             let mine = b.prWatches.filter { $0.threadID == watcher }
-            return result(mine.isEmpty ? "You aren't watching any PRs on \"\(b.name)\"."
-                                       : "You're watching \(mine.count) PR(s) on \"\(b.name)\".",
-                          ["board": b.name, "watching": mine.map(Self.watchInfo)])
+            return fencedResult(mine.isEmpty ? "You aren't watching any PRs on \"\(b.name)\"."
+                                             : "You're watching \(mine.count) PR(s) on \"\(b.name)\".",
+                                ["board": b.name, "watching": mine.map(Self.watchInfo)])
         }
         let boardCards = store.cards(in: b.id)
         let known = boardCards.flatMap { $0.agent?.pullRequests.map(\.url) ?? [] }
@@ -3622,8 +3625,8 @@ final class ToolRouter {
         } else {
             now = "Clawban hasn't read it from GitHub yet (gh may be missing or signed out); you'll hear what it finds."
         }
-        return result("Watching PR #\(number)\(existing == nil ? "" : " (already was)"). \(now) Clawban will message this "
-                      + "thread when it changes in a way that matters, until it merges or closes.", data)
+        return fencedResult("Watching PR #\(number)\(existing == nil ? "" : " (already was)"). \(now) Clawban will message this "
+                            + "thread when it changes in a way that matters, until it merges or closes.", data)
     }
 
     // MARK: Missions
@@ -3866,7 +3869,7 @@ final class ToolRouter {
         }
         let key = Missions.normalize(goal)
         if let same = b.allMissions.first(where: { $0.isOpen && Missions.normalize($0.goal) == key }) {
-            return result("That mission already exists (\(same.phase.label)); the user answers it in the chat.", Self.missionInfo(same))
+            return fencedResult("That mission already exists (\(same.phase.label)); the user answers it in the chat.", Self.missionInfo(same))
         }
         if b.allMissions.filter(\.isOpen).count >= Missions.openLimit {
             throw ToolError("\"\(b.name)\" already has \(Missions.openLimit) open missions; finish or cancel one first.")
@@ -3877,9 +3880,9 @@ final class ToolRouter {
         if let a = (args["autonomy"] as? String).flatMap(MissionAutonomy.init(rawValue:)) { m.autonomy = a }
         if let ms = (args["milestone"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !ms.isEmpty { m.milestone = ms }
         store.updateMissions(boardID: b.id) { $0.append(m) }
-        return result("Proposed mission \"\(m.title)\". The user sees a card in the chat with Start planning and Not now; "
-                      + "you'll get a [Clawban] message with their choice. Until then, don't plan it, create cards or start agents for it.",
-                      Self.missionInfo(m))
+        return fencedResult("Proposed mission \"\(m.title)\". The user sees a card in the chat with Start planning and Not now; "
+                            + "you'll get a [Clawban] message with their choice. Until then, don't plan it, create cards or start agents for it.",
+                            Self.missionInfo(m))
     }
 
     /// `clawban_mission_ask`: one decision for the user, as a card in the chat.
@@ -3898,7 +3901,7 @@ final class ToolRouter {
             throw ToolError("\(m.questions.count) decisions already wait on the user. Wait for their answers before asking more.")
         }
         if m.questions.contains(where: { Missions.normalize($0.question) == Missions.normalize(question) }) {
-            return result("The user already has that question to answer.", Self.missionInfo(m))
+            return fencedResult("The user already has that question to answer.", Self.missionInfo(m))
         }
         var q = MissionQuestion(question: question)
         q.context = (args["context"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
@@ -3911,8 +3914,8 @@ final class ToolRouter {
         AgentMonitor.deliverNotification(title: "Decision for \"\(m.title)\"",
                                          body: MateNotifications.oneLine(question, limit: 200),
                                          id: "mission-question-\(q.id.uuidString)", link: .mission(m.id), urgent: false)
-        return result("Asked. It shows in the chat as a card; their answer comes back as a [Clawban] \"Decision D\(m.nextDecisionNumber)\" "
-                      + "message. Don't continue past it on a guess.", ["mission": m.title, "question": question])
+        return fencedResult("Asked. It shows in the chat as a card; their answer comes back as a [Clawban] \"Decision D\(m.nextDecisionNumber)\" "
+                            + "message. Don't continue past it on a guess.", ["mission": m.title, "question": question])
     }
 
     // MARK: S5 Planning Artifact Parsers (Scoping, Acceptance, Amendments, Escapes)
@@ -4343,7 +4346,7 @@ final class ToolRouter {
         let changes = args["goal"] != nil || args["title"] != nil || args["notes"] != nil || args["agent_defaults"] != nil
             || baseBranch != nil || newScoping != nil || newAcceptance != nil || proposedAmendment != nil || !newEscapes.isEmpty
             || !attach.isEmpty || !detach.isEmpty || !decided.isEmpty || continueAsk != nil
-        guard changes else { return result("Mission \"\(m.title)\".", infoWithBuild(m, board: b)) }
+        guard changes else { return fencedResult("Mission \"\(m.title)\".", infoWithBuild(m, board: b)) }
         var made: [MissionDecision] = []
         store.updateMissions(boardID: b.id) { list in
             guard let i = list.firstIndex(where: { $0.id == m.id }) else { return }
@@ -4432,7 +4435,7 @@ final class ToolRouter {
             }
         }
         let after = store.board(b.id)?.allMissions.first { $0.id == m.id } ?? now
-        return result("Updated mission \"\(after.title)\"." + recorded, infoWithBuild(after, board: b))
+        return fencedResult("Updated mission \"\(after.title)\"." + recorded, infoWithBuild(after, board: b))
     }
 
     /// `clawban_submit_plan`: the stages wait for the user's approval; the minion is asked to vet them.
@@ -4612,7 +4615,7 @@ final class ToolRouter {
         } else {
             summaryText += "This board has no minion, so vet it yourself: reread it cold as a reviewer and call clawban_review_plan."
         }
-        return result(summaryText, Self.missionInfo(store.board(b.id)?.allMissions.first { $0.id == m.id } ?? submitted))
+        return fencedResult(summaryText, Self.missionInfo(store.board(b.id)?.allMissions.first { $0.id == m.id } ?? submitted))
     }
 
     /// `clawban_stage_proof`: what was shown working in the running app for one stage.
@@ -4935,7 +4938,7 @@ final class ToolRouter {
                 if let size = st.size, !size.isEmpty { entry["size"] = size }
                 return entry
             }
-            return result("The plan for \"\(m.title)\" (plan_revision \(m.planRevision ?? 0)). Vet all 5 lenses, then call clawban_review_plan with a verdict.", data)
+            return fencedResult("The plan for \"\(m.title)\" (plan_revision \(m.planRevision ?? 0)). Vet all 5 lenses, then call clawban_review_plan with a verdict.", data)
         }
         guard let verdict = MissionVerdict(rawValue: raw) else { throw ToolError("verdict must be pass, needs_work or blocked.") }
         guard let summary = (args["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else {
@@ -5020,8 +5023,8 @@ final class ToolRouter {
         let escalated = effective != verdict
             ? " (rolled up from \(verdict.label) to \(effective.label) by max lens severity)"
             : ""
-        return result("Recorded \(effective.label)\(escalated) on \"\(m.title)\". The user sees it on the approve card"
-                      + (isMinion ? " and the captain was told." : "."), out)
+        return fencedResult("Recorded \(effective.label)\(escalated) on \"\(m.title)\". The user sees it on the approve card"
+                            + (isMinion ? " and the captain was told." : "."), out)
     }
 
     /// `clawban_tell_minion` (from the captain).
@@ -5069,8 +5072,8 @@ final class ToolRouter {
                 store.resolveInboxItem(id, boardID: b.id, resolution: "Captain: " + InboxActions.cap(InboxActions.flatten(message), 160))
             }
         }
-        return result("Sent to the \(toMinion ? "minion" : "captain") of \"\(b.name)\" (thread \(target.threadID)).",
-                      ["board": b.id.uuidString, "thread_id": target.threadID])
+        return fencedResult("Sent to the \(toMinion ? "minion" : "captain") of \"\(b.name)\" (thread \(target.threadID)).",
+                            ["board": b.id.uuidString, "thread_id": target.threadID])
     }
 
     // MARK: Message board
@@ -5089,17 +5092,17 @@ final class ToolRouter {
         let from = MateMessage.missionMate(own.title)
         store.appendMateMessage(MateMessage(from: from, missionID: own.id, to: MateMessage.boardMate, text: body), to: b.id)
         guard let target = store.board(b.id)?.mate ?? b.mate else {
-            return result("Posted to the board. It has no captain to tell, so the user sees it on the message board.",
-                          ["mission": own.title, "delivered": false])
+            return fencedResult("Posted to the board. It has no captain to tell, so the user sees it on the message board.",
+                                ["mission": own.title, "delivered": false])
         }
         do {
             try await sendCoordinatorMessage(target, prefix: "[Clawban] Mission mate for \"\(own.title)\": ",
                                              untrustedBody: body, inline: true)
         } catch {
-            return result("Posted to the board, but couldn't reach the board's captain (\(error.localizedDescription)); it will see "
-                          + "the post in clawban_board_status.", ["mission": own.title, "delivered": false])
+            return fencedResult("Posted to the board, but couldn't reach the board's captain (\(error.localizedDescription)); it will see "
+                                + "the post in clawban_board_status.", ["mission": own.title, "delivered": false])
         }
-        return result("Posted to the board and told the board's captain.", ["mission": own.title, "delivered": true])
+        return fencedResult("Posted to the board and told the board's captain.", ["mission": own.title, "delivered": true])
     }
 
     /// The open mission `value` names (a mission id, a `clawban://mission/<id>` link, or a title), on `board` or, with no
@@ -5182,8 +5185,8 @@ final class ToolRouter {
         var info: [String: Any] = ["board": b.name, "board_link": DeepLink.board(b.id).string, "thread_id": target.threadID, "asked": who]
         if who == "mate" { info["mission_link"] = home }
         guard isT3 else {
-            return result("Asked \(name). It runs on Rex, whose replies can't be read from here, so the answer will be "
-                          + "in its chat (\(home)); tell the user.", info.merging(["answered": false]) { $1 })
+            return fencedResult("Asked \(name). It runs on Rex, whose replies can't be read from here, so the answer will be "
+                                + "in its chat (\(home)); tell the user.", info.merging(["answered": false]) { $1 })
         }
 
         let deadline = Date.now.addingTimeInterval(askMateTimeout)
@@ -5199,9 +5202,9 @@ final class ToolRouter {
             try? await Task.sleep(nanoseconds: UInt64(max(askMatePoll, 0.01) * 1_000_000_000))
         }
         guard !latest.isEmpty else {
-            return result("Asked \(name), but it hasn't answered within \(Int(askMateTimeout)) seconds (it may be busy). "
-                          + "The question is delivered; its answer will be in its chat (\(home)). Tell the user "
-                          + "and carry on without it.", info.merging(["answered": false]) { $1 })
+            return fencedResult("Asked \(name), but it hasn't answered within \(Int(askMateTimeout)) seconds (it may be busy). "
+                                + "The question is delivered; its answer will be in its chat (\(home)). Tell the user "
+                                + "and carry on without it.", info.merging(["answered": false]) { $1 })
         }
         let nonce = MCPFencing.randomNonce()
         let text = SecretRedactor.shared.redact(latest.map(\.text).joined(separator: "\n\n"))
@@ -5245,8 +5248,8 @@ final class ToolRouter {
         } catch {
             throw ToolError("Saved on the message board, but couldn't reach \"\(m.title)\"'s mate: \(error.localizedDescription).")
         }
-        return result("Sent to the mate of \"\(m.title)\" and kept on the message board.",
-                      ["mission": m.title, "thread_id": target.threadID])
+        return fencedResult("Sent to the mate of \"\(m.title)\" and kept on the message board.",
+                            ["mission": m.title, "thread_id": target.threadID])
     }
 
     private func readAgent(_ args: [String: Any], caller: ResolvedCaller) async throws -> ToolResult {
@@ -5416,8 +5419,8 @@ final class ToolRouter {
             let a = answers[q.id].map { ($0 as? [String])?.joined(separator: ", ") ?? "\($0)" } ?? ""
             return "\(q.text) → \(a)"
         }.joined(separator: "; ")
-        return result("Sent the user's answer to the agent on \"\(card.title)\": \(summary). It carries on from here. \(link)",
-                      ["card": card.id.uuidString, "request_id": request.requestID, "answers": answers])
+        return fencedResult("Sent the user's answer to the agent on \"\(card.title)\": \(summary). It carries on from here. \(link)",
+                            ["card": card.id.uuidString, "request_id": request.requestID, "answers": answers])
     }
 
     private func detachAgent(_ args: [String: Any], caller: ResolvedCaller) throws -> ToolResult {
@@ -5508,7 +5511,7 @@ final class ToolRouter {
         let verb = outcome.created ? "Built" : "Updated"
         var text = "\(verb) \"\(b.name)\": \(outcome.total) tickets due, \(outcome.added) added. \(DeepLink.board(b.id).markdown)"
         if let e = dueToday.lastError { text += " Note: \(e)" }
-        return result(text, boardInfo(b))
+        return fencedResult(text, boardInfo(b))
     }
 
     private func notifyUser(_ args: [String: Any], context: ToolContext, caller: ResolvedCaller) throws -> ToolResult {
