@@ -406,6 +406,21 @@ fn a_place_in_an_answer_leads_to_its_line() {
     assert_eq!(pull.cursor.as_ref().unwrap().path, STORE);
 }
 
+#[test]
+fn another_pull_request_opens_at_its_top() {
+    let mut rig = open();
+    let top = |rig: &Rig| rig.rt.find("review-threads").unwrap().1;
+    let first = top(&rig);
+    rig.update(|_, tx| tx.scroll_to_instant("review-conversation", 0.0, 60.0));
+    settle(&mut rig);
+    assert!(top(&rig) < first, "it scrolled");
+    let other = pr(36);
+    rig.update(|app, tx| app.show_pull(&other, tx));
+    settle(&mut rig);
+    assert_eq!(on_show(&rig), other);
+    assert!((top(&rig) - first).abs() < 0.5, "{} not {first}", top(&rig));
+}
+
 // What leaves Clawban
 
 /// Everything that would change something on GitHub, or run a command.
@@ -475,7 +490,7 @@ fn the_choices_of_a_review_fit_a_narrow_pane() {
     let elements = rig.rt.elements();
     let pane = elements
         .iter()
-        .find(|e| e.key.as_deref() == Some("review-pull"));
+        .find(|e| e.key.as_deref() == Some("review-pull-demo/trailhead#37"));
     let pane = pane.unwrap().rect;
     let last = rig.rt.find_by_role("radio", "Changes").unwrap();
     assert!(last.rect[0] + last.rect[2] <= pane[0] + pane[2]);

@@ -101,8 +101,9 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
 }
 
 fn pull(app: &AppState, theme: &Theme, shown: &Shown, pr: &PrId, width: f32) -> El {
+    // Each has its own scroll position: another one opens at its top.
     let out = col()
-        .key("review-pull")
+        .key(format!("review-pull-{pr}"))
         .role("region")
         .label(format!("Pull request {pr}"))
         .w_full()
