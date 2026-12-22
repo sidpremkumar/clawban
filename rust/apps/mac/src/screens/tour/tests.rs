@@ -216,7 +216,8 @@ fn it_comes_back_until_the_user_starts_and_never_after_that() {
         }
         assert!(rig.app().sheet.is_none());
         if starts_empty {
-            rig.update(|app, tx| assert!(app.start_empty(tx)));
+            rig.update(|app, tx| app.with_boards(|_, _| (), tx));
+            assert!(rig.app().engine().is_some());
         }
         has_come
     };
