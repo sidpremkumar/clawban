@@ -13,8 +13,7 @@ use crate::t3::db::take_queries;
 use crate::t3::db::turn_items::TurnItem;
 use crate::t3::fixture::{TestClock, TestHome, TestItem, id};
 
-const FIXTURE: &str =
-    include_str!("../../../../../../Tests/ClawbanTests/Fixtures/mate_turn_items.json");
+const FIXTURE: &str = include_str!("../../../fixtures/t3/mate_turn_items.json");
 const ATTACHMENTS: &str = "/home/.t3/userdata/attachments";
 
 #[derive(Deserialize)]

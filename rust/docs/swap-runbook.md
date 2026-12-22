@@ -116,8 +116,9 @@ Do these in order. Each one helps without the next.
    Check it: `curl -sL https://github.com/sidpremkumar/clawban/releases/download/beta-feed/appcast.xml | grep shortVersion`.
 3. **Take the copies back that have it**, one by one: ["One Mac"](#one-mac). Nothing moves them back by itself. They stay on
    the Rust app, and it keeps working.
-4. **Only to publish Swift builds again**: revert the cutover PR (`git revert <commit>` after a squash, `git revert -m 1
-   <commit>` after a merge commit) in a PR of its own. Merging that publishes at once: `ci.yml` has its Swift release job
+4. **Only to publish Swift builds again**: revert the removal of the Swift app first. It is part of the cutover PR, so revert
+   that (`git revert <commit>` after a squash, `git revert -m 1 <commit>` after a merge commit) in a PR of its own: the Swift
+   sources and their release scripts come back with it. Steps 1 to 3 don't need them. Merging that publishes at once: `ci.yml` has its Swift release job
    back, which needs no variable, and the earlier iPhone app is uploaded to TestFlight. To stop those, put
    `[skip release]` and `[skip testflight]` in the message of the revert commit itself.
 

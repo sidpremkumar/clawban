@@ -6,12 +6,17 @@ options:
     iOS: "18.0"
   createIntermediateGroups: true
 packages:
-  Sparkle:
-    url: https://github.com/sparkle-project/Sparkle
-    from: 2.6.0
   # Rune's SwiftUI host, copied from the Rune rev pinned in rust/Cargo.toml. Only ClawbanIOS uses it.
   RuneView:
     path: rust/apps/ios/RuneView
+# What copies of the Swift app trust and read to update into the Rust one (Sparkle). No target uses this group:
+# scripts/rune/publish-update.sh reads these three lines and writes them into the bundle, along with the identity and the team
+# below. rust/docs/releasing-rune.md.
+settingGroups:
+  sparkle:
+    SUFeedURL: https://github.com/sidpremkumar/clawban/releases/latest/download/appcast.xml
+    ClawbanBetaFeedURL: https://github.com/sidpremkumar/clawban/releases/download/beta-feed/appcast.xml
+    SUPublicEDKey: a0l3wPUw1dDt0WuUw1fvNFBK6tykiGOI5OFsjNHqgSA=
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -23,75 +28,6 @@ settings:
     DEVELOPMENT_TEAM: TD6ZPWX7QD
     ENABLE_HARDENED_RUNTIME: NO
 targets:
-  Clawban:
-    type: application
-    platform: macOS
-    sources:
-      - path: Sources/Clawban
-    dependencies:
-      - package: Sparkle
-        product: Sparkle
-      # The stdio MCP bridge ships inside the app: Clawban.app/Contents/MacOS/clawban-mcp
-      - target: clawban-mcp
-        embed: true
-        copy:
-          destination: executables
-      # The signed Swift Rex hook helper ships inside the app: Clawban.app/Contents/MacOS/clawban-rex-hook
-      - target: clawban-rex-hook
-        embed: true
-        copy:
-          destination: executables
-    info:
-      path: Sources/Clawban/Info.plist
-      properties:
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleURLTypes:
-          - CFBundleURLName: com.sidpremkumar.clawban
-            CFBundleURLSchemes: [clawban]
-        # Self-update (Sparkle). The stable feed is the appcast.xml attached to the latest GitHub release of this repo
-        # (beta builds are prereleases, so never "latest"). Copies opted in to beta updates read ClawbanBetaFeedURL,
-        # the appcast on the rolling beta-feed release, instead (UpdateTrack, docs/releasing.md).
-        # Only release builds (scripts/publish-update.sh sets CLAWBAN_UPDATES_ENABLED=YES) look for updates, so a
-        # local build installed by scripts/install.sh is never replaced by an older published release.
-        SUFeedURL: https://github.com/sidpremkumar/clawban/releases/latest/download/appcast.xml
-        ClawbanBetaFeedURL: https://github.com/sidpremkumar/clawban/releases/download/beta-feed/appcast.xml
-        SUPublicEDKey: a0l3wPUw1dDt0WuUw1fvNFBK6tykiGOI5OFsjNHqgSA=
-        SUEnableAutomaticChecks: true
-        SUScheduledCheckInterval: 1800
-        ClawbanUpdatesEnabled: $(CLAWBAN_UPDATES_ENABLED)
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban
-        PRODUCT_NAME: Clawban
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: Clawban
-        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
-        INFOPLIST_KEY_NSHumanReadableCopyright: ""
-        CLAWBAN_UPDATES_ENABLED: "NO"
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
-        ENABLE_APP_SANDBOX: NO
-        OTHER_LDFLAGS: "-lsqlite3"
-  clawban-mcp:
-    type: tool
-    platform: macOS
-    sources:
-      - path: Sources/ClawbanMCP
-    settings:
-      base:
-        PRODUCT_NAME: clawban-mcp
-        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.mcp
-  clawban-rex-hook:
-    type: tool
-    platform: macOS
-    sources:
-      - path: Sources/ClawbanRexHook
-    settings:
-      base:
-        PRODUCT_NAME: clawban-rex-hook
-        PRODUCT_BUNDLE_IDENTIFIER: com.sidpremkumar.clawban.rexhook
   # Clawban for iPhone: a Swift shell whose screens are drawn by Rune (rust/apps/ios). Every push to main that changes it
   # uploads a TestFlight build: docs/ios.md.
   ClawbanIOS:
@@ -147,27 +83,7 @@ targets:
           CODE_SIGN_STYLE: Manual
           CODE_SIGN_IDENTITY: Apple Distribution
           PROVISIONING_PROFILE_SPECIFIER: Clawban iOS App Store
-  ClawbanTests:
-    type: bundle.unit-test
-    platform: macOS
-    sources:
-      - path: Tests/ClawbanTests
-    dependencies:
-      - target: Clawban
-    settings:
-      base:
-        GENERATE_INFOPLIST_FILE: YES
-        BUNDLE_LOADER: "$(TEST_HOST)"
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Clawban.app/Contents/MacOS/Clawban"
 schemes:
-  Clawban:
-    build:
-      targets:
-        Clawban: all
-        ClawbanTests: [test]
-    test:
-      targets:
-        - ClawbanTests
   ClawbanIOS:
     build:
       targets:

@@ -1,7 +1,8 @@
 # Clawban in Rust: rules for agents
 
-`rust/` is Clawban for the Mac and iPhone, written in Rust and [Rune](https://github.com/anomalyco/rune). It replaces the
-SwiftUI app in `Sources/Clawban`, which nothing builds any more; comments here that say "the Swift app" mean that one.
+`rust/` is Clawban for the Mac and iPhone, written in Rust and [Rune](https://github.com/anomalyco/rune). It replaced a
+SwiftUI app, which is gone from the repo. Comments and docs here that say "the Swift app", or name one of its files, mean that
+one: `git show v0.1.509:Sources/Clawban/…` has it.
 
 **A merge to `main` ships a beta.** Until the cutover PR has brought the port to `main`, its work lands on the integration
 branch `feat/rune-port` and no port PR is opened against `main`.
