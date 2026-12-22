@@ -51,7 +51,7 @@ mod touch_tests;
 mod view_tests;
 
 pub use card_view::CardView;
-pub use claw::agent_claw;
+pub use claw::{agent_claw, card_in_claw};
 pub use drag::{Announcement, DragEffect, DragEvent, DragState, Held, step};
 pub use face::{
     AgentActions, AgentApp, Assignee, CardAction, CardFace, CardMeta, CardPress, CardStatus, Due,
