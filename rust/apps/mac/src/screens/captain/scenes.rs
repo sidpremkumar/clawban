@@ -11,8 +11,8 @@ use clawban_integrations::t3::transcript::RunState;
 use clawban_store::settings::ui_state::PanelTab;
 
 use super::chat::{Chat, Fate, Status};
-use super::demo;
 use super::chats::message_notice;
+use super::demo;
 use super::recovery::{Role, notice};
 use super::source::Read;
 use crate::screens::Scene;

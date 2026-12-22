@@ -334,7 +334,9 @@ impl AppState {
             let board = view.board(board)?;
             let facts = view.facts(board, seen);
             let on = board.with(&facts);
-            let known = engine.services().map(|desk| known(&desk, on, is_live, seen.now));
+            let known = engine
+                .services()
+                .map(|desk| known(&desk, on, is_live, seen.now));
             Some(report(on, &items, &known.unwrap_or_default(), seen.now))
         };
         let copy = |app: &mut Self, text: Option<String>, tx: &mut Tx| {

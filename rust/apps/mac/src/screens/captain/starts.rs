@@ -3,8 +3,8 @@
 
 use std::collections::HashSet;
 
-use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::coordinator::CoordinatorThread;
+use clawban_domain::ids::{BoardId, CardId};
 use clawban_engine::automation::guard;
 use clawban_engine::command::Seat;
 use clawban_engine::crew;
@@ -136,8 +136,7 @@ impl AppState {
             match captain {
                 Sent::Done(None) => {}
                 Sent::Done(Some(minion)) => {
-                    let what =
-                        "Started the captain without a minion. Couldn't start the minion: ";
+                    let what = "Started the captain without a minion. Couldn't start the minion: ";
                     app.warn(format!("{what}{minion}"), tx);
                 }
                 Sent::DryRun => app.say_withheld(would_start(&Who::Captain), tx),

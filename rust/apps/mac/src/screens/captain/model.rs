@@ -3,6 +3,7 @@
 
 use clawban_domain::board::workspace::ThreadModel;
 use clawban_engine::outbound::ThreadAct;
+use clawban_engine::services::Desk;
 use clawban_integrations::t3::models::{
     ModelOption, ModelSelection, OptionKind, OptionValue, Provider, find_model,
 };
@@ -14,6 +15,7 @@ use rune::{El, HasPopup, Icon, PopupItem, PopupMenu, Tx, row};
 
 use super::chat::Chat;
 use super::subject::Subject;
+use crate::screens::bridge::act::Sent;
 use crate::shell::state::AppState;
 use crate::shell::views;
 

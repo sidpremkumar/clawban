@@ -18,6 +18,7 @@ use super::source::Key;
 use crate::shell::state::AppState;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(not(test), expect(dead_code, reason = "PR Review opens the last two"))]
 pub enum Who {
     Captain,
     Minion,
