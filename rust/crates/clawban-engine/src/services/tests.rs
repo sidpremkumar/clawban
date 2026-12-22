@@ -7,7 +7,9 @@ use clawban_domain::mission::MissionEvent;
 use clawban_domain::mission::phase::MissionAutonomy;
 use clawban_domain::pr::PrState;
 use clawban_domain::secrets::{Redacted, SecretKey};
+use clawban_integrations::github::Client;
 use clawban_integrations::poller::CancelToken;
+use clawban_integrations::process::{FakeRunner, ProcessError, Tool};
 use clawban_integrations::rex::audit::AuditLog;
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
@@ -86,6 +88,11 @@ impl Outside for World {
             std::thread::sleep(Duration::from_millis(5));
         }
         self.is_listening.store(false, Ordering::SeqCst);
+    }
+
+    fn github(&self) -> Arc<Client> {
+        let nothing = FakeRunner::always(Err(ProcessError::NotInstalled(Tool::Gh)));
+        Arc::new(Client::new(Arc::new(nothing), Fakes::at(T0).clock))
     }
 }
 

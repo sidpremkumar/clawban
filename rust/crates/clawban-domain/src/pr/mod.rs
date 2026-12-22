@@ -12,6 +12,7 @@ pub mod watch;
 use serde::{Deserialize, Serialize};
 
 use crate::time::Timestamp;
+use labels::Label;
 
 /// Whether a pull request is open, as GitHub counts it (a draft is open).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -115,6 +116,9 @@ pub struct PrDetails {
     /// The description's Proof section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof_text: Option<String>,
+    /// Its first few, for a row to show.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<Label>,
 }
 
 impl PrDetails {
@@ -138,6 +142,7 @@ impl PrDetails {
             auto_merge: false,
             mergeable: PrMergeable::Unknown,
             proof_text: None,
+            labels: Vec::new(),
         }
     }
 }

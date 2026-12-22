@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::ids::CardId;
-use clawban_domain::pr::labels::Label;
 use clawban_domain::pr::list::{PrFilter, PrItem, visible};
 use clawban_domain::pr::{PrDetails, PullRequestRef, link};
 use clawban_domain::time::{Span, Timestamp};
@@ -27,14 +26,7 @@ const STALE: Span = Span::minutes(2);
 pub const LIST: &str = "prs-list";
 pub const FIELD: &str = "prs-filter";
 
-/// A pull request on the list.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Listed {
-    /// Its card is [`NO_CARD`] when no agent of a board opened it.
-    pub item: PrItem,
-    pub labels: Vec<Label>,
-}
-
+/// The card of a pull request that no agent of a board opened.
 pub const NO_CARD: CardId = CardId::from_bytes([0; 16]);
 
 /// The pull requests of one repo that the filter and the search keep, most urgent first.
@@ -42,7 +34,7 @@ pub const NO_CARD: CardId = CardId::from_bytes([0; 16]);
 pub struct Section {
     /// "owner/repo", or a link that names none.
     pub repo: String,
-    pub items: Vec<Listed>,
+    pub items: Vec<PrItem>,
     pub is_cut: bool,
 }
 
@@ -146,7 +138,7 @@ impl AppState {
     }
 
     /// Every pull request known, in no order that matters.
-    pub(super) fn all_pulls(&self) -> Vec<Listed> {
+    pub(super) fn all_pulls(&self) -> Vec<PrItem> {
         let Some(prs) = self.prs() else {
             return Vec::new();
         };
@@ -157,41 +149,29 @@ impl AppState {
             .collect();
         let mut out = Vec::new();
         for repo in prs.repos() {
-            out.extend(repo.pulls.iter().map(|details| {
-                Listed {
-                    item: PrItem {
-                        card: cards.get(details.url.as_str()).copied().unwrap_or(NO_CARD),
-                        pr: PullRequestRef {
-                            number: details.number,
-                            url: details.url.clone(),
-                            state: Some(details.state),
-                            repository: Some(repo.repo.to_string()),
-                        },
-                        details: Some(details.clone()),
-                    },
-                    labels: repo
-                        .labels
-                        .get(&details.number)
-                        .cloned()
-                        .unwrap_or_default(),
-                }
+            out.extend(repo.pulls.iter().map(|details| PrItem {
+                card: cards.get(details.url.as_str()).copied().unwrap_or(NO_CARD),
+                pr: PullRequestRef {
+                    number: details.number,
+                    url: details.url.clone(),
+                    state: Some(details.state),
+                    repository: Some(repo.repo.to_string()),
+                },
+                details: Some(details.clone()),
             }));
         }
-        let open: HashSet<String> = out.iter().map(|pr| pr.item.pr.url.clone()).collect();
+        let open: HashSet<String> = out.iter().map(|item| item.pr.url.clone()).collect();
         let rest = linked.iter().filter(|(_, pr)| !open.contains(&pr.url));
-        out.extend(rest.map(|(card, pr)| Listed {
-            item: PrItem {
-                card: *card,
-                details: prs.details(&pr.url).cloned(),
-                pr: pr.clone(),
-            },
-            labels: Vec::new(),
+        out.extend(rest.map(|(card, pr)| PrItem {
+            card: *card,
+            details: prs.details(&pr.url).cloned(),
+            pr: pr.clone(),
         }));
         out
     }
 
     /// What the list shows, by repo: the boards' own repos first, with or without pull requests.
-    pub(super) fn pull_sections(&self, all: &[Listed]) -> Vec<Section> {
+    pub(super) fn pull_sections(&self, all: &[PrItem]) -> Vec<Section> {
         let Some(prs) = self.prs() else {
             return Vec::new();
         };
@@ -204,21 +184,13 @@ impl AppState {
                 is_cut: repo.is_cut,
             });
         }
-        let labels: HashMap<&str, &Vec<Label>> = all
-            .iter()
-            .map(|pr| (pr.item.pr.url.as_str(), &pr.labels))
-            .collect();
-        let items: Vec<PrItem> = all.iter().map(|pr| pr.item.clone()).collect();
-        for item in visible(&items, prs.filter, query) {
+        for item in visible(all, prs.filter, query) {
             let repo = link::repository(&item.pr).unwrap_or_else(|| item.pr.url.clone());
-            let labels = labels.get(item.pr.url.as_str());
-            let labels = labels.map(|labels| (*labels).clone()).unwrap_or_default();
-            let listed = Listed { item, labels };
             match sections.iter_mut().find(|section| section.repo == repo) {
-                Some(section) => section.items.push(listed),
+                Some(section) => section.items.push(item),
                 None => sections.push(Section {
                     repo,
-                    items: vec![listed],
+                    items: vec![item],
                     is_cut: false,
                 }),
             }
@@ -231,14 +203,26 @@ impl AppState {
         let limit = self.prs().map_or(0, |prs| prs.limit);
         let sections = self.pull_sections(&self.all_pulls());
         let items = sections.into_iter().flat_map(|section| section.items);
-        items.take(limit).map(|pr| pr.item.pr.url).collect()
+        items.take(limit).map(|item| item.pr.url).collect()
     }
 
     /// The pull requests the Review button offers: those the search keeps.
-    pub(super) fn pulls_to_review(&self, all: &[Listed]) -> Vec<PrItem> {
+    pub(super) fn pulls_to_review(&self, all: &[PrItem]) -> Vec<PrItem> {
         let query = self.prs().map_or("", |prs| prs.query.text.trim());
-        let items: Vec<PrItem> = all.iter().map(|pr| pr.item.clone()).collect();
-        reviewable(&visible(&items, PrFilter::All, query))
+        reviewable(&visible(all, PrFilter::All, query))
+    }
+
+    /// The client the engine's monitor reads GitHub with, so a pause found by either holds for both. Without an outside
+    /// there is no monitor, and nobody to share with.
+    pub fn github_client(&self) -> Arc<Client> {
+        let outside = self.engine().and_then(|e| e.ports().outside.clone());
+        outside.map_or_else(
+            || {
+                let runner = Arc::new(SystemRunner::new());
+                Arc::new(Client::new(runner, self.place.clock.clone()))
+            },
+            |outside| outside.github(),
+        )
     }
 
     fn pulls_source(&mut self) -> Arc<dyn Pulls> {
@@ -249,10 +233,8 @@ impl AppState {
             Arc::new(Demo)
         } else {
             let runner = Arc::new(SystemRunner::new());
-            Arc::new(FromGitHub {
-                client: Arc::new(Client::new(runner.clone(), self.place.clock.clone())),
-                runner,
-            })
+            let client = self.github_client();
+            Arc::new(FromGitHub { client, runner })
         };
         self.prs_mut().source = Some(source.clone());
         source

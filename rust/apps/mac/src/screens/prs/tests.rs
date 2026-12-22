@@ -222,10 +222,7 @@ fn the_footer_shows_the_size_of_the_change() {
 const OPEN_PRS: &str = r#"{"data":{"rateLimit":{"remaining":4000,"resetAt":"2026-03-01T13:00:00Z"},
 "repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[
 {"number":7,"url":"https://github.com/demo/trailhead/pull/7","title":"Seven","state":"OPEN",
-"reviewDecision":"APPROVED","commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}]}}}}"#;
-const SEARCH: &str = r##"{"data":{"viewer":{"login":"sam"},"search":{"nodes":[
-{"number":7,"title":"Seven","url":"https://github.com/demo/trailhead/pull/7","state":"OPEN",
-"repository":{"nameWithOwner":"demo/trailhead"},"labels":{"nodes":[{"name":"bug","color":"d73a4a"}]}}]}}}"##;
+"reviewDecision":"APPROVED","labels":{"nodes":[{"name":"bug","color":"d73a4a"}]},"commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}}]}}}}"#;
 const LINKED: &str = r#"{"data":{"r0":{"p0":{"number":3,"url":"https://github.com/demo/trailhead/pull/3",
 "title":"Three","state":"MERGED"}}}}"#;
 
@@ -256,9 +253,7 @@ fn ask() -> Ask {
 #[test]
 fn each_repo_is_read_once_and_then_the_cards_own() {
     let (source, runner) = github(|said| {
-        Ok(Output::ok(if said.contains("is:open repo:") {
-            SEARCH
-        } else if said.contains("pullRequest(number:3)") {
+        Ok(Output::ok(if said.contains("pullRequest(number:3)") {
             LINKED
         } else {
             OPEN_PRS
@@ -275,12 +270,12 @@ fn each_repo_is_read_once_and_then_the_cards_own() {
         (seven.number, seven.checks, seven.review),
         (7, PrChecks::Passing, PrReview::Approved)
     );
-    assert_eq!(repo.labels[&7][0].name, "bug");
+    assert_eq!(seven.labels[0].name, "bug");
     let linked: Vec<_> = read.linked.iter().map(|pr| pr.number).collect();
     assert_eq!(linked, [3], "7 is among the open ones");
     let calls = runner.calls();
     let gh: Vec<_> = calls.iter().filter(|call| call.tool == Tool::Gh).collect();
-    assert_eq!(gh.len(), 3);
+    assert_eq!(gh.len(), 2, "labels come with the rest");
     for call in gh {
         let said = call.args_text().join(" ");
         assert!(said.starts_with("api graphql") && !said.contains("mutation"));

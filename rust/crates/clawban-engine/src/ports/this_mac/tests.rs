@@ -105,6 +105,13 @@ fn rex_writes_to_the_log_that_others_are_given() {
 }
 
 #[test]
+fn whoever_reads_github_waits_for_the_same_rate_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let mac = launch(&dir, 1).mac;
+    assert!(Arc::ptr_eq(&mac.github(), &mac.github));
+}
+
+#[test]
 fn rex_goes_by_the_engines_settings_as_they_are_now() {
     let dir = tempfile::tempdir().unwrap();
     let Launch { engine, mac } = launch(&dir, 1);
