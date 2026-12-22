@@ -123,7 +123,12 @@ impl Ask<'_> {
         let now = view.card(card.id).unwrap_or(card);
         let state = now.agent.as_ref().and_then(|a| a.loop_state.as_ref());
         match state.filter(|state| state.is_paused()) {
-            Some(state) => Err(Refusal::LoopPaused(state.refusal(now))),
+            Some(state) => {
+                // What failed is told in the words of the check or the agent.
+                let mut state = state.clone();
+                state.summary = state.summary.map(|why| self.quote(&why));
+                Err(Refusal::LoopPaused(state.refusal(now)))
+            }
             None => Ok(()),
         }
     }
@@ -497,11 +502,15 @@ pub(super) struct Answered {
 fn answers(
     asked: &Questions,
     given: &BTreeMap<String, Given>,
+    ask: &Ask<'_>,
 ) -> Result<for_mcp::Answers, Refusal> {
     let answer = |question: &for_mcp::Question| {
         let values = given.get(&question.id).map(Given::values);
         let values = values.filter(|values| !values.is_empty());
-        let values = values.ok_or_else(|| Refusal::Unanswered(question.id.clone()))?;
+        let values = values.ok_or_else(|| Refusal::Unanswered {
+            id: question.id.clone(),
+            question: ask.quote(&question.text),
+        })?;
         let answer = if question.multi_select {
             for_mcp::Answer::Many(values)
         } else {
@@ -517,6 +526,7 @@ fn wanted<'r>(
     requests: &'r [PendingRequest],
     given: &BTreeMap<String, Given>,
     card: &Card,
+    ask: &Ask<'_>,
 ) -> Result<(&'r PendingRequest, &'r Questions), Refusal> {
     let link = DeepLink::Card(card.id).markdown();
     if questions(requests).next().is_none() {
@@ -525,6 +535,7 @@ fn wanted<'r>(
             Some(other) => Refusal::NotAQuestion {
                 title,
                 what: other.kind.headline().to_lowercase(),
+                asked: ask.quote(&other.title),
                 link,
             },
             None => Refusal::NothingAsked(title, link),
@@ -570,24 +581,25 @@ impl Tool for AnswerAgent {
         let thread: &ThreadId = &agent.thread_id;
         let requests = ask.engine.ports().lookups.requests(thread);
         let requests = requests.map_err(|_| Refusal::UnreadQuestions)?;
-        let (request, asked) = wanted(&requests, &given, card)?;
-        let answers = answers(asked, &given)?;
+        let (request, asked) = wanted(&requests, &given, card, ask)?;
+        let answers = answers(asked, &given, ask)?;
         let desk = ask.desk()?;
         let response = Response::Answers(answers.clone());
         let sent = desk.tools.out.answer(thread, request, &response);
         let sent = sent.map_err(|why| Refusal::NotAnswered(reason(&why)))?;
-        // The questions are the agent's words, which stay out of what Clawban says itself. The ids do.
-        let summary: Vec<_> = answers
+        let summary: Vec<_> = asked
+            .questions
             .iter()
-            .map(|(id, answer)| {
-                let answer = match answer {
-                    for_mcp::Answer::One(text) => text.clone(),
-                    for_mcp::Answer::Many(all) => all.join(", "),
+            .map(|question| {
+                let answer = match answers.get(&question.id) {
+                    Some(for_mcp::Answer::One(text)) => text.clone(),
+                    Some(for_mcp::Answer::Many(all)) => all.join(", "),
+                    None => String::new(),
                 };
-                format!("{id} → {answer}")
+                format!("{} → {answer}", question.text)
             })
             .collect();
-        let summary = summary.join("; ");
+        let summary = ask.quote(&summary.join("; "));
         let (title, link) = (&card.title, DeepLink::Card(card.id).markdown());
         let said = match sent {
             outbound::Answer::Done(()) => format!(
@@ -605,6 +617,6 @@ impl Tool for AnswerAgent {
             request_id: asked.request.to_string(),
             answers,
         };
-        Ok(Answer::Plain(said, answered))
+        Ok(Answer::Fenced(said, answered))
     }
 }

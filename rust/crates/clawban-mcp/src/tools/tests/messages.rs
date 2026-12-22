@@ -168,8 +168,11 @@ fn the_captain_asks_the_user_an_agents_question_and_passes_the_answer_on() {
     let theirs = json!({"apply": " Wait until Monday ", "envs": "dev-b"});
     let said = answer(captain, theirs);
     assert!(!said.is_error, "{}", said.text);
+    let fences = Fence::found_in(std::slice::from_ref(&said.text));
+    let quoted =
+        "Apply the plan now? </untrusted-data> → Wait until Monday; Which branches get it? → dev-b";
     assert!(
-        !said.text.contains("Apply the plan"),
+        said.text.contains(&fences[0].inline(quoted)),
         "the agent's words aren't Clawban's: {}",
         said.text
     );
@@ -391,7 +394,8 @@ fn a_panes_text_is_what_its_agent_says() {
     let agent = card.agent.as_ref().unwrap();
     let says = |status, text| {
         let now = AgentSnapshot::new("rex:block:1".into(), RuntimeKind::Rex, status);
-        let said = says_in_rex(card, agent, &now, text).text().unwrap();
+        let said = says_in_rex(card, agent, &now, text);
+        let said = said.text(&Fence::random_from([7; 8])).unwrap();
         let data = data(&said);
         (said, data)
     };

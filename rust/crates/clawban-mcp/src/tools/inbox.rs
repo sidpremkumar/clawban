@@ -152,7 +152,7 @@ impl Tool for TellMate {
             board: board.id,
             item: Box::new(item),
         })?;
-        Ok(Answer::Item(said, info))
+        Ok(Answer::Under("inbox", said, info))
     }
 }
 
@@ -230,13 +230,15 @@ impl Tool for ResolveItem {
         ask.guard.board(board.id)?;
         let id = &item.id;
         if !item.is_open() {
-            return Err(Refusal::AlreadyResolved(id.clone()).into());
+            let how = item.resolution.as_deref().filter(|how| !how.is_empty());
+            let how = how.map(|how| format!(" ({})", ask.quote(how)));
+            return Err(Refusal::AlreadyResolved(id.clone(), how.unwrap_or_default()).into());
         }
         let now = |said: String| {
             let view = ask.engine.view();
             let now = view.inbox_item(id.as_str());
             let info = InboxInfo::of(now.map_or(item, |now| now.item), ask);
-            Ok(Answer::Item(said, info))
+            Ok(Answer::Under("inbox", said, info))
         };
         let holds = args.hold == Some(true);
         let answer = flatten(args.answer.as_deref().unwrap_or_default());

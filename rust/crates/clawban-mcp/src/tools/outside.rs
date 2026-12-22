@@ -99,7 +99,7 @@ impl Tool for ListLinearTeams {
             })
             .collect();
         let said = format!("{} team(s).", teams.len());
-        Ok(Answer::Plain(said, Teams { teams }))
+        Ok(Answer::Fenced(said, Teams { teams }))
     }
 }
 
@@ -141,7 +141,7 @@ impl Tool for ListLinearProjects {
             .collect();
         let said = format!("{} project(s) in {}.", projects.len(), team.name);
         let team = team.name;
-        Ok(Answer::Plain(said, Projects { team, projects }))
+        Ok(Answer::Fenced(said, Projects { team, projects }))
     }
 }
 
@@ -178,6 +178,6 @@ impl Tool for ListT3Projects {
             })
             .collect();
         let said = format!("{} T3 project(s).", projects.len());
-        Ok(Answer::Plain(said, T3Projects { projects }))
+        Ok(Answer::Fenced(said, T3Projects { projects }))
     }
 }

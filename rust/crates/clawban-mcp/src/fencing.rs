@@ -1,20 +1,46 @@
-//! Marks what came from outside in a tool's answer as data: card notes, agents' words, inbox items. Ids, titles and
-//! links stay as they are, since the caller hands them back to other tools.
+//! Marks what came from outside in a tool's answer as data: card notes, agents' words, inbox items, a mission's plan.
+//! Ids, titles, names and links stay as they are, since the caller hands them back to other tools.
 
 use clawban_domain::chat::fence::Fence;
 use serde_json::Value;
 
 /// Prose from outside wherever it stands.
-const PROSE: &[&str] = &[
+pub(crate) const PROSE: &[&str] = &[
     "notes",
     "description",
-    "body",
     "detail",
     "failure",
+    "last_failure_signature",
     "text",
     "question",
     "answer",
+    "reply",
+    "why",
     "sync_error",
+    "pr_label_error",
+    "post_error",
+    // A mission's.
+    "goal",
+    "plan",
+    "brief",
+    "reason",
+    "limit_reason",
+    "proof_signal",
+    "replacement_text",
+    "evidence",
+];
+
+/// Lists, of whatever depth, whose every text is prose.
+pub(crate) const PROSE_LISTS: &[&str] = &[
+    "findings",
+    "disagreements",
+    "citations",
+    "agent_defaults",
+    "waiting_on_user",
+    // What a query found. A board's columns are no texts, so their names stay.
+    "columns",
+    "series",
+    "rows",
 ];
 
 /// Under these a `summary` is prose. Under `subtasks` it is Clawban's own count.
@@ -24,6 +50,8 @@ const PROSE_SUMMARIES: &[&str] = &[
     "inbox",
     "checks",
     "review",
+    "lenses",
+    "amendments",
     "loop_state",
 ];
 
@@ -36,60 +64,62 @@ fn is_prose(key: &str, parent: Option<&str>, text: &str) -> bool {
         "proof" => text != "missing",
         "summary" => parent.is_some_and(|p| PROSE_SUMMARIES.contains(&p)),
         "label" => parent == Some("options"),
-        "title" => parent == Some("other_requests"),
+        "title" => matches!(parent, Some("other_requests" | "pull")),
+        // Under the question's id.
+        _ if parent == Some("answers") => true,
         _ => PROSE.contains(&key),
     }
 }
 
-/// Fences the prose in `value`, and says whether there was any.
-fn fence_in(value: &mut Value, parent: Option<&str>, fence: &Fence) -> bool {
-    let mut any = false;
+/// Fences the prose in `value`.
+fn fence_in(value: &mut Value, parent: Option<&str>, fence: &Fence) {
     match value {
         Value::Object(fields) => {
             for (key, child) in fields.iter_mut() {
                 match child {
                     Value::String(text) if is_prose(key, parent, text) => {
                         *text = fence.block(text);
-                        any = true;
                     }
-                    Value::Array(items) if key == "findings" => {
-                        for item in items {
-                            any |= fence_finding(item, fence);
-                        }
+                    child if PROSE_LISTS.contains(&key.as_str()) => {
+                        fence_all(child, key, fence);
                     }
-                    child => any |= fence_in(child, Some(key), fence),
+                    child => fence_in(child, Some(key), fence),
                 }
             }
         }
         Value::Array(items) => {
             for item in items {
-                any |= fence_in(item, parent, fence);
+                fence_in(item, parent, fence);
             }
         }
         _ => {}
     }
-    any
 }
 
-fn fence_finding(item: &mut Value, fence: &Fence) -> bool {
-    match item {
-        Value::String(text) if !text.is_empty() => {
-            *text = fence.block(text);
-            true
-        }
-        item => fence_in(item, Some("findings"), fence),
+/// Fences every text in the list `key`.
+fn fence_all(value: &mut Value, key: &str, fence: &Fence) {
+    match value {
+        Value::String(text) if !text.is_empty() => *text = fence.block(text),
+        Value::Array(items) => items
+            .iter_mut()
+            .for_each(|item| fence_all(item, key, fence)),
+        other => fence_in(other, Some(key), fence),
     }
 }
 
-/// `summary`, which is Clawban's own, and `data` below it with its prose fenced. `root` is the key the data would stand
-/// under, when that decides what is prose in it.
+/// `summary`, in which prose is fenced already, and `data` below it with its prose fenced. `root` is the key the data
+/// would stand under, when that decides what is prose in it.
 pub(crate) fn text(summary: &str, mut data: Value, root: Option<&str>, fence: &Fence) -> String {
-    let any = fence_in(&mut data, root, fence);
-    let body = format!("{summary}\n\n{data:#}");
-    if any {
-        format!("{}\n{body}", fence.instruction())
+    fence_in(&mut data, root, fence);
+    format!("{summary}\n\n{data:#}")
+}
+
+/// All a tool says, or why it did nothing. When `fence` marks any of it, a line above says what that means.
+pub(crate) fn explained(said: String, fence: &Fence) -> String {
+    if Fence::found_in(std::slice::from_ref(&said)).contains(fence) {
+        format!("{}\n{said}", fence.instruction())
     } else {
-        body
+        said
     }
 }
 
@@ -141,6 +171,7 @@ mod tests {
             "other_requests": [{"title": "t"}],
             "stages": [{"proof": "missing"}, {"proof": "p"}],
             "review": {"findings": ["", "x", {"text": "y"}]},
+            "rows": [["cell", ""], [1, null]],
         });
         let expected = json!({
             "id": "1", "title": "Keep", "url": "u", "status": "failed", "notes": block("n"), "description": "",
@@ -152,6 +183,7 @@ mod tests {
             "other_requests": [{"title": block("t")}],
             "stages": [{"proof": "missing"}, {"proof": block("p")}],
             "review": {"findings": ["", block("x"), {"text": block("y")}]},
+            "rows": [[block("cell"), ""], [1, null]],
         });
         assert_eq!(fenced(data, None), expected);
     }
@@ -165,10 +197,16 @@ mod tests {
 
     #[test]
     fn the_reader_is_told_only_when_something_is_fenced() {
-        let plain = text("Done.", json!({"id": "1"}), None, &fence());
+        let say = |summary: &str, data| explained(text(summary, data, None, &fence()), &fence());
+        let plain = say("Done.", json!({"id": "1"}));
         assert_eq!(plain, "Done.\n\n{\n  \"id\": \"1\"\n}");
-        let told = text("Done.", json!({"notes": "n"}), None, &fence());
+        let told = say("Done.", json!({"notes": "n"}));
         let start = format!("{}\nDone.\n\n{{", fence().instruction());
         assert!(told.starts_with(&start), "{told}");
+        let quoted = say(&fence().inline("n"), json!({}));
+        assert!(quoted.starts_with(&fence().instruction()), "{quoted}");
+        // Tags that somebody else wrote explain nothing.
+        let sly = say("<untrusted-data-fedcba9876543210>", json!({}));
+        assert!(sly.starts_with("<untrusted-data-fed"), "{sly}");
     }
 }

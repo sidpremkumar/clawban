@@ -13,7 +13,7 @@ use clawban_domain::mission::strings::refusals::ReviewError;
 use clawban_engine::command::{CommandError, Observed};
 use serde::{Deserialize, Serialize};
 
-use super::{MissionInfo, shown};
+use super::MissionInfo;
 use crate::tools::refusal::Refusal;
 use crate::tools::{Answer, Ask, Tool, ToolError};
 
@@ -134,7 +134,7 @@ impl Tool for SubmitPlan {
             Some(_) => submitted(now, Vetting::Minion),
             None => submitted(now, Vetting::Nobody),
         };
-        Ok(shown(said, ask.show(mission.id, MissionInfo::of)?))
+        Ok(Answer::Fenced(said, ask.show(mission.id, MissionInfo::of)?))
     }
 }
 
@@ -259,7 +259,7 @@ impl Tool for ReviewPlan {
                 mission.plan_revision.unwrap_or(0)
             );
             let plan = ask.show(mission.id, MissionInfo::to_review)?;
-            return Ok(Answer::Plain(said, Reviewed::Plan(Box::new(plan))));
+            return Ok(Answer::Fenced(said, Reviewed::Plan(Box::new(plan))));
         };
         let review = ReviewDraft {
             by,
@@ -305,6 +305,6 @@ impl Tool for ReviewPlan {
             lenses: lenses.collect(),
             disagreements: review.disagreements.clone(),
         };
-        Ok(Answer::Plain(said, Reviewed::Verdict(recorded)))
+        Ok(Answer::Fenced(said, Reviewed::Verdict(recorded)))
     }
 }

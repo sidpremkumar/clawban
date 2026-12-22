@@ -89,11 +89,19 @@ pub(crate) struct Ask<'a> {
     pub guard: Guard<'a>,
     /// The T3 thread the call says it is from.
     pub thread: Option<&'a ThreadId>,
+    /// Marks what others wrote in the answer.
+    pub fence: &'a Fence,
 }
 
 impl Ask<'_> {
-    /// Marks what others wrote in one answer or message.
-    fn fence(&self) -> Result<Fence, ToolError> {
+    /// `text`, which somebody else wrote, for a sentence of the answer or of a refusal. In the data the fields are marked
+    /// by their names, see [`fencing`].
+    fn quote(&self, text: &str) -> String {
+        self.fence.inline(text)
+    }
+
+    /// Marks what others wrote in a message to somebody else, who mustn't know the answer's own fence.
+    fn message_fence() -> Result<Fence, ToolError> {
         Ok(Fence::random_from(auth::random()?))
     }
 }
@@ -117,29 +125,23 @@ fn reason(why: &impl ToString) -> String {
 
 /// What a tool says.
 pub(crate) enum Answer<T> {
-    /// Only words, all Clawban's own.
+    /// Only words. What isn't Clawban's own in them is fenced already.
     Said(String),
-    /// Words, and data without anybody's prose in it.
-    Plain(String, T),
     /// Words, and data in which prose from outside gets fenced.
     Fenced(String, T),
-    /// The same for one Inbox item, whose summary is prose as well.
-    Item(String, T),
+    /// The same for data whose prose depends on what it is: an item of the `inbox`, or a `pull` request.
+    Under(&'static str, String, T),
 }
 
 impl<T: Serialize> Answer<T> {
-    fn text(self) -> Result<String, ToolError> {
-        let value = |data: T| serde_json::to_value(data).map_err(ToolError::Answer);
-        let fenced = |summary: &str, data, root| {
-            let fence = Fence::random_from(auth::random()?);
-            Ok(fencing::text(summary, value(data)?, root, &fence))
+    fn text(self, fence: &Fence) -> Result<String, ToolError> {
+        let (root, summary, data) = match self {
+            Self::Said(text) => return Ok(text),
+            Self::Fenced(summary, data) => (None, summary, data),
+            Self::Under(root, summary, data) => (Some(root), summary, data),
         };
-        match self {
-            Self::Said(text) => Ok(text),
-            Self::Plain(summary, data) => Ok(format!("{summary}\n\n{:#}", value(data)?)),
-            Self::Fenced(summary, data) => fenced(&summary, data, None),
-            Self::Item(summary, data) => fenced(&summary, data, Some("inbox")),
-        }
+        let data = serde_json::to_value(data).map_err(ToolError::Answer)?;
+        Ok(fencing::text(&summary, data, root, fence))
     }
 }
 
@@ -175,7 +177,7 @@ fn run<T: Tool>(
 ) -> Result<String, ToolError> {
     let args = serde_json::from_value(Value::Object(args));
     let args = args.map_err(|why| ToolError::Arguments { tool, why })?;
-    T::run(args, ask)?.text()
+    T::run(args, ask)?.text(ask.fence)
 }
 
 macro_rules! tools {
