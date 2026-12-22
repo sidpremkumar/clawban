@@ -127,3 +127,71 @@ impl LinkedCanvas {
         ok.then(|| CanvasId::new(id))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::Board;
+    use crate::board::fixtures::{after, mission_id, personal_board};
+    use crate::board::mission_facts::{MissionFacts, MissionStanding};
+
+    fn canvas(id: &str, seconds: i64, favorite: bool) -> Canvas {
+        Canvas {
+            id: id.into(),
+            title: id.to_owned(),
+            version: 1,
+            updated_at: after(seconds),
+            queries: BTreeMap::new(),
+            summary: None,
+            favorite,
+            mission_id: None,
+        }
+    }
+
+    #[test]
+    fn ordering_puts_favorites_first_then_newest() {
+        let list = [
+            canvas("old", 100, false),
+            canvas("fav-old", 50, true),
+            canvas("new", 300, false),
+            canvas("fav-new", 200, true),
+            canvas("not-fav", 250, false),
+        ];
+        let ids: Vec<_> = Canvas::listed(&list)
+            .iter()
+            .map(|c| c.id.as_str())
+            .collect();
+        assert_eq!(ids, ["fav-new", "fav-old", "new", "not-fav", "old"]);
+    }
+
+    #[test]
+    fn main_canvas_is_the_newest_favorite_else_the_newest() {
+        let mut board = personal_board("Eng");
+        let main = |board: &Board| board.with(&[]).main_canvas().map(|c| c.id.clone());
+        assert_eq!(main(&board), None);
+        board.canvases = vec![canvas("old", 10, false), canvas("new", 500, false)];
+        assert_eq!(main(&board), Some("new".into()));
+        board.canvases[0].favorite = true;
+        assert_eq!(main(&board), Some("old".into()));
+    }
+
+    #[test]
+    fn mission_canvases_never_become_the_boards_canvas() {
+        let mut board = personal_board("Eng");
+        let mission = MissionFacts {
+            canvas_id: Some("plan".into()),
+            ..MissionFacts::new(
+                mission_id(),
+                "Offline",
+                "Work offline",
+                MissionStanding::Planning,
+            )
+        };
+        let missions = [mission];
+        board.canvases = vec![canvas("plan", 900, true), canvas("status", 1, false)];
+        let main = |board: &Board| board.with(&missions).main_canvas().map(|c| c.id.clone());
+        assert_eq!(main(&board), Some("status".into()));
+        board.canvases.truncate(1);
+        assert_eq!(main(&board), None);
+    }
+}

@@ -4,7 +4,10 @@ pub mod agent;
 pub mod automation;
 pub mod loop_guard;
 pub mod needs_you;
+pub mod place;
 pub mod refresh;
+pub mod session;
+pub mod threads;
 pub mod title;
 
 use serde::{Deserialize, Serialize};

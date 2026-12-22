@@ -6,6 +6,7 @@
 //! read (a new value of a fixed set, a changed type) is a major change.
 
 mod v1_to_v2;
+mod v2_to_v3;
 
 use clawban_domain::time::Timestamp;
 use serde_json::{Map, Value};
@@ -30,7 +31,7 @@ impl Schema {
 }
 
 /// What this build writes.
-pub const CURRENT: Schema = Schema { major: 2, minor: 0 };
+pub const CURRENT: Schema = Schema { major: 3, minor: 0 };
 
 /// The schema couldn't be brought up to date.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -98,10 +99,16 @@ struct Step {
 }
 
 /// Every step, oldest first.
-const STEPS: &[Step] = &[Step {
-    from: 1,
-    run: v1_to_v2::run,
-}];
+const STEPS: &[Step] = &[
+    Step {
+        from: 1,
+        run: v1_to_v2::run,
+    },
+    Step {
+        from: 2,
+        run: v2_to_v3::run,
+    },
+];
 
 /// Runs the steps `document` needs and returns the schema it had.
 pub fn upgrade(document: &mut Document, context: &mut Context) -> Result<Schema, UpgradeError> {
@@ -160,16 +167,16 @@ mod tests {
             result
         };
         assert_eq!(
-            upgraded(r#"{"schema":3}"#),
-            Err(UpgradeError::Newer { found: 3 })
+            upgraded(r#"{"schema":4}"#),
+            Err(UpgradeError::Newer { found: 4 })
         );
         assert_eq!(
             upgraded(r#"{"version":0}"#),
             Err(UpgradeError::TooOld { found: 0 })
         );
         assert_eq!(upgraded(r#"{"boards":[]}"#), Err(UpgradeError::NoSchema));
-        let newer_minor = Schema { major: 2, minor: 9 };
-        assert_eq!(upgraded(r#"{"schema":2,"minor":9}"#), Ok(newer_minor));
+        let newer_minor = Schema { major: 3, minor: 9 };
+        assert_eq!(upgraded(r#"{"schema":3,"minor":9}"#), Ok(newer_minor));
         assert!(Document::parse(b"[1]").is_err());
     }
 }

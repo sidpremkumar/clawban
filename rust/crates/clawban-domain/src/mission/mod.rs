@@ -36,6 +36,7 @@ pub mod acceptance;
 pub mod amendment;
 pub mod brief;
 pub mod build;
+pub mod cancel;
 pub mod checks;
 pub mod dag;
 pub mod decisions;
