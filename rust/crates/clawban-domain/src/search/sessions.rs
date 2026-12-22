@@ -73,15 +73,20 @@ fn bare_reference(text: &str, dash: usize) -> Option<(usize, String)> {
 }
 
 /// The first Linear identifier the prompt names that no card has yet, to offer linking the new card to it.
-pub fn unattached_linear_reference(prompt: &str, cards: &[Card]) -> Option<String> {
+pub fn unattached_linear_reference<'c>(
+    prompt: &str,
+    cards: impl IntoIterator<Item = &'c Card>,
+) -> Option<String> {
+    let named = linear_references(prompt);
+    if named.is_empty() {
+        return None;
+    }
     let links = cards
-        .iter()
+        .into_iter()
         .flat_map(|c| [&c.linear, &c.imported_from])
         .flatten();
     let taken: HashSet<String> = links.map(|l| l.identifier.to_uppercase()).collect();
-    linear_references(prompt)
-        .into_iter()
-        .find(|id| !taken.contains(id))
+    named.into_iter().find(|id| !taken.contains(id))
 }
 
 /// Still under way: the card has an agent that isn't settled or missing, and isn't being deleted.

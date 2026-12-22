@@ -1,9 +1,7 @@
 use std::path::Path;
 
 use clawban_domain::agent_runtime::RuntimeKind;
-use clawban_domain::board::LinearLink;
 use clawban_domain::card::Card;
-use clawban_engine::command::{BoardCommand, BoardField};
 use clawban_engine::outbound::Act;
 use clawban_engine::ports::Openable;
 use clawban_engine::ports::fakes::FakeLookups;
@@ -19,6 +17,7 @@ use crate::screens::bridge::outside;
 use crate::screens::bridge::tests::{
     CMD, NONE, focus, has, settle, tab_reaches_everything, type_text,
 };
+use crate::screens::card::ticket::scenes::syncing_board;
 use crate::screens::settings::outside::Refused;
 use crate::shell::command::Command;
 use crate::testing::Rig;
@@ -226,20 +225,7 @@ fn another_project_is_picked_for_the_card() {
 #[test]
 fn the_switches_change_the_session() {
     let mut rig = open();
-    let board = rig.board("Trailhead");
-    let team = LinearLink {
-        team_id: "team".into(),
-        team_key: "TRL".to_owned(),
-        team_name: "Trailhead".to_owned(),
-        project_id: None,
-        project_name: None,
-        last_synced_at: None,
-        last_sync_error: None,
-    };
-    rig.update(|app, tx| {
-        let edit = BoardCommand::Edit(board, BoardField::Linear(Some(team)));
-        app.apply(edit, tx).unwrap();
-    });
+    rig.update(|app, _| syncing_board(app));
     set_prompt(&mut rig, "Show the snow depth");
     let worktree = sheet(&rig).worktree;
     rig.click("session-worktree");
@@ -260,6 +246,88 @@ fn the_switches_change_the_session() {
     let board = view.board(rig.board("Trailhead")).unwrap();
     assert_eq!(card.agent_pr_labels(board), labels);
     assert_eq!(board.create_ticket_for_sessions, ticket);
+}
+
+fn linked(card: &Card) -> Option<&str> {
+    card.linear_issue().map(|issue| issue.identifier.as_str())
+}
+
+/// The card as it is now: a ticket is linked once the agent was started.
+fn now(rig: &Rig, card: &Card) -> Card {
+    rig.app().view().unwrap().card(card.id).unwrap().clone()
+}
+
+#[test]
+fn a_ticket_the_prompt_names_is_linked_instead_of_a_new_one() {
+    let mut rig = open();
+    rig.update(|app, _| syncing_board(app));
+    let remembers = |rig: &Rig| {
+        let view = rig.app().view().unwrap();
+        let board = view.board(rig.board("Trailhead")).unwrap();
+        board.create_ticket_for_sessions
+    };
+    let before = remembers(&rig);
+    assert!(rig.says("Create Linear ticket"));
+    set_prompt(&mut rig, "Fix trl-301, the chart jumps");
+    settle(&mut rig);
+    assert!(rig.says("Link this card to TRL-301"));
+    assert!(!rig.says("Create Linear ticket"));
+    let card = start(&mut rig);
+    let card = now(&rig, &card);
+    assert_eq!(linked(&card), Some("TRL-301"));
+    assert!(card.linear.is_some(), "it syncs");
+    assert_eq!(card.title, "Elevation chart jumps on short trails");
+    assert_eq!(remembers(&rig), before);
+
+    // The ticket has a card now.
+    rig.run(Command::NewTask);
+    settle(&mut rig);
+    set_prompt(&mut rig, "More on TRL-301");
+    settle(&mut rig);
+    assert!(!rig.says("Link this card to TRL-301"));
+    assert!(rig.says("Create Linear ticket"));
+}
+
+#[test]
+fn on_a_board_of_the_users_own_a_named_ticket_is_a_reference() {
+    let mut rig = open();
+    set_prompt(&mut rig, "Fix TRL-301, the chart jumps");
+    settle(&mut rig);
+    let card = start(&mut rig);
+    let card = now(&rig, &card);
+    assert_eq!(linked(&card), Some("TRL-301"));
+    assert!(card.linear.is_none());
+    assert_eq!(card.title, "Fix TRL-301, the chart jumps");
+}
+
+#[test]
+fn a_named_ticket_is_left_alone_when_the_user_says_so() {
+    let mut rig = open();
+    rig.update(|app, _| syncing_board(app));
+    set_prompt(&mut rig, "Fix TRL-301, the chart jumps");
+    settle(&mut rig);
+    rig.click("session-link");
+    settle(&mut rig);
+    assert!(rig.says("Create Linear ticket"), "it can be made then");
+    let card = start(&mut rig);
+    assert_eq!(linked(&now(&rig, &card)), None);
+
+    // Nobody without Linear is asked.
+    rig.run(Command::NewTask);
+    settle(&mut rig);
+    set_prompt(&mut rig, "Fix TRL-301, the chart jumps");
+    rig.update(|app, _| app.new_session_mut().has_linear = false);
+    assert!(!rig.says("Link this card to TRL-301"));
+}
+
+#[test]
+fn a_ticket_that_cannot_be_linked_is_told_and_the_session_stays() {
+    let mut rig = open();
+    set_prompt(&mut rig, "Fix TRL-999, whatever it was");
+    settle(&mut rig);
+    let card = start(&mut rig);
+    assert_eq!(linked(&now(&rig, &card)), None);
+    assert!(has(&rig, "Couldn't link TRL-999: "));
 }
 
 #[test]

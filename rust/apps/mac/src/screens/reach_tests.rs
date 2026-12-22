@@ -14,13 +14,15 @@ const PRESSED: [&str; 9] = [
 const ROWS: [&str; 5] = ["option", "radio", "tab", "menuitem", "gridcell"];
 
 /// The keys do these another way, or Rune doesn't say.
-const KNOWN: [(&str, &str); 3] = [
+const KNOWN: [(&str, &str); 5] = [
     // Space on the folder's row in the tree.
     ("pr_review/", "folder-viewed-"),
     // The arrow keys and Return on the diff. VoiceOver isn't told of the plus.
     ("pr_review/", "diff-plus-"),
     // Rune tells tests nothing of a field for a secret, its name included.
     ("captain/secret", "form-secret"),
+    ("settings/", "linear-key"),
+    ("settings/", "grafana-token"),
 ];
 
 fn wrong_in(name: &str, rig: &Rig) -> Vec<String> {
