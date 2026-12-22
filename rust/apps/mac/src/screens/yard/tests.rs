@@ -1,10 +1,15 @@
+use std::time::Duration;
+
 use clawban_domain::ids::BoardId;
+use clawban_domain::mission::mates::{MateStart, needs_handoff};
+use clawban_engine::engine::Engine;
 use clawban_kit::ui::DryRunNotice;
 use rune::{Key, Mods};
 
 use super::chat::rail_width;
 use super::{ROOT, panel, scenes};
 use crate::screens::bridge::tests::{command_click, has, settle, tab_reaches_everything};
+use crate::screens::card::hands::live_rig;
 use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::testing::Rig;
@@ -90,6 +95,36 @@ fn the_rows_switch_the_chat() {
     let card = card.unwrap().id;
     rig.click(&format!("yard-agent-{card}"));
     assert_eq!(shown(&rig, board).agent_card, Some(card));
+}
+
+/// Without its own mate a mission gets one as its chat opens. When that fails, opening it again doesn't try at once.
+#[test]
+fn a_mate_that_could_not_start_is_left_alone_for_a_while() {
+    let (mut rig, _written) = live_rig();
+    rig.update(|app, _| {
+        scenes::open(app, "Trailhead").unwrap();
+    });
+    let board = rig.board("Trailhead");
+    let view = rig.app().view().unwrap();
+    let mut missions = view.missions_on(board).iter();
+    let without = missions.find(|m| needs_handoff(m)).unwrap().id;
+    let desk = rig.app().engine().and_then(Engine::services).unwrap();
+    let start = || desk.errands.mate_start(without);
+    let key = format!("yard-mission-{without}");
+    assert_eq!(start(), MateStart::NotTried);
+    rig.click(&key);
+    let failed = || matches!(start(), MateStart::FailedAt(_));
+    for _ in 0..2_000 {
+        if failed() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(failed(), "{:?}", start());
+    rig.click("yard-chat");
+    rig.click(&key);
+    assert_eq!(shown(&rig, board).mission, Some(without));
+    assert!(failed(), "{:?}", start());
 }
 
 /// A press with ⌘ held names the row in the chat, and the chat on show stays.

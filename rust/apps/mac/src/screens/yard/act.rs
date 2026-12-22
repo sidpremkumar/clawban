@@ -6,6 +6,7 @@ use clawban_domain::mission::mates::MateStart;
 use clawban_domain::mission::strings::planning::board_canvas_request;
 use clawban_domain::yard::{Section, Step};
 use clawban_engine::command::{MissionCommand, PanelEdit, UiCommand};
+use clawban_engine::engine::Engine;
 use rune::Tx;
 
 use super::Yard;
@@ -61,7 +62,13 @@ impl AppState {
 
     /// Shows a mission's chat, or the board's own. The mission becomes the live one.
     pub(super) fn show_chat(&mut self, board: BoardId, mission: Option<MissionId>, tx: &mut Tx) {
-        let mate = MateStart::NotTried;
+        // One that couldn't start is left alone for a while, and one on its way isn't started twice.
+        let desk = self.engine().and_then(Engine::services);
+        let mate = desk
+            .zip(mission)
+            .map_or(MateStart::NotTried, |(desk, mission)| {
+                desk.errands.mate_start(mission)
+            });
         self.apply(
             MissionCommand::Switch {
                 board,
