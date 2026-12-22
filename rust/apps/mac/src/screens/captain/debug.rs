@@ -92,12 +92,13 @@ pub fn report(on: BoardContext<'_>, chat: &[Item], known: &Known, now: Timestamp
     };
     line(thread("captain", captain, known.captain_run));
     line(thread("minion", minion, known.minion_run));
+    let health = |thread: &CoordinatorThread| {
+        let mut known = known.context.iter();
+        let found = known.find(|(id, _)| thread.thread_id == *id);
+        found.map(|(_, health)| health.as_str())
+    };
     let context = |thread: Option<&CoordinatorThread>, unknown: &'static str| {
-        let found = known
-            .context
-            .iter()
-            .find(|(id, _)| thread.is_some_and(|thread| thread.thread_id == *id));
-        found.map_or(unknown, |(_, health)| health.as_str())
+        thread.and_then(health).unwrap_or(unknown)
     };
     line(format!(
         "context health: captain {}; minion {}",
@@ -113,6 +114,13 @@ pub fn report(on: BoardContext<'_>, chat: &[Item], known: &Known, now: Timestamp
         ),
         None => "handoff digest (captain): none".to_owned(),
     });
+    for mission in on.missions.iter().filter(|mission| mission.is_open()) {
+        let mate = mission.mate.as_ref().map(|mate| &mate.thread);
+        if let Some(health) = mate.and_then(health) {
+            let title = clip(&mission.title, 60);
+            line(format!("context health (mission \"{title}\"): {health}"));
+        }
+    }
     line(format!(
         "T3 reachable: {} · can message threads: {}",
         yes(known.t3_reachable),
@@ -308,7 +316,13 @@ fn known(desk: &Desk, on: BoardContext<'_>, is_live: bool, now: Timestamp) -> Kn
         mail.log.report(&roles, now, ITEMS),
     );
     drop(mail);
+    let threads = roles.keys().cloned();
+    let context = threads.filter_map(|thread| {
+        let health = desk.gauge.health(&thread)?;
+        Some((thread, health.summary()))
+    });
     Known {
+        context: context.collect(),
         t3_reachable: reached(&health.t3),
         rex_reachable: reached(&health.rex),
         can_message: Some(is_live),
@@ -354,10 +368,12 @@ impl AppState {
 mod tests {
     use std::collections::HashMap;
 
-    use clawban_domain::coordinator::{Captain, Minion};
-    use clawban_domain::ids::{BatchId, BoardId, InboxItemId};
+    use clawban_domain::board::mission_facts::{MissionFacts, MissionStanding};
+    use clawban_domain::coordinator::{Captain, HandoffDigest, Minion, MissionMate};
+    use clawban_domain::ids::{BatchId, BoardId, InboxItemId, MissionId};
     use clawban_domain::inbox::{InboxItem, InboxKind};
     use clawban_domain::pr::events::{EventLog, Outcome, Via};
+    use clawban_engine::recycle::pressure::ContextHealth;
 
     use super::*;
 
@@ -418,6 +434,52 @@ mod tests {
         ] {
             assert!(text.contains(words), "{words} isn't in {text}");
         }
+    }
+
+    #[test]
+    fn it_says_how_full_the_captains_session_is_and_who_wrote_its_digest() {
+        let mut board = board();
+        board.handoff_digest = Some(HandoffDigest {
+            session_id: "m-1".into(),
+            written_at: before(600),
+            path_or_canvas_id: "canvas:handoff-1".to_owned(),
+        });
+        let health = ContextHealth::exact(172_000, 200_000);
+        let known = Known {
+            context: vec![(ThreadId::new("m-1"), health.summary())],
+            ..Known::default()
+        };
+        let text = written(&board, &known);
+        for words in [
+            "context health: captain 86% high (172k / 200k, exact); minion none",
+            "handoff digest (captain): session m-1 · written 10m ago · canvas:handoff-1",
+        ] {
+            assert!(text.contains(words), "{words} isn't in {text}");
+        }
+    }
+
+    #[test]
+    fn it_says_how_full_the_mates_of_open_missions_are() {
+        let mission = |title: &str, mate: &str, standing| MissionFacts {
+            mate: Some(MissionMate::new(mate, before(9000))),
+            ..MissionFacts::new(MissionId::from_bytes([2; 16]), title, "g", standing)
+        };
+        let missions = [
+            mission("Services", "s-1", MissionStanding::Planning),
+            mission("Not measured", "s-2", MissionStanding::Planning),
+            mission("Over", "s-3", MissionStanding::Closed),
+        ];
+        let health = ContextHealth::exact(172_000, 200_000).summary();
+        let known = Known {
+            context: ["s-1", "s-3"]
+                .map(|id| (ThreadId::new(id), health.clone()))
+                .into(),
+            ..Known::default()
+        };
+        let text = report(board().with(&missions), &[], &known, NOW);
+        let words = "context health (mission \"Services\"): 86% high (172k / 200k, exact)";
+        assert!(text.contains(words), "{text}");
+        assert_eq!(text.matches("context health (mission").count(), 1, "{text}");
     }
 
     #[test]
