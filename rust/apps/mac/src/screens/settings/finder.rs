@@ -1,12 +1,13 @@
 //! The top of the rail: search as you type, or ask Claude where something is. Both end in a jump to the section.
 
+use clawban_domain::search::settings::SettingsAnswer;
 use clawban_integrations::process::SystemRunner;
 use clawban_kit::tokens::{MEDIUM, TypeRole, radius};
 use clawban_kit::ui::{Button, Field, icons};
 use rune::{El, TextEdit, Tx, col, el, icon, row};
 
-use super::ask::{self, Answer, AskError};
-use super::catalog::{Section, search};
+use super::ask::{self, AskError};
+use super::catalog::{self, Section};
 use super::outside::Refused;
 use super::{Shown, form, jump, state};
 use crate::shell::state::AppState;
@@ -16,7 +17,7 @@ pub(super) const FIELD: &str = "settings-search";
 
 #[derive(Clone, Debug)]
 enum Answered {
-    Found(Answer),
+    Found(SettingsAnswer),
     Problem(AskError),
     Refused(Refused),
 }
@@ -45,7 +46,7 @@ impl Finder {
     }
 
     /// Puts an answer to what is typed on show.
-    pub fn answer_with(&mut self, answer: Answer) {
+    pub fn answer_with(&mut self, answer: SettingsAnswer) {
         self.answered = Some((self.question().to_owned(), Answered::Found(answer)));
     }
 
@@ -91,7 +92,7 @@ pub(super) fn view(shown: &Shown<'_>) -> El {
             .on_press(ask_claude)
             .build(theme)
     });
-    let matches = search(question);
+    let matches = Section::search(question);
     let mut rows = Vec::new();
     match finder.answer() {
         Some(Answered::Found(answer)) => {
@@ -149,7 +150,7 @@ fn results(shown: &Shown<'_>, sections: &[Section]) -> Option<El> {
     let rows = sections.iter().map(|section| {
         let section = *section;
         let mark = icon(
-            icons::named(section.icon()),
+            icons::named(catalog::icon(section)),
             theme.t.icon_size(TypeRole::Meta),
         );
         let title = theme.styled(
@@ -185,7 +186,7 @@ fn results(shown: &Shown<'_>, sections: &[Section]) -> Option<El> {
 /// Return goes to the best match, and asks when there is none or Claude has answered already.
 fn submit(app: &mut AppState, tx: &mut Tx) {
     let finder = &state(app).finder;
-    let first = search(finder.question()).first().copied();
+    let first = Section::search(finder.question()).first().copied();
     match first.filter(|_| finder.answer().is_none()) {
         Some(section) => jump(app, section, tx),
         None => ask_claude(app, tx),
@@ -206,7 +207,7 @@ fn ask_claude(app: &mut AppState, tx: &mut Tx) {
     finder.asking = Some(question.clone());
     let asked = state(app).ask();
     let typed = question.clone();
-    let done = move |app: &mut AppState, answer: Result<Answer, AskError>, tx: &mut Tx| {
+    let done = move |app: &mut AppState, answer: Result<SettingsAnswer, AskError>, tx: &mut Tx| {
         if !state(app).is_current(asked) || state(app).finder.asking.as_ref() != Some(&question) {
             return;
         }

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use super::agents::*;
 use super::fuzzy::score;
 use super::sessions::*;
-use super::settings::{SettingsAnswer, SettingsSection};
+use super::settings::{SettingsAnswer, SettingsSection, ask_prompt};
 use super::{agents, mentions};
 use crate::board::Board;
 use crate::board::column::ColumnRole;
@@ -375,4 +375,47 @@ fn settings_are_found_by_words_and_by_claudes_answer() {
         (Vec::new(), "Try it.")
     );
     assert_eq!(SettingsAnswer::parse("no json"), None);
+}
+
+#[test]
+fn a_search_wants_every_word_and_puts_titles_first() {
+    use SettingsSection::{Appearance, Grafana, Linear, Missions, Reviews};
+    let first = |words: &str| SettingsSection::search(words).first().copied();
+    assert_eq!(first("grafana"), Some(Grafana));
+    assert_eq!(first("theme"), Some(Appearance));
+    assert_eq!(first("dark mode"), Some(Appearance));
+    assert_eq!(first("api key"), Some(Linear));
+    assert_eq!(first("stages in parallel"), Some(Missions));
+    assert_eq!(first("squash"), Some(Reviews));
+    assert_eq!(first("zeppelin"), None);
+    assert_eq!(first("theme zeppelin"), None);
+    for section in SettingsSection::ALL {
+        assert_eq!(first(section.title()), Some(section));
+    }
+}
+
+#[test]
+fn claudes_answer_is_read_even_wrapped_in_prose() {
+    use SettingsSection::{Links, T3};
+    let reply = "Sure!\n```json\n{\"sections\": [\"links\", \"nope\", \"links\", \"t3\"], \"note\": \" Change it in \
+                 Links. \"}\n```";
+    let answer = SettingsAnswer::parse(reply).unwrap();
+    assert_eq!(answer.sections, [Links, T3]);
+    assert_eq!(answer.note, "Change it in Links.");
+    assert_eq!(SettingsAnswer::parse("} no {"), None);
+    let nothing = SettingsAnswer::parse("{\"sections\": []}");
+    assert_eq!(nothing, Some(SettingsAnswer::default()));
+    let all = SettingsSection::ALL.map(|s| format!("\"{}\"", s.id()));
+    let many = SettingsAnswer::parse(&format!("{{\"sections\": [{}]}}", all.join(",")));
+    assert_eq!(many.unwrap().sections.len(), 3);
+}
+
+#[test]
+fn claude_is_told_every_section_and_the_question() {
+    let prompt = ask_prompt("where do PRs open?");
+    assert!(prompt.contains("where do PRs open?"));
+    for section in SettingsSection::ALL {
+        let line = format!("- {}: {}", section.id(), section.title());
+        assert!(prompt.contains(&line), "{section:?} is missing");
+    }
 }

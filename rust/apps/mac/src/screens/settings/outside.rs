@@ -136,17 +136,13 @@ impl Outside {
 
     /// The tickets due on a day. For a new board also the states of their teams.
     pub fn due(&self, day: Day, include_overdue: bool, is_new: bool) -> Result<Due, Refused> {
-        let issues = self.due_issues(day, include_overdue)?;
-        let mut states = BTreeMap::new();
-        if is_new && !matches!(self, Self::Demo) {
-            for team in issues.iter().map(|issue| &issue.team.id) {
-                if !states.contains_key(team) {
-                    // Without them the board gets plain columns.
-                    states.insert(team.clone(), self.states(team).unwrap_or_default());
-                }
-            }
-        }
-        Ok(Due { issues, states })
+        let demo = || {
+            Ok(Due {
+                issues: fixtures::due(),
+                states: BTreeMap::new(),
+            })
+        };
+        self.linear(demo, |linear| linear.due(day, include_overdue, is_new))
     }
 
     pub fn teams(&self) -> Result<Vec<Team>, Refused> {

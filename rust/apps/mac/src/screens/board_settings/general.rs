@@ -515,8 +515,7 @@ pub(super) fn due_day(sheet: &Sheet<'_>) -> El {
     rows.extend([
         form::on_new(&format!("day-{}", draft.day.text), |app, _| {
             state(app).draft.suggest();
-        })
-        .absolute(0.0, 0.0),
+        }),
         form::labelled(theme, "Due on", day),
     ]);
     if !is_day {

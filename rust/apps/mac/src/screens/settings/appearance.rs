@@ -4,8 +4,7 @@ use std::sync::Arc;
 
 use clawban_domain::board::column::ColumnRole;
 use clawban_domain::color::HexColor;
-use clawban_integrations::process::SystemRunner;
-use clawban_integrations::theme_sync::{self, Paths, T3Theme};
+use clawban_integrations::theme_sync::T3Theme;
 use clawban_kit::theme::{AppearanceMode, CLASSIC_ID, Palette, Theme, ThemeColor, ThemeDefinition};
 use clawban_kit::tokens::{REGULAR, SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::{
@@ -31,7 +30,7 @@ const TILE: f32 = 40.0;
 
 #[derive(Default)]
 pub(super) struct Look {
-    /// T3 Code's theme as it was when the page opened. It has the user's own themes, which can be picked by hand too.
+    /// The demo's theme from T3 Code, which it doesn't follow. Elsewhere it is `AppState::t3_theme`.
     pub t3: Option<Arc<T3Theme>>,
     pub colors_open: bool,
     /// The role whose colour is being picked.
@@ -47,13 +46,13 @@ pub(super) fn load(app: &mut AppState, tx: &mut Tx) {
     let desk = app
         .engine()
         .and_then(clawban_engine::engine::Engine::services);
+    // The user's own themes are on offer whichever theme is picked.
     let read = move || {
         if let Some(desk) = &desk {
-            desk.theme.look();
+            desk.theme.refresh();
         }
-        theme_sync::read(&Paths::in_home(SystemRunner::new().home())).map(Arc::new)
     };
-    look_up(app, tx, read, |app, t3, _| state(app).look.t3 = t3);
+    look_up(app, tx, read, |_, (), _| {});
 }
 
 pub(super) fn section(shown: &Shown<'_>, layer: &mut Vec<El>) -> El {

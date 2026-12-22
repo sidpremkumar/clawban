@@ -2,6 +2,7 @@
 
 use clawban_domain::board::column::ColumnRole;
 use clawban_domain::color::HexColor;
+use clawban_domain::search::settings::SettingsAnswer;
 use clawban_engine::command::SettingsCommand;
 use clawban_engine::ports::{AgentCli, CliStatus, PortError};
 use clawban_integrations::t3::server::Connection;
@@ -10,7 +11,6 @@ use clawban_store::settings::{ReviewAction, RoleKey, Settings};
 use rune::TextEdit;
 use rune_notify::Permission;
 
-use super::ask::Answer;
 use super::catalog::{Category, Section};
 use super::mcp::DEMO_BRIDGE;
 use super::outside::Refused;
@@ -201,7 +201,7 @@ pub const ALL: &[Scene] = &[
     ("settings/finder-answer", |app| {
         fill(app, Category::Appearance, |w| {
             w.finder.query = TextEdit::new("where do my charts come from");
-            w.finder.answer_with(Answer {
+            w.finder.answer_with(SettingsAnswer {
                 sections: vec![Section::Grafana],
                 note: "Set the address and token under Grafana.".to_owned(),
             });

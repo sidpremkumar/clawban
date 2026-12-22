@@ -239,13 +239,13 @@ fn id_of_tile(id: &str) -> &'static str {
 
 #[test]
 fn what_is_searched_for_finds_what_the_swift_app_found() {
-    let first = |words: &str| catalog::search(words).first().copied();
+    let first = |words: &str| Section::search(words).first().copied();
     assert_eq!(first("theme"), Some(Section::Appearance));
     assert_eq!(first("paste pr links"), Some(Section::Links));
-    assert!(catalog::search("pull request t3").contains(&Section::Links));
+    assert!(Section::search("pull request t3").contains(&Section::Links));
     assert_eq!(first("beta"), Some(Section::Updates));
     assert_eq!(first("stages in parallel"), Some(Section::Missions));
-    assert!(catalog::search("zzzz nothing").is_empty());
+    assert!(Section::search("zzzz nothing").is_empty());
 }
 
 #[test]
@@ -272,8 +272,8 @@ fn a_service_opens_its_own_section() {
     for service in [Service::Linear, Service::Grafana, Service::T3, Service::Rex] {
         let mut rig = Rig::new();
         rig.run(Command::Settings(Some(service)));
-        let section = Section::of(service);
-        assert_eq!(window(&rig).category, section.category());
+        let section = catalog::section_of(service);
+        assert_eq!(window(&rig).category, Category::of(section));
         assert!(window(&rig).is_lit(section));
         // For a moment only.
         rig.update(|app, tx| {
@@ -400,18 +400,54 @@ impl Mac for WithTheme {
     }
 }
 
-#[test]
-fn a_theme_picked_in_t3_recolours_clawban_while_it_follows() {
+/// The demo's boards with T3 Code's theme from a folder, which `write` fills first.
+fn beside_t3(write: impl FnOnce(&Paths)) -> (Rig, Paths, tempfile::TempDir) {
     let folder = tempfile::tempdir().unwrap();
     let home = tempfile::tempdir().unwrap();
     let paths = Paths::in_home(home.path());
-    std::fs::create_dir_all(paths.settings.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&paths.themes).unwrap();
+    write(&paths);
     let mut place = Place::demo(folder.path()).unwrap();
     if let PortsFor::Demo(fakes) = &mut place.ports {
         fakes.outside = Some(Arc::new(WithTheme(Nowhere::new(None), paths.clone())));
     }
     let phase = Phase::of(place.open());
-    let mut rig = Rig::with(app_at(place, phase), folder);
+    (Rig::with(app_at(place, phase), folder), paths, home)
+}
+
+#[test]
+fn a_theme_the_user_made_in_t3_colours_the_window_when_it_is_picked_by_hand() {
+    let (mut rig, _, _home) = beside_t3(|paths| {
+        let dusk = r##"{"name":"Dusk","appearance":"dark","colors":{"canvas":"#140d24"}}"##;
+        std::fs::write(paths.themes.join("dusk.json"), dusk).unwrap();
+    });
+    apply(&mut rig, |s| s.appearance.theme = "dusk".to_owned());
+    let desk = rig.app().engine().and_then(Engine::services).unwrap();
+    desk.theme.look();
+    rig.update(|app, tx| app.changed(&Change::ThemeChanged, tx));
+    assert_ne!(rig.app().theme().p, shell_palette(&rig, "no such theme"));
+    assert!(!rig.app().has_both_appearances("dusk"));
+}
+
+#[test]
+fn connecting_t3_goes_through_the_gate_and_is_written_down_there() {
+    use clawban_engine::outbound::Act;
+    let (rig, _, home) = beside_t3(|_| {});
+    let engine = rig.app().engine().unwrap();
+    let mac = Outside::Mac {
+        lookups: None,
+        root: DataRoot::new(home.path().join("data")).unwrap(),
+        live: false,
+        clock: Arc::new(SystemClock),
+    };
+    assert!(matches!(mac.connect_t3(engine), Err(Refused::DryRun(_))));
+    let entries = engine.services().unwrap().tools.out.entries();
+    assert_eq!(entries.last().map(|e| &e.act), Some(&Act::ConnectToT3));
+}
+
+#[test]
+fn a_theme_picked_in_t3_recolours_clawban_while_it_follows() {
+    let (mut rig, paths, _home) = beside_t3(|_| {});
     apply(&mut rig, |s| s.appearance.theme = SYNC_THEME.to_owned());
     open_window(&mut rig);
 

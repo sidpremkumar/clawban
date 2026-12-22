@@ -9,6 +9,7 @@ use clawban_domain::board::workspace::ByRole;
 use clawban_domain::secrets::{Redacted, SecretKey, SecretSource};
 use clawban_domain::time::{Clock, SystemClock};
 use clawban_engine::engine::Engine;
+use clawban_engine::outbound::Answer;
 use clawban_engine::ports::{Openable, PortError};
 use clawban_integrations::clove;
 use clawban_integrations::grafana::GrafanaClient;
@@ -16,6 +17,7 @@ use clawban_integrations::http::UreqClient;
 use clawban_integrations::linear::{self, LinearApi, oauth};
 use clawban_integrations::process::SystemRunner;
 use clawban_integrations::rex::hooks::{ConfigFiles, HookInstaller};
+use clawban_integrations::rex::telemetry::Telemetry;
 use clawban_integrations::t3::cli::Cli;
 use clawban_integrations::t3::db::Database;
 use clawban_integrations::t3::paths::T3Paths;
@@ -205,6 +207,7 @@ impl Outside {
         }
     }
 
+    /// T3's server, to ask whether it takes the token.
     fn t3_server(&self, engine: &Engine) -> Option<Server> {
         let runner = Arc::new(SystemRunner::new());
         let paths = T3Paths::of_user(runner.home());
@@ -222,13 +225,18 @@ impl Outside {
 
     /// Has T3 give Clawban a token.
     pub fn connect_t3(&self, engine: &Engine) -> Result<(), Refused> {
-        if !self.acts() {
-            let would_have = "have T3 Code make Clawban a token to settle and rename threads with";
-            return Err(Refused::dry_run(would_have));
+        let desk = engine.services().filter(|_| !matches!(self, Self::Demo));
+        let answer = match desk {
+            Some(desk) => desk.tools.out.connect_to_t3().map_err(Refused::because)?,
+            None if self.acts() => return Err(Refused::because("Clawban isn't ready yet.")),
+            None => Answer::DryRun,
+        };
+        match answer {
+            Answer::Done(()) => Ok(()),
+            Answer::DryRun => Err(Refused::dry_run(
+                "have T3 Code make Clawban a token to settle and rename threads with",
+            )),
         }
-        let server = self.t3_server(engine);
-        let server = server.ok_or_else(|| Refused::because("This build keeps no T3 token."))?;
-        server.connect().map_err(Refused::because)
     }
 
     /// Forgets T3's token. Nothing is sent: T3 honours it until the user revokes it there.
@@ -263,7 +271,7 @@ impl Outside {
         let program = std::env::current_exe()
             .ok()?
             .with_file_name("clawban-rex-hook");
-        let states: PathBuf = root.path().join("rex/states");
+        let states: PathBuf = Telemetry::states_dir_in(root.path());
         states
             .is_absolute()
             .then(|| HookInstaller::new(ConfigFiles::in_home(runner.home()), program, states))

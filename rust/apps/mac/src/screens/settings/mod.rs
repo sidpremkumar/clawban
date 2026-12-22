@@ -38,7 +38,7 @@ use clawban_kit::ui::{Button, ErrorState, icons, rule, workspace_header};
 use clawban_store::settings::Settings;
 use rune::{Cx, El, ScrollSpec, Tx, col, el, icon, row};
 
-use self::catalog::{Category, Section};
+use self::catalog::{Category, Section, section_of};
 use super::Screen;
 use crate::shell::route::{About, Route};
 use crate::shell::state::AppState;
@@ -116,7 +116,7 @@ fn state(app: &mut AppState) -> &mut Window {
 fn fresh(app: &AppState, about: About, asked: u64) -> Window {
     let settings = app.settings();
     let category = match about {
-        About::Service(service) => Section::of(service).category(),
+        About::Service(service) => Category::of(section_of(service)),
         _ => Category::default(),
     };
     Window {
@@ -216,7 +216,7 @@ fn open(app: &mut AppState, about: &About, tx: &mut Tx) {
     let made = fresh(app, about.clone(), asked);
     app.screens.insert(made);
     if let About::Service(service) = about {
-        light(app, Section::of(*service), tx);
+        light(app, section_of(*service), tx);
     }
     let category = state(app).category;
     load(app, category, tx);
@@ -262,11 +262,11 @@ fn light(app: &mut AppState, section: Section, tx: &mut Tx) {
 /// Goes to a section and lights it up.
 fn jump(app: &mut AppState, section: Section, tx: &mut Tx) {
     light(app, section, tx);
-    if state(app).category == section.category() {
+    if state(app).category == Category::of(section) {
         tx.scroll_key_to(card_key(section), UNDER_TOP);
     } else {
         // The page scrolls to it once it is there.
-        show(app, section.category(), tx);
+        show(app, Category::of(section), tx);
     }
 }
 
@@ -336,7 +336,7 @@ fn rail_row(shown: &Shown<'_>, category: Category) -> El {
     let is_lit = shown
         .state
         .lit
-        .is_some_and(|(section, _)| section.category() == category);
+        .is_some_and(|(section, _)| Category::of(section) == category);
     let (ink, weight) = if is_on {
         (p.sidebar_text, SEMIBOLD)
     } else {
@@ -466,7 +466,7 @@ fn titled_card(
     let p = &theme.p;
     let is_lit = shown.state.is_lit(section);
     let mark = icon(
-        icons::named(section.icon()),
+        icons::named(catalog::icon(section)),
         theme.t.icon_size(TypeRole::Meta),
     );
     let (ink, fill, border) = if is_lit {
