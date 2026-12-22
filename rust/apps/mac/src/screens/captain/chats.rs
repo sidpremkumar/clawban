@@ -24,7 +24,7 @@ use rune::{ClipboardContent, FileDialogOptions, Tx};
 use super::chat::{Chat, Fate, Status, attachment};
 use super::note::{Note, note};
 use super::picker::ThreadPicker;
-use super::pictures::{Picture, Pictures};
+use super::pictures::{Found, Pictures};
 use super::recovery::{Problem, notice};
 use super::source::{Follower, Key, Read};
 use super::starts::{Reopen, Starts};
@@ -186,7 +186,7 @@ impl Chats {
         }
     }
 
-    pub fn hear_picture(&mut self, location: String, read: Result<Picture, String>) {
+    pub fn hear_picture(&mut self, location: String, read: Result<Found, String>) {
         self.pictures.hear(location, read);
     }
 

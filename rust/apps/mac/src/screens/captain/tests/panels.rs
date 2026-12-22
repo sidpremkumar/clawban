@@ -1,6 +1,6 @@
 //! Agents' chats in the panel, what an "@" finds, and what becomes of a message that couldn't be sent.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clawban_domain::card::Card;
 use clawban_domain::card::agent::CardAgent;
@@ -285,6 +285,34 @@ fn a_pull_request_in_a_message_says_its_state() {
     let mark = &marks[&pr.url];
     assert_eq!(mark.title.as_deref(), Some("Save a search"));
     assert_eq!(mark.state, clawban_kit::board::PrState::Merged);
+}
+
+#[test]
+fn a_video_in_a_message_shows_its_still_length_and_size_once_it_was_read() {
+    use crate::screens::captain::pictures;
+    use clawban_kit::markdown::MediaKind;
+
+    let mut rig = scene("captain/chat");
+    let thread = super::shown(&rig);
+    let video = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../docs/getting-started.mp4"
+    );
+    let text = format!("The tour:\n\n![Getting started]({video})");
+    rig.update(|app, tx| app.hear_chat(&thread, super::demo::said(&text), tx));
+    assert!(rig.says("Getting started"), "{}", super::spoken(&rig));
+    let hear = |rig: &mut Rig, path: &str| {
+        let read = pictures::read(Path::new(path), MediaKind::Video);
+        rig.update(|app, _| app.chats_mut().hear_picture(video.to_owned(), read));
+    };
+    hear(&mut rig, video);
+    assert!(
+        rig.says("Getting started · 0:54 · 720 KB"),
+        "{}",
+        super::spoken(&rig)
+    );
+    hear(&mut rig, "/nonexistent/gone.mp4");
+    assert!(rig.says("video file missing"), "{}", super::spoken(&rig));
 }
 
 #[test]
