@@ -6,12 +6,11 @@ use clawban_domain::agent_runtime::{RexCli, RuntimeKind};
 use clawban_domain::board::workspace::RexWorkspace;
 use clawban_domain::pr::labels;
 use clawban_integrations::process::SystemRunner;
+use clawban_kit::effects::spinner;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{SEMIBOLD, TypeRole, radius};
 use clawban_kit::ui::icons::glyph;
-use clawban_kit::ui::{
-    Button, Field, LoadingState, PopoverTrigger, icons, mono_badge, popover, rule, segmented,
-};
+use clawban_kit::ui::{Button, Field, PopoverTrigger, icons, mono_badge, popover, rule, segmented};
 use rune::{El, Icon, ScrollSpec, Tx, col, el, row};
 
 use super::model;
@@ -368,7 +367,13 @@ fn t3(app: &AppState, theme: &Theme, new: &NewSession, layer: &mut Vec<El>) -> E
     });
     let trouble = match &new.projects {
         Projects::Loading => {
-            return LoadingState::Spinner("Reading T3 Code's projects…".into()).build(theme);
+            return row()
+                .role("status")
+                .center_y()
+                .gap(7.0)
+                .py(6.0)
+                .child(spinner(p.text_dim.color(), theme.t.scaled(11.0), 1.5))
+                .child(theme.text("Reading T3 Code's projects…", TypeRole::Body, p.text_dim));
         }
         Projects::Found(projects) if projects.is_empty() => {
             Some("No T3 Code projects found. Add the repo in T3 Code first.".to_owned())
