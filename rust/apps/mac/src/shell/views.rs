@@ -1,5 +1,6 @@
 //! The window: the sidebar, the screen beside it with its panel, and what lies over them.
 
+use clawban_engine::command::{PanelEdit, UiCommand};
 use clawban_kit::theme::{Appearance, CLASSIC_ID, Theme, ThemeColor};
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::Button;
@@ -7,7 +8,7 @@ use clawban_kit::ui::icons;
 use clawban_kit::ui::toasts;
 use clawban_store::settings::AppearanceMode;
 use clawban_store::settings::panel_width::Panel;
-use rune::{ColorScheme, Cx, El, Icon, col, el, row};
+use rune::{ColorScheme, Cursor, Cx, El, Icon, col, el, row};
 
 use super::command::Command;
 use super::route::{Area, Route};
@@ -133,6 +134,21 @@ fn panel(app: &AppState, route: Route, cx: &mut Cx<AppState>, theme: &Theme) -> 
         })
     };
     let screen = screens::at(route);
+    let frame = row()
+        .key("panel")
+        .role("complementary")
+        .label(screen.title)
+        .w(points(width))
+        .shrink_by(0.0)
+        .h_full()
+        .fill(p.column.color())
+        .child(el().w(1.0).h_full().fill(p.hairline.color()));
+    if screen.draws_own_bar {
+        let body = col().grow(1.0).min_w(0.0).h_full();
+        return frame
+            .child(body.child((screen.view)(app, cx)))
+            .child(resize_handle(width, f64::from(cx.window_width())));
+    }
     let title = theme
         .text(screen.title, TypeRole::Meta, p.text_dim)
         .role("heading");
@@ -147,16 +163,7 @@ fn panel(app: &AppState, route: Route, cx: &mut Cx<AppState>, theme: &Theme) -> 
         .child(title)
         .child(el().grow(1.0))
         .child(close.build(theme));
-    row()
-        .key("panel")
-        .role("complementary")
-        .label(screen.title)
-        .w(points(width))
-        .shrink_by(0.0)
-        .h_full()
-        .fill(p.column.color())
-        .child(el().w(1.0).h_full().fill(p.hairline.color()))
-        .child(
+    frame.child(
             col().grow(1.0).min_w(0.0).h_full().child(bar).child(
                 el().w_full()
                     .grow(1.0)
@@ -164,6 +171,35 @@ fn panel(app: &AppState, route: Route, cx: &mut Cx<AppState>, theme: &Theme) -> 
                     .child((screen.view)(app, cx)),
             ),
         )
+}
+
+/// Over the panel's edge, a few points wider than it: drag it to make the captain's panel wider.
+fn resize_handle(width: f64, window: f64) -> El {
+    el().key("resize-panel")
+        .absolute(-4.0, 0.0)
+        .w(9.0)
+        .h_full()
+        .cursor(Cursor::ResizeEw)
+        .a11y_hidden()
+        .on_drag(move |app: &mut AppState, drag, tx| {
+            if drag.phase == rune::Phase::Down {
+                drag.data = points(width);
+                return;
+            }
+            let Some(board) = app.selected else { return };
+            // The board and this panel share what the sidebar leaves.
+            let sidebar = if app.sidebar_shown {
+                app.ui().panels.width(Panel::Sidebar)
+            } else {
+                0.0
+            };
+            let (start, moved) = (f64::from(drag.data), f64::from(drag.dx));
+            let wide = Panel::Captain
+                .limits()
+                .dragged(start, moved, window - sidebar);
+            let edit = PanelEdit::Width(wide);
+            app.apply(UiCommand::Panel { board, edit }, tx);
+        })
 }
 
 /// A width from the view state, as Rune takes them.
