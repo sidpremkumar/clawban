@@ -64,9 +64,8 @@ pub const SCREEN: Screen = Screen {
     },
     poll: AppState::poll_reviews,
     has_draft: |app| {
-        let is_there = |board| app.review_config(board).is_some();
-        app.reviews()
-            .is_some_and(|reviews| reviews.has_draft(is_there))
+        let kept = app.reviews().zip(app.view());
+        kept.is_some_and(|(reviews, view)| reviews.has_draft(&view))
     },
     scenes: scenes::ALL,
     ..Screen::new(Route::PrReview, ("pr_review", "PR review"), view)

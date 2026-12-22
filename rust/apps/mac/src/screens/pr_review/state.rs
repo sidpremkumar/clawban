@@ -154,6 +154,8 @@ impl Default for Form {
 /// A pull request that was opened.
 #[derive(Default)]
 pub struct Pull {
+    /// The review boards it was on show on. What is written about it can be sent while one of them is there.
+    boards: HashSet<BoardId>,
     pub detail: Option<PrDetail>,
     pub error: Option<Trouble>,
     pub is_reading: bool,
@@ -258,17 +260,35 @@ impl Pull {
     /// Something of the user's that isn't on GitHub, or something under way.
     fn is_needed(&self) -> bool {
         let is_at_work = self.is_reading || self.is_reading_files || self.is_busy;
-        is_at_work || !self.running.is_empty() || self.has_draft()
+        is_at_work || !self.running.is_empty() || (self.has_draft() && !self.boards.is_empty())
     }
 }
 
+/// Whether a board is there and still for reviews.
+fn is_reviewing(view: &View, board: BoardId) -> bool {
+    view.board(board).is_some_and(|b| b.review.is_some())
+}
+
 impl Reviews {
-    /// What is on another board counts too, while that one `is_there` to go back to.
-    pub fn has_draft(&self, is_there: impl Fn(BoardId) -> bool) -> bool {
+    /// What is on another board counts too, while that one is there to go back to.
+    pub fn has_draft(&self, view: &View) -> bool {
+        let is_there = |board| is_reviewing(view, board);
+        let is_open = |pull: &Pull| pull.boards.iter().any(|board| is_there(*board));
+        let mut pulls = self.pulls.iter().filter(|(_, pull)| pull.has_draft());
         let mut sheets = self.sheets.iter();
-        sheets.any(|(board, sheet)| board.is_some_and(&is_there) && sheet.has_draft())
+        sheets.any(|(board, sheet)| board.is_some_and(is_there) && sheet.has_draft())
             || self.chat.has_draft(is_there)
-            || self.pulls.values().any(Pull::has_draft)
+            || pulls.any(|(id, pull)| is_open(pull) || self.listed(view).contains(id))
+    }
+
+    /// The pull requests that the review boards show or have in their queues.
+    fn listed(&self, view: &View) -> HashSet<PrId> {
+        let configs = view.boards().into_iter().filter_map(|b| b.review.as_ref());
+        let picked = configs.filter_map(|config| config.selected.as_ref());
+        let queues = self.queues.iter();
+        let queues = queues.filter(|(board, _)| is_reviewing(view, **board));
+        let queued = queues.flat_map(|(_, queue)| queue.prs.iter().map(|pr| pr.id.clone()));
+        picked.filter_map(rules::id_of).chain(queued).collect()
     }
 }
 
@@ -488,8 +508,11 @@ impl AppState {
     /// Lets go of what was read and written for boards that are gone, or are no longer for reviews.
     pub fn forget_review_boards(&mut self) {
         let Some(view) = self.view() else { return };
-        let is_gone = |id: &BoardId| view.board(*id).is_none_or(|b| b.review.is_none());
-        let is_any_gone = |reviews: &Reviews| reviews.queues.keys().any(is_gone);
+        let is_gone = |id: &BoardId| !is_reviewing(&view, *id);
+        let is_any_gone = |reviews: &Reviews| {
+            let opened_on = reviews.pulls.values().flat_map(|pull| &pull.boards);
+            reviews.queues.keys().chain(opened_on).any(is_gone)
+        };
         if let Some(reviews) = self.screens.get_mut::<Reviews>() {
             let sheets = &mut reviews.sheets;
             sheets.retain(|board, _| board.as_ref().is_none_or(|board| !is_gone(board)));
@@ -503,17 +526,15 @@ impl AppState {
     /// Lets go of the pull requests that left the queues, unless one is on show or needed.
     fn forget_pulls(&mut self) {
         let Some(view) = self.view() else { return };
-        let boards = view.boards();
-        let configs = boards.iter().filter_map(|board| board.review.as_ref());
-        let picked = configs.filter_map(|config| config.selected.as_ref());
-        let mut kept: HashSet<PrId> = picked.filter_map(rules::id_of).collect();
         let reviews = self.reviews_mut();
-        let is_there = |id: &BoardId| view.board(*id).is_some_and(|b| b.review.is_some());
-        reviews.queues.retain(|board, _| is_there(board));
-        let queued = reviews.queues.values().flat_map(|queue| &*queue.prs);
-        kept.extend(queued.map(|pr| pr.id.clone()));
-        let pulls = &mut reviews.pulls;
-        pulls.retain(|id, pull| kept.contains(id) || pull.is_needed());
+        reviews
+            .queues
+            .retain(|board, _| is_reviewing(&view, *board));
+        let kept = reviews.listed(&view);
+        reviews.pulls.retain(|id, pull| {
+            pull.boards.retain(|board| is_reviewing(&view, *board));
+            kept.contains(id) || pull.is_needed()
+        });
     }
 
     /// The first read counts everything as seen, so nothing starts out flagged. After that the one on show stays seen.
@@ -558,6 +579,12 @@ impl AppState {
 
     /// Reads what GitHub says about a pull request now.
     pub(super) fn read_pull(&mut self, pr: &PrId, tx: &mut Tx) {
+        // An answer can ask for this once another board is on show.
+        if let Some(shown) = self.review_board()
+            && self.review_pull(&shown).as_ref() == Some(pr)
+        {
+            self.pull_mut(pr).boards.insert(shown.board);
+        }
         if !self.is_visible {
             self.reviews_mut().next_pull = 0.0;
             return;

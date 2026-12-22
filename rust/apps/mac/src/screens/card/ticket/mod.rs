@@ -27,6 +27,7 @@ use crate::screens::settings::outside::{Outside, Refused};
 use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
+use crate::shell::views;
 use preview::Plan;
 
 pub const SCREEN: Screen = Screen {
@@ -391,7 +392,8 @@ fn hit_row(theme: &Theme, state: &State, hit: &IssueHit) -> El {
     let said: Vec<_> = said.into_iter().flatten().collect();
     let name = hit.identifier.clone();
     let parts = parts.into_iter().chain(status).chain(fetching);
-    list::row_of(theme, format!("hit-{name}"), false, parts)
+    let face = list::row_of(theme, format!("hit-{name}"), false, parts);
+    views::ring(theme, face)
         .role("button")
         .label(format!("{name} {}", said.join(", ")))
         .focusable(true)
