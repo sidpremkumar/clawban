@@ -7,7 +7,7 @@ use clawban_domain::board::BoardContext;
 use clawban_domain::card::agent::{AgentStatus, CardAgent, RequestKind};
 use clawban_domain::card::needs_you::{GENERIC_FAILURE, NeedsYou};
 use clawban_domain::card::session::Workspace;
-use clawban_domain::card::{Card, Priority, needs_you};
+use clawban_domain::card::{Card, Priority};
 use clawban_domain::pr::list::deduplicated;
 use clawban_domain::pr::status::{is_failing, shown_state};
 use clawban_domain::pr::{PrDetails, PrReview};
@@ -21,7 +21,7 @@ use super::words::Now;
 /// The captain's pictures ask for it here.
 pub use crate::screens::prs::parts::drawn as pr_state;
 
-const YOUR_TURN: &str = "The agent finished without opening a PR and nothing is running, so the next step is yours. It \
+pub const YOUR_TURN: &str = "The agent finished without opening a PR and nothing is running, so the next step is yours. It \
     clears when you reply, a PR opens or the card moves to Done. Done with it? Settle the thread (right-click the card \
     or use the card panel).";
 
@@ -274,10 +274,4 @@ fn signal(details: &PrDetails) -> Option<kit::PrSignal> {
     } else {
         details.auto_merge.then_some(kit::PrSignal::AutoMerge)
     }
-}
-
-/// Why its agent failed, in a line.
-#[allow(dead_code, reason = "the card panel's")]
-pub fn failure(agent: &CardAgent) -> String {
-    needs_you::failure_summary(agent.failure.as_deref()).unwrap_or_else(|| "Agent failed".into())
 }
