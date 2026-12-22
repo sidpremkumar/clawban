@@ -65,15 +65,41 @@ struct ReviewAction: Codable, Hashable, Identifiable {
         Self.expand(command, context: Context(key: key, detail: detail))
     }
 
+    /// Fills the placeholders in one left-to-right pass over `template`. Each placeholder becomes its value as one
+    /// shell-quoted word; inserted values are never scanned again, so text inside a value is never read as a placeholder.
+    /// A bare `$NAME` counts only when the next character can't continue a name (`$REPOSITORY` is left alone).
     static func expand(_ template: String, context: Context) -> String {
-        func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        var out = template
+        var spellings: [(spelling: String, needsBoundary: Bool, value: String)] = []
         for t in context.tokens {
-            out = out.replacingOccurrences(of: "{" + t.brace + "}", with: q(t.value))
-            out = out.replacingOccurrences(of: "${" + t.dollar + "}", with: q(t.value))
-            out = out.replacingOccurrences(of: "$" + t.dollar, with: q(t.value))
+            spellings.append(("{\(t.brace)}", false, t.value))
+            spellings.append(("${\(t.dollar)}", false, t.value))
+            spellings.append(("$\(t.dollar)", true, t.value))
+        }
+        var out = ""
+        var rest = Substring(template)
+        scan: while let c = rest.first {
+            for (spelling, needsBoundary, value) in spellings where rest.hasPrefix(spelling) {
+                let after = rest.dropFirst(spelling.count)
+                if needsBoundary, let next = after.first, isNameCharacter(next) { continue }
+                out += quoted(value)
+                rest = after
+                continue scan
+            }
+            out.append(c)
+            rest = rest.dropFirst()
         }
         return out
+    }
+
+    /// `s` as one single-quoted shell word on one line: NULs dropped, line breaks made spaces, `'` escaped.
+    static func quoted(_ s: String) -> String {
+        var line = String.UnicodeScalarView()
+        for u in s.unicodeScalars where u != "\0" { line.append(u == "\n" || u == "\r" ? " " : u) }
+        return "'" + String(line).replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    private static func isNameCharacter(_ c: Character) -> Bool {
+        c == "_" || (c.isASCII && (c.isLetter || c.isNumber))
     }
 
     /// Icons the settings menu offers; any other SF Symbol name can be typed.
