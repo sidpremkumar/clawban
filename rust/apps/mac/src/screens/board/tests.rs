@@ -508,6 +508,9 @@ fn a_drag_in_a_column_of_two_thousand_cards_keeps_its_frames_short() {
         rig.rt.frame(1.0 / 60.0);
         spent.push((SystemClock.instant() - before).as_secs_f64() * 1000.0);
     }
+    let mut slow: Vec<_> = spent.iter().copied().enumerate().collect();
+    slow.sort_by(|a, b| b.1.total_cmp(&a.1));
+    println!("slowest frames: {:.2?}", &slow[..4]);
     spent.sort_by(f64::total_cmp);
     let (half, late) = (spent[150], spent[297]);
     println!(
