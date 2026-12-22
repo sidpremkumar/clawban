@@ -7,7 +7,6 @@ mod client;
 mod discovery;
 mod labels;
 mod live;
-mod polling;
 mod pull_requests;
 mod review;
 mod watches;

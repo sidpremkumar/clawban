@@ -14,7 +14,6 @@ pub mod events;
 mod ids;
 pub mod labels;
 pub mod list;
-pub mod poller;
 pub mod pr;
 pub mod review;
 pub mod schedule;

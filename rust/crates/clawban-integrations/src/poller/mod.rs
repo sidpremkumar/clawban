@@ -104,3 +104,6 @@ fn as_duration(span: Span) -> Duration {
     let epoch = Timestamp::from_unix(0);
     Duration::from_millis((epoch + span).unix_millis().try_into().unwrap_or(0))
 }
+
+#[cfg(test)]
+mod tests;

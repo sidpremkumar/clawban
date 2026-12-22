@@ -2,14 +2,41 @@
 
 use std::sync::mpsc;
 use std::thread;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use clawban_domain::time::SystemClock;
 
 use super::*;
-use crate::github::poller::{CancelToken, Poller};
+
+/// A clock that moves only when told to.
+struct TestClock(Mutex<SystemTime>);
+
+impl TestClock {
+    fn advance(&self, seconds: u64) {
+        *self.0.lock().unwrap() += Duration::from_secs(seconds);
+    }
+
+    fn set_back(&self, seconds: u64) {
+        *self.0.lock().unwrap() -= Duration::from_secs(seconds);
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> SystemTime {
+        *self.0.lock().unwrap()
+    }
+
+    fn instant(&self) -> Instant {
+        SystemClock.instant()
+    }
+}
 
 const EVERY: Span = Span::seconds(15);
 
 fn poller() -> (Poller, Arc<TestClock>) {
-    let clock = Arc::new(TestClock(Mutex::new(Timestamp::from_unix(1_000_000))));
+    let clock = Arc::new(TestClock(Mutex::new(
+        UNIX_EPOCH + Duration::from_secs(1_000_000),
+    )));
     let poller = Poller::new(clock.clone(), EVERY, Span::seconds(100));
     (poller, clock)
 }
@@ -26,11 +53,11 @@ fn works_at_once_then_at_its_interval() {
         (worked, wait.as_secs())
     };
     assert_eq!(tick(&mut poller), (1, 15));
-    clock.advance(Span::seconds(10));
+    clock.advance(10);
     assert_eq!(tick(&mut poller), (1, 5), "too early");
-    clock.advance(Span::seconds(5));
+    clock.advance(5);
     assert_eq!(tick(&mut poller), (2, 15));
-    clock.advance(Span::seconds(-3600));
+    clock.set_back(3600);
     assert_eq!(tick(&mut poller), (3, 15), "the clock was set back");
 }
 
@@ -41,7 +68,7 @@ fn failures_in_a_row_wait_longer_until_one_works() {
     for result in [Err(()), Err(()), Err(()), Err(()), Ok(()), Err(())] {
         let wait = poller.tick(|| result);
         waits.push(wait.as_secs());
-        clock.advance(Span::seconds(i64::try_from(wait.as_secs()).unwrap()));
+        clock.advance(wait.as_secs());
     }
     assert_eq!(waits, [30, 60, 100, 100, 15, 30]);
 }
