@@ -284,7 +284,7 @@ fn strip(page: &Page<'_>) -> El {
     } else {
         [
             tally(theme, "✗", failed, p.red_text),
-            tally(theme, "⋯", pending, p.amber_text),
+            tally(theme, "…", pending, p.amber_text),
             tally(theme, "✓", passed, p.green),
             tally(theme, "−", only_skipped, p.text_faint),
         ]
@@ -301,7 +301,7 @@ fn strip(page: &Page<'_>) -> El {
         [
             tally(theme, "✓", verdicts.approved, p.green),
             tally(theme, "!", verdicts.changes, p.red_text),
-            tally(theme, "⋯", verdicts.requested, p.amber_text),
+            tally(theme, "…", verdicts.requested, p.amber_text),
             tally(theme, "", only_commented, p.text_dim),
         ]
         .into_iter()

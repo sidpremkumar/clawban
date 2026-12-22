@@ -470,7 +470,7 @@ fn repo_header(
 const fn checks_mark(checks: PrChecks) -> Option<(&'static str, &'static str)> {
     match checks {
         PrChecks::Passing => Some(("✓", "CI: passing")),
-        PrChecks::Pending => Some(("⋯", "CI: pending")),
+        PrChecks::Pending => Some(("…", "CI: pending")),
         PrChecks::Failing => Some(("✗", "CI: failing")),
         PrChecks::None => None,
     }
