@@ -2,7 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use clawban_domain::agent_runtime::{RexCli, RuntimeKind};
 use clawban_domain::board::workspace::ThreadModel;
@@ -19,6 +21,9 @@ use crate::crew::seats;
 use crate::engine::Engine;
 use crate::events::Change;
 use crate::query::View;
+
+/// From one look at the sessions to the next.
+const EVERY: Duration = Duration::from_secs(15);
 
 /// A session to measure.
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +48,9 @@ pub struct Gauge {
     engine: Engine,
     measure: Option<Arc<dyn Measure>>,
     health: Mutex<HashMap<ThreadId, ContextHealth>>,
+    /// Whether anybody can see the counts.
+    is_shown: AtomicBool,
+    next: Mutex<Option<Instant>>,
 }
 
 impl Gauge {
@@ -52,7 +60,33 @@ impl Gauge {
             engine,
             measure,
             health: Mutex::default(),
+            is_shown: AtomicBool::new(true),
+            next: Mutex::default(),
         }
+    }
+
+    /// Nothing is measured while nobody can see it. The next [`Self::tick`] does what came due meanwhile.
+    pub fn show(&self, is_shown: bool) {
+        self.is_shown.store(is_shown, Ordering::Relaxed);
+    }
+
+    pub fn is_shown(&self) -> bool {
+        self.is_shown.load(Ordering::Relaxed)
+    }
+
+    /// Measures when it is time and somebody can see it. Blocks.
+    pub fn tick(&self) {
+        if !self.is_shown() {
+            return;
+        }
+        let now = self.engine.ports().clock.instant();
+        let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
+        if next.is_some_and(|due| now < due) {
+            return;
+        }
+        *next = Some(now + EVERY);
+        drop(next);
+        self.look(&[]);
     }
 
     /// `None` until a session could be measured.
@@ -174,6 +208,8 @@ impl Measure for RealMeasure {
 
 #[cfg(test)]
 mod tests {
+    use clawban_domain::time::Span;
+
     use super::*;
     use crate::events::Event;
     use crate::testing::{Rig, pane};
@@ -237,6 +273,35 @@ mod tests {
         rig.set_captain(board, "captain-3");
         assert!(told(&[]));
         assert_eq!(gauge.health(&captain), None);
+    }
+
+    #[test]
+    fn nothing_is_measured_while_nobody_can_see_it_and_once_when_somebody_can() {
+        let rig = Rig::new();
+        let board = rig.project("Work");
+        rig.set_captain(board, "captain-1");
+        let fake = Arc::new(Fake::default());
+        let gauge = Gauge::new(rig.engine.clone(), Some(fake.clone()));
+        let is_asked = || {
+            gauge.tick();
+            !std::mem::take(&mut *fake.asked.lock().unwrap()).is_empty()
+        };
+        assert!(is_asked());
+        assert!(!is_asked(), "too soon");
+        rig.fakes.clock.advance(Span::seconds(15));
+        assert!(is_asked());
+
+        gauge.show(false);
+        for _ in 0..60 {
+            rig.fakes.clock.advance(Span::minutes(1));
+            assert!(!is_asked());
+        }
+        gauge.show(true);
+        assert!(is_asked());
+        assert!(!is_asked());
+        gauge.show(false);
+        gauge.show(true);
+        assert!(!is_asked(), "nothing came due");
     }
 
     #[test]

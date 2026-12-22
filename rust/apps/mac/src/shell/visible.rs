@@ -1,6 +1,6 @@
 //! Whether the window can be seen. What only the window shows isn't read while it can't: covered by others, minimized,
-//! closed, on another space, or on a display that sleeps. The engine doesn't know of it, so its monitor, notifications,
-//! syncs and the MCP server go on.
+//! closed, on another space, or on a display that sleeps. Of the engine only the gauge of full sessions rests, which reads
+//! transcripts for the panels alone: its monitor, notifications, syncs and the MCP server go on.
 
 use rune::Tx;
 
@@ -17,10 +17,14 @@ impl AppState {
         if let Some(chats) = self.chats() {
             chats.show(is_visible);
         }
+        if let Some(desk) = self.engine().and_then(|engine| engine.services()) {
+            desk.gauge.show(is_visible);
+        }
         diagnostics::show(self, is_visible);
         if is_visible {
             self.integrations_shown();
             self.reviews_shown(tx);
+            self.board_shown(tx);
         }
     }
 }

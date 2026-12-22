@@ -72,6 +72,7 @@ fn a_hidden_window_still_has_its_agents_watched_and_the_user_notified() {
 
     let engine = rig.app().engine().unwrap();
     let desk = engine.services().unwrap();
+    assert!(!desk.gauge.is_shown(), "only the panels show it");
     let live = engine.view();
     let mut live = live.cards_with_agents();
     let live = live.find(|card| card.agent.as_ref().is_some_and(CardAgent::is_live));
@@ -90,4 +91,6 @@ fn a_hidden_window_still_has_its_agents_watched_and_the_user_notified() {
         desk.monitor.poll(false);
     }
     assert!(!rig.app().is_visible);
+    tell(&mut rig, WindowEvent::Occluded(false));
+    assert!(desk.gauge.is_shown());
 }
