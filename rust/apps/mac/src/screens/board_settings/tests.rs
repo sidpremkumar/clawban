@@ -787,6 +787,7 @@ fn the_sheet_opens_within_its_budget() {
         open_board(&mut rig, "Trailhead");
         took.push(SystemClock.instant() - start);
         if took.last() <= Some(&BUDGET) {
+            println!("the sheet opened after {took:.1?}");
             return;
         }
         rig.click("close-sheet");
