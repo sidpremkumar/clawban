@@ -18,8 +18,8 @@ use clawban_domain::mission::phase::MissionAutonomy;
 use clawban_domain::pr::PrDetails;
 use clawban_engine::command::{BoardField, MissionCommand, Observed, SettingsCommand};
 use clawban_engine::for_mcp::{
-    Datasource, Form, PendingRequest, QueryResult, Question, QuestionOption, Questions, RequestId,
-    ThreadSnapshot,
+    Datasource, Form, LinearError, PendingRequest, QueryResult, Question, QuestionOption,
+    Questions, RequestId, ThreadSnapshot,
 };
 use clawban_engine::ports::fakes::{FakeGrafana, FakeLookups, Quiet, SampleLinear};
 
@@ -212,7 +212,16 @@ fn lookups() -> FakeLookups {
 
 impl World {
     /// A board with everything on it that others can have written.
+    /// Linear's sync fails with what `trouble` says, so it doesn't matter which of them is first.
     fn new() -> Self {
+        Self::beside(Some(Arc::new(SampleLinear {
+            error: Some(LinearError::Refused(sly("sync"))),
+            ..SampleLinear::sample()
+        })))
+    }
+
+    /// With this Linear for what runs in the background.
+    fn beside(linear: Option<Arc<SampleLinear>>) -> Self {
         let mut pull = PrDetails::open(7, PULL, sly("pull"));
         pull.head_sha = Some("abc1234def".to_owned());
         let mut github = Quiet {
@@ -220,7 +229,7 @@ impl World {
             ..Quiet::default()
         };
         let lookups = lookups();
-        github.linear.clone_from(&lookups.linear);
+        github.linear = linear;
         let conversations = lookups.conversations.clone();
         let rig = Rig::live_beside(github, lookups);
         let board = rig.board("Trailhead");
@@ -541,7 +550,8 @@ const ROWS: &[Row] = &[
     ("list_linear_projects", &[], |w| {
         vec![w.say(USER, "list_linear_projects", json!({"team": "TRL"}))]
     }),
-    ("create_due_today_board", &[], |w| {
+    ("create_due_today_board", &[], |_| {
+        let w = World::beside(lookups().linear);
         let args = json!({"start_mate": false});
         vec![w.say(USER, "create_due_today_board", args)]
     }),
