@@ -24,6 +24,7 @@ use super::words;
 use crate::screens::bridge::act::Sent;
 use crate::screens::captain::starts::Opening;
 use crate::screens::captain::subject::{Subject, Who};
+use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
 /// "Or ask your own question…".
@@ -211,10 +212,14 @@ impl AppState {
         }
     }
 
-    /// With ⌘ held, a press on another board in the sidebar names its captain in the review's chat, to be asked.
-    /// Whether it did.
+    /// With ⌘ held, a press on another board in the sidebar names its captain in the review's chat, to be asked, while
+    /// that chat is on show. Whether it did.
     pub fn is_board_mention(&mut self, board: BoardId, tx: &mut Tx) -> bool {
-        if !tx.mods().cmd {
+        let is_shown = self.main_route() == Some(Route::PrReview)
+            && self
+                .review_board()
+                .is_some_and(|shown| !shown.config.chat_hidden);
+        if !tx.mods().cmd || !is_shown {
             return false;
         }
         let Some(reference) = self.coordinator_to_ask(DeepLink::Board(board)) else {

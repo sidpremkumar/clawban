@@ -13,6 +13,7 @@ use rune::PhysicalInput;
 
 use super::*;
 use crate::screens::captain::subject::{self, Subject, Who};
+use crate::shell::route::Over;
 
 /// With the services up: a chat about a pull request goes through the gate, which holds it back.
 #[test]
@@ -151,6 +152,37 @@ fn a_command_press_on_another_board_names_its_captain() {
     assert_eq!(times("[Mate: "), 1, "{words}");
     assert!(words.contains(&link.to_string()), "{words}");
     assert!(!words.contains(&review.to_string()), "not itself: {words}");
+}
+
+/// A chat that is behind something else or hidden is not written in: the board opens as on any press.
+#[test]
+fn a_command_press_opens_the_board_when_no_review_chat_is_on_show() {
+    type Hide = fn(&mut AppState, &mut Tx);
+    let ways: [(&str, Hide); 2] = [
+        ("behind the bridge", |app, _| app.over = Over::Bridge),
+        ("hidden", |app, tx| {
+            app.edit_review(ReviewEdit::ChatHidden(true), tx);
+        }),
+    ];
+    for (how, hide) in ways {
+        let mut rig = talking(false);
+        let on = rig.app().review_subject().unwrap();
+        let review = rig.app().selected;
+        let view = rig.app().view().unwrap();
+        let other = view
+            .boards()
+            .iter()
+            .find(|b| Some(b.id) != review)
+            .unwrap()
+            .id;
+        drop(view);
+        rig.update(hide);
+        settle(&mut rig);
+        command_click(&mut rig, &format!("board-{other}"));
+        assert_eq!(rig.app().selected, Some(other), "{how}");
+        let draft = |app: &mut AppState| app.chats_mut().chat(on.thread()).draft.markdown();
+        rig.update(|app, _| assert_eq!(draft(app), "", "{how}"));
+    }
 }
 
 #[test]
