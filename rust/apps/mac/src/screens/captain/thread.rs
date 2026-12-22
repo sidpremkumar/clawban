@@ -10,9 +10,11 @@ use clawban_domain::chat::provenance::{Note, NoteKind as From, Provenance};
 use clawban_domain::chat::transcript::{Image, Item, ItemKind, ItemStatus, ToolKind};
 use clawban_domain::ids::{CanvasId, TranscriptItemId};
 use clawban_kit::chat::{
-    self, ChatBlock, ChatImage, ChatItem, MessageText, NoteKind, RequestKind, Speaker, ToolCall,
+    self, ChatBlock, ChatImage, ChatItem, MessageText, NoteKind, Speaker, ToolCall,
 };
 use clawban_kit::markdown::{LinkIndex, Media, MediaKind, Source};
+
+use crate::screens::bridge::requests;
 
 /// What a request in the transcript asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -184,15 +186,6 @@ fn summary(of: &ActivitySummary) -> chat::ActivitySummary {
     }
 }
 
-pub const fn request_kind(kind: Asked) -> RequestKind {
-    match kind {
-        Asked::Approval => RequestKind::Approval,
-        Asked::Question => RequestKind::Question,
-        Asked::Secret => RequestKind::Secret,
-        Asked::Link => RequestKind::Link,
-    }
-}
-
 const fn tool_kind(kind: ToolKind) -> chat::ToolKind {
     match kind {
         ToolKind::Command => chat::ToolKind::Command,
@@ -278,7 +271,7 @@ fn chat_item(item: &Item, ask: Option<Ask>, index: &LinkIndex) -> ChatItem {
             output: tool.output.clone(),
         }),
         ItemKind::Request(text) => chat::ItemKind::Request {
-            kind: request_kind(ask.map_or(Asked::Question, |ask| ask.kind)),
+            kind: requests::kind(ask.map_or(Asked::Question, |ask| ask.kind)),
             text: text.clone(),
             form: ask.and_then(|ask| ask.form),
         },

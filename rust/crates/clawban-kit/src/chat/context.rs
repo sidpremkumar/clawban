@@ -1,16 +1,23 @@
 //! What every part of a chat is drawn with.
 
 use std::collections::BTreeSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use rune::{El, Pixels, Tx};
 
+use super::model::ChatBlock;
 use crate::board::PrState;
 use crate::markdown::Media;
 use crate::theme::Theme;
 
 /// How long "Copied" stays, in seconds.
 const COPIED: f64 = 1.5;
+
+/// What stands before an item's id for each other thing of it that unfolds: a long message, an agent's work, a note.
+pub(super) const ALL: &str = "all-";
+pub(super) const WORK: &str = "work-";
+pub(super) const NOTE: &str = "note-";
 
 /// What a chat remembers while it is open: what is unfolded, and what was just copied.
 #[derive(Debug, Default)]
@@ -28,6 +35,24 @@ impl ChatState {
         if !self.unfolded.remove(id) {
             self.unfolded.insert(id.to_owned());
         }
+    }
+
+    /// Changes with whatever of this shows in `block`: what is unfolded in it, and code of it that was just copied. A
+    /// row that is kept until it changes needs this in its version.
+    pub fn version_of(&self, block: &ChatBlock) -> u64 {
+        let mut hash = DefaultHasher::new();
+        let mut note = |id: &str| {
+            for fold in ["", ALL, WORK, NOTE] {
+                self.is_unfolded(&format!("{fold}{id}")).hash(&mut hash);
+            }
+            let copied = self.copied.as_ref().map(|(copied, _)| copied);
+            copied.filter(|copied| copied.contains(id)).hash(&mut hash);
+        };
+        note(block.id());
+        if let ChatBlock::Activity { items, .. } = block {
+            items.iter().for_each(|item| note(&item.id));
+        }
+        hash.finish()
     }
 
     pub(super) fn is_copied(&self, id: &str) -> bool {
