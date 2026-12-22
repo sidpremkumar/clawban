@@ -20,7 +20,6 @@ use super::{diff, words};
 use crate::screens::prs::advice;
 use crate::screens::prs::parts::size;
 use crate::shell::state::AppState;
-use crate::shell::views::ring;
 
 const TREE_WIDTH: f32 = 270.0;
 /// The least width a diff can be read at beside the files. In less, they go above it.
@@ -252,7 +251,7 @@ fn node_row(
     let indent = f32::from(u8::try_from(depth).unwrap_or(u8::MAX)) * 12.0 + 8.0;
     let is_folded = page.pull.folded_folders.contains(&path);
     let level = u32::try_from(depth + 1).unwrap_or(1);
-    let mut line = lit(theme, ring(theme, row()), is_picked)
+    let mut line = lit(theme, row(), is_picked)
         .key(node_key(&path))
         .role("treeitem")
         .level(level)
