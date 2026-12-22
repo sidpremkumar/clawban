@@ -188,19 +188,8 @@ impl Ask<'_> {
         Ok(board)
     }
 
-    /// The board `text` means; without one, the caller's own.
-    pub(super) fn board_or_own(&self, text: Option<&str>) -> Result<&Board, ToolError> {
-        let own = self.guard.caller.who.board();
-        if text.is_none()
-            && let Some(board) = own.and_then(|id| self.view.board(id))
-        {
-            return Ok(board);
-        }
-        self.board_in_scope(text)
-    }
-
     /// The board `text` means. Without one it is the board the caller works on, and an agent of no board has to say.
-    pub(super) fn board_of_caller(&self, text: Option<&str>) -> Result<&Board, ToolError> {
+    pub(super) fn board_or_own(&self, text: Option<&str>) -> Result<&Board, ToolError> {
         let own = self.guard.caller.who.board();
         match (given(text), own) {
             (None, Some(own)) => Ok(self.view.board(own).ok_or(LookupError::OwnBoardGone)?),

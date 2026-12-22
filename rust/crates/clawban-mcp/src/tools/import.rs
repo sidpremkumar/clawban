@@ -22,16 +22,16 @@ use super::{Answer, Ask, Tool, ToolError};
 impl Ask<'_> {
     /// The board to import to: the one `text` means, else the caller's own, else the one open in the app.
     fn board_to_fill(&self, text: Option<&str>) -> Result<&Board, ToolError> {
-        let own = self.guard.caller.who.board();
         let window = self.wiring.window.as_ref();
-        let open = || own.or_else(|| window?.board());
-        if text.is_none()
-            && let Some(board) = open().and_then(|id| self.view.board(id))
+        let open = || self.view.board(window?.board()?);
+        if given(text).is_none()
+            && self.guard.caller.who.board().is_none()
+            && let Some(board) = open()
         {
             self.guard.board(board.id)?;
             return Ok(board);
         }
-        self.board_in_scope(text)
+        self.board_or_own(text)
     }
 
     /// The name of the column a card is in now.

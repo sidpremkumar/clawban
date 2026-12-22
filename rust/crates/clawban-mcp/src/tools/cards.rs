@@ -3,6 +3,7 @@
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::card::Priority;
 use clawban_domain::ids::{CardId, ColumnId};
+use clawban_domain::pr::link::linear_identifier;
 use clawban_engine::command::{
     By, CardCommand, CardDraft, CardField, Command, CommandError, MoveTo, ParentRef, SubtaskCommand,
 };
@@ -155,19 +156,8 @@ pub(super) struct UpdateArgs {
     auto_move: Option<bool>,
 }
 
-/// Letters, a dash and digits: "PLA-123".
-fn is_identifier(text: &str) -> bool {
-    let parts = text.split_once('-');
-    parts.is_some_and(|(team, number)| {
-        team.starts_with(|c: char| c.is_ascii_alphabetic())
-            && team.chars().all(|c| c.is_ascii_alphanumeric())
-            && !number.is_empty()
-            && number.chars().all(|c| c.is_ascii_digit())
-    })
-}
-
 impl Ask<'_> {
-    /// The parent `text` means for a card on `board`. An identifier no card there has is kept by its name.
+    /// The parent `text` means for a card on `board`. A Linear issue no card there has is kept by its identifier.
     fn parent(
         &self,
         text: &str,
@@ -178,8 +168,10 @@ impl Ask<'_> {
         };
         match self.find_card(Some(text), Some(board)) {
             Ok(card) => Ok(Some(ParentRef::Card(card.id))),
-            Err(_) if is_identifier(text) => Ok(Some(ParentRef::Issue(text.to_uppercase()))),
-            Err(why) => Err(why),
+            Err(why) => {
+                let issue = linear_identifier(text).ok_or(why)?;
+                Ok(Some(ParentRef::Issue(issue)))
+            }
         }
     }
 }

@@ -131,7 +131,7 @@ impl Tool for WatchPr {
     type Output = Watching;
 
     fn run(args: WatchArgs, ask: &Ask<'_>) -> Result<Answer<Watching>, ToolError> {
-        let board = ask.board_of_caller(args.board.as_deref())?;
+        let board = ask.board_or_own(args.board.as_deref())?;
         let watcher = ask.watcher(board)?;
         let text = args.pr.map(|pr| match pr {
             PullArg::Number(number) => number.to_string(),
