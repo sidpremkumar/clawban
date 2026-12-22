@@ -289,7 +289,7 @@ fn a_pull_request_in_a_message_says_its_state() {
 
 #[test]
 fn a_video_in_a_message_shows_its_still_length_and_size_once_it_was_read() {
-    use crate::screens::captain::pictures;
+    use crate::screens::captain::pictures::{self, Found};
     use clawban_kit::markdown::MediaKind;
 
     let mut rig = scene("captain/chat");
@@ -302,15 +302,16 @@ fn a_video_in_a_message_shows_its_still_length_and_size_once_it_was_read() {
     rig.update(|app, tx| app.hear_chat(&thread, super::demo::said(&text), tx));
     assert!(rig.says("Getting started"), "{}", super::spoken(&rig));
     let hear = |rig: &mut Rig, path: &str| {
-        let read = pictures::look(Path::new(path), MediaKind::Video, None).unwrap();
+        let mut read = pictures::look(Path::new(path), MediaKind::Video, None).unwrap();
+        // Made up: the README's own video is filmed again whenever the tour changes.
+        if let Ok(Found::Video(video)) = &mut read.read {
+            (video.seconds, video.bytes) = (Some(54.2), 759_621);
+        }
         rig.update(|app, _| app.chats_mut().hear_picture(video.to_owned(), read));
     };
     hear(&mut rig, video);
-    assert!(
-        rig.says("Getting started · 0:54 · 720 KB"),
-        "{}",
-        super::spoken(&rig)
-    );
+    let about = "Getting started · 0:54 · 760 KB";
+    assert!(rig.says(about), "{}", super::spoken(&rig));
     hear(&mut rig, "/nonexistent/gone.mp4");
     assert!(rig.says("video file missing"), "{}", super::spoken(&rig));
 }

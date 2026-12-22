@@ -1,8 +1,10 @@
-# The Rune port: rules for agents
+# Clawban in Rust: rules for agents
 
-`rust/` holds the port of Clawban from Swift to Rust and [Rune](https://github.com/anomalyco/rune). It is built beside
-the Swift app, which stays untouched and keeps shipping until the port replaces it. Work lands on the integration
-branch `feat/rune-port`, stage by stage. **Never open a port PR against `main`: a merge there ships a beta.**
+`rust/` is Clawban for the Mac and iPhone, written in Rust and [Rune](https://github.com/anomalyco/rune). It replaces the
+SwiftUI app in `Sources/Clawban`, which nothing builds any more; comments here that say "the Swift app" mean that one.
+
+**A merge to `main` ships a beta.** Until the cutover PR has brought the port to `main`, its work lands on the integration
+branch `feat/rune-port` and no port PR is opened against `main`.
 
 ```sh
 cd rust
@@ -155,12 +157,12 @@ Each Swift test is ported one for one or deferred with a reason, in the stage's 
 
 ## Pull requests
 
-- Base `feat/rune-port`. One stage per PR, touching only that stage's paths.
+- Base `feat/rune-port` until the cutover PR is merged, `main` after that. One subject per PR.
 - **`## Proof`**: numbered steps to see the work, what you saw, and the output of
   `git diff --stat origin/feat/rune-port`, which must show only the stage's in-scope paths. This is acceptance AC-10: no
   shipped Swift app changed, and no real data written or committed.
 - **`## Swift tests covered`**: the Swift files and tests this stage ports or defers, matching its test-map file.
 - **This repo is public.** Commit at most three compressed PNG stills per stage, under `docs/proof/rune/`, made from
-  fixtures or `-demo` data. Never commit video, or screenshots of the user's real boards, threads, tokens or paths.
+  fixtures or `--demo` data. Never commit video, or screenshots of the user's real boards, threads, tokens or paths.
   Report runs on real data as counts in the PR text, and give the exact command that reproduces any recording.
 - CI: `ci.yml` runs `check.sh` on every PR, and `ios.yml` builds the iPhone app when a PR touches it. Neither can publish.
