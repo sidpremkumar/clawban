@@ -1,0 +1,300 @@
+//! The app as a finger meets it, and a picture of each screen.
+
+use clawban_kit::testing::{Golden, MONO_FAMILY, Tolerance, assert_golden, use_golden_fonts};
+use rune::{Env, Key, KeyEvent, Runtime};
+
+use crate::app::{App, SIZE, build};
+use crate::state::model::Column;
+use crate::state::nav::{Place, Thread};
+use crate::state::store::Chat;
+
+const KEYBOARD: f32 = 336.0;
+const FRAME: f64 = 1.0 / 60.0;
+
+fn phone() -> Runtime<App> {
+    posed(SIZE, |_| {})
+}
+
+fn sized(size: (f32, f32)) -> Runtime<App> {
+    posed(size, |_| {})
+}
+
+/// The app as `pose` leaves it before it is first drawn.
+fn posed(size: (f32, f32), pose: impl Fn(&mut App)) -> Runtime<App> {
+    use_golden_fonts();
+    let mut app = App::new(None);
+    pose(&mut app);
+    let mut rt = build(app, MONO_FAMILY).headless_runtime(size, Env::new(true, 3.0));
+    rt.set_safe_area([59.0, 0.0, 34.0, 0.0]);
+    settle(&mut rt);
+    rt
+}
+
+/// Long enough for whatever moves to have stopped.
+fn settle(rt: &mut Runtime<App>) {
+    for _ in 0..45 {
+        rt.frame(FRAME);
+    }
+}
+
+fn tap(rt: &mut Runtime<App>, key: &str) {
+    let (x, y) = rt.find(key).unwrap_or_else(|| panic!("no {key}"));
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn shows(rt: &Runtime<App>, text: &str) -> bool {
+    rt.accessibility_json().to_string().contains(text)
+}
+
+fn type_into(rt: &mut Runtime<App>, key: &str, text: &str) {
+    tap(rt, key);
+    rt.key(KeyEvent::from(Key::Text(text.into())));
+    settle(rt);
+}
+
+#[test]
+fn the_app_opens_at_the_captain() {
+    let rt = phone();
+    assert!(shows(&rt, "Switch board, current board Clawban"));
+    assert!(rt.find("captain-composer").is_some());
+    assert!(rt.find("canvas-pane").is_none(), "one pane on a phone");
+}
+
+#[test]
+fn a_wide_window_has_the_canvas_beside_the_captain() {
+    let rt = sized((956.0, 440.0));
+    assert!(rt.find("captain-composer").is_some());
+    assert!(rt.find("canvas-pane").is_some());
+    let rt = sized((599.0, 900.0));
+    assert!(rt.find("canvas-pane").is_none());
+    let rt = sized((600.0, 900.0));
+    assert!(rt.find("canvas-pane").is_some());
+}
+
+#[test]
+fn a_mission_chip_opens_its_chat_and_the_plan_unfolds() {
+    let mut rt = phone();
+    tap(&mut rt, "thread-chat-review-gate");
+    assert_eq!(rt.state.nav.thread, Thread::Mission("review-gate".into()));
+    tap(&mut rt, "plan-toggle");
+    assert!(rt.find("stage-CLW-201").is_some());
+}
+
+#[test]
+fn text_follows_dynamic_type() {
+    let mut rt = phone();
+    let (_, before) = rt.find("threads").expect("the threads");
+    rt.set_system_text_scale(2.0);
+    settle(&mut rt);
+    let (_, after) = rt.find("threads").expect("the threads");
+    assert!(after > before, "a larger header moves what is under it");
+}
+
+#[test]
+fn a_message_is_typed_over_the_keyboard_and_sent() {
+    let mut rt = phone();
+    let (_, resting) = rt.find("captain-composer").expect("the field");
+    assert!(resting > SIZE.1 - KEYBOARD, "the keyboard would cover it");
+    type_into(&mut rt, "captain-composer", "Ship it");
+    rt.set_keyboard_inset(KEYBOARD);
+    settle(&mut rt);
+    let (_, raised) = rt.find("captain-composer").expect("the field");
+    assert!(raised < SIZE.1 - KEYBOARD, "the field is at {raised}");
+    tap(&mut rt, "captain-composer-send");
+    let chat = Chat::Board("clawban".into());
+    let messages = rt.state.store.messages(&chat);
+    let last = messages.last().expect("a message");
+    assert_eq!((last.from_user, last.text.as_str()), (true, "Ship it"));
+    assert_eq!(rt.state.drafts.captain.text, "");
+    let sent = messages.len();
+    // The reply takes a second.
+    settle(&mut rt);
+    settle(&mut rt);
+    assert_eq!(rt.state.store.messages(&chat).len(), sent + 1);
+}
+
+#[test]
+fn a_question_is_answered_from_the_inbox() {
+    let mut rt = posed(SIZE, |app| app.go(Place::Inbox));
+    let key = "inbox-waiting-CLW-212";
+    let asked = rt.state.store.inbox().len();
+    // It may be under the fold.
+    for _ in 0..10 {
+        let inside = |at: Option<(f32, f32)>| at.is_some_and(|(_, y)| y < SIZE.1 - 60.0);
+        if inside(rt.find(&format!("{key}-answer-0"))) {
+            break;
+        }
+        rt.wheel(200.0, 500.0, -120.0);
+        settle(&mut rt);
+    }
+    tap(&mut rt, &format!("{key}-answer-0"));
+    assert_eq!(rt.state.store.inbox().len(), asked - 1);
+    assert!(rt.find(key).is_none());
+}
+
+#[test]
+fn a_card_opens_over_the_board_and_back_closes_it() {
+    let mut rt = posed(SIZE, |app| {
+        app.go(Place::Board);
+        app.open_card("CLW-208");
+    });
+    assert!(shows(&rt, "Want changes? Tell the agent below."));
+    tap(&mut rt, "bar-approve");
+    assert_eq!(
+        rt.state.store.card("CLW-208").map(|card| card.column),
+        Some(Column::Done)
+    );
+    tap(&mut rt, "back");
+    assert_eq!(rt.state.nav.place, Place::Board);
+    assert_eq!(rt.state.nav.card, None);
+}
+
+#[test]
+fn a_tap_opens_a_card_of_the_board_and_a_swipe_does_not() {
+    let mut rt = posed(SIZE, |app| app.go(Place::Board));
+    let (x, y) = (120.0, 260.0);
+    rt.touch(1, rune::TouchPhase::Started, x, y, 0.0);
+    for step in 1..=10 {
+        let up = f32::from(u8::try_from(step).unwrap_or_default()) * 12.0;
+        let at = f64::from(step) * FRAME;
+        rt.touch(1, rune::TouchPhase::Moved, x, y - up, at);
+        rt.frame(FRAME);
+    }
+    rt.touch(1, rune::TouchPhase::Ended, x, y - 120.0, 0.2);
+    settle(&mut rt);
+    assert_eq!(rt.state.nav.card, None);
+    rt.touch(2, rune::TouchPhase::Started, x, y, 2.0);
+    rt.frame(FRAME);
+    rt.touch(2, rune::TouchPhase::Ended, x, y, 2.05);
+    settle(&mut rt);
+    assert!(rt.state.nav.card.is_some());
+}
+
+#[test]
+fn a_board_is_found_by_name_and_picked() {
+    let mut rt = phone();
+    tap(&mut rt, "switch-board");
+    type_into(&mut rt, "board-search", "rex");
+    assert!(rt.find("board-personal").is_none());
+    tap(&mut rt, "board-rex");
+    assert_eq!(rt.state.store.board().id, "rex");
+    assert!(!rt.state.switcher.is_open());
+}
+
+#[test]
+fn a_failed_canvas_says_so_and_can_be_tried_again() {
+    let rt = posed(SIZE, |app| {
+        let host = |_: &rune::NativeView, _: &str, _| Err("There is no web view.".to_owned());
+        *app = App::new(Some(std::rc::Rc::new(host)));
+        app.nav.canvas = true;
+    });
+    assert!(shows(&rt, "Couldn't load the canvas"));
+    assert!(shows(&rt, "There is no web view."));
+    assert!(rt.find("canvas-retry").is_some());
+}
+
+/// Everything you can press or type in says what it is.
+#[test]
+fn every_control_has_a_label() {
+    for (name, pose) in crate::shots::SCENES {
+        let rt = posed(SIZE, pose);
+        let tree = rt.accessibility_json();
+        let bare = unlabelled(&serde_json::from_str(&tree.to_string()).expect("json"));
+        assert!(bare.is_empty(), "{name}: {bare:?}");
+    }
+}
+
+fn unlabelled(node: &serde_json::Value) -> Vec<String> {
+    const CONTROLS: [&str; 5] = ["button", "textbox", "textfield", "textinput", "checkbox"];
+    let mut found = Vec::new();
+    match node {
+        serde_json::Value::Object(fields) => {
+            let field = |name: &str| fields.get(name).and_then(|v| v.as_str()).unwrap_or("");
+            let role = field("role").to_lowercase();
+            if CONTROLS.contains(&role.as_str())
+                && field("label").is_empty()
+                && field("name").is_empty()
+            {
+                found.push(node.to_string().chars().take(200).collect());
+            }
+            found.extend(fields.values().flat_map(unlabelled));
+        }
+        serde_json::Value::Array(items) => found.extend(items.iter().flat_map(unlabelled)),
+        _ => {}
+    }
+    found
+}
+
+fn check(name: &str, scene: &str, size: (u32, u32)) {
+    assert_golden(
+        build(App::new(None), MONO_FAMILY),
+        &Golden {
+            area: "ios",
+            name,
+            scene,
+            size,
+            tolerance: Tolerance::default(),
+        },
+    );
+}
+
+const PHONE: (u32, u32) = (393, 852);
+/// The least width with two panes.
+const WIDE: (u32, u32) = (600, 852);
+
+#[test]
+fn the_captain_matches_its_goldens() {
+    check("home", "home", PHONE);
+    check("home-wide", "home", WIDE);
+    check("home-landscape", "home", (956, 440));
+    check("mission", "mission", PHONE);
+    check("mission-folded", "mission-folded", PHONE);
+    check("mission-wide", "mission", WIDE);
+}
+
+#[test]
+fn the_inbox_matches_its_goldens() {
+    check("inbox", "inbox", PHONE);
+    check("inbox-wide", "inbox", WIDE);
+    check("inbox-empty", "inbox-empty", PHONE);
+}
+
+#[test]
+fn the_board_matches_its_goldens() {
+    check("board", "board", PHONE);
+    check("board-wide", "board", WIDE);
+    check("board-lifted", "board-lifted", PHONE);
+    check("board-empty-column", "board-empty-column", WIDE);
+    check("board-no-cards", "board-no-cards", PHONE);
+}
+
+#[test]
+fn a_card_matches_its_goldens() {
+    check("card-question", "card-question", PHONE);
+    check("card-question-wide", "card-question", WIDE);
+    check("card-review", "card-review", PHONE);
+    check("card-quiet", "card-quiet", PHONE);
+}
+
+#[test]
+fn the_canvas_matches_its_goldens() {
+    check("canvas-loading", "canvas-loading", PHONE);
+    check("canvas-failed", "canvas-failed", PHONE);
+    check("canvas-failed-wide", "canvas-failed", WIDE);
+}
+
+#[test]
+fn the_sheets_match_their_goldens() {
+    check("switcher", "switcher", PHONE);
+    check("switcher-wide", "switcher", WIDE);
+    check("settings", "settings", PHONE);
+    check("settings-wide", "settings", WIDE);
+}
+
+#[test]
+fn the_rail_matches_its_goldens() {
+    check("rail", "rail", (744, 402));
+    check("rail-card", "rail-card", (744, 402));
+}

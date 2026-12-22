@@ -154,10 +154,19 @@ pub type Plans = Vec<(RexCli, Result<Plan, PlanError>)>;
 
 /// The changes to the sample settings.
 pub fn sample_plans() -> Plans {
+    sample_plans_from("claude-settings.json")
+}
+
+/// The same, with Claude Code's settings as an older build left them: its hook isn't told where to write.
+pub fn outdated_plans() -> Plans {
+    sample_plans_from("claude-settings-outdated.json")
+}
+
+fn sample_plans_from(claude_settings: &str) -> Plans {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR"));
     let folder = folder.join("../../crates/clawban-integrations/fixtures/rex/configs");
     let files = ConfigFiles {
-        claude_settings: folder.join("claude-settings.json"),
+        claude_settings: folder.join(claude_settings),
         codex_hooks: folder.join("codex-hooks.json"),
         codex_config: folder.join("codex-config.toml"),
         agy_hooks: folder.join("agy-hooks.json"),

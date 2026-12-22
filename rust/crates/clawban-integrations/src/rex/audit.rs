@@ -103,9 +103,10 @@ impl AuditLog {
         }
     }
 
-    /// Where the log is for the user whose home folder this is.
-    pub fn file_in(home: &Path) -> PathBuf {
-        home.join("Library/Logs/Clawban/rex-audit.log")
+    /// Where the log is in the app's data folder, the path of a `DataRoot`. That is never the shipped app's folder, and
+    /// `~/Library/Logs/Clawban` holds the shipped app's own log.
+    pub fn file_in(data_root: &Path) -> PathBuf {
+        data_root.join("logs/rex-audit.log")
     }
 
     /// Adds `entry`. A log that can't be written never stops the work it is about.
@@ -163,5 +164,32 @@ mod tests {
             line,
             "links aren't followed"
         );
+    }
+
+    #[test]
+    fn the_log_is_in_the_data_folder_and_never_in_one_of_the_shipped_app() {
+        let folder = tempfile::tempdir().unwrap();
+        let library = folder.path().join("Library");
+        let shipped = ["Logs/Clawban", "Application Support/Clawban"].map(|f| library.join(f));
+        for folder in &shipped {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join("rex-audit.log"), "the shipped app's").unwrap();
+        }
+        // The folder of a dev build, and one that `$CLAWBAN_HOME` names.
+        for root in [
+            library.join("Application Support/Clawban-RuneDev"),
+            folder.path().join("elsewhere"),
+        ] {
+            let file = AuditLog::file_in(&root);
+            assert!(file.starts_with(&root), "{file:?}");
+            assert!(!shipped.iter().any(|folder| file.starts_with(folder)));
+            AuditLog::new(&file, Arc::new(TestClock::new())).record(Entry::new("spawn"));
+            assert!(fs::read_to_string(&file).unwrap().contains("spawn"));
+        }
+        for folder in &shipped {
+            assert_eq!(fs::read_dir(folder).unwrap().count(), 1);
+            let log = fs::read_to_string(folder.join("rex-audit.log")).unwrap();
+            assert_eq!(log, "the shipped app's");
+        }
     }
 }

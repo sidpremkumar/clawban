@@ -16,8 +16,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 VERBOSE="${1:-}"
 
-# Paths the iOS app is built from. Extended regex, matched per file. Add shared code here if the app grows some.
-IOS_APP='^Sources/ClawbanIOS/|^project\.yml$'
+# Paths the iOS app is built from. Extended regex, matched per file. The crates are the ones rust/apps/ios depends on,
+# directly or not, and must follow its dependencies, here and in the paths of ios.yml and rust-ios.yml:
+#   cd rust && cargo tree -p clawban-ios --target aarch64-apple-ios -e normal,build
+# rust/scripts/tests/test_release_scripts.py fails when they differ.
+IOS_APP='^rust/(apps/ios|crates/clawban-(domain|kit))/|^rust/(Cargo\.(toml|lock)|rust-toolchain\.toml)$|^rust/scripts/build-ios-xcframework\.sh$|^Sources/ClawbanIOS/|^project\.yml$'
 
 say() { if [ "$VERBOSE" = "-v" ]; then printf '%s\n' "$@" >&2; fi; }
 

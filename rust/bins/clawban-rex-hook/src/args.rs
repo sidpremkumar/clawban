@@ -10,7 +10,7 @@ use clawban_rex_protocol::Provider;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Args {
     pub provider: Option<Provider>,
-    /// Where to write. Without it the hook writes nothing.
+    /// Where to write: always an absolute path. Without it the hook writes nothing.
     pub state_folder: Option<PathBuf>,
 }
 
@@ -40,17 +40,18 @@ fn value(arg: &OsStr, name: &str, rest: &mut impl Iterator<Item = OsString>) -> 
     }
 }
 
-/// `~` is the home folder, as for the Swift hook. No shell does that for `--state-dir=~/x`. `None` when no folder is
-/// named, or when it's in a home folder that isn't known.
+/// `~` is the home folder, as for the Swift hook. No shell does that for `--state-dir=~/x`. `None` when that isn't an
+/// absolute path: the hook runs in the agent's folder, which can be the user's repo, so a relative one would lead there.
 fn expand(folder: &OsStr, home: Option<&Path>) -> Option<PathBuf> {
     let rest = match folder.as_bytes() {
         b"~" => Some(&b""[..]),
         path => path.strip_prefix(b"~/"),
     };
-    match rest {
-        Some(rest) => Some(home?.join(OsStr::from_bytes(rest))),
-        None => (!folder.is_empty()).then(|| PathBuf::from(folder)),
-    }
+    let folder = match rest {
+        Some(rest) => home?.join(OsStr::from_bytes(rest)),
+        None => PathBuf::from(folder),
+    };
+    folder.is_absolute().then_some(folder)
 }
 
 #[cfg(test)]
@@ -91,10 +92,25 @@ mod tests {
             Some("/home/sam/x".into())
         );
         assert_eq!(
-            parse(&["--state-dir", "a~/x"]).state_folder,
-            Some("a~/x".into())
+            parse(&["--state-dir", "/a~/x"]).state_folder,
+            Some("/a~/x".into())
         );
         let homeless = Args::parse(["--state-dir=~/x".into()], None);
         assert_eq!(homeless.state_folder, None, "not a folder named ~");
+    }
+
+    #[test]
+    fn only_an_absolute_state_folder_counts() {
+        for folder in ["rel/x", "./x", "../x", ".", "..", "", " ", "a~/x", "~sam/x"] {
+            let named = parse(&["--state-dir", folder]).state_folder;
+            assert_eq!(named, None, "{folder:?}");
+        }
+        // The last one counts, even when it's no use.
+        assert_eq!(
+            parse(&["--state-dir=/s", "--state-dir=x"]).state_folder,
+            None
+        );
+        let lost = Args::parse(["--state-dir=~/x".into()], Some(Path::new("home")));
+        assert_eq!(lost.state_folder, None, "in a home folder that is relative");
     }
 }
