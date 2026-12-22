@@ -401,7 +401,10 @@ fn hit_row(theme: &Theme, state: &State, hit: &IssueHit) -> El {
     let name = hit.identifier.clone();
     let parts = parts.into_iter().chain(status).chain(fetching);
     list::row_of(theme, format!("hit-{name}"), false, parts)
+        .role("button")
         .label(format!("{name} {}", said.join(", ")))
+        .focusable(true)
+        .press_on_return()
         .disabled(state.fetching.is_some())
         .on_press(move |app: &mut AppState, tx: &mut Tx| fetch(app, name.clone(), tx))
 }

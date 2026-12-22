@@ -62,6 +62,19 @@ fn a_ticket_found_by_its_title_can_leave_the_cards_title_alone() {
 }
 
 #[test]
+fn a_found_ticket_is_picked_and_linked_from_the_keyboard() {
+    let mut rig = Rig::new();
+    let id = show(&mut rig);
+    type_in(&mut rig, "map");
+    rig.key(Key::Tab, NONE);
+    rig.key(Key::Tab, NONE);
+    rig.key(Key::Enter, NONE);
+    assert!(rig.says("Link TRL-42"), "the second one was picked");
+    rig.key(Key::Enter, NONE);
+    assert_eq!(ticket_of(&rig, id).as_deref(), Some("TRL-42"));
+}
+
+#[test]
 fn the_card_can_move_to_the_board_that_syncs_the_ticket() {
     let mut rig = Rig::new();
     rig.update(|app, _| syncing_board(app));
