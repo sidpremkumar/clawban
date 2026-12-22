@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use clawban_domain::agent_runtime::{
-    RuntimeError, RuntimeKind, SendRequest, SettleRequest, StartRequest, Started,
+    RuntimeError, RuntimeKind, SendRequest, StartRequest, Started,
 };
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::CoordinatorThread;
@@ -14,7 +14,7 @@ use clawban_integrations::linear::sync::Executed;
 use clawban_integrations::linear::sync::Plan;
 
 use super::live::{Origin, Permit, ShippedApp};
-use super::{Hands, Outbound, StartCoordinator};
+use super::{Hands, Outbound, Settle, StartCoordinator};
 use crate::ports::PortError;
 use crate::testing::T0;
 
@@ -35,6 +35,7 @@ impl ShippedApp for FakeApp {
 }
 
 type OnStart = Box<dyn Fn() + Send>;
+type OnSettle = Box<dyn Fn(bool) + Send>;
 
 /// Writes down each call. Calls fail with the errors queued in `failures`, first come first served.
 #[derive(Default)]
@@ -45,6 +46,8 @@ pub(crate) struct FakeHands {
     pub failures: Mutex<VecDeque<RuntimeError>>,
     /// Runs while a session is being started.
     pub on_start: Mutex<Option<OnStart>>,
+    /// Runs while a thread is being settled, or unsettled.
+    pub on_settle: Mutex<Option<OnSettle>>,
 }
 
 impl FakeHands {
@@ -104,13 +107,25 @@ impl Hands for FakeHands {
         Ok(())
     }
 
-    fn settle(&self, agent: &CardAgent, request: SettleRequest) -> Result<(), RuntimeError> {
+    fn settle(&self, agent: &CardAgent, request: &Settle) -> Result<(), RuntimeError> {
         let what = if request.settled {
             "settle"
         } else {
             "unsettle"
         };
-        self.call(format!("{what} {}", agent.thread_id))
+        self.call(format!("{what} {}", agent.thread_id))?;
+        if let Some(run) = &*self.on_settle.lock().unwrap() {
+            run(request.settled);
+        }
+        Ok(())
+    }
+
+    fn connect_to_t3(&self) -> Result<(), RuntimeError> {
+        self.call("connect".to_owned())
+    }
+
+    fn let_go(&self, agent: &CardAgent) -> Result<(), RuntimeError> {
+        self.call(format!("let go {}", agent.thread_id))
     }
 
     fn retire(&self, coordinator: &CoordinatorThread) -> Result<(), RuntimeError> {
