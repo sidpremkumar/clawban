@@ -1,8 +1,9 @@
 //! The board in the whole app, on the demo's boards.
 
 use clawban_domain::board::column::ColumnRole;
-use clawban_domain::card::Card;
+use clawban_domain::card::{Card, Priority};
 use clawban_domain::ids::{BoardId, CardId, ColumnId};
+use clawban_engine::command::{CardCommand, CardDraft};
 use clawban_kit::board::DragState;
 use clawban_kit::ui::DryRunNotice;
 use rune::{Key, Mods};
@@ -49,6 +50,22 @@ fn card_that(app: &AppState, fits: impl Fn(&Card) -> bool) -> CardId {
 fn center(rig: &Rig, key: &str) -> (f32, f32) {
     let found = rig.rt.find(key);
     found.unwrap_or_else(|| panic!("{key} isn't built"))
+}
+
+/// Adds local cards until the column has this many.
+fn fill(rig: &Rig, board: BoardId, column: ColumnId, count: usize) {
+    let engine = rig.app().engine().unwrap().clone();
+    for index in cards(rig.app(), column).len()..count {
+        let draft = CardDraft {
+            board,
+            column,
+            title: format!("Card {index} with a title that can take two lines of its own"),
+            notes: String::new(),
+            priority: Priority::Medium,
+            local_only: true,
+        };
+        engine.apply(CardCommand::Add(draft)).unwrap();
+    }
 }
 
 /// Drags with the pointer in small steps, a frame each, and holds there.
@@ -432,29 +449,29 @@ fn a_screen_that_times_nothing_costs_nothing() {
     }
 }
 
+/// Swift's cap of 30 cards had to grow for this; here the column scrolls to a card it hasn't built.
+#[test]
+fn showing_a_card_deep_in_a_long_column_scrolls_to_it() {
+    let (mut rig, board) = trailhead();
+    let todo = column(rig.app(), board, ColumnRole::Todo);
+    fill(&rig, board, todo, 70);
+    rig.frames();
+    let deep = cards(rig.app(), todo)[54];
+    assert!(rig.rt.find(&deep.to_string()).is_none(), "not built yet");
+    rig.update(|app, tx| app.show_card(deep, tx));
+    let (_, y) = center(&rig, &deep.to_string());
+    assert!((130.0..790.0).contains(&y), "{y}");
+}
+
 /// The report for the pull request: `cargo test --release -p clawban-mac two_thousand -- --ignored --nocapture`.
 #[test]
 #[ignore = "measures time, which a busy machine spoils"]
 fn a_drag_in_a_column_of_two_thousand_cards_keeps_its_frames_short() {
-    use clawban_domain::card::Priority;
     use clawban_domain::time::{Clock, SystemClock};
-    use clawban_engine::command::{CardCommand, CardDraft};
 
     let (mut rig, board) = trailhead();
     let todo = column(rig.app(), board, ColumnRole::Todo);
-    let engine = rig.app().engine().unwrap().clone();
-    let have = cards(rig.app(), todo).len();
-    for index in have..2000 {
-        let draft = CardDraft {
-            board,
-            column: todo,
-            title: format!("Card {index} with a title that can take two lines of its own"),
-            notes: String::new(),
-            priority: Priority::Medium,
-            local_only: true,
-        };
-        engine.apply(CardCommand::Add(draft)).unwrap();
-    }
+    fill(&rig, board, todo, 2000);
     rig.frames();
     let first = cards(rig.app(), todo)[0];
     let (x, y) = center(&rig, &first.to_string());
