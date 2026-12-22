@@ -13,9 +13,9 @@ pub use clawban_integrations::process::{
     FakeRunner, Invocation, Output, ProcessError, ProcessRunner, Tool,
 };
 pub use clawban_integrations::rex::client::Inspection;
-pub use clawban_integrations::rex::hooks::{Edit, HookError, apply};
+pub use clawban_integrations::rex::hooks::{Edit, HookError, apply, json_edit, read, unreadable};
 pub use clawban_integrations::rex::models::is_valid_model;
-pub use clawban_integrations::rex::runtime::{PaneRole, TokenOwner};
+pub use clawban_integrations::rex::runtime::{PaneRole, Programs, TokenOwner};
 pub use clawban_integrations::t3::command::{Answer, Answers, RequestId};
 pub use clawban_integrations::t3::db::DbError;
 pub use clawban_integrations::t3::db::failures::suggested_fix;

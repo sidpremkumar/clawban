@@ -10,16 +10,15 @@ mod json;
 #[cfg(test)]
 mod tests;
 
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use clawban_engine::for_mcp::{
-    Edit, HookError, Invocation, ProcessError, ProcessRunner, T3Paths, Tool, apply,
-    config_dir_in_t3, private_files,
+    Edit, HookError, Invocation, ProcessError, ProcessRunner, Programs, T3Paths, Tool, apply,
+    config_dir_in_t3, read, unreadable,
 };
 use clawban_engine::ports::{AgentCli, CliRegistration, CliStatus, PortError};
 
@@ -29,7 +28,6 @@ use crate::profile::{Kind, McpProfile};
 const SERVER: &str = "clawban";
 /// Claude Code takes a while to start.
 const PATIENCE: Duration = Duration::from_secs(60);
-const LARGEST_FILE: u64 = 4 * 1024 * 1024;
 
 /// Why an agent CLI can't be told about Clawban.
 #[derive(Debug, thiserror::Error)]
@@ -38,13 +36,6 @@ enum SetupError {
     Dev,
     #[error("the path of the bridge, {0:?}, can't be written into a config")]
     Bridge(PathBuf),
-    #[error("{}: a link, or something that isn't a folder, is on the way to the file", .0.display())]
-    Unsafe(PathBuf),
-    #[error("couldn't make {}: {why}", folder.display())]
-    Folder {
-        folder: PathBuf,
-        why: std::io::Error,
-    },
     #[error("couldn't read {}: {why}", path.display())]
     Read { path: PathBuf, why: std::io::Error },
     #[error(transparent)]
@@ -62,14 +53,6 @@ impl From<SetupError> for PortError {
     }
 }
 
-/// `path` holds something else than the CLI expects.
-fn unreadable(path: &Path, reason: impl ToString) -> SetupError {
-    SetupError::File(HookError::Unreadable {
-        path: path.to_owned(),
-        reason: reason.to_string(),
-    })
-}
-
 /// One of Claude Code's configs.
 struct ClaudeConfig {
     /// Its `CLAUDE_CONFIG_DIR`. `None` is the default config, which is another one than `~/.claude` named outright.
@@ -85,20 +68,24 @@ pub struct Setup {
     bridge: PathBuf,
     home: PathBuf,
     runner: Arc<dyn ProcessRunner>,
+    programs: Arc<dyn Programs>,
 }
 
 impl Setup {
-    /// `home` is the user's home folder, the one `runner` starts processes with.
+    /// `home` is the user's home folder, the one `runner` starts processes with. `programs`
+    /// says which CLIs are installed, without starting any.
     pub fn new(
         profile: &McpProfile,
         home: impl Into<PathBuf>,
         runner: Arc<dyn ProcessRunner>,
+        programs: Arc<dyn Programs>,
     ) -> Self {
         Self {
             kind: profile.kind(),
             bridge: profile.bridge.clone(),
             home: home.into(),
             runner,
+            programs,
         }
     }
 
@@ -115,8 +102,7 @@ impl Setup {
     }
 
     fn is_installed(&self, tool: Tool) -> bool {
-        let asked = self.runner.run(&Invocation::new(tool, ["--version"]));
-        !matches!(asked, Err(ProcessError::NotInstalled(_)))
+        self.programs.locate(tool).is_some()
     }
 
     /// T3 Code's own config for Claude, if it has one, and the user's.
@@ -203,14 +189,6 @@ impl Setup {
         let after = change(text).map_err(|why| unreadable(&path, why))?;
         if after == text {
             return Ok(());
-        }
-        if let Some(folder) = path.parent() {
-            let mut private = DirBuilder::new();
-            let made = private.recursive(true).mode(0o700).create(folder);
-            made.map_err(|why| SetupError::Folder {
-                folder: folder.to_owned(),
-                why,
-            })?;
         }
         let edit = Edit {
             path,
@@ -326,31 +304,4 @@ const fn tool(cli: AgentCli) -> Tool {
         AgentCli::Codex => Tool::Codex,
         AgentCli::Agy => Tool::Agy,
     }
-}
-
-/// The user's config, or `None` when there is none yet.
-fn read(path: &Path) -> Result<Option<String>, SetupError> {
-    no_links_to(path)?;
-    let bytes = private_files::read(path, LARGEST_FILE).map_err(HookError::from)?;
-    let text = bytes.map(String::from_utf8).transpose();
-    text.map_err(|_| unreadable(path, "it isn't UTF-8 text"))
-}
-
-/// Refuses a file that a link in any folder above it leads elsewhere. macOS has three such links of its own.
-fn no_links_to(path: &Path) -> Result<(), SetupError> {
-    const OF_THE_SYSTEM: [&str; 3] = ["/var", "/tmp", "/etc"];
-    for folder in path.ancestors().skip(1) {
-        let found = match fs::symlink_metadata(folder) {
-            Ok(found) => found,
-            Err(why) if why.kind() == ErrorKind::NotFound => continue,
-            Err(_) => return Err(SetupError::Unsafe(folder.to_owned())),
-        };
-        let is_known = found.is_symlink()
-            && found.uid() == 0
-            && OF_THE_SYSTEM.iter().any(|known| folder == Path::new(known));
-        if !found.is_dir() && !is_known {
-            return Err(SetupError::Unsafe(folder.to_owned()));
-        }
-    }
-    Ok(())
 }

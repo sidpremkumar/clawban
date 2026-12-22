@@ -456,6 +456,39 @@ fn links_and_broken_files_are_refused_and_left_alone() {
 }
 
 #[test]
+fn a_file_under_a_linked_folder_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path().canonicalize().unwrap();
+    let elsewhere = home.join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    for link in [".claude", ".codex", ".gemini"] {
+        symlink(&elsewhere, home.join(link)).unwrap();
+    }
+    let installer = HookInstaller::new(ConfigFiles::in_home(&home), HOOK, STATE);
+    for cli in CLIS {
+        let refused = installer.install(cli);
+        assert!(
+            matches!(refused, Err(HookError::File(FileError::Unsafe(_)))),
+            "{refused:?}"
+        );
+    }
+    assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+}
+
+#[test]
+fn a_folder_that_is_missing_is_made_for_the_user_alone() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = folder.path().canonicalize().unwrap();
+    let files = ConfigFiles::in_home(&home);
+    let installer = HookInstaller::new(files.clone(), HOOK, STATE);
+    installer.install(RexCli::Agy).unwrap();
+    for folder in [home.join(".gemini"), home.join(".gemini/config")] {
+        let mode = fs::metadata(&folder).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700, "{folder:?}");
+    }
+}
+
+#[test]
 fn a_file_that_changed_since_the_plan_is_not_written_over() {
     let home = Home::with_samples();
     let plan = home.installer.plan_install(RexCli::Claude).unwrap();

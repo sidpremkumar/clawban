@@ -1,6 +1,7 @@
 use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::path::Path;
 
-use clawban_engine::for_mcp::{DataRoot, FakeRunner, Output};
+use clawban_engine::for_mcp::{DataRoot, FakeRunner, Output, Programs};
 use tempfile::TempDir;
 
 use super::*;
@@ -12,6 +13,15 @@ struct Home {
     dir: TempDir,
     path: PathBuf,
     runner: Arc<FakeRunner>,
+}
+
+/// Whether every CLI is installed, or none.
+struct Installed(bool);
+
+impl Programs for Installed {
+    fn locate(&self, tool: Tool) -> Option<PathBuf> {
+        self.0.then(|| PathBuf::from(format!("/bin/{tool:?}")))
+    }
 }
 
 impl Home {
@@ -30,7 +40,8 @@ impl Home {
 
     fn setup(&self, bridge: &str) -> Setup {
         let profile = McpProfile::release(self.path.join("data"), bridge);
-        Setup::new(&profile, &self.path, self.runner.clone())
+        let programs = Arc::new(Installed(true));
+        Setup::new(&profile, &self.path, self.runner.clone(), programs)
     }
 
     fn write(&self, file: &str, text: &str) -> PathBuf {
@@ -210,18 +221,23 @@ fn antigravity_is_told_once_and_everything_else_in_its_config_stays() {
     let path = home.write(".gemini/config/mcp_config.json", old);
     let setup = home.setup(BRIDGE);
     setup.register(AgentCli::Agy).unwrap();
-    let read = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
     let first = text(&path);
-    let mut expected = read(old);
-    expected["mcpServers"]["clawban"] = serde_json::json!({ "command": BRIDGE });
-    assert_eq!(read(&first), expected);
+    let (before, after) = old.split_once("\n  },").unwrap();
+    let ours = format!(",\n    \"clawban\": {{\n      \"command\": \"{BRIDGE}\"\n    }}");
+    assert_eq!(first, format!("{before}{ours}\n  }},{after}"));
     assert_eq!((mode(&path), mode(&backup(&path))), (0o600, 0o600));
     assert_eq!(text(&backup(&path)), old);
     assert_eq!(setup.status(AgentCli::Agy).unwrap(), CliStatus::Registered);
     setup.register(AgentCli::Agy).unwrap();
     assert_eq!(text(&path), first);
     setup.unregister(AgentCli::Agy).unwrap();
-    assert_eq!(read(&text(&path)), read(old));
+    assert_eq!(text(&path), old);
+
+    let kept = r#"{"z": 1.50, "mcpServers": {"clawban": {"env": {}, "command": "/old"}}, "a": 1}"#;
+    fs::write(&path, kept).unwrap();
+    assert_eq!(setup.status(AgentCli::Agy).unwrap(), CliStatus::Outdated);
+    setup.register(AgentCli::Agy).unwrap();
+    assert_eq!(text(&path), kept.replace("/old", BRIDGE));
 
     for bad in [
         r#"{"mcpServers": []}"#,
@@ -282,7 +298,7 @@ fn a_config_under_a_linked_folder_is_refused() {
         symlink(&outside, &link).unwrap();
         let refused = home.setup(BRIDGE).register(cli).unwrap_err();
         assert!(
-            matches!(&refused, SetupError::Unsafe(at) if *at == link),
+            refused.to_string().contains(link.to_str().unwrap()),
             "{refused}"
         );
     }
@@ -346,9 +362,19 @@ fn what_claude_says_when_it_fails_is_passed_on() {
     let setup = home.setup(BRIDGE);
     let why = setup.register(AgentCli::Claude).unwrap_err().to_string();
     assert!(why.contains("claude isn't installed"), "{why}");
+    let setup = Setup {
+        programs: Arc::new(Installed(false)),
+        ..setup
+    };
+    let calls = home.runner.calls().len();
     for cli in AgentCli::ALL {
         assert_eq!(setup.status(cli).unwrap(), CliStatus::NotInstalled);
     }
+    assert_eq!(
+        home.runner.calls().len(),
+        calls,
+        "nothing is started to find out"
+    );
 }
 
 #[test]
@@ -359,6 +385,7 @@ fn a_dev_build_is_never_added_to_a_cli() {
         &McpProfile::dev(&root, BRIDGE),
         &home.path,
         home.runner.clone(),
+        Arc::new(Installed(true)),
     );
     let port: &dyn CliRegistration = &setup;
     for cli in AgentCli::ALL {
