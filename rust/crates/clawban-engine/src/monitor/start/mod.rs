@@ -129,7 +129,7 @@ impl Monitor {
     }
 
     /// What GitHub last said about the pull requests of a board's cards.
-    pub(crate) fn known_pulls(&self, cards: &[Card]) -> Vec<PrDetails> {
+    pub fn known_pulls(&self, cards: &[Card]) -> Vec<PrDetails> {
         let pulls = pull_urls(cards);
         pulls.filter_map(|url| self.eyes.pull(url)).collect()
     }

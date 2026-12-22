@@ -2,6 +2,7 @@ use clawban_domain::board::column::ColumnRole::{Done, Todo};
 use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::ids::{BoardId, CardId, MissionId};
 use clawban_domain::mission::amendment::{AmendmentStatus, MissionAmendment};
+use clawban_domain::mission::decisions::QuestionDraft;
 use clawban_domain::mission::mates::{MateBrief, MateStart};
 use clawban_domain::mission::model::MissionDraft;
 use clawban_domain::mission::phase::MissionAutonomy;
@@ -12,7 +13,7 @@ use clawban_store::settings::MissionSettings;
 use clawban_store::settings::ui_state::PanelTab;
 
 use crate::command::{
-    CardCommand, CardField, CommandError, Made, MissionCommand, Observed, Outcome, PanelEdit,
+    CardCommand, CardField, CommandError, Made, MissionCommand, Observed, Outcome, PanelEdit, Seat,
     SettingsCommand, UiCommand,
 };
 use crate::events::{Change, Errand};
@@ -486,4 +487,39 @@ fn a_deleted_stage_card_does_not_hold_up_a_change_of_its_brief() {
     let state = view.mission_state(mission, rig.seen()).unwrap();
     assert!(state.stages[0].card.is_none());
     rig.step(board, mission, MissionEvent::BuildPolled);
+}
+
+#[test]
+fn a_caller_hears_its_own_step_in_the_answer_and_another_mate_as_an_errand() {
+    let ask = |by| {
+        let rig = Rig::new();
+        let board = rig.personal("Trailhead");
+        rig.set_captain(board, "cap");
+        let mission = planning(&rig, board);
+        let question = MissionEvent::DecisionAsked(QuestionDraft {
+            question: "Which region?".to_owned(),
+            ..QuestionDraft::default()
+        });
+        rig.step(board, mission, question);
+        let question = rig.mission(mission).questions[0].id;
+        let answer = MissionEvent::DecisionAnswered {
+            question,
+            answer: "Here".to_owned(),
+        };
+        let done = rig.run(MissionCommand::Step {
+            board,
+            mission,
+            event: Box::new(answer),
+            seen: Box::new(Observed {
+                by,
+                ..Observed::default()
+            }),
+        });
+        let tells = |e: &&Errand| matches!(e, Errand::Mission { effect, .. } if matches!(**effect, Effect::NotifyMate { .. }));
+        let errands = done.errands.iter().filter(tells).count();
+        (done.told.len(), errands)
+    };
+    assert_eq!(ask(None), (0, 1));
+    assert_eq!(ask(Some(Seat::Minion)), (0, 1));
+    assert_eq!(ask(Some(Seat::Captain)), (1, 0));
 }

@@ -3,10 +3,12 @@
 use clawban_domain::board::icon::IconError;
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::card::Card;
-use clawban_domain::ids::{CardId, InboxItemId, RexBlockId, RexSessionId, RexWindowId, ThreadId};
-use clawban_domain::mission::strings::refusals::StartRefusal;
+use clawban_domain::ids::{
+    CanvasId, CardId, InboxItemId, RexBlockId, RexSessionId, RexWindowId, ThreadId,
+};
+use clawban_domain::mission::strings::refusals::{AnswerError, StartRefusal};
 use clawban_engine::crew::CrewError;
-use clawban_engine::for_mcp::{DbError, LinearError, ModelError};
+use clawban_engine::for_mcp::{DbError, GrafanaError, LinearError, ModelError};
 use clawban_engine::ports::PictureError;
 use clawban_engine::sync::due_today::DueTodayFailed;
 
@@ -195,6 +197,85 @@ pub(crate) enum Refusal {
     )]
     TooManyWatches(String, usize),
 
+    #[error("The sketch needs `blocks`: a list of {{type: flow|compare|steps|note, …}}.")]
+    NothingToDraw,
+    #[error("Unknown block type \"{0}\". Use flow, compare, steps or note.")]
+    UnknownBlock(String),
+    #[error("A flow needs `nodes`: [{{id, label}}].")]
+    FlowWithoutNodes,
+    #[error("The flow couldn't be encoded.")]
+    FlowNotDrawn,
+    #[error("A compare needs `columns`: [{{title, points}}].")]
+    CompareWithoutColumns,
+    #[error("Steps needs `items`: [{{label, status?}}].")]
+    StepsWithoutItems,
+
+    #[error("No canvas \"{0}\" on \"{1}\". Use clawban_canvas_list.")]
+    NoCanvas(CanvasId, String),
+    #[error("\"{0}\" has no canvas yet. Make one with clawban_canvas_publish.")]
+    NoCanvasYet(String),
+    #[error("Another board has a canvas with the id \"{0}\". Leave `id` out to make a new one.")]
+    CanvasElsewhere(String),
+    #[error("Pass `html`: the page to show.")]
+    NoPage,
+    #[error("Couldn't read canvas \"{0}\": {1}")]
+    PageUnread(String, String),
+    #[error("A canvas can declare at most 20 queries.")]
+    TooManyQueries,
+    #[error("Query name \"{0}\" must be 1 to 40 letters, digits, _ . or -.")]
+    QueryName(String),
+    #[error("Query \"{0}\" needs a `datasource`.")]
+    QueryWithoutSource(String),
+    #[error("Query \"{0}\" needs exactly one of `expr` (PromQL) or `sql` (ClickHouse).")]
+    QueryAsksTwice(String),
+    #[error("Pass `id`, or `ids` for several (see clawban_canvas_list).")]
+    WhichCanvas,
+    #[error("Deleted nothing. {0}")]
+    NothingDeleted(String),
+    #[error(
+        "`canvas` must be a Studio canvas link (https://studio.vitalize.build/c/<id>) or a canvas id."
+    )]
+    NotAStudioCanvas,
+    #[error("That canvas isn't linked to \"{0}\" (see clawban_get_canvases).")]
+    CanvasNotLinked(String),
+    #[error("\"{0}\" is neither true nor false.")]
+    NeitherTrueNorFalse(String),
+
+    #[error(
+        "clawban_start_mission is for the board's captain. You own one mission; ask the board's captain with \
+         clawban_post_to_board if the job needs another."
+    )]
+    MateStartsMission,
+    #[error("\"{0}\" has no captain; missions run through it.")]
+    MissionsNeedACaptain(String),
+    #[error("{tool} is for \"{board}\"'s captain: the thread the user talks to.")]
+    ForTheCaptain { tool: String, board: String },
+    #[error("{tool} is for \"{board}\"'s minion or captain.")]
+    ForMinionOrCaptain { tool: String, board: String },
+    #[error("Your mission no longer exists on \"{0}\".")]
+    OwnMissionGone(String),
+    #[error(
+        "You are the mate for \"{own}\" only; \"{other}\" has its own mate or the board's captain. Post to the board with \
+         clawban_post_to_board if it concerns that one."
+    )]
+    OtherMatesMission { own: String, other: String },
+    #[error("\"{0}\" has no mission yet. Propose one with clawban_start_mission.")]
+    NoMissionYet(String),
+    #[error(
+        "Plan amendments can only be approved or rejected by the user in the Clawban UI, never via MCP."
+    )]
+    AmendmentsAreTheUsers,
+    #[error(
+        "Plan digests and freeze timestamps are managed exclusively by Clawban upon human approval."
+    )]
+    DigestsAreClawbans,
+    #[error("\"{0}\" already belongs to another mission; a card is in at most one.")]
+    InAnotherMission(String),
+    #[error(transparent)]
+    NotDecided(#[from] AnswerError),
+    #[error("`plan_revision` must be an integer.")]
+    NotARevision,
+
     #[error("create_linear_project needs a `name`.")]
     NoProjectName,
     #[error("Couldn't create the Linear project: {0}. No board was made.")]
@@ -381,6 +462,31 @@ pub(crate) enum Refusal {
     AsksItself,
     #[error("Couldn't reach {0}: {1}.")]
     Unreached(String, String),
+
+    #[error("Pass `datasource`.")]
+    NoDatasource,
+    #[error(transparent)]
+    Grafana(#[from] GrafanaError),
+    #[error("Canvas \"{0}\" has no page to draw.")]
+    EmptyCanvas(String),
+    #[error("`width` must be between 320 and 2400.")]
+    PictureWidth,
+    #[error("`scale` must be 1, 2 or 3.")]
+    PictureScale,
+    #[error("`placement` is \"comment\" or \"description\".")]
+    PicturePlacement,
+    #[error(
+        "`pr` must be a pull request URL (https://github.com/owner/repo/pull/12) or owner/repo#12."
+    )]
+    PictureOnWhat,
+    #[error("`path` must be absolute (e.g. inside your worktree).")]
+    RelativePicture,
+    #[error("`path` must end in .png.")]
+    PictureNotPng,
+    #[error("Couldn't draw the canvas: {0}.")]
+    CanvasNotDrawn(String),
+    #[error("Couldn't write {0}: {1}.")]
+    PictureNotKept(String, String),
 
     #[error("`kind` must be decision, action or fyi.")]
     InboxKind,

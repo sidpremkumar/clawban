@@ -172,6 +172,8 @@ pub struct Outcome {
     /// Empty when everything was that way already.
     pub changes: Vec<Change>,
     pub errands: Vec<Errand>,
+    /// What the coordinator that asked for it is told, in order. Nobody else hears it. See [`Observed::by`].
+    pub told: Vec<String>,
 }
 
 /// Why a command was refused, in words for the user or an agent.

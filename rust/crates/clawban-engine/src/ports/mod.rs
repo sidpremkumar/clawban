@@ -9,10 +9,12 @@ pub use lookups::{Lookups, PictureError, T3Transcripts};
 pub use outside::Outside;
 pub use this_mac::{ThisMac, ThisMacParts};
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use clawban_domain::agent_runtime::RuntimeRegistry;
+use clawban_domain::board::canvas::CanvasQuery;
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::ids::{BoardId, CanvasId, CardId, MissionId};
 use clawban_domain::secrets::{Redacted, SecretKey, SecretSource};
@@ -152,20 +154,60 @@ pub trait Opener: Send + Sync {
     fn has_app(&self, bundle_id: &str) -> bool;
 }
 
-/// A canvas to draw. Its data has been filled in already.
+/// The colours a canvas is drawn in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CanvasTheme {
+    /// The app's.
+    #[default]
+    App,
+    Light,
+    /// The app's when that is a dark one.
+    Dark,
+}
+
+/// A canvas to draw.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CanvasPicture {
     pub canvas: CanvasId,
+    /// The page as it was published.
     pub html: String,
-    /// In points; the height is the page's own, up to a limit the renderer sets.
-    pub width: f64,
-    pub dark: bool,
+    /// What the page reads as `clawban.board`:
+    /// [`CanvasBoardData::json`](clawban_domain::board::canvas_data::CanvasBoardData::json).
+    pub board_json: String,
+    /// What the page may ask Grafana, by name: [`Lookups::grafana_run`].
+    pub queries: BTreeMap<String, CanvasQuery>,
+    /// In CSS pixels, which the page is laid out at. The height is the page's own, up to [`Self::MAX_HEIGHT`].
+    pub width: u32,
+    /// Pixels of the picture for each CSS pixel.
+    pub scale: u32,
+    pub theme: CanvasTheme,
+    /// Draws only the first element this CSS selector matches.
+    pub selector: Option<String>,
+}
+
+impl CanvasPicture {
+    /// A page is cut off below this many CSS pixels.
+    pub const MAX_HEIGHT: u32 = 10_000;
+}
+
+/// A canvas as a picture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DrawnCanvas {
+    pub png: Vec<u8>,
+    /// In CSS pixels.
+    pub width: u32,
+    pub height: u32,
+    /// In pixels of the PNG.
+    pub pixel_width: u32,
+    pub pixel_height: u32,
+    /// The page was taller than [`CanvasPicture::MAX_HEIGHT`], so its bottom is missing.
+    pub truncated: bool,
 }
 
 /// Draws a canvas's page as a picture. It takes a web view, so the app brings it.
 pub trait CanvasRenderer: Send + Sync {
-    /// The page as a PNG. Blocks until it is drawn.
-    fn png(&self, picture: &CanvasPicture) -> Result<Vec<u8>, PortError>;
+    /// The page as a PNG, once its queries have answered. Blocks until it is drawn.
+    fn png(&self, picture: &CanvasPicture) -> Result<DrawnCanvas, PortError>;
 }
 
 /// An agent CLI that can be told about Clawban's MCP server.

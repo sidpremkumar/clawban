@@ -15,7 +15,7 @@ use clawban_domain::mission::{Effect, MissionEvent, step};
 use clawban_domain::pr::PrDetails;
 
 use super::card::{CardCommand, CardField};
-use super::{CommandError, Made};
+use super::{CommandError, Made, Seat};
 use crate::engine::Draft;
 use crate::events::Errand;
 
@@ -28,6 +28,11 @@ pub struct Observed {
     pub starting: Vec<CardId>,
     /// The files of the board's repository, to check a plan's write scopes against. `None` when they can't be read.
     pub files: Option<Vec<String>>,
+    /// The coordinator that asks for the step. What it would be told about it comes back in [`Outcome::told`] instead of
+    /// as a message.
+    ///
+    /// [`Outcome::told`]: super::Outcome::told
+    pub by: Option<Seat>,
 }
 
 #[derive(Clone, Debug)]
@@ -149,12 +154,26 @@ fn take_step(
         seed,
     };
     let effects = step(&mut mission, event, &site)?;
+    let is_own = match seen.by {
+        Some(Seat::MissionMate(mate)) => mate == id && mission.live_mate().is_some(),
+        Some(Seat::Captain) => mission.live_mate().is_none(),
+        Some(Seat::Minion) | None => false,
+    };
     *draft.mission_mut(board_id, id)? = mission;
     if let Some((preview, delete_unstarted)) = cancelled {
         leave(draft, &preview, delete_unstarted)?;
     }
     let mut made = Made::Nothing;
     for effect in effects {
+        if let Effect::NotifyMate {
+            text,
+            once_told: None,
+        } = &effect
+            && is_own
+        {
+            draft.told.push(text.clone());
+            continue;
+        }
         if let Some(cards) = perform(draft, board_id, id, effect)? {
             made = Made::Cards(cards);
         }

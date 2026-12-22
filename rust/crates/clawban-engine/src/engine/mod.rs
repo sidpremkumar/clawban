@@ -184,6 +184,7 @@ impl Engine {
             zone: &*inner.ports.zone,
             seed,
             errands: Vec::new(),
+            told: Vec::new(),
             files: draft::FileChanges::default(),
             deleted_boards: Vec::new(),
             is_sync: false,
@@ -202,6 +203,7 @@ impl Engine {
             settings: new_settings,
             ui: new_ui,
             errands,
+            told,
             files,
             deleted_boards,
             ..
@@ -222,6 +224,7 @@ impl Engine {
             made,
             changes,
             errands,
+            told,
         })
     }
 

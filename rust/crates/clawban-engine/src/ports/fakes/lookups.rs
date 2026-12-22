@@ -4,12 +4,14 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use clawban_domain::agent_runtime::{RexCli, RuntimeKind, ThreadMessage};
+use clawban_domain::board::canvas::CanvasQuery;
 use clawban_domain::board::workspace::{T3Project, ThreadModel};
 use clawban_domain::card::agent::{AgentStatus, RequestKind};
 use clawban_domain::color::HexColor;
 use clawban_domain::ids::{ProjectId, RexBlockId, RexSessionId, ThreadId};
 use clawban_domain::pr::labels::Label;
 use clawban_integrations::github::labels::{LabelError, LabelSource};
+use clawban_integrations::grafana::{Datasource, GrafanaError, QueryResult};
 use clawban_integrations::http::images::{Image, MAX_ICON_BYTES};
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::{Block, Inspection, Session, Window};
@@ -57,6 +59,10 @@ pub struct FakeLookups {
     pub labels: Vec<Label>,
     /// Of every folder.
     pub default_branch: Option<String>,
+    /// Of every repo.
+    pub repo_files: Option<Vec<String>>,
+    /// `None` isn't set up.
+    pub grafana: Option<FakeGrafana>,
     /// What is at every address.
     pub picture: Vec<u8>,
     /// As in a dry run.
@@ -65,6 +71,14 @@ pub struct FakeLookups {
     pub conversations: Arc<Mutex<Vec<Conversation>>>,
     /// What stands in Rex panes.
     pub pane_texts: Vec<(RexBlockId, String)>,
+}
+
+/// A Grafana that knows the answers in it.
+#[derive(Clone, Debug, Default)]
+pub struct FakeGrafana {
+    pub sources: Vec<Datasource>,
+    /// By the query's `expr` or `sql`. Any other returns no results.
+    pub answers: Vec<(String, Result<QueryResult, GrafanaError>)>,
 }
 
 impl FakeLookups {
@@ -181,6 +195,8 @@ impl FakeLookups {
             }],
             linear: Some(Arc::new(SampleLinear::sample())),
             is_picture_refused: false,
+            repo_files: None,
+            grafana: None,
             conversations: Arc::default(),
             pane_texts: vec![],
             picture: b"\x89PNG\r\n\x1a\nsample".to_vec(),
@@ -311,6 +327,22 @@ impl Lookups for FakeLookups {
 
     fn default_branch(&self, _: &str) -> Option<String> {
         self.default_branch.clone()
+    }
+
+    fn repo_files(&self, _: &str) -> Option<Vec<String>> {
+        self.repo_files.clone()
+    }
+
+    fn grafana_sources(&self) -> Result<Vec<Datasource>, GrafanaError> {
+        let grafana = self.grafana.as_ref().ok_or(GrafanaError::NotSetUp)?;
+        Ok(grafana.sources.clone())
+    }
+
+    fn grafana_run(&self, query: &CanvasQuery, _: &str) -> Result<QueryResult, GrafanaError> {
+        let grafana = self.grafana.as_ref().ok_or(GrafanaError::NotSetUp)?;
+        let asked = query.expr.as_ref().or(query.sql.as_ref());
+        let found = asked.and_then(|asked| of(&grafana.answers, asked));
+        found.unwrap_or(Err(GrafanaError::NoResults))
     }
 
     fn picture(&self, _: &str) -> Result<Image, PictureError> {

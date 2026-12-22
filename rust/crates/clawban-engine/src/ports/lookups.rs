@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clawban_domain::agent_runtime::{RuntimeKind, ThreadMessage};
+use clawban_domain::board::canvas::CanvasQuery;
 use clawban_domain::board::workspace::T3Project;
 use clawban_domain::ids::{ProjectId, RexBlockId, RexSessionId, ThreadId};
 use clawban_domain::pr::labels::Label;
 use clawban_integrations::github::labels::{LabelError, LabelSource};
+use clawban_integrations::grafana::{Datasource, GrafanaError, QueryResult};
 use clawban_integrations::http::images::{Image, ImageError};
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::Inspection;
@@ -66,6 +68,15 @@ pub trait Lookups: Send + Sync {
     fn labels(&self, source: &LabelSource, force: bool) -> Result<Vec<Label>, LabelError>;
     /// The branch new work in `folder` starts from. `None` when it isn't in a repo or git can't tell.
     fn default_branch(&self, folder: &str) -> Option<String>;
+
+    /// Every file tracked in the repo `folder` is in, relative to the repo's root. `None` when it isn't in one or git can't
+    /// tell.
+    fn repo_files(&self, folder: &str) -> Option<Vec<String>>;
+
+    /// The data sources of the user's Grafana, also those a canvas may not read.
+    fn grafana_sources(&self) -> Result<Vec<Datasource>, GrafanaError>;
+    /// Asks the user's Grafana `query` over the last `range`, such as `6h`.
+    fn grafana_run(&self, query: &CanvasQuery, range: &str) -> Result<QueryResult, GrafanaError>;
 
     /// The picture for a board's icon at `address`, which an agent may have chosen: only a public one is asked, and only
     /// by a live app.

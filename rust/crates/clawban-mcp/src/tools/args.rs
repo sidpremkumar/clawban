@@ -4,6 +4,7 @@ use clawban_domain::card::Priority;
 use clawban_domain::pr::labels;
 use clawban_domain::time::Timestamp;
 use clawban_engine::for_mcp::Day;
+use serde::de::IgnoredAny;
 use serde::{Deserialize, Deserializer};
 
 use super::Ask;
@@ -71,6 +72,27 @@ impl Labels {
     }
 }
 
+/// Yes or no, which some agents write as text.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(untagged, expecting = "expected true or false")]
+pub(super) enum Flag {
+    Is(bool),
+    Said(String),
+}
+
+impl Flag {
+    pub(super) fn read(self) -> Result<bool, Refusal> {
+        match self {
+            Self::Is(is) => Ok(is),
+            Self::Said(text) => match text.trim().to_lowercase().as_str() {
+                "true" => Ok(true),
+                "false" => Ok(false),
+                _ => Err(Refusal::NeitherTrueNorFalse(text)),
+            },
+        }
+    }
+}
+
 /// Tells a `null` from an argument that isn't there.
 pub(super) fn given_null<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
 where
@@ -78,4 +100,22 @@ where
     T: Deserialize<'de>,
 {
     Option::deserialize(deserializer).map(Some)
+}
+
+/// What fits, and `None` for anything else, for arguments whose slips are passed over rather than refused.
+pub(super) fn lenient<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either<T> {
+        Fits(T),
+        Not(IgnoredAny),
+    }
+    Ok(match Either::deserialize(deserializer)? {
+        Either::Fits(value) => Some(value),
+        Either::Not(_) => None,
+    })
 }
