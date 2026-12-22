@@ -5,7 +5,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use clawban_domain::agent_runtime::{
-    RuntimeError, RuntimeKind, SendRequest, StartRequest, Started,
+    RexCli, RuntimeError, RuntimeKind, SendRequest, StartRequest, Started,
 };
 use clawban_domain::board::workspace::{RexCliChoice, ThreadModel};
 use clawban_domain::card::agent::CardAgent;
@@ -19,6 +19,7 @@ use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::{Executed, Plan, execute};
 use clawban_integrations::linear::{LinearApi, LinearError};
 use clawban_integrations::process::ProcessRunner;
+use clawban_integrations::rex::hooks::{HookError, HookInstaller};
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 
 #[cfg(test)]
@@ -187,6 +188,12 @@ impl Hands for FakeHands {
 
     fn connect_to_t3(&self) -> Result<(), RuntimeError> {
         self.call("connect".to_owned())
+    }
+
+    fn set_rex_hook(&self, _: &HookInstaller, cli: RexCli, install: bool) -> Result<(), HookError> {
+        let call = format!("hook {cli:?} {install}");
+        lock(&self.calls).push(call);
+        Ok(())
     }
 
     fn let_go(&self, agent: &CardAgent) -> Result<(), RuntimeError> {

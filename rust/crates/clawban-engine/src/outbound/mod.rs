@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use clawban_domain::agent_runtime::{RuntimeError, SendRequest, StartRequest, Started};
+use clawban_domain::agent_runtime::{RexCli, RuntimeError, SendRequest, StartRequest, Started};
 use clawban_domain::board::Board;
 use clawban_domain::board::column::LinearState;
 use clawban_domain::board::workspace::{RexCliChoice, ThreadModel};
@@ -30,6 +30,7 @@ use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::{Executed, Plan};
 use clawban_integrations::linear::{LinearApi, LinearError};
 use clawban_integrations::rex::RexError;
+use clawban_integrations::rex::hooks::{HookError, HookInstaller};
 use clawban_integrations::rex::runtime::RemoveWorktree;
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 
@@ -102,6 +103,13 @@ pub trait Hands: Send + Sync {
     fn settle(&self, agent: &CardAgent, request: &Settle) -> Result<(), RuntimeError>;
     /// Gets Clawban leave to change threads in T3.
     fn connect_to_t3(&self) -> Result<(), RuntimeError>;
+    /// Adds Clawban's hook to the CLI's own settings, or takes it out.
+    fn set_rex_hook(
+        &self,
+        installer: &HookInstaller,
+        cli: RexCli,
+        install: bool,
+    ) -> Result<(), HookError>;
     /// Forgets what Clawban keeps for an agent in Rex whose pane goes on without it.
     fn let_go(&self, agent: &CardAgent) -> Result<(), RuntimeError>;
     /// Ends a coordinator's session: settles its T3 thread, or lets go of its Rex pane.
@@ -196,6 +204,10 @@ pub enum Act {
         settled: bool,
     },
     ConnectToT3,
+    SetRexHook {
+        cli: RexCli,
+        install: bool,
+    },
     LetGo(ThreadId),
     Retire(ThreadId),
     Start {
@@ -252,6 +264,10 @@ impl fmt::Display for Act {
                 write!(f, "{what} {thread}")
             }
             Self::ConnectToT3 => write!(f, "connect to T3 Code"),
+            Self::SetRexHook { cli, install } => {
+                let what = if *install { "install" } else { "remove" };
+                write!(f, "{what} Clawban's hooks in {}", cli.display_name())
+            }
             Self::LetGo(thread) => write!(f, "let go of {thread}"),
             Self::Retire(thread) => write!(f, "end the session of {thread}"),
             Self::Start { title, .. } => write!(f, "start an agent: {title}"),
@@ -519,6 +535,16 @@ impl Outbound {
 
     pub fn connect_to_t3(&self) -> Acted<()> {
         self.act(Act::ConnectToT3, |hands| hands.connect_to_t3())
+    }
+
+    pub fn set_rex_hook(
+        &self,
+        installer: &HookInstaller,
+        cli: RexCli,
+        install: bool,
+    ) -> Acted<(), HookError> {
+        let act = Act::SetRexHook { cli, install };
+        self.act(act, |hands| hands.set_rex_hook(installer, cli, install))
     }
 
     pub fn let_go(&self, agent: &CardAgent) -> Acted<()> {

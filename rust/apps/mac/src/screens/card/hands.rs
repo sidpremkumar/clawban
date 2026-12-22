@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use clawban_domain::agent_runtime::{RuntimeError, SendRequest, StartRequest, Started};
+use clawban_domain::agent_runtime::{RexCli, RuntimeError, SendRequest, StartRequest, Started};
 use clawban_domain::card::agent::CardAgent;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{LinearIssueId, LinearStateId, ThreadId};
@@ -23,6 +23,7 @@ use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::{Executed, Plan};
 use clawban_integrations::poller::CancelToken;
 use clawban_integrations::rex::audit::AuditLog;
+use clawban_integrations::rex::hooks::{HookError, HookInstaller};
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
@@ -142,6 +143,10 @@ impl Hands for Live {
 
     fn connect_to_t3(&self) -> Result<(), RuntimeError> {
         Ok(())
+    }
+
+    fn set_rex_hook(&self, _: &HookInstaller, _: RexCli, _: bool) -> Result<(), HookError> {
+        unreachable!("the card doesn't install hooks")
     }
 
     fn let_go(&self, _: &CardAgent) -> Result<(), RuntimeError> {

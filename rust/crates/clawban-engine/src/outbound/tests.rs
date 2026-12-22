@@ -1,7 +1,8 @@
 use std::fs::{self, File};
+use std::path::Path;
 use std::sync::Arc;
 
-use clawban_domain::agent_runtime::{SendRequest, StartIn, StartRequest};
+use clawban_domain::agent_runtime::{RexCli, SendRequest, StartIn, StartRequest};
 use clawban_domain::board::column::LinearStateKind;
 use clawban_domain::card::agent::{AgentStatus, RequestKind};
 use clawban_domain::coordinator::CoordinatorThread;
@@ -9,6 +10,7 @@ use clawban_domain::pr::ids::PrId;
 use clawban_domain::secrets::Redacted;
 use clawban_integrations::linear::sync::Plan;
 use clawban_integrations::process::{FakeRunner, Output, Tool};
+use clawban_integrations::rex::hooks::{ConfigFiles, HookInstaller};
 use clawban_integrations::t3::command::{Command, ProviderSessionId, RunId};
 use clawban_integrations::t3::db::queue::Push;
 use clawban_integrations::t3::models::ModelSelection;
@@ -87,6 +89,7 @@ fn do_everything(out: &Outbound) -> Vec<bool> {
         told(out.create_project(&project())),
         told(out.move_issue(&"i-1".into(), &state())),
         told(out.connect_to_t3()),
+        told(out.set_rex_hook(&hooks_in(Path::new("/nowhere")), RexCli::Claude, true)),
         told(out.let_go(&card)),
         told(out.regenerate_title(&"th-1".into())),
         told(out.answer(&"th-1".into(), &secret_request(), &secret("hunter2"))),
@@ -102,6 +105,11 @@ fn do_everything(out: &Outbound) -> Vec<bool> {
             body: "Nice".to_owned(),
         })),
     ]
+}
+
+fn hooks_in(home: &Path) -> HookInstaller {
+    let program = "/Apps/Clawban/clawban-rex-hook";
+    HookInstaller::new(ConfigFiles::in_home(home), program, "/data/rex/states")
 }
 
 fn milestone() -> MilestoneWrite {
@@ -176,7 +184,7 @@ fn secret(value: &str) -> Response {
 
 /// Every way there is to act: each method of `Hands`, and for `change_thread` each [`ThreadAct`].
 /// Every [`GitHubAct`] is in `github::tests`.
-const WAYS: usize = 26;
+const WAYS: usize = 27;
 
 #[test]
 fn a_dry_run_reaches_no_runtime_github_or_linear() {
@@ -196,7 +204,7 @@ fn with_leave_every_act_is_done() {
     let out = hands.live(Arc::new(FakeClock::at(T0)));
     assert_eq!(do_everything(&out), [true; WAYS]);
     assert_eq!(hands.take().len(), WAYS);
-    assert_eq!(out.summary(), "live, 26 sent");
+    assert_eq!(out.summary(), "live, 27 sent");
 }
 
 #[test]

@@ -3,12 +3,13 @@
 
 use std::sync::Mutex;
 
-use clawban_domain::agent_runtime::RuntimeRegistry;
+use clawban_domain::agent_runtime::{RexCli, RuntimeRegistry};
 use clawban_domain::board::workspace::ThreadModel;
 use clawban_domain::pr::action::{Context, expand};
 use clawban_domain::secrets::Redacted;
 use clawban_integrations::http::UreqClient;
 use clawban_integrations::process::{FakeRunner, Output, ProcessRunner, Tool};
+use clawban_integrations::rex::hooks::{ConfigFiles, HookInstaller};
 use clawban_integrations::t3::cli::Cli;
 use clawban_integrations::t3::command::{Answer as Said, RequestId, RunId};
 use clawban_integrations::t3::db::Database;
@@ -351,6 +352,32 @@ fn an_agent_cant_have_clawban_connect_to_t3() {
     let done = desk.out.change_thread(&"t".into(), &act, Asker::Tool);
     assert_eq!(done, Ok(Answer::Done(())));
     assert_eq!(kinds(&desk.heard()), ["message.dispatch"]);
+}
+
+#[test]
+fn rexs_hooks_are_only_installed_and_removed_with_leave() {
+    let home = tempfile::tempdir().unwrap();
+    let files = ConfigFiles::in_home(home.path());
+    let installer = HookInstaller::new(files, "/Apps/clawban-rex-hook", "/data/states");
+    let is_there = || installer.plan_install(RexCli::Claude).unwrap().is_empty();
+
+    let dry = Outbound::dry_run(Fakes::at(T0).clock);
+    let answer = dry.set_rex_hook(&installer, RexCli::Claude, true);
+    assert_eq!(answer.unwrap(), Answer::DryRun);
+    assert!(!is_there() && home.path().read_dir().unwrap().next().is_none());
+
+    let desk = Desk::new(0);
+    for install in [true, false] {
+        let answer = desk.out.set_rex_hook(&installer, RexCli::Claude, install);
+        assert_eq!(answer.unwrap(), Answer::Done(()));
+        assert_eq!(is_there(), install);
+    }
+    for (out, count) in [(&dry, 1), (&desk.out, 2)] {
+        let entries = out.entries();
+        assert_eq!(entries.len(), count);
+        let says = entries[0].act.to_string();
+        assert_eq!(says, "install Clawban's hooks in Claude Code");
+    }
 }
 
 #[test]

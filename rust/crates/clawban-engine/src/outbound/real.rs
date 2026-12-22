@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use clawban_domain::agent_runtime::{
-    RuntimeError, RuntimeKind, RuntimeRegistry, SendRequest, SettleRequest, StartIn, StartRequest,
-    Started,
+    RexCli, RuntimeError, RuntimeKind, RuntimeRegistry, SendRequest, SettleRequest, StartIn,
+    StartRequest, Started,
 };
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
 use clawban_domain::coordinator::CoordinatorThread;
@@ -20,6 +20,7 @@ use clawban_integrations::linear::sync::{Executed, execute};
 use clawban_integrations::linear::{LinearApi, LinearError};
 use clawban_integrations::process::ProcessRunner;
 use clawban_integrations::rex::RexRuntime;
+use clawban_integrations::rex::hooks::{HookError, HookInstaller};
 use clawban_integrations::rex::runtime::{SettleOptions, StartCoordinator as StartInRex};
 use clawban_integrations::t3::command::Command;
 use clawban_integrations::t3::db::queue::Push;
@@ -119,6 +120,20 @@ impl Hands for RealHands {
 
     fn connect_to_t3(&self) -> Result<(), RuntimeError> {
         self.parts.t3.connect().map_err(Self::t3_failed)
+    }
+
+    fn set_rex_hook(
+        &self,
+        installer: &HookInstaller,
+        cli: RexCli,
+        install: bool,
+    ) -> Result<(), HookError> {
+        let changed = if install {
+            installer.install(cli)
+        } else {
+            installer.uninstall(cli)
+        };
+        changed.map(drop)
     }
 
     fn let_go(&self, agent: &CardAgent) -> Result<(), RuntimeError> {
