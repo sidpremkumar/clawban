@@ -264,7 +264,7 @@ fn list_body(
         list::list([list::words(theme, none)])
     } else {
         let row = |(at, row)| thread_row(app, theme, row, current == Some(at));
-        list::list(rows.iter().enumerate().map(row))
+        list::choices(rows.iter().enumerate().map(row))
     };
     col()
         .w_full()
@@ -334,7 +334,7 @@ fn thread_row(app: &AppState, theme: &Theme, row_: &Row, is_highlighted: bool) -
             sessions(app).highlighted = Some(picked.thread.id.clone());
         }
     };
-    list::row_of(theme, row_key(&thread.id), is_highlighted, parts)
+    list::choice_of(theme, row_key(&thread.id), is_highlighted, parts)
         .opacity(if row_.on_card.is_some() { 0.65 } else { 1.0 })
         .label(label.join(", "))
         .help(help)
