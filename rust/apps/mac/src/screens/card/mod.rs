@@ -152,13 +152,13 @@ fn focuses(shown: &Shown<'_>) -> El {
     let id = shown.detail.card.id;
     let has_button = !matches!(shown.cta, PrimaryCta::InlineRequest | PrimaryCta::None);
     el().key(format!("card-focus-{id}")).a11y_hidden().on_mount(
-        move |_: &mut AppState, tx: &mut Tx| {
+        move |app: &mut AppState, tx: &mut Tx| {
             let first = if has_button {
                 primary_key(id)
             } else {
                 parts::key("menu", id)
             };
-            tx.focus_when_shown(first, false);
+            app.start_at(first, tx);
         },
     )
 }

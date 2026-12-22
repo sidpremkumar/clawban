@@ -127,9 +127,10 @@ pub enum About {
     Text(String),
     /// A part of the settings.
     Service(Service),
-    /// What to bring onto the board on show.
+    /// What to bring onto the board that was on show then.
     Import {
         source: ImportSource,
+        board: Option<BoardId>,
         /// Where the card goes; `None` leaves that to the sheet.
         column: Option<ColumnId>,
     },

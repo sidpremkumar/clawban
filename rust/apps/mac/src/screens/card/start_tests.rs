@@ -11,6 +11,7 @@ use rune::{Key, PopupEntry};
 
 use super::hands::{BROKEN_KEYS, live_rig, live_rig_with, with_broken_keys};
 use super::parts::key;
+use super::state::Draft;
 use super::{model, place, scenes};
 use crate::screens::board::menus::Menu;
 use crate::screens::bridge::tests::{NONE, has, settle, tab_reaches_everything};
@@ -238,4 +239,28 @@ fn a_start_from_a_ticket_says_that_the_keys_cannot_be_read() {
     let why = rig.app().card_panel(id).unwrap().start.ticket_error.clone();
     assert!(why.as_ref().unwrap().contains(BROKEN_KEYS), "{why:?}");
     assert!(written.started.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_folder_dialog_that_fails_says_so_only_on_the_card_that_asked() {
+    let (mut rig, _) = live_rig();
+    let first = show(&mut rig, CHORE);
+    // While one dialog is open, asking for another fails.
+    rig.update(move |app, tx| app.pick_card_folder(first, tx));
+    let mut second = None;
+    rig.update(|app, tx| {
+        app.pick_card_folder(first, tx);
+        let other = scenes::open(app, IDLE).unwrap();
+        *app.card_draft(other, Draft::Notes) = rune::TextEdit::new("Half a thought");
+        second = Some(other);
+    });
+    let second = second.unwrap();
+    let panel = rig.app().card_panel(second).unwrap();
+    assert_eq!(panel.notes.as_ref().unwrap().text, "Half a thought");
+    assert_eq!(panel.start.repo_error, None);
+
+    show(&mut rig, CHORE);
+    rig.update(move |app, tx| app.pick_card_folder(first, tx));
+    let panel = rig.app().card_panel(first).unwrap();
+    assert!(panel.start.repo_error.is_some());
 }

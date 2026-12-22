@@ -160,7 +160,7 @@ fn started(app: &mut AppState, tx: &mut Tx) {
     app.open_pending(tx);
 }
 
-fn open_url(app: &mut AppState, url: &str, tx: &mut Tx) {
+pub fn open_url(app: &mut AppState, url: &str, tx: &mut Tx) {
     if let Some(handle) = &app.handle {
         handle.open();
     }
@@ -218,14 +218,21 @@ fn poll_updates(app: &mut AppState, tx: &mut Tx) {
 }
 
 fn install_if_idle(app: &mut AppState, _: &mut Tx) {
+    let has_draft = app.has_open_draft();
     if let Ok(updates) = &mut app.build.updates {
-        updates.look_if_idle();
+        updates.look_if_idle(has_draft);
     }
 }
 
-/// Nothing here can be lost: every change is saved as it is made. Screens with unsaved work answer `Defer` for
-/// `QuitReason::Update`.
-fn may_quit(_: &mut AppState, _: QuitReason, _: &mut Tx) -> QuitResponse {
+/// The user can always quit. An update that installs by itself waits while a sheet is open with something in it.
+fn may_quit(app: &mut AppState, reason: QuitReason, _: &mut Tx) -> QuitResponse {
+    let has_draft = app.has_open_draft();
+    if reason == QuitReason::Update
+        && let Ok(updates) = &mut app.build.updates
+        && !updates.may_restart(has_draft)
+    {
+        return QuitResponse::Defer;
+    }
     QuitResponse::Quit
 }
 

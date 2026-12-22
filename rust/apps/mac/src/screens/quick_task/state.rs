@@ -139,7 +139,12 @@ impl NewSession {
             RuntimeKind::T3 => self.t3.is_some(),
             RuntimeKind::Rex => self.rex.is_some() && self.has_good_rex_model(),
         };
-        has_place && has_prompt_or_files(&self.draft.markdown(), self.files.len())
+        has_place && self.has_draft()
+    }
+
+    /// Whether there is a prompt or a file.
+    pub fn has_draft(&self) -> bool {
+        has_prompt_or_files(&self.draft.markdown(), self.files.len())
     }
 
     /// The prompt is only a link to a pull request.
@@ -193,7 +198,7 @@ impl NewSession {
 }
 
 impl AppState {
-    pub(super) fn new_session(&self) -> Option<&NewSession> {
+    pub fn new_session(&self) -> Option<&NewSession> {
         self.screens.get()
     }
 

@@ -57,6 +57,10 @@ pub const SCREEN: Screen = Screen {
         }
     },
     poll: AppState::poll_reviews,
+    has_draft: |app| {
+        let sheet = app.reviews().and_then(|reviews| reviews.sheet.as_ref());
+        sheet.is_some_and(sheets::Sheet::has_draft)
+    },
     scenes: scenes::ALL,
     ..Screen::new(Route::PrReview, ("pr_review", "PR review"), view)
 };
@@ -77,7 +81,7 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .absolute(0.0, 0.0)
         .on_mount(|app: &mut AppState, tx: &mut Tx| {
             app.open_reviews(tx);
-            tx.focus_when_shown(queue::LIST, false);
+            app.start_at(queue::LIST, tx);
         });
     let pr = app.review_pull(&shown);
     let room = cx

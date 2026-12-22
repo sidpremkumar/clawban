@@ -399,6 +399,25 @@ impl AppState {
         })
     }
 
+    /// Puts the keyboard on the control a screen starts with, once it shows. When a link opens the screen under a sheet, the
+    /// sheet keeps the keyboard.
+    pub fn start_at(&self, key: impl Into<String>, tx: &mut Tx) {
+        if self.sheet.is_none() {
+            tx.focus_when_shown(key, false);
+        }
+    }
+
+    /// Whether a sheet or dialog is open with something typed or attached that would be lost if the app ended now.
+    pub fn has_open_draft(&self) -> bool {
+        // The review screen has sheets of its own.
+        let routes = self.sheet.iter().map(|sheet| sheet.route);
+        let has_draft = routes
+            .chain([Route::PrReview])
+            .any(|route| (screens::at(route).has_draft)(self));
+        let is_naming = matches!(self.dialog, Some(Dialog::Section(_)));
+        has_draft || (is_naming && !self.section_name.text.trim().is_empty())
+    }
+
     /// The panel at the board's edge, if one is open. A card covers the captain's.
     pub fn panel_route(&self) -> Option<Route> {
         if !matches!(self.main_route()?, Route::Board | Route::PrReview) {

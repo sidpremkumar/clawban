@@ -77,6 +77,15 @@ impl Sheet {
         Self::Buddy(Box::default())
     }
 
+    /// Whether something is typed in it that isn't saved.
+    pub fn has_draft(&self) -> bool {
+        match self {
+            Self::Add(add) => !add.link.text.trim().is_empty(),
+            Self::Settings(_) => true,
+            Self::Buddy(new) => !new.name.text.trim().is_empty(),
+        }
+    }
+
     const fn field(&self) -> &'static str {
         match self {
             Self::Add(_) => LINK,

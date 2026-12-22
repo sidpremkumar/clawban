@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use clawban_domain::board::link::DeepLink;
 use clawban_domain::board::{Board, LinearLink};
 use clawban_domain::card::Card;
 use clawban_domain::ids::{BoardId, CardId};
@@ -30,6 +31,7 @@ fn open_sheet(rig: &mut Rig, board: BoardId, source: ImportSource) {
     rig.update(move |app, _| {
         let about = About::Import {
             source,
+            board: Some(board),
             column: None,
         };
         app.sheet = Some(Sheet {
@@ -228,6 +230,22 @@ fn the_arrow_keys_and_return_import_a_thread_hands_off() {
 }
 
 #[test]
+fn a_link_to_another_board_leaves_the_import_on_the_board_it_was_opened_for() {
+    let mut rig = Rig::new();
+    let (board, other) = (rig.board("Chores"), rig.board("Trailhead"));
+    let before = cards(&rig, other).len();
+    open_sheet(&mut rig, board, ImportSource::T3);
+    type_in(&mut rig, "landing");
+    rig.run(Command::OpenLink(DeepLink::Board(other)));
+    assert_eq!(rig.app().selected, Some(other));
+    rig.key(Key::Enter, NONE);
+    assert!(rig.app().sheet.is_none());
+    let here = cards(&rig, board);
+    assert!(here.iter().any(|c| c.title == "Rewrite the landing page"));
+    assert_eq!(cards(&rig, other).len(), before);
+}
+
+#[test]
 fn a_click_highlights_a_thread_and_the_arrows_stop_at_the_ends() {
     let mut rig = Rig::new();
     let board = rig.board("Chores");
@@ -340,10 +358,11 @@ fn who_uses_rex_can_change_between_the_sheets() {
     let board = rig.board("Chores");
     open_sheet(&mut rig, board, ImportSource::T3);
     assert!(rig.says("Import T3 Session"));
-    rig.update(|app, _| {
+    rig.update(move |app, _| {
         let sheet = app.sheet.as_mut().unwrap();
         sheet.about = About::Import {
             source: ImportSource::Rex,
+            board: Some(board),
             column: None,
         };
     });

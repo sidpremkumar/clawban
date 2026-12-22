@@ -122,7 +122,9 @@ fn pick(app: &mut AppState, row: Row, tx: &mut Tx) {
         super::show_card(app, card, tx);
         return;
     }
-    let Some(board) = app.selected else { return };
+    let Some(board) = super::board(app) else {
+        return;
+    };
     let ticket = sessions(app).ticket;
     let project = match &sessions(app).listing {
         Listing::Listed(found) => {
