@@ -1,6 +1,7 @@
 //! What the user can choose before an agent starts, and that it starts with that.
 
 use clawban_domain::agent_runtime::{RuntimeKind, StartIn};
+use clawban_domain::board::workspace::OptionValue;
 use clawban_domain::card::Card;
 use clawban_domain::ids::CardId;
 use clawban_engine::command::SettingsCommand;
@@ -78,23 +79,31 @@ fn repo() -> LocalRepo {
 }
 
 #[test]
-fn the_agent_starts_with_the_model_that_is_picked() {
+fn the_agent_starts_with_the_model_and_reasoning_that_are_picked() {
     let (mut rig, written) = live_rig();
     let id = show(&mut rig, IDLE);
-    assert!(has(&rig, "Sonnet 5.6"), "the project's own to begin with");
+    assert!(
+        has(&rig, "Claude Sonnet 5.5"),
+        "the project's own to begin with"
+    );
     let menu = models(&rig, id);
-    assert_eq!(words(&menu), ["Opus 5.6", "Sonnet 5.6"]);
-    choose(&mut rig, &key("model", id), &menu, "Opus 5.6");
-    assert!(has(&rig, "Opus 5.6"));
+    assert_eq!(words(&menu), ["Claude Opus 5.5", "Claude Sonnet 5.5"]);
+    choose(&mut rig, &key("model", id), &menu, "Claude Opus 5.5");
+    assert!(has(&rig, "Claude Opus 5.5"));
     let menu = models(&rig, id);
-    assert_eq!(words(&menu)[0], "Use default (Sonnet 5.6)");
+    assert_eq!(words(&menu)[0], "Use default (Claude Sonnet 5.5)");
+    let menu = model::reasoning(&rig.app().card_panel(id).unwrap().start).unwrap();
+    assert_eq!(words(&menu), ["Reasoning", "Low", "Medium", "High", "Max"]);
+    choose(&mut rig, &key("reasoning", id), &menu, "Max");
     rig.click(&key("ticket-prompt", id));
     rig.click(&super::primary_key(id));
     let started = written.started.lock().unwrap();
-    let StartIn::T3 { model, .. } = &started[0].start_in else {
+    let StartIn::T3 { model, options, .. } = &started[0].start_in else {
         panic!("it starts in T3: {started:?}")
     };
-    assert_eq!(model.as_ref().unwrap().model, "claude-opus-5-6");
+    assert_eq!(model.as_ref().unwrap().model, "claude-opus-5-5");
+    let max = OptionValue::Choice("max".to_owned());
+    assert!(options.iter().any(|option| option.value == max));
 }
 
 /// The ticket is fetched, so the agent works from what Linear says now rather than from the card.
@@ -214,7 +223,7 @@ fn every_choice_is_reached_with_tab_and_has_a_name() {
     assert!(visited.contains(&key("repo", id)) || visited.contains(&key("project", id)));
     let id = show(&mut rig, IDLE);
     let visited = tab_reaches_everything(&mut rig);
-    for control in ["model", "extra", "worktree", "ticket-prompt"] {
+    for control in ["model", "reasoning", "extra", "worktree", "ticket-prompt"] {
         assert!(visited.contains(&key(control, id)), "{control}");
     }
     rig.key(Key::Escape, NONE);

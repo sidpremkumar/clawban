@@ -92,6 +92,18 @@ fn a_found_issue_is_imported_once_and_shown_after_that() {
 }
 
 #[test]
+fn a_found_issue_is_imported_from_the_keyboard() {
+    let mut rig = Rig::new();
+    let board = rig.board("Chores");
+    open_sheet(&mut rig, board, ImportSource::Linear);
+    type_in(&mut rig, "accents");
+    rig.key(Key::Tab, NONE);
+    rig.key(Key::Enter, NONE);
+    assert!(rig.app().sheet.is_none());
+    assert!(issue_card(&rig, board, "TRL-302").is_some());
+}
+
+#[test]
 fn an_issue_that_isnt_there_says_so_and_leaves_the_sheet_open() {
     let mut rig = Rig::new();
     let board = rig.board("Chores");

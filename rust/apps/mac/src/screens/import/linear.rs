@@ -300,8 +300,11 @@ fn hit_row(app: &AppState, theme: &Theme, issues: &Issues, hit: &IssueHit) -> El
     ];
     let reference = hit.identifier.clone();
     list::row_of(theme, format!("hit-{}", hit.identifier), false, parts)
+        .role("button")
         .label(label)
         .help(help)
+        .focusable(true)
+        .press_on_return()
         .disabled(issues.importing.is_some())
         .on_press(move |app: &mut AppState, tx: &mut Tx| import(app, reference.clone(), tx))
 }

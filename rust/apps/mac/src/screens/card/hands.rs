@@ -15,7 +15,7 @@ use clawban_engine::outbound::{
     GitHubAct, GitHubDone, Hands, MilestoneWrite, ProjectDraft, Settle, StartCoordinator,
     ThreadAct, ThreadError,
 };
-use clawban_engine::ports::fakes::FakeLookups;
+use clawban_engine::ports::fakes::{FakeLookups, Quiet};
 use clawban_engine::ports::{Outside, PortError};
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::github::{Client, GhError};
@@ -28,7 +28,6 @@ use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::RexEvent;
 use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 
-use crate::screens::board::desk_tests::Nowhere;
 use crate::shell::state::Phase;
 use crate::startup::{Place, PortsFor};
 use crate::testing::{Rig, app_at};
@@ -77,11 +76,11 @@ pub fn live_rig_with(lookups: FakeLookups) -> (Rig, Arc<Written>) {
 
 impl Outside for Live {
     fn eyes(&self, engine: &Engine) -> Arc<dyn Eyes> {
-        Nowhere::new(None).eyes(engine)
+        Quiet::default().eyes(engine)
     }
 
     fn github(&self) -> Arc<Client> {
-        Nowhere::new(None).github()
+        Quiet::default().github()
     }
 
     fn hands(&self, _: &Engine) -> Arc<dyn Hands> {
