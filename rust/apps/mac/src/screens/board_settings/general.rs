@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::coordinator::CoordinatorThread;
 use clawban_integrations::http::status::Service;
+use clawban_integrations::linear::model::Project;
 use clawban_kit::theme::Theme;
 use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::{BoardIcon, Button, Field, board_icon, icons, mono_badge, segmented};
@@ -368,7 +369,7 @@ pub(super) fn load_teams(app: &mut AppState, tx: &mut Tx) {
     let asked = settings.ask();
     app.in_background(
         move || outside.teams(),
-        move |app, teams, _| {
+        move |app, teams, tx| {
             let state = state(app);
             if !state.is_current(asked) {
                 return;
@@ -377,6 +378,10 @@ pub(super) fn load_teams(app: &mut AppState, tx: &mut Tx) {
             match teams {
                 Ok(teams) => state.linear.teams = teams,
                 Err(why) => state.linear.error = Some(why),
+            }
+            let suggested = state.prefill().map(|prefill| prefill.team.clone());
+            if let Some(team) = suggested.filter(|_| state.draft.team.is_none()) {
+                choose_team(app, team.as_str(), tx);
             }
         },
         tx,
@@ -397,6 +402,14 @@ fn choose_team(app: &mut AppState, id: &str, tx: &mut Tx) {
         settings.draft.name = TextEdit::new(&team.name);
     }
     settings.draft.team = Some(team.id.clone());
+    let suggested = settings.prefill().filter(|own| own.team == team.id);
+    let suggested = suggested.map(|own| Project {
+        id: own.project.clone(),
+        name: own.name.clone(),
+        state: None,
+    });
+    settings.draft.project = suggested.as_ref().map(|own| own.id.clone());
+    settings.linear.projects = suggested.iter().cloned().collect();
     settings.linear.loading = true;
     settings.linear.error = None;
     let asked = settings.ask();
@@ -410,7 +423,14 @@ fn choose_team(app: &mut AppState, id: &str, tx: &mut Tx) {
             }
             state.linear.loading = false;
             match projects {
-                Ok(projects) => state.linear.projects = projects,
+                Ok(mut projects) => {
+                    // Linear lists only so many: the suggested one stays, even when it is past those.
+                    let is_missing = |own: &Project| projects.iter().all(|p| p.id != own.id);
+                    if let Some(own) = suggested.filter(is_missing) {
+                        projects.insert(0, own);
+                    }
+                    state.linear.projects = projects;
+                }
                 Err(why) => state.linear.error = Some(why),
             }
         },

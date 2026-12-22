@@ -714,6 +714,48 @@ fn sizes_read_as_the_finder_says_them() {
     }
 }
 
+/// In a window the sheet is drawn before anybody knows whether Linear is connected.
+#[test]
+fn a_new_linear_board_gets_its_teams_when_the_look_around_ends_late() {
+    let project = fixtures::my_projects().remove(1);
+    let team = project.teams[0].id.clone();
+    let prefill = Prefill {
+        name: project.name,
+        team: team.clone(),
+        project: project.id.clone(),
+        t3: None,
+        rex: None,
+    };
+    let suggested = About::NewBoardFor(Box::new(prefill));
+    for (about, chosen) in [
+        (suggested, Some((team, project.id))),
+        (About::NewBoard, None),
+    ] {
+        let mut rig = Rig::new();
+        let mut asked = 0;
+        let of = about.clone();
+        rig.update(|app, _| {
+            let mut state = fresh(app, Some(of), 0);
+            state.draft.kind = Kind::Linear;
+            asked = state.ask();
+            app.screens.insert(state);
+        });
+        open_sheet(&mut rig, about);
+        assert!(rig.rt.find("on-teams").is_some() || rig.rt.find("linear-team").is_some());
+        assert!(sheet(&rig).linear.teams.is_empty());
+
+        rig.update(|app, tx| {
+            let outside = Outside::of(app);
+            let found = (outside.workspaces(), outside.has_linear());
+            looked_around(app, asked, found, tx);
+        });
+        let state = sheet(&rig);
+        assert_eq!(state.linear.teams, fixtures::teams());
+        let of_draft = state.draft.team.clone().zip(state.draft.project.clone());
+        assert_eq!(of_draft, chosen);
+    }
+}
+
 // Every state.
 
 #[test]

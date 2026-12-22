@@ -2,6 +2,7 @@
 
 mod note;
 mod panels;
+mod pressure;
 mod readers;
 mod review;
 

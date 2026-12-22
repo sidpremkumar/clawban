@@ -1,6 +1,7 @@
 //! Every place the window can show, and which of them is on show.
 
 use clawban_domain::ids::{BoardId, CardId, ColumnId};
+use clawban_engine::sync::suggest::Prefill;
 use clawban_integrations::http::status::Service;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -113,6 +114,8 @@ pub enum About {
     #[default]
     Nothing,
     NewBoard,
+    /// A new board filled in for a suggested project.
+    NewBoardFor(Box<Prefill>),
     Board(BoardId),
     Card(CardId),
     /// A new session, and the column its card goes into.

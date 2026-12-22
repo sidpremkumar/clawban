@@ -579,6 +579,7 @@ fn a_captain_whose_thread_broke_is_replaced_without_a_handoff_and_leaves_its_wat
 fn a_dry_run_keeps_the_old_session() {
     let mut desk = Desk::new(|_, _| {});
     desk.out = Outbound::dry_run(desk.rig.fakes.clock.clone());
+    assert_eq!(desk.recycle(), Recycled::DryRun, "nobody was asked");
     desk.write(&digest_by("old"), Span::minutes(1));
     assert_eq!(desk.recycle(), Recycled::DryRun);
     assert_eq!(desk.captain().thread.thread_id.as_str(), "old");

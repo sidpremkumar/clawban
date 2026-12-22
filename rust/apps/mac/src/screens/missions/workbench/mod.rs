@@ -28,6 +28,7 @@ use self::claw::{Claw, Crate};
 use self::rail::Rail;
 use super::parts::small_glyph;
 use super::{asks, header};
+use crate::screens::captain::pressure;
 use crate::screens::captain::subject::{self, Subject};
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
@@ -119,7 +120,7 @@ pub fn view(
                 .on_mount(move |app: &mut AppState, tx: &mut Tx| app.open_bench(id, tx))
                 .on_unmount(|app: &mut AppState, _| app.missions_mut().bench.claw.cancel()),
         )
-        .child(head(app, theme, state, chat))
+        .child(head(app, theme, state, chat, layer))
         .child(
             row()
                 .w_full()
@@ -132,7 +133,13 @@ pub fn view(
 }
 
 /// The mission's name and how far it is, and the bay the claw delivers to.
-fn head(app: &AppState, theme: &Theme, state: &MissionState<'_>, chat: &Subject) -> El {
+fn head(
+    app: &AppState,
+    theme: &Theme,
+    state: &MissionState<'_>,
+    chat: &Subject,
+    layer: &mut Vec<El>,
+) -> El {
     let p = &theme.p;
     let mission = state.mission;
     let (board, id) = (state.board.id, mission.id);
@@ -162,12 +169,14 @@ fn head(app: &AppState, theme: &Theme, state: &MissionState<'_>, chat: &Subject)
         });
     let mut leading = vec![title, steps(theme, mission.shown_phase())];
     leading.extend(note);
+    let gauge = pressure::view(app, theme, chat, layer);
     let trailing = [
         bay::view(app, theme, mission, chat),
         header::show_on_board(app, theme, state, true),
         close.build(theme),
         menu.build(theme).has_popup(HasPopup::Menu),
     ];
+    let trailing = gauge.into_iter().chain(trailing);
     workspace_header(theme, leading, trailing.map(|each| each.shrink_by(0.0)))
 }
 

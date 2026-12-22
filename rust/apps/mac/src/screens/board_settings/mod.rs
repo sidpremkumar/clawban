@@ -15,6 +15,7 @@ mod worktrees;
 
 use clawban_domain::board::{Board, LinearLink};
 use clawban_domain::ids::BoardId;
+use clawban_engine::sync::suggest::Prefill;
 use clawban_integrations::linear::model::{Project, Team};
 use clawban_kit::theme::Theme;
 use clawban_kit::ui::{Button, SheetChrome, icons};
@@ -139,6 +140,10 @@ impl Settings {
         self.of.is_some() && asked > self.opened_at
     }
 
+    fn prefill(&self) -> Option<&Prefill> {
+        prefill_of(self.of.as_ref()?)
+    }
+
     fn can_save(&self) -> bool {
         self.draft.can_save(self.linear.is_connected())
     }
@@ -161,26 +166,37 @@ fn state(app: &mut AppState) -> &mut Settings {
 fn board_of(app: &AppState, about: &About) -> Option<BoardId> {
     match about {
         About::Board(board) => Some(*board),
-        About::NewBoard => None,
+        About::NewBoard | About::NewBoardFor(_) => None,
         _ => app.selected,
     }
 }
 
-/// Filled in from the board, with nothing looked up yet.
+/// What a new board starts with, when it was suggested.
+const fn prefill_of(about: &About) -> Option<&Prefill> {
+    match about {
+        About::NewBoardFor(prefill) => Some(prefill),
+        _ => None,
+    }
+}
+
+/// Filled in from the board or for a suggested project, with nothing looked up yet.
 fn fresh(app: &AppState, of: Option<About>, asked: u64) -> Settings {
     let settings = app.settings();
     let today = Outside::of(app).today();
     let view = app.view();
     let board = of.as_ref().and_then(|about| board_of(app, about));
     let board = view.as_ref().and_then(|view| view.board(board?));
+    let prefill = of.as_ref().and_then(prefill_of);
+    let draft = match (board, prefill) {
+        (Some(board), _) => Draft::of(board, &settings, today),
+        (None, Some(prefill)) => Draft::filled(prefill, &settings, today),
+        (None, None) => Draft::new(&settings, today),
+    };
     Settings {
         of,
         asked,
         opened_at: asked,
-        draft: match board {
-            Some(board) => Draft::of(board, &settings, today),
-            None => Draft::new(&settings, today),
-        },
+        draft,
         // The first thing that takes the focus may be a menu, but a new board needs a name first.
         starts_at: "board-name",
         saving: false,
@@ -248,22 +264,34 @@ fn look_around(app: &mut AppState, tx: &mut Tx) {
     let outside = Outside::of(app);
     let asked = state(app).ask();
     let work = move || (outside.workspaces(), outside.has_linear());
-    app.in_background(
-        work,
-        move |app, (workspaces, connected), tx| {
-            if !state(app).is_current(asked) {
-                return;
-            }
-            let state = state(app);
-            state.workspaces = Some(workspaces);
-            state.linear.connected = Some(connected);
-            labels::load(app, false, tx);
-        },
-        tx,
-    );
+    let done = move |app: &mut AppState, found, tx: &mut Tx| looked_around(app, asked, found, tx);
+    app.in_background(work, done, tx);
     general::load_picture(app, tx);
     agents::look_at_repo(app, false, tx);
     worktrees::scan(app, tx);
+}
+
+/// Takes over what was found, which may be long after the sheet came on show.
+fn looked_around(
+    app: &mut AppState,
+    asked: u64,
+    (workspaces, connected): (Workspaces, Result<bool, Refused>),
+    tx: &mut Tx,
+) {
+    let state = state(app);
+    if !state.is_current(asked) {
+        return;
+    }
+    if state.prefill().is_some() {
+        state.draft.agents.keep_to(&workspaces.projects);
+    }
+    state.workspaces = Some(workspaces);
+    state.linear.connected = Some(connected);
+    // The Linear part asked for its teams when it came on show, but nobody knew then whether there is a key.
+    if state.draft.is_new() && state.draft.kind == Kind::Linear {
+        general::load_teams(app, tx);
+    }
+    labels::load(app, false, tx);
 }
 
 /// The board as it is saved now; `None` for a new one.
