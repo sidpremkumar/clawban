@@ -6,7 +6,6 @@ pub mod github;
 #[cfg(test)]
 mod goldens;
 pub mod hover;
-pub mod kept;
 mod labels;
 pub mod menu;
 pub mod parts;
@@ -63,7 +62,8 @@ pub const SCREEN: Screen = Screen {
 };
 
 fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
-    let theme = app.theme();
+    let look = app.look();
+    let theme = look.share();
     let root = col()
         .key(ROOT)
         .w_full()
@@ -91,14 +91,14 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
         body = body.child(nothing_matches(&theme, &prs.query.text));
     } else {
         let note = trouble.map(|why| note(app, &theme, why));
-        let list = rows::list(app, &theme, prs, &listing);
+        let list = rows::list(app, &look, prs, &listing);
         body = body.child(col().w_full().h_full().children(note).child(list));
     }
     let hovered = hovered(prs, sections);
     root.child(header(app, &theme, &listing))
         .child(filters(&theme, prs, &listing.counts))
         .child(body)
-        .children(review::picker(prs, &theme, &listing))
+        .children(review::picker(prs, &look, &listing))
         .children(hovered.map(|row| hover::card(app, &theme, &row.item, row.key.to_string())))
 }
 

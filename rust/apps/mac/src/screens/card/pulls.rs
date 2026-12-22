@@ -27,9 +27,9 @@ use super::parts::{key, link, note, well};
 use super::state::{Pulls, WINDOW};
 use crate::screens::ScreenStates;
 use crate::screens::board::agents::Agents;
-use crate::screens::prs::kept::{Kept, Made};
 use crate::screens::prs::parts::Row;
 use crate::screens::prs::{advice, menu, parts};
+use crate::shell::kept::{Kept, Made};
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -40,7 +40,8 @@ const FEW: usize = 5;
 #[derive(Default)]
 pub struct Lists {
     all: Kept<Sources, Listed>,
-    found: Kept<Narrowed, Vec<Row>>,
+    /// By the revision of all, the filter and the search.
+    found: Kept<(u64, PrFilter, String), Vec<Row>>,
     /// How many rows were built.
     #[cfg(test)]
     pub built: Cell<usize>,
@@ -66,25 +67,6 @@ struct Listed {
     items: Vec<PrItem>,
     counts: Counts,
     has_repos: bool,
-}
-
-/// What the rows on show are made from.
-struct Narrowed {
-    /// Of the card's list.
-    revision: u64,
-    filter: PrFilter,
-    query: String,
-    /// Not which rows there are, but how they are drawn: one is only built again for another list.
-    theme: Rc<Theme>,
-}
-
-impl PartialEq for Narrowed {
-    fn eq(&self, other: &Self) -> bool {
-        self.revision == other.revision
-            && self.filter == other.filter
-            && self.query == other.query
-            && Rc::ptr_eq(&self.theme, &other.theme)
-    }
 }
 
 impl Lists {
@@ -153,7 +135,7 @@ pub fn view(shown: &Shown<'_>) -> Option<El> {
         card: id,
         read: read.clone(),
     };
-    let all = lists.all.get(sources, || {
+    let all = lists.all.get(sources, |_| {
         listed(id, pulls, read.as_deref().unwrap_or(&[]))
     });
     let (items, counts) = (&all.items, &all.counts);
@@ -165,13 +147,8 @@ pub fn view(shown: &Shown<'_>) -> Option<El> {
         PrFilter::All
     };
     let query = state.query.text.trim();
-    let narrowed = Narrowed {
-        revision: all.revision,
-        filter,
-        query: query.to_owned(),
-        theme: app.theme(),
-    };
-    let found = lists.found.get(narrowed, || {
+    let narrowed = (all.revision, filter, query.to_owned());
+    let found = lists.found.get(narrowed, |_| {
         Row::all("card-pr-row", visible(items, filter, query))
     });
     let is_large = items.len() > FEW;
@@ -354,7 +331,9 @@ fn list(
     has_repos: bool,
     is_narrowed: bool,
 ) -> El {
-    let (theme, id) = (shown.theme, shown.detail.card.id);
+    // The rows and the revision they are kept by are of the same theme.
+    let look = shown.app.look();
+    let (theme, id): (&Theme, _) = (&look, shown.detail.card.id);
     let p = &theme.p;
     let frame = well(theme);
     if found.is_empty() {
@@ -370,8 +349,8 @@ fn list(
     let (rows, hidden) = window(found, state.limit);
     let lines = rows.iter().enumerate().flat_map(|(at, Row { key, item })| {
         let between = (at > 0).then(|| line(theme));
-        // Whether there are several repos goes with the list, which is another one when the theme is.
-        let entry = memo(key, (found.revision, state.wide), || {
+        // Whether there are several repos goes with the list.
+        let entry = memo(key, (found.revision, look.revision, state.wide), || {
             #[cfg(test)]
             if let Some(lists) = shown.app.screens.get::<Lists>() {
                 lists.built.set(lists.built.get() + 1);

@@ -10,10 +10,10 @@ use clawban_kit::ui::{Button, Field, mono_badge, rule};
 use clawban_store::settings::PrTarget;
 use rune::{Align, El, Key, KeyEvent, ScrollSpec, Side, Tx, col, el, memo, row};
 
-use super::kept::Made;
 use super::menu;
 use super::parts::{Row, checks_dot, known_title, review_chip, state_mark};
 use super::state::{Listing, Prs};
+use crate::shell::kept::Made;
 use crate::shell::open::default_pr_target;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
@@ -86,10 +86,11 @@ pub fn button(app: &AppState, theme: &Theme, items: &[PrItem]) -> Option<El> {
 }
 
 /// "Review which PR?", under the button.
-pub fn picker(prs: &Prs, theme: &Theme, listing: &Made<Listing>) -> Option<El> {
+pub fn picker(prs: &Prs, look: &Made<Theme>, listing: &Made<Listing>) -> Option<El> {
     if !prs.picking {
         return None;
     }
+    let theme: &Theme = look;
     let p = &theme.p;
     let items = &listing.to_review;
     let found = prs.picks(listing);
@@ -128,7 +129,7 @@ pub fn picker(prs: &Prs, theme: &Theme, listing: &Made<Listing>) -> Option<El> {
                     .w_full()
                     .gap(2.0)
                     .children(found.iter().map(|Row { key, item }| {
-                        memo(key, found.revision, || {
+                        memo(key, (found.revision, look.revision), || {
                             #[cfg(test)]
                             prs.lists.built.set(prs.lists.built.get() + 1);
                             choice(theme, item)

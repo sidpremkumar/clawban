@@ -1,4 +1,5 @@
-//! What was made of a list, kept until something it was made from changes. A redraw then has nothing to filter or sort.
+//! What was made, kept until something it was made from changes: a theme, or a list that is then not filtered and sorted
+//! again for every redraw.
 
 use std::cell::{Cell, RefCell};
 use std::ops::Deref;
@@ -26,6 +27,12 @@ impl<K, V> Default for Kept<K, V> {
     }
 }
 
+impl<V> Made<V> {
+    pub fn share(&self) -> Rc<V> {
+        Rc::clone(&self.value)
+    }
+}
+
 impl<V> Clone for Made<V> {
     fn clone(&self) -> Self {
         Self {
@@ -45,7 +52,7 @@ impl<V> Deref for Made<V> {
 
 impl<K: PartialEq, V> Kept<K, V> {
     /// The value for `from`. `make` only runs when the last one was made from something else.
-    pub fn get(&self, from: K, make: impl FnOnce() -> V) -> Made<V> {
+    pub fn get(&self, from: K, make: impl FnOnce(&K) -> V) -> Made<V> {
         if let Some((of, made)) = &mut *self.last.borrow_mut()
             && *of == from
         {
@@ -53,7 +60,7 @@ impl<K: PartialEq, V> Kept<K, V> {
             *of = from;
             return made.clone();
         }
-        let value = Rc::new(make());
+        let value = Rc::new(make(&from));
         self.count.set(self.count.get() + 1);
         let made = Made {
             value,

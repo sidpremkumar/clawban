@@ -23,7 +23,7 @@ use crate::screens::bridge::outside::{rig as dry_rig, withheld};
 use crate::screens::bridge::tests::{
     CMD, NONE, focus, has, settle, tab_reaches_everything, type_text,
 };
-use crate::shell::command::Command;
+use crate::shell::command::{Command, ZoomStep};
 use crate::shell::state::AppState;
 use crate::testing::Rig;
 
@@ -627,6 +627,8 @@ fn a_redraw_lists_no_pull_requests_again() {
     assert_eq!(redone(&mut rig, |_| {}), ([0; 2], 0), "drawn again");
     let widen = |rig: &mut Rig| rig.click(&key("prs-wide", id));
     assert_eq!(redone(&mut rig, widen), ([0; 2], WINDOW), "another look");
+    let zoom = |rig: &mut Rig| rig.run(Command::Zoom(ZoomStep::Smaller));
+    assert_eq!(redone(&mut rig, zoom), ([0; 2], WINDOW), "smaller text");
 
     // One change, and all it changes is made once.
     let merged = |rig: &mut Rig| rig.click(&key("prs-merged", id));

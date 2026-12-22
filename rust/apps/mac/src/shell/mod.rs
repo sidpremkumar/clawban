@@ -6,6 +6,7 @@ mod dispatch;
 pub mod drafts;
 pub mod history;
 pub mod integrations;
+pub mod kept;
 pub mod open;
 pub mod origin;
 pub mod paste;
