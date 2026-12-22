@@ -1,6 +1,6 @@
 //! Pictures of canvases, for the agents that draw them: the engine's [`CanvasRenderer`], with a page off-screen.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use clawban_engine::ports::{
     CanvasPicture, CanvasRenderer, CanvasTheme, DrawnCanvas, Lookups, PortError,
@@ -11,14 +11,26 @@ use clawban_kit::webview::{Drawing, SnapshotSize, draw};
 use super::query;
 
 /// The app's colours, for a picture asked for from another thread.
+#[cfg(not(test))]
 static APP: Mutex<Option<Palette>> = Mutex::new(None);
 
-/// Notes the colours the app has now.
+// Each test has an app of its own.
+#[cfg(test)]
+thread_local! {
+    static APP: &'static Mutex<Option<Palette>> = Box::leak(Box::default());
+}
+
+fn app_palette() -> MutexGuard<'static, Option<Palette>> {
+    #[cfg(test)]
+    let app = APP.with(|app| *app);
+    #[cfg(not(test))]
+    let app = &APP;
+    app.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Notes the colours the app has now. `AppState::theme` does, whenever it makes a theme.
 pub fn note_palette(palette: &Palette) {
-    let mut app = APP.lock().unwrap_or_else(PoisonError::into_inner);
-    if app.as_ref() != Some(palette) {
-        *app = Some(palette.clone());
-    }
+    *app_palette() = Some(palette.clone());
 }
 
 /// The colours a picture is drawn in. `app` is the app's, once it has any.
@@ -44,7 +56,7 @@ impl OffScreen {
 
 impl CanvasRenderer for OffScreen {
     fn png(&self, picture: &CanvasPicture) -> Result<DrawnCanvas, PortError> {
-        let app = APP.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        let app = app_palette().clone();
         let drawing = Drawing {
             html: picture.html.clone(),
             palette: palette(picture.theme, app),
@@ -73,7 +85,11 @@ impl CanvasRenderer for OffScreen {
 
 #[cfg(test)]
 mod tests {
+    use clawban_engine::command::SettingsCommand;
+    use clawban_store::settings::{Appearance, AppearanceMode};
+
     use super::*;
+    use crate::testing::Rig;
 
     #[test]
     fn a_dark_picture_keeps_the_apps_dark_theme_and_a_light_one_is_light() {
@@ -92,5 +108,26 @@ mod tests {
         assert_eq!(id(CanvasTheme::App, &light), "paper");
         assert_eq!(id(CanvasTheme::Dark, &light), Palette::CLASSIC.id);
         assert_eq!(palette(CanvasTheme::App, None).id, Palette::CLASSIC.id);
+    }
+
+    #[test]
+    fn a_picture_has_the_apps_colours_from_the_start_and_after_each_change() {
+        let mut rig = Rig::new();
+        rig.frames();
+        let noted = || app_palette().clone();
+        assert_eq!(noted().as_ref(), Some(&rig.app().theme().p));
+        rig.update(|app, tx| {
+            let look = Appearance {
+                theme: "iris".to_owned(),
+                mode: AppearanceMode::System,
+                ..app.settings().appearance.clone()
+            };
+            app.apply(SettingsCommand::Appearance(Box::new(look)), tx);
+        });
+        for is_dark in [false, true, false] {
+            rig.app().note_system_dark(is_dark);
+            let shown = rig.app().theme().p.clone();
+            assert_eq!((shown.dark, noted()), (is_dark, Some(shown)));
+        }
     }
 }

@@ -8,7 +8,6 @@ use clawban_domain::ids::{BoardId, CanvasId};
 use clawban_engine::command::{CanvasCommand, CanvasDraft, Command, PanelEdit, UiCommand};
 use clawban_store::settings::ui_state::PanelTab;
 
-use super::state::Sheet;
 use crate::screens::{Scene, captain, missions};
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
@@ -16,7 +15,6 @@ use crate::shell::state::AppState;
 /// The demo's canvas that all scenes show.
 pub const PLAN: &str = "d66c81e739";
 const PAGE: &str = include_str!("sample.html");
-const LINKED: &str = "https://studio.vitalize.build/c/trailhead-roadmap";
 
 pub const ALL: &[Scene] = &[
     ("canvases/page", |app| {
@@ -39,17 +37,10 @@ pub const ALL: &[Scene] = &[
     ("canvases/unreadable", |app| {
         tab(app);
     }),
-    ("canvases/link", |app| {
-        if let Some(board) = page(app) {
-            link(app, board);
-            let own = app.canvases_mut();
-            own.ask_to_link(board, "https://example.com/board", "");
-        }
-    }),
     ("canvases/delete", |app| {
         if let Some(board) = page(app) {
             let canvas = CanvasId::new(PLAN);
-            app.canvases_mut().sheet = Some(Sheet::Delete { board, canvas });
+            app.canvases_mut().deleting = Some((board, canvas));
         }
     }),
     ("canvases/chat", |app| {
@@ -132,21 +123,6 @@ pub fn page(app: &mut AppState) -> Option<BoardId> {
     publish(app, board, PLAN);
     panel(app, board, PanelEdit::Canvas(Some(CanvasId::new(PLAN))));
     Some(board)
-}
-
-pub fn link(app: &AppState, board: BoardId) {
-    let id = clawban_domain::board::canvas::LinkedCanvas::parse_id(LINKED);
-    if let Some(canvas) = id {
-        let title = Some("Trailhead roadmap".to_owned());
-        run(
-            app,
-            CanvasCommand::Link {
-                board,
-                canvas,
-                title,
-            },
-        );
-    }
 }
 
 /// The captain's chat with the canvas it drew, and a page it drew in the chat itself.

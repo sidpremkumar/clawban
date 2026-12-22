@@ -33,6 +33,7 @@ use super::route::{Over, Route, Sheet};
 use super::sidebar::SidebarState;
 use crate::identity::{Identity, IdentityError};
 use crate::platform::menu;
+use crate::screens::canvases::render::note_palette;
 use crate::screens::settings::followed;
 use crate::screens::{self, ScreenStates};
 use crate::startup::{self, Session, StartupError};
@@ -382,6 +383,7 @@ impl AppState {
             return theme.clone();
         }
         let theme = Rc::new(theme_of(&look));
+        note_palette(&theme.p);
         *kept = Some((look, theme.clone()));
         theme
     }

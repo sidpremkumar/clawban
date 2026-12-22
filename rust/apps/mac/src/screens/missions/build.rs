@@ -225,6 +225,7 @@ pub fn proof_badge(
         |app: &mut AppState, _| app.missions_mut().peek = None,
         layer,
     )
+    .on_unmount(move |app: &mut AppState, _| app.missions_mut().close_peek(peek))
     .shrink_by(0.0)
 }
 

@@ -191,7 +191,7 @@ fn decided(
     };
     peeking(
         theme,
-        (&key, "Locked decision", is_open),
+        (peek, &key, "Locked decision", is_open),
         button,
         content,
         layer,
@@ -200,7 +200,7 @@ fn decided(
 
 fn peeking(
     theme: &Theme,
-    (key, label, open): (&str, &str, bool),
+    (peek, key, label, open): (Peek, &str, &str, bool),
     button: El,
     content: impl FnOnce() -> El,
     layer: &mut Vec<El>,
@@ -213,6 +213,7 @@ fn peeking(
     };
     let close = |app: &mut AppState, _: &mut rune::Tx| app.missions_mut().peek = None;
     popover(theme, trigger, content, close, layer)
+        .on_unmount(move |app: &mut AppState, _| app.missions_mut().close_peek(peek))
 }
 
 /// What a popover of the strip stands in.
@@ -362,7 +363,7 @@ fn assumed(app: &AppState, theme: &Theme, mission: &Mission, layer: &mut Vec<El>
             .child(label(theme, "ASSUMED BY MATE · NOT YET DECIDED"))
             .children(all.iter().map(|each| bullet(theme, each, p.text)))
     };
-    let of = ("assumed", "Assumed by the mate", is_open);
+    let of = (peek, "assumed", "Assumed by the mate", is_open);
     Some(peeking(theme, of, button, content, layer))
 }
 
@@ -419,7 +420,7 @@ fn details(
             .child(rule(theme))
             .child(row().gap(8.0).child(draw.build(theme)).children(open))
     };
-    let of = ("bench-details", "Mission details", is_open);
+    let of = (peek, "bench-details", "Mission details", is_open);
     peeking(theme, of, button, content, layer).shrink_by(0.0)
 }
 

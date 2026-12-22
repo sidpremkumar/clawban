@@ -13,7 +13,7 @@ use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::webview::picker;
 use rune::{El, Key, KeyEvent, PopupAnchor, PopupItem, PopupMenu, Tx, col, el, row};
 
-use super::state::Sheet;
+use crate::screens::board::link;
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -175,7 +175,7 @@ impl AppState {
                 }
                 Some("mention") => app.quote_in_chat(&mention, tx),
                 Some("delete") => {
-                    app.canvases_mut().sheet = Some(Sheet::Delete { board, canvas });
+                    app.canvases_mut().deleting = Some((board, canvas));
                 }
                 _ => {}
             }
@@ -204,19 +204,16 @@ impl AppState {
         tx.popup_menu(menu, OPTIONS, move |app: &mut Self, picked, tx| {
             let Some(picked) = picked else { return };
             if picked == "link" {
-                app.canvases_mut().ask_to_link(board, "", "");
+                link::open(app, board, "", "");
                 return;
             }
             let page = picked
                 .split_once('-')
                 .and_then(|(act, at)| Some((act, linked.get(at.parse::<usize>().ok()?)?)));
             match page {
-                Some(("open", page)) => app.open_link_outside(page.url(), tx),
+                Some(("open", page)) => app.open_link_outside(&page.url(), tx),
                 Some(("copy", page)) => tx.copy(page.url()),
-                Some(("rename", page)) => {
-                    let own = app.canvases_mut();
-                    own.ask_to_link(board, &page.url(), &page.title);
-                }
+                Some(("rename", page)) => link::open(app, board, &page.url(), &page.title),
                 Some(("unlink", page)) => {
                     let canvas = page.id.clone();
                     app.apply(CanvasCommand::Unlink { board, canvas }, tx);

@@ -19,10 +19,15 @@ use clawban_domain::time::Timestamp;
 use clawban_engine::ports::Openable;
 use clawban_engine::ports::fakes::FakeOpener;
 use clawban_integrations::linear::urls::Target;
+use clawban_kit::ui::ToastCenter;
 use clawban_store::settings::{PrTarget, SessionTarget};
+use rune::Tx;
 
+use super::command::{Command, PrSite};
 use super::open;
 use super::paste::{Pasted, action};
+use super::state::AppState;
+use crate::testing::Rig;
 
 const PR: &str = "https://github.com/acme/widgets/pull/42";
 const T0: Timestamp = Timestamp::from_unix(1_000);
@@ -407,4 +412,72 @@ fn a_search_for_a_linear_link_finds_its_card() {
     let found = results(query, &cards, |_| None);
     let titles: Vec<_> = found.iter().map(|card| card.title.as_str()).collect();
     assert_eq!(titles, ["Card 1"]);
+}
+
+// Links from outside text
+
+/// Each way a link in what an agent, a ticket or a pull request says is opened.
+type Way = (&'static str, fn(&mut AppState, &str, &mut Tx));
+
+const WAYS: [Way; 7] = [
+    ("a chat", |app, link, tx| app.open_chat_link(link, tx)),
+    ("PR Review's chat", |app, link, tx| {
+        app.open_review_link(link, tx);
+    }),
+    ("the Bridge, a form or a description", |app, link, tx| {
+        app.open_text_link(link, tx);
+    }),
+    ("a pull request", |app, link, tx| {
+        app.open_pull_request_by_settings(link, tx);
+    }),
+    ("a pull request in Linear", |app, link, tx| {
+        let (url, on) = (link.to_owned(), PrSite::Linear);
+        app.run(Command::OpenPullRequest { url, on }, tx);
+    }),
+    ("a ticket", |app, link, tx| {
+        app.open_in_linear(Some("TRL-1"), link, tx);
+    }),
+    ("a menu", |app, link, tx| app.open_link_outside(link, tx)),
+];
+
+#[test]
+fn a_link_from_outside_text_opens_only_when_it_is_a_web_address() {
+    let mut rig = Rig::new();
+    let opened = |rig: &Rig| rig.fakes().opener.opened();
+    for (way, open) in WAYS {
+        for link in [
+            "file:///etc/passwd",
+            "FILE:///Applications/Notes.app",
+            "javascript:alert(1)",
+            "x-apple.systempreferences:com.apple.preference.security",
+            "ssh://host",
+            "linear://linear.app/acme",
+            "clawban://nothing",
+            "https:",
+            "/etc/passwd",
+            "",
+        ] {
+            rig.update(|app, tx| open(app, link, tx));
+            assert_eq!(opened(&rig), [], "{way}: {link}");
+            assert!(rig.says(open::NOT_WEB), "{way}: {link}");
+            rig.update(|app, _| app.toasts = ToastCenter::default());
+        }
+    }
+    for (at, (way, open)) in WAYS.into_iter().enumerate() {
+        rig.update(|app, tx| open(app, "HTTPS://example.com/a", tx));
+        assert_eq!(opened(&rig).len(), at + 1, "{way}");
+        assert_eq!(rig.app().toasts.ids().len(), 0, "{way}");
+    }
+}
+
+#[test]
+fn an_agents_thread_opens_only_at_a_web_address() {
+    let opener = FakeOpener::default();
+    let agent = CardAgent {
+        link: Some("file:///etc/passwd".to_owned()),
+        ..in_t3()
+    };
+    let said = open::agent(&agent, &RuntimeRegistry::default(), &opener);
+    assert_eq!(said.as_deref(), Some(open::NOT_WEB));
+    assert_eq!(opener.opened(), []);
 }

@@ -137,7 +137,7 @@ fn sync_state(theme: &Theme, mission: &Mission) -> El {
         return small(theme, name, p.text_dim);
     };
     pressable(theme, "linear-milestone".to_owned(), name.clone(), {
-        move |app, tx| app.open_in_linear(url.clone(), tx)
+        move |app, tx| app.open_in_linear(None, &url, tx)
     })
     .help("Open the project in Linear")
     .child(small(theme, format!("{name} ↗"), p.accent).min_w(0.0))

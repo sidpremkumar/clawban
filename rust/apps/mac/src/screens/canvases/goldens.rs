@@ -17,7 +17,6 @@ goldens! {
     the_only_canvas => "one";
     no_canvas => "none";
     a_canvas_without_its_page => "unreadable";
-    linking_a_studio_page => "link";
     before_a_canvas_is_deleted => "delete";
     a_canvas_and_a_page_in_the_chat => "chat";
 }

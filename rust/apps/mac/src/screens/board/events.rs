@@ -177,7 +177,7 @@ pub fn next_pressed(app: &mut AppState, press: NextPress, tx: &mut Tx) {
                 Some(canvas.url())
             });
             if let Some(url) = linked {
-                app.open_link_outside(url, tx);
+                app.open_link_outside(&url, tx);
             }
             return;
         }
@@ -313,21 +313,23 @@ impl AppState {
             .view()
             .and_then(|view| view.card(card)?.linear_issue().cloned());
         let Some(issue) = issue else { return };
-        let has_app = self.outside.has_handler;
-        let target = open::linear_target(&self.settings().links, &has_app);
-        // Donzo knows a ticket by its own id, which nothing here can look up yet.
-        let url = urls::destination(
-            Some(&issue.identifier),
-            &issue.url,
-            target,
-            |_| None,
-            has_app,
-        );
-        self.open_link_outside(url, tx);
+        self.open_in_linear(Some(&issue.identifier), &issue.url, tx);
     }
 
-    pub fn open_link_outside(&mut self, url: String, tx: &mut Tx) {
-        self.open_on_mac(&Openable::Url(url), tx);
+    /// Opens a page of Linear where the user has its links open; `identifier` is the issue's it is about.
+    pub fn open_in_linear(&mut self, identifier: Option<&str>, url: &str, tx: &mut Tx) {
+        let leads = |app: &Self| {
+            let has_app = app.outside.has_handler;
+            let target = open::linear_target(&app.settings().links, &has_app);
+            // Donzo knows a ticket by its own id, which nothing here can look up yet.
+            urls::destination(identifier, url, target, |_| None, has_app)
+        };
+        self.open_web_link(url, leads, tx);
+    }
+
+    /// Opens a web address in the browser.
+    pub fn open_link_outside(&mut self, url: &str, tx: &mut Tx) {
+        self.open_web_link(url, |_| url.to_owned(), tx);
     }
 
     /// Opens or reveals something with macOS.

@@ -349,7 +349,9 @@ impl Header<'_> {
         let board = self.board.id;
         let press =
             move |app: &mut AppState, press, tx: &mut Tx| app.owed_pressed(board, press, tx);
-        pill.build(self.theme, press, layer)
+        let pill = pill.build(self.theme, press, layer)?;
+        // Its list goes with it, or a page on show elsewhere would stay covered.
+        Some(pill.on_unmount(|app: &mut AppState, _| app.chats_mut().starts.owed_open = false))
     }
 
     fn of_agent(&self, card: &Card, agent: &CardAgent) -> El {

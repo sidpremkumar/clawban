@@ -12,6 +12,15 @@ use url::Url;
 /// T3 Code's desktop app. It takes `https://app.t3.codes/…` links, which a browser would bounce through a page.
 const T3_APP: &str = "com.t3tools.t3code";
 
+/// What the user hears when a link isn't opened.
+pub const NOT_WEB: &str = "That link isn't a web address, so Clawban didn't open it";
+
+/// Whether a link from outside Clawban (a message, a ticket, a pull request, a page) may go to another app: only a web
+/// address may. Any other kind could start something the user doesn't expect.
+pub fn is_web(link: &str) -> bool {
+    clawban_integrations::t3::requests::web_page(link).is_some()
+}
+
 /// Whether an app takes a link of this scheme.
 pub type HasHandler<'a> = &'a dyn Fn(&str) -> bool;
 
@@ -175,6 +184,9 @@ pub fn coordinator(
 fn t3_link(link: &str, opener: &dyn Opener) -> Option<String> {
     if link.is_empty() {
         return None;
+    }
+    if !is_web(link) {
+        return Some(NOT_WEB.to_owned());
     }
     let in_app = Openable::App {
         bundle_id: T3_APP.to_owned(),

@@ -26,6 +26,7 @@ use rune::{Cx, El, Tx, col, el};
 
 use self::state::{Canvases, Place};
 use super::{Screen, captain};
+use crate::screens::board::link;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -130,9 +131,7 @@ fn empty(theme: &Theme, board: &Board) -> El {
     let link = Button::secondary("Link Canvas…")
         .leading(&icons::LINK)
         .key("link-canvas")
-        .on_press(move |app: &mut AppState, _: &mut Tx| {
-            app.canvases_mut().ask_to_link(id, "", "");
-        });
+        .on_press(move |app: &mut AppState, _: &mut Tx| link::open(app, id, "", ""));
     EmptyState::new(&icons::STACK, "No canvas yet")
         .body(
             "The captain keeps a page here: status, where things are, what's left, diagrams. Ask it to draw one.",

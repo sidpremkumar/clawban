@@ -5,7 +5,6 @@ use std::sync::Arc;
 
 use clawban_domain::board::canvas::Canvas;
 use clawban_domain::board::canvas_data::CanvasBoardData;
-use clawban_domain::board::link::DeepLink;
 use clawban_domain::ids::BoardId;
 use clawban_domain::time::Timestamp;
 use clawban_engine::events::Change;
@@ -19,8 +18,8 @@ use clawban_kit::webview::{
 };
 use rune::{El, Tx, el};
 
+use super::query;
 use super::state::{Canvases, Doc, Open, Place, Status, What};
-use super::{query, render};
 use crate::shell::state::AppState;
 
 /// Runs every live query of the page again.
@@ -100,6 +99,7 @@ pub fn refresh(app: &AppState, theme: &Theme, canvas: &Canvas) -> El {
 /// the wheel. A sheet and a menu of the system already keep them from it.
 fn is_covered(app: &AppState) -> bool {
     app.missions().is_some_and(|own| own.peek.is_some())
+        || app.chats().is_some_and(|own| own.starts.owed_open)
         || app.board_screen().is_some_and(|own| own.popover.is_some())
         || app.sidebar.integrations_open
 }
@@ -167,20 +167,10 @@ pub fn host(app: &AppState, theme: &Theme, place: &Place, doc: Doc, label: Strin
         .child(zoomer)
 }
 
-/// What an untrusted page may open: a web address, or a link of Clawban's own.
-fn may_open(link: &str) -> bool {
-    let scheme = link.split_once(':').map(|(scheme, _)| scheme);
-    let is_web = scheme.is_some_and(|scheme| {
-        scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
-    });
-    is_web || DeepLink::parse(link).is_some()
-}
-
 impl AppState {
     /// Loads a page that came on show, in the web view its place has.
     fn open_page(&mut self, place: &Place, key: u64, doc: &Doc) {
         let (theme, handle) = (self.theme(), self.handle.clone());
-        render::note_palette(&theme.p);
         let own = self.canvases_mut();
         own.last_load += 1;
         let load = own.last_load;
@@ -297,11 +287,7 @@ impl AppState {
             | PageEvent::NavigationRefused {
                 url: link,
                 clicked: true,
-            } => {
-                if may_open(&link) {
-                    self.open_chat_link(&link, tx);
-                }
-            }
+            } => self.open_chat_link(&link, tx),
             PageEvent::Message(PageMessage::Query { id, name, range }) => {
                 self.answer_page(place, load, (id, name, range), tx);
             }
@@ -429,7 +415,6 @@ impl AppState {
 
     /// Hands the canvases on show what changed on their board.
     pub fn canvases_changed(&mut self, change: &Change, _: &mut Tx) {
-        render::note_palette(&self.theme().p);
         let is_about_boards = matches!(
             change,
             Change::BoardsChanged
@@ -468,32 +453,6 @@ fn load_in(web: &WebView, doc: &Doc, theme: &Theme) {
             web.set_wheel(Wheel::Pass);
             web.pick_with(None);
             web.load_html(&canvas_html::inbox_document(&doc.html, &theme.p), None);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_page_opens_web_addresses_and_clawbans_own_links_only() {
-        for link in [
-            "https://example.com/a",
-            "HTTP://example.com",
-            "clawban://card/5F0C9A2E-11D4-4D2B-9A54-0F4C6A6B7C8D",
-        ] {
-            assert!(may_open(link), "{link}");
-        }
-        for link in [
-            "file:///etc/passwd",
-            "javascript:alert(1)",
-            "x-apple.systempreferences:",
-            "clawban://nothing",
-            "/a/path",
-            "",
-        ] {
-            assert!(!may_open(link), "{link}");
         }
     }
 }

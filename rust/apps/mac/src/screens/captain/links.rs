@@ -55,7 +55,7 @@ impl AppState {
         }
         if let Some(link) = DeepLink::parse(url) {
             self.run(Command::OpenLink(link), tx);
-        } else if !url.starts_with("clawban:") {
+        } else {
             // Anything that isn't a pull request is opened as it is.
             self.open_pull_request_by_settings(url, tx);
         }

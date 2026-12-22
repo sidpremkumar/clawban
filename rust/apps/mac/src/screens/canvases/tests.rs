@@ -4,15 +4,19 @@ use std::collections::BTreeMap;
 
 use clawban_domain::board::canvas::CanvasQuery;
 use clawban_domain::board::link::DeepLink;
+use clawban_domain::coordinator::Minion;
 use clawban_domain::ids::{BoardId, CanvasId};
 use clawban_domain::inbox::{InboxItem, InboxKind};
-use clawban_engine::command::{CanvasCommand, CanvasDraft, PanelEdit, UiCommand};
+use clawban_domain::time::Span;
+use clawban_engine::command::{
+    CanvasCommand, CanvasDraft, CoordinatorCommand, InboxCommand, PanelEdit, UiCommand,
+};
 use clawban_kit::webview::{MessageError, PageEvent, PageMessage, Pick};
 use clawban_store::settings::ui_state::PanelTab;
 use rune::{Key, NativeView, PhysicalInput};
 
 use super::scenes::{self, PLAN};
-use super::state::{Place, Sheet};
+use super::state::Place;
 use crate::screens::bridge::tests::{
     CMD, command_click, has, settle, tab_reaches_everything, type_text,
 };
@@ -67,17 +71,13 @@ fn choose(rig: &mut Rig, item: &str) {
 
 #[test]
 fn tab_reaches_every_control() {
-    let wanted: [(&str, &[&str]); 5] = [
+    let wanted: [(&str, &[&str]); 4] = [
         (
             "canvases/page",
             &["canvas-d66c81e739", "canvas-options", "canvas-refresh"],
         ),
         ("canvases/none", &["link-canvas"]),
         ("canvases/unreadable", &["canvas-retry"]),
-        (
-            "canvases/link",
-            &["canvas-address", "canvas-title", "canvas-link-no"],
-        ),
         (
             "canvases/delete",
             &["canvas-delete-yes", "canvas-delete-no"],
@@ -144,9 +144,9 @@ fn a_canvas_goes_only_after_the_user_said_so() {
     for answer in ["canvas-delete-no", "canvas-delete-yes"] {
         assert!(has_plan(&rig));
         let canvas = CanvasId::new(PLAN);
-        rig.update(|app, _| app.canvases_mut().sheet = Some(Sheet::Delete { board, canvas }));
+        rig.update(|app, _| app.canvases_mut().deleting = Some((board, canvas)));
         press(&mut rig, answer);
-        assert_eq!(rig.app().canvases().unwrap().sheet, None);
+        assert_eq!(rig.app().canvases().unwrap().deleting, None);
     }
     assert!(!has_plan(&rig));
     assert!(!is_on(&rig, PLAN));
@@ -170,20 +170,27 @@ fn a_studio_page_is_linked_renamed_and_unlinked() {
     rig.key(Key::Enter, NONE);
     assert!(linked(&rig).is_empty());
 
-    rig.update(|app, _| {
-        app.canvases_mut().address =
-            rune::TextEdit::new("https://studio.vitalize.build/c/roadmap-1");
-    });
+    for _ in 0.."https://example.com/board".len() {
+        rig.key(Key::Backspace, NONE);
+    }
+    type_text(&mut rig, "https://studio.vitalize.build/c/roadmap-1");
     assert!(!has(&rig, "That isn't a Studio canvas link or id."));
-    press(&mut rig, "canvas-link-yes");
+    rig.key(Key::Enter, NONE);
+    settle(&mut rig);
     let page = |title: &str| ("roadmap-1".to_owned(), title.to_owned());
     assert_eq!(linked(&rig), [page("Canvas")]);
 
     press(&mut rig, "canvas-options");
     choose(&mut rig, "rename-0");
     settle(&mut rig);
-    rig.update(|app, _| app.canvases_mut().title = rune::TextEdit::new("Roadmap"));
-    press(&mut rig, "canvas-link-yes");
+    assert!(has(&rig, "Link Canvas"));
+    rig.key(Key::Tab, NONE);
+    for _ in 0.."Canvas".len() {
+        rig.key(Key::Backspace, NONE);
+    }
+    type_text(&mut rig, "Roadmap");
+    rig.key(Key::Enter, NONE);
+    settle(&mut rig);
     assert_eq!(linked(&rig), [page("Roadmap")]);
 
     press(&mut rig, "canvas-options");
@@ -226,8 +233,21 @@ fn a_page_opens_links_and_nothing_else() {
     let card = view.cards_on(board).next().unwrap().id;
     let open = |link: String| PageEvent::Message(PageMessage::Open { link });
     let opened = |rig: &Rig| rig.fakes().opener.opened().len();
+    for link in [
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "x-apple.systempreferences:",
+        "clawban://nothing",
+        "/a/path",
+    ] {
+        let click = PageEvent::NavigationRefused {
+            url: link.to_owned(),
+            clicked: true,
+        };
+        page_does(&mut rig, &Place::Tab, open(link.to_owned()));
+        page_does(&mut rig, &Place::Tab, click);
+    }
     for event in [
-        open("file:///etc/passwd".to_owned()),
         PageEvent::NavigationRefused {
             url: "https://example.com/a".to_owned(),
             clicked: false,
@@ -308,10 +328,25 @@ fn a_canvas_in_the_chat_gets_taller_and_opens_in_its_tab() {
     let _ = board;
 }
 
+/// Something waits for the captain since yesterday, which the bar over the tab says.
+fn owe(rig: &mut Rig, board: BoardId) {
+    let now = rig.app().now();
+    let since = now - Span::hours(24);
+    let item = InboxItem::new("ib-owed1".into(), InboxKind::Fyi, "Old", "", since);
+    let item = Box::new(item);
+    // The captain reviews the inbox only beside a minion.
+    let minion = Some(Box::new(Minion::new("demo-minion", now)));
+    rig.update(|app, _| {
+        scenes::run(app, CoordinatorCommand::SetMinion(board, minion));
+        scenes::run(app, InboxCommand::Add { board, item });
+    });
+}
+
 /// The page is under Rune's drawing and would get what is pressed in a popover over it.
 #[test]
 fn a_page_under_a_popover_gets_no_clicks() {
-    let (mut rig, _) = rig(scenes::page);
+    let (mut rig, board) = rig(scenes::page);
+    owe(&mut rig, board);
     rig.update(|app, _| app.canvases_mut().stand_in = Some(NativeView::new()));
     let is_inert = |rig: &Rig| {
         let views = rig.rt.native_views();
@@ -331,6 +366,31 @@ fn a_page_under_a_popover_gets_no_clicks() {
     assert!(!is_inert(&rig));
     rig.update(|app, _| app.sidebar.integrations_open = true);
     assert!(is_inert(&rig));
+    rig.update(|app, _| app.sidebar.integrations_open = false);
+    assert!(!is_inert(&rig));
+
+    // What the captain is owed is in the bar over the tab.
+    press(&mut rig, "obligations-pill");
+    assert!(rig.app().chats().unwrap().starts.owed_open);
+    assert!(is_inert(&rig));
+    rig.key(Key::Escape, NONE);
+    assert!(!is_inert(&rig));
+}
+
+/// Nothing is left that could close it, so the pages would never get a click again.
+#[test]
+fn a_popover_closes_with_what_it_hangs_from() {
+    let (mut rig, board) = rig(scenes::page);
+    owe(&mut rig, board);
+    press(&mut rig, "obligations-pill");
+    let is_open = |rig: &Rig| rig.app().chats().unwrap().starts.owed_open;
+    assert!(is_open(&rig));
+    rig.update(|app, _| {
+        let edit = PanelEdit::Open(false);
+        scenes::run(app, UiCommand::Panel { board, edit });
+    });
+    settle(&mut rig);
+    assert!(!is_open(&rig));
 }
 
 #[test]
@@ -384,7 +444,7 @@ fn an_inbox_items_page_stands_in_the_item() {
     rig.update(|app, _| {
         scenes::run(
             app,
-            clawban_engine::command::InboxCommand::Add {
+            InboxCommand::Add {
                 board,
                 item: Box::new(item),
             },

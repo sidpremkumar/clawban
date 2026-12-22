@@ -182,7 +182,7 @@ pub struct SecretPrompt {
 }
 
 /// `raw` as a web address; anything else isn't safe to open.
-fn web_page(raw: &str) -> Option<Url> {
+pub fn web_page(raw: &str) -> Option<Url> {
     let url = Url::parse(raw).ok()?;
     let has_host = url.host_str().is_some_and(|host| !host.is_empty());
     (matches!(url.scheme(), "http" | "https") && has_host).then_some(url)

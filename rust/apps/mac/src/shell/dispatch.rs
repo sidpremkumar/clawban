@@ -313,31 +313,37 @@ impl AppState {
     }
 
     fn open_pull_request(&mut self, url: &str, on: PrSite, tx: &mut Tx) {
-        let has_handler = self.outside.has_handler;
-        let to = match on {
-            PrSite::GitHub => url.to_owned(),
-            PrSite::Linear => {
-                let target = open::linear_target(&self.settings().links, &has_handler);
-                open::pull_request_in_linear(url, target, &has_handler)
+        let leads = |app: &Self| {
+            let has_handler = app.outside.has_handler;
+            match on {
+                PrSite::GitHub => url.to_owned(),
+                PrSite::Linear => {
+                    let target = open::linear_target(&app.settings().links, &has_handler);
+                    open::pull_request_in_linear(url, target, &has_handler)
+                }
             }
         };
-        self.open_outside(to, tx);
+        self.open_web_link(url, leads, tx);
     }
 
     /// Opens a pull request where the user has them open.
-    #[allow(dead_code, reason = "S18's cards and S20's pull requests open them")]
     pub fn open_pull_request_by_settings(&mut self, url: &str, tx: &mut Tx) {
-        let to = open::pull_request_for(url, &self.settings().links, &self.outside.has_handler);
-        self.open_outside(to, tx);
+        let leads = |app: &Self| {
+            open::pull_request_for(url, &app.settings().links, &app.outside.has_handler)
+        };
+        self.open_web_link(url, leads, tx);
     }
 
-    fn open_outside(&mut self, link: String, tx: &mut Tx) {
-        let opened = self
-            .engine()
-            .map(|engine| engine.ports().opener.open(&Openable::Url(link)));
-        if let Some(Err(why)) = opened {
-            self.warn(why.to_string(), tx);
+    /// Opens a link from outside Clawban, if it is a web address. `leads` says where the user has such links open, which
+    /// may be an app. Every such link goes through here.
+    pub fn open_web_link(&mut self, link: &str, leads: impl FnOnce(&Self) -> String, tx: &mut Tx) {
+        if !open::is_web(link) {
+            let toast = Toast::new(ToastTone::Warning, open::NOT_WEB);
+            self.show_toast(toast.dedup("not-a-web-link"), tx);
+            return;
         }
+        let to = Openable::Url(leads(self));
+        self.open_on_mac(&to, tx);
     }
 
     /// Opens what a link names; `false` when it is gone. Before there are boards, it waits for them.

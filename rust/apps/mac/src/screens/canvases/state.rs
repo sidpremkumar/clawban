@@ -11,7 +11,6 @@ use clawban_engine::query::Loadable;
 #[cfg(test)]
 use clawban_kit::webview::Asked;
 use clawban_kit::webview::WebView;
-use rune::TextEdit;
 
 use crate::shell::state::AppState;
 
@@ -94,17 +93,6 @@ const FRESH: Span = Span::seconds(20);
 
 type Question = (CanvasId, u32, String, String);
 
-/// What is asked in a sheet over the panel.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Sheet {
-    /// Links a Studio page, or gives one that is linked another title.
-    Link(BoardId),
-    Delete {
-        board: BoardId,
-        canvas: CanvasId,
-    },
-}
-
 #[derive(Default)]
 pub struct Canvases {
     pub open: HashMap<Place, Open>,
@@ -122,23 +110,14 @@ pub struct Canvases {
     picked: Option<(CanvasId, CanvasId)>,
     /// The files of the pages agents drew in chats.
     pub pages: HashMap<String, Loadable<Arc<str>>>,
-    pub sheet: Option<Sheet>,
+    /// The canvas the user is asked about before it goes.
+    pub deleting: Option<(BoardId, CanvasId)>,
     /// Stands in the place of web views, which tests can't make.
     #[cfg(test)]
     pub stand_in: Option<rune::NativeView>,
-    /// What is typed to link a page.
-    pub address: TextEdit,
-    pub title: TextEdit,
 }
 
 impl Canvases {
-    /// Opens the sheet that links a page, with these in its fields.
-    pub fn ask_to_link(&mut self, board: BoardId, address: &str, title: &str) {
-        self.address = TextEdit::new(address);
-        self.title = TextEdit::new(title);
-        self.sheet = Some(Sheet::Link(board));
-    }
-
     pub fn picked_over(&self, main: &CanvasId) -> Option<&CanvasId> {
         let (over, picked) = self.picked.as_ref()?;
         (over == main).then_some(picked)
