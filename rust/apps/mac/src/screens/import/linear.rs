@@ -20,6 +20,7 @@ use crate::screens::settings::form;
 use crate::screens::settings::outside::{Outside, Refused};
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
+use crate::shell::views;
 
 /// How long typing rests before Linear is searched.
 pub const PAUSE: Duration = Duration::from_millis(350);
@@ -300,7 +301,8 @@ fn hit_row(app: &AppState, theme: &Theme, issues: &Issues, hit: &IssueHit) -> El
         row().gap(4.0).children(chips).shrink_by(0.0),
     ];
     let reference = hit.identifier.clone();
-    list::row_of(theme, format!("hit-{}", hit.identifier), false, parts)
+    let face = list::row_of(theme, format!("hit-{}", hit.identifier), false, parts);
+    views::ring(theme, face)
         .role("button")
         .label(label)
         .help(help)

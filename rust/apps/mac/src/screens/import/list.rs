@@ -6,8 +6,6 @@ use clawban_kit::tokens::{TypeRole, radius};
 use clawban_kit::ui::Chip;
 use rune::{El, Key, KeyEvent, ScrollSpec, col, row};
 
-use crate::shell::views;
-
 /// Up is -1 and down is 1; any other key isn't for the list.
 pub fn step(event: &KeyEvent) -> Option<isize> {
     match event.key {
@@ -61,7 +59,8 @@ pub fn status(theme: &Theme, agent: &CardAgent) -> Vec<El> {
     settled.into_iter().chain([chip.build(theme)]).collect()
 }
 
-/// The frame of a row.
+/// The frame of a row. One that takes the keyboard itself asks for its own ring: Rune draws the ring of anything inside
+/// what has the keyboard, so here every row of a list would get it.
 pub fn row_of(
     theme: &Theme,
     key: String,
@@ -86,12 +85,11 @@ pub fn row_of(
         .fill(fill.color())
         .border(1.0, border.color())
         .children(parts);
-    let framed = if highlighted {
+    if highlighted {
         framed
     } else {
         framed.hover_fill(p.ink().with_alpha(0.06).color())
-    };
-    views::ring(theme, framed)
+    }
 }
 
 /// A row the arrow keys go to while the field above keeps the keyboard, which VoiceOver hears of as the one picked.
