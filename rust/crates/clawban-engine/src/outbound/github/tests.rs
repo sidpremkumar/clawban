@@ -1,4 +1,4 @@
-//! What `gh` and the user's shell are asked for each act, from the gate through the real way out.
+//! What `gh` and the user's shell are asked for each act.
 
 use std::sync::Arc;
 

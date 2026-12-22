@@ -5,6 +5,7 @@ use std::sync::Mutex;
 
 use clawban_domain::agent_runtime::RuntimeRegistry;
 use clawban_domain::board::workspace::ThreadModel;
+use clawban_domain::pr::action::{Context, expand};
 use clawban_domain::secrets::Redacted;
 use clawban_integrations::http::UreqClient;
 use clawban_integrations::process::{FakeRunner, Output, ProcessRunner, Tool};
@@ -331,4 +332,29 @@ fn clawban_connects_to_t3_before_its_first_act() {
     let cli = desk.cli.clone();
     assert_eq!(kinds(&desk.hears(&ThreadAct::Stop)), ["run.interrupt"]);
     assert_eq!(cli.calls().len(), 1, "it asked for a token");
+}
+
+#[test]
+fn a_github_act_goes_through_gh_and_a_review_command_through_the_shell() {
+    let desk = Desk::new(0);
+    let pr = PrId::parse("acme/trailhead#4").unwrap();
+    let context = Context {
+        pr: pr.clone(),
+        head: String::new(),
+        base: String::new(),
+        title: String::new(),
+    };
+    let command = expand("review {number}", &context);
+    let body = "Nice".to_owned();
+    for act in [
+        GitHubAct::Comment {
+            pr: pr.clone(),
+            body,
+        },
+        GitHubAct::RunAction { pr, command },
+    ] {
+        desk.out.change_github(&act).unwrap();
+    }
+    let tools: Vec<_> = desk.cli.calls().iter().map(|call| call.tool).collect();
+    assert_eq!(tools, [Tool::Gh, Tool::Zsh]);
 }
