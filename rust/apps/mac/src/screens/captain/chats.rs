@@ -149,6 +149,11 @@ impl Default for Chats {
 }
 
 impl Chats {
+    /// Whether a message waits in any of them, on show or not.
+    pub fn has_draft(&self) -> bool {
+        self.chats.values().any(Chat::can_send)
+    }
+
     pub fn get(&self, thread: &ThreadId) -> Option<&Chat> {
         self.chats.get(thread)
     }

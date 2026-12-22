@@ -91,7 +91,7 @@ impl AppState {
         self.place.root.path().join("attachments")
     }
 
-    pub(super) fn attach_files(&mut self, files: Vec<PathBuf>, tx: &mut Tx) {
+    pub fn attach_files(&mut self, files: Vec<PathBuf>, tx: &mut Tx) {
         let folder = self.attachments_folder();
         let copy = move || {
             let copy = |file: PathBuf| {

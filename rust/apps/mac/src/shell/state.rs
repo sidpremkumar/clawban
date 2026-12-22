@@ -411,6 +411,14 @@ impl AppState {
         })
     }
 
+    /// Puts the keyboard on the control a screen starts with, once it shows. When a link opens the screen under a sheet, the
+    /// sheet keeps the keyboard.
+    pub fn start_at(&self, key: impl Into<String>, tx: &mut Tx) {
+        if self.sheet.is_none() {
+            tx.focus_when_shown(key, false);
+        }
+    }
+
     /// The panel at the board's edge, if one is open. A card covers the captain's.
     pub fn panel_route(&self) -> Option<Route> {
         if !matches!(self.main_route()?, Route::Board | Route::PrReview) {

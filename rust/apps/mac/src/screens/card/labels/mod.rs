@@ -32,6 +32,10 @@ use crate::shell::state::AppState;
 pub const SCREEN: Screen = Screen {
     scenes: scenes::ALL,
     size: (500.0, 270.0),
+    has_draft: |app| {
+        let state = app.screens.get::<State>();
+        state.is_some_and(|state| state.picked() != state.first)
+    },
     ..Screen::new(Route::CardLabels, ("card/labels", "PR Labels"), view)
 };
 

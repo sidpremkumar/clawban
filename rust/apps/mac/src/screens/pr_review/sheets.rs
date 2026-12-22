@@ -60,6 +60,46 @@ pub struct BoardForm {
     pub actions: Vec<ActionRow>,
     /// "Stop Using as a Review Board…" was pressed.
     pub asks_to_stop: bool,
+    /// What it had when it opened.
+    first: Filled,
+}
+
+/// What the user can change in the form.
+#[derive(PartialEq, Eq, Default)]
+struct Filled {
+    searches: String,
+    shows_own: bool,
+    actions: Vec<(String, Option<String>, String, String)>,
+}
+
+impl BoardForm {
+    fn new(searches: String, shows_own: bool, actions: Vec<ActionRow>) -> Self {
+        let mut form = Self {
+            searches: TextEdit::new(searches),
+            shows_own,
+            actions,
+            asks_to_stop: false,
+            first: Filled::default(),
+        };
+        form.first = form.filled();
+        form
+    }
+
+    fn filled(&self) -> Filled {
+        let actions = self.actions.iter().map(|row| {
+            (
+                row.id.clone(),
+                row.symbol.clone(),
+                row.title.text.to_string(),
+                row.command.text.to_string(),
+            )
+        });
+        Filled {
+            searches: self.searches.text.to_string(),
+            shows_own: self.shows_own,
+            actions: actions.collect(),
+        }
+    }
 }
 
 pub enum Sheet {
@@ -75,6 +115,15 @@ impl Sheet {
 
     pub fn buddy() -> Self {
         Self::Buddy(Box::default())
+    }
+
+    /// Whether something is typed in it that isn't saved.
+    pub fn has_draft(&self) -> bool {
+        match self {
+            Self::Add(add) => !add.link.text.trim().is_empty(),
+            Self::Settings(form) => form.filled() != form.first,
+            Self::Buddy(new) => !new.name.text.trim().is_empty(),
+        }
     }
 
     const fn field(&self) -> &'static str {
@@ -538,12 +587,11 @@ impl AppState {
             title: TextEdit::new(action.title),
             command: TextEdit::new(action.command),
         };
-        Some(BoardForm {
-            searches: TextEdit::new(shown.config.queries.join("\n")),
-            shows_own: shown.config.shows_own,
-            actions: actions.into_iter().map(row).collect(),
-            asks_to_stop: false,
-        })
+        Some(BoardForm::new(
+            shown.config.queries.join("\n"),
+            shown.config.shows_own,
+            actions.into_iter().map(row).collect(),
+        ))
     }
 
     /// The sheet on show, made into the kind the caller edits when it is another one.
@@ -561,12 +609,11 @@ impl AppState {
     pub(super) fn board_form(&mut self) -> &mut BoardForm {
         let sheet = &mut self.reviews_mut().sheet;
         if !matches!(sheet, Some(Sheet::Settings(_))) {
-            *sheet = Some(Sheet::Settings(BoardForm {
-                searches: TextEdit::default(),
-                shows_own: false,
-                actions: Vec::new(),
-                asks_to_stop: false,
-            }));
+            *sheet = Some(Sheet::Settings(BoardForm::new(
+                String::new(),
+                false,
+                Vec::new(),
+            )));
         }
         match sheet {
             Some(Sheet::Settings(form)) => form,

@@ -3,6 +3,7 @@
 pub mod command;
 pub mod dialogs;
 mod dispatch;
+pub mod drafts;
 pub mod history;
 pub mod integrations;
 pub mod open;

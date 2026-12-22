@@ -55,6 +55,8 @@ pub struct Screen {
     /// Runs after a wake that was asked for with `tx.wake_at`, with the time on `tx.clock()`: moves on what the screen times
     /// itself, and says whether anything changed.
     pub poll: fn(&mut AppState, f64, &mut Tx) -> bool,
+    /// Whether something is typed or attached in it that would be lost if the app ended now.
+    pub has_draft: fn(&AppState) -> bool,
     /// More states worth a snapshot.
     pub scenes: &'static [Scene],
     /// What it puts in the window's toolbar while it fills the window, after the title. The number is how wide the
@@ -81,6 +83,7 @@ impl Screen {
             on_command: |_, _, _| false,
             draws_own_bar: false,
             poll: |_, _, _| false,
+            has_draft: |_| false,
             scenes: &[],
             toolbar: None,
             size: (620.0, 480.0),

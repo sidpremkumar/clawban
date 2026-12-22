@@ -151,7 +151,12 @@ impl AppState {
     /// The card goes into `column`, or where it fits.
     pub fn import(&mut self, source: ImportSource, column: Option<ColumnId>, tx: &mut Tx) {
         let open = move |app: &mut Self, _: &mut Tx| {
-            app.open_sheet(Route::Import, About::Import { source, column });
+            let about = About::Import {
+                source,
+                board: app.selected,
+                column,
+            };
+            app.open_sheet(Route::Import, about);
         };
         self.with_boards(open, tx);
     }
@@ -394,7 +399,8 @@ impl AppState {
         self.open_on_mac(&to, tx);
     }
 
-    /// Opens what a link names; `false` when it is gone. Before there are boards, it waits for them.
+    /// Opens what a link names; `false` when it is gone. Before there are boards, it waits for them. An open sheet stays
+    /// open over it: an agent or a notification can open a link while the user is typing there.
     pub fn open_link(&mut self, link: DeepLink, tx: &mut Tx) -> bool {
         let Some(view) = self.view() else {
             self.pending = Some(link);
@@ -420,7 +426,6 @@ impl AppState {
             self.show_toast(toast.dedup("gone"), tx);
             return false;
         }
-        self.sheet = None;
         match link {
             DeepLink::Board(id) => {
                 self.over = Over::Nothing;
