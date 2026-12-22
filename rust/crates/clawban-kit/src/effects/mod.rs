@@ -1,6 +1,7 @@
 //! Moving things: the spinner, the comet round a working card, the pulse, the sweeping bands and the spark.
 //!
-//! Rune's renderer plays these loops itself, so a board full of working cards rebuilds no views. Where someone asked
+//! Rune's renderer plays these loops itself, so a board full of working cards rebuilds no views. What may move for hours
+//! does so at [`CALM`] frames a second. Where someone asked
 //! for less motion they hold still, except the spinner and the bands, which would read as stuck.
 
 mod spark;
@@ -13,6 +14,10 @@ use rune::{Beat, Color, Easing, El, LineCap, LoopSpec, Sequence, Shape, el};
 use crate::theme::{Theme, ThemeColor};
 
 pub use spark::{Line, SPARK_SECONDS, done_spark, spark_line, spark_scale};
+
+/// How often a second what moves for minutes on end is drawn: agents work for hours, and at a display's own 120 one small
+/// spinner takes a fifth of a processor core. Nobody sees the difference on something this small.
+const CALM: f32 = 30.0;
 
 /// A small turning arc: work is going on.
 pub fn spinner(color: Color, size: f32, line: f32) -> El {
@@ -28,7 +33,7 @@ pub fn spinner(color: Color, size: f32, line: f32) -> El {
             let arc = format!("M{x0} {y0}A{radius} {radius} 0 1 1 {x1} {y1}");
             Shape::new().stroke_svg(&arc, line, LineCap::Round, color)
         })
-        .looping(LoopSpec::rotation(0.9).essential(true))
+        .looping(LoopSpec::rotation(0.9).essential(true).fps(CALM))
         .a11y_hidden()
 }
 
@@ -49,7 +54,7 @@ pub fn running_border(color: ThemeColor, radius: f32, face: El) -> El {
         .padding(COMET)
         .radius(radius)
         .conic_gradient([0.5, 0.5], 0.0, stops)
-        .looping(LoopSpec::conic_angle(2.4))
+        .looping(LoopSpec::conic_angle(2.4).fps(CALM))
         .child(face.radius((radius - COMET).max(0.0)));
     // What loops can't also be moved, and a card with this border has to step aside for another.
     el().child(light)
@@ -73,7 +78,7 @@ pub fn pulse_dot(color: ThemeColor, size: f32) -> El {
         .child(
             circle(color.faded(0.35))
                 .absolute(0.0, 0.0)
-                .looping(LoopSpec::sequence(Sequence::new(&RING).repeating())),
+                .looping(LoopSpec::sequence(Sequence::new(&RING).repeating()).fps(CALM)),
         )
         .child(circle(color.color()).absolute(0.0, 0.0))
 }
@@ -138,4 +143,38 @@ pub fn loading_bar(color: ThemeColor, width: f32) -> El {
         .h(2.0)
         .clip_rounded(1.0)
         .child(band.build(width))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use rune::{Cx, Env, Runtime};
+
+    use super::*;
+    use crate::theme::Palette;
+
+    /// What moves while an agent works or waits must not have the window drawn at the display's own rate.
+    #[test]
+    fn what_moves_for_hours_is_drawn_calmly() {
+        type Effect = fn(Palette) -> El;
+        let all: [Effect; 3] = [
+            |p| spinner(p.text.color(), 10.0, 1.5),
+            |p| running_border(p.working(), 8.0, el().size(80.0, 40.0).fill(p.card.color())),
+            |p| pulse_dot(p.amber, 6.0),
+        ];
+        let view = |effect: &Effect, _: &mut Cx<Effect>| el().child(effect(Palette::CLASSIC));
+        for (n, effect) in all.into_iter().enumerate() {
+            let mut rt = Runtime::new(effect, view, (200.0, 100.0), Env::new(true, 1.0));
+            let pauses = (0..24).map(|_| {
+                rt.frame(1.0 / 240.0);
+                rt.next_wake()
+            });
+            let longest = pauses.max().flatten();
+            assert!(
+                longest > Some(Duration::from_millis(25)),
+                "{n}: {longest:?}"
+            );
+        }
+    }
 }
