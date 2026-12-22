@@ -184,7 +184,7 @@ fn workbench(theme: &Theme, of: &MissionState<'_>, width: f32) -> El {
     button.build(theme).shrink_by(0.0)
 }
 
-fn show_on_board(app: &AppState, theme: &Theme, of: &MissionState<'_>, in_yard: bool) -> El {
+pub fn show_on_board(app: &AppState, theme: &Theme, of: &MissionState<'_>, in_yard: bool) -> El {
     let (board, id) = (of.board.id, of.mission.id);
     let is_on = captain::subject::panel(app, board).filter_mission == Some(id);
     let (label, help) = if in_yard {

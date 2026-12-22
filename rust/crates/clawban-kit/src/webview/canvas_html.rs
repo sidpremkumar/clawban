@@ -2,6 +2,8 @@
 //! CSS, and the `window.clawban` runtime. The text under `assets/` is the Swift app's (`CanvasHTML.swift` and
 //! `CanvasFlow.swift`), copied as it is; `{{name}}` marks where Swift interpolates a value.
 
+use std::path::{Path, PathBuf};
+
 use crate::theme::Palette;
 
 /// Nothing may load from the network. Scripts and styles must be in the page itself; pictures may be `data:` URLs.
@@ -29,6 +31,13 @@ pub fn document(html: &str, palette: &Palette) -> String {
 /// A page an agent drew in the chat: its own styling, with only the network block added.
 pub fn plain_document(html: &str) -> String {
     inject(&policy(), html)
+}
+
+/// Where a page drawn in the chat is kept in `folder`. The id comes with the transcript, so only a plain name counts:
+/// `None` for one that could lead out of the folder.
+pub fn stored_page(folder: &Path, id: &str) -> Option<PathBuf> {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    (!id.is_empty() && id.chars().all(is_plain)).then(|| folder.join(format!("{id}.html")))
 }
 
 /// A page an agent drew for an Inbox item: themed and tightened for the tray, without the runtime.
@@ -346,6 +355,15 @@ mod tests {
             "cb.diagram",
         ] {
             assert!(js.contains(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_stored_pages_id_cannot_leave_its_folder() {
+        let of = |id| stored_page(Path::new("/pages"), id);
+        assert_eq!(of("abc-123_x").unwrap(), Path::new("/pages/abc-123_x.html"));
+        for id in ["../../etc/passwd", "/etc/passwd", "..", "a.b", "a/b", ""] {
+            assert_eq!(of(id), None, "{id}");
         }
     }
 }

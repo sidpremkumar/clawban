@@ -1,6 +1,6 @@
 //! Pictures of a mission in each of its states, on the demo's boards.
 
-use crate::screens::captain::goldens::{DOCKED, check_in};
+use crate::screens::captain::goldens::{DOCKED, check_in, check_window};
 
 /// Tall enough for a whole plan over the chat.
 const TALL: (u32, u32) = (380, 1900);
@@ -30,4 +30,22 @@ goldens! {
     the_message_board => "crew", "missions/crew", DOCKED;
     an_empty_message_board => "crew-empty", "missions/crew-empty", DOCKED;
     approving_without_the_review => "approve-anyway", "missions/approve-anyway", DOCKED;
+}
+
+macro_rules! workbenches {
+    ($($name:ident => $file:literal, $scene:literal);+ $(;)?) => {
+        $(#[test]
+        fn $name() {
+            check_window("mac/missions", $file, $scene, (1280, 800));
+        })+
+    };
+}
+
+workbenches! {
+    the_workbench_with_a_canvas => "workbench", "missions/workbench";
+    the_workbench_with_decisions_in_a_queue => "workbench-queue", "missions/workbench-queue";
+    the_workbench_with_a_plan_to_approve => "workbench-approve", "missions/workbench-approve";
+    the_workbench_of_a_build => "workbench-build", "missions/workbench-build";
+    the_workbench_with_the_closing_checks => "workbench-checks", "missions/workbench-checks";
+    the_workbench_with_nothing_to_decide => "workbench-caught-up", "missions/workbench-caught-up";
 }

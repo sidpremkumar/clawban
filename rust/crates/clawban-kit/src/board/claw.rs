@@ -24,11 +24,11 @@ const SIDES: [f32; 2] = [-1.0, 1.0];
 pub const HOLDING: f32 = 0.35;
 /// The carrying claw's size, and how far it reaches over the card's edge.
 const SIZE: f32 = 46.0;
-pub(crate) const GRIP: f32 = 14.0;
+pub const GRIP: f32 = 14.0;
 const CABLE: f32 = 34.0;
 const CABLE_WIDTH: f32 = SIZE / BOX * 2.2;
 /// The top of the cable is this far over the card's top edge: what the card swings from.
-pub(crate) const PIVOT_ABOVE: f32 = SIZE + CABLE - GRIP;
+pub const PIVOT_ABOVE: f32 = SIZE + CABLE - GRIP;
 
 /// SwiftUI's spring for the claw closing on a card, and opening.
 pub(crate) const GRAB: Spring = Spring::from_response(0.28, 0.62);
@@ -125,7 +125,7 @@ pub fn agent_claw(color: ThemeColor, size: f32, working: bool) -> El {
 
 /// How open a carrying claw is, as live values its arms follow.
 #[derive(Clone, Debug)]
-pub(crate) struct Grip([Live<f32>; 2]);
+pub struct Grip([Live<f32>; 2]);
 
 impl Default for Grip {
     fn default() -> Self {
@@ -150,7 +150,7 @@ impl Grip {
 
 /// The big claw with its cable, for the top edge of a card `width` points wide. `hoisted`: the app works it, so its
 /// cable runs up past the top of the board; in a hand it fades out.
-pub(crate) fn carrying_claw(theme: &Theme, width: f32, grip: &Grip, hoisted: bool) -> El {
+pub fn carrying_claw(theme: &Theme, width: f32, grip: &Grip, hoisted: bool) -> El {
     let ink = theme.p.accent.color();
     let arms = SIDES
         .iter()
@@ -212,7 +212,7 @@ pub fn card_in_claw(
 }
 
 /// The shade on a held card where the fingers press it in. Goes behind the card's text.
-pub(crate) fn dent_shade(theme: &Theme, width: f32) -> El {
+pub fn dent_shade(theme: &Theme, width: f32) -> El {
     const WIDTH: f32 = 76.0;
     let shade = theme.p.shadow(0.6);
     el().absolute((width - WIDTH) / 2.0, 0.0)
@@ -239,7 +239,11 @@ pub(crate) fn dent_shade(theme: &Theme, width: f32) -> El {
 /// `ClawTests.swift`: the mark's geometry.
 #[cfg(test)]
 mod tests {
+    use rune::{Cx, Env, Runtime};
+
     use super::*;
+    use crate::theme::Palette;
+    use crate::tokens::Tokens;
 
     #[test]
     fn arms_open_outward_and_stay_in_the_box() {
@@ -259,6 +263,36 @@ mod tests {
         assert!(finger_offset() > 5.0 && finger_offset() < SIZE / 2.0);
     }
 
+    /// Around something other than a card, as the mission workbench builds it.
+    fn carried((theme, grip): &(Theme, Grip), _: &mut Cx<(Theme, Grip)>) -> El {
+        let size = [210.0, 42.0];
+        let edge = (1.0, theme.p.accent);
+        let held = crate::board::dented(size, true, theme.p.card, edge);
+        let shade = crate::board::dent_shade(theme, size[0]);
+        let claw = crate::board::carrying_claw(theme, size[0], grip, true).key("claw");
+        el().size(300.0, 200.0).child(
+            el().key("crate")
+                .absolute(45.0, 120.0)
+                .size(size[0], size[1])
+                .children([held, shade, claw]),
+        )
+    }
+
+    #[test]
+    fn it_carries_what_an_app_puts_in_it() {
+        let state = (Theme::new(Palette::CLASSIC, Tokens::MAC), Grip::default());
+        let mut rt = Runtime::new(state, carried, (300.0, 200.0), Env::new(true, 1.0));
+        rt.frame(1.0 / 60.0);
+        let elements = rt.elements();
+        let rect = |key| {
+            let found = elements.iter().find(|e| e.key.as_deref() == Some(key));
+            found.unwrap().rect
+        };
+        let ([x, y, width, _], hold) = (rect("claw"), rect("crate"));
+        assert_eq!([x, width], [hold[0], hold[2]]);
+        assert_eq!(y, hold[1] - PIVOT_ABOVE);
+    }
+
     struct Moment {
         theme: Theme,
         grip: f32,
@@ -267,15 +301,15 @@ mod tests {
 
     /// Where the card in a claw is, and the claw over it, by the size of its box.
     fn drawn(grip: f32, above: Option<f32>) -> ([f32; 4], Vec<[f32; 4]>) {
-        let view = |app: &Moment, _: &mut rune::Cx<Moment>| {
+        let view = |app: &Moment, _: &mut Cx<Moment>| {
             let words = el().key("words").size(40.0, 10.0);
             let card = card_in_claw(&app.theme, [220.0, 60.0], app.grip, app.above, [words]);
             el().size(400.0, 400.0)
                 .child(card.key("card").absolute(50.0, 200.0))
         };
-        let theme = Theme::new(crate::theme::Palette::CLASSIC, crate::tokens::Tokens::MAC);
+        let theme = Theme::new(Palette::CLASSIC, Tokens::MAC);
         let app = Moment { theme, grip, above };
-        let mut rt = rune::Runtime::new(app, view, (400.0, 400.0), rune::Env::new(true, 1.0));
+        let mut rt = Runtime::new(app, view, (400.0, 400.0), Env::new(true, 1.0));
         rt.frame(0.0);
         let all = rt.elements();
         let of = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();

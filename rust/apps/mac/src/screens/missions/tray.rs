@@ -33,7 +33,7 @@ fn item(board: &Board, kind: ItemKind) -> Item {
     }
 }
 
-fn decision(
+pub fn decision(
     app: &AppState,
     theme: &Theme,
     (board, mission): (&Board, &Mission),

@@ -10,6 +10,7 @@ use clawban_domain::mission::scoping::ScopeLens;
 use rune::TextEdit;
 
 use super::crew::Desk;
+use super::workbench::Bench;
 use crate::shell::state::AppState;
 
 /// The popover that is open.
@@ -18,6 +19,10 @@ pub enum Peek {
     Scope(MissionId, ScopeLens),
     Digest(MissionId),
     Proof(StageId),
+    /// These are in the workbench's strip.
+    Decision(MissionId, u32),
+    Assumed(MissionId),
+    Details(MissionId),
 }
 
 /// What is asked before a mission is cancelled, or goes on without what it waits for.
@@ -51,6 +56,7 @@ pub struct Missions {
     amendments: HashMap<MissionId, (usize, bool)>,
     /// What is typed on each board's message board.
     pub crew: HashMap<BoardId, Desk>,
+    pub bench: Bench,
     pub peek: Option<Peek>,
     pub ask: Option<Ask>,
 }

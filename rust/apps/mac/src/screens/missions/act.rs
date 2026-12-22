@@ -19,6 +19,7 @@ use clawban_store::settings::ui_state::PanelTab;
 use rune::{PopupAnchor, PopupItem, PopupMenu, Tx};
 
 use super::state::Ask;
+use super::workbench::claw::Crate;
 use crate::shell::open;
 use crate::shell::state::AppState;
 
@@ -73,6 +74,7 @@ impl AppState {
             .view()
             .and_then(|view| Some(view.mission(id)?.1.title.clone()));
         let would_have = told(&event, &title.unwrap_or_default());
+        let load = self.load(id, &event);
         let known = self.seen_here();
         let seen = Observed {
             pulls: known.pulls.to_vec(),
@@ -90,11 +92,27 @@ impl AppState {
         if done {
             self.forget_missions();
             self.settle_bridge();
+            if let Some(load) = load {
+                self.send_by_claw(id, load, tx);
+            }
             if !self.is_live() {
                 self.say_withheld(would_have, tx);
             }
         }
         done
+    }
+
+    /// What the workbench's claw carries for this event.
+    fn load(&self, id: MissionId, event: &MissionEvent) -> Option<Crate> {
+        let view = self.view()?;
+        let (_, mission) = view.mission(id)?;
+        match event {
+            MissionEvent::DecisionAnswered { answer, .. } => {
+                Some(Crate::decision(mission.next_decision_number(), answer))
+            }
+            MissionEvent::Approved { .. } => Some(Crate::approval(mission.stages.len())),
+            _ => None,
+        }
     }
 
     /// Lets go of what was typed and unfolded for missions that are over.
