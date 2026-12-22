@@ -8,6 +8,7 @@ use clawban_domain::board::link::DeepLink;
 use clawban_domain::card::Card;
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::pr::link::GitHubRef;
+use clawban_domain::search::fuzzy::normalize;
 
 use super::{Ask, ToolError};
 
@@ -163,7 +164,9 @@ impl Ask<'_> {
                 .filter(|b| matches(&b.name))
                 .collect()
         };
-        match named(&|name| is_same(name, text)).as_slice() {
+        let bare = normalize(text);
+        let is_named = |name: &str| is_same(name, text) || normalize(name) == bare;
+        match named(&is_named).as_slice() {
             [] => {}
             [board] => return Ok(board),
             several => {

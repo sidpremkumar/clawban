@@ -25,6 +25,7 @@ use clawban_store::settings::ui_state::{PanelTab, UiState};
 use clawban_store::settings::{self, SYNC_THEME, Settings};
 use rune::{AppHandle, TextEdit, Tray, Tx};
 
+use super::command::Command;
 use super::dialogs::Dialog;
 use super::history::{CaptainSpot, NavStack, Place};
 use super::origin::{Landing, Spotlight};
@@ -35,6 +36,7 @@ use crate::identity::{Identity, IdentityError};
 use crate::platform::menu;
 use crate::screens::settings::followed;
 use crate::screens::{self, ScreenStates};
+use crate::services::Running;
 use crate::startup::{self, Session, StartupError};
 use crate::update::{NoUpdates, Updates};
 
@@ -163,6 +165,43 @@ impl AppState {
         self.refresh_integrations();
         self.history.visit(self.here());
         self.listen();
+        self.let_agents_open();
+    }
+
+    /// Agents open boards and cards in this window from here on.
+    fn let_agents_open(&self) {
+        self.tell_agents();
+        let (Some(services), Some(handle)) = (self.services(), self.handle.clone()) else {
+            return;
+        };
+        services.window().opens_with(move |link| {
+            handle.open();
+            handle.update(move |app, tx| app.open_for_agent(link, tx));
+        });
+    }
+
+    /// Opens what an agent wants the user to see, and points at a card on its board.
+    pub fn open_for_agent(&mut self, link: DeepLink, tx: &mut Tx) {
+        self.run(Command::OpenLink(link), tx);
+        if let DeepLink::Card(card) = link
+            && self.card == Some(card)
+        {
+            self.jump_to(card, tx);
+        }
+    }
+
+    /// Agents can ask which board is on show.
+    fn tell_agents(&self) {
+        if let Some(services) = self.services() {
+            services.window().shows(self.selected);
+        }
+    }
+
+    fn services(&self) -> Option<&Running> {
+        match &self.phase {
+            Phase::Ready(session) => session.services.as_ref(),
+            _ => None,
+        }
     }
 
     /// Hears the engine's changes from here on.
@@ -286,6 +325,7 @@ impl AppState {
         if self.over != Over::Nothing || self.landing.as_ref().map(|l| l.origin.board_id) != board {
             self.landing = None;
         }
+        self.tell_agents();
         self.spotlight = self.spotlight.filter(|s| Some(s.board) == board);
         self.history.visit(self.here());
         let waiting = self.waiting();
