@@ -422,6 +422,16 @@ fn a_rendered_page_is_found_wherever_the_result_has_it() {
 }
 
 #[test]
+fn a_first_line_says_when_there_is_more() {
+    assert_eq!(
+        first_line("\n\n  hello world  \nsecond line", 50),
+        "hello world …"
+    );
+    assert_eq!(first_line("short", 50), "short");
+    assert_eq!(first_line(&"a".repeat(80), 10), "aaaaaaaaaa…");
+}
+
+#[test]
 fn long_output_is_cut() {
     assert_eq!(capped(""), None);
     let long = "é".repeat(OUTPUT_CAP + 5);
