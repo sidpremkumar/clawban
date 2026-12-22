@@ -106,12 +106,17 @@ impl Engine {
     pub fn with_seed(store: Store, ports: Ports, seed: Seed) -> Result<Self, StartError> {
         let now = Timestamp::from(ports.clock.now());
         let root = store.root().clone();
+        let hub = Arc::<Hub>::default();
+        if let Some(tokens) = &ports.tokens {
+            let hub = Arc::clone(&hub);
+            tokens.on_t3_change(move || hub.publish(&[Change::T3ConnectionChanged], &[]));
+        }
         Ok(Self {
             inner: Arc::new(Inner {
                 settings: Kept::load(&root, now)?,
                 ui: Kept::load(&root, now)?,
                 files: Files::new(root),
-                hub: Arc::default(),
+                hub,
                 pages: Arc::default(),
                 turn: Mutex::new(seed),
                 view: Mutex::new(None),

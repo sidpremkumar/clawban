@@ -258,9 +258,16 @@ impl LinearApi for FakeLinear {
     fn create_project(
         &self,
         name: &str,
-        _: Option<&str>,
-        _: &[LinearTeamId],
+        about: Option<&str>,
+        teams: &[LinearTeamId],
     ) -> Answer<NewProject> {
-        Err(LinearError::Refused(name.to_owned()))
+        let teams: Vec<_> = teams.iter().map(LinearTeamId::as_str).collect();
+        let (teams, about) = (teams.join(","), about.unwrap_or("-"));
+        drop(self.write(&format!("create project {name} in {teams}: {about}"))?);
+        Ok(NewProject {
+            id: "p-new".into(),
+            name: name.to_owned(),
+            url: None,
+        })
     }
 }
