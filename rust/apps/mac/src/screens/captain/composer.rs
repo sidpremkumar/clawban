@@ -62,20 +62,7 @@ pub fn view(app: &AppState, theme: &Theme, subject: &Subject, chat: &Chat, panel
         let form = request_form(theme, form, &form_actions(subject), form_height(panel));
         return col().key("request").w_full().child(hairline).child(form);
     }
-    let found = app.view().and_then(|view| {
-        let skills = app.chats()?.skills();
-        mentions::matches(
-            &view,
-            subject.board,
-            chat,
-            skills,
-            app.known_pulls(),
-            app.seen(),
-        )
-    });
-    let list = found
-        .as_ref()
-        .map(|found| mentions::list(theme, subject.thread(), found, chat.picker.highlight));
+    let list = mentions::list(app, subject, chat);
     let button = match is_active(chat, subject) && !chat.can_send() {
         true if chat.is_stopping => SendButton::Stopping,
         true => SendButton::Stop,
@@ -251,23 +238,15 @@ fn recovery(theme: &Theme, subject: &Subject, notice: &Notice, is_starting: bool
 impl AppState {
     /// Keys the list over the box takes. Without a list, Escape goes back to the board.
     pub fn composer_key(&mut self, subject: &Subject, key: ComposerKey, tx: &mut Tx) -> bool {
-        let seen = self.seen();
-        let Some(view) = self.view() else {
+        if self.view().is_none() {
             return false;
-        };
+        }
         let thread = subject.thread();
         let token = mentions::token(self.chats_mut().chat(thread));
         self.chats_mut().chat(thread).picker.follow(token);
         let found = self.chats().and_then(|chats| {
             let chat = chats.get(thread)?;
-            mentions::matches(
-                &view,
-                subject.board,
-                chat,
-                chats.skills(),
-                self.known_pulls(),
-                seen,
-            )
+            mentions::matches(self, chats, subject.board, chat)
         });
         let picker = &mut self.chats_mut().chat(thread).picker;
         let Some(found) = found else {
@@ -286,7 +265,7 @@ impl AppState {
             ComposerKey::Down => picker.step(true, found.choices.len()),
             ComposerKey::Escape => picker.close(),
             ComposerKey::Tab | ComposerKey::Submit => {
-                if let Some(choice) = found.choices.get(picker.highlight) {
+                if let Some((_, choice)) = found.choices.get(picker.highlight) {
                     mentions::choose(self, thread, found.range.len(), &choice.text, tx);
                 }
             }

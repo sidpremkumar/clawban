@@ -4,7 +4,7 @@
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::ids::CardId;
@@ -22,7 +22,7 @@ use super::labels::Labels;
 use super::parts::Row;
 use super::review::reviewable;
 use crate::shell::command::Command;
-use crate::shell::kept::{Kept, Made};
+use crate::shell::kept::{Kept, Made, Same};
 use crate::shell::state::AppState;
 
 /// How many rows are drawn, and how many more each press of "Show more" adds.
@@ -58,21 +58,13 @@ pub struct Listing {
 }
 
 /// What the pull requests known are put together from.
+#[derive(PartialEq)]
 struct Sources {
-    /// The boards and cards as they were. Kept alive by the engine only, for as long as they are the newest.
-    view: Weak<View>,
+    /// The boards and cards as they were.
+    view: Option<Same<View>>,
     read: Option<Rc<Reading>>,
     known: Rc<HashMap<String, PrDetails>>,
     ignores_cards: bool,
-}
-
-impl PartialEq for Sources {
-    fn eq(&self, other: &Self) -> bool {
-        Weak::ptr_eq(&self.view, &other.view)
-            && self.ignores_cards == other.ignores_cards
-            && self.read == other.read
-            && self.known == other.known
-    }
 }
 
 /// What was made of the pull requests last.
@@ -241,7 +233,7 @@ impl AppState {
     pub(super) fn listed_pulls(&self, prs: &Prs) -> Made<Listing> {
         let view = self.view();
         let sources = Sources {
-            view: view.as_ref().map(Arc::downgrade).unwrap_or_default(),
+            view: view.as_ref().map(Same::of),
             read: prs.read.clone(),
             known: Rc::clone(&prs.known),
             ignores_cards: prs.ignores_cards,
