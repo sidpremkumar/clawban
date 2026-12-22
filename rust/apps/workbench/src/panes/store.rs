@@ -30,7 +30,7 @@ pub const PANE: Pane = Pane {
     scenes: &[
         (ID, |w| w.open(ID)),
         ("store-import", |w| sample(w, DEMO)),
-        ("store-newer", |w| sample(w, br#"{"version":3}"#)),
+        ("store-newer", |w| sample(w, br#"{"version":4}"#)),
         ("store-unreadable", |w| sample(w, b"{ cut off")),
     ],
     commands: &[Command {
@@ -396,9 +396,9 @@ mod tests {
             StorePane::Failed { title, reason } => (title, reason),
             _ => panic!("nothing to import"),
         };
-        let (title, reason) = failed(br#"{"version":3}"#);
+        let (title, reason) = failed(br#"{"version":4}"#);
         assert_eq!(title, "This file is from a newer Clawban");
-        assert!(reason.contains("schema 3"), "{reason}");
+        assert!(reason.contains("schema 4"), "{reason}");
         assert_eq!(failed(b"{ cut off").0, "This file can't be read");
         assert_eq!(failed(b"{}").0, "This isn't the Swift app's store.json");
     }
