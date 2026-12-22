@@ -1,0 +1,344 @@
+//! The tokens Clawban keeps: the one for T3's server, and one for each Rex pane that may call Clawban's own tools.
+//!
+//! They are in `tokens/` under the data folder, in files only the user can read. The list of pane tokens holds hashes,
+//! so it gives nothing away.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use clawban_domain::ids::{AgentId, BoardId, CardId, RexBlockId};
+use clawban_domain::secrets::Redacted;
+use clawban_domain::time::{Clock, Timestamp};
+use clawban_integrations::rex::redact::Redactor;
+use clawban_integrations::rex::runtime::{PaneRole, PaneTokens, TokenOwner};
+use clawban_integrations::t3::server::TokenStore;
+use clawban_store::atomic::{self, ReadError, WriteError};
+use clawban_store::paths::DataRoot;
+use clawban_store::seed::Seed;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// Why a token couldn't be kept.
+#[derive(Debug, thiserror::Error)]
+pub enum TokenError {
+    #[error(transparent)]
+    Read(#[from] ReadError),
+    #[error("couldn't save the token: {0}")]
+    Write(#[from] WriteError),
+    #[error("the list of tokens in {} can't be read: {reason}", path.display())]
+    Broken { path: PathBuf, reason: String },
+    #[error("\"{0}\" is no agent id")]
+    BadAgent(AgentId),
+    #[error("no token was made for agent \"{0}\"")]
+    Unknown(AgentId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Role {
+    Card,
+    Mate,
+    Minion,
+}
+
+impl From<PaneRole> for Role {
+    fn from(role: PaneRole) -> Self {
+        match role {
+            PaneRole::Card => Self::Card,
+            PaneRole::Captain => Self::Mate,
+            PaneRole::Minion => Self::Minion,
+        }
+    }
+}
+
+impl From<Role> for PaneRole {
+    fn from(role: Role) -> Self {
+        match role {
+            Role::Card => Self::Card,
+            Role::Mate => Self::Captain,
+            Role::Minion => Self::Minion,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Record {
+    token_hash: String,
+    role: Role,
+    #[serde(rename = "boardID")]
+    board: BoardId,
+    #[serde(rename = "cardID", default, skip_serializing_if = "Option::is_none")]
+    card: Option<CardId>,
+    #[serde(rename = "agentID")]
+    agent: AgentId,
+    /// The pane it works for. Without one the token does nothing yet.
+    #[serde(rename = "blockID", default, skip_serializing_if = "Option::is_none")]
+    block: Option<RexBlockId>,
+    created_at: Timestamp,
+}
+
+/// Whose token somebody showed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Bearer {
+    /// This agent, in this pane.
+    Pane {
+        owner: TokenOwner,
+        block: RexBlockId,
+    },
+    /// An agent whose pane hasn't started yet.
+    NotYet,
+    Nobody,
+}
+
+#[derive(Debug)]
+struct Kept {
+    panes: BTreeMap<AgentId, Record>,
+    seed: Seed,
+}
+
+/// The tokens of one data folder. It backs both [`TokenStore`] and [`PaneTokens`].
+pub struct Tokens {
+    folder: PathBuf,
+    kept: Mutex<Kept>,
+    /// Told every token, so none is ever shown.
+    redactor: Arc<Redactor>,
+    clock: Arc<dyn Clock>,
+}
+
+fn hash(token: &str) -> String {
+    let hash = Sha256::digest(token.as_bytes());
+    hash.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// It names a file, so it holds nothing but what Clawban's own ids do.
+fn checked(agent: &AgentId) -> Result<&str, TokenError> {
+    let text = agent.as_str();
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    if text.starts_with("cb_") && text.len() <= 64 && text.chars().all(is_plain) {
+        Ok(text)
+    } else {
+        Err(TokenError::BadAgent(agent.clone()))
+    }
+}
+
+fn read_text(path: &Path) -> Result<Option<String>, ReadError> {
+    let bytes = atomic::read(path)?;
+    let text = bytes.map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned());
+    Ok(text.filter(|text| !text.is_empty()))
+}
+
+impl Tokens {
+    /// Reads the tokens that are there. Those whose pane never started are ended. `seed` makes the new ones, so it must
+    /// be random outside of tests.
+    pub fn open(
+        root: &DataRoot,
+        seed: Seed,
+        redactor: Arc<Redactor>,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, TokenError> {
+        let folder = root.path().join("tokens");
+        let list = folder.join("registry.json");
+        let records: Vec<Record> = match atomic::read(&list)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| TokenError::Broken {
+                path: list,
+                reason: e.to_string(),
+            })?,
+            None => Vec::new(),
+        };
+        let (live, never_started): (Vec<_>, Vec<_>) =
+            records.into_iter().partition(|r| r.block.is_some());
+        let panes = live.into_iter().map(|r| (r.agent.clone(), r)).collect();
+        let tokens = Self {
+            folder,
+            kept: Mutex::new(Kept { panes, seed }),
+            redactor,
+            clock,
+        };
+        if let Some(token) = tokens.load() {
+            tokens.redactor.register(token.expose());
+        }
+        for agent in tokens.lock().panes.keys() {
+            if let Ok(Some(token)) = tokens
+                .file(agent)
+                .map(|f| read_text(&f).unwrap_or_default())
+            {
+                tokens.redactor.register(&token);
+            }
+        }
+        if !never_started.is_empty() {
+            for record in &never_started {
+                tokens.forget_file(&record.agent);
+            }
+            tokens.save_list(&tokens.lock().panes)?;
+        }
+        Ok(tokens)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Kept> {
+        // The list is only changed once the file is written, so one that panicked left nothing half done.
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn file(&self, agent: &AgentId) -> Result<PathBuf, TokenError> {
+        Ok(self.folder.join(format!("{}.token", checked(agent)?)))
+    }
+
+    fn t3_file(&self) -> PathBuf {
+        self.folder.join("t3-server")
+    }
+
+    fn save_list(&self, panes: &BTreeMap<AgentId, Record>) -> Result<(), TokenError> {
+        let list = self.folder.join("registry.json");
+        let records: Vec<&Record> = panes.values().collect();
+        let bytes = serde_json::to_vec_pretty(&records).map_err(|e| TokenError::Broken {
+            path: list.clone(),
+            reason: e.to_string(),
+        })?;
+        atomic::create_private_dir(&self.folder)?;
+        Ok(atomic::write(&list, &bytes)?)
+    }
+
+    /// Changes the list, on disk first.
+    fn change<T>(
+        &self,
+        kept: &mut Kept,
+        change: impl FnOnce(&mut BTreeMap<AgentId, Record>) -> Result<T, TokenError>,
+    ) -> Result<T, TokenError> {
+        let mut panes = kept.panes.clone();
+        let made = change(&mut panes)?;
+        self.save_list(&panes)?;
+        kept.panes = panes;
+        Ok(made)
+    }
+
+    /// Deletes an agent's token file and lets its text be shown again.
+    fn forget_file(&self, agent: &AgentId) {
+        let Ok(file) = self.file(agent) else { return };
+        if let Ok(Some(token)) = read_text(&file) {
+            self.redactor.unregister(&token);
+        }
+        // The hash is off the list, so a file that stays opens nothing.
+        let _ = std::fs::remove_file(file);
+    }
+
+    /// Whose `token` it is.
+    pub fn whose(&self, token: &str) -> Bearer {
+        // Comparing hashes gives away nothing about the token.
+        let hash = hash(token);
+        let kept = self.lock();
+        let Some(record) = kept.panes.values().find(|r| r.token_hash == hash) else {
+            return Bearer::Nobody;
+        };
+        match &record.block {
+            None => Bearer::NotYet,
+            Some(block) => Bearer::Pane {
+                owner: TokenOwner {
+                    role: record.role.into(),
+                    board: record.board,
+                    card: record.card,
+                    agent: record.agent.clone(),
+                },
+                block: block.clone(),
+            },
+        }
+    }
+
+    /// Ends the tokens of panes that are gone. `live` are the panes Rex has.
+    pub fn keep_only(&self, live: &[RexBlockId]) {
+        let gone: Vec<AgentId> = {
+            let kept = self.lock();
+            let started = kept.panes.values().filter(|r| r.block.is_some());
+            let gone = started.filter(|r| r.block.as_ref().is_some_and(|b| !live.contains(b)));
+            gone.map(|r| r.agent.clone()).collect()
+        };
+        if !gone.is_empty() {
+            self.revoke(&gone);
+        }
+    }
+
+    fn make(&self, owner: &TokenOwner) -> Result<PathBuf, TokenError> {
+        let file = self.file(&owner.agent)?;
+        let mut kept = self.lock();
+        let token: String = kept
+            .seed
+            .bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let record = Record {
+            token_hash: hash(&token),
+            role: owner.role.into(),
+            board: owner.board,
+            card: owner.card,
+            agent: owner.agent.clone(),
+            block: None,
+            created_at: self.clock.now().into(),
+        };
+        self.redactor.register(&token);
+        atomic::create_private_dir(&self.folder)?;
+        atomic::write(&file, token.as_bytes())?;
+        let listed = self.change(&mut kept, |panes| {
+            panes.insert(record.agent.clone(), record);
+            Ok(())
+        });
+        if listed.is_err() {
+            self.forget_file(&owner.agent);
+        }
+        listed.map(|()| file)
+    }
+
+    fn start(&self, agent: &AgentId, block: &RexBlockId) -> Result<(), TokenError> {
+        self.change(&mut self.lock(), |panes| {
+            let record = panes.get_mut(agent);
+            let record = record.ok_or_else(|| TokenError::Unknown(agent.clone()))?;
+            record.block = Some(block.clone());
+            Ok(())
+        })
+    }
+}
+
+impl std::fmt::Debug for Tokens {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let panes = self.lock().panes.len();
+        f.debug_struct("Tokens").field("panes", &panes).finish()
+    }
+}
+
+impl TokenStore for Tokens {
+    fn load(&self) -> Option<Redacted<String>> {
+        read_text(&self.t3_file()).ok()?.map(Redacted::new)
+    }
+
+    fn save(&self, token: &Redacted<String>) -> Result<(), String> {
+        self.redactor.register(token.expose());
+        atomic::create_private_dir(&self.folder)
+            .and_then(|()| atomic::write(&self.t3_file(), token.expose().as_bytes()))
+            .map_err(|error| error.to_string())
+    }
+}
+
+impl PaneTokens for Tokens {
+    fn issue(&self, owner: &TokenOwner) -> Result<PathBuf, String> {
+        self.make(owner).map_err(|error| error.to_string())
+    }
+
+    fn activate(&self, agent: &AgentId, block: &RexBlockId) -> Result<(), String> {
+        self.start(agent, block).map_err(|error| error.to_string())
+    }
+
+    fn revoke(&self, agents: &[AgentId]) {
+        let mut kept = self.lock();
+        for agent in agents {
+            self.forget_file(agent);
+            kept.panes.remove(agent);
+        }
+        // Off the list in memory they open nothing from now on. A list that couldn't be written names panes that are
+        // gone, which `keep_only` finds after the next start.
+        let _ = self.save_list(&kept.panes);
+    }
+}
+
+#[cfg(test)]
+mod tests;

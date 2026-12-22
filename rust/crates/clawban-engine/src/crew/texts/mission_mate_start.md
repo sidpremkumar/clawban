@@ -1,0 +1,1 @@
+Start by calling `clawban_update_mission` with only `mission` to read the mission. If it is in Plan, say hello in one line and ask the user your first decision with `clawban_mission_ask`, or begin the plan if the goal already settles enough. Don't open with a question in chat and don't use your question tool on startup.
