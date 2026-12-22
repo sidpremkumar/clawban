@@ -49,8 +49,9 @@ fn runner_with(body: &str) -> (SystemRunner, TempDir) {
     (runner, home)
 }
 
+/// The script without arguments, and with time to start on a busy Mac.
 fn rex() -> Invocation {
-    Invocation::new(Tool::Rex, [""; 0])
+    Invocation::new(Tool::Rex, [""; 0]).timeout(Duration::from_secs(60))
 }
 
 // TrustedBinaryLocatorTests
@@ -138,6 +139,7 @@ fn rex_is_found_in_its_app_when_it_is_not_linked() {
 fn runs_with_its_arguments_folder_stdin_and_status() {
     let (runner, home) = runner_with(r#"echo "$1|$(pwd -P)|$(cat)"; echo oops >&2; exit 3"#);
     let run = Invocation::new(Tool::Rex, ["$HOME; `id`"])
+        .timeout(Duration::from_secs(60))
         .in_folder(home.path())
         .stdin("typed");
     let output = runner.run(&run).unwrap();
@@ -179,14 +181,36 @@ fn a_tool_that_is_nowhere_is_not_installed() {
     );
 }
 
+/// What a run that never ends by itself had printed at its timeout. A busy Mac can take seconds to start a script, so one
+/// that wasn't `ready` by then gets another run with more time.
+fn timed_out(
+    run: impl Fn(Duration) -> Result<Output, ProcessError>,
+    ready: impl Fn(&Output) -> bool,
+) -> Output {
+    for timeout in [2, 10, 30].map(Duration::from_secs) {
+        let Err(ProcessError::TimedOut { after, partial, .. }) = run(timeout) else {
+            panic!("it was ended");
+        };
+        assert_eq!(after, timeout);
+        if ready(&partial) {
+            return *partial;
+        }
+    }
+    panic!("the script never got ready");
+}
+
+/// Whether something was written to `file`.
+fn is_written(file: &Path) -> bool {
+    fs::metadata(file).is_ok_and(|meta| meta.len() > 0)
+}
+
 #[test]
 fn a_hung_process_is_ended_at_its_timeout() {
     let (runner, _home) = runner_with("echo started; exec sleep 600");
-    let run = rex().timeout(Duration::from_secs(2));
-    let Err(ProcessError::TimedOut { after, partial, .. }) = runner.run(&run) else {
-        panic!("it was ended");
-    };
-    assert_eq!(after, Duration::from_secs(2));
+    let partial = timed_out(
+        |timeout| runner.run(&rex().timeout(timeout)),
+        |partial| !partial.stdout.is_empty(),
+    );
     assert_eq!(partial.stdout_text(), "started\n");
     assert_eq!(partial.status, None, "SIGTERM ended it");
 }
@@ -196,11 +220,11 @@ fn a_process_that_ignores_sigterm_is_killed() {
     // The loop is the shell's own, so SIGTERM reaches nothing that would obey it.
     let (runner, home) = runner_with("trap '' TERM; echo $$ > \"$1\"; while :; do :; done");
     let pid_file = home.path().join("pid");
-    let run = Invocation::new(Tool::Rex, [&pid_file]).timeout(Duration::from_secs(2));
-    assert!(matches!(
-        runner.run(&run),
-        Err(ProcessError::TimedOut { .. })
-    ));
+    let run = Invocation::new(Tool::Rex, [&pid_file]);
+    timed_out(
+        |timeout| runner.run(&run.clone().timeout(timeout)),
+        |_| is_written(&pid_file),
+    );
     assert!(is_gone(&pid_file), "it is gone and reaped");
 }
 
@@ -232,14 +256,14 @@ fn runner_at_home(body: &str) -> (SystemRunner, TempDir) {
 #[test]
 fn a_timeout_ends_everything_the_process_started() {
     let (runner, home) =
-        runner_at_home(&format!("{WITH_A_STUBBORN_CHILD}; echo up; exec sleep 600"));
-    let Err(ProcessError::TimedOut { partial, .. }) =
-        runner.run(&rex().timeout(Duration::from_secs(2)))
-    else {
-        panic!("it was ended");
-    };
+        runner_at_home(&format!("echo up; {WITH_A_STUBBORN_CHILD}; exec sleep 600"));
+    let parent = home.path().join("parent");
+    let partial = timed_out(
+        |timeout| runner.run(&rex().timeout(timeout)),
+        |_| is_written(&parent),
+    );
     assert_eq!(partial.stdout_text(), "up\n");
-    assert!(is_gone(&home.path().join("parent")));
+    assert!(is_gone(&parent));
     assert!(is_gone(&home.path().join("child")));
 }
 
@@ -251,9 +275,10 @@ fn what_the_process_started_gets_the_grace_too() {
 exec sleep 600",
     );
     runner.kill_grace = Duration::from_secs(20);
-    let result = runner.run(&rex().timeout(Duration::from_secs(2)));
-    assert!(matches!(result, Err(ProcessError::TimedOut { .. })));
-    assert!(home.path().join("ready").exists());
+    timed_out(
+        |timeout| runner.run(&rex().timeout(timeout)),
+        |_| is_written(&home.path().join("ready")),
+    );
     assert!(
         home.path().join("tidied").exists(),
         "SIGTERM ended the parent at once, and the child still got to finish"
@@ -277,10 +302,12 @@ fn a_failed_wait_ends_in_a_timeout() {
     let (runner, home) = runner_at_home(
         "echo $$ > \"$HOME/pid\"; exec >&- 2>&-; sleep 0.5; echo > \"$HOME/late\"; exec sleep 600",
     );
-    let result = run_with_wait(&runner, Duration::from_secs(3), |_| Err(Errno::CHILD));
-    assert!(matches!(result, Err(ProcessError::TimedOut { .. })));
+    // `late` is there only when it had its full time.
+    timed_out(
+        |timeout| run_with_wait(&runner, timeout, |_| Err(Errno::CHILD)),
+        |_| is_written(&home.path().join("late")),
+    );
     assert!(is_gone(&home.path().join("pid")));
-    assert!(home.path().join("late").exists(), "it had its full time");
 }
 
 #[test]
@@ -288,7 +315,7 @@ fn an_interrupted_wait_is_made_again() {
     let (runner, _home) = runner_with("echo done; exit 3");
     let waits = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&waits);
-    let result = run_with_wait(&runner, Duration::from_secs(20), move |pid| {
+    let result = run_with_wait(&runner, Duration::from_secs(60), move |pid| {
         if count.fetch_add(1, Ordering::Relaxed) < 2 {
             return Err(Errno::INTR);
         }
@@ -305,14 +332,14 @@ fn an_interrupted_wait_is_made_again() {
 #[test]
 fn a_child_left_behind_does_not_hold_up_the_result() {
     let (runner, _home) = runner_with("sleep 30 & echo done");
-    let output = runner.run(&rex().timeout(Duration::from_secs(20))).unwrap();
+    let output = runner.run(&rex()).unwrap();
     assert_eq!(output.stdout_text(), "done\n");
 }
 
 #[test]
 fn a_flood_of_output_is_refused_and_a_large_one_is_not() {
     let (runner, _home) = runner_with("exec yes");
-    let run = rex().output_limit(100_000).timeout(Duration::from_secs(20));
+    let run = rex().output_limit(100_000);
     let too_large = ProcessError::OutputTooLarge {
         tool: Tool::Rex,
         limit: 100_000,
@@ -322,7 +349,7 @@ fn a_flood_of_output_is_refused_and_a_large_one_is_not() {
     // More than a pipe holds, on both streams at once.
     let (runner, _home) =
         runner_with("head -c 300000 /dev/zero; head -c 300000 /dev/zero >&2; exit 0");
-    let output = runner.run(&rex().timeout(Duration::from_secs(20))).unwrap();
+    let output = runner.run(&rex()).unwrap();
     assert_eq!(
         (output.stdout.len(), output.stderr.len()),
         (300_000, 300_000)
