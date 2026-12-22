@@ -140,6 +140,7 @@ pub fn shell(spec: AppSpec<AppState>) -> App<AppState> {
         })
         .on_open_url(open_url)
         .on_window_event(window_events)
+        .on_close(|app, tx| app.show_window(false, tx))
         .on_modifiers(|app, mods, _| app.tell_pages_of_command(mods.cmd))
         .on_quit_request_with_reason(may_quit)
         .on_quit(quit)
@@ -188,11 +189,18 @@ fn key(app: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-/// The mouse's own back and forward buttons, and whether the window is in front.
+/// The mouse's own back and forward buttons, and whether the window is in front and can be seen.
 pub fn window_events(app: &mut AppState, event: &WindowEvent, tx: &mut Tx) -> bool {
     if let WindowEvent::Focused(is_in_front) = event {
         app.is_in_front = *is_in_front;
+        if *is_in_front {
+            app.show_window(true, tx);
+        }
         return true;
+    }
+    if let WindowEvent::Occluded(is_hidden) = event {
+        app.show_window(!is_hidden, tx);
+        return false;
     }
     let WindowEvent::PointerButton {
         button,

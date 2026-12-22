@@ -93,6 +93,8 @@ pub struct AppState {
 
     /// The window has the keyboard, so the user is looking at it.
     pub is_in_front: bool,
+    /// Some of the window can be seen. Changed by [`Self::show_window`], which tells what depends on it.
+    pub is_visible: bool,
     pub selected: Option<BoardId>,
     pub card: Option<CardId>,
     pub over: Over,
@@ -138,6 +140,7 @@ impl AppState {
             outside,
             build,
             is_in_front: false,
+            is_visible: true,
             selected: None,
             card: None,
             over: Over::default(),

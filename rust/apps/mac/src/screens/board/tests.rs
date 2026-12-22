@@ -488,6 +488,25 @@ fn nothing_is_on_show_once_another_app_is_in_front() {
 }
 
 #[test]
+fn the_minutes_rest_in_a_hidden_window_and_are_made_up_for_once() {
+    let (mut rig, _) = trailhead();
+    let is_due_in = |rig: &mut Rig, seconds: f64| {
+        let mut is_due = false;
+        rig.update(|app, tx| is_due = app.poll_board(tx.clock() + seconds, tx));
+        is_due
+    };
+    assert!(is_due_in(&mut rig, 61.0));
+    rig.update(|app, tx| app.show_window(false, tx));
+    for _ in 0..60 * 60 {
+        rig.rt.frame(1.0);
+    }
+    assert!(!is_due_in(&mut rig, 0.0));
+    rig.update(|app, tx| app.show_window(true, tx));
+    assert!(!is_due_in(&mut rig, 59.0), "showing did what was due");
+    assert!(is_due_in(&mut rig, 61.0), "and the minutes go on");
+}
+
+#[test]
 fn a_screen_that_times_nothing_costs_nothing() {
     let mut rig = Rig::new();
     rig.run(Command::ToggleBridge);
