@@ -30,7 +30,7 @@ mod transcript;
 mod window;
 
 #[cfg(test)]
-mod goldens;
+pub mod goldens;
 #[cfg(test)]
 mod tests;
 
@@ -64,7 +64,7 @@ pub const SCREEN: Screen = Screen {
 const PANEL: &str = "captain-panel";
 
 /// How wide the panel is inside its edge.
-fn panel_width(app: &AppState) -> f32 {
+pub fn panel_width(app: &AppState) -> f32 {
     let width = app.selected.map_or(0.0, |board| {
         clawban_engine::query::captain_width(&app.ui(), board)
     });
@@ -112,7 +112,7 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
     };
     tab(app, |_| {
         if let Some(subject) = subject::on_show(app) {
-            return conversation::view(app, &theme, &subject, room, None);
+            return conversation::view(app, &theme, &subject, room);
         }
         let view = app.view();
         let board = view.as_ref().and_then(|view| app.board(view));

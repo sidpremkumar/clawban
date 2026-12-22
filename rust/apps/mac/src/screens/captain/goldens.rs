@@ -5,20 +5,23 @@ use clawban_kit::testing::{Golden, MONO_FAMILY, Tolerance, assert_golden};
 use rune::{Cx, El, col};
 
 use crate::app;
+use crate::screens::at;
 use crate::shell::state::{AppState, Phase};
 use crate::startup::Place;
 use crate::testing::app_at;
 
+/// The screen that is on show in the panel, alone.
 fn panel(app: &AppState, cx: &mut Cx<AppState>) -> El {
     let fill = app.theme().p.column.color();
     col()
         .w_full()
         .h_full()
         .fill(fill)
-        .child((super::SCREEN.view)(app, cx))
+        .children(app.panel_route().map(|route| (at(route).view)(app, cx)))
 }
 
-fn check(name: &str, scene: &str) {
+/// Compares the panel in `scene` with the golden `area/name`.
+pub fn check_in(area: &str, name: &str, scene: &str) {
     let mut spec = app::spec("Clawban".to_owned());
     spec.families = ("Inter", MONO_FAMILY);
     spec.view = panel;
@@ -30,13 +33,17 @@ fn check(name: &str, scene: &str) {
     assert_golden(
         app,
         &Golden {
-            area: "mac/captain",
+            area,
             name,
             scene,
             size: (380, 756),
             tolerance: Tolerance::default(),
         },
     );
+}
+
+fn check(name: &str, scene: &str) {
+    check_in("mac/captain", name, scene);
 }
 
 macro_rules! goldens {
