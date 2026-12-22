@@ -422,6 +422,24 @@ mod tests {
     }
 
     #[test]
+    fn the_log_keeps_the_newest_events() {
+        let mut log = EventLog::new(NOW);
+        for number in 0..500 {
+            log.add(NOW, ThreadId::new("t"), number, "merged", Via::Card);
+        }
+        let kept: Vec<_> = log.events().map(|event| event.number).collect();
+        assert!(kept.len() < 500);
+        let first = 500 - kept.len() as u64;
+        assert_eq!(kept, (first..500).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_long_text_is_one_short_line() {
+        assert_eq!(clip("a\nb", 10), "a ⏎ b");
+        assert_eq!(clip(&"x".repeat(30), 5), "xxxxx…");
+    }
+
+    #[test]
     fn it_lists_what_is_owed_and_what_was_given_up_on() {
         let mut board = board();
         let mut asked = item(InboxKind::Decision, "Which DB?", 1300);

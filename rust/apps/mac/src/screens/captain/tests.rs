@@ -1,5 +1,7 @@
 //! The chat in the whole app, on the demo's boards.
 
+mod panels;
+
 use std::time::{Duration, Instant};
 
 use clawban_domain::card::agent::RequestKind;
@@ -531,7 +533,7 @@ fn every_control_of_the_panel_has_a_name_and_the_keyboard_gets_to_it() {
             assert!(has_name, "{name}: a button without a name: {:?}", element.key);
         }
         let mut reached = Vec::new();
-        for _ in 0..80 {
+        for _ in 0..300 {
             rig.key(Key::Tab, NONE);
             reached.extend(focused(&rig));
         }
@@ -539,6 +541,39 @@ fn every_control_of_the_panel_has_a_name_and_the_keyboard_gets_to_it() {
             assert!(reached.iter().any(|name| name.starts_with(control)), "{name}: {control} in {reached:?}");
         }
     }
+}
+
+#[test]
+fn a_card_named_from_elsewhere_goes_in_at_the_caret() {
+    let mut rig = scene("captain/chat");
+    let board = rig.app().selected.unwrap();
+    let view = rig.app().view().unwrap();
+    let with_issue = |card: &&clawban_domain::card::Card| card.linear_issue().is_some();
+    let card = view.cards_on(board).find(with_issue).unwrap();
+    let named = clawban_domain::search::mentions::card_reference(card);
+    let issue = card.linear_issue().unwrap().url.clone();
+
+    write(&mut rig, "Start  today");
+    let thread = shown(&rig);
+    rig.update(|app, _| app.chats_mut().chat(&thread).draft.set_caret("Start ".len()));
+    // The inbox has no box to write in, so the chat comes back.
+    let edit = PanelEdit::Tab(PanelTab::Inbox);
+    rig.update(|app, tx| {
+        app.apply(UiCommand::Panel { board, edit }, tx);
+    });
+    let id = card.id;
+    rig.update(|app, tx| app.mention_card(id, tx));
+    assert_eq!(chat(&rig).draft.markdown(), format!("Start {named} today"));
+    assert_eq!(focused(&rig).as_deref(), Some("Message"));
+
+    // Without ⌘ a link opens; what the same link names goes by its card, a pull request nobody has by its address.
+    let app = rig.app();
+    assert_eq!(app.reference_to(&issue).as_deref(), Some(named.as_str()));
+    let link = format!("clawban://card/{id}");
+    assert_eq!(app.reference_to(&link).as_deref(), Some(named.as_str()));
+    let stray = "https://github.com/o/other/pull/9";
+    assert_eq!(app.reference_to(stray).as_deref(), Some(stray));
+    assert_eq!(app.reference_to("https://example.com"), None);
 }
 
 #[test]

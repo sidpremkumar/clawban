@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use clawban_domain::board::BoardContext;
 use clawban_domain::ids::{BoardId, ThreadId};
+use clawban_domain::pr::PrDetails;
 use clawban_domain::search::mentions::{self, BoardMatch, CoordinatorMatch};
 use clawban_engine::query::{Seen, View};
 use clawban_integrations::t3::skills::{self, Skill, SkillKind, SkillSource};
@@ -63,6 +64,7 @@ pub fn matches(
     board: BoardId,
     chat: &Chat,
     offered: &[Skill],
+    pulls: &[PrDetails],
     seen: Seen<'_>,
 ) -> Option<Matches> {
     if chat.picker.is_closed() || !chat.draft.is_focused() {
@@ -75,7 +77,7 @@ pub fn matches(
         (token.range, found.map(of_skill).collect())
     } else {
         let token = mentions::token(&text, caret)?;
-        (token.range, named(view, board, token.query, seen))
+        (token.range, named(view, board, token.query, pulls, seen))
     };
     let found = Matches { range, choices };
     (!found.choices.is_empty()).then_some(found)
@@ -99,7 +101,13 @@ fn of_skill(skill: &Skill) -> Choice {
 
 /// Missions of the board, cards, and once something is typed other boards and their canvases. A chat about a pull
 /// request can also ask another board's captain.
-fn named(view: &View, home: BoardId, query: &str, seen: Seen<'_>) -> Vec<Choice> {
+fn named(
+    view: &View,
+    home: BoardId,
+    query: &str,
+    pulls: &[PrDetails],
+    seen: Seen<'_>,
+) -> Vec<Choice> {
     let Some(board) = view.board(home) else {
         return Vec::new();
     };
@@ -125,10 +133,10 @@ fn named(view: &View, home: BoardId, query: &str, seen: Seen<'_>) -> Vec<Choice>
         )
     });
     let work = view.workspace();
-    // The titles of the pull requests come with S15's services.
     let all: Vec<_> = work.cards.iter().cloned().collect();
     let all_boards: Vec<_> = work.boards.iter().cloned().collect();
-    let cards = mentions::cards(&all, &all_boards, query, Some(home), |_| None, CARDS);
+    let title = |url: &str| pulls.iter().find(|pull| pull.url == url);
+    let cards = mentions::cards(&all, &all_boards, query, Some(home), title, CARDS);
     let cards = cards.into_iter().map(|found| {
         let card = found.card;
         let away = (card.board_id != home).then(|| view.board(card.board_id));

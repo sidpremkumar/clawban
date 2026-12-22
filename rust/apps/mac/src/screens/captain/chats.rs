@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::ids::{BoardId, CanvasId, ThreadId};
+use clawban_domain::pr::PrDetails;
 use clawban_engine::command::{Digest, InboxCommand, InboxMark};
 use clawban_engine::events::Change;
 use clawban_engine::outbound::ThreadAct;
@@ -149,14 +150,21 @@ impl Chats {
 }
 
 /// The boards' canvases and names, as a chat needs them.
-fn surroundings(app: &AppState, board: BoardId) -> Option<(clawban_kit::markdown::LinkIndex, Vec<CanvasId>)> {
+fn surroundings(app: &mut AppState, board: BoardId) -> Option<(clawban_kit::markdown::LinkIndex, Vec<CanvasId>)> {
     let view = app.view()?;
+    let pulls = super::pictures::pulls(&view, board, app.known_pulls());
+    app.chats_mut().pictures.hear_pulls(pulls);
     let canvases = view.board(board)?.canvases.iter();
     let canvases = canvases.map(|canvas| canvas.id.clone()).collect();
     Some((links::index(&view, board), canvases))
 }
 
 impl AppState {
+    /// What GitHub said about the pull requests of the board on show.
+    pub fn known_pulls(&self) -> &[PrDetails] {
+        self.agents().map_or(&[], |agents| &agents.pulls)
+    }
+
     pub fn chats(&self) -> Option<&Chats> {
         self.screens.get()
     }
@@ -422,7 +430,7 @@ impl AppState {
         }
     }
 
-    fn sent(&mut self, on: &Subject, post: u64, outcome: &Outcome, rides: &Note, tx: &mut Tx) {
+    pub(super) fn sent(&mut self, on: &Subject, post: u64, outcome: &Outcome, rides: &Note, tx: &mut Tx) {
         let who = on.who.name();
         let chat = self.chats_mut().chat(on.thread());
         match outcome {

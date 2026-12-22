@@ -1,4 +1,4 @@
-//! The pictures messages show. A thread of its own reads and decodes them; what is asked for the first time is on its way.
+//! What messages show of things outside them: pull requests, and pictures. For those a thread of its own reads and decodes them; what is asked for the first time is on its way.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -7,11 +7,17 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::SystemTime;
 
-use clawban_kit::chat::{Lookup, MediaState};
+use clawban_domain::ids::BoardId;
+use clawban_domain::pr::ids::PrId;
+use clawban_domain::pr::PrDetails;
+use clawban_domain::pr::status::{ShownState, shown_state};
+use clawban_engine::query::View;
+use clawban_kit::chat::{Lookup, MediaState, PullRequestMark};
 use clawban_kit::markdown::{Media, MediaKind, Source};
 use rune::image::{ImageLimits, raster_rgba_contain, svg_rgba};
 use rune::{AppHandle, Pixels};
 
+use crate::screens::board::face::pr_state;
 use crate::shell::state::AppState;
 
 /// The most pixels a side is kept with. A picture in a chat is 640 points wide at most.
@@ -64,11 +70,34 @@ fn whole(path: &str, home: Option<&Path>) -> PathBuf {
     }
 }
 
+/// The same for every way to write the address of a pull request.
+fn address(url: &str) -> String {
+    PrId::parse(url).map_or_else(|| url.to_owned(), |id| id.url())
+}
+
+/// What is known about the pull requests of a board's cards: what GitHub says, else what the agent's runtime does.
+pub fn pulls(view: &View, board: BoardId, known: &[PrDetails]) -> HashMap<String, PullRequestMark> {
+    let agents = view.cards_on(board).filter_map(|card| card.agent.as_ref());
+    let refs = agents.flat_map(|agent| &agent.pull_requests);
+    let marks = refs.filter_map(|pr| {
+        let details = known.iter().find(|pull| pull.url == pr.url);
+        let state = shown_state((pr, details));
+        let mark = PullRequestMark {
+            state: pr_state(state),
+            title: details.map(|pull| pull.title.clone()),
+        };
+        (state != ShownState::Unknown).then(|| (address(&pr.url), mark))
+    });
+    marks.collect()
+}
+
 #[derive(Default)]
 pub struct Pictures {
     found: HashMap<String, MediaState>,
     asked: RefCell<HashSet<String>>,
     reader: Option<Sender<String>>,
+    /// The pull requests messages may name, by address.
+    pulls: HashMap<String, PullRequestMark>,
     /// Another one whenever something new was found, so that a message knows to be drawn again.
     pub version: u64,
 }
@@ -111,6 +140,13 @@ impl Pictures {
         self.version += 1;
     }
 
+    pub fn hear_pulls(&mut self, pulls: HashMap<String, PullRequestMark>) {
+        if self.pulls != pulls {
+            self.pulls = pulls;
+            self.version += 1;
+        }
+    }
+
     /// Looks whether the files changed since they were read.
     pub fn look_again(&self) {
         if let Some(reader) = &self.reader {
@@ -122,6 +158,10 @@ impl Pictures {
 }
 
 impl Lookup for Pictures {
+    fn pull_request(&self, url: &str) -> Option<PullRequestMark> {
+        self.pulls.get(&address(url)).cloned()
+    }
+
     fn media(&self, media: &Media) -> MediaState {
         let location = media.source.location();
         if let Some(found) = self.found.get(location) {

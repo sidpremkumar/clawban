@@ -64,7 +64,7 @@ pub fn view(app: &AppState, theme: &Theme, subject: &Subject, chat: &Chat, panel
     }
     let found = app.view().and_then(|view| {
         let skills = app.chats()?.skills();
-        mentions::matches(&view, subject.board, chat, skills, app.seen())
+        mentions::matches(&view, subject.board, chat, skills, app.known_pulls(), app.seen())
     });
     let list = found.as_ref().map(|found| {
         mentions::list(theme, subject.thread(), found, chat.picker.highlight)
@@ -240,7 +240,7 @@ impl AppState {
         self.chats_mut().chat(thread).picker.follow(token);
         let found = self.chats().and_then(|chats| {
             let chat = chats.get(thread)?;
-            mentions::matches(&view, subject.board, chat, chats.skills(), seen)
+            mentions::matches(&view, subject.board, chat, chats.skills(), self.known_pulls(), seen)
         });
         let picker = &mut self.chats_mut().chat(thread).picker;
         let Some(found) = found else {

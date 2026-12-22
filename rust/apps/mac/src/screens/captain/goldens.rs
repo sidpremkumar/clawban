@@ -1,23 +1,27 @@
-//! Pictures of the chat panel in each of its states, on the demo's boards.
+//! Pictures of the chat panel in each of its states, on the demo's boards. Only the panel is in them, so they don't
+//! change with the board beside it.
 
 use clawban_kit::testing::{Golden, MONO_FAMILY, Tolerance, assert_golden};
+use rune::{Cx, El, col};
 
 use crate::app;
 use crate::shell::state::{AppState, Phase};
 use crate::startup::Place;
 use crate::testing::app_at;
 
-fn demo() -> (AppState, tempfile::TempDir) {
-    let folder = tempfile::tempdir().unwrap();
-    let place = Place::demo(folder.path()).unwrap();
-    let phase = Phase::of(place.open());
-    (app_at(place, phase), folder)
+fn panel(app: &AppState, cx: &mut Cx<AppState>) -> El {
+    let fill = app.theme().p.column.color();
+    col().w_full().h_full().fill(fill).child((super::SCREEN.view)(app, cx))
 }
 
 fn check(name: &str, scene: &str) {
     let mut spec = app::spec("Clawban".to_owned());
     spec.families = ("Inter", MONO_FAMILY);
-    let (state, folder) = demo();
+    spec.view = panel;
+    let folder = tempfile::tempdir().unwrap();
+    let place = Place::demo(folder.path()).unwrap();
+    let phase = Phase::of(place.open());
+    let state = app_at(place, phase);
     let app = app::shell(spec).init(move || state);
     assert_golden(
         app,
@@ -25,79 +29,34 @@ fn check(name: &str, scene: &str) {
             area: "mac/captain",
             name,
             scene,
-            size: (1280, 800),
+            size: (380, 756),
             tolerance: Tolerance::default(),
         },
     );
-    drop(folder);
 }
 
-#[test]
-fn a_conversation() {
-    check("chat", "captain/chat");
+macro_rules! goldens {
+    ($($name:ident => $file:literal, $scene:literal);+ $(;)?) => {
+        $(#[test]
+        fn $name() {
+            check($file, $scene);
+        })+
+    };
 }
 
-#[test]
-fn a_chat_loading() {
-    check("loading", "captain/loading");
-}
-
-#[test]
-fn a_chat_without_messages() {
-    check("no-messages", "captain/no-messages");
-}
-
-#[test]
-fn a_thread_that_is_gone() {
-    check("missing", "captain/missing");
-}
-
-#[test]
-fn a_chat_that_cant_be_loaded() {
-    check("load-error", "captain/load-error");
-}
-
-#[test]
-fn a_message_not_sent() {
-    check("not-sent", "captain/not-sent");
-}
-
-#[test]
-fn messages_in_the_queue() {
-    check("queue", "captain/queue");
-}
-
-#[test]
-fn a_mistake_with_a_way_out() {
-    check("recovery", "captain/recovery");
-}
-
-#[test]
-fn a_question() {
-    check("question", "captain/question");
-}
-
-#[test]
-fn an_approval() {
-    check("approval", "captain/approval");
-}
-
-#[test]
-fn a_secret() {
-    check("secret", "captain/secret");
-}
-
-#[test]
-fn a_question_set_aside() {
-    check("set-aside", "captain/set-aside");
-}
-
-#[test]
-fn an_agent_that_failed() {
-    check("agent-failed", "captain/agent-failed");
-}
-
-#[test]
-fn a_board_without_a_captain() {
-    check("no-captain", "captain");
+goldens! {
+    a_conversation => "chat", "captain/chat";
+    a_chat_loading => "loading", "captain/loading";
+    a_chat_without_messages => "no-messages", "captain/no-messages";
+    a_thread_that_is_gone => "missing", "captain/missing";
+    a_chat_that_cant_be_loaded => "load-error", "captain/load-error";
+    a_message_not_sent => "not-sent", "captain/not-sent";
+    messages_in_the_queue => "queue", "captain/queue";
+    a_mistake_with_a_way_out => "recovery", "captain/recovery";
+    a_question => "question", "captain/question";
+    an_approval => "approval", "captain/approval";
+    a_secret => "secret", "captain/secret";
+    a_question_set_aside => "set-aside", "captain/set-aside";
+    an_agent_that_failed => "agent-failed", "captain/agent-failed";
+    a_board_without_a_captain => "no-captain", "captain";
 }
