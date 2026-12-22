@@ -10,9 +10,33 @@ use rune::Tx;
 
 use super::Yard;
 use crate::shell::command::Command;
+use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
+/// Opens the yard of the board on show, or closes it.
+pub fn take(app: &mut AppState, command: &Command, tx: &mut Tx) -> bool {
+    if *command != Command::ToggleShippingYard {
+        return false;
+    }
+    if let Some(board) = app.yard_board() {
+        let is_open = app.main_route() == Some(Route::Yard);
+        app.yard_edit(board, PanelEdit::ShippingYard(!is_open), tx);
+    }
+    true
+}
+
 impl AppState {
+    /// The board on show, when it has a captain to give the window to.
+    pub fn yard_board(&self) -> Option<BoardId> {
+        let is_shown = matches!(
+            self.main_route()?,
+            Route::Board | Route::PrReview | Route::Yard
+        );
+        let view = self.view()?;
+        let board = self.board(&view)?;
+        (is_shown && board.captain.is_some()).then_some(board.id)
+    }
+
     fn yard_edit(&mut self, board: BoardId, edit: PanelEdit, tx: &mut Tx) {
         self.apply(UiCommand::Panel { board, edit }, tx);
     }

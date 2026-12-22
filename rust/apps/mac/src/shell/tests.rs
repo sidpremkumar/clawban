@@ -158,6 +158,7 @@ fn the_menus_have_every_command_with_its_shortcut() {
         ("Board", "Back", Some("mod+[")),
         ("Board", "Forward", Some("mod+]")),
         ("Board", "The Bridge", Some("shift+mod+b")),
+        ("Board", "Shipping Yard", Some("alt+mod+y")),
         ("Board", "Find Agent…", Some("mod+k")),
         ("Board", "Sync with Linear", Some("mod+r")),
         ("Board", "Board Settings…", Some("shift+mod+comma")),
