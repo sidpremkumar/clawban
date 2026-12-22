@@ -43,6 +43,8 @@ pub enum TokenError {
     BadAgent(AgentId),
     #[error("no token was made for agent \"{0}\"")]
     Unknown(AgentId),
+    #[error("a card agent's token must name its card")]
+    NoCard,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -335,6 +337,9 @@ impl Tokens {
     }
 
     fn make(&self, owner: &TokenOwner) -> Result<PathBuf, TokenError> {
+        if owner.role == PaneRole::Card && owner.card.is_none() {
+            return Err(TokenError::NoCard);
+        }
         let file = self.file(&owner.agent)?;
         let mut kept = self.lock();
         let token: String = kept

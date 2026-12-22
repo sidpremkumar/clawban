@@ -108,8 +108,10 @@ final class CanvasOrganizeTests: XCTestCase {
         XCTAssertTrue(bare.text.contains("no description"), "A canvas without one is nudged to add it")
 
         let list = await r.call(name: "clawban_canvas_list", arguments: ["board": board.name])
-        XCTAssertTrue(list.text.hasPrefix("★ Status"), "Favorites first: \(list.text)")
-        XCTAssertTrue(list.text.contains("Plan and status of the move"))
+        let nonce = try XCTUnwrap(MCPFencing.extractNonces(in: [list.text]).first)
+        XCTAssertTrue(list.text.hasPrefix(MCPFencing.instruction(nonce: nonce) + "\n★ Status"), "Favorites first: \(list.text)")
+        XCTAssertEqual(list.text.components(separatedBy: "Plan and status of the move").count - 1, 1, "Once, in the JSON: \(list.text)")
+        XCTAssertTrue(list.text.contains(MCPFencing.wrap("Plan and status of the move", nonce: nonce).replacingOccurrences(of: "\n", with: "\\n")), list.text)
         let rows = try XCTUnwrap((list.data as? [String: Any])?["canvases"] as? [[String: Any]])
         XCTAssertEqual(rows.map { $0["title"] as? String }, ["Status", "Other"])
         XCTAssertEqual(rows.first?["favorite"] as? Bool, true)
