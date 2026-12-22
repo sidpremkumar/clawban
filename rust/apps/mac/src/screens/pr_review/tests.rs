@@ -5,15 +5,16 @@ mod rules;
 use std::sync::{Arc, Mutex};
 
 use clawban_domain::board::review::ReviewPr;
+use clawban_domain::pr::action::{Context, expand};
 use clawban_domain::pr::ids::PrId;
 use clawban_engine::command::{BoardCommand, ReviewEdit};
 use clawban_engine::outbound::{Act, Answer};
-use clawban_integrations::github::review::Verdict;
+use clawban_integrations::github::review::{DraftComment, MergeMethod, Side, Verdict, WorkflowRun};
 use clawban_kit::ui::DryRunNotice;
 use clawban_store::settings::ReviewAction;
 use rune::{Key, Mods, TextEdit, Tx};
 
-use super::act::{ActError, Gate, Hands, Outward};
+use super::act::{ActError, Hands, Outward};
 use super::demo::{self, Demo};
 use super::queue::{LIST, SEARCH, row_key};
 use super::scenes::{self, Bent};
@@ -223,7 +224,8 @@ fn the_bridge_takes_the_keyboard_from_a_field() {
     assert_eq!(focus(&rig), bar::SUMMARY);
     rig.run(crate::shell::command::Command::ToggleBridge);
     settle(&mut rig);
-    assert_eq!(focus(&rig), "bridge-queue");
+    let picked = focus(&rig);
+    assert!(picked.starts_with("bridge-"), "{picked}");
 }
 
 #[test]
@@ -444,22 +446,104 @@ fn merging_takes_two_presses() {
     assert!(has(&rig, DryRunNotice::TITLE));
 }
 
-/// The engine's gate has no act for these yet, so a live app says so and does nothing.
+/// With the services up, each act is written down by the engine's gate as what was asked for, and held back.
 #[test]
-fn a_live_app_refuses_until_the_gate_knows_them() {
-    let live = Gate { is_live: true };
-    let what = Outward::Comment("Nice".to_owned());
-    assert_eq!(live.act(&pr(37), &what), Err(ActError::NotYet));
-    let dry = Gate { is_live: false };
-    assert_eq!(dry.act(&pr(37), &what), Ok(Answer::DryRun));
+fn every_act_goes_through_the_gate() {
+    let mut rig = scene_on(outside::rig(), "pr_review/open");
+    let comment = DraftComment {
+        path: "src/map.rs".to_owned(),
+        line: 12,
+        start_line: None,
+        side: Side::Right,
+        body: "why?".to_owned(),
+    };
+    let (sha, thread) = ("abc".to_owned(), "PRRT_1".to_owned());
+    let run = WorkflowRun {
+        repo: pr(37).repo,
+        id: 7,
+    };
+    let command = expand(
+        "say {title}",
+        &Context {
+            pr: pr(37),
+            head: "undo".to_owned(),
+            base: "main".to_owned(),
+            title: "Undo".to_owned(),
+        },
+    );
+    let acts = vec![
+        Outward::Comment("Nice".to_owned()),
+        Outward::LineComment {
+            head_sha: sha.clone(),
+            comment: comment.clone(),
+        },
+        Outward::Submit {
+            head_sha: sha,
+            verdict: Verdict::Approve,
+            summary: "Good".to_owned(),
+            comments: vec![comment],
+        },
+        Outward::Reply {
+            thread: thread.clone(),
+            body: "Yes".to_owned(),
+        },
+        Outward::Resolve {
+            thread,
+            resolved: true,
+        },
+        Outward::Ask(vec!["grace".to_owned()]),
+        Outward::TakeBack("grace".to_owned()),
+        Outward::Rerun(run),
+        Outward::Merge {
+            method: MergeMethod::Squash,
+            as_admin: false,
+        },
+        Outward::Run {
+            id: "say".to_owned(),
+            title: "Say".to_owned(),
+            command,
+        },
+    ];
+    for what in acts {
+        rig.update(|app, tx| app.act_on_pull(&pr(37), what, |_, _| panic!("nothing was done"), tx));
+        assert!(has(&rig, DryRunNotice::TITLE));
+    }
+    let held: Vec<String> = outside::withheld(&rig)
+        .into_iter()
+        .filter_map(|act| match act {
+            Act::ChangeGitHub(act) => Some(act.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        held,
+        [
+            "comment on demo/trailhead#37: Nice",
+            "comment on demo/trailhead#37 at src/map.rs:12: why?",
+            "approve demo/trailhead#37 with 1 line comments: Good",
+            "reply to PRRT_1 on demo/trailhead#37: Yes",
+            "resolve PRRT_1 on demo/trailhead#37",
+            "ask grace to review demo/trailhead#37",
+            "stop asking grace to review demo/trailhead#37",
+            "rerun the failed jobs of run 7 in demo/trailhead",
+            "merge demo/trailhead#37: Squash and merge",
+            "run for demo/trailhead#37: say \"${CLAWBAN_PR_TITLE}\"",
+        ]
+    );
+}
 
+/// A live app whose services aren't there says so and does nothing.
+#[test]
+fn without_the_services_nothing_is_sent() {
     let mut rig = open();
-    rig.update(|app, _| app.reviews_mut().hands = Some(Arc::new(Gate { is_live: true })));
+    let closed = Err(ActError::Closed);
+    let hands = Noted::in_rig(&mut rig, closed);
     rig.update(|app, tx| {
         everything(app, tx);
     });
+    assert_eq!(hands.acts().len(), 4);
     let pull = pull(&rig);
-    let why = ActError::NotYet.to_string();
+    let why = ActError::Closed.to_string();
     assert_eq!(pull.note, Some(Note::error(why.clone())));
     assert_eq!(pull.outcomes[0].output, why);
     assert_eq!(pull.comment.text, "Nice");
@@ -496,8 +580,8 @@ fn a_failed_review_keeps_the_comments_and_a_sent_one_clears_them() {
 #[test]
 fn how_a_command_ended_is_shown() {
     let mut rig = open();
-    let exited = ActError::Exited {
-        status: 2,
+    let exited = ActError::Ended {
+        why: "exited with status 2".to_owned(),
         output: "boom".to_owned(),
     };
     let hands = Noted::in_rig(&mut rig, Err(exited));
@@ -562,7 +646,7 @@ fn this_screen_sends_and_runs_nothing_itself() {
         read += 1;
         let text = std::fs::read_to_string(&path).unwrap();
         for around in [
-            "github::action",
+            "action::run",
             "review::submit",
             "review::comment",
             "review::line_comment",

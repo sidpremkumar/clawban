@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use clawban_domain::pr::action::ShellCommand;
 use clawban_domain::pr::ids::PrId;
-use clawban_engine::outbound::Answer;
+use clawban_engine::engine::Engine;
+use clawban_engine::outbound::{Answer, GitHubAct, GitHubDone, Outbound};
+use clawban_integrations::github::action;
 use clawban_integrations::github::review::{DraftComment, MergeMethod, Verdict, WorkflowRun};
 use rune::Tx;
 
@@ -74,6 +76,48 @@ impl Outward {
         }
     }
 
+    fn to_gate(&self, pr: &PrId) -> GitHubAct {
+        let pr = pr.clone();
+        match self.clone() {
+            Self::Comment(body) => GitHubAct::Comment { pr, body },
+            Self::LineComment { head_sha, comment } => GitHubAct::LineComment {
+                pr,
+                head_sha,
+                comment,
+            },
+            Self::Submit {
+                head_sha,
+                verdict,
+                summary,
+                comments,
+            } => GitHubAct::SubmitReview {
+                pr,
+                head_sha,
+                verdict,
+                summary,
+                comments,
+            },
+            Self::Reply { thread, body } => GitHubAct::Reply { pr, thread, body },
+            Self::Resolve { thread, resolved } => GitHubAct::SetResolved {
+                pr,
+                thread,
+                resolved,
+            },
+            Self::Merge { method, as_admin } => GitHubAct::Merge {
+                pr,
+                method,
+                as_admin,
+            },
+            Self::Ask(logins) => GitHubAct::RequestReviewers { pr, logins },
+            Self::TakeBack(who) => GitHubAct::RemoveReviewers {
+                pr,
+                logins: vec![who],
+            },
+            Self::Rerun(run) => GitHubAct::RerunFailed(run),
+            Self::Run { command, .. } => GitHubAct::RunAction { pr, command },
+        }
+    }
+
     /// What it says once it worked.
     fn done(&self) -> String {
         match self {
@@ -102,16 +146,14 @@ impl Outward {
 /// Why it wasn't done.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ActError {
-    /// The engine's gate has no act for it yet.
-    #[error("This isn't available yet in this build. Do it on GitHub instead.")]
-    NotYet,
+    #[error("Clawban's services aren't running, so nothing can be sent. Restart Clawban.")]
+    Closed,
+    /// GitHub or the gate said no.
     #[error("{0}")]
-    #[cfg_attr(not(test), expect(dead_code, reason = "comes with the gate's acts"))]
     Refused(String),
     /// A command of the user's ended badly. `output` is the end of what it printed.
-    #[error("exited with status {status}")]
-    #[cfg_attr(not(test), expect(dead_code, reason = "comes with the gate's acts"))]
-    Exited { status: i32, output: String },
+    #[error("{why}")]
+    Ended { why: String, output: String },
 }
 
 /// Does one of them. What comes back is what a command printed.
@@ -119,15 +161,35 @@ pub trait Hands: Send + Sync {
     fn act(&self, pr: &PrId, what: &Outward) -> Result<Answer<String>, ActError>;
 }
 
-/// The app's own, until the engine's gate knows these acts.
-pub struct Gate {
-    pub is_live: bool,
+/// The engine's gate, which writes each act down first and does it only in a live app.
+impl Hands for Outbound {
+    fn act(&self, pr: &PrId, what: &Outward) -> Result<Answer<String>, ActError> {
+        match self.change_github(&what.to_gate(pr)) {
+            Ok(Answer::DryRun) => Ok(Answer::DryRun),
+            Ok(Answer::Done(GitHubDone::Sent)) => Ok(Answer::Done(String::new())),
+            Ok(Answer::Done(GitHubDone::Ran(ended))) => heard(ended),
+            Err(why) => Err(ActError::Refused(why.to_string())),
+        }
+    }
 }
 
-impl Hands for Gate {
+fn heard(ended: action::Outcome) -> Result<Answer<String>, ActError> {
+    let output = ended.output;
+    match ended.failure {
+        None => Ok(Answer::Done(output)),
+        Some(why) => Err(ActError::Ended { why, output }),
+    }
+}
+
+/// While the services aren't there. Nothing would be sent without `--live` either way.
+struct Closed {
+    is_live: bool,
+}
+
+impl Hands for Closed {
     fn act(&self, _: &PrId, _: &Outward) -> Result<Answer<String>, ActError> {
         if self.is_live {
-            Err(ActError::NotYet)
+            Err(ActError::Closed)
         } else {
             Ok(Answer::DryRun)
         }
@@ -137,11 +199,15 @@ impl Hands for Gate {
 impl AppState {
     fn review_hands(&self) -> Arc<dyn Hands> {
         let own = self.reviews().and_then(|reviews| reviews.hands.clone());
-        own.unwrap_or_else(|| {
-            Arc::new(Gate {
+        if let Some(own) = own {
+            return own;
+        }
+        match self.engine().and_then(Engine::services) {
+            Some(desk) => Arc::new(desk.tools.out.clone()),
+            None => Arc::new(Closed {
                 is_live: self.is_live(),
-            })
-        })
+            }),
+        }
     }
 
     /// Does `what` to a pull request. `done` runs once it worked, before the pull request is read again.
@@ -208,7 +274,7 @@ impl AppState {
                         _ => "",
                     };
                     let (text, output) = match why {
-                        ActError::Exited { ref output, .. } => {
+                        ActError::Ended { ref output, .. } => {
                             (format!("{title} {why}"), output.clone())
                         }
                         why => (format!("{title} failed"), why.to_string()),
