@@ -1,6 +1,7 @@
 //! The hook agents in a Rex pane run on their events, to report their state to the app:
 //! `clawban-rex-hook --provider <claude|codex|agy> --state-dir <folder> < payload.json`.
-//! It has no folder of its own to fall back on: without an absolute `--state-dir` it writes nothing.
+//! Only the shipped app's copy has a folder of its own to fall back on: any other writes nothing without an absolute
+//! `--state-dir`.
 //!
 //! May import `clawban-rex-protocol` only. It runs on every agent event, so it must start and exit in a few
 //! milliseconds. It must never fail the agent that called it, so it always succeeds and says nothing about a problem;
@@ -9,8 +10,10 @@
 mod args;
 mod file;
 mod hook;
+mod shipped;
 
 use std::ffi::OsString;
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use args::Args;
@@ -18,7 +21,8 @@ use clawban_rex_protocol::{AGENT_VARIABLE, BLOCK_VARIABLE};
 
 fn main() {
     let home = std::env::home_dir().filter(|home| home.is_absolute());
-    let args = Args::parse(std::env::args_os().skip(1), home.as_deref());
+    let own = own_arguments(home.as_deref()).into_iter().flatten();
+    let args = Args::parse(own.chain(std::env::args_os().skip(1)), home.as_deref());
     hook::run(
         &args,
         pane(),
@@ -26,6 +30,11 @@ fn main() {
         std::io::stdout(),
         seconds_since_1970,
     );
+}
+
+fn own_arguments(home: Option<&Path>) -> Option<[OsString; 2]> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    shipped::arguments(&exe, home?)
 }
 
 /// What says which agent and Rex block this hook runs in, or `None` outside a pane Clawban manages.

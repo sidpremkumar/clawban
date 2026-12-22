@@ -1,6 +1,6 @@
 //! Labels for the pull requests agents open: which are still to be labelled, and which failed and go again.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use clawban_domain::ids::CardId;
 use clawban_domain::time::{Span, Timestamp};
@@ -57,6 +57,18 @@ impl Labelling {
                 self.0.insert(job.pull.clone(), failed)
             }
         };
+    }
+
+    /// The cards of those that failed or are being worked on.
+    pub fn cards(&self) -> impl Iterator<Item = CardId> {
+        self.0.values().map(|(card, _)| *card)
+    }
+
+    /// These cards are gone. One being worked on goes when that ends.
+    pub fn forget(&mut self, cards: &HashSet<CardId>) {
+        let is_over = |state: &State| *state != State::Working;
+        self.0
+            .retain(|_, (card, state)| !(cards.contains(card) && is_over(state)));
     }
 
     /// Those that failed long enough ago.

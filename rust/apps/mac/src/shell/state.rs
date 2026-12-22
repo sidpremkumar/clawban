@@ -51,6 +51,8 @@ pub enum Phase {
         /// Why the last import didn't work.
         refused: Option<String>,
     },
+    /// The Swift app's boards are here, and are being taken over as soon as there is somebody to do it.
+    TakingOver(Option<clawban_store::lock::LockedRoot>),
     Importing,
     Failed(StartupError),
     Ready(Box<Session>),
@@ -93,6 +95,8 @@ pub struct AppState {
 
     /// The window has the keyboard, so the user is looking at it.
     pub is_in_front: bool,
+    /// Some of the window can be seen. Changed by [`Self::show_window`], which tells what depends on it.
+    pub is_visible: bool,
     pub selected: Option<BoardId>,
     pub card: Option<CardId>,
     pub over: Over,
@@ -138,6 +142,7 @@ impl AppState {
             outside,
             build,
             is_in_front: false,
+            is_visible: true,
             selected: None,
             card: None,
             over: Over::default(),
@@ -175,6 +180,9 @@ impl AppState {
         };
         if let Some(why) = session.not_live.take() {
             self.dialog = Some(Dialog::NotLive(why));
+        }
+        if let Some(done) = &session.took_over {
+            self.dialog = Some(Dialog::TookOver(super::takeover::words(done)));
         }
         self.selected = session.engine.view().boards().first().map(|b| b.id);
         let shown = self.selected;
@@ -304,7 +312,7 @@ impl AppState {
     }
 
     /// Changes view state that nothing is lost with when it is refused.
-    pub(super) fn quietly(&self, command: impl Into<EngineCommand>) {
+    pub fn quietly(&self, command: impl Into<EngineCommand>) {
         if let Some(engine) = self.engine() {
             let _ = engine.apply(command);
         }
@@ -352,6 +360,7 @@ impl AppState {
         if self.card.is_some_and(|id| view.card(id).is_none()) {
             self.card = None;
         }
+        self.end_closed_card(tx);
         let board = self.selected;
         if self.over != Over::Nothing || self.landing.as_ref().map(|l| l.origin.board_id) != board {
             self.landing = None;
@@ -409,6 +418,14 @@ impl AppState {
         } else {
             Route::Board
         })
+    }
+
+    /// Puts the keyboard on the control a screen starts with, once it shows. When a link opens the screen under a sheet, the
+    /// sheet keeps the keyboard.
+    pub fn start_at(&self, key: impl Into<String>, tx: &mut Tx) {
+        if self.sheet.is_none() {
+            tx.focus_when_shown(key, false);
+        }
     }
 
     /// The panel at the board's edge, if one is open. A card covers the captain's.

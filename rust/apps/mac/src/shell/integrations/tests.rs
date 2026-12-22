@@ -49,6 +49,7 @@ fn whoever_connects_t3_the_services_are_asked_again() {
 fn is_offer_open(app: &AppState) -> bool {
     let about = About::Import {
         source: ImportSource::Rex,
+        board: app.selected,
         column: None,
     };
     app.sheet

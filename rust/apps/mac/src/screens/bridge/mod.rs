@@ -41,6 +41,7 @@ pub const SCREEN: Screen = Screen {
         app.settle_bridge();
         app.read_open_requests(tx);
     },
+    has_draft: |app| app.bridge().is_some_and(Bridge::has_draft),
     scenes: scenes::ALL,
     ..Screen::new(Route::Bridge, ("bridge", "The Bridge"), view)
 };
@@ -66,7 +67,9 @@ fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
         .on_mount(|app: &mut AppState, tx: &mut Tx| {
             app.settle_bridge();
             // The arrow keys work at once. Nothing stays beside the Bridge, so what has the keyboard now goes away.
-            app.focus_queue(tx);
+            if app.sheet.is_none() {
+                app.focus_queue(tx);
+            }
         })
         .on_key(|app: &mut AppState, ev: &KeyEvent, tx| {
             let is_submit = ev.key == Key::Enter && ev.mods.cmd;

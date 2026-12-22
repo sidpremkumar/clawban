@@ -1,14 +1,16 @@
 //! Notices when the main thread stops answering and writes down where it is stuck, so a freeze on someone else's Mac can be
-//! found out from their log. A thread of its own asks the main thread for a sign of life every half second.
+//! found out from their log. A thread of its own asks the main thread for a sign of life every half second
+//! while the window can be seen.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use clawban_domain::time::Clock;
 
 use super::logs::Entry;
+use crate::repeat::next_order;
 
 /// How often it asks, and what silence counts as a hang.
 #[derive(Clone, Debug)]
@@ -113,16 +115,8 @@ impl Reporter {
     }
 }
 
-/// Watches until it is dropped.
-pub struct Watchdog {
-    is_over: Arc<AtomicBool>,
-}
-
-impl Drop for Watchdog {
-    fn drop(&mut self) {
-        self.is_over.store(true, Ordering::Relaxed);
-    }
-}
+/// Watches until it is dropped. It is told whether the window can be seen.
+pub struct Watchdog(Sender<bool>);
 
 impl Watchdog {
     /// `build` says which build it is, and `log` is the file for its reports.
@@ -133,20 +127,35 @@ impl Watchdog {
         build: String,
         log: PathBuf,
     ) -> std::io::Result<Self> {
-        let is_over = Arc::new(AtomicBool::new(false));
-        let stop = Arc::clone(&is_over);
-        let every = pace.every;
-        let mut round = Round::new(watched, pace, Reporter { clock, build, log });
+        let (tell, told) = channel();
+        let round = Round::new(watched, pace, Reporter { clock, build, log });
         // A thread of its own: it sleeps for as long as the app runs, which would keep one of the pool's.
         std::thread::Builder::new()
             .name("clawban-watchdog".to_owned())
-            .spawn(move || {
-                while !stop.load(Ordering::Relaxed) {
-                    std::thread::sleep(every);
-                    round.go();
+            .spawn(move || watch(round, &told))?;
+        Ok(Self(tell))
+    }
+
+    /// Rests while the window can't be seen: nobody waits for it then.
+    pub fn show(&self, is_visible: bool) {
+        // The thread is only gone when the app is ending.
+        let _ = self.0.send(is_visible);
+    }
+}
+
+fn watch(mut round: Round, told: &Receiver<bool>) {
+    let mut is_visible = true;
+    loop {
+        match next_order(told, is_visible.then_some(round.every)) {
+            Ok(now) => {
+                if now && !is_visible {
+                    round.begin_again();
                 }
-            })?;
-        Ok(Self { is_over })
+                is_visible = now;
+            }
+            Err(RecvTimeoutError::Timeout) => round.go(),
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
     }
 }
 
@@ -169,6 +178,15 @@ impl Round {
             watch: Arc::new(Mutex::new(Watch::new(pace, now))),
             last: now,
         }
+    }
+
+    /// After a rest. That it heard nothing meanwhile is no hang.
+    fn begin_again(&mut self) {
+        self.last = self.reporter.clock.instant();
+        let mut known = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
+        known.start_over(self.last);
+        drop(known);
+        self.go();
     }
 
     fn go(&mut self) {
@@ -313,6 +331,38 @@ mod tests {
             lab.thread.get_to_it();
         }
         assert_eq!(lab.written(), []);
+    }
+
+    /// What it is told is all there before it starts, so no pause between two rounds comes in.
+    #[test]
+    fn a_window_that_cannot_be_seen_is_not_watched_and_asked_once_when_it_can() {
+        let asked = |told: &[bool]| {
+            let lab = Lab::new();
+            let (tell, hears) = channel();
+            told.iter().for_each(|now| tell.send(*now).unwrap());
+            drop(tell);
+            watch(lab.round, &hears);
+            lab.thread.0.lock().unwrap().len()
+        };
+        assert_eq!(asked(&[false, false]), 0);
+        assert_eq!(asked(&[false, true, true]), 1);
+    }
+
+    #[test]
+    fn an_hour_out_of_sight_is_no_hang() {
+        let mut lab = Lab::new();
+        lab.go();
+        lab.thread.get_to_it();
+        lab.clock.pass(Duration::from_secs(60 * 60));
+        lab.round.begin_again();
+        assert_eq!(lab.thread.0.lock().unwrap().len(), 1, "asked at once");
+        lab.thread.get_to_it();
+        lab.go();
+        assert_eq!(lab.written(), []);
+        for _ in 0..5 {
+            lab.go();
+        }
+        assert_eq!(lab.written().len(), 1, "and it watches again");
     }
 
     #[test]

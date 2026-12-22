@@ -87,6 +87,13 @@ pub fn watch(app: &mut AppState) {
     }
 }
 
+/// Whether the window can be seen, which is when the main thread is watched.
+pub fn show(app: &AppState, is_visible: bool) {
+    if let Some(dog) = app.screens.get::<Watchdog>() {
+        dog.show(is_visible);
+    }
+}
+
 /// Reads the log again.
 fn load(app: &mut AppState, tx: &mut Tx) {
     let page = form::kept::<Page>(app);
@@ -239,7 +246,7 @@ fn report(theme: &Theme, index: usize, entry: &Entry, is_open: bool, now: Timest
         .children(stack)
 }
 
-fn show(app: &mut AppState, hangs: Option<Result<Vec<Entry>, String>>, open: Option<usize>) {
+fn pose(app: &mut AppState, hangs: Option<Result<Vec<Entry>, String>>, open: Option<usize>) {
     app.over = Over::Diagnostics;
     // Reading, so that the page doesn't read the demo's own log in its place.
     app.screens.insert(Page {
@@ -275,16 +282,16 @@ fn sample(now: Timestamp) -> Vec<Entry> {
 
 const SCENES: &[super::Scene] = &[
     ("diagnostics/no-hangs", |app| {
-        show(app, Some(Ok(Vec::new())), None)
+        pose(app, Some(Ok(Vec::new())), None)
     }),
     ("diagnostics/hangs", |app| {
         let found = sample(app.now());
-        show(app, Some(Ok(found)), Some(1));
+        pose(app, Some(Ok(found)), Some(1));
     }),
-    ("diagnostics/reading", |app| show(app, None, None)),
+    ("diagnostics/reading", |app| pose(app, None, None)),
     ("diagnostics/unreadable", |app| {
         let why = "logs/hangs.log isn't a file Clawban can use".to_owned();
-        show(app, Some(Err(why)), None);
+        pose(app, Some(Err(why)), None);
     }),
 ];
 

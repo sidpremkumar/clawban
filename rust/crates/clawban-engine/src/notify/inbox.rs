@@ -131,6 +131,7 @@ impl Triage {
             self.check_board(&view, board, now, &mut letters, &mut again);
         }
         self.notify_user(now);
+        self.tidy();
         self.send(letters);
         for (board, items) in again {
             // It is tried again after the spacing.
@@ -309,9 +310,15 @@ impl Triage {
             let resolved = item.resolved_at.filter(|_| item.notified_at.is_some());
             resolved.is_some_and(|at| now.since(at) < TAKE_BACK_WITHIN)
         });
+        let answered: Vec<_> = answered.collect();
         let answered: Vec<_> = {
+            let recent: HashSet<_> = answered.iter().map(|item| &item.id).collect();
             let taken_back = &mut self.desk().taken_back;
-            let new = answered.filter(|item| taken_back.insert(item.id.clone()));
+            // An older one isn't asked about any more.
+            taken_back.retain(|id| recent.contains(id));
+            let new = answered
+                .iter()
+                .filter(|item| taken_back.insert(item.id.clone()));
             new.map(|item| notification_id(&item.id)).collect()
         };
         if !answered.is_empty() {
@@ -360,6 +367,35 @@ impl Triage {
         }
     }
 
+    /// Lets go of what is known of boards and items that are gone.
+    fn tidy(&self) {
+        // What is known now, and only then the boards: what is learned meanwhile may be of something newer than they are.
+        let (boards, withheld) = {
+            let desk = self.desk();
+            let boards = desk.boards.keys().chain(desk.owed.keys());
+            let boards: HashSet<_> = boards.copied().collect();
+            let withheld = desk.boards.iter().flat_map(|(board, note)| {
+                let items = note.withheld.iter();
+                items.map(|item| (*board, item.clone()))
+            });
+            (boards, withheld.collect::<Vec<_>>())
+        };
+        let view = self.tools.engine.view();
+        let mut desk = self.desk();
+        for board in boards.into_iter().filter(|id| view.board(*id).is_none()) {
+            desk.boards.remove(&board);
+            desk.owed.remove(&board);
+        }
+        for (id, item) in withheld {
+            let is_there = view
+                .board(id)
+                .is_some_and(|b| b.inbox.iter().any(|i| i.id == item));
+            if let Some(note) = desk.boards.get_mut(&id).filter(|_| !is_there) {
+                note.withheld.remove(&item);
+            }
+        }
+    }
+
     /// What a board's coordinators are still owed: messages that never arrived, and items the captain hasn't reviewed.
     pub fn owed(&self, board: BoardId) -> Vec<Obligation> {
         let dead = self.tools.mail.lock().outbox.dead_letters();
@@ -389,6 +425,17 @@ impl Triage {
     pub fn shows(&self, what: OnShow) {
         let on_show = self.tools.on_show.lock();
         *on_show.unwrap_or_else(PoisonError::into_inner) = what;
+    }
+}
+
+#[cfg(test)]
+impl Triage {
+    /// How many boards, boards that are owed something, items taken back and items withheld are known.
+    pub fn known(&self) -> [usize; 4] {
+        let desk = self.desk();
+        let withheld = desk.boards.values().map(|note| note.withheld.len());
+        let (boards, owed) = (desk.boards.len(), desk.owed.len());
+        [boards, owed, desk.taken_back.len(), withheld.sum()]
     }
 }
 

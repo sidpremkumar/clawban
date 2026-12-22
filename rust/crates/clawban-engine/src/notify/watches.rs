@@ -42,7 +42,7 @@ struct Message {
     due: Vec<Due>,
 }
 
-fn key(watch: &PrWatch) -> WatchKey {
+pub(super) fn key(watch: &PrWatch) -> WatchKey {
     (watch.thread_id.clone(), watch.url.clone())
 }
 

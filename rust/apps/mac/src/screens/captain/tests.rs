@@ -283,6 +283,37 @@ fn two_thousand_messages_open_without_a_hitch() {
     assert!(chat(&rig).rows().rows().len() <= super::window::INITIAL);
 }
 
+/// For the report: `cargo test --release -p clawban-mac long_chats -- --ignored --nocapture`.
+#[test]
+#[ignore = "measures time, which a busy machine spoils"]
+fn long_chats_keep_up_with_what_is_written() {
+    let ms = |start: std::time::Instant| (SystemClock.instant() - start).as_secs_f64() * 1000.0;
+    for count in [2_000, 20_000] {
+        let mut rig = scene("captain/chat");
+        let thread = shown(&rig);
+        let read = demo::long(count);
+        let start = SystemClock.instant();
+        rig.rt.update(|app, tx| app.hear_chat(&thread, read, tx));
+        rig.rt.frame(1.0 / 60.0);
+        println!("{count} items: {:.1} ms until they are on show", ms(start));
+        let last = i64::try_from(count).unwrap() * 2;
+        let mut words = String::new();
+        let mut took: Vec<_> = (0..200)
+            .map(|_| {
+                words.push_str("a few more words ");
+                let start = SystemClock.instant();
+                hear(&mut rig, vec![message(last, &words)]);
+                ms(start)
+            })
+            .collect();
+        took.sort_by(f64::total_cmp);
+        println!(
+            "  a message that grows, each time: p50 {:.2} ms, p99 {:.2} ms, most {:.2} ms",
+            took[100], took[198], took[199]
+        );
+    }
+}
+
 #[test]
 fn a_message_says_that_it_was_not_sent() {
     let mut rig = scene("captain/chat");

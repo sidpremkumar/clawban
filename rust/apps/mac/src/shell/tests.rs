@@ -7,9 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use clawban_domain::agent_runtime::{RuntimeKind, SettleRequest};
 use clawban_domain::board::link::DeepLink;
+use clawban_domain::board::review::ReviewPreset;
 use clawban_domain::card::agent::{AgentStatus, CardAgent};
 use clawban_domain::ids::{CardId, MissionId, ThreadId};
-use clawban_engine::command::{BoardCommand, PanelEdit, SettingsCommand, UiCommand};
+use clawban_engine::command::{BoardCommand, Made, PanelEdit, SettingsCommand, UiCommand};
 use clawban_engine::outbound::live::ShippedApp;
 use clawban_engine::ports::Openable;
 use clawban_store::lock::LockError;
@@ -26,6 +27,7 @@ use super::route::{About, ImportSource, Over, Route};
 use super::state::{AppState, Phase};
 use crate::platform::links;
 use crate::platform::menu::{Does, Entry, entries};
+use crate::screens::bridge::tests::{focus, settle, type_text};
 use crate::startup::{Found, ImportRefused, Place, Session, StartupError};
 use crate::testing::{Rig, app_at};
 
@@ -128,6 +130,105 @@ fn a_clicked_notification_lands_with_a_bar_that_says_why() {
     assert!(rig.app().landing.is_none());
 }
 
+#[test]
+fn an_open_session_sheet_keeps_its_draft_under_every_kind_of_link() {
+    let mut rig = Rig::new();
+    let trailhead = rig.board("Trailhead");
+    let chores = rig.board("Chores");
+    let view = rig.app().view().unwrap();
+    let card = view.cards_on(chores).next().unwrap().id;
+    let mission = view.missions_on(trailhead).first().unwrap().id;
+    let own = tempfile::tempdir().unwrap();
+    let report = own.path().join("report.txt");
+    std::fs::write(&report, "snow").unwrap();
+    let add = BoardCommand::AddReviewBoard(ReviewPreset::Mine);
+    let mut review = None;
+    rig.update(|app, tx| review = app.apply(add, tx).map(|outcome| outcome.made));
+    let Some(Made::Board(review)) = review else {
+        panic!("no board was made");
+    };
+    rig.run(Command::OpenBoard(trailhead));
+    rig.run(Command::ToggleBridge);
+    rig.run(Command::NewTask);
+    settle(&mut rig);
+    type_text(&mut rig, "Show the");
+    rig.update(|app, tx| app.attach_files(vec![report], tx));
+    let sheet = rig.app().sheet.clone();
+    let copy = rig.app().new_session().unwrap().files[0].path.clone();
+
+    let is_kept = |rig: &mut Rig, how: &str| {
+        // What left the window has let go of what it had by now.
+        settle(rig);
+        assert_eq!(rig.app().sheet, sheet, "{how}");
+        assert_eq!(rig.app().new_session().unwrap().files.len(), 1, "{how}");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "snow", "{how}");
+        assert_eq!(focus(rig), "composer", "{how}: typing goes on in the sheet");
+    };
+    // `clawban_open`, which every agent has.
+    rig.update(|app, tx| app.open_for_agent(DeepLink::Card(card), tx));
+    is_kept(&mut rig, "an agent's card");
+    assert_eq!(rig.app().selected, Some(chores));
+    assert_eq!(rig.app().card, Some(card));
+
+    let links = [
+        format!("board/{review}"),
+        format!("board/{trailhead}"),
+        format!("board/{trailhead}/mate"),
+        format!("board/{trailhead}/inbox"),
+        format!("mission/{mission}"),
+        format!("card/{card}"),
+        format!("card/{card}/chat"),
+    ];
+    for path in links {
+        let link = format!("clawban://{path}");
+        rig.update(|app, tx| crate::app::open_url(app, &link, tx));
+        is_kept(&mut rig, &link);
+    }
+
+    let tap = Tap {
+        title: "Captain has news".to_owned(),
+        link: Some(DeepLink::Captain(trailhead)),
+        card: None,
+    };
+    rig.update(|app, tx| app.land(&tap, tx));
+    is_kept(&mut rig, "a notification");
+    assert_eq!(rig.app().selected, Some(trailhead));
+    assert!(rig.app().landing.is_some());
+
+    type_text(&mut rig, " snow depth");
+    let new = rig.app().new_session().unwrap();
+    assert_eq!(new.draft.markdown(), "Show the snow depth");
+    assert_eq!(new.board, Some(trailhead), "the board it was opened for");
+}
+
+#[test]
+fn only_a_sheet_with_something_in_it_has_a_draft() {
+    let mut rig = Rig::new();
+    let has_draft = |rig: &Rig| rig.app().has_open_draft();
+    assert!(!has_draft(&rig));
+    for sheet in [
+        Command::NewTask,
+        Command::FindAgent(None),
+        Command::Settings(None),
+    ] {
+        let name = format!("{sheet:?}");
+        rig.run(sheet);
+        assert!(rig.app().sheet.is_some());
+        assert!(!has_draft(&rig), "{name}");
+        rig.update(|app, _| app.sheet = None);
+    }
+    rig.run(Command::NewTask);
+    let own = tempfile::tempdir().unwrap();
+    let report = own.path().join("report.txt");
+    std::fs::write(&report, "snow").unwrap();
+    rig.update(|app, tx| app.attach_files(vec![report], tx));
+    assert!(has_draft(&rig), "a file alone is a draft too");
+    rig.click("close-sheet");
+    assert!(!has_draft(&rig));
+    rig.run(Command::NewBoard);
+    assert!(has_draft(&rig), "a board's form is saved by its button");
+}
+
 // Menus
 
 fn listed(app: &AppState) -> Vec<(&'static str, String, Option<&'static str>)> {
@@ -200,6 +301,7 @@ fn menu_items_open_their_screens() {
     let chores = |rig: &Rig| About::Board(rig.board("Chores"));
     let import = |source| About::Import {
         source,
+        board: Rig::new().app().selected,
         column: None,
     };
     let sheets = [
@@ -264,8 +366,12 @@ fn a_session_is_imported_from_where_the_board_runs_its_agents() {
         rig.run(Command::OpenBoard(rig.board(board)));
         choose(&mut rig, "Import Agent Session…");
         let sheet = rig.app().sheet.clone().unwrap();
-        let column = None;
-        assert_eq!(sheet.about, About::Import { source, column }, "{board}");
+        let about = About::Import {
+            source,
+            board: Some(rig.board(board)),
+            column: None,
+        };
+        assert_eq!(sheet.about, about, "{board}");
         rig.click("close-sheet");
     }
 }

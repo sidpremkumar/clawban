@@ -1,7 +1,7 @@
 //! The conversations the app has open: one [`Chat`] for each thread, the thread that reads the one on show, and what the
 //! user does in it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -18,13 +18,14 @@ use clawban_integrations::t3::db::queue::Push;
 use clawban_integrations::t3::models::Provider;
 use clawban_integrations::t3::skills::Skill;
 use clawban_kit::chat::{ChatActions, ChatState, FormReply};
+use clawban_kit::markdown::Media;
 use clawban_kit::ui::{DryRunNotice, Toast, ToastTone};
 use rune::{ClipboardContent, FileDialogOptions, Tx};
 
 use super::chat::{Chat, Fate, Status, attachment};
 use super::note::{Note, note};
 use super::picker::ThreadPicker;
-use super::pictures::{Found, Pictures};
+use super::pictures::{Looked, Pictures};
 use super::pressure::Pressure;
 use super::pull_card::PullCard;
 use super::recovery::{Problem, notice};
@@ -121,8 +122,16 @@ impl Default for Chats {
             shown: None,
             open: Vec::new(),
             state: ChatState::default(),
-            actions: Rc::new(actions.on_media(AppState::open_chat_media)),
-            review_actions: Rc::new(review_actions.on_media(AppState::open_chat_media)),
+            actions: Rc::new(
+                actions
+                    .on_media(AppState::open_chat_media)
+                    .on_media_seen(AppState::see_chat_media),
+            ),
+            review_actions: Rc::new(
+                review_actions
+                    .on_media(AppState::open_chat_media)
+                    .on_media_seen(AppState::see_chat_media),
+            ),
             pictures: Pictures::default(),
             skills: None,
             providers: None,
@@ -140,6 +149,11 @@ impl Default for Chats {
 }
 
 impl Chats {
+    /// Whether a message waits in any of them, on show or not.
+    pub fn has_draft(&self) -> bool {
+        self.chats.values().any(Chat::can_send)
+    }
+
     pub fn get(&self, thread: &ThreadId) -> Option<&Chat> {
         self.chats.get(thread)
     }
@@ -193,6 +207,17 @@ impl Chats {
         }
     }
 
+    /// Whether the window can be seen: what reads the chats rests while it can't.
+    pub fn show(&self, is_visible: bool) {
+        for follower in self
+            .open
+            .iter()
+            .filter_map(|(_, follower)| follower.as_ref())
+        {
+            follower.show(is_visible);
+        }
+    }
+
     pub fn actions_in(&self, who: &Who) -> &ChatActions<AppState> {
         if who.is_review() {
             &self.review_actions
@@ -201,8 +226,8 @@ impl Chats {
         }
     }
 
-    pub fn hear_picture(&mut self, location: String, read: Result<Found, String>) {
-        self.pictures.hear(location, read);
+    pub fn hear_picture(&mut self, location: String, looked: Looked) {
+        self.pictures.hear(location, looked);
     }
 
     pub fn providers(&self) -> &[Provider] {
@@ -213,18 +238,22 @@ impl Chats {
         self.skills.as_ref().map_or(&[], |(_, skills)| skills)
     }
 
-    /// Lets go of the chats that weren't on show for the longest. One with something typed stays.
-    fn trim(&mut self, thread: &ThreadId) {
+    /// Lets go of the chats that weren't on show for the longest, and says which. One with something typed stays.
+    pub(super) fn trim(&mut self, thread: &ThreadId) -> Vec<ThreadId> {
+        let mut forgotten = Vec::new();
         self.recent.retain(|id| id != thread);
         self.recent.push(thread.clone());
         while self.recent.len() > KEPT {
             let gone = self.recent.iter().position(|id| self.on_show(id).is_none());
-            let Some(gone) = gone else { return };
+            let Some(gone) = gone else { break };
             let old = self.recent.remove(gone);
+            self.pictures.forget(&old);
             if self.chats.get(&old).is_some_and(|chat| !chat.can_send()) {
                 self.chats.remove(&old);
             }
+            forgotten.push(old);
         }
+        forgotten
     }
 }
 
@@ -243,6 +272,12 @@ fn surroundings(
 }
 
 impl AppState {
+    /// A picture or a video of a chat came on screen.
+    fn see_chat_media(&mut self, media: &Media, tx: &mut Tx) {
+        self.chats_mut().pictures.see(media);
+        tx.live_only();
+    }
+
     /// What GitHub said about the pull requests of the board on show.
     pub fn known_pulls(&self) -> &[PrDetails] {
         self.agents().map_or(&[], |agents| &agents.pulls)
@@ -259,13 +294,31 @@ impl AppState {
         self.screens.get_mut().expect("it was just put there")
     }
 
+    /// What was drawn in chats goes with them.
+    fn forget_pages(&mut self, chats: &[ThreadId]) {
+        if chats.is_empty() || self.canvases().is_none() {
+            return;
+        }
+        let view = self.view();
+        let boards = view.iter().flat_map(|view| &view.workspace().boards);
+        let items: HashSet<_> = boards
+            .flat_map(|board| &board.inbox)
+            .map(|item| item.id.clone())
+            .collect();
+        for chat in chats {
+            self.canvases_mut()
+                .forget_chat(chat, |item| items.contains(item));
+        }
+    }
+
     /// A chat came on show: reads it from now on.
     pub fn open_chat_of(&mut self, subject: Subject, tx: &mut Tx) {
         let thread = subject.thread().clone();
         let board = subject.board;
         let around = surroundings(self, board);
+        let forgotten = self.chats_mut().trim(&thread);
+        self.forget_pages(&forgotten);
         let chats = self.chats_mut();
-        chats.trim(&thread);
         let at = chats.open.iter().position(|(on, _)| on.thread() == &thread);
         let follower = at.and_then(|at| chats.open.remove(at).1);
         chats.open.push((subject.clone(), follower));
@@ -290,7 +343,7 @@ impl AppState {
         if let Some(handle) = self.handle.clone() {
             let pictures = &mut self.chats_mut().pictures;
             pictures.start(handle, super::source::home());
-            pictures.look_again();
+            pictures.look_again(&thread);
         }
         self.follow(subject.key, tx);
     }
@@ -306,6 +359,7 @@ impl AppState {
             return;
         };
         let lookups = self.lookups();
+        let is_visible = self.is_visible;
         let open = &mut self.chats_mut().open;
         let Some((_, follower)) = open.iter_mut().find(|(on, _)| on.key == key) else {
             return;
@@ -313,7 +367,10 @@ impl AppState {
         if follower.is_none() {
             let Some(lookups) = lookups else { return };
             match Follower::start(Arc::new(lookups), handle, Self::hear_chat) {
-                Ok(started) => *follower = Some(started),
+                Ok(started) => {
+                    started.show(is_visible);
+                    *follower = Some(started);
+                }
                 Err(why) => {
                     self.warn(format!("Can't start a thread: {why}"), tx);
                     return;

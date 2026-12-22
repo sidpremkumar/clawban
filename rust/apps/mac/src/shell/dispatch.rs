@@ -31,6 +31,7 @@ use crate::update::Updates;
 impl AppState {
     /// Does what the user asked, wherever they asked it.
     pub fn run(&mut self, command: Command, tx: &mut Tx) {
+        self.save_card_text(tx);
         self.act(command, tx);
         self.settle(tx);
     }
@@ -47,6 +48,7 @@ impl AppState {
                 self.open_sheet(Route::Settings, about);
             }
             Command::Diagnostics => self.over = Over::Diagnostics,
+            Command::ShowBackup => self.show_backup(tx),
             Command::GettingStarted => self.open_sheet(Route::Tour, About::Nothing),
             Command::Quit => tx.quit(),
             Command::Zoom(step) => self.zoom(step),
@@ -151,7 +153,12 @@ impl AppState {
     /// The card goes into `column`, or where it fits.
     pub fn import(&mut self, source: ImportSource, column: Option<ColumnId>, tx: &mut Tx) {
         let open = move |app: &mut Self, _: &mut Tx| {
-            app.open_sheet(Route::Import, About::Import { source, column });
+            let about = About::Import {
+                source,
+                board: app.selected,
+                column,
+            };
+            app.open_sheet(Route::Import, about);
         };
         self.with_boards(open, tx);
     }
@@ -394,7 +401,8 @@ impl AppState {
         self.open_on_mac(&to, tx);
     }
 
-    /// Opens what a link names; `false` when it is gone. Before there are boards, it waits for them.
+    /// Opens what a link names; `false` when it is gone. Before there are boards, it waits for them. An open sheet stays
+    /// open over it: an agent or a notification can open a link while the user is typing there.
     pub fn open_link(&mut self, link: DeepLink, tx: &mut Tx) -> bool {
         let Some(view) = self.view() else {
             self.pending = Some(link);
@@ -420,7 +428,6 @@ impl AppState {
             self.show_toast(toast.dedup("gone"), tx);
             return false;
         }
-        self.sheet = None;
         match link {
             DeepLink::Board(id) => {
                 self.over = Over::Nothing;
@@ -568,7 +575,7 @@ impl AppState {
             Dialog::CompleteBoard { board, reopen } => {
                 self.change(BoardCommand::SetCompleted(board, !reopen), tx);
             }
-            Dialog::NotLive(_) => {}
+            Dialog::NotLive(_) | Dialog::TookOver(_) => {}
         }
         self.settle(tx);
     }

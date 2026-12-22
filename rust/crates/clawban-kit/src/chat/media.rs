@@ -30,7 +30,9 @@ fn within<S>(cx: &ChatCx<'_, S>, most: (f32, f32)) -> (f32, f32) {
 pub(super) fn image_size<S>(cx: &ChatCx<'_, S>, media: &Media, most: (f32, f32)) -> (f32, f32) {
     let most = within(cx, most);
     match cx.lookup.media(media) {
-        MediaState::Ready { size, .. } => fitted(size, most),
+        MediaState::Ready { size, .. } | MediaState::Loading { size: Some(size) } => {
+            fitted(size, most)
+        }
         _ => (EMPTY.0.min(most.0), EMPTY.1.min(most.1)),
     }
 }
@@ -83,9 +85,10 @@ pub(super) fn media_view<S: 'static>(cx: &ChatCx<'_, S>, media: &Media, most: (f
                         .truncate(),
                 )
         }
-        MediaState::Loading => {
+        MediaState::Loading { .. } => {
             let (w, h) = image_size(cx, media, most);
-            el().size(w, h)
+            let face = el()
+                .size(w, h)
                 .shrink_by(0.0)
                 .center()
                 .role("img")
@@ -93,7 +96,8 @@ pub(super) fn media_view<S: 'static>(cx: &ChatCx<'_, S>, media: &Media, most: (f
                 .busy(true)
                 .radius(radius::MD)
                 .fill(p.card.color())
-                .child(spinner(p.text_dim.color(), 14.0, 1.5))
+                .child(spinner(p.text_dim.color(), 14.0, 1.5));
+            cx.sees_media(media, face)
         }
     }
 }
@@ -109,7 +113,7 @@ fn pressable<S: 'static>(cx: &ChatCx<'_, S>, media: &Media, size: (f32, f32)) ->
         .focusable(true)
         .press_on_return()
         .on_press(cx.opens_media(media.clone()));
-    cx.theme.ring(face)
+    cx.theme.ring(cx.sees_media(media, face))
 }
 
 fn picture<S: 'static>(cx: &ChatCx<'_, S>, media: &Media, pixels: &Pixels, size: (f32, f32)) -> El {
@@ -216,6 +220,14 @@ fn file_size(bytes: u64) -> String {
     }
 }
 
+/// The room a picture takes in the strip while it isn't here.
+fn waiting(state: &MediaState, most: (f32, f32)) -> (f32, f32) {
+    match state {
+        MediaState::Loading { size: Some(size) } => fitted(*size, most),
+        _ => (90.0, 70.0),
+    }
+}
+
 /// The pictures sent with a message, small, in a row.
 pub(super) fn image_strip<S: 'static>(
     cx: &ChatCx<'_, S>,
@@ -230,7 +242,7 @@ pub(super) fn image_strip<S: 'static>(
             MediaState::Ready { pixels, size } => {
                 picture(cx, &image.media, &pixels, fitted(size, most)).help(image.media.title())
             }
-            _ => pressable(cx, &image.media, (90.0, 70.0))
+            state => pressable(cx, &image.media, waiting(&state, most))
                 .label(image.media.title())
                 .help(image.media.title())
                 .child(outline(cx, radius::MD))

@@ -3,13 +3,16 @@
 use std::collections::HashMap;
 
 use clawban_domain::board::Board;
-use clawban_domain::bridge::{Item, ItemId, ItemKey, Step, by_board, resolved_selection, step};
+use clawban_domain::bridge::{
+    Item, ItemId, ItemKey, Step, WaitingAgent, by_board, resolved_selection, step,
+};
 use clawban_domain::ids::ThreadId;
 use clawban_kit::chat::ChatState;
 use rune::{TextEdit, Tx};
 
 use super::queue::row_key;
 use super::requests::Requests;
+use crate::shell::drafts::is_typed;
 use crate::shell::state::AppState;
 
 /// What the user has done to an item's form.
@@ -28,6 +31,15 @@ pub struct Bridge {
     answers: HashMap<ItemId, Answer>,
     pub requests: HashMap<ThreadId, Requests>,
     pub chat: ChatState,
+}
+
+impl Bridge {
+    /// Whether an answer is typed or picked that wasn't sent. The inbox and the missions have the same forms.
+    pub fn has_draft(&self) -> bool {
+        let mut answers = self.answers.values();
+        answers.any(|answer| is_typed(&answer.typed))
+            || self.requests.values().any(Requests::has_draft)
+    }
 }
 
 /// The items as they are listed: by how pressing they are, or one board at a time.
@@ -92,6 +104,12 @@ impl AppState {
         let Some(bridge) = self.bridge_mut() else {
             return;
         };
+        if !bridge.requests.is_empty() {
+            let cards = view.iter().flat_map(|view| view.cards_with_agents());
+            let asking: Vec<_> = cards.filter_map(WaitingAgent::of).collect();
+            let still_asks = |thread: &ThreadId| asking.iter().any(|a| a.thread_id == *thread);
+            bridge.requests.retain(|thread, _| still_asks(thread));
+        }
         bridge.picked = resolved_selection(bridge.picked.as_ref(), &bridge.order, &items);
         bridge.order = items.iter().map(Item::id).collect();
         let order = &bridge.order;

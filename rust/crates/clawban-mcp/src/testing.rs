@@ -29,6 +29,7 @@ use tempfile::TempDir;
 
 use crate::auth::{Bearer, PaneCaller};
 use crate::authz::Denial;
+use crate::profile::Kind;
 use crate::registry::{Call, Reply, Router};
 use crate::wiring::{Audit, Patience, Window, Wiring};
 
@@ -167,10 +168,29 @@ impl Rig {
         Self::on(demo::open, &Fakes::at(demo::NOW))
     }
 
+    /// As the shipped app has it, for a user whose home folder is `home`.
+    pub(crate) fn released(mut self, home: &Path) -> Self {
+        self.router = Router::new(self.engine.clone(), self.at_home(home), Kind::Release);
+        self
+    }
+
+    /// A dev build, for a user whose home folder is `home`.
+    pub(crate) fn developed(mut self, home: &Path) -> Self {
+        self.router = Router::new(self.engine.clone(), self.at_home(home), Kind::Dev);
+        self
+    }
+
+    fn at_home(&self, home: &Path) -> Wiring {
+        Wiring {
+            home: Some(home.to_owned()),
+            ..wiring(&self.log, &self.window, u32::MAX)
+        }
+    }
+
     /// Where nobody waits long for an answer that doesn't come.
     pub(crate) fn hurried(mut self) -> Self {
         let wiring = wiring(&self.log, &self.window, 3);
-        self.router = Router::new(self.engine.clone(), wiring);
+        self.router = Router::new(self.engine.clone(), wiring, Kind::Dev);
         self
     }
 
@@ -180,7 +200,7 @@ impl Rig {
         let (log, window) = (Arc::new(Log::default()), Arc::new(Opened::default()));
         let wiring = wiring(&log, &window, u32::MAX);
         Self {
-            router: Router::new(engine.clone(), wiring),
+            router: Router::new(engine.clone(), wiring, Kind::Dev),
             engine,
             log,
             window,

@@ -1,14 +1,16 @@
 //! `clawban_canvas_png`: a canvas, or one part of it, as a picture in a file and perhaps on a pull request.
 
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clawban_domain::board::Board;
 use clawban_domain::board::canvas::Canvas;
 use clawban_domain::board::canvas_data::CanvasBoardData;
 use clawban_domain::pr::PrDetails;
 use clawban_domain::pr::ids::PrId;
-use clawban_engine::for_mcp::{Day, GitHubAct, GitHubDone, Picture, Placement, private_files};
+use clawban_engine::for_mcp::{
+    DataRoot, Day, GitHubAct, GitHubDone, Picture, Placement, private_files,
+};
 use clawban_engine::outbound;
 use clawban_engine::ports::{CanvasPicture, CanvasTheme};
 use serde::{Deserialize, Serialize};
@@ -17,6 +19,7 @@ use super::canvases::canvas_on;
 use super::lookup::given;
 use super::refusal::Refusal;
 use super::{Answer, Ask, Tool, ToolError, reason};
+use crate::profile::Kind;
 
 const WIDTHS: RangeInclusive<u32> = 320..=2400;
 const WIDTH: u32 = 1100;
@@ -100,6 +103,16 @@ impl Ask<'_> {
         Ok(self.engine.root().path().join("renders").join(name))
     }
 
+    /// A dev build stays out of the shipped app's folder, however `file` leads there.
+    fn may_keep_at(&self, file: &Path) -> Result<(), Refusal> {
+        match self.build {
+            Kind::Dev => DataRoot::new(file)
+                .map(drop)
+                .map_err(|_| Refusal::PictureElsewhere),
+            Kind::Release => Ok(()),
+        }
+    }
+
     fn board_data(&self, board: &Board) -> String {
         let zone = &*self.engine.ports().zone;
         let cards = self.view.all_cards().on(board.id);
@@ -149,9 +162,12 @@ impl Tool for DrawCanvas {
         let pr = given(args.pr.as_deref()).map(|pr| PrId::parse(pr).ok_or(Refusal::PictureOnWhat));
         let pr = pr.transpose()?;
         let file = ask.picture_file(args.path.as_deref(), canvas)?;
+        ask.may_keep_at(&file)?;
 
         let drawn = ask.engine.ports().canvases.png(&picture);
         let drawn = drawn.map_err(|why| Refusal::CanvasNotDrawn(ask.quote(&reason(&why))))?;
+        // Drawing takes a while, in which a folder can have become a link.
+        ask.may_keep_at(&file)?;
         let written = if given(args.path.as_deref()).is_some() {
             private_files::write_in_shared_folder(&file, &drawn.png)
         } else {

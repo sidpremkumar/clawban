@@ -140,7 +140,7 @@ fn import(app: &mut AppState, pane: Pane, tx: &mut Tx) {
         return;
     }
     // A sheet that isn't about a board on show uses "Rex Sessions".
-    let board = app.selected.filter(|_| !panes(app).onboarding);
+    let board = super::board(app).filter(|_| !panes(app).onboarding);
     let ticket = panes(app).ticket;
     enable(app, tx);
     let session = RexSession {

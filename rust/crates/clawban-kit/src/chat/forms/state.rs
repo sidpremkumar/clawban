@@ -137,6 +137,12 @@ impl RequestForm {
         self
     }
 
+    /// Whether something is typed or picked in it.
+    pub fn has_draft(&self) -> bool {
+        self.fields.iter().any(|edit| !edit.text.trim().is_empty())
+            || self.picked.iter().any(|picked| !picked.is_empty())
+    }
+
     fn typed(&self, field: usize) -> &str {
         self.fields.get(field).map_or("", |edit| edit.text.trim())
     }

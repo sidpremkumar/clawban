@@ -561,6 +561,29 @@ fn a_typed_reply_is_kept_while_its_item_is_open_and_forgotten_once_it_is_not() {
     assert_eq!(typed(&rig), None);
 }
 
+#[test]
+fn an_agents_open_form_goes_once_it_asks_nothing_any_more() {
+    let mut rig = Rig::new();
+    let view = rig.app().view().unwrap();
+    let cards = view.cards_with_agents();
+    let waiting: Vec<_> = cards
+        .filter_map(clawban_domain::bridge::WaitingAgent::of)
+        .collect();
+    let (thread, card) = (waiting[0].thread_id.clone(), waiting[0].card_id);
+    drop(view);
+    rig.update(|app, tx| {
+        app.toggle_requests(&thread, tx);
+        app.settle_bridge();
+    });
+    let is_open = |rig: &Rig| rig.app().bridge().unwrap().requests.contains_key(&thread);
+    assert!(is_open(&rig));
+    rig.update(|app, tx| {
+        app.apply(clawban_engine::command::CardCommand::Delete(card), tx);
+        app.settle_bridge();
+    });
+    assert!(!is_open(&rig));
+}
+
 /// What comes of sending the captain a message once the services were stopped.
 fn sent_after_the_stop(place: impl FnOnce(&mut Place)) -> Sent<()> {
     let mut rig = outside::rig();

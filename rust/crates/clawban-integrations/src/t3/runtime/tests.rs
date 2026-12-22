@@ -108,6 +108,18 @@ fn the_cli_is_asked_only_every_five_minutes() {
     assert_eq!(t3.runtime.read_counts(), counts);
 }
 
+#[test]
+fn a_thread_nobody_reads_any_more_is_forgotten() {
+    let t3 = setup(home("completed").paths(), |_| shows("completed", "Done."));
+    let known = |thread| {
+        t3.runtime.snapshot(&id(thread)).unwrap();
+        t3.runtime.reads().threads.len()
+    };
+    assert_eq!((known("t"), known("another")), (1, 2));
+    t3.clock.advance(CROSS_CHECK_EVERY);
+    assert_eq!(known("another"), 1);
+}
+
 /// The database has no messages, so the end of a run has to come from the CLI: Clawban quotes what the agent said last.
 #[test]
 fn the_cli_is_asked_when_the_status_changes() {

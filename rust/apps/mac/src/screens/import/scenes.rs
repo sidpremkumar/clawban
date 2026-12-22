@@ -88,6 +88,7 @@ pub const ALL: &[Scene] = &[
 fn fill(app: &mut AppState, source: ImportSource, fill: impl FnOnce(&mut ImportState)) {
     let about = About::Import {
         source,
+        board: app.selected,
         column: None,
     };
     let route = Route::Import;

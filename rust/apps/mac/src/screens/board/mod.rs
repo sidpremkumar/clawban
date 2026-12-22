@@ -21,6 +21,8 @@ mod next;
 pub mod prs;
 mod refs;
 pub mod scenes;
+#[cfg(test)]
+mod speed_tests;
 mod state;
 mod sync;
 #[cfg(test)]

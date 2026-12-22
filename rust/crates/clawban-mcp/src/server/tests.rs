@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::auth::{PaneCaller, PaneKeys};
+use crate::profile::Kind;
 use crate::testing::{Rig, in_rex, token};
 use crate::wiring::Wiring;
 
@@ -47,7 +48,7 @@ fn live(connections: usize) -> Live {
         ..Limits::default()
     };
     let clock = Arc::new(FakeClock::at(demo::NOW));
-    let router = Router::new(rig.engine.clone(), wiring);
+    let router = Router::new(rig.engine.clone(), wiring, Kind::Dev);
     let profile = profile.on_port(0).unwrap();
     let server = Server::start(router, profile, limits, clock.clone()).unwrap();
     assert!(server.trouble().is_none());
@@ -318,7 +319,7 @@ fn every_launch_has_a_token_of_its_own() {
     let live = live(64);
     let old = live.token();
     let profile = live.server.shared.profile.clone();
-    let router = Router::new(live.rig.engine.clone(), Wiring::default());
+    let router = Router::new(live.rig.engine.clone(), Wiring::default(), Kind::Dev);
     live.server.stop();
     let next = Server::start(router, profile, Limits::default(), live.clock).unwrap();
     let file = std::fs::read(next.shared.profile.config_file()).unwrap();

@@ -41,7 +41,9 @@ fn tickets(app: &mut AppState) -> &mut Tickets {
 
 pub fn load(app: &mut AppState, tx: &mut Tx) {
     let view = app.view();
-    let board = view.as_ref().and_then(|view| app.board(view));
+    let board = view
+        .as_ref()
+        .and_then(|view| view.board(super::board(app)?));
     let due = board.and_then(|board| board.due_today.clone());
     let day = due.as_ref().and_then(|due| due.day.parse::<Day>().ok());
     let (Some(due), Some(day)) = (due, day) else {
@@ -62,7 +64,7 @@ pub fn load(app: &mut AppState, tx: &mut Tx) {
                 let view = app.view();
                 let board = view
                     .as_ref()
-                    .and_then(|view| Some((app.board(view)?, view)));
+                    .and_then(|view| Some((view.board(super::board(app)?)?, view)));
                 board.map_or(Vec::new(), |(board, view)| {
                     let cards: Vec<_> = view.cards_on(board.id).cloned().collect();
                     missing(board, &cards, issues)
@@ -89,7 +91,9 @@ impl Tickets {
 }
 
 fn add(app: &mut AppState, tx: &mut Tx) {
-    let Some(board) = app.selected else { return };
+    let Some(board) = super::board(app) else {
+        return;
+    };
     let tickets = tickets(app);
     let Found::Missing(found) = &tickets.found else {
         return;

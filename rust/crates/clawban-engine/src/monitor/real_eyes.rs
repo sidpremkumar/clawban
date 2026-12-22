@@ -51,9 +51,25 @@ pub struct RealEyesParts {
     pub clock: Arc<dyn Clock>,
 }
 
+/// The repo of each folder, for a while.
+#[derive(Default)]
+struct Repos(HashMap<String, (Option<RepoId>, Timestamp)>);
+
+impl Repos {
+    fn of(&self, folder: &str, now: Timestamp) -> Option<&Option<RepoId>> {
+        let (repo, at) = self.0.get(folder)?;
+        (now.since(*at) < REMEMBER_REPO).then_some(repo)
+    }
+
+    fn keep(&mut self, folder: &str, repo: Option<RepoId>, now: Timestamp) {
+        self.0.retain(|_, (_, at)| now.since(*at) < REMEMBER_REPO);
+        self.0.insert(folder.to_owned(), (repo, now));
+    }
+}
+
 pub struct RealEyes {
     parts: RealEyesParts,
-    repos: Mutex<HashMap<String, (Option<RepoId>, Timestamp)>>,
+    repos: Mutex<Repos>,
     /// T3's database as it was the last time anybody asked for news.
     stamp: Mutex<Option<ChangeStamp>>,
 }
@@ -83,14 +99,12 @@ impl RealEyes {
     fn repo(&self, folder: &str) -> Option<RepoId> {
         let now = Timestamp::from(self.parts.clock.now());
         let repos = || self.repos.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((repo, at)) = repos().get(folder)
-            && now.since(*at) < REMEMBER_REPO
-        {
+        if let Some(repo) = repos().of(folder, now) {
             return repo.clone();
         }
         let origin = Git::new(&*self.parts.runner, folder).origin_url();
         let repo = origin.ok().and_then(|url| RepoId::from_remote(&url));
-        repos().insert(folder.to_owned(), (repo.clone(), now));
+        repos().keep(folder, repo.clone(), now);
         repo
     }
 }
@@ -239,5 +253,22 @@ impl Eyes for RealEyes {
         };
         // One that couldn't be asked is asked again soon.
         discover(&self.parts.github, &repo, branches).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folders_repo_is_known_for_a_while_and_then_goes() {
+        let start = Timestamp::from_unix(0);
+        let mut repos = Repos::default();
+        repos.keep("/old", None, start);
+        assert!(repos.of("/old", start).is_some());
+        let later = start + REMEMBER_REPO;
+        assert!(repos.of("/old", later).is_none());
+        repos.keep("/new", None, later);
+        assert_eq!(repos.0.into_keys().collect::<Vec<_>>(), ["/new"]);
     }
 }

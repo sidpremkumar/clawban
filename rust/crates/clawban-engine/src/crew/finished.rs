@@ -1,7 +1,7 @@
 //! Lets the mates of finished missions go.
 
 use std::collections::HashSet;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use clawban_domain::ids::ThreadId;
 use clawban_domain::mission::MissionEvent;
@@ -31,6 +31,7 @@ impl Farewell {
     pub fn check(&self) {
         let engine = &self.tools.engine;
         let (view, now) = (engine.view(), engine.now());
+        let mut ready = HashSet::new();
         for board in &view.workspace().boards {
             for mission in view.missions_on(board.id) {
                 let mate = mission.mate.as_ref();
@@ -38,11 +39,12 @@ impl Farewell {
                     continue;
                 };
                 let thread = &mate.thread;
+                ready.insert(&thread.thread_id);
                 let has_mail = || {
                     let mail = self.tools.mail.lock();
                     mail.outbox.has_live(&thread.thread_id)
                 };
-                if self.is_withheld(&thread.thread_id)
+                if self.withheld().contains(&thread.thread_id)
                     || has_mail()
                     || self.tools.obstacle(thread).is_some()
                 {
@@ -61,20 +63,22 @@ impl Farewell {
                         });
                     }
                     Ok(Answer::DryRun) => {
-                        let mut withheld = self.withheld.lock();
-                        let withheld = withheld.as_mut().unwrap_or_else(|e| e.get_mut());
-                        withheld.insert(thread.thread_id.clone());
+                        self.withheld().insert(thread.thread_id.clone());
                     }
                     Err(_) => {}
                 }
             }
         }
+        self.withheld().retain(|thread| ready.contains(thread));
     }
 
-    fn is_withheld(&self, thread: &ThreadId) -> bool {
-        let withheld = self.withheld.lock();
-        withheld
-            .unwrap_or_else(PoisonError::into_inner)
-            .contains(thread)
+    fn withheld(&self) -> MutexGuard<'_, HashSet<ThreadId>> {
+        self.withheld.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// How many a dry run holds.
+    #[cfg(test)]
+    pub fn held(&self) -> usize {
+        self.withheld().len()
     }
 }

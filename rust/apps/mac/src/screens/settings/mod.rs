@@ -51,6 +51,7 @@ pub const SCREEN: Screen = Screen {
     scenes: scenes::ALL,
     poll,
     size: (760.0, 620.0),
+    has_draft: |app| app.screens.get::<Window>().is_some_and(Window::has_draft),
     on_change: |app, change, tx| {
         // What macOS draws follows T3 Code too.
         if *change == Change::ThemeChanged {
@@ -110,6 +111,13 @@ impl Window {
     /// Whether the window is still the one that asked.
     fn is_current(&self, asked: u64) -> bool {
         self.of.is_some() && asked > self.opened_at
+    }
+
+    /// The rest is saved as it is typed. These wait for their button.
+    fn has_draft(&self) -> bool {
+        let typed = [&self.linear.key, &self.grafana.token, &self.rex.new_arg];
+        let is_typed = typed.iter().any(|field| !field.text.trim().is_empty());
+        self.of.is_some() && (is_typed || self.reviews.has_draft())
     }
 
     fn is_lit(&self, section: Section) -> bool {
@@ -209,6 +217,16 @@ fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
                 self::state(app).of = None;
             }
         })
+}
+
+impl AppState {
+    /// Saves what was just typed in an open Settings window.
+    pub fn save_settings_text(&mut self, tx: &mut Tx) {
+        let window = self.screens.get::<Window>();
+        if window.is_some_and(|window| window.of.is_some()) {
+            texts::save(self, tx);
+        }
+    }
 }
 
 fn is_open_for(app: &AppState, about: &About) -> bool {

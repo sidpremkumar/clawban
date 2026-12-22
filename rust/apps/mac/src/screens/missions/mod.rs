@@ -49,6 +49,7 @@ pub const SCREEN: Screen = Screen {
         claw.arm(tx);
         is_changed
     },
+    has_draft: |app| app.missions().is_some_and(Missions::has_draft),
     draws_own_bar: true,
     scenes: scenes::ALL,
     ..Screen::new(Route::Missions, ("missions", "Missions"), captain::view)

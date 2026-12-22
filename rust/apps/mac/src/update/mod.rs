@@ -44,6 +44,15 @@ pub fn supervisor_options() -> SupervisorOptions {
     }
 }
 
+/// An install that was asked for.
+struct Install {
+    ticket: Ticket,
+    /// Nobody pressed anything: the Mac was idle.
+    is_automatic: bool,
+    /// The user has work open, so it is tried again later.
+    is_put_off: bool,
+}
+
 /// The updater as the window sees it.
 pub struct Updates {
     settings: Settings,
@@ -52,7 +61,7 @@ pub struct Updates {
     is_automatic: bool,
     /// Whether a ready update installs when the Mac is idle or the app quits.
     installs_by_itself: bool,
-    install: Option<Ticket>,
+    install: Option<Install>,
     /// Why the last install didn't happen. Cleared by the next request.
     refused: Option<String>,
     version: String,
@@ -149,9 +158,19 @@ impl Updates {
         self.service.set_install_on_quit(on);
     }
 
-    /// Installs a waiting update if nobody is at the Mac.
-    pub fn look_if_idle(&mut self) {
-        waiting::look(self, rune::system_idle_time());
+    /// Installs a waiting update if nobody is at the Mac, and nothing would be lost that they left open.
+    pub fn look_if_idle(&mut self, has_draft: bool) {
+        waiting::look(self, rune::system_idle_time(), has_draft);
+    }
+
+    /// Whether the app may end for the update being installed. What the user left open puts off an install that nobody
+    /// asked for: someone may have come back since it began.
+    pub fn may_restart(&mut self, has_draft: bool) -> bool {
+        let Some(install) = &mut self.install else {
+            return true;
+        };
+        install.is_put_off = waiting::is_put_off(install.is_automatic, has_draft);
+        !install.is_put_off
     }
 
     pub fn line(&self) -> String {
@@ -168,8 +187,16 @@ impl Updates {
 
     /// Restarts into a ready update, once every window has agreed to quit.
     pub fn install(&mut self) {
+        self.start_install(false);
+    }
+
+    fn start_install(&mut self, is_automatic: bool) {
         self.refused = None;
-        self.install = Some(self.service.install());
+        self.install = Some(Install {
+            ticket: self.service.install(),
+            is_automatic,
+            is_put_off: false,
+        });
     }
 
     pub fn switch(&mut self, track: Track) {
@@ -186,13 +213,15 @@ impl Updates {
     /// Takes in what the worker did. Call it when the waker fires.
     pub fn poll(&mut self, tx: &mut Tx) {
         self.service.poll();
-        if let Some(ticket) = self.install
-            && let Some(answer) = self.service.take_answer(ticket)
+        if let Some(install) = &self.install
+            && let Some(answer) = self.service.take_answer(install.ticket)
         {
+            let is_put_off = install.is_put_off;
             self.install = None;
             if let Answer::Installed(Err(why)) = answer {
                 tx.cancel_quit();
-                self.refused = Some(why);
+                // One that was put off waits on, like before it began.
+                self.refused = (!is_put_off).then_some(why);
             }
         }
         if let Some(why) = self.service.take_apply_error() {
@@ -236,7 +265,7 @@ impl waiting::Waiting for Updates {
     }
 
     fn install(&mut self) {
-        Self::install(self);
+        self.start_install(true);
     }
 }
 

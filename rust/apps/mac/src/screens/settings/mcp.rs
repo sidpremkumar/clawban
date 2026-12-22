@@ -46,12 +46,12 @@ pub(super) fn load(app: &mut AppState, tx: &mut Tx) {
         return;
     };
     let is_demo = matches!(Outside::of(app), Outside::Demo);
+    let profile = app.place.profile;
     let work = move || {
         let bridge = if is_demo {
             DEMO_BRIDGE.to_owned()
         } else {
-            let app = std::env::current_exe().unwrap_or_default();
-            let bridge = app.with_file_name("clawban-mcp-bridge");
+            let bridge = profile.bridge().unwrap_or_default();
             bridge.to_string_lossy().into_owned()
         };
         let status = |cli| {

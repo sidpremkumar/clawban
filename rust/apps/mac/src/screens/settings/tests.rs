@@ -319,6 +319,17 @@ fn what_is_typed_is_saved_after_a_pause_and_when_the_window_closes() {
 }
 
 #[test]
+fn what_was_just_typed_is_saved_by_quitting() {
+    let mut rig = Rig::new();
+    show_category(&mut rig, Category::Captain);
+    rig.update(|_, tx| tx.focus("captain-instructions", false));
+    type_in(&mut rig, "Be brief.");
+    assert_eq!(settings(&rig).captain.instructions, "");
+    rig.rt.update(crate::app::quit);
+    assert_eq!(settings(&rig).captain.instructions, "Be brief.");
+}
+
+#[test]
 fn switches_and_steps_change_the_settings_at_once() {
     let mut rig = Rig::new();
     show_category(&mut rig, Category::Captain);
@@ -564,7 +575,9 @@ fn neither_opening_nor_a_new_theme_blocks_the_window() {
     const BUDGET: Duration = Duration::from_secs(2);
     let mut late = Vec::new();
     for _ in 0..3 {
-        let slow: Vec<_> = (open_and_recolour().into_iter())
+        let took = open_and_recolour();
+        println!("{took:.1?}");
+        let slow: Vec<_> = (took.into_iter())
             .filter(|(_, took)| *took >= BUDGET)
             .collect();
         if slow.is_empty() {

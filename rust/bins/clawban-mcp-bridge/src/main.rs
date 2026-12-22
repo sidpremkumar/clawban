@@ -5,13 +5,15 @@
 
 mod app;
 mod config;
+mod launch;
 mod rpc;
 
 use std::io::{self, BufRead as _, Write as _};
 use std::process::ExitCode;
 
-use app::{App, AskTheUser, RealPause};
+use app::{App, AskTheUser, Launcher, RealPause};
 use config::{Build, Env, Finder};
+use launch::{Installed, MacOpen, OpenInstalled};
 use rpc::Bridge;
 
 /// Everything the bridge takes from its environment.
@@ -54,7 +56,16 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let env = environment();
-    let finder = match Finder::new(Build::Dev, &env) {
+    let exe = std::env::current_exe().and_then(|exe| exe.canonicalize());
+    let installed = exe.ok().and_then(|exe| Installed::around(&exe));
+    let (build, launcher): (_, Box<dyn Launcher>) = match installed {
+        Some(installed) => {
+            let with = MacOpen;
+            (Build::Release, Box::new(OpenInstalled { installed, with }))
+        }
+        None => (Build::Dev, Box::new(AskTheUser)),
+    };
+    let finder = match Finder::new(build, &env) {
         Ok(finder) => finder,
         Err(why) => {
             eprintln!("clawban-mcp: {why}");
@@ -62,7 +73,7 @@ fn main() -> ExitCode {
         }
     };
     let mut bridge = Bridge {
-        app: App::new(finder, &AskTheUser, &RealPause),
+        app: App::new(finder, launcher.as_ref(), &RealPause),
         context: rpc::context(&env),
     };
     match serve(&mut bridge) {

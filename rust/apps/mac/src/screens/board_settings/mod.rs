@@ -34,6 +34,8 @@ use crate::shell::state::AppState;
 pub const SCREEN: Screen = Screen {
     scenes: scenes::ALL,
     size: (580.0, 640.0),
+    // Nothing in the form is saved before its button is pressed, and it is all lost with the sheet.
+    has_draft: |_| true,
     ..Screen::new(
         Route::BoardSettings,
         ("board_settings", "Board settings"),
