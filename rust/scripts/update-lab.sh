@@ -12,6 +12,8 @@
 #      lower than one already seen are each refused, with the installed app left as it was
 #   4. the handover: a Swift app with the shipping UpdateController.swift and Sparkle updates into the Rune app, which
 #      keeps its track and then updates itself
+# After each of them the made-up boards in the lab's own data folder are still there and open in the running app.
+# The lab's Swift app has no boards: how the real one's are taken over is tested in clawban-store (`takeover`).
 #
 # With APPLE_SIGN_IDENTITY set, every build is signed with it and checked by the policy that ships: an Apple Development
 # certificate of that team. Without it the builds are self-signed. macOS won't start a self-signed app that names a team,
@@ -28,6 +30,7 @@ LAB=$PWD/target/update-lab
 APP=$LAB/Applications/Clawban.app
 WWW=$LAB/www
 LOG=$LAB/status.log
+DATA=$LAB/data
 SWIFT=0.1.900 OLD=0.1.1001 NEW=0.1.1002 BAD=0.1.1003
 TEAM=LABTEAMAAA OTHER_TEAM=LABTEAMBBB
 APPLE=${APPLE_SIGN_IDENTITY:-}
@@ -37,7 +40,7 @@ LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchSe
 say() { printf '%s  %s\n' "$(date +%H:%M:%S)" "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-unset CLAWBAN_SHIPPED
+unset CLAWBAN_SHIPPED CLAWBAN_HOME
 read -r ID SCHEME <<<"$(scripts/bundle-mac.sh --identity)"
 case "$ID" in
   com.sidpremkumar.clawban) die "the build has the real bundle id $ID; the lab would touch the installed Clawban" ;;
@@ -83,6 +86,7 @@ rm -rf "$HOME/Library/Caches/$ID"
 # --- Throwaway identities -------------------------------------------------------------------------------------------
 . scripts/lab-signing.sh
 lab_signing_setup "$LAB/signing" $TEAM $OTHER_TEAM
+. scripts/lab-data.sh
 
 SIGNER=$(scripts/bundle-mac.sh --tool rune-update-sign)
 PUBLIC_KEY=$("$SIGNER" keygen --out "$LAB/feed.key" | grep -Eo '[A-Za-z0-9+/]{43}=' | head -1)
@@ -120,6 +124,7 @@ make_build() { # <version> <build number> <signer> <archive> [requirement]: the 
   plutil -replace CFBundleShortVersionString -string "$1" "$app/Contents/Info.plist"
   plutil -replace CFBundleVersion -string "$2" "$app/Contents/Info.plist"
   [ -z "${5:-}" ] || plutil -replace ClawbanUpdateRequirement -string "$5" "$app/Contents/Info.plist"
+  lab_data_use "$DATA" "$app"
   for helper in clawban-mcp clawban-mcp-bridge clawban-rex-hook; do seal "$3" "$app/Contents/MacOS/$helper" --identifier "$ID.$helper"; done
   seal "$3" "$app"
   codesign --verify --deep --strict "$app"
@@ -209,18 +214,21 @@ check_app() { # <version>
   [ "$(installed)" = "$1" ] || die "installed version is $(installed), not $1"
   codesign --verify --deep --strict "$APP" || die "the installed app's signature is broken"
   [ "$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")" = "$ID" ] || die "bundle id changed"
+  # Unquoted: the updater's own process can run beside the app.
+  lab_data_check "$DATA" $(pids) || die "the lab's boards did not survive"
 }
 
 say "1. Beta: $OLD to $NEW"
 cp -cR "$LAB/stage/old/Clawban.app" "$APP"
+lab_data_seed "$DATA"
 publish stable $OLD 1 old
 publish beta $NEW 10 new
 defaults write "$ID" ClawbanBetaUpdates -bool YES
 launch
 expect "^$OLD beta Update ready: $NEW"
 shot update-ready
-stop_app
 check_app $OLD
+stop_app
 launch --lab-install
 expect "^$NEW beta Up to date"
 check_app $NEW
@@ -232,20 +240,20 @@ launch --lab-track stable --lab-install
 expect "^$NEW stable Up to date"
 shot left-beta
 sleep 1
-stop_app
 check_app $NEW
+stop_app
 [ "$(defaults read "$ID" ClawbanBetaUpdates)" = 0 ] || die "the track was not saved"
 say "- opened again"
 launch --lab-install
 expect "^$NEW stable Up to date"
-stop_app
 check_app $NEW
+stop_app
 say "- the full release passes it: $BAD"
 publish stable $BAD 2 good
 launch --lab-install
 expect "^$BAD stable Up to date"
-stop_app
 check_app $BAD
+stop_app
 say "- $BAD is withdrawn: $OLD again, with a higher sequence"
 publish stable $OLD 3 old
 launch --lab-install
@@ -262,8 +270,8 @@ refuses() { # <what>: the beta feed now offers something bad
   launch --lab-install
   expect "^$OLD beta Update refused"
   sleep 1
-  stop_app
   check_app $OLD
+  stop_app
   [ "$(fingerprint)" = "$before" ] || die "the installed app changed"
 }
 publish beta $BAD 11 good
@@ -310,6 +318,7 @@ say "4. Handover: Swift $SWIFT with Sparkle to Rune $OLD"
 defaults delete "$ID"
 rm -rf "$APP" "$HOME/Library/Caches/$ID"
 cp -cR "$LAB/stage/swift/Clawban.app" "$APP"
+lab_data_seed "$DATA"
 defaults write "$ID" ClawbanBetaUpdates -bool YES
 publish beta $OLD 20 old
 echo "<ul><li>Lab</li></ul>" >"$LAB/notes.html"
@@ -329,7 +338,7 @@ wait_for_rune() {
 wait_for_rune
 sleep 1
 check_app $OLD
-say "  Sparkle installed and opened the Rune app $(installed)"
+say "  Sparkle installed and opened the Rune app $(installed), which has the lab's boards open"
 shot handover
 stop_app
 say "- which is still on beta, and updates itself to $NEW"
@@ -337,3 +346,5 @@ publish beta $NEW 21 new
 launch --lab-install
 expect "^$NEW beta Up to date"
 check_app $NEW
+say "  the lab's boards are unchanged and open in $NEW"
+shot handover-updated

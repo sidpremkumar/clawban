@@ -32,7 +32,7 @@ if [ "${CLAWBAN_RUNE_RELEASE:-}" = 1 ]; then
   # Only rust/ is in the app, without its docs, tests, dev app and iPhone app.
   APP='^rust/'
   NOT_APP='^rust/(docs|goldens|apps/ios|apps/workbench)/|/tests/|(/|_)tests\.rs$|\.md$|^rust/clippy\.toml$'
-  NOT_APP+='|^rust/scripts/(check|check-layout|gen-test-map|update-lab|lab-signing|sparkle|build-ios-xcframework)\.sh$'
+  NOT_APP+='|^rust/scripts/(check|check-layout|gen-test-map|update-lab|lab-signing|lab-data|render-tour-video|sparkle|build-ios-xcframework)\.sh$'
   NOT_APP+='|^rust/scripts/(ed25519\.swift$|sparkle-host/)'
 fi
 

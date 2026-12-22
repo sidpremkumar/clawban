@@ -175,6 +175,6 @@ user runs it there, once, before the cutover:
    Click **Always Allow** if a keychain dialog asks about codesign.
 3. It must say `Signed … with the Apple identity of team TD6ZPWX7QD` and end `Lab passed.`
 
-It uses the lab's own bundle id, preferences and `Applications` folder, and deletes them at the end. The installed Clawban
+It uses the lab's own bundle id, preferences, data folder and `Applications` folder, and deletes them at the end. The installed Clawban
 isn't touched. It publishes nothing. If it fails, run it again with `LAB_KEEP=1`, keep `target/update-lab/status.log`, and
 don't cut over: `spikes/updater.md` has the way back to Sparkle ("If the build Mac run fails").
