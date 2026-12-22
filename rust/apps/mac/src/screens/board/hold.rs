@@ -4,7 +4,7 @@
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::Board;
 use clawban_domain::board::column::ColumnRole;
-use clawban_domain::card::agent::CardAgent;
+use clawban_domain::card::agent::{CardAgent, UNNAMED_WORK};
 use clawban_domain::pr::PrState;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,8 +19,7 @@ pub struct Hold {
 
 /// `None` when the agent isn't working, or wants the user first. `next` is where the card goes once the agent is done.
 pub fn reason(agent: &CardAgent, column: Option<&str>, next: Option<&str>) -> Option<Hold> {
-    let is_working = agent.is_working() || agent.is_waiting_on_work();
-    if agent.awaits_user() || !is_working {
+    if agent.awaits_user() || !agent.is_working() {
         return None;
     }
     let column = column.unwrap_or("this column");
@@ -29,8 +28,9 @@ pub fn reason(agent: &CardAgent, column: Option<&str>, next: Option<&str>) -> Op
         || "Ready for you when it finishes.".to_owned(),
         |next| format!("Moves to {next} when it finishes."),
     );
-    if !agent.status.is_active() && !agent.is_waiting_on_work() {
-        let text = agent.background_work.clone().unwrap_or_default();
+    if !agent.status.is_active() {
+        let work = agent.background_work.as_deref();
+        let text = work.unwrap_or(UNNAMED_WORK).to_owned();
         let shown = t3_wording(&text);
         return Some(Hold {
             help: format!("{stays}: T3 shows the thread as Waiting · {shown}. {next}"),
@@ -154,7 +154,9 @@ mod tests {
     fn a_waiting_run_without_a_question_is_held() {
         let agent = agent(AgentStatus::Waiting, None, &[(1, PrState::Open)]);
         assert!(!agent.awaits_user());
-        assert!(reason(&agent, Some("Doing"), None).is_some());
+        let hold = reason(&agent, Some("Doing"), None).unwrap();
+        assert_eq!(hold.text, "Background task running");
+        assert!(!hold.running, "its turn ended");
     }
 
     #[test]

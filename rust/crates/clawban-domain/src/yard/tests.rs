@@ -1,4 +1,7 @@
+use std::slice::from_ref;
+
 use super::*;
+use crate::agent_runtime::RuntimeKind;
 use crate::board::Board;
 use crate::board::column::ColumnRole;
 use crate::board::fixtures::*;
@@ -172,7 +175,28 @@ fn a_visit_in_the_runtime_clears_it() {
 fn other_groups_win() {
     let board = project_board("Work");
     let mut card = card_with(&board, "Asking", AgentStatus::Waiting);
-    edit(&mut card, |a| a.last_finished_at = Some(after(-60)));
+    edit(&mut card, |a| {
+        a.pending_request_count = 1;
+        a.last_finished_at = Some(after(-60));
+    });
+    assert_eq!(group(&board, &card), Some(AgentGroup::NeedsInput));
+}
+
+#[test]
+fn an_agent_watching_its_pr_works_in_the_background() {
+    let board = project_board("Work");
+    let mut card = card_with(&board, "Watching", AgentStatus::Waiting);
+    edit(&mut card, |a| {
+        a.pull_requests = vec![pr(1, Some(PrState::Open))]
+    });
+    assert_eq!(group(&board, &card), Some(AgentGroup::Background));
+    assert!(next_steps(board.with(&[]), from_ref(&card), T0).is_empty());
+    edit(&mut card, |a| a.waiting_request = Some("Which?".into()));
+    assert_eq!(group(&board, &card), Some(AgentGroup::NeedsInput));
+    edit(&mut card, |a| {
+        a.waiting_request = None;
+        a.runtime = Some(RuntimeKind::Rex);
+    });
     assert_eq!(group(&board, &card), Some(AgentGroup::NeedsInput));
 }
 
