@@ -26,7 +26,7 @@ use crate::shell::command::Command;
 use crate::shell::state::{AppState, Phase};
 
 /// Between the services' stop and the app's end, or when they never started.
-const NOT_RUNNING: &str = "Clawban's services aren't running, so nothing was sent.";
+pub(super) const NOT_RUNNING: &str = "Clawban's services aren't running, so nothing was sent.";
 
 /// What came of something outside Clawban.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,11 +83,11 @@ impl AppState {
         tx: &mut Tx,
     ) {
         let Some(desk) = self.engine().and_then(Engine::services) else {
-            // The demo has no outside to act on.
-            let outcome = if self.is_live() {
-                Sent::Failed(NOT_RUNNING.to_owned())
-            } else {
+            // The demo has no outside to act on. Anywhere else the services were stopped.
+            let outcome = if self.place.is_demo() {
                 Sent::DryRun
+            } else {
+                Sent::Failed(NOT_RUNNING.to_owned())
             };
             done(self, outcome, tx);
             return;
