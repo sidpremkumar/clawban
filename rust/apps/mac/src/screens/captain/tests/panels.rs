@@ -306,11 +306,10 @@ fn a_video_in_a_message_shows_its_still_length_and_size_once_it_was_read() {
         rig.update(|app, _| app.chats_mut().hear_picture(video.to_owned(), read));
     };
     hear(&mut rig, video);
-    assert!(
-        rig.says("Getting started · 0:54 · 720 KB"),
-        "{}",
-        super::spoken(&rig)
-    );
+    // The README's own video, which is filmed again whenever the tour changes.
+    let kilobytes = (std::fs::metadata(video).unwrap().len() + 500) / 1000;
+    let about = format!("Getting started · 0:54 · {kilobytes} KB");
+    assert!(rig.says(&about), "{about}: {}", super::spoken(&rig));
     hear(&mut rig, "/nonexistent/gone.mp4");
     assert!(rig.says("video file missing"), "{}", super::spoken(&rig));
 }

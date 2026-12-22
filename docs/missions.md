@@ -440,7 +440,7 @@ has merged and starts the next one then. When every stage is merged the mission
 moves to Checks and the captain is told once. Merging is never automated. If the
 build shows the plan is wrong, the captain stops the card and asks a new decision
 with `clawban_mission_ask`; the stepper shows Plan and the Build card says
-"Waiting on your decision" until it is answered. `-demo-build` seeds a mission in
+"Waiting on your decision" until it is answered. The demo's Screens menu has a mission in
 Build (S1 merged with proof taken from its PR, S2 with its PR open and no
 proof, S3 not started).
 
@@ -467,7 +467,7 @@ merging them is the user's call. The Checks card shows each check's state
 (after fix cards merge) clears both results and sends the request again;
 **Finish anyway** (shown only while a check failed or is unfinished, with a
 confirmation) closes the mission and tells the captain, which confirms it to the
-user. `-demo-checks` seeds a mission in Checks (stages merged, performance
+user. The Screens menu also has one in Checks (stages merged, performance
 passed with two findings, bug sweep failed with three).
 
 **Board filter and Shipping Yard.** In a mission's header in the captain panel, **Show on
@@ -489,16 +489,12 @@ last known milestone (`CardLinear.milestoneID`). The GraphQL path is checked by
 tests against a fake server; the MCP tool names it uses (`list_milestones`,
 `save_milestone`, `save_issue` with `milestone`) are unverified against Linear's
 MCP server, so an MCP reply it can't read is treated as unknown, never as a
-deleted milestone or a cleared issue. `-demo -demo-missions-linear` makes
-Trailhead a Linear board with a project and a synced Build mission.
+deleted milestone or a cleared issue.
 
 The captain prompt teaches all of it (`MateUpdates` v15, structured 5-lens review in v28). Not built yet: starting
 a mission from an existing Linear project or milestone. Proof capture is built in the form above: from the PR description's
-Proof section only, with no screenshots or app runs of Clawban's own. `-demo -demo-missions` seeds Trailhead with three missions to
-look at; add `-demo-approve` to open on the one waiting for approval,
-`-demo-build` for one in Build, `-demo-checks` for one in Checks, `-demo-filter`
-to start with the board filtered to the mission it opens on, or `-demo-full` to
-start in the Shipping Yard.
+Proof section only, with no screenshots or app runs of Clawban's own. `cargo run -p clawban-mac -- --demo` opens the demo
+boards: its Screens menu has a mission in every phase.
 
 ## Suggested first version
 

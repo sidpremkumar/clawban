@@ -2,7 +2,7 @@
 
 Clawban supports running coding agents (`claude`, `codex`, `agy`) directly inside [Rex](https://rex.app) terminal panes with optional [Clove](https://clove.fast) copy-on-write worktrees — alongside or instead of T3 Code.
 
-Rex Runtime is **off by default**. When disabled, Clawban makes zero `rex`, `clove`, or extra `gh` process spawns and keeps T3 boards, `store.json`, and UI unchanged.
+Rex Runtime is **off by default**. When disabled, Clawban makes zero `rex`, `clove`, or extra `gh` process spawns and leaves your boards and the UI unchanged.
 
 ## Quickstart
 
@@ -14,8 +14,8 @@ Rex Runtime is **off by default**. When disabled, Clawban makes zero `rex`, `clo
    - Optional: **GitHub CLI (`gh`)** signed in (`gh auth login`) for automatic PR discovery and PR labels.
 3. **Enable Rex Runtime**: open **Settings (⌘,) → Rex Runtime → Enable Rex Runtime** (or click `"Rex detected · Enable Rex Runtime…"` in the sidebar footer on T3-absent Macs).
 4. **Enable Remote Control in Rex.app**: open **Rex.app → Settings → Enable Remote Control** so `"Open in Rex"` can switch Rex sessions automatically (`session.select` + positional `block focus`).
-5. **Install signed lifecycle hooks**: in **Settings → Rex Runtime → 5. Signed Lifecycle Hooks**, click **Install** for each CLI you use. This registers `Clawban.app/Contents/MacOS/clawban-rex-hook` while preserving your existing hooks and saving a `.clawban.bak` backup.
-6. **Register MCP (optional)**: in **Settings → MCP**, click **Add to Codex** (`~/.codex/config.toml`) and/or **Add to Antigravity (agy)** (`~/.gemini/config/mcp_config.json`). Both refuse symlinks (`O_NOFOLLOW`) and write `0600` targets + `.clawban.bak` backups.
+5. **Install signed lifecycle hooks**: in **Settings → Rex Runtime → 5. Signed Lifecycle Hooks**, click **Install** for each CLI you use. This registers `Clawban.app/Contents/MacOS/clawban-rex-hook` while preserving your existing hooks and saving a `.clawban-rune.bak` backup.
+6. **Register MCP (optional)**: in **Settings → MCP**, click **Add to Codex** (`~/.codex/config.toml`) and/or **Add to Antigravity (agy)** (`~/.gemini/config/mcp_config.json`). Both refuse symlinks (`O_NOFOLLOW`) and write `0600` targets + `.clawban-rune.bak` backups.
 
 ## Important Operational Notes
 
@@ -34,14 +34,6 @@ When Claude Code or Codex opens a brand-new worktree folder for the first time, 
 - Each Rex card agent, captain, and minion receives its own per-agent bearer token stored in `~/Library/Application Support/Clawban/tokens/` (mode `0600`, referenced via `CLAWBAN_TOKEN_FILE`, never passed in `rex --env` values) and persisted in `tokens/registry.json` (mode `0600`) across app restarts.
 - `clawban-mcp` enforces role-based tool allowlists (`card_agent`, `minion`, `mate`, `interactive`), verifies `REX_BLOCK` binding, and fails closed if the token file is missing, empty, or a symlink.
 - Clawban never auto-injects permission-bypass flags (`--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox`, `--mode=auto`, etc.).
-
-## Trying the Staged Rex Demo
-
-Launch the standalone Rex demo without touching your real `store.json` or live Rex server:
-
-```sh
-open -n build/DerivedData/Build/Products/Debug/Clawban.app --args -demo-rex
-```
 
 ## Troubleshooting
 
