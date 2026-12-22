@@ -86,7 +86,7 @@ pub struct BoardForm {
 pub enum Sheet {
     Add(AddPr),
     Settings(BoardForm),
-    Buddy(NewBuddy),
+    Buddy(Box<NewBuddy>),
 }
 
 impl Sheet {
@@ -95,7 +95,7 @@ impl Sheet {
     }
 
     pub fn buddy() -> Self {
-        Self::Buddy(NewBuddy::default())
+        Self::Buddy(Box::default())
     }
 
     const fn field(&self) -> &'static str {

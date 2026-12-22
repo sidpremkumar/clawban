@@ -23,6 +23,9 @@ use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
 const TREE_WIDTH: f32 = 270.0;
+/// The least width a diff can be read at beside the files. In less, they go above it.
+const DIFF_LEAST: f32 = 320.0;
+const TREE_HEIGHT: f32 = 220.0;
 pub const TREE: &str = "review-files";
 pub const DIFFS: &str = "review-diffs";
 const FILTER: &str = "review-file-filter";
@@ -31,20 +34,28 @@ pub fn node_key(path: &str) -> String {
     format!("file-row-{path}")
 }
 
+fn is_stacked(page: &Page<'_>) -> bool {
+    page.width < TREE_WIDTH + DIFF_LEAST
+}
+
 pub fn view(page: &Page<'_>) -> El {
     let theme = page.theme;
     let viewed = page.app.viewed_files(page.pr);
+    let (side, diffs) = (side(page, &viewed), diffs(page, &viewed));
+    if is_stacked(page) {
+        return col()
+            .w_full()
+            .h_full()
+            .child(side)
+            .child(rule(theme))
+            .child(el().w_full().grow(1.0).min_h(0.0).child(diffs));
+    }
     row()
         .w_full()
         .h_full()
-        .child(side(page, &viewed))
+        .child(side)
         .child(el().w(1.0).h_full().fill(theme.p.hairline.color()))
-        .child(
-            el().grow(1.0)
-                .min_w(0.0)
-                .h_full()
-                .child(diffs(page, &viewed)),
-        )
+        .child(el().grow(1.0).min_w(0.0).h_full().child(diffs))
 }
 
 /// Every file's diff, each folding by its header.
@@ -65,7 +76,12 @@ fn diffs(page: &Page<'_>, viewed: &HashSet<String>) -> El {
         }
         return middle(theme.text("No changed files", TypeRole::Body, theme.p.text_faint));
     }
-    let width = page.width - TREE_WIDTH - 1.0 - 24.0;
+    let beside = if is_stacked(page) {
+        0.0
+    } else {
+        TREE_WIDTH + 1.0
+    };
+    let width = page.width - beside - 24.0;
     let cards = pull.files.iter();
     let cards = cards.map(|file| diff::card(page, file, viewed.contains(&file.path), width));
     col()
@@ -140,10 +156,12 @@ fn side(page: &Page<'_>, viewed: &HashSet<String>) -> El {
         .on_key(keys)
         .scroll(ScrollSpec::default())
         .child(col().w_full().gap(1.0).py(4.0).children(rows));
-    col()
-        .w(TREE_WIDTH)
-        .shrink_by(0.0)
-        .h_full()
+    let side = if is_stacked(page) {
+        col().w_full().h(TREE_HEIGHT)
+    } else {
+        col().w(TREE_WIDTH).h_full()
+    };
+    side.shrink_by(0.0)
         .fill(p.sidebar.color())
         .child(filter(page))
         .children(has_files.then(|| totals(theme, &pull.files, viewed)))

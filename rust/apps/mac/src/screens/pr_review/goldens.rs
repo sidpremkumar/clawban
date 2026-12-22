@@ -41,6 +41,7 @@ goldens! {
     one_on_show: "open" => "pr_review/open" in WINDOW,
     its_checks: "checks" => "pr_review/checks" in WINDOW,
     its_files: "files" => "pr_review/files" in WINDOW,
+    its_files_beside_the_chat: "files-and-chat" => "pr_review/files-and-chat" in WINDOW,
     a_comment_on_lines: "line-comment" => "pr_review/line-comment" in WINDOW,
     ending_a_review: "form" => "pr_review/form" in WINDOW,
     own_buttons_in_a_menu: "actions" => "pr_review/actions" in WINDOW,

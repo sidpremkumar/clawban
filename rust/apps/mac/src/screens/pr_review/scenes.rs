@@ -29,6 +29,7 @@ pub const ALL: &[Scene] = &[
     ("pr_review/open", open),
     ("pr_review/checks", checks),
     ("pr_review/files", files),
+    ("pr_review/files-and-chat", files_and_chat),
     ("pr_review/line-comment", line_comment),
     ("pr_review/form", form),
     ("pr_review/actions", actions),
@@ -88,8 +89,8 @@ impl Reads for Bent {
         Demo.people(repo)
     }
 
-    fn from_linear(&self, link: &LinearReview) -> Result<PrId, GhError> {
-        Demo.from_linear(link)
+    fn linear_pull(&self, link: &LinearReview) -> Result<PrId, GhError> {
+        Demo.linear_pull(link)
     }
 }
 
@@ -140,8 +141,13 @@ fn checks(app: &mut AppState) {
     show(app, Some(|app| with(app, |pull| pull.strip_is_open = true)));
 }
 
-fn files(app: &mut AppState) {
+/// Too little room for the files beside a diff.
+fn files_and_chat(app: &mut AppState) {
     show(app, Some(|app| with(app, |pull| pull.tab = Tab::Files)));
+}
+
+fn files(app: &mut AppState) {
+    files_and_chat(app);
     edit(app, ReviewEdit::ChatHidden(true));
 }
 

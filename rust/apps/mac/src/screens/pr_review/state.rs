@@ -340,7 +340,10 @@ impl AppState {
     /// Makes a scene's own change, once the pull request on show was read.
     fn play_scene(&mut self) {
         let on_show = self.pull_on_show().and_then(|pr| self.pull(&pr));
-        let is_read = on_show.is_some_and(|pull| !pull.is_reading && !pull.is_reading_files);
+        let is_read = on_show.is_some_and(|pull| {
+            let has_answer = pull.detail.is_some() || pull.error.is_some();
+            has_answer && (pull.files_at.is_some() || pull.files_error.is_some())
+        });
         if is_read && let Some(change) = self.reviews_mut().scene.take() {
             change(self);
         }
@@ -564,7 +567,7 @@ impl AppState {
         tx: &mut Tx,
     ) {
         let source = self.review_source();
-        self.in_background(move || source.from_linear(&link), done, tx);
+        self.in_background(move || source.linear_pull(&link), done, tx);
     }
 
     /// The board changed: other searches need another read, and another board has its own queue.

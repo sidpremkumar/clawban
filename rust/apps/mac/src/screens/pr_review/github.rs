@@ -25,7 +25,7 @@ pub trait Reads: Send + Sync {
     /// Who can be asked for a review.
     fn people(&self, repo: &RepoId) -> Result<Vec<Person>, GhError>;
     /// The pull request behind one of Linear's review links.
-    fn from_linear(&self, link: &LinearReview) -> Result<PrId, GhError>;
+    fn linear_pull(&self, link: &LinearReview) -> Result<PrId, GhError>;
 }
 
 pub struct FromGitHub(pub Arc<Client>);
@@ -51,7 +51,7 @@ impl Reads for FromGitHub {
         assignable_users(&self.0, repo)
     }
 
-    fn from_linear(&self, link: &LinearReview) -> Result<PrId, GhError> {
+    fn linear_pull(&self, link: &LinearReview) -> Result<PrId, GhError> {
         link.find(&self.0)
     }
 }

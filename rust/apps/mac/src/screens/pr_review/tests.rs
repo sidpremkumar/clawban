@@ -205,6 +205,23 @@ fn the_arrows_go_through_the_queue_and_mark_it_seen() {
     assert_eq!(focus(&rig), detail::TABS);
 }
 
+/// The diff keeps room to be read when the chat takes the room beside it.
+#[test]
+fn the_files_go_above_a_diff_without_room_beside_it() {
+    let rect = |rig: &Rig, key: &str| {
+        let elements = rig.rt.elements();
+        let found = elements.iter().find(|e| e.key.as_deref() == Some(key));
+        found.unwrap().rect
+    };
+    let wide = scene("pr_review/files");
+    assert!(rect(&wide, files::DIFFS)[0] > rect(&wide, files::TREE)[0]);
+    let narrow = scene("pr_review/files-and-chat");
+    let (tree, diffs) = (rect(&narrow, files::TREE), rect(&narrow, files::DIFFS));
+    assert_eq!(diffs[0], tree[0]);
+    assert!(diffs[1] >= tree[1] + tree[3], "{tree:?} {diffs:?}");
+    assert!(diffs[2] >= 320.0, "{diffs:?}");
+}
+
 /// Return goes to the tab on show, and doesn't press it or the other one.
 #[test]
 fn return_keeps_the_tab_on_show() {

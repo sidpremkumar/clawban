@@ -47,7 +47,7 @@ impl Reads for Demo {
             .into())
     }
 
-    fn from_linear(&self, _: &LinearReview) -> Result<PrId, GhError> {
+    fn linear_pull(&self, _: &LinearReview) -> Result<PrId, GhError> {
         id("trailhead", 37).ok_or(GhError::NotFound)
     }
 }
