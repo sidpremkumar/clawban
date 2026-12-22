@@ -663,8 +663,7 @@ fn entry(theme: &Theme, line: &PullLine, is_picked: bool, at: (&[String], Timest
         )
         .children(chips(theme, pr));
     el().w_full().px(6.0).py(1.0).child(
-        ring(theme, el())
-            .key(row_key(&pr.id))
+        el().key(row_key(&pr.id))
             .role("option")
             .label(spoken(line))
             .checked(is_picked)
