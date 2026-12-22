@@ -1,16 +1,22 @@
 //! What the Bridge's buttons do.
 //!
-//! Nothing leaves Clawban from here. What would have to be sent (an answer to the minion, an item brought to the captain)
-//! is shown as a dry run, and a live build says that it can't send yet: the app gets the engine's way out
-//! (`clawban_engine::outbound`) when S15 wires it into the services.
+//! What leaves Clawban goes through the engine's one gate, with [`AppState::act_outside`]. Without `--live` the gate does
+//! nothing, and the user is told what would have been done.
 
+use std::fmt::Display;
+
+use clawban_domain::agent_runtime::SendRequest;
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::bridge::{Item, ItemKind};
+use clawban_domain::coordinator::CoordinatorThread;
 use clawban_domain::ids::{BoardId, CardId, MissionId, QuestionId};
 use clawban_domain::inbox::InboxItem;
-use clawban_domain::inbox::messages::Responder;
+use clawban_domain::inbox::messages::{self, Responder};
 use clawban_domain::mission::MissionEvent;
 use clawban_engine::command::{CardCommand, InboxCommand, MissionCommand};
+use clawban_engine::engine::Engine;
+use clawban_engine::outbound::Answer;
+use clawban_engine::services::Desk;
 use clawban_kit::ui::DryRunNotice;
 use rune::Tx;
 
@@ -18,6 +24,17 @@ use super::detail;
 use super::forms;
 use crate::shell::command::Command;
 use crate::shell::state::{AppState, Phase};
+
+/// Between the services' stop and the app's end, or when they never started.
+const NOT_RUNNING: &str = "Clawban's services aren't running, so nothing was sent.";
+
+/// What came of something outside Clawban.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Sent<T> {
+    Done(T),
+    DryRun,
+    Failed(String),
+}
 
 /// What the user does with an inbox item.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,14 +54,70 @@ impl AppState {
         }
     }
 
-    /// Asks before something is sent or started outside Clawban. When this copy doesn't act on the world, it tells the
-    /// user what it would have done.
-    pub fn may_act(&mut self, would_have: impl Into<String>, tx: &mut Tx) -> bool {
-        if self.is_live() {
-            return true;
-        }
+    /// Sends or starts something outside Clawban: `act` does it off the UI thread, past the engine's gate, and `done` hears
+    /// what came of it. A dry run and a failure are told to the user, the first with `would_have` in their words.
+    pub fn act_outside<T: Send + 'static, E: Display>(
+        &mut self,
+        would_have: impl Into<String>,
+        act: impl FnOnce(&Desk) -> Result<Answer<T>, E> + Send + 'static,
+        done: impl FnOnce(&mut Self, Sent<T>, &mut Tx) + Send + 'static,
+        tx: &mut Tx,
+    ) {
+        let Some(desk) = self.engine().and_then(Engine::services) else {
+            // The demo has no outside to act on.
+            if self.is_live() {
+                self.warn(NOT_RUNNING, tx);
+                done(self, Sent::Failed(NOT_RUNNING.to_owned()), tx);
+            } else {
+                self.say_dry_run(would_have, tx);
+                done(self, Sent::DryRun, tx);
+            }
+            return;
+        };
+        let would_have = would_have.into();
+        let work = move || match act(&desk) {
+            Ok(Answer::Done(made)) => Sent::Done(made),
+            Ok(Answer::DryRun) => Sent::DryRun,
+            Err(why) => Sent::Failed(why.to_string()),
+        };
+        let done = move |app: &mut Self, outcome: Sent<T>, tx: &mut Tx| {
+            match &outcome {
+                Sent::Done(_) => {}
+                Sent::DryRun => app.say_dry_run(would_have, tx),
+                Sent::Failed(why) => app.warn(why.clone(), tx),
+            }
+            done(app, outcome, tx);
+        };
+        self.in_background(work, done, tx);
+    }
+
+    pub fn say_dry_run(&mut self, would_have: impl Into<String>, tx: &mut Tx) {
         self.show_toast(DryRunNotice::new(would_have).toast(), tx);
-        false
+    }
+
+    /// Sends a coordinator a message of the user's.
+    pub fn tell_coordinator(
+        &mut self,
+        to: &CoordinatorThread,
+        message: String,
+        would_have: String,
+        done: impl FnOnce(&mut Self, &mut Tx) + Send + 'static,
+        tx: &mut Tx,
+    ) {
+        let to = to.clone();
+        let send = move |desk: &Desk| {
+            let request = SendRequest {
+                message,
+                automated: false,
+            };
+            desk.tools.out.send_to_coordinator(&to, &request)
+        };
+        let sent = move |app: &mut Self, outcome: Sent<()>, tx: &mut Tx| {
+            if matches!(outcome, Sent::Done(())) {
+                done(app, tx);
+            }
+        };
+        self.act_outside(would_have, send, sent, tx);
     }
 
     /// Puts the keyboard on the first thing to fill in or press in the picked item.
@@ -150,7 +223,15 @@ impl AppState {
         if self.apply(command, tx).is_some() {
             self.settle_bridge();
             self.focus_queue(tx);
-            self.may_act(would_have, tx);
+            // The errand that tells the mission's captain has no one to run it yet.
+            if self.is_live() {
+                self.warn(
+                    "This build can't tell the mission's captain yet: open its chat.",
+                    tx,
+                );
+            } else {
+                self.say_dry_run(would_have, tx);
+            }
         }
     }
 
@@ -161,40 +242,62 @@ impl AppState {
             return;
         };
         let about = item.display_summary();
-        let (hears, would_have) = match &reply {
+        let minion = on.minion.as_ref().map(|minion| &minion.thread);
+        let (hears, says, would_have) = match &reply {
             Reply::Answer(answer) => (
-                on.minion.is_some(),
+                minion,
+                answer.split_whitespace().collect::<Vec<_>>().join(" "),
                 format!("answer the minion about “{about}”: {answer}"),
             ),
             Reply::Dismiss => (
-                item.kind.needs_user() && on.minion.is_some(),
+                minion.filter(|_| item.kind.needs_user()),
+                "dismissed".to_owned(),
                 format!("tell the minion that “{about}” is dismissed"),
             ),
-            Reply::Discuss if on.captain.is_none() => {
-                self.warn("This board has no captain yet.", tx);
+            Reply::Discuss => {
+                let captain = on.captain.is_some();
+                self.discuss(captain, about, tx);
                 return;
             }
-            Reply::Discuss => (true, format!("bring “{about}” to the captain")),
         };
-        if hears {
-            if self.may_act(would_have, tx) {
-                self.warn("This build can't send messages to agents yet.", tx);
-            }
-            return;
-        }
-        let (item, by) = (item.id.clone(), Responder::User);
+        let (id, by) = (item.id.clone(), Responder::User);
         let command = match reply {
             Reply::Answer(answer) => InboxCommand::Answer {
                 board,
-                item,
+                item: id,
                 answer,
                 by,
             },
-            Reply::Dismiss | Reply::Discuss => InboxCommand::Dismiss { board, item, by },
+            Reply::Dismiss | Reply::Discuss => InboxCommand::Dismiss {
+                board,
+                item: id,
+                by,
+            },
         };
-        if self.apply(command, tx).is_some() {
-            self.settle_bridge();
-            self.focus_queue(tx);
+        let settle = |app: &mut Self, tx: &mut Tx| {
+            if app.apply(command, tx).is_some() {
+                app.settle_bridge();
+                app.focus_queue(tx);
+            }
+        };
+        match hears {
+            Some(minion) => {
+                let message = messages::answer(item, &says, by);
+                self.tell_coordinator(minion, message, would_have, settle, tx);
+            }
+            None => settle(self, tx),
+        }
+    }
+
+    /// Brings an item to the captain. The message quotes the minion between marks that nobody may guess, which only the
+    /// engine can make, and it can't be asked for them yet.
+    fn discuss(&mut self, has_captain: bool, about: &str, tx: &mut Tx) {
+        if !has_captain {
+            self.warn("This board has no captain yet.", tx);
+        } else if self.is_live() {
+            self.warn("This build can't bring an item to the captain yet.", tx);
+        } else {
+            self.say_dry_run(format!("bring “{about}” to the captain"), tx);
         }
     }
 

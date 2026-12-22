@@ -3,6 +3,7 @@
 use clawban_domain::board::link::DeepLink;
 use clawban_domain::ids::{BoardId, CardId, MissionId};
 use clawban_domain::mission::mates::MateStart;
+use clawban_domain::mission::strings::planning::board_canvas_request;
 use clawban_domain::yard::{Section, Step};
 use clawban_engine::command::{MissionCommand, PanelEdit, UiCommand};
 use rune::Tx;
@@ -81,9 +82,17 @@ impl AppState {
         } else {
             "ask the captain to draw the board's canvas"
         };
-        // The request itself is `mission::strings::planning::board_canvas_request`.
-        if self.may_act(what, tx) {
-            self.warn("This build can't send messages to agents yet.", tx);
-        }
+        let view = self.view();
+        let board = view.as_ref().and_then(|view| self.board(view));
+        let Some((view, board)) = view.as_ref().zip(board) else {
+            return;
+        };
+        let Some(captain) = &board.captain else {
+            self.warn("This board has no captain yet.", tx);
+            return;
+        };
+        let facts = view.facts(board, self.seen());
+        let request = board_canvas_request(board.with(&facts), is_there);
+        self.tell_coordinator(&captain.thread, request, what.to_owned(), |_, _| {}, tx);
     }
 }

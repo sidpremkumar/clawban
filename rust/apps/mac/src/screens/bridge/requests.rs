@@ -1,15 +1,17 @@
-//! What a card's agent is blocked on: its questions, approvals and secrets, read from T3 Code when the user asks to answer.
-//!
-//! An answer is not sent yet: that needs the T3 connection's token and a way out for answers in the engine.
+//! What a card's agent is blocked on: its questions, approvals and secrets, read from T3 Code when the user asks to answer,
+//! and the answer on its way back through the engine's gate.
 
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::bridge::{Item, WaitingAgent};
 use clawban_domain::card::agent::RequestKind;
 use clawban_domain::ids::{ThreadId, TranscriptItemId};
+use clawban_domain::secrets::Redacted;
+use clawban_engine::services::Desk;
 use clawban_integrations::process::SystemRunner;
+use clawban_integrations::t3::command::Answer;
 use clawban_integrations::t3::db::{Database, DbError};
 use clawban_integrations::t3::paths::T3Paths;
-use clawban_integrations::t3::requests::{Form, PendingRequest};
+use clawban_integrations::t3::requests::{Form, PendingRequest, Response};
 use clawban_kit::chat::{
     Approval, ApprovalOption, FormActions, FormReply, Question, QuestionOption, Request,
     RequestForm, RequestKind as Kind, SecretPrompt, request_form,
@@ -20,6 +22,7 @@ use clawban_kit::ui::icons::glyph;
 use clawban_kit::ui::{Button, ErrorState, LoadingState, icons};
 use rune::{El, Tx, col, el, row};
 
+use super::act::Sent;
 use super::forms::{main_key, panel};
 use super::queue::item_key;
 use super::state::Bridge;
@@ -35,8 +38,14 @@ const TALLEST: f32 = 480.0;
 pub enum Requests {
     Reading,
     /// Oldest first.
-    Read(Vec<(TranscriptItemId, RequestForm)>),
+    Read(Vec<Open>),
     Failed(String),
+}
+
+/// A request and what is filled in.
+pub struct Open {
+    request: PendingRequest,
+    form: RequestForm,
 }
 
 impl Requests {
@@ -47,14 +56,10 @@ impl Requests {
             _ => Vec::new(),
         };
         let forms = now.into_iter().map(|request| {
-            let at = open.iter().position(|(id, _)| *id == request.id);
-            at.map_or_else(
-                || {
-                    let id = request.id.clone();
-                    (id, RequestForm::new(shown(request), "agent"))
-                },
-                |at| open.swap_remove(at),
-            )
+            let at = open.iter().position(|open| open.request.id == request.id);
+            let form = at.map(|at| open.swap_remove(at).form);
+            let form = form.unwrap_or_else(|| RequestForm::new(shown(&request), "agent"));
+            Open { request, form }
         });
         Self::Read(forms.collect())
     }
@@ -70,8 +75,8 @@ const fn kind(kind: RequestKind) -> Kind {
 }
 
 /// A request as the kit's form shows it.
-fn shown(request: PendingRequest) -> Request {
-    match request.form {
+fn shown(request: &PendingRequest) -> Request {
+    match request.form.clone() {
         Form::Approval(approval) => Request::Approval(Approval {
             question: approval.question().to_owned(),
             prompt: approval.prompt,
@@ -112,9 +117,36 @@ fn shown(request: PendingRequest) -> Request {
         }),
         Form::InT3 => Request::OnlyInT3 {
             kind: kind(request.kind),
-            title: request.title,
+            title: request.title.clone(),
         },
     }
+}
+
+/// What was filled in, as T3 takes it. `None` when the form is for something else, which the kit rules out.
+fn response(request: &PendingRequest, reply: FormReply) -> Option<Response> {
+    Some(match (&request.form, reply) {
+        (Form::Approval(approval), FormReply::Decision { option, note }) => {
+            let note = note.trim();
+            Response::Decision {
+                option: approval.options.get(option)?.clone(),
+                feedback: (!note.is_empty()).then(|| note.to_owned()),
+            }
+        }
+        (Form::Questions(asked), FormReply::Answers(given)) => {
+            let answers = asked.questions.iter().zip(given);
+            let answers = answers.filter_map(|(question, mut texts)| {
+                let answer = match (question.multi_select, texts.is_empty()) {
+                    (_, true) => return None,
+                    (true, false) => Answer::Many(texts),
+                    (false, false) => Answer::One(texts.swap_remove(0)),
+                };
+                Some((question.id.clone(), answer))
+            });
+            Response::Answers(answers.collect())
+        }
+        (Form::Secret(_), FormReply::Secret(secret)) => Response::Secret(secret.map(Redacted::new)),
+        _ => return None,
+    })
 }
 
 impl AppState {
@@ -174,26 +206,42 @@ impl AppState {
         bridge.requests.insert(thread.clone(), now);
     }
 
-    fn answer_agent(&mut self, thread: &ThreadId, id: &TranscriptItemId, tx: &mut Tx) {
-        if self.may_act("send your answer to the agent", tx) {
-            self.warn("This build can't send answers to T3 Code yet.", tx);
-        }
-        if let Some(form) = self.request_form(thread, id) {
-            form.finish(Err(NOT_SENT.to_owned()));
-        }
-    }
-
-    fn request_form(
+    fn answer_agent(
         &mut self,
         thread: &ThreadId,
         id: &TranscriptItemId,
-    ) -> Option<&mut RequestForm> {
+        reply: FormReply,
+        tx: &mut Tx,
+    ) {
+        let Some(open) = self.open_request(thread, id) else {
+            return;
+        };
+        let request = open.request.clone();
+        let Some(response) = response(&request, reply) else {
+            open.form.finish(Err(NOT_SENT.to_owned()));
+            return;
+        };
+        let to = thread.clone();
+        let answer = move |desk: &Desk| desk.tools.out.answer(&to, &request, &response);
+        let (thread, id) = (thread.clone(), id.clone());
+        let answered = move |app: &mut Self, sent: Sent<()>, _: &mut Tx| {
+            if let Some(open) = app.open_request(&thread, &id) {
+                open.form.finish(match sent {
+                    Sent::Done(()) => Ok(()),
+                    Sent::DryRun => Err(NOT_SENT.to_owned()),
+                    Sent::Failed(why) => Err(why),
+                });
+            }
+        };
+        self.act_outside("send your answer to the agent", answer, answered, tx);
+    }
+
+    fn open_request(&mut self, thread: &ThreadId, id: &TranscriptItemId) -> Option<&mut Open> {
         let bridge = self.screens.get_mut::<Bridge>()?;
-        let Requests::Read(forms) = bridge.requests.get_mut(thread)? else {
+        let Requests::Read(open) = bridge.requests.get_mut(thread)? else {
             return None;
         };
-        let (_, form) = forms.iter_mut().find(|(each, _)| each == id)?;
-        Some(form)
+        open.iter_mut().find(|open| open.request.id == *id)
     }
 }
 
@@ -306,7 +354,7 @@ fn shown_requests(theme: &Theme, waiting: &WaitingAgent, requests: &Requests) ->
         Requests::Read(forms) => col().w_full().gap(8.0).children(
             forms
                 .iter()
-                .map(|(id, form)| framed(theme, waiting, id, form)),
+                .map(|open| framed(theme, waiting, &open.request.id, &open.form)),
         ),
     }
 }
@@ -318,8 +366,10 @@ fn framed(theme: &Theme, waiting: &WaitingAgent, id: &TranscriptItemId, form: &R
         (waiting.thread_id.clone(), id.clone()),
     );
     let actions = FormActions::new(
-        move |app: &mut AppState| app.request_form(&finds.0, &finds.1),
-        move |app: &mut AppState, _: FormReply, tx| app.answer_agent(&answers.0, &answers.1, tx),
+        move |app: &mut AppState| Some(&mut app.open_request(&finds.0, &finds.1)?.form),
+        move |app: &mut AppState, reply: FormReply, tx| {
+            app.answer_agent(&answers.0, &answers.1, reply, tx);
+        },
     )
     .on_open_url(|app: &mut AppState, url, tx| app.open_text_link(url, tx))
     .on_open_in_t3(move |app: &mut AppState, tx| app.run(Command::OpenAgentApp(card), tx));
@@ -328,4 +378,50 @@ fn framed(theme: &Theme, waiting: &WaitingAgent, id: &TranscriptItemId, form: &R
         .clip_rounded(radius::LG)
         .border(1.0, theme.p.hairline.color())
         .child(request_form(theme, form, &actions, TALLEST))
+}
+
+#[cfg(test)]
+mod tests {
+    use clawban_integrations::t3::command::RequestId;
+    use clawban_integrations::t3::requests as t3;
+
+    use super::*;
+
+    fn request(form: Form) -> PendingRequest {
+        PendingRequest {
+            id: TranscriptItemId::new("ask-1"),
+            kind: RequestKind::Question,
+            title: String::new(),
+            form,
+        }
+    }
+
+    #[test]
+    fn answers_go_under_their_questions_and_empty_ones_are_left_out() {
+        let question = |id: &str, multi_select| t3::Question {
+            id: id.to_owned(),
+            text: id.to_owned(),
+            options: Vec::new(),
+            multi_select,
+        };
+        let asked = request(Form::Questions(t3::Questions {
+            request: RequestId::new("request-1"),
+            questions: vec![
+                question("style", false),
+                question("sizes", true),
+                question("notes", false),
+            ],
+        }));
+        let texts = |texts: &[&str]| texts.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>();
+        let reply = FormReply::Answers(vec![texts(&["Outdoors"]), texts(&["S", "L"]), vec![]]);
+        let wanted = [
+            ("style".to_owned(), Answer::One("Outdoors".to_owned())),
+            ("sizes".to_owned(), Answer::Many(texts(&["S", "L"]))),
+        ];
+        assert_eq!(
+            response(&asked, reply),
+            Some(Response::Answers(wanted.into_iter().collect()))
+        );
+        assert_eq!(response(&asked, FormReply::Secret(None)), None);
+    }
 }

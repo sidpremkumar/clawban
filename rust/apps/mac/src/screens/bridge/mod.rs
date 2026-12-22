@@ -9,6 +9,8 @@ mod detail;
 mod forms;
 #[cfg(test)]
 mod goldens;
+#[cfg(test)]
+pub mod outside;
 mod queue;
 mod requests;
 mod scenes;

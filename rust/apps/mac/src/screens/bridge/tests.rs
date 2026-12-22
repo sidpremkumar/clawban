@@ -2,11 +2,13 @@ use clawban_domain::bridge::{Item, ItemKind, resolved_selection};
 use clawban_domain::coordinator::{Captain, Minion};
 use clawban_domain::inbox::InboxItem;
 use clawban_engine::command::CoordinatorCommand;
+use clawban_engine::outbound::Act;
 use clawban_kit::ui::DryRunNotice;
 use rune::{Env, Key, KeyEvent, Mods};
 
 use super::act::Reply;
 use super::forms::{ParsedOption, field_key, main_key, parse_option};
+use super::outside;
 use super::queue::{row_key, title, what};
 use super::state::display_order;
 use super::{ROOT, uses_two_panes};
@@ -307,6 +309,25 @@ fn an_answer_for_the_minion_is_a_dry_run() {
         assert!(has(&rig, DryRunNotice::TITLE), "{reply:?}");
         assert_eq!(raised(&rig), item, "{reply:?}: it still waits");
     }
+}
+
+/// The same with the services running: the gate is asked, and holds the message back.
+#[test]
+fn an_answer_for_the_minion_goes_through_the_gate() {
+    let mut rig = outside::rig();
+    rig.run(Command::ToggleBridge);
+    seat_a_crew(&mut rig);
+    let (board, item) = (rig.board("Trailhead"), raised(&rig));
+    let answer = Reply::Answer("Yes,\n do it".to_owned());
+    rig.update(|app, tx| app.reply_to(board, &item, answer, tx));
+    let said = format!("[User] Re: {} — Yes, do it", item.summary);
+    let sent = outside::withheld(&rig).into_iter().any(|act| {
+        matches!(act, Act::Send { thread, message }
+            if thread.as_str() == "minion-thread" && message == said)
+    });
+    assert!(sent, "{:?}", outside::withheld(&rig));
+    assert!(has(&rig, DryRunNotice::TITLE));
+    assert_eq!(raised(&rig), item, "it still waits");
 }
 
 /// With nobody to tell, the answer is only written down.
