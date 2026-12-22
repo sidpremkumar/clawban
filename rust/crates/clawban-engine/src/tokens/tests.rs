@@ -131,3 +131,55 @@ fn a_broken_list_is_reported_and_left_alone() {
     assert!(matches!(desk.open(), Err(TokenError::Broken { .. })));
     assert_eq!(std::fs::read_to_string(desk.list()).unwrap(), "{oops");
 }
+
+#[test]
+fn a_token_that_cannot_be_read_is_an_error_and_never_replaced() {
+    let new = Redacted::new("sample-t3-token-456".to_owned());
+    let desk = Desk::new();
+    let tokens = desk.open().unwrap();
+    tokens.save(&new).unwrap();
+    assert!(tokens.troubles().is_empty());
+    let file = tokens.t3_file();
+    let broken = b"sample-t3-token-123\xff";
+    std::fs::write(&file, broken).unwrap();
+
+    for tokens in [tokens, desk.open().unwrap()] {
+        assert!(tokens.load().is_none());
+        let error = tokens.t3_token().unwrap_err();
+        assert!(matches!(&error, TokenError::NotText(path) if *path == file));
+        assert!(!format!("{error} {error:?}").contains("sample-t3-token"));
+        assert!(matches!(tokens.troubles()[..], [TokenError::NotText(_)]));
+        assert_eq!(tokens.save(&new).unwrap_err(), error.to_string());
+        assert_eq!(std::fs::read(&file).unwrap(), broken);
+    }
+
+    std::fs::remove_file(&file).unwrap();
+    let elsewhere = desk.folder.path().join("elsewhere");
+    std::fs::write(&elsewhere, "sample-t3-token-123").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
+    let tokens = desk.open().unwrap();
+    assert!(matches!(tokens.t3_token(), Err(TokenError::Read(_))));
+    assert!(tokens.save(&new).is_err());
+    assert!(file.is_symlink(), "a link stays a link");
+
+    std::fs::remove_file(&file).unwrap();
+    tokens.save(&new).unwrap();
+    assert_eq!(tokens.load().unwrap().expose(), new.expose());
+}
+
+#[test]
+fn a_panes_broken_token_is_reported_and_the_others_go_on() {
+    let desk = Desk::new();
+    let tokens = desk.open().unwrap();
+    let mut files = Vec::new();
+    for (agent, block) in [("cb_1", "block:1"), ("cb_2", "block:2")] {
+        files.push(tokens.issue(&owner(agent)).unwrap());
+        tokens.activate(&agent.into(), &block.into()).unwrap();
+    }
+    let good = std::fs::read_to_string(&files[1]).unwrap();
+    std::fs::write(&files[0], b"\xff").unwrap();
+    let again = desk.open().unwrap();
+    let troubles = again.troubles();
+    assert!(matches!(&troubles[..], [TokenError::NotText(path)] if *path == files[0]));
+    assert!(matches!(again.whose(&good), Bearer::Pane { .. }));
+}
