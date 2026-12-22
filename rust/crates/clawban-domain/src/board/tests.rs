@@ -5,6 +5,7 @@ use super::canvas::Canvas;
 use super::completion::{CompletionPlan, sidebar_icon};
 use super::fixtures::*;
 use super::link::{DeepLink, canvas_link, parse_canvas_link};
+use super::workspace::{ByRole, ThreadModel};
 use super::*;
 use crate::agent_runtime::RuntimeKind;
 use crate::card::agent::AgentStatus;
@@ -493,7 +494,12 @@ fn later_fields_are_saved_and_left_out_when_unset() {
 
     let (json, old) = round(&board);
     assert_eq!(old, board);
-    for later in ["lastTaskProjectID", "captainInstructions", "canvases"] {
+    for later in [
+        "lastTaskProjectID",
+        "captainInstructions",
+        "canvases",
+        "models",
+    ] {
         assert!(!json.contains(&format!("\"{later}\"")), "{later}: {json}");
     }
     let canvas = r#"{"id":"abc","title":"Status","version":3,"updatedAt":"2026-12-10T12:00:00Z"}"#;
@@ -506,5 +512,12 @@ fn later_fields_are_saved_and_left_out_when_unset() {
     assert!(json.contains(r#""description":"Plan and status""#) && json.contains("\"mission\""));
     assert_eq!(back, canvas);
     board.canvases = vec![canvas];
+    board.models = Some(ByRole {
+        minion: Some(ThreadModel {
+            provider: "codex".to_owned(),
+            model: "x".to_owned(),
+        }),
+        ..ByRole::default()
+    });
     assert_eq!(round(&board).1, board);
 }

@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clawban_domain::agent_runtime::{RexCli, RuntimeKind};
 use clawban_domain::board::BoardIcon;
 use clawban_domain::card::agent::AgentStatus;
-use clawban_domain::ids::{CardId, StageId};
+use clawban_domain::ids::{BoardId, CardId, StageId};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
@@ -131,6 +131,48 @@ fn a_v0_1_147_store_imports_as_t3_with_nothing_lost() {
         assert!(!written.contains(&format!("\"{key}\"")), "{key}");
     }
     assert!(written.contains("\"captain\"") && written.contains("\"handsOff\""));
+}
+
+// T3NonRegressionHarnessTests: going back to the Swift app means its own file, which nothing here writes.
+#[test]
+fn an_edited_t3_store_stays_free_of_rex_and_the_old_file_stays_as_it_was() {
+    let old = fixture("v0.1.147-store.json");
+    let setup = setup(&old);
+    let locked = setup.locked();
+    let Imported { mut workspace, .. } = import(&locked, &setup.source(), NOW, SEED).unwrap();
+    let id = workspace.cards.iter().next().unwrap().id;
+    workspace
+        .cards
+        .edit(id, |c| c.title = "Updated T3 card".to_owned())
+        .unwrap();
+    let saved = || -> Value {
+        let bytes = std::fs::read(locked.root().workspace()).unwrap();
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    file::save(locked.root(), &workspace).unwrap();
+    let text = saved().to_string();
+    assert!(text.contains("Updated T3 card"));
+    for key in ["\"rex\"", "\"runtime\""] {
+        assert!(!text.contains(key), "{key}");
+    }
+
+    // A Rex board next to it changes nothing about the T3 board and its card.
+    let t3 = workspace.boards[0].clone();
+    let mut rex = t3.clone();
+    rex.id = BoardId::from_bytes([9; 16]);
+    rex.t3 = None;
+    rex.rex =
+        Some(serde_json::from_value(json!({"repoPath": "/tmp/rex", "repoTitle": "rex"})).unwrap());
+    workspace.boards.push(rex);
+    file::save(locked.root(), &workspace).unwrap();
+    let mixed = saved();
+    let boards = mixed["boards"].as_array().unwrap();
+    assert_eq!(boards.len(), 2);
+    let has_rex = |b: &Value| b.get("rex").is_some();
+    assert!(!has_rex(&boards[0]) && has_rex(&boards[1]));
+    let again = file::load(locked.root(), Context::new(NOW, SEED));
+    assert_eq!(again.unwrap().unwrap().workspace, workspace);
+    assert_eq!(std::fs::read(setup.source()).unwrap(), old);
 }
 
 #[test]

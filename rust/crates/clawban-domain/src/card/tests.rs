@@ -557,3 +557,35 @@ fn a_dismissed_turn_is_not_the_users_and_is_saved() {
     let saved: CardAgent = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
     assert!(saved.turn_dismissed);
 }
+
+// BackgroundWorkTests and PendingRequestTests
+
+#[test]
+fn the_display_state_shows_background_work() {
+    let mut a = agent("t", AgentStatus::Completed);
+    a.pull_requests = vec![pr(7, Some(PrState::Open))];
+    assert_eq!(a.display_state(false), "PR open");
+    a.background_work = Some("Watching PR #7".to_owned());
+    assert!(a.is_background_working() && a.is_working());
+    assert_eq!(a.display_state(false), "Watching PR #7");
+    a.waiting_request = Some("Approve?".to_owned());
+    assert_eq!(a.display_state(false), "Needs input");
+    a.waiting_request = None;
+    a.status = AgentStatus::Running;
+    assert!(!a.is_background_working());
+    assert_eq!(a.display_state(false), "Running");
+}
+
+#[test]
+fn an_agent_saved_before_background_work_and_request_kinds_decodes() {
+    let json = r#"{"threadID":"t-1","status":"completed","pendingRequestCount":0,"pullRequests":[],
+        "startedAt":"2001-01-01T00:00:00Z"}"#;
+    let old: CardAgent = serde_json::from_str(json).unwrap();
+    assert!(old.background_work.is_none() && !old.is_background_working());
+    assert_eq!(old.display_state(false), "Finished");
+    let json = r#"{"threadID":"t","status":"running","pendingRequestCount":0,"waitingRequest":"Which?",
+        "pullRequests":[],"startedAt":"2001-01-01T00:00:00Z"}"#;
+    let old: CardAgent = serde_json::from_str(json).unwrap();
+    assert_eq!(old.waiting_request.as_deref(), Some("Which?"));
+    assert_eq!(old.waiting_kind, None);
+}
