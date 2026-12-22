@@ -8,12 +8,10 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
 use clawban_domain::agent_runtime::RexAgentRef;
-use clawban_domain::chat::transcript::{Item, ItemKind};
 use clawban_domain::ids::{CanvasId, ThreadId, TranscriptItemId};
 use clawban_domain::inbox::review::LatestRun;
 use clawban_engine::ports::{Lookups, T3Transcripts};
 use clawban_integrations::process::SystemRunner;
-use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::telemetry::Telemetry;
 use clawban_integrations::rex::transcript::{self as rex, TranscriptSources, Update};
 use clawban_integrations::t3::db::Reading;
@@ -130,7 +128,7 @@ pub struct InT3 {
 impl InT3 {
     pub fn new(from: T3Transcripts, thread: ThreadId) -> Self {
         Self {
-            reader: t3::TranscriptReader::new(thread.clone()),
+            reader: t3::TranscriptReader::new(thread.clone(), from.redactor.clone()),
             from,
             thread,
             items: Vec::new(),
@@ -147,7 +145,7 @@ impl InT3 {
     }
 
     /// `item` as the chat shows it.
-    fn line(&self, item: &ThreadItem) -> Line {
+    fn line(item: &ThreadItem) -> Line {
         let ask = item.request.as_ref().map(|request| Ask {
             kind: request.kind,
             form: match &request.form {
@@ -158,28 +156,10 @@ impl InT3 {
         });
         Line {
             ordinal: item.ordinal,
-            item: masked(&item.item, &self.from.redactor),
+            item: item.item.clone(),
             ask,
         }
     }
-}
-
-/// `item` without the user's keys. Files and pages keep their names, which lead to them.
-fn masked(item: &Item, redactor: &Redactor) -> Item {
-    let mut item = item.clone();
-    let clean = |text: &mut String| *text = redactor.redact(text);
-    match &mut item.kind {
-        ItemKind::Message { text, .. }
-        | ItemKind::Notice { text, .. }
-        | ItemKind::Reasoning(text)
-        | ItemKind::Request(text) => clean(text),
-        ItemKind::Tool(tool) => {
-            clean(&mut tool.summary);
-            tool.input.iter_mut().for_each(clean);
-            tool.output.iter_mut().for_each(clean);
-        }
-    }
-    item
 }
 
 impl Transcript for InT3 {
@@ -187,7 +167,7 @@ impl Transcript for InT3 {
         let T3Transcripts {
             database,
             attachments,
-            redactor,
+            ..
         } = &self.from;
         // The items last: the reader has moved past them then, so nothing after it may fail.
         let model = database.model_selection(&self.thread);
@@ -206,12 +186,9 @@ impl Transcript for InT3 {
             }
             Reading::Unchanged => Vec::new(),
             Reading::Changed(batch) => {
-                let lines = batch.items.iter().map(|item| self.line(item)).collect();
+                let lines = batch.items.iter().map(Self::line).collect();
                 t3::merge(&mut self.items, batch.items);
-                self.facts.run = match run_state(batch.latest_run, &self.items) {
-                    RunState::Failed(Some(why)) => RunState::Failed(Some(redactor.redact(&why))),
-                    run => run,
-                };
+                self.facts.run = run_state(batch.latest_run, &self.items);
                 self.facts.request = pending_request(&self.items).cloned();
                 self.facts.canvases = inline_canvases(&self.items);
                 lines
@@ -382,6 +359,7 @@ mod tests {
     use clawban_domain::agent_runtime::{RexCli, WorktreeKind};
     use clawban_domain::time::{Clock, SystemClock};
     use clawban_integrations::rex::RexClient;
+    use clawban_integrations::rex::redact::Redactor;
     use clawban_integrations::t3::db::Database;
     use clawban_integrations::t3::db::sample::{Layout, SampleHome};
 
@@ -462,7 +440,7 @@ mod tests {
     /// Everything a first read shows.
     fn shown(chat: &mut dyn Transcript) -> String {
         match chat.read() {
-            Some(Read::Changed(batch)) => format!("{:?}", batch.lines),
+            Some(Read::Changed(batch)) => format!("{batch:?}"),
             other => panic!("{other:?}"),
         }
     }
@@ -470,23 +448,31 @@ mod tests {
     #[test]
     fn a_registered_token_in_a_t3_thread_is_shown_masked() {
         let sample = SampleHome::build(Layout::Current).unwrap();
-        let read = |redactor: Redactor| {
+        let read = |thread: &str, token: Option<&str>| {
+            let redactor = Redactor::default();
+            token.iter().for_each(|token| redactor.register(token));
             let database = Database::new(sample.database(), Arc::new(SystemClock));
             let from = T3Transcripts {
                 database: Arc::new(database),
                 attachments: sample.paths().attachments(),
                 redactor: Arc::new(redactor),
             };
-            shown(&mut InT3::new(from, ThreadId::new("thread-maps")))
+            shown(&mut InT3::new(from, ThreadId::new(thread)))
         };
-        // It is in what a command was given.
-        let token = "TileSource";
-        assert!(read(Redactor::default()).contains(token));
-        let knows = Redactor::default();
-        knows.register(token);
-        let masked = read(knows);
-        assert!(!masked.contains(token), "{masked}");
-        assert!(masked.contains("rg -l [REDACTED] src"), "{masked}");
+        // In what a command was given, and in the form under the chat.
+        for (thread, token, masked) in [
+            ("thread-maps", "TileSource", "rg -l [REDACTED] src"),
+            (
+                "thread-cleanup",
+                "old-photos",
+                "prompt: \"rm -rf build/[REDACTED]\"",
+            ),
+        ] {
+            assert!(read(thread, None).contains(token));
+            let shown = read(thread, Some(token));
+            assert!(!shown.contains(token), "{shown}");
+            assert!(shown.contains(masked), "{shown}");
+        }
     }
 
     #[test]

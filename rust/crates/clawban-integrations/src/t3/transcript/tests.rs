@@ -450,7 +450,7 @@ fn a_reader_gets_only_what_changed() {
     say("a", 1, "2026-12-07T10:00:00.000Z", "one");
     say("b", 2, "2026-12-07T10:00:01.000Z", "two");
     let database = home.database();
-    let mut reader = TranscriptReader::new(id("t"));
+    let mut reader = TranscriptReader::new(id("t"), Arc::default());
     let mut read = || reader.read(&database, Path::new(ATTACHMENTS)).unwrap();
     let texts = |batch: &Batch| {
         batch
@@ -499,7 +499,7 @@ fn a_reader_says_when_nothing_changed() {
     };
     say("t", "a", 1);
     let database = home.database();
-    let mut reader = TranscriptReader::new(id("t"));
+    let mut reader = TranscriptReader::new(id("t"), Arc::default());
     let mut read = || {
         let read = reader.read_changes(&database, Path::new(ATTACHMENTS));
         match read.unwrap() {
@@ -534,7 +534,7 @@ fn a_reader_says_when_nothing_changed() {
 fn the_first_read_of_an_empty_thread_is_a_change() {
     let home = TestHome::new();
     let database = home.database();
-    let mut reader = TranscriptReader::new(id("t"));
+    let mut reader = TranscriptReader::new(id("t"), Arc::default());
     let mut read = || reader.read_changes(&database, Path::new(ATTACHMENTS));
     let empty = Batch {
         items: vec![],
@@ -549,7 +549,7 @@ fn the_sample_threads_read_as_a_chat() {
     let home = SampleHome::build(Layout::Current).unwrap();
     let database = Database::new(home.database(), TestClock::sample());
     let read = |thread| {
-        let mut reader = TranscriptReader::new(id(thread));
+        let mut reader = TranscriptReader::new(id(thread), Arc::default());
         reader.read(&database, &home.paths().attachments()).unwrap()
     };
     let maps = read("thread-maps");
@@ -565,7 +565,7 @@ fn the_sample_threads_read_as_a_chat() {
 fn old_captain_messages_read_as_the_captains() {
     let home = SampleHome::build(Layout::Current).unwrap();
     let database = Database::new(home.database(), TestClock::sample());
-    let mut reader = TranscriptReader::new(id("thread-captain"));
+    let mut reader = TranscriptReader::new(id("thread-captain"), Arc::default());
     let captain = reader.read(&database, &home.paths().attachments()).unwrap();
     let texts: Vec<_> = captain.items.iter().map(|item| message(item).0).collect();
     assert!(texts[0].starts_with("You are the **captain** of the Trailhead board."));
@@ -578,4 +578,55 @@ fn old_captain_messages_read_as_the_captains() {
         json!({"createdBy": "user", "text": "[Master] hi"}),
     );
     assert_eq!(message(&typed).0, "[Master] hi");
+}
+
+#[test]
+fn a_registered_token_is_masked_in_an_approval_wherever_it_is_read() {
+    let home = TestHome::new();
+    let token = "sample-token-1234";
+    // Titles end after 120 characters: in the middle of the token.
+    let command = format!("curl {} {token} /tiles", "x".repeat(105));
+    let approval = TestItem {
+        id: "ask",
+        ordinal: 1,
+        kind: "approval_request",
+        status: "waiting",
+        at: "2026-12-07T10:00:00.000Z",
+        payload: json!({
+            "requestId": "request-1", "requestKind": "command", "prompt": command,
+            "reason": format!("It sends {token}."),
+        }),
+    };
+    home.item("t", approval);
+    let output = TestItem {
+        id: "ran",
+        ordinal: 2,
+        kind: "command_execution",
+        status: "completed",
+        at: "2026-12-07T10:00:01.000Z",
+        payload: json!({
+            "input": "env",
+            "output": format!("{} {token}", "y".repeat(OUTPUT_CAP - 8)),
+        }),
+    };
+    home.item("t", output);
+    let redactor = Arc::new(Redactor::default());
+    redactor.register(token);
+    let database = home.database();
+    let mut reader = TranscriptReader::new(id("t"), redactor.clone());
+    let batch = reader.read(&database, Path::new(ATTACHMENTS)).unwrap();
+    let requests = database.masked_requests(&id("t"), &redactor).unwrap();
+    assert_eq!(pending_request(&batch.items), Some(&requests[0]));
+    let Form::Approval(form) = &requests[0].form else {
+        panic!("{requests:?}")
+    };
+    assert_eq!(
+        form.request.as_str(),
+        "request-1",
+        "it can still be answered"
+    );
+    assert!(form.prompt.ends_with("[REDACTED] /tiles"), "{form:?}");
+    assert_eq!(form.reason.as_deref(), Some("It sends [REDACTED]."));
+    let shown = format!("{:?} {requests:?}", batch.items);
+    assert!(!shown.contains("sample-t"), "{shown}");
 }

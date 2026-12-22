@@ -59,7 +59,8 @@ impl Lookups for ThisMac {
     }
 
     fn requests(&self, thread: &ThreadId) -> Result<Vec<PendingRequest>, DbError> {
-        self.t3.database.waiting_requests(thread)
+        let database = &self.t3.database;
+        database.masked_requests(thread, &self.parts.redactor)
     }
 
     fn skills(&self, runtime: RuntimeKind, workspace: Option<&Path>) -> Vec<Skill> {

@@ -1,16 +1,17 @@
 //! What the sheet offers: T3's projects, models and skills, read off the UI thread, and the repos known to Clawban.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use clawban_domain::agent_runtime::RuntimeKind;
 use clawban_domain::board::workspace::{RexWorkspace, T3Project, T3Workspace, ThreadModel};
 use clawban_domain::card::session::default_project;
+use clawban_engine::ports::Lookups;
 use clawban_integrations::git::Git;
 use clawban_integrations::process::SystemRunner;
 use clawban_integrations::t3::db::Database;
 use clawban_integrations::t3::models::{
-    self, Choice, Model, ModelOption, ModelSelection, OptionKind, OptionSelection, OptionValue,
-    Provider, ThreadRole,
+    self, ModelSelection, OptionSelection, OptionValue, Provider, ThreadRole,
 };
 use clawban_integrations::t3::paths::T3Paths;
 use clawban_integrations::t3::skills::{Skill, SkillFolders, SkillKind, SkillSource, config_dir};
@@ -27,7 +28,11 @@ pub struct FromT3 {
     pub providers: Vec<Provider>,
 }
 
-fn read_t3(home: &Path, clock: std::sync::Arc<dyn clawban_domain::time::Clock>) -> FromT3 {
+fn read_t3(
+    home: &Path,
+    clock: Arc<dyn clawban_domain::time::Clock>,
+    lookups: &dyn Lookups,
+) -> FromT3 {
     let paths = T3Paths::of_user(home);
     if !paths.launcher().exists() {
         return FromT3 {
@@ -41,67 +46,23 @@ fn read_t3(home: &Path, clock: std::sync::Arc<dyn clawban_domain::time::Clock>) 
     };
     FromT3 {
         projects,
-        providers: models::load(&paths),
-    }
-}
-
-fn level(id: &str, label: &str, is_default: bool) -> Choice {
-    Choice {
-        id: id.to_owned(),
-        label: label.to_owned(),
-        description: None,
-        is_default,
-    }
-}
-
-fn demo_model(slug: &str, name: &str, levels: Vec<Choice>) -> Model {
-    Model {
-        slug: slug.to_owned(),
-        name: name.to_owned(),
-        aliases: Vec::new(),
-        hidden: false,
-        options: vec![ModelOption {
-            id: "effort".to_owned(),
-            label: "Reasoning".to_owned(),
-            role: None,
-            kind: OptionKind::Select(levels),
-            current: None,
-            prompt_only: Vec::new(),
-        }],
+        providers: lookups.t3_models(),
     }
 }
 
 /// What the demo offers, as T3 isn't read there.
-pub fn demo() -> FromT3 {
+fn demo(providers: Vec<Provider>) -> FromT3 {
     let project = |id: &str, title: &str| T3Project {
         id: id.into(),
         title: title.to_owned(),
         workspace_root: format!("/demo/{id}"),
     };
-    let opus = vec![
-        level("low", "Low", false),
-        level("medium", "Medium", true),
-        level("high", "High", false),
-        level("max", "Max", false),
-    ];
-    let sonnet = vec![
-        level("low", "Low", false),
-        level("medium", "Medium", false),
-        level("high", "High", true),
-    ];
     FromT3 {
         projects: Projects::Found(vec![
             project("trailhead", "trailhead"),
             project("trailhead-api", "trailhead-api"),
         ]),
-        providers: vec![Provider {
-            id: "claudeAgent".to_owned(),
-            name: "Claude".to_owned(),
-            models: vec![
-                demo_model("claude-opus-5-5", "Claude Opus 5.5", opus),
-                demo_model("claude-sonnet-5-5", "Claude Sonnet 5.5", sonnet),
-            ],
-        }],
+        providers,
     }
 }
 
@@ -212,13 +173,16 @@ impl AppState {
         new.scene = self.new_session_mut().scene.take();
         *self.new_session_mut() = new;
         self.read_skills(tx);
+        let Some(lookups) = self.lookups() else {
+            return;
+        };
         let is_demo = self.is_demo();
         let clock = self.place.clock.clone();
         let read = move || {
             if is_demo {
-                demo()
+                demo(lookups.t3_models())
             } else {
-                read_t3(SystemRunner::new().home(), clock)
+                read_t3(SystemRunner::new().home(), clock, &*lookups)
             }
         };
         let board = self.session_board();
