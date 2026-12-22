@@ -1,0 +1,357 @@
+//! Eyes that see what a test puts there, and a monitor behind them.
+
+use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
+use std::sync::{Arc, Condvar, Mutex};
+
+use clawban_domain::agent_runtime::{AgentSnapshot, RuntimeError, RuntimeKind};
+use clawban_domain::board::column::ColumnRole;
+use clawban_domain::card::agent::{AgentStatus, CardAgent};
+use clawban_domain::ids::{BoardId, CardId, ThreadId};
+use clawban_domain::pr::{PrDetails, PullRequestRef};
+use clawban_domain::time::Span;
+use clawban_integrations::github::cache::{Changed, Refreshed};
+use clawban_integrations::t3::db::runs::RunSignature;
+
+use super::Monitor;
+use super::agent::{FailureSeen, Sighting};
+use super::eyes::Eyes;
+use crate::command::Visit;
+use crate::outbound::fakes::FakeHands;
+use crate::outbox::Mail;
+use crate::testing::{Rig, T0, agent, pane};
+
+/// Holds looks up until it's opened.
+#[derive(Default)]
+pub(crate) struct Gate {
+    is_shut: Mutex<bool>,
+    opened: Condvar,
+}
+
+impl Gate {
+    pub(crate) fn shut(&self) {
+        *self.is_shut.lock().unwrap() = true;
+    }
+
+    pub(crate) fn open(&self) {
+        *self.is_shut.lock().unwrap() = false;
+        self.opened.notify_all();
+    }
+
+    fn pass(&self) {
+        let shut = self.is_shut.lock().unwrap();
+        drop(self.opened.wait_while(shut, |shut| *shut).unwrap());
+    }
+}
+
+#[derive(Default)]
+struct Sights {
+    agents: HashMap<ThreadId, AgentSnapshot>,
+    failures: HashMap<ThreadId, FailureSeen>,
+    exited: HashSet<ThreadId>,
+    error: Option<RuntimeError>,
+    unsettled: HashSet<ThreadId>,
+    visits: Vec<Visit>,
+    runs: HashMap<ThreadId, RunSignature>,
+    is_connected: bool,
+    pulls: HashMap<String, PrDetails>,
+    /// What GitHub says once it's asked.
+    news: HashMap<String, PrDetails>,
+    branches: HashMap<String, Vec<PullRequestRef>>,
+    looks: Vec<ThreadId>,
+    asked_pulls: Vec<String>,
+    searches: usize,
+    under_way: usize,
+    most_at_once: usize,
+}
+
+pub(crate) struct FakeEyes {
+    sights: Mutex<Sights>,
+    pub gate: Gate,
+}
+
+impl Default for FakeEyes {
+    fn default() -> Self {
+        Self {
+            sights: Mutex::new(Sights {
+                is_connected: true,
+                ..Sights::default()
+            }),
+            gate: Gate::default(),
+        }
+    }
+}
+
+impl FakeEyes {
+    fn sights(&self) -> std::sync::MutexGuard<'_, Sights> {
+        self.sights.lock().unwrap()
+    }
+
+    /// Changes what is seen of a thread. One that was never described is completed.
+    pub(crate) fn show(&self, thread: &str, change: impl FnOnce(&mut AgentSnapshot)) {
+        let kind = if thread.starts_with("rex:") {
+            RuntimeKind::Rex
+        } else {
+            RuntimeKind::T3
+        };
+        let id = ThreadId::from(thread);
+        let mut sights = self.sights();
+        let new = || AgentSnapshot::new(id.clone(), kind, AgentStatus::Completed);
+        change(sights.agents.entry(id.clone()).or_insert_with(new));
+    }
+
+    pub(crate) fn status(&self, thread: &str, status: AgentStatus) {
+        self.show(thread, |seen| seen.status = status);
+    }
+
+    pub(crate) fn pulls(&self, thread: &str, pulls: &[PullRequestRef]) {
+        self.show(thread, |seen| seen.pull_requests = Some(pulls.to_vec()));
+    }
+
+    pub(crate) fn settled(&self, thread: &str, settled: Option<bool>) {
+        self.show(thread, |seen| seen.settled = settled);
+    }
+
+    pub(crate) fn fails(
+        &self,
+        thread: &str,
+        text: &str,
+        at: Option<clawban_domain::time::Timestamp>,
+    ) {
+        self.status(thread, AgentStatus::Failed);
+        let text = text.to_owned();
+        let failure = FailureSeen { text, at };
+        self.sights().failures.insert(thread.into(), failure);
+    }
+
+    pub(crate) fn exited(&self, thread: &str) {
+        self.sights().exited.insert(thread.into());
+    }
+
+    pub(crate) fn break_down(&self, error: Option<RuntimeError>) {
+        self.sights().error = error;
+    }
+
+    pub(crate) fn unsettled_in_t3(&self, thread: &str) {
+        self.sights().unsettled.insert(thread.into());
+    }
+
+    pub(crate) fn finished(&self, thread: &str, at: clawban_domain::time::Timestamp) {
+        self.sights().visits = vec![Visit {
+            thread: thread.into(),
+            finished_at: Some(at),
+            visited_at: None,
+        }];
+    }
+
+    pub(crate) fn run(&self, thread: &str, ordinal: i64) {
+        let status = "running".to_owned();
+        let run = RunSignature { ordinal, status };
+        self.sights().runs.insert(thread.into(), run);
+    }
+
+    pub(crate) fn connected(&self, on: bool) {
+        self.sights().is_connected = on;
+    }
+
+    /// GitHub has something new about a pull request, for whoever asks next.
+    pub(crate) fn news(&self, details: PrDetails) {
+        self.sights().news.insert(details.url.clone(), details);
+    }
+
+    pub(crate) fn on_branch(&self, branch: &str, pulls: &[PullRequestRef]) {
+        self.sights()
+            .branches
+            .insert(branch.to_owned(), pulls.to_vec());
+    }
+
+    /// How often anybody looked at a thread.
+    pub(crate) fn looks(&self) -> usize {
+        self.sights().looks.len()
+    }
+
+    pub(crate) fn most_at_once(&self) -> usize {
+        self.sights().most_at_once
+    }
+
+    pub(crate) fn searches(&self) -> usize {
+        self.sights().searches
+    }
+
+    pub(crate) fn asked_pulls(&self) -> Vec<String> {
+        std::mem::take(&mut self.sights().asked_pulls)
+    }
+}
+
+impl Eyes for FakeEyes {
+    fn look(&self, agent: &CardAgent) -> Result<Sighting, RuntimeError> {
+        {
+            let mut sights = self.sights();
+            sights.looks.push(agent.thread_id.clone());
+            sights.under_way += 1;
+            sights.most_at_once = sights.most_at_once.max(sights.under_way);
+        }
+        // What is seen is from before the wait, as with a real answer that is slow to come.
+        let (seen, failure, has_exited, error) = {
+            let sights = self.sights();
+            let thread = &agent.thread_id;
+            (
+                sights.agents.get(thread).cloned(),
+                sights.failures.get(thread).cloned(),
+                sights.exited.contains(thread),
+                sights.error.clone(),
+            )
+        };
+        self.gate.pass();
+        self.sights().under_way -= 1;
+        if let Some(error) = error {
+            return Err(error);
+        }
+        let new = || {
+            let (thread, kind) = (agent.thread_id.clone(), agent.effective_runtime());
+            AgentSnapshot::new(thread, kind, AgentStatus::Completed)
+        };
+        let snapshot = seen.unwrap_or_else(new);
+        Ok(Sighting {
+            failure: failure.filter(|_| snapshot.status == AgentStatus::Failed),
+            snapshot,
+            has_exited,
+        })
+    }
+
+    fn latest_runs(&self, _: &[ThreadId]) -> HashMap<ThreadId, RunSignature> {
+        self.sights().runs.clone()
+    }
+
+    fn unsettled(&self, threads: &[ThreadId]) -> HashSet<ThreadId> {
+        let unsettled = self.sights().unsettled.clone();
+        unsettled
+            .into_iter()
+            .filter(|t| threads.contains(t))
+            .collect()
+    }
+
+    fn visits(&self) -> Vec<Visit> {
+        self.sights().visits.clone()
+    }
+
+    fn is_connected_to_t3(&self) -> bool {
+        self.sights().is_connected
+    }
+
+    fn refresh_pulls(&self, urls: &[String], _: &HashSet<String>, _: bool) -> Refreshed {
+        let mut sights = self.sights();
+        sights.asked_pulls.extend(urls.iter().cloned());
+        let mut refreshed = Refreshed::default();
+        for url in urls {
+            if let Some(new) = sights.news.remove(url) {
+                let old = sights.pulls.insert(url.clone(), new.clone());
+                refreshed.changed.push(Changed { old, new });
+            }
+        }
+        refreshed
+    }
+
+    fn pull(&self, url: &str) -> Option<PrDetails> {
+        self.sights().pulls.get(url).cloned()
+    }
+
+    fn find_pulls(&self, _: &str, branches: &[String]) -> HashMap<String, Vec<PullRequestRef>> {
+        let mut sights = self.sights();
+        sights.searches += 1;
+        let found = branches
+            .iter()
+            .filter_map(|b| Some((b.clone(), sights.branches.get(b)?.clone())));
+        found.collect()
+    }
+}
+
+/// A monitor over an engine in a temporary folder.
+pub(crate) struct Watch {
+    pub rig: Rig,
+    pub hands: Arc<FakeHands>,
+    pub eyes: Arc<FakeEyes>,
+    pub monitor: Arc<Monitor>,
+}
+
+impl Deref for Watch {
+    type Target = Rig;
+    fn deref(&self) -> &Rig {
+        &self.rig
+    }
+}
+
+impl Watch {
+    pub(crate) fn new() -> Self {
+        Self::over(Rig::new())
+    }
+
+    pub(crate) fn over(rig: Rig) -> Self {
+        let hands = FakeHands::shared();
+        let eyes = Arc::<FakeEyes>::default();
+        let out = hands.live(rig.engine.ports().clock.clone());
+        let engine = rig.engine.clone();
+        let monitor = Monitor::new(engine, out, Arc::new(Mail::default()), eyes.clone());
+        let monitor = Arc::new(monitor);
+        Self {
+            rig,
+            hands,
+            eyes,
+            monitor,
+        }
+    }
+
+    /// Quits and starts again on the same files.
+    pub(crate) fn reopened(self) -> Self {
+        let Self { rig, monitor, .. } = self;
+        drop(monitor);
+        Self::over(rig.reopened())
+    }
+
+    /// A project board whose agents work in T3.
+    pub(crate) fn t3_board(&self) -> BoardId {
+        let board = self.project("Work");
+        self.use_t3(board);
+        board
+    }
+
+    /// A card with agent "t-1" on a board that uses T3.
+    pub(crate) fn with_card(&self, column: ColumnRole, agent: CardAgent) -> CardId {
+        self.add_agent(self.t3_board(), column, agent)
+    }
+
+    /// A card with a Rex agent in pane "block:1", in progress.
+    pub(crate) fn with_pane(&self, change: impl FnOnce(&mut CardAgent)) -> CardId {
+        let board = self.project("Rex");
+        self.use_rex(board);
+        let mut agent = agent(PANE, AgentStatus::Running);
+        agent.runtime = Some(RuntimeKind::Rex);
+        agent.rex = Some(pane("block:1"));
+        agent.branch = Some("clawban/rex-card".to_owned());
+        change(&mut agent);
+        self.add_agent(board, ColumnRole::InProgress, agent)
+    }
+
+    #[track_caller]
+    pub(crate) fn agent(&self, card: CardId) -> CardAgent {
+        self.card(card).agent.expect("the card has an agent")
+    }
+
+    pub(crate) fn wait(&self, by: Span) {
+        self.fakes.clock.advance(by);
+    }
+}
+
+/// The thread of [`Watch::with_pane`].
+pub(crate) const PANE: &str = "rex:block:1";
+
+pub(crate) fn completed(thread: &str) -> CardAgent {
+    agent(thread, AgentStatus::Completed)
+}
+
+pub(crate) fn with_pulls(thread: &str, status: AgentStatus, pulls: &[PullRequestRef]) -> CardAgent {
+    CardAgent {
+        pull_requests: pulls.to_vec(),
+        ..CardAgent::new(thread, status, T0)
+    }
+}

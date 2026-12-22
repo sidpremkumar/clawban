@@ -16,10 +16,10 @@ use clawban_integrations::linear::LinearApi;
 use clawban_integrations::linear::sync::Plan;
 use clawban_integrations::linear::sync::{Executed, execute};
 use clawban_integrations::rex::RexRuntime;
-use clawban_integrations::rex::runtime::StartCoordinator as StartInRex;
+use clawban_integrations::rex::runtime::{SettleOptions, StartCoordinator as StartInRex};
 use clawban_integrations::t3::server::Server;
 
-use super::{Hands, Part, StartCoordinator};
+use super::{Hands, Part, Settle, StartCoordinator};
 use crate::ports::PortError;
 
 const NO_PROJECT: &str = "Link the board to a T3 Code project in Board Settings first.";
@@ -74,8 +74,27 @@ impl Hands for RealHands {
         self.send(&thread, request)
     }
 
-    fn settle(&self, agent: &CardAgent, request: SettleRequest) -> Result<(), RuntimeError> {
+    fn settle(&self, agent: &CardAgent, request: &Settle) -> Result<(), RuntimeError> {
+        if agent.effective_runtime() == RuntimeKind::Rex && request.settled {
+            let remove_worktree = request.worktree.clone();
+            return self
+                .rex()?
+                .settle_with(agent, &SettleOptions { remove_worktree });
+        }
+        let request = SettleRequest {
+            settled: request.settled,
+            remove_worktree: false,
+        };
         self.parts.runtimes.for_agent(agent)?.settle(agent, request)
+    }
+
+    fn connect_to_t3(&self) -> Result<(), RuntimeError> {
+        self.parts.t3.connect().map_err(Self::t3_failed)
+    }
+
+    fn let_go(&self, agent: &CardAgent) -> Result<(), RuntimeError> {
+        self.rex()?.detach(agent);
+        Ok(())
     }
 
     fn retire(&self, coordinator: &CoordinatorThread) -> Result<(), RuntimeError> {
