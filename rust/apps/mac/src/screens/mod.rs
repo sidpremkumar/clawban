@@ -1,0 +1,164 @@
+//! Every screen of the app, one folder each. `README.md` says how a screen is built.
+
+pub mod board;
+pub mod board_settings;
+pub mod bridge;
+pub mod canvases;
+pub mod captain;
+pub mod card;
+pub mod diagnostics;
+pub mod import;
+pub mod inbox;
+pub mod missions;
+pub mod pr_review;
+pub mod prs;
+pub mod quick_task;
+pub mod search;
+pub mod settings;
+mod stub;
+pub mod tour;
+pub mod yard;
+
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
+
+use clawban_engine::events::Change;
+use rune::{Cx, El, Tx};
+
+use crate::shell::command::Command;
+use crate::shell::route::Route;
+use crate::shell::state::AppState;
+
+/// A named state of the window, for `--scene` and goldens.
+pub type Scene = (&'static str, fn(&mut AppState));
+
+/// One screen. Its folder's `mod.rs` defines it as `SCREEN`.
+pub struct Screen {
+    pub route: Route,
+    /// The folder's name, which is also the name of its goldens folder and of its first scene.
+    pub id: &'static str,
+    pub title: &'static str,
+    /// Adds the screen's own state, if it has any: `|states| states.insert(MyState::default())`.
+    pub init: fn(&mut ScreenStates),
+    pub view: fn(&AppState, &mut Cx<AppState>) -> El,
+    /// Hears each change of the engine's data, whether the screen is on show or not. The view asks the engine for what it
+    /// shows, so this is only for what the screen keeps itself.
+    pub on_change: fn(&mut AppState, &Change, &mut Tx),
+    /// Takes a command the shell doesn't answer; `false` passes it on.
+    pub on_command: fn(&mut AppState, &Command, &mut Tx) -> bool,
+    /// More states worth a snapshot.
+    pub scenes: &'static [Scene],
+}
+
+impl Screen {
+    /// A screen that keeps nothing and answers nothing.
+    pub const fn new(
+        route: Route,
+        (id, title): (&'static str, &'static str),
+        view: fn(&AppState, &mut Cx<AppState>) -> El,
+    ) -> Self {
+        Self {
+            route,
+            id,
+            title,
+            init: |_| {},
+            view,
+            on_change: |_, _, _| {},
+            on_command: |_, _, _| false,
+            scenes: &[],
+        }
+    }
+}
+
+pub static ALL: [Screen; 17] = [
+    board::SCREEN,
+    card::SCREEN,
+    captain::SCREEN,
+    inbox::SCREEN,
+    missions::SCREEN,
+    canvases::SCREEN,
+    bridge::SCREEN,
+    yard::SCREEN,
+    search::SCREEN,
+    quick_task::SCREEN,
+    prs::SCREEN,
+    pr_review::SCREEN,
+    import::SCREEN,
+    board_settings::SCREEN,
+    settings::SCREEN,
+    tour::SCREEN,
+    diagnostics::SCREEN,
+];
+
+/// The screen at `route`.
+pub fn at(route: Route) -> &'static Screen {
+    // A test checks that there is one for each.
+    ALL.iter().find(|s| s.route == route).unwrap_or(&ALL[0])
+}
+
+/// Every scene of the app: the shell's, then each screen on its own, then what the screens add.
+pub fn scenes() -> Vec<Scene> {
+    let mut scenes = crate::shell::scenes::ALL.to_vec();
+    scenes.extend(ALL.iter().flat_map(|screen| screen.scenes));
+    scenes
+}
+
+/// Each screen's state, found by its type, so adding one touches no shared file.
+#[derive(Default)]
+pub struct ScreenStates(HashMap<TypeId, Box<dyn Any>>);
+
+impl ScreenStates {
+    pub fn new() -> Self {
+        let mut states = Self::default();
+        for screen in &ALL {
+            (screen.init)(&mut states);
+        }
+        states
+    }
+}
+
+#[allow(dead_code, reason = "the first screen with state of its own uses them")]
+impl ScreenStates {
+    pub fn insert<T: 'static>(&mut self, state: T) {
+        self.0.insert(TypeId::of::<T>(), Box::new(state));
+    }
+
+    /// The state the screen's `init` inserted, or `None` if it inserted none of this type.
+    pub fn get<T: 'static>(&self) -> Option<&T> {
+        self.0.get(&TypeId::of::<T>())?.downcast_ref()
+    }
+
+    pub fn get_mut<T: 'static>(&mut self) -> Option<&mut T> {
+        self.0.get_mut(&TypeId::of::<T>())?.downcast_mut()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_route_has_one_screen_named_like_its_folder() {
+        for route in Route::ALL {
+            let screens = ALL.iter().filter(|s| s.route == route).count();
+            assert_eq!(screens, 1, "{route:?}");
+        }
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/screens");
+        for screen in &ALL {
+            assert!(
+                source.join(screen.id).join("mod.rs").is_file(),
+                "{}",
+                screen.id
+            );
+        }
+    }
+
+    #[test]
+    fn a_screens_state_is_found_by_its_type() {
+        let mut states = ScreenStates::new();
+        assert_eq!(states.get::<u8>(), None);
+        states.insert(7_u8);
+        *states.get_mut::<u8>().unwrap() += 1;
+        assert_eq!(states.get::<u8>(), Some(&8));
+    }
+}

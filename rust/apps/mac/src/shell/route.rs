@@ -1,0 +1,109 @@
+//! Every place the window can show, and which of them is on show.
+
+use clawban_domain::ids::BoardId;
+use clawban_integrations::http::status::Service;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Route {
+    Board,
+    Card,
+    Captain,
+    Inbox,
+    Missions,
+    Canvases,
+    Bridge,
+    Yard,
+    Search,
+    QuickTask,
+    Prs,
+    PrReview,
+    Import,
+    BoardSettings,
+    Settings,
+    Tour,
+    Diagnostics,
+}
+
+impl Route {
+    #[cfg(test)]
+    pub const ALL: [Self; 17] = [
+        Self::Board,
+        Self::Card,
+        Self::Captain,
+        Self::Inbox,
+        Self::Missions,
+        Self::Canvases,
+        Self::Bridge,
+        Self::Yard,
+        Self::Search,
+        Self::QuickTask,
+        Self::Prs,
+        Self::PrReview,
+        Self::Import,
+        Self::BoardSettings,
+        Self::Settings,
+        Self::Tour,
+        Self::Diagnostics,
+    ];
+
+    pub const fn area(self) -> Area {
+        match self {
+            Self::Board
+            | Self::Bridge
+            | Self::Yard
+            | Self::Prs
+            | Self::PrReview
+            | Self::Diagnostics => Area::Main,
+            Self::Card | Self::Captain | Self::Inbox | Self::Missions | Self::Canvases => {
+                Area::Panel
+            }
+            Self::Search
+            | Self::QuickTask
+            | Self::Import
+            | Self::BoardSettings
+            | Self::Settings
+            | Self::Tour => Area::Sheet,
+        }
+    }
+}
+
+/// Where a screen goes in the window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    /// Beside the sidebar.
+    Main,
+    /// At the board's trailing edge.
+    Panel,
+    /// Over the window, until it is closed.
+    Sheet,
+}
+
+/// What a sheet was opened for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum About {
+    #[default]
+    Nothing,
+    NewBoard,
+    Board(BoardId),
+    /// What to search for.
+    Text(String),
+    /// A part of the settings.
+    Service(Service),
+}
+
+/// A screen over the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sheet {
+    pub route: Route,
+    pub about: About,
+}
+
+/// What covers the board on show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Over {
+    #[default]
+    Nothing,
+    Bridge,
+    PullRequests,
+    Diagnostics,
+}
