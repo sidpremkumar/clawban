@@ -33,19 +33,19 @@ const NONE: Mods = Mods {
     logo: false,
 };
 
-fn trailhead() -> (Rig, BoardId) {
+pub(super) fn trailhead() -> (Rig, BoardId) {
     let mut rig = Rig::new();
     let board = rig.board("Trailhead");
     rig.run(Command::OpenBoard(board));
     (rig, board)
 }
 
-fn column(app: &AppState, board: BoardId, role: ColumnRole) -> ColumnId {
+pub(super) fn column(app: &AppState, board: BoardId, role: ColumnRole) -> ColumnId {
     let view = app.view().unwrap();
     view.board(board).unwrap().column_for(role).unwrap().id
 }
 
-fn cards(app: &AppState, column: ColumnId) -> Vec<CardId> {
+pub(super) fn cards(app: &AppState, column: ColumnId) -> Vec<CardId> {
     let view = app.view().unwrap();
     view.cards_in(column, None).iter().map(|c| c.id).collect()
 }
@@ -57,13 +57,13 @@ fn card_that(app: &AppState, fits: impl Fn(&Card) -> bool) -> CardId {
     found.id
 }
 
-fn center(rig: &Rig, key: &str) -> (f32, f32) {
+pub(super) fn center(rig: &Rig, key: &str) -> (f32, f32) {
     let found = rig.rt.find(key);
     found.unwrap_or_else(|| panic!("{key} isn't built"))
 }
 
 /// Adds local cards until the column has this many.
-fn fill(rig: &Rig, board: BoardId, column: ColumnId, count: usize) {
+pub(super) fn fill(rig: &Rig, board: BoardId, column: ColumnId, count: usize) {
     let engine = rig.app().engine().unwrap().clone();
     for index in cards(rig.app(), column).len()..count {
         let draft = CardDraft {
@@ -488,6 +488,25 @@ fn nothing_is_on_show_once_another_app_is_in_front() {
     assert_eq!(rig.app().on_show(), shown);
     focus(&mut rig, false);
     assert_eq!(rig.app().on_show(), OnShow::default());
+}
+
+#[test]
+fn the_minutes_rest_in_a_hidden_window_and_are_made_up_for_once() {
+    let (mut rig, _) = trailhead();
+    let is_due_in = |rig: &mut Rig, seconds: f64| {
+        let mut is_due = false;
+        rig.update(|app, tx| is_due = app.poll_board(tx.clock() + seconds, tx));
+        is_due
+    };
+    assert!(is_due_in(&mut rig, 61.0));
+    rig.update(|app, tx| app.show_window(false, tx));
+    for _ in 0..60 * 60 {
+        rig.rt.frame(1.0);
+    }
+    assert!(!is_due_in(&mut rig, 0.0));
+    rig.update(|app, tx| app.show_window(true, tx));
+    assert!(!is_due_in(&mut rig, 59.0), "showing did what was due");
+    assert!(is_due_in(&mut rig, 61.0), "and the minutes go on");
 }
 
 #[test]

@@ -160,7 +160,7 @@ impl Listing {
             .no_focus_ring()
             .active_descendant(current)
             .on_key(keys)
-            .on_mount(|_: &mut AppState, tx| tx.focus(LIST, false));
+            .on_mount(|app: &mut AppState, tx| app.start_at(LIST, tx));
         let foot = row()
             .w_full()
             .center_y()

@@ -120,7 +120,9 @@ fn submit(app: &mut AppState, tx: &mut Tx) {
 }
 
 fn import(app: &mut AppState, reference: String, tx: &mut Tx) {
-    let Some(board) = app.selected else { return };
+    let Some(board) = super::board(app) else {
+        return;
+    };
     if issues(app).importing.is_some() {
         return;
     }
@@ -267,7 +269,7 @@ fn results(app: &AppState, theme: &Theme, issues: &Issues) -> El {
 fn hit_row(app: &AppState, theme: &Theme, issues: &Issues, hit: &IssueHit) -> El {
     let view = app.view();
     let is_on_board = view.is_some_and(|view| {
-        let board = app.selected;
+        let board = super::board(app);
         let mut cards = board.into_iter().flat_map(|board| view.cards_on(board));
         cards.any(|card| card.linear_issue().is_some_and(|l| l.issue_id == hit.id))
     });

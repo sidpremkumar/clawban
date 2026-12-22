@@ -167,17 +167,23 @@ impl AppState {
                 );
             }
             Ok(None) => {}
-            Err(why) => app.card_panel_mut(id).start.repo_error = Some(why.to_string()),
+            Err(why) => app.refuse_card_folder(id, why.to_string()),
         });
+    }
+
+    /// Says on the card that asked why there is no folder. The panel has one card's draft, so while it shows another
+    /// card there is nowhere to say it.
+    pub(super) fn refuse_card_folder(&mut self, id: CardId, why: String) {
+        if self.card == Some(id) {
+            self.card_panel_mut(id).start.repo_error = Some(why);
+        }
     }
 
     pub fn got_card_repo(&mut self, id: CardId, repo: Result<LocalRepo, Refused>, tx: &mut Tx) {
         let repo = match repo {
             Ok(repo) => repo,
             Err(Refused::Because(why)) => {
-                if self.card == Some(id) {
-                    self.card_panel_mut(id).start.repo_error = Some(why);
-                }
+                self.refuse_card_folder(id, why);
                 return;
             }
             // Nothing leaves this Mac to look at a folder.

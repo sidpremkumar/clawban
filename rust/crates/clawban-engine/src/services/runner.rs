@@ -14,14 +14,11 @@ use crate::ports::Outside;
 const ROUND: Duration = pace(5000);
 /// Between two looks for pull requests to read, each of which has its own pace.
 const PULLS: Duration = pace(5000);
-/// Between two looks for mail that is due.
+/// Between two looks for mail, or for something else that keeps its own time, that is due.
 const MAIL: Duration = pace(1000);
 
 /// Between two looks for errands: a mission's messages, and mates and agents to start.
 const ERRANDS: Duration = pace(250);
-
-/// Between two looks at how full the coordinators' sessions are.
-const CONTEXT: Duration = pace(15_000);
 
 /// Between two looks at the files with T3 Code's theme.
 const THEME: Duration = pace(2000);
@@ -127,7 +124,7 @@ impl Runner {
 
         // Apart from the round: a long transcript takes a while to read.
         let at = desk.clone();
-        runner.spawn("clawban-context", CONTEXT, move || at.gauge.look(&[]))?;
+        runner.spawn("clawban-context", MAIL, move || at.gauge.tick())?;
 
         let at = desk.clone();
         runner.spawn("clawban-theme", THEME, move || at.theme.look())?;

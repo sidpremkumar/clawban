@@ -452,7 +452,7 @@ fn rex(sheet: &Sheet<'_>, layer: &mut Vec<El>) -> Vec<El> {
     let add = Button::secondary("Add…")
         .key("add-repo")
         .help("Add local git repository")
-        .on_press(|_: &mut AppState, tx| pick_repo(tx));
+        .on_press(pick_repo);
     let repo = row()
         .center_y()
         .gap(6.0)
@@ -513,25 +513,31 @@ fn rex_worktrees(theme: &Theme, agents: &Agents, uses_clove: bool) -> Vec<El> {
     rows
 }
 
-fn pick_repo(tx: &mut Tx) {
+/// The sheet can be gone, or open for another board, before the dialog is.
+pub(super) fn pick_repo(app: &mut AppState, tx: &mut Tx) {
+    let opened = state(app).ask();
     let options = FileDialogOptions {
         title: "Choose Repository".to_owned(),
         ..FileDialogOptions::default()
     };
-    tx.open_folder(options, |app: &mut AppState, answer, tx| match answer {
-        Ok(Some(folder)) => {
-            let outside = Outside::of(app);
-            state(app).repo_error = None;
-            let asked = state(app).ask();
-            app.in_background(
-                move || outside.local_repo(&folder),
-                move |app, repo, tx| add_repo(app, asked, repo, tx),
-                tx,
-            );
-        }
-        Ok(None) => {}
-        Err(why) => state(app).repo_error = Some(why.to_string()),
-    });
+    tx.open_folder(
+        options,
+        move |app: &mut AppState, answer, tx| match answer {
+            _ if !state(app).is_current(opened) => {}
+            Ok(Some(folder)) => {
+                let outside = Outside::of(app);
+                state(app).repo_error = None;
+                let asked = state(app).ask();
+                app.in_background(
+                    move || outside.local_repo(&folder),
+                    move |app, repo, tx| add_repo(app, asked, repo, tx),
+                    tx,
+                );
+            }
+            Ok(None) => {}
+            Err(why) => state(app).repo_error = Some(why.to_string()),
+        },
+    );
 }
 
 /// Remembers the repo for every board and chooses it for this one.

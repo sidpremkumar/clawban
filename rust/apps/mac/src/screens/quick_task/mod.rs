@@ -34,6 +34,7 @@ use state::NewSession;
 pub const SCREEN: Screen = Screen {
     init: |states| states.insert(NewSession::default()),
     scenes: scenes::ALL,
+    has_draft: |app| app.new_session().is_some_and(NewSession::has_draft),
     ..Screen::new(
         Route::QuickTask,
         ("quick_task", "New session or board"),

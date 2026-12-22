@@ -488,6 +488,10 @@ pub(crate) enum Refusal {
     RelativePicture,
     #[error("`path` must end in .png.")]
     PictureNotPng,
+    #[error(
+        "A dev build writes pictures only outside the shipped app's folder, and takes no path with `..` or a broken link in it."
+    )]
+    PictureElsewhere,
     #[error("Couldn't draw the canvas: {0}.")]
     CanvasNotDrawn(String),
     #[error("Couldn't write {0}: {1}.")]
