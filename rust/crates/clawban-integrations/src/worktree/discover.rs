@@ -35,6 +35,12 @@ pub struct Candidate {
 }
 
 impl Candidate {
+    /// Its branch, or its folder's name.
+    pub fn name(&self) -> String {
+        let folder = || self.path.file_name().unwrap_or_default().to_string_lossy();
+        self.branch.clone().unwrap_or_else(|| folder().into_owned())
+    }
+
     /// Whether it can be swept.
     pub fn is_removable(&self) -> bool {
         self.report.is_safe()
@@ -51,12 +57,6 @@ impl Candidate {
             true => State::InUse,
             false => State::Ready,
         }
-    }
-
-    fn label(&self) -> String {
-        let folder = || self.path.file_name().unwrap_or_default().to_string_lossy();
-        let label = self.branch.as_deref().map_or_else(folder, Into::into);
-        label.to_lowercase()
     }
 }
 
@@ -145,7 +145,7 @@ impl Worktrees {
                 !candidate.is_preselected(),
                 !candidate.is_removable(),
                 !candidate.is_tracked,
-                candidate.label(),
+                candidate.name().to_lowercase(),
                 candidate.path.clone(),
             )
         });

@@ -33,14 +33,6 @@ impl Mcp {
     }
 }
 
-const fn name(cli: AgentCli) -> &'static str {
-    match cli {
-        AgentCli::Claude => "T3 Code / Claude Code",
-        AgentCli::Codex => "Codex",
-        AgentCli::Agy => "Antigravity (agy)",
-    }
-}
-
 const fn id(cli: AgentCli) -> &'static str {
     match cli {
         AgentCli::Claude => "claude",
@@ -116,9 +108,9 @@ fn cli_row(shown: &Shown<'_>, cli: AgentCli, status: &Status) -> El {
         Err(_) => ("Unavailable", p.text_dim),
     };
     let label = match status {
-        Ok(CliStatus::Registered) => format!("Remove from {}", name(cli)),
-        Ok(CliStatus::Outdated) => format!("Repair in {}", name(cli)),
-        _ => format!("Add to {}", name(cli)),
+        Ok(CliStatus::Registered) => format!("Remove from {}", cli.name()),
+        Ok(CliStatus::Outdated) => format!("Repair in {}", cli.name()),
+        _ => format!("Add to {}", cli.name()),
     };
     let adds = !matches!(status, Ok(CliStatus::Registered));
     let button = if cli == AgentCli::Claude && adds {
@@ -146,31 +138,16 @@ fn register(app: &mut AppState, cli: AgentCli, adds: bool, tx: &mut Tx) {
     let Some(engine) = app.engine().cloned() else {
         return;
     };
-    let acts = Outside::of(app).acts();
+    let outside = Outside::of(app);
     let mcp = &mut state(app).mcp;
-    if !acts {
-        let doing = if adds { "add" } else { "remove" };
-        let side = if adds { "to" } else { "from" };
-        let would_have = format!("{doing} Clawban's tools {side} {}", name(cli));
-        mcp.result = Some(Err(Refused::dry_run(would_have)));
-        return;
-    }
     mcp.busy = Some(cli);
     mcp.result = None;
-    let work = move || {
-        let clis = &engine.ports().clis;
-        if adds {
-            clis.register(cli)
-        } else {
-            clis.unregister(cli)
-        }
-    };
-    let done = move |app: &mut AppState, changed: Result<(), PortError>, tx: &mut Tx| {
+    let work = move || outside.set_tools(&engine, cli, adds);
+    let done = move |app: &mut AppState, changed: Result<(), Refused>, tx: &mut Tx| {
         let mcp = &mut state(app).mcp;
         mcp.busy = None;
         let said = if adds { "Added to" } else { "Removed from" };
-        let changed = changed.map(|()| format!("{said} {}", name(cli)));
-        mcp.result = Some(changed.map_err(Refused::because));
+        mcp.result = Some(changed.map(|()| format!("{said} {}", cli.name())));
         load(app, tx);
     };
     look_up(app, tx, work, done);

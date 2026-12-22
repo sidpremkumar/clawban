@@ -15,6 +15,7 @@ use clawban_integrations::grafana::{Datasource, GrafanaError, QueryResult};
 use clawban_integrations::http::images::{Image, MAX_ICON_BYTES};
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::{Block, Inspection, Session, Window};
+use clawban_integrations::rex::hooks::HookInstaller;
 use clawban_integrations::rex::import::Pane;
 use clawban_integrations::rex::transcript::TranscriptSources;
 use clawban_integrations::t3::cli::{CliError, ThreadListing, ThreadSummary};
@@ -53,6 +54,7 @@ pub struct FakeLookups {
     /// Every runtime knows the same, everywhere.
     pub skills: Vec<Skill>,
     pub sessions: Vec<Inspection>,
+    pub hooks: Option<HookInstaller>,
     /// `None` isn't connected.
     pub linear: Option<Arc<SampleLinear>>,
     /// Every repo has the same.
@@ -177,6 +179,7 @@ impl FakeLookups {
                     ),
                 ],
             }],
+            hooks: None,
             sessions: vec![Inspection {
                 session: Session {
                     id: "session:de30".into(),
@@ -252,6 +255,10 @@ fn of<K: PartialEq, V: Clone>(all: &[(K, V)], key: &K) -> Option<V> {
 }
 
 impl Lookups for FakeLookups {
+    fn rex_hooks(&self, _: &Path) -> Option<HookInstaller> {
+        self.hooks.clone()
+    }
+
     fn t3_installed(&self) -> bool {
         self.t3_installed
     }

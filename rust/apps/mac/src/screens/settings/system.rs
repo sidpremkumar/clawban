@@ -1,6 +1,7 @@
 //! System: updates, the tour, and what helps to find out why something is slow or broken.
 
 use clawban_engine::engine::Engine;
+use clawban_kit::theme::Theme;
 use clawban_kit::tokens::TypeRole;
 use clawban_kit::ui::{Button, ErrorState, mono_badge, rule};
 use clawban_store::settings::AppSettings;
@@ -13,6 +14,9 @@ use super::{Shown, buttons, card, form, in_card, look_up, state};
 use crate::shell::command::Command;
 use crate::shell::state::AppState;
 use crate::update::{Track, Updates};
+
+const LOCAL_BUILD: &str =
+    "This is a local build, so it doesn't update itself. Releases published from GitHub do.";
 
 /// The updater as the section shows it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,44 +86,13 @@ pub(super) fn updates(shown: &Shown<'_>) -> El {
         "Version",
         mono_badge(theme, version, None),
     )];
-    let real = shown.app.build.updates.as_ref().ok().map(Updater::of);
-    let Some(updater) = system.updater.clone().or(real) else {
-        rows.push(form::note(
-            theme,
-            "This is a local build, so it doesn't update itself. Releases published from GitHub do.",
-        ));
+    let Some(updater) = updater(shown) else {
+        rows.push(form::note(theme, LOCAL_BUILD));
         return card(shown, Section::Updates, None, rows);
     };
     rows.push(rule(theme));
-    rows.push(form::toggle(
-        theme,
-        "automatic-updates",
-        "Check for updates automatically",
-        updater.is_automatic,
-        |app, tx| {
-            update(
-                app,
-                "change whether Clawban looks for updates",
-                tx,
-                |app, _| {
-                    if let Ok(updates) = &mut app.build.updates {
-                        updates.check_by_itself(!updates.checks_by_itself());
-                    }
-                },
-            );
-        },
-    ));
-    rows.push(form::toggle(
-        theme,
-        "beta-updates",
-        "Beta updates",
-        updater.is_beta,
-        |app, tx| {
-            update(app, "change which updates Clawban gets", tx, |app, tx| {
-                app.run(Command::SwitchUpdateTrack, tx);
-            });
-        },
-    ));
+    rows.push(automatic(theme, &updater));
+    rows.push(beta(theme, "Beta updates", &updater));
     rows.push(form::note(
         theme,
         if updater.is_beta {
@@ -162,6 +135,50 @@ pub(super) fn updates(shown: &Shown<'_>) -> El {
         (system.refused.as_ref()).map(|why| form::refusal(theme, why).key("updates-refused")),
     );
     card(shown, Section::Updates, None, rows)
+}
+
+fn updater(shown: &Shown<'_>) -> Option<Updater> {
+    let real = shown.app.build.updates.as_ref().ok().map(Updater::of);
+    shown.state.system.updater.clone().or(real)
+}
+
+fn automatic(theme: &Theme, updater: &Updater) -> El {
+    let (key, label) = ("automatic-updates", "Check for updates automatically");
+    form::toggle(theme, key, label, updater.is_automatic, |app, tx| {
+        let would_have = "change whether Clawban looks for updates";
+        update(app, would_have, tx, |app, _| {
+            if let Ok(updates) = &mut app.build.updates {
+                updates.check_by_itself(!updates.checks_by_itself());
+            }
+        });
+    })
+}
+
+fn beta(theme: &Theme, label: &str, updater: &Updater) -> El {
+    form::toggle(theme, "beta-updates", label, updater.is_beta, |app, tx| {
+        update(app, "change which updates Clawban gets", tx, |app, tx| {
+            app.run(Command::SwitchUpdateTrack, tx);
+        });
+    })
+}
+
+/// What the tour shows of the updates.
+pub(super) fn setup(shown: &Shown<'_>) -> Vec<El> {
+    let theme = shown.theme;
+    let Some(updater) = updater(shown) else {
+        return vec![form::note(theme, LOCAL_BUILD)];
+    };
+    let mut rows = vec![
+        automatic(theme, &updater),
+        beta(theme, "Join the beta (every merged build)", &updater),
+        form::note(
+            theme,
+            "You can change either one later in Settings → Updates.",
+        ),
+    ];
+    let refused = shown.state.system.refused.as_ref();
+    rows.extend(refused.map(|why| form::refusal(theme, why).key("updates-refused")));
+    rows
 }
 
 pub(super) fn getting_started(shown: &Shown<'_>) -> El {

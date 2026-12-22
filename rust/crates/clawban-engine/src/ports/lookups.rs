@@ -13,6 +13,7 @@ use clawban_integrations::grafana::{Datasource, GrafanaError, QueryResult};
 use clawban_integrations::http::images::{Image, ImageError};
 use clawban_integrations::rex::RexError;
 use clawban_integrations::rex::client::Inspection;
+use clawban_integrations::rex::hooks::HookInstaller;
 use clawban_integrations::rex::import::Pane;
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::transcript::TranscriptSources;
@@ -59,6 +60,10 @@ pub trait Lookups: Send + Sync {
     /// Every pane in Rex.
     fn rex_panes(&self) -> Result<Vec<Pane>, RexError>;
     fn rex_session(&self, session: &RexSessionId) -> Result<Inspection, RexError>;
+
+    /// Clawban's hook `program` in the CLIs' settings, to look at. Changing them is the gate's:
+    /// [`Outbound::set_rex_hook`](crate::outbound::Outbound::set_rex_hook). `None` where there are no CLIs.
+    fn rex_hooks(&self, program: &Path) -> Option<HookInstaller>;
 
     /// The user's Linear, to read: the same as [`Desk::linear`](crate::services::Desk::linear), also where no services
     /// run. `None` while it isn't connected.

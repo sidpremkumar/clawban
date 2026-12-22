@@ -151,14 +151,20 @@ impl Grip {
 /// The big claw with its cable, for the top edge of a card `width` points wide. `hoisted`: the app works it, so its
 /// cable runs up past the top of the board; in a hand it fades out.
 pub(crate) fn carrying_claw(theme: &Theme, width: f32, grip: &Grip, hoisted: bool) -> El {
-    /// Longer than any board is high.
-    const HOIST: f32 = 3000.0;
-    let accent = theme.p.accent;
-    let ink = accent.color();
+    let ink = theme.p.accent.color();
     let arms = SIDES
         .iter()
         .zip(&grip.0)
         .map(|(side, live)| arm(SIZE, *side, ink).live_rotation(live.smooth(GRAB)));
+    hanging(theme, width, arms, hoisted)
+}
+
+/// The cable with the head and these arms at its end.
+fn hanging(theme: &Theme, width: f32, arms: impl Iterator<Item = El>, hoisted: bool) -> El {
+    /// Longer than any board is high.
+    const HOIST: f32 = 3000.0;
+    let accent = theme.p.accent;
+    let ink = accent.color();
     let (cable, length) = if hoisted {
         (el().fill(ink), CABLE + HOIST)
     } else {
@@ -181,6 +187,28 @@ pub(crate) fn carrying_claw(theme: &Theme, width: f32, grip: &Grip, hoisted: boo
                 .children(arms)
                 .child(head(SIZE, ink)),
         )
+}
+
+/// A card and the claw that comes for it, at one moment of a drawing that moves them itself. `grip` goes from 0, wide
+/// open, to 1, holding the card. The claw hangs `above` points over where it holds the card; `None` leaves it out.
+pub fn card_in_claw(
+    theme: &Theme,
+    size: [f32; 2],
+    grip: f32,
+    above: Option<f32>,
+    content: impl IntoIterator<Item = El>,
+) -> El {
+    let p = &theme.p;
+    let claw = above.map(|above| {
+        let open = 1.0 - grip * (1.0 - HOLDING);
+        let ink = p.accent.color();
+        let arms = SIDES.map(|side| arm(SIZE, side, ink).rotate(angle(side, open)));
+        hanging(theme, size[0], arms.into_iter(), true).offset(0.0, -above)
+    });
+    el().size(size[0], size[1])
+        .child(dent::pressed(size, grip, p.card, (1.0, p.card_border)))
+        .children(content)
+        .children(claw)
 }
 
 /// The shade on a held card where the fingers press it in. Goes behind the card's text.
@@ -229,5 +257,45 @@ mod tests {
     fn the_card_swings_from_the_top_of_the_cable() {
         assert_eq!(PIVOT_ABOVE, 66.0);
         assert!(finger_offset() > 5.0 && finger_offset() < SIZE / 2.0);
+    }
+
+    struct Moment {
+        theme: Theme,
+        grip: f32,
+        above: Option<f32>,
+    }
+
+    /// Where the card in a claw is, and the claw over it, by the size of its box.
+    fn drawn(grip: f32, above: Option<f32>) -> ([f32; 4], Vec<[f32; 4]>) {
+        let view = |app: &Moment, _: &mut rune::Cx<Moment>| {
+            let words = el().key("words").size(40.0, 10.0);
+            let card = card_in_claw(&app.theme, [220.0, 60.0], app.grip, app.above, [words]);
+            el().size(400.0, 400.0)
+                .child(card.key("card").absolute(50.0, 200.0))
+        };
+        let theme = Theme::new(crate::theme::Palette::CLASSIC, crate::tokens::Tokens::MAC);
+        let app = Moment { theme, grip, above };
+        let mut rt = rune::Runtime::new(app, view, (400.0, 400.0), rune::Env::new(true, 1.0));
+        rt.frame(0.0);
+        let all = rt.elements();
+        let of = |key: &str| all.iter().find(|e| e.key.as_deref() == Some(key)).unwrap();
+        assert_eq!(of("words").rect[..2], of("card").rect[..2], "what is on it");
+        let rects = all.iter().map(|e| e.rect);
+        let claws = rects.filter(|[_, _, w, h]| *w == SIZE && *h == SIZE);
+        (of("card").rect, claws.collect())
+    }
+
+    #[test]
+    fn a_card_keeps_its_place_whatever_the_claw_over_it_does() {
+        let (alone, none) = drawn(0.0, None);
+        assert_eq!(alone, [50.0, 200.0, 220.0, 60.0]);
+        assert!(none.is_empty(), "no claw: {none:?}");
+        let (held, near) = drawn(1.0, Some(0.0));
+        let (waiting, far) = drawn(0.0, Some(80.0));
+        assert_eq!((held, waiting), (alone, alone));
+        assert!(!near.is_empty() && near.len() == far.len());
+        for (near, far) in near.iter().zip(&far) {
+            assert!((near[1] - far[1] - 80.0).abs() < 0.5, "{near:?} {far:?}");
+        }
     }
 }

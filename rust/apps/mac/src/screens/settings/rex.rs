@@ -299,6 +299,9 @@ fn hook(shown: &Shown<'_>, cli: RexCli, status: &Result<HookStatus, String>) -> 
 }
 
 fn set_hook(app: &mut AppState, cli: RexCli, install: bool, tx: &mut Tx) {
+    let Some(engine) = app.engine().cloned() else {
+        return;
+    };
     let outside = Outside::of(app);
     let rex = rex(app);
     rex.hook_busy = Some(cli);
@@ -309,7 +312,12 @@ fn set_hook(app: &mut AppState, cli: RexCli, install: bool, tx: &mut Tx) {
         rex.hook_refused = done.err();
         load(app, tx);
     };
-    look_up(app, tx, move || outside.set_hook(cli, install), done);
+    look_up(
+        app,
+        tx,
+        move || outside.set_hook(&engine, cli, install),
+        done,
+    );
 }
 
 fn repos(shown: &Shown<'_>) -> Vec<El> {
