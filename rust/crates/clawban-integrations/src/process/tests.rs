@@ -8,7 +8,8 @@ use rustix::io::Errno;
 use rustix::process::{Pid, test_kill_process};
 use tempfile::TempDir;
 
-use super::spawn::{run_waiting, wait_for_exit};
+use super::spawn::{self, has_exited, run_waiting, wait_for_exit};
+use super::stream::{Lines, run_looking};
 use super::system::with_tool_folders;
 use super::tool::{find, validated};
 use super::version::{VersionError, parse_clove, parse_rex};
@@ -465,10 +466,117 @@ fn cancelling_a_stream_ends_the_process() {
 
 #[test]
 fn a_stream_ends_with_its_process_even_when_a_child_holds_it() {
-    let (runner, _home) = runner_with("sleep 30 & echo one");
+    let (runner, home) = runner_at_home("sleep 30 & echo $! > \"$HOME/child\"; echo one");
     let (end, lines) = stream(&runner, &CancelToken::default());
     assert_eq!(
         (end.unwrap().status, lines),
         (Some(0), vec!["one".to_owned()])
     );
+    assert!(is_gone(&home.path().join("child")), "nor does it stay");
+}
+
+#[test]
+fn a_stream_that_closes_takes_what_the_process_started_along() {
+    let (runner, home) = runner_at_home(
+        "sleep 30 > /dev/null & echo $! > \"$HOME/child\"; echo one; exec >&-; sleep 0.1; exit 3",
+    );
+    let (end, lines) = stream(&runner, &CancelToken::default());
+    assert_eq!(
+        (end.unwrap().status, lines),
+        (Some(3), vec!["one".to_owned()]),
+        "it got the time to exit by itself"
+    );
+    assert!(is_gone(&home.path().join("child")));
+}
+
+/// A script that exits at once and leaves a child which prints `last` every `gap` seconds. The child ignores SIGTERM and
+/// a closed stream, so only SIGKILL ends it.
+fn leaves_a_chatty_child(gap: &str) -> String {
+    format!(
+        "cd \"$HOME\"
+(trap '' TERM PIPE; while [ ! -s parent ]; do sleep 0.01; done; while :; do sleep {gap}; echo last; done) &
+echo $! > child; echo $$ > parent"
+    )
+}
+
+/// Streams the runner's `rex` with `look` in place of the real look at whether it has exited.
+fn stream_looking(
+    runner: &SystemRunner,
+    cancel: &CancelToken,
+    on_line: &mut dyn FnMut(&[u8]),
+    look: impl Fn(Pid) -> Result<bool, Errno>,
+) -> Result<StreamEnd, ProcessError> {
+    let program = runner.locate(Tool::Rex).unwrap();
+    let command = spawn::command(&program, &rex(), &runner.env);
+    let lines = Lines::new(10, on_line);
+    run_looking(command, Tool::Rex, lines, cancel, runner.kill_grace, look)
+}
+
+#[test]
+fn cancelling_a_stream_ends_a_child_that_outlived_the_process() {
+    // Around the time between two looks, so the cancel comes before and after the exit was seen.
+    for gap in ["0.01", "0.04", "0.06", "0.08"] {
+        let (runner, home) = runner_at_home(&leaves_a_chatty_child(gap));
+        let (end, _) = stream(&runner, &CancelToken::default());
+        assert_eq!(end.unwrap().status, Some(0), "{gap}");
+        assert!(is_gone(&home.path().join("parent")), "{gap}");
+        assert!(is_gone(&home.path().join("child")), "{gap}");
+    }
+}
+
+#[test]
+fn a_cancel_right_after_the_exit_was_seen_ends_the_child_too() {
+    let (runner, home) = runner_at_home(&leaves_a_chatty_child("0.2"));
+    let cancel = CancelToken::default();
+    let end = stream_looking(&runner, &cancel, &mut |_| {}, |pid| {
+        let exited = has_exited(pid)?;
+        if exited {
+            cancel.cancel();
+        }
+        Ok(exited)
+    });
+    assert_eq!(end.unwrap().status, Some(0));
+    assert!(cancel.is_cancelled());
+    assert!(is_gone(&home.path().join("parent")));
+    assert!(is_gone(&home.path().join("child")));
+}
+
+#[test]
+fn a_failed_look_ends_everything_and_is_the_error() {
+    let quiet = WITH_A_STUBBORN_CHILD.replace(") &", ") > /dev/null &");
+    // While the process holds its stream, and after it closed it.
+    for then in ["", "exec >&-; "] {
+        let (runner, home) = runner_at_home(&format!("{quiet}; {then}exec sleep 600"));
+        let parent = home.path().join("parent");
+        let end = stream_looking(&runner, &CancelToken::default(), &mut |_| {}, |_| {
+            // Not before the script is ready.
+            if is_written(&parent) {
+                Err(Errno::CHILD)
+            } else {
+                Ok(false)
+            }
+        });
+        let failed = ProcessError::Start {
+            tool: Tool::Rex,
+            reason: std::io::Error::from(Errno::CHILD).to_string(),
+        };
+        assert_eq!(end, Err(failed), "{then}");
+        assert!(is_gone(&parent), "{then}");
+        assert!(is_gone(&home.path().join("child")), "{then}");
+    }
+}
+
+#[test]
+fn a_panic_over_a_line_ends_everything() {
+    let (runner, home) = runner_at_home(&format!(
+        "{WITH_A_STUBBORN_CHILD}; echo last; exec sleep 600"
+    ));
+    let caught = std::panic::catch_unwind(|| {
+        runner.stream(&rex(), 10, &CancelToken::default(), &mut |_| {
+            panic!("on purpose")
+        })
+    });
+    assert!(caught.is_err());
+    assert!(is_gone(&home.path().join("parent")));
+    assert!(is_gone(&home.path().join("child")));
 }
