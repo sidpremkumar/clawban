@@ -185,7 +185,7 @@ fn every_preference_is_changed_here_or_known_to_be_changed_elsewhere() {
     let rows: Vec<Vec<&str>> = rows
         .map(|row| row.split('|').map(str::trim).collect())
         .collect();
-    assert_eq!(rows.len(), 56, "one row for each key");
+    assert_eq!(rows.len(), 57, "one row for each key");
     let pages = all_pages();
     let mut missing = Vec::new();
     let keys = rows
