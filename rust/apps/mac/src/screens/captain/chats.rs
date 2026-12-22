@@ -25,6 +25,7 @@ use super::chat::{Chat, Fate, Status, attachment};
 use super::note::{Note, note};
 use super::picker::ThreadPicker;
 use super::pictures::{Picture, Pictures};
+use super::pull_card::PullCard;
 use super::recovery::{Problem, notice};
 use super::source::{Follower, Key, Read};
 use super::starts::{Reopen, Starts};
@@ -77,6 +78,8 @@ pub struct Chats {
     /// The models T3 has, once they were read.
     providers: Option<Rc<[Provider]>>,
     pub starts: Starts,
+    /// The card over a pull request's link.
+    pub pull_card: PullCard,
     /// How the review boards' chats start again. PR Review says so when it opens.
     pub reopen: Option<Reopen>,
     /// The list of threads to make the captain, while it is up.
@@ -104,10 +107,12 @@ impl Default for Chats {
     fn default() -> Self {
         let actions = ChatActions::new(state_of, |app: &mut AppState, url, tx| {
             app.open_chat_link(url, tx);
-        });
+        })
+        .on_link_hover(AppState::point_at_link);
         let review_actions = ChatActions::new(state_of, |app: &mut AppState, url, tx| {
             app.open_review_link(url, tx);
-        });
+        })
+        .on_link_hover(AppState::point_at_link);
         Self {
             chats: HashMap::new(),
             recent: Vec::new(),
@@ -120,6 +125,7 @@ impl Default for Chats {
             skills: None,
             providers: None,
             starts: Starts::default(),
+            pull_card: PullCard::default(),
             reopen: None,
             picker: None,
             #[cfg(test)]
@@ -169,6 +175,12 @@ impl Chats {
 
     fn on_show(&self, thread: &ThreadId) -> Option<&(Subject, Option<Follower>)> {
         self.open.iter().find(|(on, _)| on.thread() == thread)
+    }
+
+    /// Whether it is the first of the chats on show.
+    pub fn is_first(&self, thread: &ThreadId) -> bool {
+        let first = self.open.first();
+        first.is_some_and(|(on, _)| on.thread() == thread)
     }
 
     /// Something was sent to a chat's agent: looks now what it says.
@@ -320,6 +332,8 @@ impl AppState {
         // What read it ends with it.
         chats.open.retain(|(on, _)| on.thread() != thread);
         chats.shown = chats.open.last().map(|(on, _)| on.clone());
+        // The link its card hangs from may have been in this one.
+        chats.pull_card = PullCard::default();
     }
 
     /// Something new was read of a chat.

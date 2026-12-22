@@ -14,11 +14,15 @@ use clawban_store::settings::ui_state::PanelTab;
 use super::chat::{Chat, Fate, Status};
 use super::chats::message_notice;
 use super::demo;
+use super::pull_card::{Next, Place, PullCard};
 use super::recovery::{Role, notice};
 use super::source::Read;
 use super::subject;
-use crate::screens::{Scene, missions};
+use crate::screens::{Scene, missions, prs};
 use crate::shell::state::AppState;
+
+/// Where `demo::PULL` is written in a window of 1280 by 800 points.
+pub const PULL_LINK: [f32; 4] = [1058.5, 519.3, 179.4, 20.0];
 
 pub const ALL: &[Scene] = &[
     ("captain/chat", |app| {
@@ -49,6 +53,22 @@ pub const ALL: &[Scene] = &[
                 "T3 Code has no database at ~/.t3/userdata/state.sqlite. Is T3 Code installed?";
             chat.heard(Read::Failed(why.to_owned()), "captain");
         });
+    }),
+    ("captain/pull-card", |app| {
+        captain(app);
+        // What GitHub says, which nobody reads in a demo.
+        let pulls = prs::fixtures::demo().repos.into_iter();
+        if let Some(agents) = app.agents_mut() {
+            agents.pulls = pulls.flat_map(|repo| repo.pulls).collect();
+        }
+        app.chats_mut().pull_card = PullCard::Open {
+            place: Place {
+                url: demo::PULL.to_owned(),
+                rect: PULL_LINK,
+            },
+            is_on_card: false,
+            next: Next::Stay,
+        };
     }),
     ("captain/not-sent", not_sent),
     ("captain/queue", queue),

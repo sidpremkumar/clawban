@@ -18,6 +18,7 @@ mod note;
 mod on_show;
 mod picker;
 mod pictures;
+mod pull_card;
 mod recovery;
 pub mod scenes;
 mod source;
@@ -53,8 +54,9 @@ pub const SCREEN: Screen = Screen {
         let Some(chats) = app.screens.get_mut::<Chats>() else {
             return false;
         };
-        let is_changed = chats.state.poll(now);
+        let is_changed = chats.state.poll(now) | chats.pull_card.poll(now);
         chats.state.arm(tx);
+        chats.pull_card.arm(tx);
         is_changed
     },
     scenes: scenes::ALL,

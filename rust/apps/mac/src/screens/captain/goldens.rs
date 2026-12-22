@@ -83,3 +83,9 @@ goldens! {
     an_agent_that_failed => "agent-failed", "captain/agent-failed";
     a_board_without_a_captain => "no-captain", "captain";
 }
+
+#[test]
+fn the_card_over_a_pull_requests_link() {
+    let size = (1280, 800);
+    check_window("mac/captain", "pull-card", "captain/pull-card", size);
+}

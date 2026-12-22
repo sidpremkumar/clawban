@@ -78,11 +78,13 @@ impl ChatState {
 
 type Access<S> = Rc<dyn for<'s> Fn(&'s mut S) -> &'s mut ChatState>;
 type Act<S, T> = Rc<dyn Fn(&mut S, &T, &mut Tx)>;
+type LinkHover<S> = Rc<dyn Fn(&mut S, Option<(&str, [f32; 4])>, &mut Tx)>;
 
 /// What pressing things in a chat does.
 pub struct ChatActions<S> {
     state: Access<S>,
     link: Act<S, str>,
+    link_hover: Option<LinkHover<S>>,
     media: Act<S, Media>,
 }
 
@@ -95,8 +97,19 @@ impl<S: 'static> ChatActions<S> {
         Self {
             state: Rc::new(state),
             link: Rc::new(link),
+            link_hover: None,
             media: Rc::new(|_, _, _| {}),
         }
+    }
+
+    /// The pointer went to a link in a message's text, whose line has this box in the window (left, top, width, height),
+    /// or it left the links.
+    pub fn on_link_hover(
+        mut self,
+        f: impl Fn(&mut S, Option<(&str, [f32; 4])>, &mut Tx) + 'static,
+    ) -> Self {
+        self.link_hover = Some(Rc::new(f));
+        self
     }
 
     /// Opens a picture large, or plays a video.
@@ -176,7 +189,11 @@ impl<S: 'static> ChatCx<'_, S> {
 
     pub(super) fn opens_link(&self, el: El) -> El {
         let link = Rc::clone(&self.actions.link);
-        el.on_link(move |s: &mut S, url, tx| link(s, url, tx))
+        let el = el.on_link(move |s: &mut S, url, tx| link(s, url, tx));
+        let Some(hover) = self.actions.link_hover.clone() else {
+            return el;
+        };
+        el.on_link_hover(move |s: &mut S, url, rect, tx| hover(s, url.zip(rect), tx))
     }
 
     pub(super) fn presses_link(&self, url: String) -> impl Fn(&mut S, &mut Tx) + 'static {

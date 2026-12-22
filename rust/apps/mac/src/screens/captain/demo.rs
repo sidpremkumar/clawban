@@ -22,6 +22,9 @@ use super::source::{Batch, Facts, Lines, Read};
 use super::thread::{Ask, Line};
 use crate::screens::pr_review;
 
+/// A pull request the captain writes about.
+pub const PULL: &str = "https://github.com/demo/trailhead/pull/31";
+
 /// A chat being written down.
 #[derive(Default)]
 struct Script {
@@ -201,7 +204,7 @@ fn captain(board: BoardId) -> Read {
         "I left the TRL-4 fix (PR #31) for you: mark it ready, or keep it a draft while you review? One thing to check: the \
          agent went past the brief and added a rule to the root AGENTS.md. Details are in \
          https://linear.app/demo/issue/TRL-4/trail-page-with-an-elevation-chart and \
-         https://github.com/demo/trailhead/pull/31.\n\n{open}"
+         {PULL}.\n\n{open}"
     ));
     chat.read(Facts {
         run: RunState::Done,

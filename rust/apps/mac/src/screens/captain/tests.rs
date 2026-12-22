@@ -2,6 +2,7 @@
 
 mod note;
 mod panels;
+mod pull_card;
 mod readers;
 mod review;
 
