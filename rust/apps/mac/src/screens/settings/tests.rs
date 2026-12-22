@@ -560,7 +560,9 @@ fn neither_opening_nor_a_new_theme_blocks_the_window() {
     const BUDGET: Duration = Duration::from_secs(2);
     let mut late = Vec::new();
     for _ in 0..3 {
-        let slow: Vec<_> = (open_and_recolour().into_iter())
+        let took = open_and_recolour();
+        println!("{took:.1?}");
+        let slow: Vec<_> = (took.into_iter())
             .filter(|(_, took)| *took >= BUDGET)
             .collect();
         if slow.is_empty() {

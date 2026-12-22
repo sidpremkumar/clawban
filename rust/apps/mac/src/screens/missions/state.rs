@@ -11,6 +11,7 @@ use rune::TextEdit;
 
 use super::crew::Desk;
 use super::workbench::Bench;
+use crate::shell::drafts::is_typed;
 use crate::shell::state::AppState;
 
 /// The popover that is open.
@@ -69,6 +70,12 @@ pub fn flip<T: std::hash::Hash + Eq>(set: &mut HashSet<T>, it: T) {
 }
 
 impl Missions {
+    /// Whether a note on a plan or a message to the crew is typed that wasn't sent.
+    pub fn has_draft(&self) -> bool {
+        let messages = self.crew.values().map(|desk| &desk.draft);
+        self.notes.values().chain(messages).any(is_typed)
+    }
+
     /// What the proposal runs as when the user presses Start planning.
     pub fn autonomy(&self, mission: &Mission) -> MissionAutonomy {
         let picked = self.autonomy.get(&mission.id);

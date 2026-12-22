@@ -30,6 +30,7 @@ use super::github::{FromGitHub, Reads};
 use super::rules;
 use super::sheets::Sheet;
 use crate::screens::prs::github::Trouble;
+use crate::shell::drafts::is_typed;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
@@ -234,6 +235,27 @@ pub struct Reviews {
     files_are_due: bool,
     /// A scene's own: made once the pull request on show was read.
     pub scene: Option<fn(&mut AppState)>,
+}
+
+impl Pull {
+    /// Whether a comment, a reply or a review is written that wasn't sent.
+    fn has_draft(&self) -> bool {
+        let line = self.writing.iter().map(|(_, edit)| edit);
+        let reply = self.reply.iter().map(|(_, edit)| edit);
+        let mut texts = [&self.comment, &self.form.summary]
+            .into_iter()
+            .chain(line)
+            .chain(reply);
+        !self.drafts.is_empty() || texts.any(is_typed)
+    }
+}
+
+impl Reviews {
+    pub fn has_draft(&self) -> bool {
+        self.sheet.as_ref().is_some_and(Sheet::has_draft)
+            || is_typed(&self.chat.question)
+            || self.pulls.values().any(Pull::has_draft)
+    }
 }
 
 /// The files, and the rows of each one's diff.

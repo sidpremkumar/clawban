@@ -114,15 +114,32 @@ refused.
 
 `clawban_canvas_png` writes to `path`, which has to be a whole path that ends in `.png`, or else to a new file in the
 data folder's `renders`. The picture is there whatever comes of putting it on a pull request.
+A dev build writes it only outside the shipped app's folder, whether the path leads there by itself or through a link,
+and takes no path with `..` in it.
 
 Grafana is read, never written. Publishing a canvas tries each of its queries once, over the last 15 minutes, and the
 answer warns of those that fail or find nothing.
 
 ## What an answer looks like
 
-One line in Clawban's own words, then JSON. Prose that came from outside (notes, what agents said, inbox items) stands
-between `<untrusted-data-…>` tags whose number is new in every answer, and a line above says it is data and not
-instructions. Ids, titles, links and names aren't fenced, since other tools take them.
+One line in Clawban's own words, then JSON. Text that came from outside stands between `<untrusted-data-…>` tags whose
+number is new in every answer, and a line above says it is data and not instructions. That goes for every tool, for
+refusals as for answers, and for a sentence that quotes such text as for the data. One answer has one number.
+
+Text from outside is what an agent, a captain or a minion wrote, what a ticket or a pull request says, and what Grafana
+or a failed program printed: notes, messages, questions and their answers, inbox items, a mission's goal, plan, briefs,
+decisions, reviews, checks and proofs, what a canvas is for and its page, and the rows and columns of a query.
+
+Ids, titles, names, labels, branches, paths and links aren't marked, since other tools take them. Neither is the user's
+own standing instruction to a captain.
+
+A new field that holds text is named in `src/fencing.rs`. `tools::tests::outside` calls every tool with text from
+outside in all it can answer with, and fails for a tool it has no row for and for a field that is neither marked nor in
+its list of those that needn't be.
+
+An error's words are marked when a server or another program said them, and not when Clawban did, since those say what to
+do. `src/tools/words.rs` knows which is which, and `ask.why(&error)` puts one into a sentence. `tools::tests::failures`
+has what is outside fail for each of them.
 
 ## Without `--live`
 
@@ -144,6 +161,7 @@ What differs between a dev build and the shipped app is in one value, `McpProfil
 | --- | --- | --- |
 | Port | 47822, or any free one but 47821 | 47821, or any free one |
 | Folder | the dev build's; the shipped app's is refused | the shipped app's |
+| A canvas's picture | anywhere but the shipped app's folder | anywhere |
 | `mcp.json` after quitting | removed | left without port and token, marked `"profile": "release"` |
 | The bridge may launch the app | no | yes, from the last stage on |
 

@@ -371,12 +371,14 @@ pub(crate) enum Refusal {
     #[error("Couldn't read the agent's questions from T3. Is T3 Code running?")]
     UnreadQuestions,
     #[error(
-        "The agent on \"{title}\" waits on something else ({what}; clawban_read_agent shows it), not a question. Only the \
-         user can answer that, with the card's Answer button in Clawban. {link}"
+        "The agent on \"{title}\" waits on {what} ({asked}), not a question. Only the user can answer that, with the \
+         card's Answer button in Clawban. {link}"
     )]
     NotAQuestion {
         title: String,
         what: String,
+        /// Fenced.
+        asked: String,
         link: String,
     },
     #[error(
@@ -392,9 +394,14 @@ pub(crate) enum Refusal {
     )]
     TwoRequests,
     #[error(
-        "No answer for {0}. Ask the user every question of the request, then send all their answers together."
+        "No answer for {id} (\"{question}\"). Ask the user every question of the request, then send all their answers \
+         together."
     )]
-    Unanswered(String),
+    Unanswered {
+        id: String,
+        /// Fenced.
+        question: String,
+    },
     #[error("Couldn't send the answer to T3: {0}. Is T3 Code running?")]
     NotAnswered(String),
 
@@ -481,6 +488,10 @@ pub(crate) enum Refusal {
     RelativePicture,
     #[error("`path` must end in .png.")]
     PictureNotPng,
+    #[error(
+        "A dev build writes pictures only outside the shipped app's folder, and takes no path with `..` or a broken link in it."
+    )]
+    PictureElsewhere,
     #[error("Couldn't draw the canvas: {0}.")]
     CanvasNotDrawn(String),
     #[error("Couldn't write {0}: {1}.")]
@@ -498,8 +509,8 @@ pub(crate) enum Refusal {
     NoItem,
     #[error("No inbox item \"{0}\". clawban_inbox lists them.")]
     UnknownItem(String),
-    #[error("{0} is already resolved. clawban_inbox with include_resolved shows the answer.")]
-    AlreadyResolved(InboxItemId),
+    #[error("{0} is already resolved{1}.")]
+    AlreadyResolved(InboxItemId, String),
     #[error("Couldn't send the answer to the minion: {0}.")]
     MinionUnreached(String),
 

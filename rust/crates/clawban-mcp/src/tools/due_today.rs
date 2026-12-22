@@ -39,7 +39,7 @@ impl Tool for CreateDueToday {
         let link = DeepLink::Board(made.board).markdown();
         let mut said = format!("{} {link}", made.summary);
         if let Some(why) = desk.due_today.report().error {
-            said += &format!(" Note: {why}");
+            said += &format!(" Note: {}", ask.quote(&why));
         }
         ask.board_now(made.board, said)
     }

@@ -258,7 +258,7 @@ fn divider(theme: &Theme, room: f32) -> El {
 impl AppState {
     fn open_bench(&mut self, mission: MissionId, tx: &mut Tx) {
         self.missions_mut().bench.show(mission);
-        tx.focus(rail::ASKS, false);
+        self.start_at(rail::ASKS, tx);
     }
 
     /// 1 to 4 answer the question on show. What is typed in a field doesn't come here.

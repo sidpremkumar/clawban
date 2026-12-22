@@ -22,7 +22,7 @@ use super::args::{Labels, given_null};
 use super::lookup::{given, is_same};
 use super::refusal::Refusal;
 use super::show::BoardInfo;
-use super::{Answer, Ask, Tool, ToolError, dry_run, icon, outside, reason};
+use super::{Answer, Ask, Tool, ToolError, dry_run, icon, outside};
 
 impl Ask<'_> {
     /// `said`, and the board as it is now, with the prose on it fenced.
@@ -269,7 +269,7 @@ impl Tool for CreateBoard {
             // The last thing that can go wrong, as nothing takes a project back.
             if let Some(new) = new {
                 let made = ask.desk()?.tools.out.create_project(&new);
-                match made.map_err(|why| Refusal::ProjectNotMade(reason(&why)))? {
+                match made.map_err(|why| Refusal::ProjectNotMade(ask.why(&why)))? {
                     outbound::Answer::Done(project) => {
                         let at = project.url.map(|url| format!(" ({url})"));
                         let at = at.unwrap_or_default();
@@ -346,7 +346,9 @@ impl Tool for CreateBoard {
         if starts {
             // The board is there by now, so what goes wrong is told along with it.
             let started = ask.start_crew(id);
-            notes.push(started.unwrap_or_else(|why| format!("The captain didn't start: {why}")));
+            notes.push(started.unwrap_or_else(|why| {
+                format!("The captain didn't start: {}", why.said(ask.fence))
+            }));
         }
         let link = DeepLink::Board(id).markdown();
         let kind = if is_linear { "Linear" } else { "personal" };

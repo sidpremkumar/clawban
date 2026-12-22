@@ -373,6 +373,6 @@ impl Tool for ShowBoard {
             title: format!("{name} board"),
             height: HEIGHT,
         };
-        Ok(Answer::Plain(said.to_owned(), data))
+        Ok(Answer::Fenced(said.to_owned(), data))
     }
 }

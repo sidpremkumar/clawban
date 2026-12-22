@@ -57,6 +57,7 @@ pub fn view(app: &AppState, theme: &Rc<Theme>, subject: &Subject, room: Room) ->
         theme,
         chats,
         subject,
+        pictures: chats.pictures.in_chat(subject.thread()),
         width,
     };
     let bar = chat

@@ -198,6 +198,34 @@ fn before_there_are_boards_it_remembers_to_save_that_it_was_seen() {
     assert!(is_seen(&rig));
 }
 
+/// Nothing is written before there are boards, so a tour that was closed then comes once more. From "start empty" on, it
+/// was seen, with or without a board.
+#[test]
+fn it_comes_back_until_the_user_starts_and_never_after_that() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().canonicalize().unwrap();
+    // One launch: whether the tour came by itself. It is closed again at once.
+    let launch = |starts_empty: bool| {
+        let place = Place::real(None, &path, false).unwrap();
+        let phase = Phase::of(place.open());
+        let mut rig = Rig::with(app_at(place, phase), tempfile::tempdir().unwrap());
+        rig.update(|app, tx| greet_in(app, false, false, tx));
+        let has_come = rig.app().sheet.is_some();
+        if has_come {
+            rig.key(Key::Escape, NONE);
+        }
+        assert!(rig.app().sheet.is_none());
+        if starts_empty {
+            rig.update(|app, tx| app.with_boards(|_, _| (), tx));
+            assert!(rig.app().engine().is_some());
+        }
+        has_come
+    };
+    assert!(launch(false), "the first launch");
+    assert!(launch(true), "nothing was chosen yet");
+    assert!(!launch(false), "started, and still without a board");
+}
+
 #[test]
 fn every_control_has_a_name_and_is_reached_with_tab() {
     for name in scenes_of("tour")

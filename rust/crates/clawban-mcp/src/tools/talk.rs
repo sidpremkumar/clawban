@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 use super::lookup::given;
 use super::messages::{automated, cut};
 use super::refusal::Refusal;
-use super::{Answer, Ask, Tool, ToolError, dry_run, needed, reason};
+use super::{Answer, Ask, Tool, ToolError, dry_run, needed};
 use crate::auth;
 use crate::authz::Who;
 
@@ -44,7 +44,7 @@ impl Ask<'_> {
     ) -> Result<outbound::Answer<()>, String> {
         let desk = self.desk().map_err(|why| why.to_string())?;
         let sent = desk.tools.out.send_to_coordinator(to, &automated(message));
-        sent.map_err(|why| reason(&why))
+        sent.map_err(|why| self.why(&why))
     }
 
     fn post(
@@ -116,7 +116,7 @@ impl Tool for TellMinion {
         };
         if sent == outbound::Answer::DryRun {
             let would = format!("the message would have been sent to the minion of \"{name}\"");
-            return Ok(Answer::Plain(dry_run(&would), told));
+            return Ok(Answer::Fenced(dry_run(&would), told));
         }
         // "Re: ib-1a2b3c …" settles that item, so the user isn't asked about it any more.
         for item in settled_item_ids(message) {
@@ -131,7 +131,7 @@ impl Tool for TellMinion {
         }
         let thread = &minion.thread_id;
         let said = format!("Sent to the minion of \"{name}\" (thread {thread}).");
-        Ok(Answer::Plain(said, told))
+        Ok(Answer::Fenced(said, told))
     }
 }
 
@@ -167,13 +167,13 @@ impl Tool for PostToBoard {
         ask.post(board, mission, from, CrewMember::Captain, &text)?;
         let posted = |said: String, delivered| {
             let mission = title.clone();
-            Ok(Answer::Plain(said, Posted { mission, delivered }))
+            Ok(Answer::Fenced(said, Posted { mission, delivered }))
         };
         let Some(captain) = &board.captain else {
             let said = "Posted to the board. It has no captain to tell, so the user sees it on the message board.";
             return posted(said.to_owned(), false);
         };
-        let fence = ask.fence()?;
+        let fence = Ask::message_fence()?;
         let message = format!(
             "[Clawban] Mission mate for \"{title}\": {}\n{}",
             fence.inline(&text),
@@ -263,7 +263,7 @@ impl Tool for TellMissionMate {
             mission: title.clone(),
             thread_id: mate.thread_id.to_string(),
         };
-        Ok(Answer::Plain(said, told))
+        Ok(Answer::Fenced(said, told))
     }
 }
 
@@ -288,7 +288,6 @@ pub(super) struct Heard {
     answered: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     still_working: Option<bool>,
-    /// Fenced already.
     #[serde(skip_serializing_if = "Option::is_none")]
     reply: Option<String>,
 }
@@ -454,13 +453,13 @@ impl Tool for AskBoardMate {
             // Without it an old message could pass for the answer.
             let lookups = &ask.engine.ports().lookups;
             let read = lookups.t3_conversation(thread, LOOKED_AT);
-            let (_, messages) = read.map_err(|why| unreached(reason(&why)))?;
+            let (_, messages) = read.map_err(|why| unreached(ask.why(&why)))?;
             let theirs = messages.iter().filter(|m| m.by_agent);
             theirs.map(key).collect()
         } else {
             HashSet::new()
         };
-        let fence = ask.fence()?;
+        let fence = Ask::message_fence()?;
         let message = format!(
             "[Clawban] The user is in a PR review chat and its review agent asks {name}:\n\n{}\n{}\n\n(Answer here in \
              plain text, concisely; your reply is passed back to that chat. Don't change anything for this.)",
@@ -471,14 +470,14 @@ impl Tool for AskBoardMate {
         let (chat, unheard) = (expert.chat(), expert.unheard());
         if sent == outbound::Answer::DryRun {
             let would = format!("{name} would have been asked");
-            return Ok(Answer::Plain(dry_run(&would), unheard));
+            return Ok(Answer::Fenced(dry_run(&would), unheard));
         }
         if !is_t3 {
             let said = format!(
                 "Asked {name}. It runs on Rex, whose replies can't be read from here, so the answer will be in its chat \
                  ({chat}); tell the user."
             );
-            return Ok(Answer::Plain(said, unheard));
+            return Ok(Answer::Fenced(said, unheard));
         }
         let (said, is_done) = ask.wait_for_reply(&expert, &before);
         if said.is_empty() {
@@ -487,9 +486,8 @@ impl Tool for AskBoardMate {
                 "Asked {name}, but it hasn't answered within {seconds} seconds (it may be busy). The question is \
                  delivered; its answer will be in its chat ({chat}). Tell the user and carry on without it."
             );
-            return Ok(Answer::Plain(said, unheard));
+            return Ok(Answer::Fenced(said, unheard));
         }
-        let fence = ask.fence()?;
         let mut letters = name.chars();
         let first = letters.next().map(char::to_uppercase);
         let name: String = first.into_iter().flatten().chain(letters).collect();
@@ -498,13 +496,13 @@ impl Tool for AskBoardMate {
         } else {
             " (partly; it was still writing)."
         };
-        let summary = format!("{}\n{name} answered{how}", fence.instruction());
+        let summary = format!("{name} answered{how}");
         let heard = Heard {
             answered: true,
             still_working: Some(!is_done),
-            reply: Some(fence.block(&cut(&said.join("\n\n")))),
+            reply: Some(cut(&said.join("\n\n"))),
             ..unheard
         };
-        Ok(Answer::Plain(summary, heard))
+        Ok(Answer::Fenced(summary, heard))
     }
 }

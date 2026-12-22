@@ -302,7 +302,7 @@ fn a_video_in_a_message_shows_its_still_length_and_size_once_it_was_read() {
     rig.update(|app, tx| app.hear_chat(&thread, super::demo::said(&text), tx));
     assert!(rig.says("Getting started"), "{}", super::spoken(&rig));
     let hear = |rig: &mut Rig, path: &str| {
-        let read = pictures::read(Path::new(path), MediaKind::Video);
+        let read = pictures::look(Path::new(path), MediaKind::Video, None).unwrap();
         rig.update(|app, _| app.chats_mut().hear_picture(video.to_owned(), read));
     };
     hear(&mut rig, video);
@@ -313,6 +313,54 @@ fn a_video_in_a_message_shows_its_still_length_and_size_once_it_was_read() {
     );
     hear(&mut rig, "/nonexistent/gone.mp4");
     assert!(rig.says("video file missing"), "{}", super::spoken(&rig));
+}
+
+#[test]
+fn a_picture_is_read_when_it_comes_on_screen_and_goes_with_its_chat() {
+    use crate::screens::captain::{pictures, thread};
+    use clawban_kit::chat::{Lookup, MediaState};
+    use clawban_kit::markdown::MediaKind;
+
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("shot.png");
+    let shot = rune::ClipboardImage::from_rgba(40, 20, &[90; 40 * 20 * 4]).unwrap();
+    std::fs::write(&file, shot.png()).unwrap();
+    let look = || pictures::look(&file, MediaKind::Image, None).unwrap();
+
+    let mut rig = scene("captain/chat");
+    let chat = super::shown(&rig);
+    let asked = rig.rt.state.chats_mut().pictures.read_by_test();
+    // Another chat's pictures take all the room there is.
+    let other = ThreadId::new("other");
+    let chats = rig.rt.state.chats_mut();
+    chats.trim(&other);
+    for at in 0..40 {
+        let name = format!("/other/{at}.png");
+        let named = thread::picture("", &name);
+        chats.pictures.in_chat(&other).media(&named);
+        chats.hear_picture(name, look());
+    }
+    assert_eq!(asked().len(), 40);
+
+    let name = file.display().to_string();
+    let said = super::demo::said(&format!("![Shot]({name})"));
+    rig.update(|app, tx| app.hear_chat(&chat, said, tx));
+    assert_eq!(asked(), std::slice::from_ref(&name), "it is on screen");
+    assert!(rig.says("Shot, loading"), "{}", super::spoken(&rig));
+    rig.update(|app, _| app.chats_mut().hear_picture(name, look()));
+    assert!(rig.says("Shot"), "{}", super::spoken(&rig));
+
+    let last = thread::picture("", "/other/39.png");
+    let shows = |chats: &crate::screens::captain::chats::Chats| {
+        let state = chats.pictures.in_chat(&other).media(&last);
+        matches!(state, MediaState::Ready { .. })
+    };
+    let chats = rig.rt.state.chats_mut();
+    assert!(shows(chats));
+    for at in 0..24 {
+        chats.trim(&ThreadId::new(format!("later-{at}")));
+    }
+    assert!(!shows(chats), "its chat was let go of");
 }
 
 #[test]
@@ -337,7 +385,7 @@ fn pressing_a_video_opens_its_file_or_its_page() {
         let said = super::demo::said(&format!("![Tour]({named})"));
         rig.update(|app, tx| app.hear_chat(&thread, said, tx));
         if named != web {
-            let read = pictures::read(Path::new(still), MediaKind::Video);
+            let read = pictures::look(Path::new(still), MediaKind::Video, None).unwrap();
             rig.update(|app, _| app.chats_mut().hear_picture(named.to_owned(), read));
         }
         let elements = rig.rt.elements();

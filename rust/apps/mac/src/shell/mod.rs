@@ -3,6 +3,7 @@
 pub mod command;
 pub mod dialogs;
 mod dispatch;
+pub mod drafts;
 pub mod history;
 pub mod integrations;
 pub mod open;
@@ -20,6 +21,8 @@ pub mod toolbar;
 pub mod views;
 mod visible;
 
+#[cfg(test)]
+mod background_tests;
 #[cfg(test)]
 mod goldens;
 #[cfg(test)]

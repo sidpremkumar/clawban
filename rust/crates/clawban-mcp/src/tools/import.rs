@@ -160,7 +160,7 @@ impl Tool for ImportT3Thread {
         let Some(thread) = listed.find(|t| threads::key(&t.id) == key) else {
             let errors = listing.errors.iter();
             let errors: Vec<_> = errors
-                .map(|(title, why)| format!("{title}: {why}"))
+                .map(|(title, why)| format!("{title}: {}", ask.why(why)))
                 .collect();
             return Err(Refusal::UnknownThread(wanted, errors).into());
         };
@@ -284,7 +284,7 @@ impl Tool for ImportRexSession {
         let cli = given(args.cli.as_deref()).map(cli).transpose()?;
         // It checks the id's form before Rex sees it. A window and a block have to be ones the session has.
         let found = ask.engine.ports().lookups.rex_session(&session);
-        let found = found.map_err(|why| Refusal::UnreadableSession(session, why.to_string()))?;
+        let found = found.map_err(|why| Refusal::UnreadableSession(session, ask.why(&why)))?;
         let window = given(args.window_id.as_deref()).map(RexWindowId::new);
         let block = given(args.block_id.as_deref()).map(RexBlockId::new);
         let (pane, title) = pane_in(&found, window, block, cli.unwrap_or(RexCli::Claude))?;

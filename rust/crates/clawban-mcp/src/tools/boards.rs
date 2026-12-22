@@ -127,6 +127,6 @@ impl Tool for ListRepos {
         });
         let repos: Vec<_> = repos.collect();
         let summary = format!("{} local repo(s).", repos.len());
-        Ok(Answer::Plain(summary, Repos { repos }))
+        Ok(Answer::Fenced(summary, Repos { repos }))
     }
 }

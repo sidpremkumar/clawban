@@ -20,6 +20,7 @@ use rune::{El, Icon, LiveRegion, ScrollSpec, Tx, col, el, memo, row};
 use super::chat::{Chat, Fate, Post, Scrolled, Status};
 use super::chats::{self, Chats, FIELD, TRANSCRIPT, region, viewport};
 use super::link_copy;
+use super::pictures::InChat;
 use super::subject::Subject;
 use super::thread::Drew;
 use super::window::Sample;
@@ -34,6 +35,7 @@ pub struct Draw<'a> {
     pub theme: &'a Rc<Theme>,
     pub chats: &'a Chats,
     pub subject: &'a Subject,
+    pub pictures: InChat<'a>,
     pub width: f32,
 }
 
@@ -146,7 +148,7 @@ fn chat_cx<'a>(draw: &'a Draw<'_>, state: &'a ChatState) -> ChatCx<'a, AppState>
         theme: draw.theme,
         state,
         actions: draw.chats.actions_in(&draw.subject.who),
-        lookup: &draw.chats.pictures,
+        lookup: &draw.pictures,
         width: draw.width - 28.0,
     }
 }

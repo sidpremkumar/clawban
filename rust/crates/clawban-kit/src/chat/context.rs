@@ -86,6 +86,7 @@ pub struct ChatActions<S> {
     link: Act<S, str>,
     link_hover: Option<LinkHover<S>>,
     media: Act<S, Media>,
+    media_seen: Option<Act<S, Media>>,
 }
 
 impl<S: 'static> ChatActions<S> {
@@ -99,6 +100,7 @@ impl<S: 'static> ChatActions<S> {
             link: Rc::new(link),
             link_hover: None,
             media: Rc::new(|_, _, _| {}),
+            media_seen: None,
         }
     }
 
@@ -117,6 +119,12 @@ impl<S: 'static> ChatActions<S> {
         self.media = Rc::new(f);
         self
     }
+
+    /// A picture or a video came on screen, or its place did.
+    pub fn on_media_seen(mut self, f: impl Fn(&mut S, &Media, &mut Tx) + 'static) -> Self {
+        self.media_seen = Some(Rc::new(f));
+        self
+    }
 }
 
 /// What is known about a pull request a message names.
@@ -129,7 +137,10 @@ pub struct PullRequestMark {
 /// A picture or a video's still, as far as the app has it.
 #[derive(Clone, Debug)]
 pub enum MediaState {
-    Loading,
+    Loading {
+        /// Its size in points, when it was here before.
+        size: Option<(f32, f32)>,
+    },
     /// Why it can't be shown.
     Unavailable(String),
     Ready {
@@ -154,7 +165,7 @@ pub trait Lookup {
     }
 
     fn media(&self, _media: &Media) -> MediaState {
-        MediaState::Loading
+        MediaState::Loading { size: None }
     }
 }
 
@@ -211,6 +222,20 @@ impl<S: 'static> ChatCx<'_, S> {
     pub(super) fn opens_media(&self, media: Media) -> impl Fn(&mut S, &mut Tx) + 'static {
         let open = Rc::clone(&self.actions.media);
         move |s, tx| open(s, &media, tx)
+    }
+
+    pub(super) fn sees_media(&self, media: &Media, el: El) -> El {
+        let Some(seen) = self.actions.media_seen.clone() else {
+            return el;
+        };
+        let media = media.clone();
+        el.on_visible(move |s: &mut S, on, tx| {
+            if on {
+                seen(s, &media, tx);
+            } else {
+                tx.live_only();
+            }
+        })
     }
 
     pub(super) fn toggles(&self, id: &str) -> impl Fn(&mut S, &mut Tx) + 'static {

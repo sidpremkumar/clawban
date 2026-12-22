@@ -3,6 +3,7 @@ use clawban_domain::ids::BoardId;
 use clawban_engine::for_mcp::PaneRole;
 use clawban_engine::ports::fakes::{FakeLookups, Quiet};
 
+use super::outside::split;
 use super::*;
 use crate::testing::{in_rex, thread, token};
 
@@ -212,10 +213,9 @@ fn an_item_stays_open_when_the_minion_cant_be_told() {
     let why = "T3 Code isn't running.".to_owned();
     rig.hands.fail(RuntimeError::Failed(why));
     let said = rig.refused(From::User, "clawban_inbox_resolve", answer.clone());
-    assert_eq!(
-        said,
-        "Couldn't send the answer to the minion: T3 Code isn't running."
-    );
+    let (own, theirs) = split(&said);
+    assert_eq!(own, "\nCouldn't send the answer to the minion: .");
+    assert_eq!(theirs, ["T3 Code isn't running"]);
     assert_eq!(outcome(&rig, "ib-1"), None);
 
     let rig = Rig::dry_run(Quiet::default());

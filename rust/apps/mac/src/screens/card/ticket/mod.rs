@@ -32,6 +32,10 @@ use preview::Plan;
 pub const SCREEN: Screen = Screen {
     scenes: scenes::ALL,
     size: (540.0, 420.0),
+    has_draft: |app| {
+        let state = app.screens.get::<State>();
+        state.is_some_and(|state| !state.term().is_empty())
+    },
     ..Screen::new(
         Route::CardTicket,
         ("card/ticket", "Link Linear Ticket"),

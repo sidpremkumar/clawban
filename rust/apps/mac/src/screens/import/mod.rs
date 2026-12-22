@@ -28,6 +28,7 @@ pub const SCREEN: Screen = Screen {
     init: |states| states.insert(ImportState::default()),
     scenes: scenes::ALL,
     size: (600.0, 520.0),
+    has_draft,
     ..Screen::new(Route::Import, ("import", "Import a session"), view)
 };
 
@@ -74,13 +75,29 @@ fn column(app: &AppState) -> Option<ColumnId> {
     }
 }
 
+/// The board the sheet was opened on. A link may have put another one on show since.
+fn board(app: &AppState) -> Option<BoardId> {
+    match app.sheet.as_ref()?.about {
+        About::Import { board, .. } => board,
+        _ => None,
+    }
+}
+
+/// Something is typed to look for.
+fn has_draft(app: &AppState) -> bool {
+    app.screens.get::<ImportState>().is_some_and(|state| {
+        let typed = [&state.linear.query, &state.t3.query, &state.rex.query];
+        typed.iter().any(|query| !query.text.trim().is_empty())
+    })
+}
+
 fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
     let (Some(sheet), Some(state)) = (&app.sheet, app.screens.get::<ImportState>()) else {
         return col();
     };
     let theme = app.theme();
     let view = app.view();
-    let board = view.as_ref().and_then(|view| app.board(view));
+    let board = view.as_ref().and_then(|view| view.board(board(app)?));
     let source = source(&sheet.about);
     let shown = match source {
         ImportSource::Linear => linear::view(app, &theme, &state.linear, board),
@@ -159,9 +176,13 @@ fn footnote(theme: &Theme, words: impl Into<String>) -> El {
 fn sources(app: &AppState, theme: &Theme, shown: ImportSource) -> Option<El> {
     let pick = |app: &mut AppState, index, _: &mut Tx| {
         let source = [ImportSource::T3, ImportSource::Rex][index];
-        let column = column(app);
+        let (board, column) = (board(app), column(app));
         if let Some(sheet) = &mut app.sheet {
-            sheet.about = About::Import { source, column };
+            sheet.about = About::Import {
+                source,
+                board,
+                column,
+            };
         }
     };
     let selected = usize::from(shown == ImportSource::Rex);

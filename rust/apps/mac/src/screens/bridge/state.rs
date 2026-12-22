@@ -10,6 +10,7 @@ use rune::{TextEdit, Tx};
 
 use super::queue::row_key;
 use super::requests::Requests;
+use crate::shell::drafts::is_typed;
 use crate::shell::state::AppState;
 
 /// What the user has done to an item's form.
@@ -28,6 +29,15 @@ pub struct Bridge {
     answers: HashMap<ItemId, Answer>,
     pub requests: HashMap<ThreadId, Requests>,
     pub chat: ChatState,
+}
+
+impl Bridge {
+    /// Whether an answer is typed or picked that wasn't sent. The inbox and the missions have the same forms.
+    pub fn has_draft(&self) -> bool {
+        let mut answers = self.answers.values();
+        answers.any(|answer| is_typed(&answer.typed))
+            || self.requests.values().any(Requests::has_draft)
+    }
 }
 
 /// The items as they are listed: by how pressing they are, or one board at a time.
