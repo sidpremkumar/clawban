@@ -17,7 +17,7 @@ use clawban_integrations::t3::models::{Model, Provider};
 
 use super::outside::Threads;
 use super::repos::{RepoFacts, Tree, Workspaces};
-use crate::ports::DEMO_NOW;
+use clawban_engine::demo::NOW as DEMO_NOW;
 
 fn team() -> Team {
     Team {

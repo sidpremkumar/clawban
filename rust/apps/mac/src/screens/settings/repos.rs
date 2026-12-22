@@ -113,7 +113,7 @@ impl Outside {
     /// The user's day.
     pub fn today(&self) -> Day {
         match self {
-            Self::Demo => Day::of(crate::ports::DEMO_NOW, &UTC),
+            Self::Demo => Day::of(clawban_engine::demo::NOW, &UTC),
             Self::Mac { clock, .. } => Day::of(clock.now().into(), &SystemZone),
         }
     }

@@ -13,13 +13,13 @@ use rune::Key;
 
 use super::due::partly;
 use super::*;
-use crate::ports::DEMO_NOW;
 use crate::screens::settings::fixtures;
 use crate::screens::settings::outside::{Outside, Refused};
 use crate::screens::settings::testing::{NONE, check_keyboard, golden, rig_at, scenes_of, type_in};
 use crate::shell::command::Command;
 use crate::shell::route::Sheet;
 use crate::testing::Rig;
+use clawban_engine::demo::NOW as DEMO_NOW;
 
 fn open_sheet(rig: &mut Rig, board: BoardId, source: ImportSource) {
     rig.run(Command::OpenBoard(board));
