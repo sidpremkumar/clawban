@@ -96,7 +96,8 @@ stops while the newest build is a Swift one.
 ## The cutover switch
 
 `rune-release.yml` runs on every push to `main`: the checks and the plan. It publishes only when the repository variable
-`CLAWBAN_RUNE_RELEASE` is `1`. In this order:
+`CLAWBAN_RUNE_RELEASE` is `1`. [`swap-runbook.md`](swap-runbook.md) has the whole swap, step by step, with the way back from
+each. For the Mac app, in this order:
 
 1. [Make the manifest key](#making-the-manifest-key) and merge its public half.
 2. Do the [lab run with the real identity](#the-lab-run-with-the-real-identity).
@@ -115,7 +116,8 @@ from that file has to move those five values first.
 ## Going back to the Swift app
 
 Before the first Rune release is promoted, only copies on beta have it. `gh variable delete CLAWBAN_RUNE_RELEASE` stops
-more from following. A copy that has it goes back by hand, with the steps in `How to go back.txt` in its backup folder
+new builds, but the newest beta is still offered until its feed is put back:
+[`swap-runbook.md`](swap-runbook.md#after-a-beta-is-out). A copy that has it goes back by hand, with the steps in `How to go back.txt` in its backup folder
 (Help → Show Backup from Before This Version) and a Swift build from GitHub Releases.
 
 To publish Swift builds again, revert the cutover PR: `ci.yml` gets its `release` job back. A Swift build made after that
