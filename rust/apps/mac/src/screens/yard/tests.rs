@@ -247,16 +247,17 @@ fn the_captain_is_asked_for_a_canvas_once() {
             .count()
     };
     assert_eq!(asked(), 0);
+    let held = rig.hold_back();
     for (tries, is_heard) in [(1, false), (2, true)] {
         written.is_heard.store(is_heard, Ordering::SeqCst);
         assert!(!is_off(&rig, canvas), "try {tries}");
-        rig.hold();
         rig.click(canvas);
         assert!(is_off(&rig, canvas));
         rig.click(canvas);
         rig.key(Key::Enter, CMD);
         rig.update(|app, tx| app.ask_for_canvas(true, tx));
-        rig.release();
+        held.catch_up();
+        rig.frames();
         assert_eq!(asked(), tries);
     }
     assert!(!is_off(&rig, canvas));

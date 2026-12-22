@@ -86,9 +86,6 @@ struct Look {
     t3: Option<Arc<T3Theme>>,
 }
 
-#[cfg(test)]
-pub type Held = Box<dyn FnOnce(&mut AppState, &mut Tx)>;
-
 pub struct AppState {
     pub phase: Phase,
     pub place: startup::Place,
@@ -126,9 +123,6 @@ pub struct AppState {
     /// Agents that are being opened in their own app, which can take a moment.
     pub(super) opening: HashSet<CardId>,
     pub(super) sending: HashSet<Sending>,
-    /// Work a test holds back instead of having it done here at once.
-    #[cfg(test)]
-    pub held: Option<Vec<Held>>,
     look: RefCell<Option<(Look, Rc<Theme>)>>,
     /// As the last frame found the Mac.
     system_dark: Cell<bool>,
@@ -169,8 +163,6 @@ impl AppState {
             menu: Vec::new(),
             opening: HashSet::new(),
             sending: HashSet::new(),
-            #[cfg(test)]
-            held: None,
             look: RefCell::new(None),
             system_dark: Cell::new(false),
         };

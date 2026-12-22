@@ -25,7 +25,7 @@ pub fn menu(app: &AppState, id: CardId) -> Option<Menu> {
     let workspace = Workspace::of(card, Some(board));
     let mut menu = Menu::default();
     if let Some(agent) = &card.agent {
-        agent_entries(&mut menu, card, agent, workspace.auto_moves());
+        agent_entries(&mut menu, app, card, agent, workspace.auto_moves());
         menu.separator();
     }
     let hands_off = card.hands_off;
@@ -56,7 +56,18 @@ pub fn menu(app: &AppState, id: CardId) -> Option<Menu> {
     Some(menu)
 }
 
-fn agent_entries(menu: &mut Menu, card: &Card, agent: &CardAgent, auto_moves: bool) {
+fn agent_entries(
+    menu: &mut Menu,
+    app: &AppState,
+    card: &Card,
+    agent: &CardAgent,
+    auto_moves: bool,
+) {
+    // Not while the last of these is on its way.
+    let is_kept = !app.is_letting_go(card.id);
+    let let_go = |menu: &mut Menu, title: &str, pick| {
+        menu.add_with(title, pick, |item| item.enabled(is_kept));
+    };
     menu.add("Refresh status", Pick::Refresh);
     if let Some(path) = &agent.worktree_path {
         menu.add("Reveal worktree", Pick::Reveal(path.clone()));
@@ -65,13 +76,13 @@ fn agent_entries(menu: &mut Menu, card: &Card, agent: &CardAgent, auto_moves: bo
     let runtime = agent.effective_runtime();
     match (runtime, agent.settled) {
         (RuntimeKind::Rex, false) if is_free => {
-            menu.add("Settle pane", Pick::Settle(true));
+            let_go(menu, "Settle pane", Pick::Settle(true));
             if has_worktree(agent) {
-                menu.add("Settle pane & remove worktree", Pick::SettleAndRemove);
+                let_go(menu, "Settle pane & remove worktree", Pick::SettleAndRemove);
             }
         }
-        (RuntimeKind::T3, true) => menu.add("Unsettle thread", Pick::Settle(false)),
-        (RuntimeKind::T3, false) if is_free => menu.add("Settle thread", Pick::Settle(true)),
+        (RuntimeKind::T3, true) => let_go(menu, "Unsettle thread", Pick::Settle(false)),
+        (RuntimeKind::T3, false) if is_free => let_go(menu, "Settle thread", Pick::Settle(true)),
         _ => {}
     }
     if auto_moves {
@@ -87,7 +98,7 @@ fn agent_entries(menu: &mut Menu, card: &Card, agent: &CardAgent, auto_moves: bo
         RuntimeKind::Rex => "Detach pane",
         RuntimeKind::T3 => "Detach thread",
     };
-    menu.add(detach, Pick::Detach);
+    let_go(menu, detach, Pick::Detach);
 }
 
 /// The agent has a worktree of its own that settling can remove.

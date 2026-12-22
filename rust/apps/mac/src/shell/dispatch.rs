@@ -330,14 +330,7 @@ impl AppState {
                     return false;
                 }
             }
-            None => {
-                #[cfg(test)]
-                if let Some(held) = &mut self.held {
-                    held.push(Box::new(move |app, tx| done(app, work(), tx)));
-                    return true;
-                }
-                done(self, work(), tx);
-            }
+            None => done(self, work(), tx),
         }
         true
     }

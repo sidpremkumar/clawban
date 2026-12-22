@@ -5,6 +5,7 @@ use clawban_domain::coordinator::{Captain, Minion};
 use clawban_domain::inbox::InboxItem;
 use clawban_engine::command::CoordinatorCommand;
 use clawban_engine::outbound::{Act, Answer};
+use clawban_engine::ports::fakes::HeldBack;
 use clawban_kit::ui::DryRunNotice;
 use rune::{Env, Key, KeyEvent, Mods, PhysicalInput};
 
@@ -388,8 +389,9 @@ fn without_a_minion_an_answer_settles_the_item() {
 }
 
 /// What the crew's threads were told, once the sends that were held back have gone.
-fn told(rig: &mut Rig, written: &Written, thread: &str) -> usize {
-    rig.release();
+fn told(rig: &mut Rig, held: &HeldBack, written: &Written, thread: &str) -> usize {
+    held.catch_up();
+    rig.frames();
     let told = written.told.lock().unwrap();
     told.iter().filter(|(to, _)| to.as_str() == thread).count()
 }
@@ -422,10 +424,10 @@ fn nothing_about_an_inbox_item_is_sent_twice() {
             ["send", "dismiss", "discuss"].map(|key| format!("{key}-{}", item_key(&item.id())));
         let button = format!("{press}-{}", item_key(&item.id()));
 
+        let held = rig.hold_back();
         for (tries, is_heard) in [(1, false), (2, true)] {
             written.is_heard.store(is_heard, Ordering::SeqCst);
             assert!(!is_off(&rig, &button), "{press}: try {tries}");
-            rig.hold();
             rig.click(&button);
             for key in &keys {
                 assert!(is_off(&rig, key), "{key} while {press} is on its way");
@@ -433,7 +435,7 @@ fn nothing_about_an_inbox_item_is_sent_twice() {
             rig.click(&button);
             rig.key(Key::Enter, CMD);
             rig.update(|app, tx| app.submit_picked(tx));
-            assert_eq!(told(&mut rig, &written, hears), tries, "{press}");
+            assert_eq!(told(&mut rig, &held, &written, hears), tries, "{press}");
         }
         let all = written.told.lock().unwrap().len();
         assert_eq!(all, 2, "{press}: nobody else was told");
@@ -451,11 +453,11 @@ fn an_answer_sent_with_the_keyboard_goes_once() {
     pick(&mut rig, is_inbox);
     rig.key(Key::Enter, NONE);
     type_text(&mut rig, "Reset it");
-    rig.hold();
+    let held = rig.hold_back();
     rig.key(Key::Enter, CMD);
     rig.key(Key::Enter, CMD);
     rig.key(Key::Enter, NONE);
-    assert_eq!(told(&mut rig, &written, "minion-thread"), 1);
+    assert_eq!(told(&mut rig, &held, &written, "minion-thread"), 1);
 }
 
 #[test]

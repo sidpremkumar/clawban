@@ -4,12 +4,13 @@ use clawban_domain::card::session::Workspace;
 use clawban_domain::ids::{CardId, TranscriptItemId};
 use clawban_domain::pr::list::PrFilter;
 use clawban_engine::command::{BoardCommand, BoardField, CardCommand, CardField};
+use clawban_engine::monitor::acts::Worktree;
 use clawban_engine::outbound::Act;
 use clawban_integrations::t3::command::{Answer, RequestId};
 use clawban_integrations::t3::requests::{Form, PendingRequest, Question, Questions, Response};
 use clawban_kit::ui::DryRunNotice;
 
-use rune::{Key, Mods, PopupEntry};
+use rune::{Key, Mods, PopupEntry, Tx};
 
 use super::hands::{FORKED, live_rig};
 use super::parts::key;
@@ -21,6 +22,7 @@ use crate::screens::bridge::tests::{
     CMD, NONE, focus, has, settle, tab_reaches_everything, type_text,
 };
 use crate::shell::command::Command;
+use crate::shell::state::AppState;
 use crate::testing::Rig;
 
 const RUNNING: &str = "Weather forecast for the trip dates";
@@ -236,6 +238,49 @@ fn a_pane_whose_worktree_has_forks_is_settled_when_the_forks_may_stay() {
     assert_eq!(forks.collect::<Vec<_>>(), [false, true]);
     assert!(rig.app().agents().unwrap().settle_error.is_none());
     assert!(!is_built(&rig, &keep));
+}
+
+/// While an agent is being settled it is neither settled nor detached again. When that failed it can be.
+#[test]
+fn an_agent_is_settled_or_detached_once() {
+    let (mut rig, written) = live_rig();
+    rig.update(|app, _| {
+        let refused = |(name, _): &&crate::screens::Scene| *name == "card/settle-refused";
+        scenes::ALL.iter().find(refused).unwrap().1(app);
+        app.agents_mut().unwrap().settle_error = None;
+    });
+    let id = rig.app().card.unwrap();
+    let offers = |rig: &Rig| {
+        let menu = menu::menu(rig.app(), id).unwrap();
+        let entries = menu.menu.entries.into_iter();
+        let items = entries.filter_map(|entry| match entry {
+            PopupEntry::Item(item) if item.enabled => Some(item.title),
+            _ => None,
+        });
+        items
+            .filter(|title| title.starts_with("Settle") || title.starts_with("Detach"))
+            .count()
+    };
+    let removals = || {
+        let asked = written.settled.lock().unwrap();
+        asked.iter().filter(|each| each.worktree.is_some()).count()
+    };
+    let remove = |app: &mut AppState, tx: &mut Tx| {
+        app.settle_agent(id, true, Worktree::Remove { keep_forks: false }, tx);
+    };
+    let held = rig.hold_back();
+    for tries in [1, 2] {
+        assert_eq!(offers(&rig), 3, "try {tries}");
+        rig.update(remove);
+        assert_eq!(offers(&rig), 0);
+        rig.update(remove);
+        rig.update(|app, tx| app.detach_agent(id, tx));
+        held.catch_up();
+        rig.frames();
+        assert_eq!(removals(), tries);
+        assert!(rig.app().agents().unwrap().settle_error.is_some());
+        assert!(card(&rig, id).agent.is_some(), "it wasn't detached too");
+    }
 }
 
 #[test]

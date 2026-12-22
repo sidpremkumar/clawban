@@ -3,7 +3,7 @@
 
 use std::fmt::Display;
 
-use clawban_domain::ids::{BoardId, InboxItemId, MissionId};
+use clawban_domain::ids::{BoardId, CardId, InboxItemId, MissionId};
 use clawban_engine::outbound::Answer;
 use clawban_engine::services::Desk;
 use rune::Tx;
@@ -20,6 +20,8 @@ pub enum Sending {
     BoardCanvas(BoardId),
     /// A mission's coordinator being asked for its plan's canvas.
     PlanCanvas(MissionId),
+    /// A card's agent being settled, taken back out or let go of.
+    LetGo(CardId),
 }
 
 impl AppState {

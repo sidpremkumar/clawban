@@ -227,15 +227,16 @@ fn a_mate_is_asked_for_the_plans_canvas_once() {
             .count()
     };
     let before = asked();
+    let held = rig.hold_back();
     for (tries, is_heard) in [(1, false), (2, true)] {
         written.is_heard.store(is_heard, Ordering::SeqCst);
         assert!(!is_off(&rig, make), "try {tries}");
-        rig.hold();
         rig.click(make);
         assert!(is_off(&rig, make));
         rig.click(make);
         rig.update(|app, tx| app.ask_for_plan_canvas(id, tx));
-        rig.release();
+        held.catch_up();
+        rig.frames();
         assert_eq!(asked() - before, tries);
     }
     assert!(!is_off(&rig, make));
