@@ -121,7 +121,8 @@ impl Store {
         Arc::clone(&self.shared.state().workspace)
     }
 
-    /// Changes the workspace and has it saved shortly. Returns what `change` returns.
+    /// Changes the workspace and has it saved shortly. Returns what `change` returns. Only the boards that `change` edits
+    /// are copied, however many hold a snapshot.
     pub fn update<T>(&self, change: impl FnOnce(&mut Workspace) -> T) -> T {
         let mut state = self.shared.state();
         let result = change(Arc::make_mut(&mut state.workspace));
@@ -129,6 +130,16 @@ impl Store {
         drop(state);
         self.shared.changed.notify_all();
         result
+    }
+
+    /// Makes `workspace` the workspace, and has it saved shortly. What changed since the snapshot it was made from is
+    /// lost, so only one place may do this.
+    pub fn replace(&self, workspace: Arc<Workspace>) {
+        let mut state = self.shared.state();
+        state.workspace = workspace;
+        state.generation += 1;
+        drop(state);
+        self.shared.changed.notify_all();
     }
 
     /// Saves what isn't saved yet and waits for it: for quitting.
@@ -213,11 +224,13 @@ impl Shared {
 #[cfg(test)]
 mod tests {
     use clawban_domain::board::{Board, BoardSection};
-    use clawban_domain::ids::{BoardId, SectionId};
+    use clawban_domain::card::Card;
+    use clawban_domain::ids::{BoardId, CardId, ColumnId, SectionId};
     use clawban_domain::time::SystemClock;
 
     use super::*;
     use crate::testing::NOW;
+    use crate::workspace::Shared;
 
     /// Longer than any test runs: only a save that doesn't wait can beat it.
     const NEVER: Duration = Duration::from_secs(3600);
@@ -288,6 +301,47 @@ mod tests {
         let before = store.snapshot();
         add(&store, 2);
         assert_eq!((before.boards.len(), store.snapshot().boards.len()), (1, 2));
+    }
+
+    /// Many boards, a held snapshot, and one card edited: the other boards stay the very same.
+    #[test]
+    fn an_update_copies_only_the_board_it_touches() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = open(&root(&dir), NEVER);
+        let board = |n: u8| BoardId::from_bytes([n; 16]);
+        let card = |on: u8, n: u8| {
+            let mut id = [on; 16];
+            id[0] = n;
+            CardId::from_bytes(id)
+        };
+        let column = ColumnId::from_bytes([0; 16]);
+        store.update(|w| {
+            for on in 0..50 {
+                w.boards.push(Board::new(board(on), "Board", vec![], NOW));
+                w.missions.insert(board(on), vec![].into());
+                w.linear_sync.insert(board(on), Shared::default());
+                for n in 0..40 {
+                    w.cards
+                        .push(Card::new(card(on, n), board(on), column, "Card", NOW));
+                }
+            }
+        });
+        let held = store.snapshot();
+        let whole = Arc::as_ptr(&held);
+        store.update(|w| w.cards.edit(card(9, 3), |c| c.title = "New".into()));
+        let now = store.snapshot();
+        assert_ne!(whole, Arc::as_ptr(&now));
+        assert_eq!(held.cards.get(card(9, 3)).unwrap().title, "Card");
+        assert_eq!(now.cards.get(card(9, 3)).unwrap().title, "New");
+        for on in 0..50 {
+            let id = board(on);
+            let address = |w: &Workspace| std::ptr::from_ref(w.boards.get(id).unwrap());
+            assert_eq!(address(&held), address(&now));
+            assert!(held.missions[&id].is_same(&now.missions[&id]));
+            assert!(held.linear_sync[&id].is_same(&now.linear_sync[&id]));
+            let cards = |w: &Workspace| w.cards.on(id).as_ptr();
+            assert_eq!(cards(&held) == cards(&now), on != 9, "board {on}");
+        }
     }
 
     #[test]

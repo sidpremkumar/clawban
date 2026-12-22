@@ -2,6 +2,7 @@
 
 mod artifacts;
 mod building;
+mod cancelling;
 mod chat_route;
 mod checking;
 mod lifecycle;

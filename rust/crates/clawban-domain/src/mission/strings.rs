@@ -202,7 +202,7 @@ pub fn tags(stages: &[usize]) -> String {
 }
 
 /// "s" unless there is one.
-const fn plural(count: usize) -> &'static str {
+pub(super) const fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
 }
 

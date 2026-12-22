@@ -131,3 +131,52 @@ pub struct RexWorkspace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<ByRole<RexCliChoice>>,
 }
+
+impl RexWorkspace {
+    /// The repo at `path`, set up as a new one is.
+    pub fn new(path: impl Into<String>) -> Self {
+        let repo_path = path.into();
+        let mut folders = repo_path.split('/').filter(|part| !part.is_empty());
+        Self {
+            repo_title: folders.next_back().unwrap_or("/").to_owned(),
+            repo_path,
+            base_branch: main_branch(),
+            auto_move_cards: true,
+            move_to_review_on_finish: false,
+            project_folder: false,
+            use_clove: true,
+            approve_clove_steps: false,
+            auto_remove_clean_worktree: false,
+            session_name: None,
+            models: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn link_for_project_keeps_board_settings_for_same_project() {
+        let project = |id: &str| T3Project {
+            id: id.into(),
+            title: id.to_owned(),
+            workspace_root: format!("/nonexistent/{id}"),
+        };
+        let board = T3Workspace {
+            auto_move_cards: false,
+            ..T3Workspace::for_project(&project("repo"), None, Some("develop"))
+        };
+        let same = T3Workspace::for_project(&project("repo"), Some(&board), None);
+        assert_eq!(same, board);
+        let other = T3Workspace::for_project(&project("other"), Some(&board), None);
+        assert_eq!(other.project_id, "other".into());
+        assert_eq!(
+            (other.base_branch.as_str(), other.auto_move_cards),
+            ("main", true)
+        );
+        let found = T3Workspace::for_project(&project("other"), None, Some("trunk"));
+        assert_eq!(found.base_branch, "trunk");
+    }
+}

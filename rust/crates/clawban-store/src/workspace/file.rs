@@ -1,5 +1,5 @@
-//! `workspace.json`: `{ "schema": 2, "minor": 0, "boards": [], "missions": { "<board id>": [] }, "cards": [],
-//! "sections": [] }`.
+//! `workspace.json`: `{ "schema": 3, "minor": 0, "boards": [], "missions": { "<board id>": [] }, "cards": [],
+//! "sections": [], "linearSync": { "<board id>": {} } }`.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
 use super::Workspace;
+use super::linear::{AgreedIssues, LinearSnapshots};
 use super::unknown::{Unknown, restore};
 use crate::atomic::{self, ReadError, WriteError};
 use crate::decode::{self, Decoded, Misfit};
@@ -178,16 +179,29 @@ pub(crate) fn from_document(
             &mut unknown.missions,
             &mut notes,
         )?;
-        missions.insert(board, found);
+        missions.insert(board, found.into());
     }
+    let linear_sync = match file.remove("linearSync") {
+        None | Some(Value::Null) => LinearSnapshots::new(),
+        Some(snapshots) => {
+            match serde_json::from_value::<BTreeMap<BoardId, AgreedIssues>>(snapshots) {
+                Ok(snapshots) => snapshots.into_iter().map(|(b, s)| (b, s.into())).collect(),
+                Err(_) => {
+                    misfit("linearSync", notes)?;
+                    LinearSnapshots::new()
+                }
+            }
+        }
+    };
     file.retain(|_, value| !value.is_null());
     unknown.top = file;
     Ok(Workspace {
-        boards,
+        boards: boards.into(),
         missions,
-        cards,
+        cards: cards.into(),
         sections,
-        unknown,
+        linear_sync,
+        unknown: unknown.into(),
     })
 }
 
@@ -229,17 +243,24 @@ fn list<T: DeserializeOwned, Id: Ord>(
 
 /// The bytes of a workspace file.
 pub(crate) fn encode(workspace: &Workspace) -> Result<Vec<u8>, serde_json::Error> {
-    let unknown = &workspace.unknown;
+    let unknown = workspace.unknown();
     let mut missions = Map::new();
     for (board, list) in &workspace.missions {
         if !list.is_empty() {
-            let list = encode_list(list, |m| unknown.missions.get(&m.id))?;
+            let list = encode_list(&**list, |m: &Mission| unknown.missions.get(&m.id))?;
             missions.insert(board.to_string(), list);
         }
     }
-    let boards = encode_list(&workspace.boards, |b| unknown.boards.get(&b.id))?;
-    let cards = encode_list(&workspace.cards, |c| unknown.cards.get(&c.id))?;
-    let sections = encode_list(&workspace.sections, |s| unknown.sections.get(&s.id))?;
+    let boards = encode_list(&workspace.boards, |b: &Board| unknown.boards.get(&b.id))?;
+    let cards = encode_list(&workspace.cards, |c: &Card| unknown.cards.get(&c.id))?;
+    let sections = encode_list(&workspace.sections, |s: &BoardSection| {
+        unknown.sections.get(&s.id)
+    })?;
+    let linear_sync: BTreeMap<_, &AgreedIssues> = workspace
+        .linear_sync
+        .iter()
+        .map(|(b, s)| (b, &**s))
+        .collect();
     let mut file = Map::from_iter([
         ("schema".to_owned(), CURRENT.major.into()),
         (
@@ -250,16 +271,17 @@ pub(crate) fn encode(workspace: &Workspace) -> Result<Vec<u8>, serde_json::Error
         ("missions".to_owned(), missions.into()),
         ("cards".to_owned(), cards),
         ("sections".to_owned(), sections),
+        ("linearSync".to_owned(), serde_json::to_value(linear_sync)?),
     ]);
     restore(&mut file, Some(&unknown.top));
     serde_json::to_vec_pretty(&file)
 }
 
-fn encode_list<'a, T: Serialize>(
-    items: &[T],
-    kept: impl Fn(&T) -> Option<&'a Map<String, Value>>,
+fn encode_list<'a, 'k, T: Serialize + 'a>(
+    items: impl IntoIterator<Item = &'a T>,
+    kept: impl Fn(&T) -> Option<&'k Map<String, Value>>,
 ) -> Result<Value, serde_json::Error> {
-    let encoded = items.iter().map(|item| {
+    let encoded = items.into_iter().map(|item| {
         let mut object = decode::to_object(item)?;
         restore(&mut object, kept(item));
         Ok(Value::Object(object))
