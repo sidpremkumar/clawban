@@ -2,6 +2,7 @@
 
 mod config;
 mod lab;
+mod leaving_beta;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -9,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use rune::task::Queue;
 use rune::{AppHandle, QuitReason, Tx, Waker};
 use rune_update::engine::UpdateEngine;
+use rune_update::feed::ChannelSwitch;
 use rune_update::hooks::DefaultHooks;
 use rune_update::machine::View;
 use rune_update::macos::{MacPlatform, MacUpdateConfig, SupervisorOptions, receipt};
@@ -22,10 +24,12 @@ pub use lab::LabArgs;
 
 use crate::identity::Identity;
 use crate::platform;
+use leaving_beta::Build;
 
-/// The helper binaries beside the app. An update must not end them: agents talk through the bridge.
+/// The helper binaries beside the app. An update must not end them: agents talk through the bridge, which is there under
+/// two names because their settings hold the one the Swift app used.
 fn helpers() -> Vec<String> {
-    ["clawban-mcp-bridge", "clawban-rex-hook"]
+    ["clawban-mcp", "clawban-mcp-bridge", "clawban-rex-hook"]
         .map(String::from)
         .to_vec()
 }
@@ -47,6 +51,7 @@ pub struct Updates {
     /// Why the last install didn't happen. Cleared by the next request.
     refused: Option<String>,
     version: String,
+    build: Build,
     log: Option<Queue<String>>,
     logged: String,
 }
@@ -61,6 +66,8 @@ impl Updates {
     ) -> Result<Self, NoUpdates> {
         let settings = Settings::of(identity)?;
         let track = Track::from_beta(platform::beta_updates());
+        let build = leaving_beta::build_number(&identity.build);
+        let feed = settings.feed(track, may_go_back(track, build));
         let mut config = settings.updater(identity, track);
         if lab.install || lab.log.is_some() {
             config.auto_install_on_ready = lab.install;
@@ -71,7 +78,7 @@ impl Updates {
         ));
         let engine = Arc::new(UpdateEngine::new(
             config.clone(),
-            settings.feed(track),
+            feed,
             Arc::new(UreqTransport::new()),
             Arc::clone(&store),
         ));
@@ -95,6 +102,7 @@ impl Updates {
             install: None,
             refused: None,
             version: identity.version.clone(),
+            build,
             log: lab.log_queue(),
             logged: String::new(),
         };
@@ -130,10 +138,11 @@ impl Updates {
         self.refused = None;
         self.track = track;
         platform::set_beta_updates(track == Track::Beta);
+        let switch = may_go_back(track, self.build);
         // `StaticJsonFeed` can't make a feed for another channel itself, so it always gets one.
-        let feed = self.settings.feed(track);
+        let feed = self.settings.feed(track, switch);
         self.service
-            .set_feed_channel_with(track.as_str(), track.switch(), Some(feed));
+            .set_feed_channel_with(track.as_str(), switch, Some(feed));
     }
 
     /// Takes in what the worker did. Call it when the waker fires.
@@ -170,6 +179,14 @@ impl Updates {
             self.logged = line;
         }
     }
+}
+
+/// Whether this copy may move to an older version on `track`. Beta is noted here, so leaving it later is recognised.
+fn may_go_back(track: Track, build: Build) -> ChannelSwitch {
+    if track == Track::Beta {
+        leaving_beta::remember_beta(build);
+    }
+    leaving_beta::switch(track, build, leaving_beta::last_beta())
 }
 
 /// Asks the app to quit for an update, so unsaved work can say no.
