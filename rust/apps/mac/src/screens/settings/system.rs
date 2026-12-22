@@ -226,7 +226,7 @@ pub(super) fn diagnostics(shown: &Shown<'_>) -> El {
             .on_press(load);
         rows.push(rule(theme));
         let troubles = &shown.state.system.troubles;
-        let state = ErrorState::new("Some of Clawban's files need you")
+        let state = ErrorState::new("Something in Clawban needs you")
             .reason(troubles.join("\n"))
             .retry(again)
             .build(theme);
