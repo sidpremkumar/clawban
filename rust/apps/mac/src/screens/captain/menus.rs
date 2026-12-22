@@ -174,7 +174,7 @@ impl AppState {
         let Some(engine) = self.engine().cloned() else {
             return;
         };
-        let super::gate::To::Coordinator(thread) = subject.to.clone() else {
+        let super::subject::To::Coordinator(thread) = subject.to.clone() else {
             return;
         };
         let runtime = subject.runtime;
