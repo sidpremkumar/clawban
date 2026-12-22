@@ -358,3 +358,34 @@ fn a_github_act_goes_through_gh_and_a_review_command_through_the_shell() {
     let tools: Vec<_> = desk.cli.calls().iter().map(|call| call.tool).collect();
     assert_eq!(tools, [Tool::Gh, Tool::Zsh]);
 }
+
+#[test]
+fn labels_are_put_on_and_taken_off_a_pull_request() {
+    let desk = Desk::new(0);
+    let (link, labels) = (
+        "https://github.com/acme/trailhead/pull/4",
+        ["bug".to_owned(), "maps".to_owned()],
+    );
+    desk.out.add_labels(link, &labels).unwrap();
+    desk.out.remove_labels(link, &labels).unwrap();
+    let calls = desk.cli.calls();
+    let asked: Vec<Vec<_>> = calls
+        .iter()
+        .map(|call| call.args.iter().map(|arg| arg.to_str().unwrap()).collect())
+        .collect();
+    let edit = |change| ["pr", "edit", link, change, "bug,maps"];
+    assert_eq!(asked, [edit("--add-label"), edit("--remove-label")]);
+    let says: Vec<_> = desk
+        .out
+        .entries()
+        .iter()
+        .map(|e| e.act.to_string())
+        .collect();
+    assert_eq!(
+        says,
+        [
+            format!("label {link} with bug, maps"),
+            format!("take bug, maps off {link}")
+        ]
+    );
+}

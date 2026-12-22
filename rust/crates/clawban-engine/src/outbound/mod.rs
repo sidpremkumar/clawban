@@ -116,6 +116,7 @@ pub trait Hands: Send + Sync {
         response: &Response,
     ) -> Result<(), AnswerError>;
     fn add_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError>;
+    fn remove_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError>;
     fn change_github(&self, act: &GitHubAct) -> Result<GitHubDone, GhError>;
     /// Makes a sync's changes in Linear.
     fn write_linear(&self, plan: &Plan) -> Result<Executed, PortError>;
@@ -210,6 +211,10 @@ pub enum Act {
         pull: String,
         labels: Vec<String>,
     },
+    RemoveLabels {
+        pull: String,
+        labels: Vec<String>,
+    },
     ChangeGitHub(GitHubAct),
     /// How many changes a sync has for Linear.
     WriteLinear(usize),
@@ -243,6 +248,9 @@ impl fmt::Display for Act {
             Self::Answer { thread, request } => write!(f, "answer {request} in {thread}"),
             Self::AddLabels { pull, labels } => {
                 write!(f, "label {pull} with {}", labels.join(", "))
+            }
+            Self::RemoveLabels { pull, labels } => {
+                write!(f, "take {} off {pull}", labels.join(", "))
             }
             Self::ChangeGitHub(act) => act.fmt(f),
             Self::WriteLinear(count) => write!(f, "make {count} changes in Linear"),
@@ -552,6 +560,14 @@ impl Outbound {
             labels: labels.to_vec(),
         };
         self.act(act, |hands| hands.add_labels(pull, labels))
+    }
+
+    pub fn remove_labels(&self, pull: &str, labels: &[String]) -> Acted<(), LabelError> {
+        let act = Act::RemoveLabels {
+            pull: pull.to_owned(),
+            labels: labels.to_vec(),
+        };
+        self.act(act, |hands| hands.remove_labels(pull, labels))
     }
 
     /// Makes a sync's changes in Linear. A plan without any needs no leave and leaves no trace.

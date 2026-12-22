@@ -77,6 +77,10 @@ fn do_everything(out: &Outbound) -> Vec<bool> {
             "https://github.com/acme/trailhead/pull/1",
             &["a".to_owned()],
         )),
+        told(out.remove_labels(
+            "https://github.com/acme/trailhead/pull/1",
+            &["a".to_owned()],
+        )),
         told(out.write_linear(&Plan::default())),
         told(out.save_milestone(&milestone())),
         told(out.create_project(&project())),
@@ -171,7 +175,7 @@ fn secret(value: &str) -> Response {
 
 /// Every way there is to act: each method of `Hands`, and for `change_thread` each [`ThreadAct`].
 /// Every [`GitHubAct`] is in `github::tests`.
-const WAYS: usize = 25;
+const WAYS: usize = 26;
 
 #[test]
 fn a_dry_run_reaches_no_runtime_github_or_linear() {
@@ -191,7 +195,7 @@ fn with_leave_every_act_is_done() {
     let out = hands.live(Arc::new(FakeClock::at(T0)));
     assert_eq!(do_everything(&out), [true; WAYS]);
     assert_eq!(hands.take().len(), WAYS);
-    assert_eq!(out.summary(), "live, 25 sent");
+    assert_eq!(out.summary(), "live, 26 sent");
 }
 
 #[test]

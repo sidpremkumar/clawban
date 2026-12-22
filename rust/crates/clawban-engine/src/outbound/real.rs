@@ -234,6 +234,11 @@ impl Hands for RealHands {
         labels::add(&self.parts.github, &pull, labels)
     }
 
+    fn remove_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError> {
+        let pull = PrId::parse(pull).ok_or(LabelError::Gh(GhError::NotFound))?;
+        labels::remove(&self.parts.github, &pull, labels)
+    }
+
     fn change_github(&self, act: &GitHubAct) -> Result<GitHubDone, GhError> {
         act.run(&self.parts.github, &*self.parts.programs)
     }

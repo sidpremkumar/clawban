@@ -258,6 +258,11 @@ impl Hands for FakeHands {
         Ok(())
     }
 
+    fn remove_labels(&self, pull: &str, labels: &[String]) -> Result<(), LabelError> {
+        let _ = self.call(format!("unlabel {pull} {}", labels.join(",")));
+        Ok(())
+    }
+
     fn change_github(&self, act: &GitHubAct) -> Result<GitHubDone, GhError> {
         let _ = self.call(act.to_string());
         match &self.github {
