@@ -10,6 +10,7 @@ pub mod github;
 pub mod grafana;
 pub mod http;
 pub mod linear;
+pub mod poller;
 pub mod process;
 pub mod rex;
 pub mod t3;
