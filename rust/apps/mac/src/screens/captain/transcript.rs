@@ -18,7 +18,7 @@ use clawban_kit::ui::{Button, ErrorState};
 use rune::{El, Icon, LiveRegion, ScrollSpec, Tx, col, el, memo, row};
 
 use super::chat::{Chat, Fate, Post, Scrolled, Status};
-use super::chats::{Chats, FIELD, TRANSCRIPT, region, viewport};
+use super::chats::{self, Chats, FIELD, TRANSCRIPT, region, viewport};
 use super::link_copy;
 use super::subject::Subject;
 use super::window::Sample;
@@ -72,7 +72,7 @@ pub fn view(draw: &Draw<'_>, chat: &Chat) -> El {
             match chat.scrolled(Sample::of(pos)) {
                 Scrolled::Same => tx.live_only(),
                 Scrolled::Turned => {}
-                Scrolled::ShowsMore(first) => tx.keep_on_screen(format!("chat-{first}")),
+                Scrolled::ShowsMore(first) => tx.keep_on_screen(chats::row(&thread, &first)),
             }
         })
         .child(body)
@@ -158,7 +158,7 @@ fn rows(draw: &Draw<'_>, chat: &Chat) -> El {
             .key("show-earlier")
             .on_press(move |app: &mut AppState, tx| {
                 if let Some(first) = app.chats_mut().chat(&thread).show_earlier() {
-                    tx.keep_on_screen(format!("chat-{first}"));
+                    tx.keep_on_screen(chats::row(&thread, &first));
                 }
             });
         row()

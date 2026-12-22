@@ -811,6 +811,47 @@ fn command_return_sends_the_review_from_its_choices_too() {
     assert!(has(&rig, DryRunNotice::TITLE));
 }
 
+#[test]
+fn command_return_sends_each_comment_from_its_buttons_too() {
+    let mut rig = on_files();
+    rig.key(Key::Down, NONE);
+    rig.key(Key::Down, NONE);
+    rig.key(Key::Enter, NONE);
+    settle(&mut rig);
+    assert_eq!(focus(&rig), threads::LINE_FIELD);
+    type_text(&mut rig, "Why?");
+    sent_from(&mut rig, "review-line-keep");
+    assert!(pull(&rig).drafts.is_empty(), "it isn't kept for later");
+
+    let mut rig = open();
+    rig.update(|app, _| {
+        let on = app.pull_on_show().unwrap();
+        app.pull_mut(&on).comment = TextEdit::new("Nice");
+    });
+    sent_from(&mut rig, "review-comment-post");
+
+    let mut rig = on_files();
+    rig.update(|app, _| {
+        let on = app.pull_on_show().unwrap();
+        let pull = app.pull_mut(&on);
+        let thread = pull.detail.as_ref().unwrap().threads[0].id.clone();
+        pull.reply = Some((thread, TextEdit::new("Yes")));
+    });
+    settle(&mut rig);
+    sent_from(&mut rig, "review-reply-cancel");
+    assert!(pull(&rig).reply.is_some(), "it isn't cancelled");
+}
+
+/// With the keyboard on this button ⌘Return sends, once.
+fn sent_from(rig: &mut Rig, button: &'static str) {
+    assert!(!has(rig, DryRunNotice::TITLE), "{button}");
+    rig.update(|_, tx| tx.focus(button, true));
+    assert_eq!(focus(rig), button);
+    rig.key(Key::Enter, CMD);
+    assert!(has(rig, DryRunNotice::TITLE), "{button}");
+    assert_eq!(rig.app().toasts.ids().len(), 1, "{button}");
+}
+
 /// Not a picture: its emoji are drawn by the Mac's own font.
 #[test]
 fn a_buddy_is_named_and_started_as_a_dry_run() {

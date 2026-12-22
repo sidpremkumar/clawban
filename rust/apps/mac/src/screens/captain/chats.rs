@@ -48,9 +48,14 @@ pub fn region(thread: &ThreadId) -> String {
     format!("chat-{thread}")
 }
 
-/// Its own [`TRANSCRIPT`], in the same way.
+/// Its own [`TRANSCRIPT`], in the same way. Two chats may have an item of the same name too: see [`row`].
 pub fn viewport(thread: &ThreadId) -> String {
     format!("transcript-{thread}/{TRANSCRIPT}")
+}
+
+/// One item of its transcript.
+pub fn row(thread: &ThreadId, item: &str) -> String {
+    format!("{}/chat-{item}", viewport(thread))
 }
 
 pub struct Chats {

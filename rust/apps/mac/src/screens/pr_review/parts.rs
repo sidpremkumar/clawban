@@ -122,7 +122,7 @@ pub fn long_field(
     el().w_full()
         .on_key_preview(
             move |app: &mut AppState, event: &rune::KeyEvent, tx: &mut Tx| {
-                let is_send = event.key == rune::Key::Enter && event.mods.cmd;
+                let is_send = is_send(event);
                 if is_send {
                     submit(app, tx);
                 }
@@ -130,6 +130,23 @@ pub fn long_field(
             },
         )
         .child(field.build(theme))
+}
+
+/// A form around a [`long_field`]: ⌘Return sends it from its buttons too. The field takes the key itself.
+pub fn sends_form(form: El, submit: impl Fn(&mut AppState, &mut Tx) + 'static) -> El {
+    form.on_key(
+        move |app: &mut AppState, event: &rune::KeyEvent, tx: &mut Tx| {
+            let is_send = is_send(event);
+            if is_send {
+                submit(app, tx);
+            }
+            is_send
+        },
+    )
+}
+
+fn is_send(event: &rune::KeyEvent) -> bool {
+    event.key == rune::Key::Enter && event.mods.cmd
 }
 
 /// A comment or a description, with a link for each of its pictures.

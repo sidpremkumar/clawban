@@ -277,3 +277,18 @@ fn the_demo_has_words_in_a_review_chat() {
         assert!(!has(&rig, "can't find this thread"), "{buddy}");
     }
 }
+
+#[test]
+fn the_model_menus_of_two_chats_open_at_their_own_buttons() {
+    let (rig, review, captain) = beside_the_captain();
+    for on in [&review, &captain] {
+        for control in ["chat-model", "chat-thinking"] {
+            let key = format!("{control}-{}", on.thread());
+            let elements = rig.rt.elements();
+            let mut own = elements.iter().filter(|e| e.key.as_deref() == Some(&key));
+            let button = own.next().unwrap_or_else(|| panic!("no {key}"));
+            assert!(button.path.contains(&region(on.thread())), "{key}");
+            assert!(own.next().is_none(), "{key}");
+        }
+    }
+}
