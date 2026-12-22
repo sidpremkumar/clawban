@@ -62,14 +62,14 @@ pub fn open_folder(folder: &Path) -> Result<OwnedFd, FileError> {
 /// Replaces the file at `path`, whole or not at all, in a folder closed to everyone else.
 pub fn write(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
     let (folder, name) = split(path)?;
-    replace(&private_folder(folder)?, name, bytes, path)
+    replace(&private_folder(folder)?, name, bytes, path, File::sync_all)
 }
 
 /// Replaces the file at `path` in a shared folder such as `~/.claude`, whose own permissions stay as they are.
 pub fn write_in_shared_folder(path: &Path, bytes: &[u8]) -> Result<(), FileError> {
     let (folder, name) = split(path)?;
     std::fs::create_dir_all(folder).map_err(|error| FileError::io(folder, error))?;
-    replace(&open_folder(folder)?, name, bytes, path)
+    replace(&open_folder(folder)?, name, bytes, path, File::sync_all)
 }
 
 /// Adds `line` to the end of the file at `path`. The file moves to `<name>.1` first when it would grow over `most`.
@@ -170,7 +170,15 @@ fn regular(folder: &OwnedFd, name: &OsStr, path: &Path) -> Result<Option<Stat>, 
     }
 }
 
-fn replace(folder: &OwnedFd, name: &OsStr, bytes: &[u8], path: &Path) -> Result<(), FileError> {
+/// Writes beside `name`, syncs, renames, then syncs the folder: whoever reads it, even after a crash, sees all of the old
+/// file or all of the new. `sync` is `File::sync_all`, except in tests.
+fn replace(
+    folder: &OwnedFd,
+    name: &OsStr,
+    bytes: &[u8],
+    path: &Path,
+    sync: impl Fn(&File) -> io::Result<()>,
+) -> Result<(), FileError> {
     regular(folder, name, path)?;
     let mut temporary = OsString::from(".");
     temporary.push(name);
@@ -180,10 +188,90 @@ fn replace(folder: &OwnedFd, name: &OsStr, bytes: &[u8], path: &Path) -> Result<
         .map_err(|error| FileError::io(path, error))?;
     let written = rustix::fs::fchmod(&file, FILE)
         .map_err(io::Error::from)
-        .and_then(|()| File::from(file).write_all(bytes))
+        .and_then(|()| {
+            let mut file = File::from(file);
+            file.write_all(bytes)?;
+            sync(&file)
+        })
         .and_then(|()| Ok(rustix::fs::renameat(folder, &temporary, folder, name)?));
     if written.is_err() {
         let _ = rustix::fs::unlinkat(folder, &temporary, AtFlags::empty());
     }
-    written.map_err(|error| FileError::io(path, error))
+    written.map_err(|error| FileError::io(path, error))?;
+    // The rename itself has to reach the disk too. The content is safe either way, so a file system that can't sync a
+    // folder is no reason to report a failed save.
+    let _ = folder.try_clone().and_then(|f| sync(&File::from(f)));
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+
+    /// A folder with `settings.json` holding "old".
+    fn settings() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, "old").unwrap();
+        (dir, path)
+    }
+
+    fn replace_syncing(
+        path: &Path,
+        sync: impl Fn(&File) -> io::Result<()>,
+    ) -> Result<(), FileError> {
+        let (folder, name) = split(path)?;
+        replace(&open_folder(folder)?, name, b"newer", path, sync)
+    }
+
+    fn names(folder: &Path) -> Vec<OsString> {
+        let entries = std::fs::read_dir(folder).unwrap();
+        entries.map(|e| e.unwrap().file_name()).collect()
+    }
+
+    #[test]
+    fn the_file_is_synced_before_the_rename_and_its_folder_after() {
+        let (_dir, path) = settings();
+        let synced = RefCell::new(Vec::new());
+        replace_syncing(&path, |file| {
+            let about = file.metadata()?;
+            let size = about.is_file().then_some(about.len());
+            let in_place = std::fs::read_to_string(&path)?;
+            synced.borrow_mut().push((size, in_place));
+            file.sync_all()
+        })
+        .unwrap();
+        assert_eq!(
+            synced.into_inner(),
+            [(Some(5), "old".to_owned()), (None, "newer".to_owned())]
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_synced_leaves_the_old_one_and_nothing_else() {
+        let (dir, path) = settings();
+        let refused = replace_syncing(&path, |_| Err(io::ErrorKind::StorageFull.into()));
+        assert!(
+            matches!(refused, Err(FileError::Io { path: at, .. }) if at == path),
+            "the error names the file"
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), b"old");
+        assert_eq!(names(dir.path()), ["settings.json"]);
+    }
+
+    #[test]
+    fn a_folder_that_cannot_be_synced_is_no_failed_save() {
+        let (dir, path) = settings();
+        replace_syncing(&path, |file| {
+            if file.metadata()?.is_dir() {
+                return Err(io::ErrorKind::Unsupported.into());
+            }
+            file.sync_all()
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"newer");
+        assert_eq!(names(dir.path()), ["settings.json"]);
+    }
 }
