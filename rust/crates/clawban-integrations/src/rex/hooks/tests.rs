@@ -1,0 +1,298 @@
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+
+use super::*;
+
+const CLAUDE: &str = include_str!("../../../fixtures/rex/configs/claude-settings.json");
+const CODEX: &str = include_str!("../../../fixtures/rex/configs/codex-hooks.json");
+const CODEX_CONFIG: &str = include_str!("../../../fixtures/rex/configs/codex-config.toml");
+const AGY: &str = include_str!("../../../fixtures/rex/configs/agy-hooks.json");
+const HOOK: &str = "/Applications/My Clawban.app/Contents/MacOS/clawban-rex-hook";
+const CLIS: [RexCli; 3] = [RexCli::Claude, RexCli::Codex, RexCli::Agy];
+
+/// A home folder of its own, with the sample settings in it.
+struct Home {
+    _folder: tempfile::TempDir,
+    files: ConfigFiles,
+    installer: HookInstaller,
+}
+
+impl Home {
+    fn empty() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let files = ConfigFiles::in_home(&folder.path().canonicalize().unwrap());
+        for file in [&files.claude_settings, &files.codex_hooks, &files.agy_hooks] {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+        }
+        Self {
+            _folder: folder,
+            installer: HookInstaller::new(files.clone(), HOOK),
+            files,
+        }
+    }
+
+    fn with_samples() -> Self {
+        let home = Self::empty();
+        fs::write(&home.files.claude_settings, CLAUDE).unwrap();
+        fs::write(&home.files.codex_hooks, CODEX).unwrap();
+        fs::write(&home.files.codex_config, CODEX_CONFIG).unwrap();
+        fs::write(&home.files.agy_hooks, AGY).unwrap();
+        home
+    }
+
+    /// Notes in `config.toml` that Codex trusts Clawban's hooks at these positions.
+    fn trust(&self, group: usize) -> String {
+        let notes: Vec<String> = ["user_prompt_submit", "permission_request", "stop"]
+            .iter()
+            .map(|event| {
+                let file = self.files.codex_hooks.display();
+                let group = if *event == "stop" { group } else { 0 };
+                format!("\n[hooks.state.\"{file}:{event}:{group}:0\"]\ntrusted_hash = \"sha256:abc\" # codex\n")
+            })
+            .collect();
+        notes.concat()
+    }
+}
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+/// The lines of `after` that aren't in `before`, given that nothing else differs.
+fn added(before: &str, after: &str) -> Vec<String> {
+    let mut old = before.lines().peekable();
+    let mut added = Vec::new();
+    for line in after.lines() {
+        // The line before an addition may gain a comma, and nothing else.
+        if old
+            .next_if(|old| *old == line || format!("{old},") == line)
+            .is_none()
+        {
+            added.push(line.trim().to_owned());
+        }
+    }
+    assert_eq!(old.next(), None, "a line went missing");
+    added
+}
+
+#[test]
+fn installing_adds_lines_and_uninstalling_restores_every_byte() {
+    let home = Home::with_samples();
+    for (cli, before) in CLIS.into_iter().zip([CLAUDE, CODEX, AGY]) {
+        let path = home.files.hooks_of(cli);
+        assert_eq!(home.installer.status(cli), Ok(HookStatus::NotInstalled));
+        assert_eq!(home.installer.install(cli), Ok(true));
+        let after = fs::read_to_string(path).unwrap();
+        let added = added(before, &after);
+        let command = json_edit::quoted(&home.installer.command(cli));
+        let commands = added.iter().filter(|line| line.contains(&command)).count();
+        assert_eq!(commands, events(cli).len().max(2), "{added:#?}");
+        assert_ne!(home.installer.status(cli), Ok(HookStatus::NotInstalled));
+
+        assert_eq!(
+            home.installer.install(cli),
+            Ok(false),
+            "twice changes nothing"
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), after);
+
+        assert_eq!(home.installer.uninstall(cli), Ok(true));
+        assert_eq!(fs::read_to_string(path).unwrap(), before);
+        assert_eq!(home.installer.uninstall(cli), Ok(false));
+    }
+    assert_eq!(
+        fs::read_to_string(&home.files.codex_config).unwrap(),
+        CODEX_CONFIG
+    );
+}
+
+#[test]
+fn claude_keeps_other_hooks_and_the_files_are_private() {
+    let home = Home::empty();
+    let path = &home.files.claude_settings;
+    let other = "/Users/sam/.agentic-workflow/hook.sh";
+    let before = format!(
+        "{{\n  \"theme\" : \"dark\",\n  \"hooks\" : {{\n    \"Stop\" : [\n      {{ \"matcher\" : \"\", \"hooks\" : [ {{ \"type\" : \"command\", \"command\" : \"{other}\" }} ] }}\n    ]\n  }}\n}}"
+    );
+    fs::write(path, &before).unwrap();
+    home.installer.install(RexCli::Claude).unwrap();
+    let backup = backup_of(path);
+    assert_eq!((mode(path), mode(&backup)), (0o600, 0o600));
+    assert_eq!(fs::read_to_string(&backup).unwrap(), before);
+
+    let root = json_edit::parse(&fs::read_to_string(path).unwrap()).unwrap();
+    assert_eq!(root.get("theme").and_then(Node::text), Some("dark"));
+    let stop = root
+        .get("hooks")
+        .unwrap()
+        .get("Stop")
+        .unwrap()
+        .items()
+        .unwrap();
+    let commands: Vec<_> = stop
+        .iter()
+        .flat_map(hooks_of)
+        .map(|h| h.get("command").unwrap().text().unwrap())
+        .collect();
+    assert_eq!(commands, [other, &format!("'{HOOK}' --provider claude")]);
+
+    // A second install after the backup was made leaves the backup as it is.
+    home.installer.uninstall(RexCli::Claude).unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), before);
+    assert_eq!(fs::read_to_string(&backup).unwrap(), before);
+}
+
+#[test]
+fn a_new_version_changes_only_its_path() {
+    let home = Home::with_samples();
+    home.installer.install(RexCli::Claude).unwrap();
+    let path = &home.files.claude_settings;
+    let before = fs::read_to_string(path).unwrap();
+    let moved = HookInstaller::new(home.files.clone(), "/Apps/it's/clawban-rex-hook")
+        .with_state_folder("/tmp/a b");
+    moved.install(RexCli::Claude).unwrap();
+    let old = json_edit::quoted(&home.installer.command(RexCli::Claude));
+    let new = json_edit::quoted(&moved.command(RexCli::Claude));
+    assert_eq!(
+        moved.command(RexCli::Claude),
+        r"'/Apps/it'\''s/clawban-rex-hook' --provider claude --state-dir '/tmp/a b'"
+    );
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        before.replace(&old, &new)
+    );
+}
+
+#[test]
+fn copies_of_the_hook_are_reduced_to_one() {
+    let home = Home::empty();
+    let hook = r#"{"type":"command","command":"/old/clawban-rex-hook --provider claude"}"#;
+    let other = r#"{"type":"command","command":"/bin/other"}"#;
+    let text = format!(r#"{{"hooks":{{"Stop":[{{"hooks":[{hook},{other}]}},{hook}]}}}}"#);
+    let path = &home.files.claude_settings;
+    fs::write(path, text).unwrap();
+    home.installer.install(RexCli::Claude).unwrap();
+    let after = fs::read_to_string(path).unwrap();
+    assert!(!after.contains("/old/"), "{after}");
+    assert!(
+        after.contains(&format!(r#""Stop":[{{"hooks":[{other}]}}, {{"#)),
+        "{after}"
+    );
+    home.installer.uninstall(RexCli::Claude).unwrap();
+    let left = format!(r#"{{"hooks":{{"Stop":[{{"hooks":[{other}]}}]}}}}"#);
+    assert_eq!(fs::read_to_string(path).unwrap(), left);
+}
+
+#[test]
+fn codex_hooks_count_once_the_user_trusts_them() {
+    let home = Home::empty();
+    let status = || home.installer.status(RexCli::Codex);
+    home.installer.install(RexCli::Codex).unwrap();
+    let root = json_edit::parse(&fs::read_to_string(&home.files.codex_hooks).unwrap()).unwrap();
+    for event in ["UserPromptSubmit", "PermissionRequest", "Stop"] {
+        assert!(root.get("hooks").unwrap().get(event).is_some(), "{event}");
+    }
+    assert_eq!(status(), Ok(HookStatus::Untrusted));
+    let config = &home.files.codex_config;
+    fs::write(config, home.trust(0)).unwrap();
+    assert_eq!(status(), Ok(HookStatus::Installed));
+    fs::write(config, home.trust(0) + "enabled = false\n").unwrap();
+    assert_eq!(status(), Ok(HookStatus::Untrusted));
+    fs::write(config, "not toml").unwrap();
+    assert!(matches!(status(), Err(HookError::Unreadable { .. })));
+}
+
+#[test]
+fn removing_codex_hooks_takes_their_trust_and_leaves_the_rest() {
+    let home = Home::with_samples();
+    home.installer.install(RexCli::Codex).unwrap();
+    // The sample's own `Stop` hook is in the first group.
+    let with_trust = CODEX_CONFIG.to_owned() + &home.trust(1);
+    fs::write(&home.files.codex_config, &with_trust).unwrap();
+    assert_eq!(
+        home.installer.status(RexCli::Codex),
+        Ok(HookStatus::Installed)
+    );
+    home.installer.uninstall(RexCli::Codex).unwrap();
+    let left = fs::read_to_string(&home.files.codex_config).unwrap();
+    assert_eq!(left.trim_end(), CODEX_CONFIG.trim_end());
+
+    // Notes in the middle of the file go too, with the lines around them as they were.
+    let middle = format!("# first\n{}\n# last\n[z]\na = 1 # one\n", home.trust(1));
+    let keys: Vec<String> = codex_trust::trusted(&middle).unwrap().into_iter().collect();
+    assert_eq!(keys.len(), 3);
+    assert_eq!(
+        codex_trust::without(&middle, &keys).unwrap(),
+        "# first\n\n# last\n[z]\na = 1 # one\n"
+    );
+}
+
+#[test]
+fn links_and_broken_files_are_refused_and_left_alone() {
+    let home = Home::empty();
+    let path = &home.files.agy_hooks;
+    let real = path.with_file_name("real.json");
+    fs::write(&real, "{}").unwrap();
+    symlink(&real, path).unwrap();
+    let refused = home.installer.install(RexCli::Agy);
+    assert!(
+        matches!(refused, Err(HookError::File(FileError::Unsafe(_)))),
+        "{refused:?}"
+    );
+    fs::remove_file(&real).unwrap();
+    assert!(
+        home.installer.install(RexCli::Agy).is_err(),
+        "nor through a link to nothing"
+    );
+    assert!(!real.exists());
+
+    let path = &home.files.claude_settings;
+    for (text, is_bad_json) in [
+        ("{\"a\": 1,}", true),
+        ("[]", true),
+        ("{\"hooks\": []}", false),
+        ("{\"hooks\": {\"Stop\": 5}}", false),
+    ] {
+        fs::write(path, text).unwrap();
+        let refused = home.installer.install(RexCli::Claude).unwrap_err();
+        assert_eq!(
+            matches!(refused, HookError::Unreadable { .. }),
+            is_bad_json,
+            "{refused}"
+        );
+        assert_eq!(fs::read_to_string(path).unwrap(), text);
+    }
+}
+
+#[test]
+fn a_file_that_changed_since_the_plan_is_not_written_over() {
+    let home = Home::with_samples();
+    let plan = home.installer.plan_install(RexCli::Claude).unwrap();
+    assert_eq!(
+        fs::read_to_string(&home.files.claude_settings).unwrap(),
+        CLAUDE,
+        "only a plan"
+    );
+    fs::write(&home.files.claude_settings, "{}").unwrap();
+    assert!(matches!(apply(&plan), Err(HookError::Changed(_))));
+    assert_eq!(
+        fs::read_to_string(&home.files.claude_settings).unwrap(),
+        "{}"
+    );
+}
+
+#[test]
+fn a_missing_or_empty_file_becomes_a_new_one() {
+    let home = Home::empty();
+    let path = &home.files.agy_hooks;
+    home.installer.install(RexCli::Agy).unwrap();
+    let new = fs::read_to_string(path).unwrap();
+    assert!(
+        new.starts_with("{\n  \"clawban:rex\": {\n    \"PreInvocation\": [\n"),
+        "{new}"
+    );
+    assert!(!backup_of(path).exists());
+    fs::write(path, "\n").unwrap();
+    home.installer.install(RexCli::Agy).unwrap();
+    assert_eq!(fs::read_to_string(path).unwrap(), new);
+}

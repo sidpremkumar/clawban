@@ -26,22 +26,16 @@ enum Stop {
     TooLarge,
 }
 
-/// Runs `program`, which has to be a path [`super::tool`] approved.
+/// `program`, which has to be a path [`super::tool`] approved, ready to start.
 #[expect(
     clippy::disallowed_methods,
     reason = "the one place that starts processes"
 )]
-pub(super) fn run(
+pub(super) fn command(
     program: &Path,
     invocation: &Invocation,
     env: &[(&'static str, OsString)],
-    kill_grace: Duration,
-) -> Result<Output, ProcessError> {
-    let tool = invocation.tool;
-    let cannot_start = |error: std::io::Error| ProcessError::Start {
-        tool,
-        reason: error.to_string(),
-    };
+) -> Command {
     let mut command = Command::new(program);
     command
         .args(&invocation.args)
@@ -57,6 +51,22 @@ pub(super) fn run(
     if let Some(folder) = &invocation.folder {
         command.current_dir(folder);
     }
+    command
+}
+
+/// Runs a program to its end.
+pub(super) fn run(
+    program: &Path,
+    invocation: &Invocation,
+    env: &[(&'static str, OsString)],
+    kill_grace: Duration,
+) -> Result<Output, ProcessError> {
+    let tool = invocation.tool;
+    let cannot_start = |error: std::io::Error| ProcessError::Start {
+        tool,
+        reason: error.to_string(),
+    };
+    let mut command = command(program, invocation, env);
     let mut child = command.spawn().map_err(cannot_start)?;
 
     let (stop, stopped) = mpsc::channel();

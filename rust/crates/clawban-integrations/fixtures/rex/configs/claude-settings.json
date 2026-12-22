@@ -1,0 +1,21 @@
+{
+    "model": "opus",
+    "permissions": {"allow": ["Bash(npm test:*)", "Read(~/notes/**)"], "deny": []},
+    "env": { "MAX_THINKING_TOKENS": "8000", "SAMPLE_RATIO": "1.50" },
+    "hooks": {
+        "Stop": [
+            {
+                "matcher": "",
+                "hooks": [
+                    { "type": "command", "command": "~/bin/say-done.sh", "timeout": 5 }
+                ]
+            }
+        ],
+        "PreToolUse": [
+            {"matcher": "Bash", "hooks": [{"type": "command", "command": "~/bin/check-command.sh \"$1\""}]}
+        ]
+    },
+    "statusLine": {"type": "command", "command": "~/bin/status.sh"},
+    "timeoutSeconds": 1.50e2,
+    "theme": "dark"
+}

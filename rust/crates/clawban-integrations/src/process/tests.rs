@@ -8,6 +8,7 @@ use super::system::with_tool_folders;
 use super::tool::{find, validated};
 use super::version::{VersionError, parse_clove, parse_rex};
 use super::*;
+use crate::poller::CancelToken;
 
 fn me() -> u32 {
     rustix::process::getuid().as_raw()
@@ -247,4 +248,80 @@ fn the_fake_records_its_calls() {
     let run = Invocation::new(Tool::Gh, ["auth", "status"]);
     assert_eq!(fake.run(&run).unwrap().stdout_text(), "hi");
     assert_eq!(fake.calls(), [run]);
+}
+
+// Streaming
+
+fn stream(
+    runner: &SystemRunner,
+    cancel: &CancelToken,
+) -> (Result<StreamEnd, ProcessError>, Vec<String>) {
+    let mut lines = Vec::new();
+    let end = runner.stream(&rex(), 10, cancel, &mut |line| {
+        lines.push(String::from_utf8_lossy(line).into_owned());
+        if line == b"last" {
+            cancel.cancel();
+        }
+    });
+    (end, lines)
+}
+
+#[test]
+fn lines_arrive_whole_and_the_long_ones_are_dropped() {
+    let (runner, _home) = runner_with(
+        "printf 'on'; printf 'e\\n\\ntwo\\n12345678901\\n1234567890\\nunfinished'; exit 3",
+    );
+    let (end, lines) = stream(&runner, &CancelToken::default());
+    assert_eq!(lines, ["one", "two", "1234567890"]);
+    let expected = StreamEnd {
+        status: Some(3),
+        printed: true,
+    };
+    assert_eq!(end, Ok(expected));
+
+    let missing = SystemRunner {
+        home: "/nonexistent".into(),
+        ..runner
+    };
+    // A real `rex` in a shared folder would be found; there is none in this one.
+    if missing.locate(Tool::Rex).is_none() {
+        let (end, _) = stream(&missing, &CancelToken::default());
+        assert_eq!(end, Err(ProcessError::NotInstalled(Tool::Rex)));
+    }
+}
+
+#[test]
+fn cancelling_a_stream_ends_the_process() {
+    // It ignores SIGTERM, so only SIGKILL ends it.
+    let (runner, home) = runner_with(
+        "trap '' TERM; echo $$ > \"$HOME/pid\"; echo last; while :; do sleep 0.05; done",
+    );
+    let runner = SystemRunner {
+        env: vec![
+            ("HOME", home.path().into()),
+            ("PATH", "/bin:/usr/bin".into()),
+        ],
+        ..runner
+    };
+    let (end, lines) = stream(&runner, &CancelToken::default());
+    assert_eq!(
+        (end.unwrap().status, lines),
+        (None, vec!["last".to_owned()])
+    );
+    let pid = fs::read_to_string(home.path().join("pid")).unwrap();
+    let pid = rustix::process::Pid::from_raw(pid.trim().parse().unwrap()).unwrap();
+    assert!(
+        rustix::process::test_kill_process(pid).is_err(),
+        "it is gone"
+    );
+}
+
+#[test]
+fn a_stream_ends_with_its_process_even_when_a_child_holds_it() {
+    let (runner, _home) = runner_with("sleep 30 & echo one");
+    let (end, lines) = stream(&runner, &CancelToken::default());
+    assert_eq!(
+        (end.unwrap().status, lines),
+        (Some(0), vec!["one".to_owned()])
+    );
 }

@@ -1,0 +1,167 @@
+//! `rex-audit.log`: which agents Clawban started, messaged and stopped in Rex. Never what was said.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use clawban_domain::agent_runtime::RexAgentRef;
+use clawban_domain::ids::{BoardId, CardId};
+use clawban_domain::time::{Clock, Timestamp};
+use serde::Serialize;
+
+use super::private_files;
+
+/// The log moves to `rex-audit.log.1` before it would grow over this.
+const MOST_BYTES: u64 = 5 * 1024 * 1024;
+const LONGEST_REASON: usize = 200;
+
+/// One line of the log. The fields are in the order of the keys, which is alphabetical.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Entry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    block_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    board_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    card_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cli: Option<&'static str>,
+    event: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    role: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool: Option<String>,
+    ts: String,
+}
+
+impl Entry {
+    /// Something that happened, such as `spawn`.
+    pub fn new(event: &'static str) -> Self {
+        Self {
+            event,
+            ..Self::default()
+        }
+    }
+
+    /// Which agent, and where it is.
+    #[must_use]
+    pub fn agent(mut self, agent: &RexAgentRef) -> Self {
+        self.agent_id = Some(agent.agent_id.to_string());
+        self.session_id = Some(agent.session_id.to_string());
+        self.block_id = Some(agent.block_id.to_string());
+        self.cli = Some(super::cli_name(agent.cli));
+        self
+    }
+
+    #[must_use]
+    pub const fn role(mut self, role: &'static str) -> Self {
+        self.role = Some(role);
+        self
+    }
+
+    #[must_use]
+    pub fn on(mut self, board: BoardId, card: Option<CardId>) -> Self {
+        self.board_id = Some(board.to_string());
+        self.card_id = card.map(|card| card.to_string());
+        self
+    }
+
+    /// The Clawban tool an agent called.
+    #[must_use]
+    pub fn tool(mut self, tool: impl Into<String>) -> Self {
+        self.tool = Some(tool.into());
+        self
+    }
+
+    #[must_use]
+    pub fn reason(mut self, reason: &str) -> Self {
+        self.reason = Some(reason.chars().take(LONGEST_REASON).collect());
+        self
+    }
+}
+
+/// The log file.
+pub struct AuditLog {
+    file: PathBuf,
+    most: u64,
+    clock: Arc<dyn Clock>,
+    writing: Mutex<()>,
+}
+
+impl AuditLog {
+    pub fn new(file: impl Into<PathBuf>, clock: Arc<dyn Clock>) -> Self {
+        Self {
+            file: file.into(),
+            most: MOST_BYTES,
+            clock,
+            writing: Mutex::default(),
+        }
+    }
+
+    /// Where the log is for the user whose home folder this is.
+    pub fn file_in(home: &Path) -> PathBuf {
+        home.join("Library/Logs/Clawban/rex-audit.log")
+    }
+
+    /// Adds `entry`. A log that can't be written never stops the work it is about.
+    pub fn record(&self, mut entry: Entry) {
+        entry.ts = Timestamp::from(self.clock.now()).to_string();
+        let Ok(mut line) = serde_json::to_vec(&entry) else {
+            return;
+        };
+        line.push(b'\n');
+        let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = private_files::append(&self.file, &line, self.most);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::*;
+    use crate::rex::testing::TestClock;
+
+    fn mode(path: &Path) -> u32 {
+        fs::metadata(path).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn each_entry_is_a_line_and_a_full_log_moves_aside() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = AuditLog::file_in(folder.path());
+        let mut log = AuditLog::new(&file, Arc::new(TestClock::new()));
+        log.record(Entry::new("send").reason(&"é".repeat(300)).tool("a/b"));
+        let line = fs::read_to_string(&file).unwrap();
+        assert_eq!(
+            line,
+            format!(
+                "{{\"event\":\"send\",\"reason\":\"{}\",\"tool\":\"a/b\",\"ts\":\"{}\"}}\n",
+                "é".repeat(200),
+                Timestamp::from(TestClock::new().now())
+            )
+        );
+        assert_eq!((mode(&file), mode(file.parent().unwrap())), (0o600, 0o700));
+
+        log.most = 500;
+        log.record(Entry::new("spawn").role("card"));
+        let old = file.with_file_name("rex-audit.log.1");
+        assert_eq!(fs::read_to_string(&old).unwrap(), line);
+        assert!(fs::read_to_string(&file).unwrap().contains("spawn"));
+
+        fs::remove_file(&file).unwrap();
+        symlink(&old, &file).unwrap();
+        log.record(Entry::new("detach"));
+        assert_eq!(
+            fs::read_to_string(&old).unwrap(),
+            line,
+            "links aren't followed"
+        );
+    }
+}
