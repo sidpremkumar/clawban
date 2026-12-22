@@ -7,7 +7,7 @@ use clawban_domain::pr::link::repository;
 use clawban_domain::pr::list::{Counts, PrFilter, PrItem, groups};
 use clawban_domain::pr::status::{ShownState, is_failing, shown_state};
 use clawban_domain::pr::{PrChecks, PrReview};
-use clawban_engine::outbound::Settle;
+use clawban_engine::monitor::acts::Worktree;
 use clawban_engine::query::View;
 use clawban_kit::theme::{Theme, ThemeColor};
 use clawban_kit::tokens::TypeRole;
@@ -208,7 +208,7 @@ fn header(theme: &Theme, card: &Card, is_first: bool) -> El {
             .help(help)
             .disabled(!is_settled && is_busy)
             .on_press(move |app: &mut AppState, tx| {
-                app.settle_agent(id, Settle::to(!is_settled), tx);
+                app.settle_agent(id, !is_settled, Worktree::Keep, tx);
             })
             .build(theme)
     });

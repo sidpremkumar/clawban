@@ -4,12 +4,14 @@ use clawban_domain::board::column::ColumnRole;
 use clawban_domain::card::{Card, Priority};
 use clawban_domain::ids::{BoardId, CardId, ColumnId};
 use clawban_engine::command::{CardCommand, CardDraft};
+use clawban_engine::notify::OnShow;
 use clawban_kit::board::DragState;
 use clawban_kit::ui::DryRunNotice;
-use rune::{Key, Mods};
+use rune::{Key, Mods, WindowEvent};
 
 use super::menus::{self, Pick};
 use super::state::Popover;
+use crate::app;
 use crate::shell::command::Command;
 use crate::shell::state::{AppState, Phase};
 use crate::startup::Place;
@@ -433,6 +435,26 @@ fn a_card_that_moves_on_its_own_is_carried_and_the_flight_ends() {
     }
     assert_eq!(due(&rig), None, "and came home");
     assert!(cards(rig.app(), to).contains(&card));
+}
+
+#[test]
+fn nothing_is_on_show_once_another_app_is_in_front() {
+    let (mut rig, board) = trailhead();
+    let card = cards(rig.app(), column(rig.app(), board, ColumnRole::Todo))[0];
+    rig.run(Command::OpenCard(card));
+    let focus = |rig: &mut Rig, on| {
+        rig.update(move |app, tx| {
+            app::window_events(app, &WindowEvent::Focused(on), tx);
+        });
+    };
+    focus(&mut rig, true);
+    let shown = OnShow {
+        board: Some(board),
+        card: Some(card),
+    };
+    assert_eq!(rig.app().on_show(), shown);
+    focus(&mut rig, false);
+    assert_eq!(rig.app().on_show(), OnShow::default());
 }
 
 #[test]

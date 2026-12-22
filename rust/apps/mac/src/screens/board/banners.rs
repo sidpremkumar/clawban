@@ -22,7 +22,7 @@ pub fn linear(board: &Board, is_connected: bool) -> Option<(String, &'static Ico
     } else {
         format!("Linear sync failed: {error}")
     };
-    Some((text, &icons::WARNING))
+    Some((text, &icons::WARNING_FILL))
 }
 
 pub fn view(app: &AppState, theme: &Theme) -> Vec<El> {
@@ -35,10 +35,10 @@ pub fn view(app: &AppState, theme: &Theme) -> Vec<El> {
     let is_connected = known.is_none_or(|s| s.level != Level::NeedsSetup);
     let amber = theme.p.amber_text;
     let linear = linear(board, is_connected);
-    linear
-        .into_iter()
-        .map(|(text, icon)| banner(theme, text, icon, amber))
-        .collect()
+    let linear = linear.map(|(text, icon)| banner(theme, text, icon, amber));
+    let silent = app.silent_runtime();
+    let silent = silent.map(|why| banner(theme, why, &icons::ALERT_OCTAGON_FILL, theme.p.red));
+    linear.into_iter().chain(silent).collect()
 }
 
 fn banner(theme: &Theme, text: String, icon: &'static Icon, tint: ThemeColor) -> El {

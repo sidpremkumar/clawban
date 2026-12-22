@@ -11,11 +11,11 @@ use clawban_domain::pr::list::{PrItem, deduplicated, sort};
 use clawban_engine::command::{
     BoardCommand, By, CardCommand, CardField, ColumnField, MoveTo, PanelEdit, UiCommand,
 };
-use clawban_engine::outbound::Settle;
+use clawban_engine::monitor::acts::Worktree;
+use clawban_engine::monitor::start::StartOptions;
 use clawban_store::settings::ui_state::PanelTab;
 use rune::{PopupAnchor, PopupItem, PopupMenu, Tx};
 
-use super::agents::StartChoice;
 use super::columns::shown;
 use super::state::access;
 use crate::shell::command::{Command, PrSite};
@@ -514,8 +514,8 @@ impl AppState {
             Pick::DismissTurn(on) => CardCommand::DismissTurn(card, on),
             Pick::CreateTicket => CardCommand::CreateTicket(card),
             Pick::Delete => CardCommand::Delete(card),
-            Pick::Settle(on) => return self.settle_agent(card, Settle::to(on), tx),
-            Pick::Start => return self.start_agent(card, &StartChoice::default(), tx),
+            Pick::Settle(on) => return self.settle_agent(card, on, Worktree::Keep, tx),
+            Pick::Start => return self.start_agent(card, StartOptions::default(), tx),
             Pick::Show => {
                 self.close_popover();
                 return self.show_card(card, tx);

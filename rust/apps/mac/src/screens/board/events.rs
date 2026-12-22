@@ -6,6 +6,7 @@ use clawban_domain::pr::link::PrLink;
 use clawban_engine::command::{
     BoardCommand, By, CardCommand, CardDraft, CardField, ColumnField, MoveTo, PanelEdit, UiCommand,
 };
+use clawban_engine::monitor::start::StartOptions;
 use clawban_integrations::linear::urls;
 use clawban_kit::board::{BoardEvent, CardMove, CardPress, ColumnPress, NextPress};
 use clawban_kit::theme::ThemeColor;
@@ -13,7 +14,6 @@ use clawban_kit::ui::ColorPickerState;
 use clawban_store::settings::ui_state::PanelTab;
 use rune::Tx;
 
-use super::agents::StartChoice;
 use super::columns;
 use super::menus;
 use super::state::{Popover, access};
@@ -101,7 +101,7 @@ fn card_pressed(app: &mut AppState, card: CardId, press: CardPress, tx: &mut Tx)
                 tx,
             );
         }
-        CardPress::Start => app.start_agent(card, &StartChoice::default(), tx),
+        CardPress::Start => app.start_agent(card, StartOptions::default(), tx),
         CardPress::Chat => app.run(Command::OpenAgent(card), tx),
         CardPress::AgentApp => app.run(Command::OpenAgentApp(card), tx),
         // The board edits the title itself.

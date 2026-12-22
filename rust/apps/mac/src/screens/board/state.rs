@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use clawban_domain::board::card_refs;
 use clawban_domain::ids::{BoardId, CardId, ColumnId, MissionId};
+use clawban_domain::pr::PrDetails;
 use clawban_domain::pr::list::PrFilter;
 use clawban_engine::command::UiCommand;
 use clawban_engine::query::{Seen, View, mission_filter};
@@ -83,7 +84,7 @@ struct Stamp {
     filter: Filter,
     mission: Option<MissionId>,
     starting: Vec<CardId>,
-    pulls: usize,
+    pulls: Rc<[PrDetails]>,
     minute: i64,
 }
 
@@ -93,7 +94,8 @@ impl Stamp {
             && Arc::ptr_eq(&self.settings, &other.settings)
             && Rc::ptr_eq(&self.theme, &other.theme)
             && (self.board, self.mission) == (other.board, other.mission)
-            && (self.pulls, self.minute) == (other.pulls, other.minute)
+            && self.minute == other.minute
+            && Rc::ptr_eq(&self.pulls, &other.pulls)
             && self.filter == other.filter
             && self.starting == other.starting
     }
@@ -188,7 +190,7 @@ impl AppState {
             board,
             filter: self.board_screen()?.filter(board),
             starting: seen.starting.to_vec(),
-            pulls: seen.pulls.len(),
+            pulls: self.agents()?.pulls.clone(),
             minute: seen.now.unix_millis() / 60_000,
         })
     }
@@ -309,7 +311,13 @@ impl AppState {
             tx.scroll_to_x("board-scroll", x as f32);
         }
         self.arm_minute(tx);
-        self.note_on_show();
+        self.refresh_agents(board, tx);
+    }
+
+    /// Something the board shows may have changed.
+    pub fn board_changed(&mut self, tx: &mut Tx) {
+        self.read_monitor();
+        self.sync_board(Some(tx));
     }
 
     /// Has the board drawn again in a minute: it says how long agents have worked.
@@ -323,6 +331,7 @@ impl AppState {
 
     /// Moves the claw on, and the minutes. Called when either is due.
     pub fn poll_board(&mut self, now: f64, tx: &mut Tx) -> bool {
+        self.note_on_show();
         let Some(screen) = self.board_screen_mut() else {
             return false;
         };
@@ -330,6 +339,7 @@ impl AppState {
         screen.canvas_mut().state.arm(tx);
         let is_minute = screen.next_minute.is_some_and(|due| now >= due);
         if is_minute {
+            self.read_monitor();
             self.arm_minute(tx);
         }
         has_moved || is_minute

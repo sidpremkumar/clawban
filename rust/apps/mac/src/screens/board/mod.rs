@@ -4,6 +4,8 @@ mod agents;
 mod banners;
 mod canvas;
 mod columns;
+#[cfg(test)]
+mod desk_tests;
 mod events;
 mod face;
 #[cfg(test)]
@@ -43,7 +45,7 @@ pub const SCREEN: Screen = Screen {
         states.insert(BoardScreen::default());
         states.insert(agents::Agents::default());
     },
-    on_change: |app, _: &Change, tx| app.sync_board(Some(tx)),
+    on_change: |app, _: &Change, tx| app.board_changed(tx),
     on_command: take,
     poll: AppState::poll_board,
     scenes: scenes::ALL,

@@ -1,31 +1,32 @@
-//! What a card does with its agent outside Clawban: start, settle, detach, label its pull requests.
+//! What a card does with its agent outside Clawban: start, settle, detach. All of it goes through the engine's
+//! services, which have the one gate.
 //!
-//! GAP (S15 part 6): the engine will hand the app one shared set with `Outbound`, `Triage`, `Monitor` and the pull
-//! requests as GitHub has them. Until then this holds an `Outbound` that sends nothing, with `--live` too, and
-//! [`AppState::on_show`] is where `Triage::shows` goes. Nothing else in the two screens knows the difference.
+//! The demo has nothing outside it and so no services. There each act says what it would have done.
 
-use clawban_domain::agent_runtime::{RuntimeKind, StartIn, StartRequest, Started};
+use std::rc::Rc;
+use std::sync::Arc;
+
 use clawban_domain::card::agent::CardAgent;
-use clawban_domain::card::session::Workspace;
 use clawban_domain::ids::{BoardId, CardId};
 use clawban_domain::pr::PrDetails;
 use clawban_engine::command::CardCommand;
-use clawban_engine::outbound::{Acted, Answer, Outbound, Settle};
+use clawban_engine::monitor::acts::{ActError, Worktree};
+use clawban_engine::monitor::start::{StartError, StartOptions};
+use clawban_engine::monitor::{Health, Reach};
+use clawban_engine::notify::OnShow;
+use clawban_engine::outbound::{Act, Answer};
+use clawban_engine::services::Desk;
 use clawban_kit::ui::DryRunNotice;
 use rune::Tx;
 
+use crate::shell::route::Route;
 use crate::shell::state::AppState;
 
-/// How the user starts an agent, when it isn't the board's way.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct StartChoice {
-    pub start_in: Option<StartIn>,
-    pub instructions: String,
-    /// `None`: a worktree unless the workspace says otherwise.
-    pub use_worktree: Option<bool>,
-}
+const NO_SERVICES: &str = "Clawban's services aren't running, so nothing was sent.";
 
 /// Whether `gh` can say more of a pull request than its number.
+///
+/// GAP (S15 part 7): the monitor doesn't say yet, so it is always ready.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum GitHub {
     #[default]
@@ -44,19 +45,28 @@ impl GitHub {
     }
 }
 
+/// What the monitor last said about the board on show.
 #[derive(Default)]
 pub struct Agents {
     pub github: GitHub,
-    outbound: Option<Outbound>,
-    /// Pull requests as they were last read.
-    pub pulls: Vec<PrDetails>,
-    /// Cards whose agent is being started.
+    pub pulls: Rc<[PrDetails]>,
+    /// Cards whose agent is being started, by anyone.
     pub starting: Vec<CardId>,
+    pub health: Health,
+    /// Those the user pressed Start on, until it is known what came of it.
+    pressed: Vec<CardId>,
     /// Why settling a card's agent failed.
     pub settle_error: Option<(CardId, String)>,
-    /// What was last asked of the monitor's triage.
-    #[allow(dead_code, reason = "part 5 of S15 reads it")]
-    on_show: Option<(Option<BoardId>, Option<CardId>)>,
+    /// What triage was last told the user looks at.
+    on_show: OnShow,
+}
+
+/// What came of asking the services for something.
+enum Came<E> {
+    Of(Result<Answer<()>, E>),
+    /// The demo's: there is nothing to ask.
+    Withheld,
+    NotRunning,
 }
 
 impl AppState {
@@ -68,155 +78,208 @@ impl AppState {
         self.screens.get_mut::<Agents>()
     }
 
-    fn outbound(&mut self) -> Option<&Outbound> {
-        let clock = self.place.clock.clone();
-        let agents = self.agents_mut()?;
-        Some(
-            agents
-                .outbound
-                .get_or_insert_with(|| Outbound::dry_run(clock)),
-        )
+    fn desk(&self) -> Option<Arc<Desk>> {
+        self.engine()?.services()
     }
 
-    /// Tells the monitor what the user looks at, so that comes first.
+    /// Takes over what the monitor knows by now.
+    ///
+    /// GAP (S15 part 7): it says nothing when that changes, so this is asked with every other change and once a minute.
+    pub fn read_monitor(&mut self) {
+        let desk = self.desk();
+        let pulls: Vec<_> = match (&desk, self.view(), self.selected) {
+            (Some(desk), Some(view), Some(board)) => {
+                let agents = view.cards_on(board).filter_map(|c| c.agent.as_ref());
+                let pulls = agents.flat_map(|agent| &agent.pull_requests);
+                pulls.filter_map(|pr| desk.monitor.pull(&pr.url)).collect()
+            }
+            _ => Vec::new(),
+        };
+        let Some(agents) = self.agents_mut() else {
+            return;
+        };
+        if let Some(desk) = desk {
+            agents.starting = desk.monitor.starting();
+            agents.health = desk.monitor.health();
+            if *agents.pulls != *pulls {
+                agents.pulls = pulls.into();
+            }
+        } else {
+            agents.starting.clear();
+        }
+        let pressed = agents.pressed.iter().copied();
+        let new: Vec<_> = pressed.filter(|id| !agents.starting.contains(id)).collect();
+        agents.starting.extend(new);
+    }
+
+    /// What the user looks at: nothing while another app is in front.
+    pub fn on_show(&self) -> OnShow {
+        let is_board = self.is_in_front && self.main_route() == Some(Route::Board);
+        OnShow {
+            board: self.selected.filter(|_| is_board),
+            card: self.card.filter(|_| is_board),
+        }
+    }
+
+    /// Tells triage what the user looks at, when that changed: no notification is needed about it.
     pub fn note_on_show(&mut self) {
-        let now = (self.selected, self.card);
-        if let Some(agents) = self.agents_mut() {
-            // GAP (S15 part 6): `Triage::shows(OnShow { board, card })` goes here, when this changes.
-            agents.on_show = Some(now);
+        let now = self.on_show();
+        let Some(desk) = self.desk() else { return };
+        if let Some(agents) = self.agents_mut()
+            && agents.on_show != now
+        {
+            agents.on_show = now;
+            desk.triage.shows(now);
         }
     }
 
-    /// Says what a dry run kept back.
-    fn say_dry_run(&mut self, tx: &mut Tx) {
-        let last = self.outbound().and_then(|o| o.entries().pop());
-        if let Some(entry) = last {
-            self.show_toast(DryRunNotice::new(entry.act.to_string()).toast(), tx);
-        }
+    fn say_dry_run(&mut self, act: &Act, tx: &mut Tx) {
+        self.show_toast(DryRunNotice::new(act.to_string()).toast(), tx);
     }
 
-    pub fn start_agent(&mut self, id: CardId, choice: &StartChoice, tx: &mut Tx) {
-        let Some(view) = self.view() else { return };
-        let Some((card, board)) = view
-            .card(id)
-            .and_then(|c| Some((c, view.board(c.board_id)?)))
-        else {
-            return;
-        };
-        let workspace = Workspace::of(card, Some(board));
-        let usual = match (workspace.runtime, workspace.t3, workspace.rex) {
-            (RuntimeKind::T3, Some(t3), _) => Some(StartIn::T3 {
-                project: t3.project_id.clone(),
-                model: board.models.as_ref().and_then(|m| m.agent.clone()),
-            }),
-            (RuntimeKind::Rex, _, Some(rex)) => Some(StartIn::Rex {
-                workspace: rex.clone(),
-                cli: clawban_domain::agent_runtime::RexCli::Claude,
-                model: None,
-            }),
-            _ => None,
-        };
-        let Some(start_in) = choice.start_in.clone().or(usual) else {
-            self.warn("Pick a T3 Code project first.", tx);
-            return;
-        };
-        let (base, in_folder) = match (workspace.t3, workspace.rex) {
-            (Some(t3), _) => (Some(t3.base_branch.clone()), t3.project_folder),
-            (None, Some(rex)) => (Some(rex.base_branch.clone()), rex.project_folder),
-            (None, None) => (None, false),
-        };
-        let parts = [&card.title, &card.notes, &choice.instructions];
-        let parts: Vec<_> = parts.iter().map(|p| p.trim()).collect();
-        let request = StartRequest {
-            card: Some(id),
-            board: board.id,
-            board_name: board.name.clone(),
-            title: Some(card.title.clone()),
-            prompt: parts
-                .into_iter()
-                .filter(|p| !p.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n\n"),
-            base_branch: base,
-            branch: None,
-            use_worktree: choice.use_worktree.unwrap_or(!in_folder),
-            start_in,
-            allow_slash_passthrough: card.allow_slash_passthrough,
-        };
-        if let Some(agents) = self.agents_mut() {
-            agents.starting.push(id);
-        }
-        let done = move |app: &mut Self, said: Acted<Started>, tx: &mut Tx| {
-            if let Some(agents) = app.agents_mut() {
-                agents.starting.retain(|each| *each != id);
-            }
-            match said {
-                // GAP (S15 part 6): `Monitor::start_agent` starts and follows it, and refuses a card whose agent works.
-                Ok(Answer::Done(_)) => {}
-                Ok(Answer::DryRun) => app.say_dry_run(tx),
-                Err(why) => app.warn(why.to_string(), tx),
-            }
-            app.sync_board(Some(tx));
-        };
-        self.outside(move |outbound| outbound.start(&request), done, tx);
-    }
-
-    /// Asks the gate for something, which can take a while, and hears what came of it.
-    fn outside<T: Send + 'static>(
+    /// Asks the services for something, which can take a while, and hears what came of it.
+    fn ask<E: Send + 'static>(
         &mut self,
-        act: impl FnOnce(&Outbound) -> T + Send + 'static,
-        done: impl FnOnce(&mut Self, T, &mut Tx) + Send + 'static,
+        act: impl FnOnce(&Desk) -> Result<Answer<()>, E> + Send + 'static,
+        done: impl FnOnce(&mut Self, Came<E>, &mut Tx) + Send + 'static,
         tx: &mut Tx,
     ) {
-        if let Some(outbound) = self.outbound().cloned() {
-            self.in_background(move || act(&outbound), done, tx);
+        match self.desk() {
+            Some(desk) => {
+                let done = |app: &mut Self, said, tx: &mut Tx| done(app, Came::Of(said), tx);
+                self.in_background(move || act(&desk), done, tx);
+            }
+            None if self.place.is_demo() => done(self, Came::Withheld, tx),
+            None => done(self, Came::NotRunning, tx),
         }
     }
 
-    pub fn settle_agent(&mut self, id: CardId, settle: Settle, tx: &mut Tx) {
+    pub fn start_agent(&mut self, id: CardId, options: StartOptions, tx: &mut Tx) {
+        let title = self
+            .view()
+            .and_then(|view| Some(view.card(id)?.title.clone()));
+        let Some(title) = title else { return };
+        if let Some(agents) = self.agents_mut() {
+            agents.pressed.push(id);
+        }
+        let done = move |app: &mut Self, came: Came<StartError>, tx: &mut Tx| {
+            if let Some(agents) = app.agents_mut() {
+                agents.pressed.retain(|each| *each != id);
+            }
+            let act = Act::Start {
+                card: Some(id),
+                title,
+            };
+            match came {
+                Came::Of(Ok(Answer::Done(()))) => {}
+                Came::Of(Ok(Answer::DryRun)) | Came::Withheld => app.say_dry_run(&act, tx),
+                Came::Of(Err(why)) => app.warn(why.to_string(), tx),
+                Came::NotRunning => app.warn(NO_SERVICES, tx),
+            }
+            app.board_changed(tx);
+        };
+        self.ask(
+            move |desk| desk.monitor.start_agent(id, &options).map(|did| did.0),
+            done,
+            tx,
+        );
+        self.board_changed(tx);
+    }
+
+    /// Files the card's thread away as done, or takes it back out.
+    pub fn settle_agent(&mut self, id: CardId, settled: bool, worktree: Worktree, tx: &mut Tx) {
         let Some(agent) = self.agent_of(id) else {
             return;
         };
         if let Some(agents) = self.agents_mut() {
             agents.settle_error = None;
         }
-        let is_settled = settle.settled;
-        let done = move |app: &mut Self, said: Acted<()>, tx: &mut Tx| match said {
-            Ok(Answer::Done(())) => {
-                if let Some(mut agent) = app.agent_of(id) {
-                    agent.settled = is_settled;
-                    app.apply(CardCommand::SetAgent(id, Some(Box::new(agent))), tx);
-                }
-            }
-            Ok(Answer::DryRun) => app.say_dry_run(tx),
-            Err(why) => {
-                if let Some(agents) = app.agents_mut() {
-                    agents.settle_error = Some((id, why.to_string()));
-                }
+        let done = move |app: &mut Self, came: Came<ActError>, tx: &mut Tx| {
+            let act = Act::Settle {
+                thread: agent.thread_id,
+                settled,
+            };
+            match came {
+                Came::Of(Ok(Answer::Done(()))) => {}
+                Came::Of(Ok(Answer::DryRun)) | Came::Withheld => app.say_dry_run(&act, tx),
+                Came::Of(Err(why)) => app.settle_failed(id, why.to_string(), tx),
+                Came::NotRunning => app.settle_failed(id, NO_SERVICES.to_owned(), tx),
             }
         };
-        self.outside(move |outbound| outbound.settle(&agent, &settle), done, tx);
+        self.ask(
+            move |desk| {
+                let did = desk.monitor.set_settled(id, settled, worktree);
+                did.map(|did| did.0)
+            },
+            done,
+            tx,
+        );
     }
 
-    /// Forgets the card's agent. Its thread stays where it is.
+    /// The card panel offers what can be done about it.
+    fn settle_failed(&mut self, id: CardId, why: String, tx: &mut Tx) {
+        self.warn(why.clone(), tx);
+        if let Some(agents) = self.agents_mut() {
+            agents.settle_error = Some((id, why));
+        }
+    }
+
+    /// Takes the agent off the card. Its thread or pane goes on.
     #[allow(dead_code, reason = "the card panel's")]
     pub fn detach_agent(&mut self, id: CardId, tx: &mut Tx) {
         let Some(agent) = self.agent_of(id) else {
             return;
         };
-        let done = move |app: &mut Self, said: Acted<()>, tx: &mut Tx| match said {
-            Ok(Answer::Done(())) => {
+        let done = move |app: &mut Self, came: Came<ActError>, tx: &mut Tx| match came {
+            Came::Of(Ok(_)) => {}
+            Came::Withheld => {
                 app.apply(CardCommand::SetAgent(id, None), tx);
+                app.say_dry_run(&Act::LetGo(agent.thread_id), tx);
             }
-            Ok(Answer::DryRun) => app.say_dry_run(tx),
-            Err(why) => app.warn(why.to_string(), tx),
+            Came::Of(Err(why)) => app.warn(why.to_string(), tx),
+            Came::NotRunning => app.warn(NO_SERVICES, tx),
         };
-        self.outside(move |outbound| outbound.let_go(&agent), done, tx);
+        self.ask(
+            move |desk| desk.monitor.detach(id).map(Answer::Done),
+            done,
+            tx,
+        );
     }
 
-    /// Reads the board's pull requests from GitHub again.
-    pub fn refresh_pulls(&mut self, _: &mut Tx) {
-        // GAP (S15 part 6): the monitor's own pull requests are read again here.
+    /// Looks at the board's agents and pull requests again, unless that was just done.
+    pub fn refresh_pulls(&mut self, tx: &mut Tx) {
+        if let Some(board) = self.selected {
+            self.refresh_agents(board, tx);
+        }
+    }
+
+    pub fn refresh_agents(&mut self, board: BoardId, tx: &mut Tx) {
+        let Some(desk) = self.desk() else { return };
+        self.in_background(
+            move || {
+                desk.monitor.refresh_board(board);
+            },
+            |app: &mut Self, (), tx: &mut Tx| app.board_changed(tx),
+            tx,
+        );
+    }
+
+    /// Why T3 or Rex can't be reached, when this board needs it.
+    pub fn silent_runtime(&self) -> Option<String> {
+        let view = self.view()?;
+        let board = self.board(&view)?;
+        let health = &self.agents()?.health;
+        let silent = |reach: &Reach, name: &str| match reach {
+            Reach::Silent(why) => Some(format!("{name}: {why}")),
+            Reach::NotAsked | Reach::Answers => None,
+        };
+        let rex = board.rex.as_ref().and_then(|_| silent(&health.rex, "Rex"));
+        rex.or_else(|| {
+            board
+                .t3
+                .as_ref()
+                .and_then(|_| silent(&health.t3, "T3 Code"))
+        })
     }
 
     pub fn agent_of(&self, id: CardId) -> Option<CardAgent> {
