@@ -33,15 +33,6 @@ fn main() -> ExitCode {
         exe,
         Args::parse(&args),
         update::LabArgs::parse(&args),
-        home_override(),
+        clawban_store::paths::home_override(),
     )
-}
-
-/// `CLAWBAN_HOME`: another data folder than the dev builds' own.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "main reads what the app was started with"
-)]
-fn home_override() -> Option<PathBuf> {
-    std::env::var_os("CLAWBAN_HOME").map(PathBuf::from)
 }
