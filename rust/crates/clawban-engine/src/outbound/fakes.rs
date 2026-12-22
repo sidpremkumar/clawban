@@ -13,6 +13,7 @@ use clawban_domain::ids::{LinearIssueId, LinearStateId, ThreadId};
 use clawban_domain::mission::linear::RemoteMilestone;
 use clawban_integrations::github::labels::LabelError;
 use clawban_integrations::github::{Client, GhError};
+use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::{Executed, Plan, execute};
 use clawban_integrations::linear::{LinearApi, LinearError};
 use clawban_integrations::process::ProcessRunner;
@@ -21,8 +22,8 @@ use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response};
 use super::live::{Origin, Permit, ShippedApp};
 use super::real::move_issue;
 use super::{
-    GitHubAct, GitHubDone, Hands, MilestoneWrite, Outbound, Settle, StartCoordinator, ThreadAct,
-    ThreadError,
+    GitHubAct, GitHubDone, Hands, MilestoneWrite, Outbound, ProjectDraft, Settle, StartCoordinator,
+    ThreadAct, ThreadError,
 };
 use crate::ports::PortError;
 use crate::testing::T0;
@@ -64,6 +65,8 @@ pub(crate) struct FakeHands {
     pub failures: Mutex<VecDeque<RuntimeError>>,
     /// The GitHub that is changed, and what runs commands, in tests of that.
     pub github: Option<(Client, Arc<dyn ProcessRunner>)>,
+    /// For each worktree that was to go with its pane, whether Clove's own steps are approved.
+    pub approvals: Mutex<Vec<bool>>,
     /// Runs while a session is being started.
     pub on_start: Mutex<Option<OnStart>>,
     /// Runs while a thread is being settled, or unsettled.
@@ -150,6 +153,10 @@ impl Hands for FakeHands {
             "unsettle"
         };
         self.call(format!("{what} {}", agent.thread_id))?;
+        if let Some(worktree) = &request.worktree {
+            let mut approvals = self.approvals.lock().unwrap();
+            approvals.push(worktree.approve_clove_steps);
+        }
         if let Some(run) = &*self.on_settle.lock().unwrap() {
             run(request.settled);
         }
@@ -270,6 +277,12 @@ impl Hands for FakeHands {
         let _ = self.call(format!("milestone {}", write.name));
         let linear = self.linear.lock().unwrap().clone();
         write.run(&*linear.ok_or(LinearError::NotConnected)?)
+    }
+
+    fn create_project(&self, draft: &ProjectDraft) -> Result<NewProject, LinearError> {
+        let _ = self.call(format!("project {}", draft.name));
+        let linear = self.linear.lock().unwrap().clone();
+        draft.run(&*linear.ok_or(LinearError::NotConnected)?)
     }
 
     fn move_issue(&self, issue: &LinearIssueId, to: &LinearStateId) -> Result<(), LinearError> {

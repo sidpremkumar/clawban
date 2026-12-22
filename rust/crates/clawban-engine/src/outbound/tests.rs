@@ -19,6 +19,7 @@ use super::fakes::{FakeApp, FakeHands};
 use super::live::{InstalledApp, LiveRefused, Origin, Permit, ShippedApp};
 use super::*;
 use crate::ports::fakes::FakeClock;
+use crate::sync::fakes::FakeLinear;
 use crate::testing::{Rig, T0, agent};
 
 fn message(text: &str) -> SendRequest {
@@ -78,6 +79,7 @@ fn do_everything(out: &Outbound) -> Vec<bool> {
         )),
         told(out.write_linear(&Plan::default())),
         told(out.save_milestone(&milestone())),
+        told(out.create_project(&project())),
         told(out.move_issue(&"i-1".into(), &state())),
         told(out.connect_to_t3()),
         told(out.let_go(&card)),
@@ -102,6 +104,14 @@ fn milestone() -> MilestoneWrite {
         to: MilestonePlace::NewIn("p".into()),
         name: "Offline".to_owned(),
         goal: String::new(),
+    }
+}
+
+fn project() -> ProjectDraft {
+    ProjectDraft {
+        name: "Trail maps".to_owned(),
+        description: Some("Offline first".to_owned()),
+        teams: vec!["t".into()],
     }
 }
 
@@ -161,7 +171,7 @@ fn secret(value: &str) -> Response {
 
 /// Every way there is to act: each method of `Hands`, and for `change_thread` each [`ThreadAct`].
 /// Every [`GitHubAct`] is in `github::tests`.
-const WAYS: usize = 24;
+const WAYS: usize = 25;
 
 #[test]
 fn a_dry_run_reaches_no_runtime_github_or_linear() {
@@ -181,7 +191,38 @@ fn with_leave_every_act_is_done() {
     let out = hands.live(Arc::new(FakeClock::at(T0)));
     assert_eq!(do_everything(&out), [true; WAYS]);
     assert_eq!(hands.take().len(), WAYS);
-    assert_eq!(out.summary(), "live, 24 sent");
+    assert_eq!(out.summary(), "live, 25 sent");
+}
+
+#[test]
+fn a_linear_project_is_made_once_with_leave_and_not_in_a_dry_run() {
+    let linear = FakeLinear::with(vec![]);
+    let hands = FakeHands::shared();
+    *hands.linear.lock().unwrap() = Some(linear.clone());
+    let clock = Arc::new(FakeClock::at(T0));
+
+    let dry = Outbound::dry_run(clock.clone());
+    assert_eq!(dry.create_project(&project()), Ok(Answer::DryRun));
+    assert_eq!(linear.take(), [""; 0]);
+
+    let out = hands.live(clock);
+    let made = out.create_project(&project()).unwrap().done().unwrap();
+    assert_eq!((made.id.as_str(), &made.name[..]), ("p-new", "Trail maps"));
+    assert_eq!(
+        linear.take(),
+        ["create project Trail maps in t: Offline first"]
+    );
+    for (gate, fate) in [(&dry, Fate::DryRun), (&out, Fate::Done)] {
+        let entries = gate.entries();
+        assert_eq!((entries.len(), entries[0].fate), (1, fate));
+        let says = entries[0].act.to_string();
+        assert_eq!(says, "create the Linear project Trail maps");
+    }
+
+    linear.remote().refusal = Some("no".to_owned());
+    let refused = out.create_project(&project());
+    let why = LinearError::Refused("no".to_owned());
+    assert_eq!(refused, Err(OutboundError::Failed(why)));
 }
 
 #[test]

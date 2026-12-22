@@ -40,6 +40,10 @@ pub enum Change {
     ThemeChanged,
     /// Linear is being synced, or no longer: [`Syncer::is_syncing`](crate::sync::Syncer::is_syncing).
     SyncChanged,
+    /// How full the coordinators' sessions are: [`Gauge::health`](crate::recycle::gauge::Gauge::health).
+    ContextChanged,
+    /// Which Linear projects could use a captain: [`Suggestions::shown`](crate::sync::suggest::Suggestions::shown).
+    SuggestionsChanged,
     /// Which of this board's agents are being started: [`Monitor::starting`](crate::monitor::Monitor::starting).
     StartingChanged(BoardId),
 }

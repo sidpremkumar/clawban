@@ -14,6 +14,7 @@ use clawban_domain::time::Clock;
 use clawban_integrations::github::labels::{self, LabelError};
 use clawban_integrations::github::{Client, GhError, PrId};
 use clawban_integrations::linear::api::IssuePatch;
+use clawban_integrations::linear::model::NewProject;
 use clawban_integrations::linear::sync::Plan;
 use clawban_integrations::linear::sync::{Executed, execute};
 use clawban_integrations::linear::{LinearApi, LinearError};
@@ -26,8 +27,8 @@ use clawban_integrations::t3::requests::{AnswerError, PendingRequest, Response, 
 use clawban_integrations::t3::server::Server;
 
 use super::{
-    GitHubAct, GitHubDone, Hands, MilestoneWrite, Part, Settle, StartCoordinator, ThreadAct,
-    ThreadError,
+    GitHubAct, GitHubDone, Hands, MilestoneWrite, Part, ProjectDraft, Settle, StartCoordinator,
+    ThreadAct, ThreadError,
 };
 use crate::ports::PortError;
 
@@ -244,6 +245,10 @@ impl Hands for RealHands {
 
     fn save_milestone(&self, write: &MilestoneWrite) -> Result<RemoteMilestone, LinearError> {
         write.run(&*(self.parts.linear)().ok_or(LinearError::NotConnected)?)
+    }
+
+    fn create_project(&self, draft: &ProjectDraft) -> Result<NewProject, LinearError> {
+        draft.run(&*(self.parts.linear)().ok_or(LinearError::NotConnected)?)
     }
 
     fn move_issue(&self, issue: &LinearIssueId, to: &LinearStateId) -> Result<(), LinearError> {

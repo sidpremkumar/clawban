@@ -2,6 +2,7 @@
 
 mod lookups;
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use clawban_domain::agent_runtime::RuntimeRegistry;
@@ -16,6 +17,7 @@ use clawban_integrations::linear::{self, LinearApi};
 use clawban_integrations::poller::CancelToken;
 use clawban_integrations::process::SystemRunner;
 use clawban_integrations::rex::audit::AuditLog;
+use clawban_integrations::rex::hooks::{ConfigFiles, HookInstaller};
 use clawban_integrations::rex::redact::Redactor;
 use clawban_integrations::rex::runtime::{RexParts, RexSettings};
 use clawban_integrations::rex::telemetry::{RexEvent, Telemetry};
@@ -35,6 +37,7 @@ use crate::monitor::eyes::Eyes;
 use crate::monitor::real_eyes::{RealEyes, RealEyesParts};
 use crate::outbound::live::ShippedApp;
 use crate::outbound::{Hands, RealHands, RealHandsParts};
+use crate::recycle::gauge::{Measure, RealMeasure};
 use crate::sync::LinearReader;
 use crate::tokens::Tokens;
 
@@ -102,8 +105,8 @@ impl ThisMac {
         };
 
         let folder = parts.root.path().join("rex");
-        let telemetry =
-            Telemetry::new(folder.join("states"), parts.redactor.clone(), clock.clone());
+        let states = Telemetry::states_dir_in(parts.root.path());
+        let telemetry = Telemetry::new(states, parts.redactor.clone(), clock.clone());
         let telemetry = Arc::new(telemetry);
         let audit = AuditLog::file_in(parts.root.path());
         let audit = Arc::new(AuditLog::new(audit, clock.clone()));
@@ -147,6 +150,17 @@ impl ThisMac {
             engine,
             parts,
         }
+    }
+
+    /// Installs `program`, the app's `clawban-rex-hook`, in the CLIs. It writes where Clawban reads how panes do, which
+    /// is in the data folder.
+    pub fn hooks(&self, program: impl Into<PathBuf>) -> HookInstaller {
+        let files = ConfigFiles::in_home(self.parts.runner.home());
+        HookInstaller::new(
+            files,
+            program,
+            Telemetry::states_dir_in(self.parts.root.path()),
+        )
     }
 
     /// T3 Code and Rex. They act on agents without asking anybody, so what isn't the gate gets them behind a guard.
@@ -231,6 +245,12 @@ impl Outside for ThisMac {
 
     fn linear(&self) -> Option<LinearReader> {
         self.linear.client().map(LinearReader::new)
+    }
+
+    fn measure(&self) -> Option<Arc<dyn Measure>> {
+        let projects = self.parts.runner.home().join(".claude/projects");
+        let (database, telemetry) = (self.t3.database.clone(), self.telemetry.clone());
+        Some(Arc::new(RealMeasure::new(database, telemetry, projects)))
     }
 
     fn theme_paths(&self) -> Option<theme_sync::Paths> {
