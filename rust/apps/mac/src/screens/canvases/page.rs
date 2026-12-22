@@ -99,9 +99,9 @@ pub fn refresh(app: &AppState, theme: &Theme, canvas: &Canvas) -> El {
 /// the wheel. A sheet and a menu of the system already keep them from it.
 fn is_covered(app: &AppState) -> bool {
     app.missions().is_some_and(|own| own.peek.is_some())
-        || app
-            .chats()
-            .is_some_and(|own| own.starts.owed_open || own.pressure.open.is_some())
+        || app.chats().is_some_and(|own| {
+            own.starts.owed_open || own.pressure.open.is_some() || own.pull_card.shown().is_some()
+        })
         || app.board_screen().is_some_and(|own| own.popover.is_some())
         || app.sidebar.integrations_open
 }

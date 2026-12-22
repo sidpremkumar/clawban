@@ -121,7 +121,7 @@ pub(super) fn whole(path: &str, home: Option<&Path>) -> PathBuf {
 }
 
 /// The same for every way to write the address of a pull request.
-fn address(url: &str) -> String {
+pub(super) fn address(url: &str) -> String {
     PrId::parse(url).map_or_else(|| url.to_owned(), |id| id.url())
 }
 
@@ -209,6 +209,11 @@ impl Pictures {
         };
         self.found.insert(location, state);
         self.version += 1;
+    }
+
+    /// Whether the chat knows how this pull request is doing.
+    pub fn knows(&self, url: &str) -> bool {
+        self.pulls.contains_key(&address(url))
     }
 
     pub fn hear_pulls(&mut self, pulls: HashMap<String, PullRequestMark>) {
