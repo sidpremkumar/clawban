@@ -113,8 +113,11 @@ pub fn spec(title: String) -> AppSpec<AppState> {
     spec.scenes = screens::scenes().leak();
     spec.on_key = Some(key);
     spec.poll = Some(|app, now, tx| {
-        let is_changed = app.toasts.poll(now);
+        let mut is_changed = app.toasts.poll(now);
         app.toasts.arm(tx);
+        for screen in &screens::ALL {
+            is_changed |= (screen.poll)(app, now, tx);
+        }
         is_changed
     });
     spec

@@ -46,6 +46,9 @@ pub struct Screen {
     pub on_change: fn(&mut AppState, &Change, &mut Tx),
     /// Takes a command the shell doesn't answer; `false` passes it on.
     pub on_command: fn(&mut AppState, &Command, &mut Tx) -> bool,
+    /// Runs after a wake that was asked for with `tx.wake_at`, with the time on `tx.clock()`: moves on what the screen times
+    /// itself, and says whether anything changed.
+    pub poll: fn(&mut AppState, f64, &mut Tx) -> bool,
     /// More states worth a snapshot.
     pub scenes: &'static [Scene],
 }
@@ -65,6 +68,7 @@ impl Screen {
             view,
             on_change: |_, _, _| {},
             on_command: |_, _, _| false,
+            poll: |_, _, _| false,
             scenes: &[],
         }
     }

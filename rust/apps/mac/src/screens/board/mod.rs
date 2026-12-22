@@ -1,14 +1,186 @@
-//! The board. A stub: S18 builds it, in this folder.
+//! The board: columns of cards side by side, what waits for the user above them, and what opens over them.
 
-use rune::{Cx, El};
+mod agents;
+mod banners;
+mod canvas;
+mod columns;
+mod events;
+mod face;
+mod header_drag;
+mod hold;
+mod listing;
+mod menus;
+mod next;
+mod prs;
+mod refs;
+mod state;
+#[cfg(test)]
+mod tests;
+mod tools;
+mod words;
 
+use clawban_domain::board::column::Column;
+use clawban_domain::color::HexColor;
+use clawban_engine::events::Change;
+use clawban_kit::theme::Theme;
+use clawban_kit::ui::{ColorChoice, ColorPickerState, status_color_picker};
+use clawban_store::settings::panel_width::Panel;
+use rune::{Cx, El, Tx, col};
+
+use self::state::{BoardScreen, Popover};
+use self::words::Now;
 use super::Screen;
-use super::stub::stub;
+use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::shell::state::AppState;
+use crate::shell::views::points;
 
-pub const SCREEN: Screen = Screen::new(Route::Board, ("board", "The board"), view);
+pub const SCREEN: Screen = Screen {
+    init: |states| {
+        states.insert(BoardScreen::default());
+        states.insert(agents::Agents::default());
+    },
+    on_change: |app, _: &Change, tx| app.sync_board(Some(tx)),
+    on_command: take,
+    poll: AppState::poll_board,
+    ..Screen::new(Route::Board, ("board", "The board"), view)
+};
 
-fn view(app: &AppState, _: &mut Cx<AppState>) -> El {
-    stub(app, Route::Board, "S18")
+fn take(app: &mut AppState, command: &Command, tx: &mut Tx) -> bool {
+    if *command != Command::NewCard || app.main_route() != Some(Route::Board) {
+        return false;
+    }
+    app.sync_board(Some(tx));
+    let column = app.view().and_then(|view| {
+        let board = app.board(&view)?;
+        let shown = columns::shown(board, &app.board_screen()?.filter(board.id));
+        let todo = shown
+            .iter()
+            .find(|c| c.role == clawban_domain::board::column::ColumnRole::Todo);
+        Some(todo.or(shown.first())?.id.to_string())
+    });
+    let Some(column) = column else { return false };
+    if let Some(state) = state::access(app) {
+        state.begin_new_card(&column, tx);
+    }
+    true
+}
+
+/// How wide the screen is: the window without the sidebar and the panel.
+fn width(app: &AppState, cx: &Cx<AppState>) -> f32 {
+    let ui = app.ui();
+    let (whole, _) = cx.window_size();
+    let sidebar = if app.sidebar_shown {
+        points(ui.panels.width(Panel::Sidebar))
+    } else {
+        0.0
+    };
+    let panel = match app.panel_route() {
+        Some(Route::Card) => ui.panels.width(Panel::Card),
+        Some(_) => app.selected.map_or(0.0, |board| {
+            clawban_engine::query::captain_width(&ui, board)
+        }),
+        None => 0.0,
+    };
+    (whole - sidebar - points(panel)).max(0.0)
+}
+
+fn view(app: &AppState, cx: &mut Cx<AppState>) -> El {
+    let theme = app.theme();
+    let screen = col().key("board-screen").w_full().h_full();
+    let (Some(data), Some(own)) = (app.view(), app.board_screen()) else {
+        return screen.child(canvas::skeleton(&theme));
+    };
+    let Some(board) = app.board(&data) else {
+        return screen.child(canvas::skeleton(&theme));
+    };
+    let mut layer = Vec::new();
+    let shown = next::Shown {
+        mission: clawban_engine::query::mission_filter(&app.ui(), &data, board.id),
+        syncing: false,
+        more_open: own.popover == Some(Popover::More),
+    };
+    let next = next::bar(&data, board, app.seen_here(), Now::of(app), shown);
+    let next = next.build(&theme, width(app, cx), events::next_pressed, &mut layer);
+    let columns = if board.columns.is_empty() {
+        canvas::skeleton(&theme)
+    } else {
+        canvas::view(app, &theme, cx).unwrap_or_else(|| canvas::skeleton(&theme))
+    };
+    screen
+        .children(tools::view(app, &theme))
+        .child(next)
+        .children(banners::view(app, &theme))
+        .child(columns)
+        .children(layer)
+        .children(own.popover.and_then(|open| popover(app, &theme, open, own)))
+}
+
+fn popover(app: &AppState, theme: &Theme, open: Popover, own: &BoardScreen) -> Option<El> {
+    match open {
+        // The next bar shows its own.
+        Popover::More => None,
+        Popover::Refs {
+            anchor,
+            filter,
+            mission,
+        } => refs::view(app, theme, (anchor, filter, mission), own.picked),
+        Popover::Pulls(filter) => prs::view(app, theme, filter, own.picked),
+        Popover::Color(id) => {
+            let view = app.view()?;
+            let column = app.board(&view)?.columns.iter().find(|c| c.id == id)?;
+            Some(color(app, theme, column, own))
+        }
+    }
+}
+
+fn color(app: &AppState, theme: &Theme, column: &Column, own: &BoardScreen) -> El {
+    let id = column.id;
+    let appearance = app.settings().appearance.clone();
+    let of = |color: HexColor| columns::rgb(color.rgb);
+    let custom = column.custom_color_hex.map(of);
+    let plain = Column {
+        custom_color_hex: None,
+        ..column.clone()
+    };
+    let fallback = columns::accent(&plain, &appearance, theme);
+    let synced = column
+        .synced_color()
+        .filter(|_| appearance.sync_linear_status_colors)
+        .map(of);
+    let subtitle = match (custom, synced) {
+        (Some(_), Some(synced)) => format!("Custom (Linear: {})", synced.hex()),
+        (Some(_), None) => "Custom color".to_owned(),
+        (None, Some(synced)) => format!("Synced from Linear ({})", synced.hex()),
+        (None, None) => format!("Default {} color", column.role.label()),
+    };
+    let choice = ColorChoice {
+        title: &column.name,
+        subtitle: Some(&subtitle),
+        color: columns::accent(column, &appearance, theme),
+        custom,
+        fallback,
+        reset_label: if synced.is_some() {
+            "Reset to Linear color"
+        } else {
+            "Reset to default"
+        },
+    };
+    let picker = status_color_picker(
+        theme,
+        &own.picker,
+        &choice,
+        color_picker,
+        move |app: &mut AppState, color, tx| app.set_color(id, color, tx),
+    );
+    listing::surface(
+        theme,
+        format!("{id}-color"),
+        format!("Color of {}", column.name),
+        picker,
+    )
+}
+
+fn color_picker(app: &mut AppState) -> &mut ColorPickerState {
+    &mut state::board_or_new(app).picker
 }
