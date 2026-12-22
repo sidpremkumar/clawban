@@ -164,6 +164,29 @@ fn an_unfolded_plan_stays_inside_its_pane_at_every_text_size() {
     }
 }
 
+/// A phone on its side is so low that half of it for the plan is too much.
+#[test]
+fn an_unfolded_plan_in_landscape_leaves_the_chat_and_the_message_box() {
+    for (size, sides, bottom) in [((874.0, 402.0), 62.0, 20.0), ((667.0, 375.0), 0.0, 0.0)] {
+        for scale in [1.0, 1.3, 3.0] {
+            let mut rt = posed(size, |app| {
+                app.open_thread(Thread::Mission("review-gate".into()));
+                app.plan_open = true;
+            });
+            rt.set_safe_area([0.0, sides, bottom, sides]);
+            rt.set_system_text_scale(scale);
+            settle(&mut rt);
+            let [_, y, _, height] = rect(&rt, "captain-composer-send");
+            let (end, floor) = (y + height, size.1 - bottom);
+            assert!(end <= floor, "the box ends at {end} of {floor}, at {scale}");
+            let chat = rect(&rt, "chat-review-gate")[3];
+            assert!(chat >= 44.0, "the chat has {chat} points, at {scale}");
+            let plan = rect(&rt, "plan-scroll")[3];
+            assert!(plan >= 44.0, "the plan has {plan} points, at {scale}");
+        }
+    }
+}
+
 #[test]
 fn a_message_is_typed_over_the_keyboard_and_sent() {
     let mut rt = phone();
@@ -367,6 +390,7 @@ fn the_captain_matches_its_goldens() {
     check("mission", "mission", PHONE);
     check("mission-folded", "mission-folded", PHONE);
     check("mission-wide", "mission", WIDE);
+    check("mission-landscape", "mission", (956, 440));
 }
 
 #[test]
