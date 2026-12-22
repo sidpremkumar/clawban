@@ -1,19 +1,38 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 
-use rustls::pki_types::pem::PemObject;
-use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
+use rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
 use ureq::tls::Certificate;
 
 use super::*;
 
-const CA: &[u8] = include_bytes!("../../fixtures/http/test-ca.pem");
-const SERVER: &[u8] = include_bytes!("../../fixtures/http/test-server.pem");
-const SERVER_KEY: &[u8] = include_bytes!("../../fixtures/http/test-server.key");
+/// A certificate for `pictures.example`, its key, and the authority that signed it. Made anew for each run, so no key is
+/// kept anywhere.
+struct TestTls {
+    authority: CertificateDer<'static>,
+    server: CertificateDer<'static>,
+    key: PrivatePkcs8KeyDer<'static>,
+}
+
+static TLS: LazyLock<TestTls> = LazyLock::new(|| {
+    let mut authority = CertificateParams::default();
+    authority.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let authority_key = KeyPair::generate().unwrap();
+    let certificate = authority.self_signed(&authority_key).unwrap();
+    let issuer = Issuer::new(authority, authority_key);
+    let key = KeyPair::generate().unwrap();
+    let server = CertificateParams::new(["pictures.example".to_owned()]).unwrap();
+    TestTls {
+        authority: certificate.der().clone(),
+        server: server.signed_by(&key, &issuer).unwrap().der().clone(),
+        key: key.serialize_der().into(),
+    }
+});
 
 const LIMITS: Limits = Limits {
     max_bytes: 64,
@@ -68,14 +87,12 @@ struct Seen {
 fn serve(answers: &[&str]) -> (SocketAddr, Receiver<Seen>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let certificate = CertificateDer::from_pem_slice(SERVER).unwrap();
-    let key = PrivateKeyDer::from_pem_slice(SERVER_KEY).unwrap();
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
-        .with_single_cert(vec![certificate], key)
+        .with_single_cert(vec![TLS.server.clone()], TLS.key.clone_key().into())
         .unwrap();
     let config = Arc::new(config);
     let answers: Vec<String> = answers.iter().map(|a| (*a).to_owned()).collect();
@@ -116,7 +133,7 @@ fn client(dns: &Dns, server: SocketAddr) -> (GuardedClient, Receiver<SocketAddr>
         sender.lock().unwrap().send(address).unwrap();
         server
     };
-    let ca = Certificate::from_pem(CA).unwrap();
+    let ca = Certificate::from_der(&TLS.authority);
     let roots = RootCerts::new_with_certs(&[ca]);
     let client = GuardedClient::with(dns.clone(), Box::new(route), roots);
     (client, dialled)
