@@ -1,17 +1,12 @@
 //! The queue on the left: buddies, then the pull requests by repo.
 
-#[cfg(test)]
-use std::cell::Cell;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
 use clawban_domain::board::review::{ReviewBuddy, ReviewPr};
-use clawban_domain::ids::BoardId;
 use clawban_domain::pr::ids::PrId;
 use clawban_domain::pr::{PrChecks, PrReview, PrState};
 use clawban_domain::time::Timestamp;
 use clawban_engine::command::ReviewEdit;
-use clawban_engine::query::View;
 use clawban_integrations::github::review::PrSummary;
 use clawban_kit::effects::spinner;
 use clawban_kit::theme::Theme;
@@ -20,12 +15,12 @@ use clawban_kit::ui::icons::{self, glyph};
 use clawban_kit::ui::{
     Button, Field, counted, mono_badge, rule, segmented, status_dot, workspace_header,
 };
-use clawban_store::settings::Settings;
 use rune::{
     El, Key, KeyEvent, LiveRegion, PointerPress, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx,
     col, el, memo, row,
 };
 
+use super::listing::{Listing, Of, PullLine, RepoLine};
 use super::parts::{lit, pill, state_of, verdict_pill};
 use super::rules::{self, Age};
 use super::sheets::Sheet;
@@ -34,7 +29,6 @@ use crate::screens::prs::advice;
 use crate::screens::prs::parts::{label_chip, state_mark};
 use crate::screens::settings::reviews::BOTS;
 use crate::shell::command::{Command, PrSite};
-use crate::shell::kept::{Kept, Made, Same};
 use crate::shell::state::AppState;
 use crate::shell::views::ring;
 
@@ -49,120 +43,6 @@ pub fn bot_name(login: &str) -> &str {
 
 pub fn row_key(pr: &PrId) -> String {
     format!("review-row-{pr}")
-}
-
-/// What was made of the queue last.
-#[derive(Default)]
-pub struct Lists {
-    last: Kept<Sources, Listing>,
-    /// How many lines were built.
-    #[cfg(test)]
-    pub built: Cell<usize>,
-}
-
-impl Lists {
-    /// How often the queue was filtered, grouped and sorted.
-    #[cfg(test)]
-    pub fn count(&self) -> u64 {
-        self.last.count()
-    }
-}
-
-/// What the queue is put together from.
-#[derive(PartialEq)]
-struct Sources {
-    prs: Rc<Vec<PrSummary>>,
-    /// The boards as they were: what the user hid, folded, ordered and saw is on the board.
-    view: Same<View>,
-    board: BoardId,
-    query: String,
-    /// The bots whose threads are counted.
-    settings: Same<Settings>,
-}
-
-/// The queue as it is drawn.
-#[derive(Default)]
-pub(super) struct Listing {
-    /// How many there are without the search.
-    count: usize,
-    /// The repos in their order.
-    repos: Rc<[String]>,
-    lines: Vec<Line>,
-}
-
-struct Line {
-    /// By its place, as if it had none: a row that moves is drawn where it now is.
-    key: Rc<str>,
-    /// Stands for all it says but the time. Selecting a pull request changes the board, and then only what looks different
-    /// is built again.
-    stamp: u64,
-    of: Of,
-}
-
-#[derive(Hash)]
-enum Of {
-    Repo(RepoLine),
-    Pull(Box<PullLine>),
-}
-
-#[derive(Hash)]
-struct RepoLine {
-    repo: String,
-    count: usize,
-    new: usize,
-    is_folded: bool,
-}
-
-#[derive(Hash)]
-struct PullLine {
-    pr: PrSummary,
-    is_new: bool,
-    has_chat: bool,
-}
-
-impl Listing {
-    fn of(shown: &Shown, prs: &[PrSummary], query: &str, bots: &[String]) -> Self {
-        let config = &shown.config;
-        let queue = rules::visible(prs, config);
-        let groups = rules::groups(&queue, config, query);
-        let repos: Rc<[String]> = groups.iter().map(|group| group.repo.clone()).collect();
-        let mut lines = Vec::new();
-        let mut add = |of: Of| {
-            let mut stamp = DefaultHasher::new();
-            of.hash(&mut stamp);
-            match &of {
-                Of::Repo(_) => repos.hash(&mut stamp),
-                Of::Pull(_) => bots.hash(&mut stamp),
-            }
-            lines.push(Line {
-                key: format!("review-line-{}", lines.len()).into(),
-                stamp: stamp.finish(),
-                of,
-            });
-        };
-        for group in groups {
-            let is_new = |pr: &&PrSummary| rules::is_updated(config, pr);
-            let is_folded = config.collapsed_repos.contains(&group.repo);
-            add(Of::Repo(RepoLine {
-                count: group.prs.len(),
-                new: group.prs.iter().copied().filter(is_new).count(),
-                is_folded,
-                repo: group.repo,
-            }));
-            for pr in group.prs.into_iter().filter(|_| !is_folded) {
-                add(Of::Pull(Box::new(PullLine {
-                    pr: pr.clone(),
-                    is_new: rules::is_updated(config, pr),
-                    has_chat: rules::has_chat(config, &pr.id),
-                })));
-            }
-        }
-        Self {
-            count: queue.len(),
-            repos,
-            lines,
-        }
-    }
 }
 
 /// What a dragged repo's header carries.
@@ -455,24 +335,6 @@ fn list(
         .on_key(keys)
         .scroll(ScrollSpec::default())
         .child(rows.children(hidden))
-}
-
-impl AppState {
-    /// What there is to draw of a board's queue. It is only made again when GitHub, the board or the search changed.
-    fn listed_queue(&self, reviews: &Reviews, shown: &Shown) -> Made<Listing> {
-        let queue = reviews.queues.get(&shown.board);
-        let settings = self.settings();
-        let sources = Sources {
-            prs: queue.map(|queue| Rc::clone(&queue.prs)).unwrap_or_default(),
-            view: shown.view.clone(),
-            board: shown.board,
-            query: reviews.search.text.to_string(),
-            settings: Same::of(&settings),
-        };
-        reviews.lists.last.get(sources, |from| {
-            Listing::of(shown, &from.prs, &from.query, &settings.review.bots)
-        })
-    }
 }
 
 /// The queue as it is on show, top to bottom, without folded repos.

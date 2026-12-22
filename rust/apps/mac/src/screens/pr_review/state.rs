@@ -28,7 +28,7 @@ use super::act::Hands;
 use super::chat::{self, ChatPane};
 use super::demo::Demo;
 use super::github::{FromGitHub, Reads};
-use super::queue::Lists;
+use super::listing::Lists;
 use super::rules;
 use super::sheets::Sheet;
 use crate::screens::prs::github::Trouble;
