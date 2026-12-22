@@ -28,7 +28,7 @@ use crate::command::{
 use crate::crew::Place;
 use crate::outbound::Outbound;
 use crate::outbound::fakes::FakeHands;
-use crate::outbox::{Line, Mail};
+use crate::outbox::{Line, Mail, Outbox};
 use crate::ports::fakes::Fakes;
 use crate::testing::{Rig, T0, pane};
 
@@ -282,7 +282,7 @@ impl Desk {
         fs::create_dir_all(&folder).unwrap();
         Self {
             out: hands.live(rig.fakes.clock.clone()),
-            mail: Mail::default(),
+            mail: Mail::new(Outbox::default(), T0),
             rig,
             board,
             folder,

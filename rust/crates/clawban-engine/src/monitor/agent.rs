@@ -112,6 +112,20 @@ pub enum Event {
     PullSays(Box<PrDetails>),
 }
 
+impl Event {
+    /// It says how the agent is doing, rather than what somebody did to it.
+    pub const fn is_a_look(&self) -> bool {
+        match self {
+            Self::Seen(_)
+            | Self::Exited { .. }
+            | Self::PaneClosed(_)
+            | Self::PullsFound(_)
+            | Self::PullSays(_) => true,
+            Self::UserWrote | Self::Settled(_) | Self::SettledForDone | Self::LeftDone => false,
+        }
+    }
+}
+
 /// What an event did.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {

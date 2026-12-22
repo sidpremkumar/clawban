@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use clawban_domain::ids::ThreadId;
+use clawban_domain::ids::{CardId, ThreadId};
+use clawban_domain::pr::events::{EventLog, Outcome};
 use clawban_domain::time::{Span, Timestamp};
 
 use super::Outbox;
@@ -56,10 +57,12 @@ impl Replies {
 }
 
 /// The outbox, and who waits on an answer.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct MailState {
     pub outbox: Outbox,
     pub replies: Replies,
+    /// What became of the events about pull requests, for the debug report.
+    pub log: EventLog,
 }
 
 impl MailState {
@@ -68,17 +71,34 @@ impl MailState {
         self.outbox.move_thread(old, new);
         self.replies.move_thread(old, new);
     }
+
+    /// Forgets everything for a thread.
+    pub fn drop_thread(&mut self, thread: &ThreadId) {
+        let dropped = self.outbox.drop_thread(thread);
+        self.log.set(&dropped.events, Outcome::Dropped);
+    }
+
+    /// Takes back what hasn't been sent about a card. How many lines that were.
+    pub fn drop_card(&mut self, card: CardId) -> usize {
+        let dropped = self.outbox.drop_card(card);
+        self.log.set(&dropped.events, Outcome::Dropped);
+        dropped.lines
+    }
 }
 
 /// [`MailState`] behind a lock. Whoever looks up a coordinator to write to it holds the lock meanwhile, so nothing is
 /// put down for a thread that is being replaced.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Mail(Mutex<MailState>);
 
 impl Mail {
-    pub fn new(outbox: Outbox) -> Self {
-        let replies = Replies::default();
-        Self(Mutex::new(MailState { outbox, replies }))
+    /// `now` is when the log of events begins.
+    pub fn new(outbox: Outbox, now: Timestamp) -> Self {
+        Self(Mutex::new(MailState {
+            outbox,
+            replies: Replies::default(),
+            log: EventLog::new(now),
+        }))
     }
 
     pub fn lock(&self) -> MutexGuard<'_, MailState> {

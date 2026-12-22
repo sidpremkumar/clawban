@@ -6,13 +6,14 @@ use clawban_domain::card::agent::CardAgent;
 use clawban_domain::card::automation::AutomationAction;
 use clawban_domain::card::loop_guard::{Failure, LoopKind, LoopState};
 use clawban_domain::card::needs_you::{GENERIC_FAILURE, failure_summary};
-use clawban_domain::ids::InboxItemId;
+use clawban_domain::ids::{CardId, InboxItemId};
 use clawban_domain::inbox::messages::Responder;
 use clawban_domain::pr::status::is_failing;
 use clawban_domain::pr::{PrChecks, PrDetails, PrState};
 use clawban_domain::time::Timestamp;
 
-use crate::command::{Command, InboxCommand};
+use crate::command::{CardCommand, Command, InboxCommand};
+use crate::engine::Engine;
 
 /// Counts a failure on `agent`. The first one that pauses the card files an Inbox item, which comes back as a command.
 /// Counting the same attempt twice changes nothing.
@@ -87,6 +88,23 @@ pub fn reset(agent: &mut CardAgent, board: &Board, why: &str) -> Option<Command>
         by: Responder::User,
     };
     Some(answer.into())
+}
+
+/// Clears a card's loop guard and stores that.
+pub fn reset_card(engine: &Engine, card: CardId, why: &str) {
+    let done = engine.decide(|work, _| {
+        let commands = work.cards.get(card).and_then(|card| {
+            let mut agent = card.agent.clone()?;
+            agent.loop_state.as_ref()?;
+            let board = work.boards.get(card.board_id)?;
+            let answer = reset(&mut agent, board, why);
+            let agent = CardCommand::SetAgent(card.id, Some(Box::new(agent)));
+            Some(std::iter::once(agent.into()).chain(answer).collect())
+        });
+        (commands.unwrap_or_default(), ())
+    });
+    // Its card is there, or there is nothing to do.
+    let _ = done;
 }
 
 /// What a pull request's checks mean for the agent that opened it. `known` is what GitHub said about the others.

@@ -3,11 +3,14 @@
 //!
 //! A send that fails is tried again after a growing wait. After [`MAX_ATTEMPTS`] the batch is kept as a dead letter,
 //! never thrown away, so the user can see it and send it again. [`Outbox`] has no clock and sends nothing: its caller
-//! passes the time in and does the sending. `file` keeps it on disk, so quitting loses nothing.
+//! passes the time in and does the sending, which is what [`Dispatcher`] is for. `file` keeps it on disk, so quitting
+//! loses nothing.
 
+mod dispatch;
 pub mod file;
 mod mail;
 
+pub use dispatch::{BATCH_DELAY, Dispatcher};
 pub use mail::{Mail, MailState, REPLY_WAIT, Replies};
 
 use std::collections::{BTreeMap, BTreeSet};
