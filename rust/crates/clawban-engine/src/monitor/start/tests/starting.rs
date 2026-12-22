@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use clawban_domain::agent_runtime::{RexCli, RuntimeError, StartIn};
 use clawban_domain::board::column::ColumnRole;
-use clawban_domain::board::workspace::{ByRole, RexCliChoice, ThreadModel};
+use clawban_domain::board::workspace::{
+    ByRole, OptionSelection, OptionValue, RexCliChoice, ThreadModel,
+};
 use clawban_domain::card::agent::AgentStatus;
 use clawban_domain::ids::{CardId, MissionId, StageId};
 use clawban_domain::mission::plan::MissionStage;
@@ -166,7 +168,16 @@ fn an_agent_gets_the_given_model_or_the_boards() {
     watch.monitor.start_agent(one, &usual()).unwrap();
     let given = StartOptions {
         model: Some(model("given")),
-        options: vec![("effort".to_owned(), "high".to_owned())],
+        options: vec![
+            OptionSelection {
+                id: "effort".to_owned(),
+                value: OptionValue::Choice("high".to_owned()),
+            },
+            OptionSelection {
+                id: "thinking".to_owned(),
+                value: OptionValue::Switch(false),
+            },
+        ],
         ..usual()
     };
     watch.monitor.start_agent(two, &given).unwrap();

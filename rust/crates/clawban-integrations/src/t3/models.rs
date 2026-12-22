@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 
 use clawban_domain::board::workspace::{ByRole, ThreadModel};
+pub use clawban_domain::board::workspace::{OptionSelection, OptionValue};
 use serde::ser::SerializeStruct;
 use serde::{Serialize, Serializer};
 use serde_json::Value;
@@ -26,48 +27,16 @@ const REASONING_OPTIONS: [&str; 7] = [
     "thought_level",
 ];
 
-/// The value of a model option.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
-#[serde(untagged)]
-pub enum OptionValue {
-    Choice(String),
-    Switch(bool),
-}
-
-impl OptionValue {
-    fn read(value: Option<&Value>) -> Option<Self> {
-        match value? {
-            Value::String(text) => {
-                let text = text.trim();
-                (!text.is_empty()).then(|| Self::Choice(text.to_owned()))
-            }
-            Value::Bool(on) => Some(Self::Switch(*on)),
-            _ => None,
+/// An option's value as T3 writes it. `None` for an empty one or another kind.
+fn option_value(value: Option<&Value>) -> Option<OptionValue> {
+    match value? {
+        Value::String(text) => {
+            let text = text.trim();
+            (!text.is_empty()).then(|| OptionValue::Choice(text.to_owned()))
         }
+        Value::Bool(on) => Some(OptionValue::Switch(*on)),
+        _ => None,
     }
-
-    /// As `t3 thread start --option id=value` takes it.
-    pub fn cli_value(&self) -> &str {
-        match self {
-            Self::Choice(id) => id,
-            Self::Switch(true) => "true",
-            Self::Switch(false) => "false",
-        }
-    }
-
-    fn choice(&self) -> Option<&str> {
-        match self {
-            Self::Choice(id) => Some(id),
-            Self::Switch(_) => None,
-        }
-    }
-}
-
-/// An option set on a thread's model.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
-pub struct OptionSelection {
-    pub id: String,
-    pub value: OptionValue,
 }
 
 /// The model a thread uses, and the options set on it.
@@ -164,7 +133,7 @@ fn option_selections(selection: Object<'_>) -> Vec<OptionSelection> {
         let id = id.trim();
         Some(OptionSelection {
             id: (!id.is_empty()).then(|| id.to_owned())?,
-            value: OptionValue::read(value)?,
+            value: option_value(value)?,
         })
     };
     if let Some(older) = selection.object("options") {
@@ -238,7 +207,7 @@ impl ModelOption {
             id: id.to_owned(),
             role: option.owned("role"),
             kind,
-            current: OptionValue::read(option.value("currentValue")),
+            current: option_value(option.value("currentValue")),
             prompt_only: prompt_only.into_iter().map(str::to_owned).collect(),
         })
     }
