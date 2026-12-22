@@ -17,6 +17,7 @@ use clawban_engine::monitor::eyes::{Eyes, Recent};
 use clawban_engine::outbound::live::ShippedApp;
 use clawban_engine::outbound::{Act, Hands};
 use clawban_engine::ports::Outside;
+use clawban_integrations::github::GhError;
 use clawban_integrations::github::cache::Refreshed;
 use clawban_integrations::poller::CancelToken;
 use clawban_integrations::rex::redact::Redactor;
@@ -104,6 +105,10 @@ impl Eyes for Still {
     }
 
     fn pull(&self, _: &str) -> Option<PrDetails> {
+        None
+    }
+
+    fn github_pause(&self) -> Option<GhError> {
         None
     }
 

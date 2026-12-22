@@ -209,7 +209,7 @@ fn queue_row(app: &AppState, theme: &Theme, item: &Item, is_picked: bool, names_
         .py(7.0)
         .radius(radius::MD)
         .on_press(move |app: &mut AppState, tx: &mut Tx| {
-            app.pick(id.clone());
+            app.pick_item(id.clone());
             app.focus_queue(tx);
         })
         .child(el().pt(5.0).child(status_dot(color, 7.0)))
@@ -275,7 +275,7 @@ pub fn feed(app: &AppState, theme: &Theme, items: &[Item], width: f32) -> El {
                 .px(10.0)
                 .py(8.0)
                 .radius(radius::LG)
-                .on_press(move |app: &mut AppState, _: &mut Tx| app.pick(id.clone()))
+                .on_press(move |app: &mut AppState, _: &mut Tx| app.pick_item(id.clone()))
                 .on_key(|app: &mut AppState, ev: &KeyEvent, tx| {
                     // A field inside keeps its keys.
                     let is_on_row = tx.focused().is_some_and(|key| key.starts_with("bridge-"));

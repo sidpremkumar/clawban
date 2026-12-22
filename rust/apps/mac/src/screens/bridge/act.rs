@@ -69,7 +69,7 @@ impl AppState {
                 self.warn(NOT_RUNNING, tx);
                 done(self, Sent::Failed(NOT_RUNNING.to_owned()), tx);
             } else {
-                self.say_dry_run(would_have, tx);
+                self.say_withheld(would_have, tx);
                 done(self, Sent::DryRun, tx);
             }
             return;
@@ -83,7 +83,7 @@ impl AppState {
         let done = move |app: &mut Self, outcome: Sent<T>, tx: &mut Tx| {
             match &outcome {
                 Sent::Done(_) => {}
-                Sent::DryRun => app.say_dry_run(would_have, tx),
+                Sent::DryRun => app.say_withheld(would_have, tx),
                 Sent::Failed(why) => app.warn(why.clone(), tx),
             }
             done(app, outcome, tx);
@@ -91,7 +91,7 @@ impl AppState {
         self.in_background(work, done, tx);
     }
 
-    pub fn say_dry_run(&mut self, would_have: impl Into<String>, tx: &mut Tx) {
+    pub fn say_withheld(&mut self, would_have: impl Into<String>, tx: &mut Tx) {
         self.show_toast(DryRunNotice::new(would_have).toast(), tx);
     }
 
@@ -230,7 +230,7 @@ impl AppState {
                     tx,
                 );
             } else {
-                self.say_dry_run(would_have, tx);
+                self.say_withheld(would_have, tx);
             }
         }
     }
@@ -297,7 +297,7 @@ impl AppState {
         } else if self.is_live() {
             self.warn("This build can't bring an item to the captain yet.", tx);
         } else {
-            self.say_dry_run(format!("bring “{about}” to the captain"), tx);
+            self.say_withheld(format!("bring “{about}” to the captain"), tx);
         }
     }
 

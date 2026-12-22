@@ -73,7 +73,7 @@ impl AppState {
         bridge.answers.retain(|id, _| order.contains(id));
     }
 
-    pub(super) fn pick(&mut self, id: ItemId) {
+    pub(super) fn pick_item(&mut self, id: ItemId) {
         self.settle_bridge();
         if let Some(bridge) = self.bridge_mut() {
             bridge.picked = Some(id);
@@ -84,7 +84,7 @@ impl AppState {
         let items = self.bridge_items();
         let from = self.picked(&items).map(Item::id);
         if let Some(id) = step(from.as_ref(), &items, way) {
-            self.pick(id);
+            self.pick_item(id);
             self.focus_queue(tx);
         }
     }

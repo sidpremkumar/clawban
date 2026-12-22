@@ -69,7 +69,7 @@ fn show(app: &mut AppState, is_it: fn(&ItemKind) -> bool) {
     app.show_route(Route::Bridge);
     let items = app.bridge_items();
     if let Some(item) = items.iter().find(|item| is_it(&item.kind)) {
-        app.pick(item.id());
+        app.pick_item(item.id());
     }
 }
 
