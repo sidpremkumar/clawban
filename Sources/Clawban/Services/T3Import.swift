@@ -99,7 +99,7 @@ enum T3Import {
     /// In Review, every PR merged → Done, otherwise To Do.
     static func suggestedRole(_ thread: T3ThreadSummary) -> ColumnRole {
         let agent = CardAgent(threadID: thread.id, status: thread.status, pullRequests: thread.pullRequests)
-        if agent.status.isActive || agent.needsInput { return .inProgress }
+        if agent.isLive { return .inProgress }
         if agent.hasOpenPR { return .review }
         if agent.allPRsDone { return .done }
         return .todo

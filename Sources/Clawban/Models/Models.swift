@@ -848,8 +848,8 @@ struct CardAgent: Codable, Hashable {
     var hasFailed: Bool { status == .failed && !isSettled }
     /// The per-card CI/retry circuit breaker has tripped and paused automated steering.
     var isLoopPaused: Bool { loopState?.isPaused == true }
-    /// Running, waiting or needing input: a second start would compete with it.
-    var isLive: Bool { status.isActive || needsInput }
+    /// Running, waiting (on the user or on its own background work) or needing input: a second start would compete.
+    var isLive: Bool { status.isActive || status == .waiting || needsInput }
 
     /// The latest run finished within `T3Visits.window` and the user hasn't opened the thread since.
     /// A T3 visit this close after the finish is T3's own stamp, not the user.
@@ -866,18 +866,33 @@ struct CardAgent: Codable, Hashable {
         return true
     }
     /// The run ended but T3 still holds the thread for background work (a PR watch, a subagent, an awaited task).
-    var isBackgroundWorking: Bool { backgroundWork != nil && !status.isActive }
+    var isBackgroundWorking: Bool { (backgroundWork != nil || isIdleWatching) && !status.isActive }
     /// Running, or waiting on background work: not done yet, so not ready for review.
     var isWorking: Bool { status.isActive || isBackgroundWorking }
-    var needsInput: Bool { status == .waiting || pendingRequestCount > 0 || waitingRequest != nil }
-    /// The agent has an open request addressed to the user (a question, an approval, a secret, a link). Narrower than
-    /// `needsInput`: T3 also marks a run "waiting" while it waits on CI, subagents or its own background work, and the
-    /// agent's last message then is a status update ("now waiting for CI"), not a question. Rex's waiting is a request.
-    var awaitsUser: Bool {
-        effectiveRuntime == .rex ? needsInput : (pendingRequestCount > 0 || waitingRequest != nil)
+    /// The one source of truth for "this agent waits on the user's answer": it has an open request addressed to the
+    /// user (a question, an approval, a secret, a link). T3's run status alone doesn't say so: T3 persists a turn that
+    /// completed while background work is still pending (a PR watch, an awaited background task, a subagent) as a
+    /// "waiting" run (T3's "post-terminal drain"), and that agent's last message is a status update ("waiting for
+    /// review"), not a question. Rex's `waiting` is set by its hooks on a permission or input prompt, so it is one.
+    var awaitsUserAnswer: Bool {
+        if pendingRequestCount > 0 || waitingRequest != nil { return true }
+        return effectiveRuntime == .rex && status == .waiting
     }
-    /// T3 holds a live run "waiting" with no request for the user: it's still working, only paused on something.
-    var isWaitingOnWork: Bool { effectiveRuntime != .rex && status == .waiting && !awaitsUser }
+    /// The card's agent needs the user: the same as `awaitsUserAnswer`, under the name boards, badges, counts and
+    /// notifications read. An idle watching agent (`isIdleWatching`) doesn't.
+    var needsInput: Bool { awaitsUserAnswer }
+    /// T3 ended the agent's turn but holds the thread "waiting" with nothing for the user: it watches its PR (checks,
+    /// review), awaits a background task or a subagent. It takes messages (the next one starts its next turn).
+    var isIdleWatching: Bool { effectiveRuntime != .rex && status == .waiting && !awaitsUserAnswer }
+    /// Why an idle watching agent is idle (`clawban_read_agent`'s `idle_reason`): `watching_pr` when T3 holds it on a
+    /// PR watch, else `background_work`. Nil unless `isIdleWatching`.
+    var idleReason: String? { Self.idleReason(status: status, runtime: effectiveRuntime, awaitsUserAnswer: awaitsUserAnswer, backgroundWork: backgroundWork) }
+
+    static func idleReason(status: AgentStatus, runtime: AgentRuntimeKind, awaitsUserAnswer: Bool,
+                           backgroundWork: String?) -> String? {
+        guard runtime != .rex, status == .waiting, !awaitsUserAnswer else { return nil }
+        return backgroundWork?.hasPrefix("Watching PR") == true ? "watching_pr" : "background_work"
+    }
     var hasMergedPR: Bool { pullRequests.contains { $0.state == "merged" } }
     var hasOpenPR: Bool { pullRequests.contains { $0.state == "open" } }
     var openPRCount: Int {
