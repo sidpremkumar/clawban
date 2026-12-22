@@ -5,6 +5,7 @@ use rune::{Key, Mods};
 use super::chat::rail_width;
 use super::{ROOT, panel, scenes};
 use crate::screens::bridge::tests::{has, settle, tab_reaches_everything};
+use crate::shell::command::Command;
 use crate::shell::route::Route;
 use crate::testing::Rig;
 
@@ -157,4 +158,39 @@ fn tab_reaches_every_control() {
         let visited = tab_reaches_everything(&mut rig);
         assert!(visited.iter().any(|key| key == "yard-board"), "{name}");
     }
+}
+
+#[test]
+fn the_toolbar_and_the_shortcut_open_it_and_close_it() {
+    let mut rig = Rig::new();
+    let board = rig.board("Trailhead");
+    rig.run(Command::OpenBoard(board));
+    assert!(has(&rig, "waiting on you"));
+    rig.click("shipping-yard");
+    assert_eq!(rig.app().main_route(), Some(Route::Yard));
+    rig.click("shipping-yard");
+    assert_eq!(rig.app().main_route(), Some(Route::Board));
+
+    let entry = |rig: &Rig| {
+        let all = crate::platform::menu::entries(rig.app());
+        let entry = all
+            .into_iter()
+            .find(|e| e.title == "Shipping Yard")
+            .unwrap();
+        (entry.keys, entry.enabled)
+    };
+    assert_eq!(entry(&rig), (Some("alt+mod+y"), true));
+    rig.run(Command::ToggleShippingYard);
+    assert_eq!(rig.app().main_route(), Some(Route::Yard));
+
+    // There is no yard to open where no board is on show, or on a board without a captain.
+    rig.run(Command::ToggleBridge);
+    assert!(!entry(&rig).1);
+    let chores = rig.board("Chores");
+    rig.run(Command::OpenBoard(chores));
+    settle(&mut rig);
+    assert!(!entry(&rig).1);
+    assert!(rig.rt.find("shipping-yard").is_none());
+    rig.run(Command::ToggleShippingYard);
+    assert_eq!(rig.app().main_route(), Some(Route::Board));
 }

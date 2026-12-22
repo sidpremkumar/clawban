@@ -158,6 +158,7 @@ fn the_menus_have_every_command_with_its_shortcut() {
         ("Board", "Back", Some("mod+[")),
         ("Board", "Forward", Some("mod+]")),
         ("Board", "The Bridge", Some("shift+mod+b")),
+        ("Board", "Shipping Yard", Some("alt+mod+y")),
         ("Board", "Find Agent…", Some("mod+k")),
         ("Board", "Sync with Linear", Some("mod+r")),
         ("Board", "Board Settings…", Some("shift+mod+comma")),
@@ -795,7 +796,7 @@ fn a_live_copy_stops_acting_once_the_installed_app_opens() {
     let agent = CardAgent::new(
         ThreadId::new("none"),
         AgentStatus::Unknown,
-        crate::ports::DEMO_NOW,
+        clawban_engine::demo::NOW,
     );
     let refused = t3
         .settle(

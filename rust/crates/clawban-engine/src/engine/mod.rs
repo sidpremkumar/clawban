@@ -262,7 +262,7 @@ impl Engine {
     }
 
     /// Where its files are.
-    pub(crate) fn root(&self) -> &DataRoot {
+    pub fn root(&self) -> &DataRoot {
         self.inner.store.root()
     }
 

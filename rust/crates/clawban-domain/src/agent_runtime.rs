@@ -109,6 +109,8 @@ pub enum StartIn {
         project: ProjectId,
         /// `None` uses T3's default.
         model: Option<ThreadModel>,
+        /// Set on the model, by id: `("effort", "high")`. Those not here stay as they are.
+        options: Vec<(String, String)>,
     },
     /// A Rex workspace.
     Rex {

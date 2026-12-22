@@ -5,7 +5,7 @@ mod runtimes;
 
 use std::sync::Arc;
 
-use clawban_domain::time::{SystemClock, Timestamp};
+use clawban_domain::time::SystemClock;
 use clawban_engine::outbound::live::{Permit, ShippedApp};
 use clawban_engine::ports::{
     AgentCli, CanvasPicture, CanvasRenderer, CliRegistration, CliStatus, Outside, PortError, Ports,
@@ -22,9 +22,6 @@ use crate::platform::notify::MacNotifier;
 use crate::platform::opener::MacOpener;
 use crate::platform::sounds::MacSounds;
 use crate::platform::zone::SystemZone;
-
-/// 2026-12-10 12:00 UTC, a while after everything on the demo boards.
-pub const DEMO_NOW: Timestamp = Timestamp::from_unix(1_796_904_000);
 
 /// The real ones. Agents are started and written to only with a `permit`. `seed` makes the tokens agents show, so it has to
 /// be random.

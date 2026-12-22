@@ -98,7 +98,8 @@ impl AppState {
             }
             Command::ClosePanel => self.close_panel(tx),
             Command::Show(route) => self.show_route(route),
-            Command::SyncLinear
+            Command::ToggleShippingYard
+            | Command::SyncLinear
             | Command::NewCard
             | Command::LinkLinearIssue(_)
             | Command::EditCardLabels(_)
